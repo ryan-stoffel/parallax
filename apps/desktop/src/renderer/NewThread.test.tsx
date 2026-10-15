@@ -856,21 +856,21 @@ test("the row menu archives into Archived, and unarchives back", async () => {
     [...document.querySelectorAll("#sidebar details")].find((d) =>
       d.querySelector("summary")?.textContent?.startsWith(name),
     );
-  // The run is still going, so the thread sits in Working until it's archived.
-  expect(drawer("Working")?.textContent).toContain("Fix the flaky test");
+  const threads = () => document.querySelector('#sidebar ul[aria-label="Threads"]')!.textContent;
+  expect(threads()).toContain("Fix the flaky test");
 
   openRowMenus();
   await act(async () => button("Archive")!.click());
   expect(calls("thread/archive")).toEqual([{ runId: thread.id, archived: true }]);
   await act(async () => drawer("Archived")!.querySelector("summary")!.click());
   expect(drawer("Archived")?.textContent).toContain("Fix the flaky test");
-  expect(drawer("Working")).toBeUndefined();
+  expect(threads()).not.toContain("Fix the flaky test");
 
   openRowMenus();
   await act(async () => button("Unarchive")!.click());
   expect(calls("thread/archive").at(-1)).toEqual({ runId: thread.id, archived: false });
   expect(drawer("Archived")).toBeUndefined();
-  expect(drawer("Working")?.textContent).toContain("Fix the flaky test");
+  expect(threads()).toContain("Fix the flaky test");
 });
 
 test("Delete asks first, and only deletes once confirmed", async () => {

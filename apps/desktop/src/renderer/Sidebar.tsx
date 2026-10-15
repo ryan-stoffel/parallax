@@ -23,17 +23,21 @@ import {
   GitPullRequest,
   HardDrive,
   Keyboard,
+  Layers,
   ListFilter,
+  ListPlus,
   LoaderCircle,
   Palette,
   PanelLeftClose,
   Pencil,
+  Pin,
   Plus,
   Search,
   Server,
   Settings,
   SquareDashed,
   SquarePen,
+  SlidersHorizontal,
   SquareTerminal,
   Trash2,
   X,
@@ -49,6 +53,7 @@ import {
   type ComponentProps,
   type ComponentType,
   type CSSProperties,
+  type DragEvent,
   type ReactNode,
   type RefObject,
   type SVGProps,
@@ -61,6 +66,7 @@ import type {
   Project,
   ProjectAutonomy,
   ProjectIcon as ProjectIconValue,
+  PullRequest,
   Repo,
   Thread,
 } from "../protocol/generated/protocol";
@@ -93,8 +99,28 @@ import { ClaudeLogo, CursorLogo, OpenAILogo, ParallaxMark } from "./logos";
 import { iconColors, iconLook } from "./projectIcons";
 import { ForkMenu } from "./Fork";
 import { archivePageSize, sidebarPrefs } from "./sidebarPrefs";
-import { stored } from "./stored";
-import { dragThread } from "./threadDrag";
+import { dragThread, draggedThread, threadDragType } from "./threadDrag";
+import {
+  allTags,
+  compareRows,
+  currentView,
+  defaultView,
+  inView,
+  matchesSearch,
+  newId,
+  organize,
+  organizer,
+  prStatus,
+  prStatusNames,
+  prStatuses,
+  updateView,
+  type GroupBy,
+  type Organizer,
+  type Section,
+  type SortBy,
+  type Sortable,
+  type View,
+} from "./organize";
 import {
   asksOf,
   waitingOf,
@@ -119,7 +145,7 @@ import {
   useModHeld,
 } from "./ui";
 import { PanelResize } from "./PanelResize";
-import { lookOf, numberOf, usePullRequests, type PullRequests } from "./PullRequests";
+import { lookOf, numberOf } from "./PullRequests";
 import { instanceLogo, instanceName } from "./providers";
 import { UpdateButton } from "./Update";
 import { clockOptions } from "./prefs";
@@ -136,6 +162,9 @@ interface SidebarProps {
   width?: number;
   onResize?: (width: number) => void;
   open: boolean;
+  /** Shown over the main pane from the rail (SidebarRail), until the pointer leaves. */
+  overlay?: boolean;
+  /** Hides it, or for an overlay, keeps it open in its place. */
   onClose: () => void;
   onNewThread: () => void;
   children: ReactNode;
@@ -144,10 +173,11 @@ interface SidebarProps {
 /**
  * The left column. Its top row holds the macOS traffic lights, then the toggle at the same
  * spot the main pane shows it while this column is hidden, then the app's mark and name, which
- * open a new thread.
+ * open a new thread. As an overlay, the toggle keeps it open instead.
  */
 export function Sidebar({
   open,
+  overlay = false,
   onClose,
   onNewThread,
   children,
@@ -160,19 +190,25 @@ export function Sidebar({
       aria-label="Sidebar"
       hidden={!open}
       style={{ width }}
-      className="relative flex min-w-0 shrink-0 flex-col border-r border-border bg-sidebar"
+      className={`flex min-w-0 shrink-0 flex-col border-r border-border bg-sidebar ${overlay ? "absolute inset-y-0 left-full z-40 shadow-composer" : "relative"}`}
     >
       {onResize && <PanelResize side="left" width={width} onResize={onResize} />}
-      <TopBar className="traffic-light-inset">
-        <IconButton
-          label="Hide sidebar"
-          command="sidebar"
-          aria-expanded
-          aria-controls="sidebar"
-          onClick={onClose}
-        >
-          <PanelLeftClose />
-        </IconButton>
+      <TopBar className={overlay ? "" : "traffic-light-inset"}>
+        {overlay ? (
+          <IconButton label="Keep sidebar open" command="sidebar" onClick={onClose}>
+            <Pin />
+          </IconButton>
+        ) : (
+          <IconButton
+            label="Hide sidebar"
+            command="sidebar"
+            aria-expanded
+            aria-controls="sidebar"
+            onClick={onClose}
+          >
+            <PanelLeftClose />
+          </IconButton>
+        )}
         <button
           type="button"
           onClick={onNewThread}
@@ -184,6 +220,113 @@ export function Sidebar({
       </TopBar>
       {children}
     </nav>
+  );
+}
+
+// How long the pointer rests on the rail before the sidebar opens over the main pane.
+const peekDelay = 200;
+// The most threads the rail shows.
+const railSize = 16;
+
+/**
+ * The sidebar while it's hidden (PLX-789): a column with New thread, then an icon for each thread
+ * or Project that needs the user, then those working, then the most recent, each with its status as
+ * a dot, opening it. Resting on the column opens the full sidebar, `children`, over the main pane
+ * while `peek`, until the pointer leaves both.
+ */
+export function SidebarRail({
+  hosts,
+  host,
+  selection,
+  onSelect,
+  onNewThread,
+  peek,
+  onPeek,
+  children,
+}: Pick<ThreadListProps, "hosts" | "host" | "selection" | "onSelect" | "onNewThread"> & {
+  peek: boolean;
+  onPeek: (peek: boolean) => void;
+  children: ReactNode;
+}) {
+  const timer = useRef<number>(undefined);
+  const o = organizer.use();
+  const now = useMinute();
+  const items = listItems(hosts, o.tags, () => undefined)
+    .filter(
+      (i) => i.kind === "project" || (!i.thread.archived && !snoozed(i.thread, i.attention, now)),
+    )
+    .sort(compareRows("status"))
+    .slice(0, railSize);
+  const dots: Partial<Record<Attention, string>> = {
+    needsYou: "bg-warning",
+    working: "bg-working",
+    monitoring: "bg-working",
+    waiting: "bg-working",
+    done: "bg-added",
+    failed: "bg-danger",
+  };
+  const leave = () => {
+    window.clearTimeout(timer.current);
+    onPeek(false);
+  };
+  return (
+    <div className="relative z-30 flex shrink-0" onMouseLeave={leave}>
+      <div
+        aria-label="Sidebar rail"
+        role="navigation"
+        onMouseEnter={() => {
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => onPeek(true), peekDelay);
+        }}
+        className="flex w-12 flex-col items-center gap-1 border-r border-border bg-sidebar pb-2"
+      >
+        <div className="titlebar h-13 w-full shrink-0" />
+        <IconButton label="New thread" command="newThread" onClick={onNewThread}>
+          <SquarePen />
+        </IconButton>
+        <div aria-hidden className="my-1 h-px w-6 shrink-0 bg-border" />
+        <ul className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
+          {items.map((i) => {
+            const selected =
+              i.host.id === host.id &&
+              (i.kind === "thread"
+                ? selection.kind === "thread" && selection.threadId === i.thread.id
+                : selection.kind === "project" && selection.projectId === i.project.id);
+            return (
+              <li key={i.key}>
+                <button
+                  type="button"
+                  aria-label={i.title}
+                  aria-current={selected ? "page" : undefined}
+                  onClick={() =>
+                    onSelect(
+                      i.host.id,
+                      i.kind === "thread"
+                        ? { kind: "thread", threadId: i.thread.id }
+                        : { kind: "project", projectId: i.project.id },
+                    )
+                  }
+                  className="relative grid size-8 place-items-center rounded-md hover:bg-hover aria-[current=page]:bg-selected [&_svg]:size-5 [&>span:first-child]:size-5 [&>span:first-child]:text-[10px]"
+                >
+                  {i.kind === "project" ? (
+                    <ProjectIcon icon={i.project.icon} />
+                  ) : (
+                    <RepoIcon repo={i.repo} />
+                  )}
+                  {dots[i.attention] && (
+                    <span
+                      aria-hidden
+                      className={`absolute top-1 right-1 size-2 rounded-full ring-2 ring-sidebar ${dots[i.attention]}`}
+                    />
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      {peek && children}
+    </div>
   );
 }
 
@@ -280,45 +423,6 @@ export function RepoIcon({ repo }: { repo?: Repo }) {
 // one shows switches at once.
 const cardDelay = 450;
 
-/** The Repos filter's choice: every repo, No Repo's threads, or one repo by host and id. */
-type RepoFilter = "all" | "none" | `${string}/${string}`;
-const filterKey = "parallax:repoFilter";
-/** Whether the Projects section is collapsed. */
-export const collapsedProjects = stored("parallax:projectsCollapsed", false, (raw) => raw === true);
-/** Whether the Threads section is collapsed. */
-export const collapsedThreads = stored("parallax:threadsCollapsed", false, (raw) => raw === true);
-
-/** A sidebar setting kept in localStorage, or null while there is none or storage is off. */
-function readStored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function saveStored(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Storage is off: the setting lasts until the window closes.
-  }
-}
-
-/** One row of the list: a thread, or a Project, with its host and what it asks of the user. */
-type Item = (
-  | { kind: "thread"; thread: Thread }
-  | { kind: "project"; project: Project; runs: AgentRun[] }
-) & {
-  key: string;
-  host: Host;
-  view: ThreadsView;
-  repo?: Repo;
-  attention: Attention;
-  /** When it was last prompted, for the order. */
-  at: string;
-};
-
 /**
  * Why Local folder can't browse a computer, by id. This computer's folders are read by main, so it
  * always can; another needs a connected plxd with `hostFolders`.
@@ -332,15 +436,200 @@ const unbrowsable = (hosts: HostThreads[]) =>
     ),
   );
 
+/** One row of the list: a thread, or a Project, with its host, what it asks of the user, and how it's organized. */
+type Item = (
+  | { kind: "thread"; thread: Thread }
+  | { kind: "project"; project: Project; runs: AgentRun[] }
+) &
+  Sortable & {
+    key: string;
+    host: Host;
+    view: ThreadsView;
+    repo?: Repo;
+    /** Its repo as a View names it (`${hostId}/${repoId}`), or undefined for none. */
+    repoKey?: string;
+    tags: string[];
+    /** Its linked pull requests' URLs, oldest first, and each as read. */
+    prUrls: readonly string[];
+    prs: (PullRequest | undefined)[];
+  };
+
+/** Reads a thread's linked pull request, by host, run, and URL, once read. */
+type PrReader = (hostId: string, runId: string, url: string) => PullRequest | undefined;
+
 /**
- * Search, the Repos filter, a menu to create a Project or add a repository, and New thread, then
- * every host's Projects and threads, each in a collapsible section, most recently active first
- * (0033). A thread row shows its repo, how long ago it was prompted or what it asks of the user,
- * its title, branch, and provider. A thread's children (0041) nest under it, collapsed behind
- * their count and most urgent status, but a Project's children show only inside it, its row
- * showing their combined status (0042). While a top-level thread is working, it and its children
- * sit in a Working drawer above Snoozed and Archived, until it finishes. Archived threads list a
- * page at a time. Both are settings (sidebarPrefs). Resting on a thread shows a card.
+ * Every host's threads and Projects as rows, with `tags` and the pull requests `prOf` has read.
+ * A Project's children show only inside it, and count toward its row's status (0042).
+ */
+function listItems(hosts: HostThreads[], tags: Record<string, string[]>, prOf: PrReader): Item[] {
+  return hosts.flatMap(({ host: h, view }) => {
+    const { state } = view;
+    const repoOf = (r?: Repo) => (r && !r.scratch ? `${h.id}/${r.id}` : undefined);
+    const inProject = threadProjects(state);
+    const threads = state.threads
+      .filter((t) => !inProject.get(t.id))
+      .map((t): Item => {
+        const run = state.runs[t.id];
+        const repo = state.repos.find((r) => r.id === t.repo);
+        const key = `${h.id}/${t.id}`;
+        const prUrls = run?.pullRequests ?? [];
+        return {
+          kind: "thread",
+          thread: t,
+          key,
+          host: h,
+          view,
+          repo,
+          repoKey: repoOf(repo),
+          title: state.titles[t.id] ?? "Thread",
+          attention: attentionOf(t, run, asksOf(state, t.id), waitingOf(state, t.id)),
+          at: lastPrompt(t),
+          created: t.createdAt,
+          tags: tags[key] ?? [],
+          prUrls,
+          prs: prUrls.map((url) => prOf(h.id, t.id, url)),
+          pr: "none",
+        };
+      });
+    const projects = state.projects.map((p): Item => {
+      const runs = projectRuns(state, p.id, inProject);
+      const repo = state.repos.find((r) => r.path === p.repoPath);
+      const key = `${h.id}/${p.id}`;
+      return {
+        kind: "project",
+        project: p,
+        runs,
+        key,
+        host: h,
+        view,
+        repo,
+        repoKey: repoOf(repo),
+        title: p.name,
+        attention: projectAttention(runs, (id) => asksOf(state, id)),
+        at: p.updatedAt,
+        created: p.updatedAt,
+        tags: tags[key] ?? [],
+        prUrls: [],
+        prs: [],
+        pr: "none",
+      };
+    });
+    return [...threads, ...projects].map((i) => ({ ...i, pr: prStatus(i.prs) }));
+  });
+}
+
+/**
+ * Reads each of `wanted`'s linked pull requests once while the list is mounted, for its row's look
+ * and the PR status order and groups, re-rendering as each lands. Not polled: a row's state is as
+ * of when the sidebar loaded it.
+ */
+function usePrReads(
+  wanted: { hostId: string; runId: string; urls: readonly string[] }[],
+): PrReader {
+  const [reads, setReads] = useState<Readonly<Record<string, PullRequest>>>({});
+  const asked = useRef(new Set<string>());
+  const all = wanted
+    .flatMap((w) => w.urls.map((url) => JSON.stringify([w.hostId, w.runId, url])))
+    .join("\n");
+  useEffect(() => {
+    for (const key of all ? all.split("\n") : []) {
+      if (asked.current.has(key)) continue;
+      asked.current.add(key);
+      const [hostId, runId, url] = JSON.parse(key) as [string, string, string];
+      void window.parallax.request(hostId, "pr/view", { runId, url }).then((answer) => {
+        if ("result" in answer) setReads((r) => ({ ...r, [key]: answer.result }));
+      });
+    }
+  }, [all]);
+  return (hostId, runId, url) => reads[JSON.stringify([hostId, runId, url])];
+}
+
+/** A heading and its rows: Needs you, a section, a repo, a pull request status, or a tag. */
+interface Group {
+  /** Its collapsed state's key. */
+  id: string;
+  name: string;
+  items: Item[];
+  /** The user's section it shows, which can be renamed, moved, and deleted. */
+  section?: Section;
+  /** Dropping a thread on it files it here: a section's id, or null for none. */
+  drop?: string | null;
+  /** What it says while empty, or nothing to show no note. */
+  empty?: string;
+}
+
+/**
+ * Unless a row of the open View is already there, the rows of `items` in `view`'s groups, in its
+ * sort, under Needs you: Sections lists the user's sections, then Projects and Threads for the
+ * rest; Repo, PR status, and Tag group by each (a row with two tags shows under both); None is
+ * one Threads group.
+ */
+function groupItems(view: View, o: Organizer, items: Item[], hasProjects: boolean): Group[] {
+  const needs = items.filter((i) => i.attention === "needsYou");
+  const rest = items.filter((i) => i.attention !== "needsYou");
+  const groups: Group[] = needs.length ? [{ id: "needs", name: "Needs you", items: needs }] : [];
+  const by = (name: (i: Item) => string[]) => {
+    const names = new Map<string, Item[]>();
+    for (const i of rest) for (const n of name(i)) names.set(n, [...(names.get(n) ?? []), i]);
+    return names;
+  };
+  if (view.group === "sections") {
+    const sectioned = new Set(o.sections.map((s) => s.id));
+    const placed = (i: Item) =>
+      sectioned.has(o.placed[i.key] ?? "") ? o.placed[i.key] : undefined;
+    for (const s of o.sections)
+      groups.push({
+        id: `section:${s.id}`,
+        name: s.name,
+        section: s,
+        drop: s.id,
+        items: rest.filter((i) => placed(i) === s.id),
+        empty: "Drag threads here",
+      });
+    const loose = rest.filter((i) => !placed(i));
+    if (hasProjects)
+      groups.push({
+        id: "projects",
+        name: "Projects",
+        drop: null,
+        items: loose.filter((i) => i.kind === "project"),
+        empty: "Nothing matches",
+      });
+    groups.push({
+      id: "threads",
+      name: "Threads",
+      drop: null,
+      items: loose.filter((i) => i.kind === "thread"),
+    });
+  } else if (view.group === "repo") {
+    const repos = by((i) => [i.repo && !i.repo.scratch ? i.repo.name : ""]);
+    const names = [...repos.keys()].sort((a, b) => (!a ? 1 : !b ? -1 : a.localeCompare(b)));
+    for (const n of names)
+      groups.push({ id: `repo:${n}`, name: n || "No repo", items: repos.get(n)! });
+  } else if (view.group === "pr") {
+    const statuses = by((i) => [i.pr]);
+    for (const s of prStatuses)
+      if (statuses.has(s))
+        groups.push({ id: `pr:${s}`, name: prStatusNames[s], items: statuses.get(s)! });
+  } else if (view.group === "tag") {
+    const tagged = by((i) => (i.tags.length ? i.tags : [""]));
+    const names = [...tagged.keys()].sort((a, b) => (!a ? 1 : !b ? -1 : a.localeCompare(b)));
+    for (const n of names)
+      groups.push({ id: `tag:${n}`, name: n ? `#${n}` : "No tag", items: tagged.get(n)! });
+  } else groups.push({ id: "threads", name: "Threads", items: rest });
+  return groups;
+}
+
+/**
+ * The open View's header: the View menu, New section, and View options. Then search, the Repos
+ * filter, a menu to create a Project or add a repository, and New thread, and the View's tag
+ * filter. Then every host's Projects and threads in the View's groups (groupItems), in its sort
+ * (0033, PLX-789). A thread row shows its repo, how long ago it was prompted or what it asks of the
+ * user, its title, branch, pull requests, and tags, or with Compact, one line. A thread's children
+ * (0041) nest under it, collapsed behind their count and most urgent status, unless the View lists
+ * them flat, but a Project's children show only inside it, its row showing their combined status
+ * (0042). Snoozed and Archived threads sit in drawers, archived ones a page at a time (a setting,
+ * sidebarPrefs). Resting on a thread shows a card. Dragging a thread onto a section files it there.
  */
 export function ThreadList({
   hosts,
@@ -358,36 +647,29 @@ export function ThreadList({
 }: ThreadListProps) {
   const addDialog = useRef<AddDialogHandle>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
-  const projectsId = useId();
-  const threadsId = useId();
+  const listId = useId();
   // The thread or Project the delete dialog asks about.
   const [toDelete, setToDelete] = useState<Item>();
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
   const [query, setQuery] = useState("");
-  const [chosen, setFilterState] = useState<RepoFilter>(
-    () => (readStored(filterKey) as RepoFilter | null) ?? "all",
+  const o = organizer.use();
+  const view = currentView(o);
+  // A repo or Space that's gone, deleted or not loaded yet, is left out of the View's filter, keeping
+  // it for its return.
+  const known = new Set(
+    hosts.flatMap(({ host: h, view: v }) =>
+      v.state.repos.filter((r) => !r.scratch).map((r) => `${h.id}/${r.id}`),
+    ),
   );
-  // A repo or Space that's gone, deleted or not loaded yet, shows every repo, keeping the choice
-  // for its return.
-  const filter: RepoFilter =
-    chosen === "all" ||
-    chosen === "none" ||
-    hosts.some(({ host: h, view }) =>
-      view.state.repos.some((r) => !r.scratch && `${h.id}/${r.id}` === chosen),
-    )
-      ? chosen
-      : "all";
-  const setFilter = (next: RepoFilter) => {
-    setFilterState(next);
-    saveStored(filterKey, next);
-  };
-  const collapsed = collapsedProjects.use();
-  const threadsCollapsed = collapsedThreads.use();
-  const { workingSection, pageArchived } = sidebarPrefs.use();
-  // The Working drawer starts open, so a thread that just left the list stays in view.
-  const [workingOpen, setWorkingOpen] = useState(true);
+  const repos = view.repos.filter((r) => r === "none" || known.has(r));
+  const filtered = { ...view, repos };
+  const { pageArchived } = sidebarPrefs.use();
+  // The section whose name is being edited, as New section opens it.
+  const [renaming, setRenaming] = useState<string>();
+  // The group a dragged thread is over.
+  const [dropOver, setDropOver] = useState<string>();
   // The threads whose children show, by key, and the open thread whose groups were last opened.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [revealed, setRevealed] = useState<string>();
@@ -397,87 +679,42 @@ export function ThreadList({
 
   const open = hosts.find((h) => h.host.id === host.id)?.view;
   const many = hosts.length > 1;
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
 
-  const items: Item[] = hosts.flatMap(({ host: h, view }) => {
-    const { state } = view;
-    const repoOf = (id: string) => state.repos.find((r) => r.id === id);
-    // A Project's children show only inside it, and count toward its row's status (0042).
-    const inProject = threadProjects(state);
-    const threads = state.threads
-      .filter((t) => !inProject.get(t.id))
-      .map((t): Item => {
-        const run = state.runs[t.id];
-        return {
-          kind: "thread",
-          thread: t,
-          key: `${h.id}/${t.id}`,
-          host: h,
-          view,
-          repo: repoOf(t.repo),
-          attention: attentionOf(t, run, asksOf(state, t.id), waitingOf(state, t.id)),
-          at: lastPrompt(t),
-        };
-      });
-    const projects = state.projects.map((p): Item => {
-      const runs = projectRuns(state, p.id, inProject);
-      return {
-        kind: "project",
-        project: p,
-        runs,
-        key: `${h.id}/${p.id}`,
-        host: h,
-        view,
-        repo: state.repos.find((r) => r.path === p.repoPath),
-        attention: projectAttention(runs, (id) => asksOf(state, id)),
-        at: p.updatedAt,
-      };
-    });
-    return [...threads, ...projects];
-  });
-
-  const titleOf = (item: Item) =>
-    item.kind === "project"
-      ? item.project.name
-      : (item.view.state.titles[item.thread.id] ?? "Thread");
-  const inFilter = (item: Item) =>
-    filter === "all" ||
-    (filter === "none"
-      ? !item.repo || item.repo.scratch
-      : filter === `${item.host.id}/${item.repo?.id}`);
+  const prOf = usePrReads(
+    hosts.flatMap(({ host: h, view: v }) =>
+      v.state.threads
+        .filter((t) => !t.archived && v.state.runs[t.id]?.pullRequests?.length)
+        .map((t) => ({ hostId: h.id, runId: t.id, urls: v.state.runs[t.id]!.pullRequests! })),
+    ),
+  );
+  const items = listItems(hosts, o.tags, prOf);
   const shown = items
-    .filter((i) => inFilter(i) && (!q || titleOf(i).toLowerCase().includes(q)))
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    .filter((i) => inView(filtered, i.repoKey, i.tags) && (!q || matchesSearch(q, i.title, i.tags)))
+    .sort(compareRows(view.sort));
   const isSnoozed = (i: Item) => i.kind === "thread" && snoozed(i.thread, i.attention, now);
   const isArchived = (i: Item) => i.kind === "thread" && !!i.thread.archived;
-  const projects = shown.filter((i) => i.kind === "project");
-  const pool = shown.filter((i) => i.kind === "thread" && !isArchived(i) && !isSnoozed(i));
+  const pool = shown.filter((i) => !isArchived(i) && !isSnoozed(i));
   const snoozedItems = shown.filter((i) => !isArchived(i) && isSnoozed(i));
   const archived = shown.filter(isArchived);
-  // The Projects section shows once any host has a Project, even while search or the filter hides
+  // The Projects group shows once any host has a Project, even while search or the View hides
   // them all.
   const hasProjects = items.some((i) => i.kind === "project");
 
-  // A thread whose parent is in the list nests under it (0041), oldest first, collapsed until
-  // opened or until one of them is the open thread.
+  // With the View nesting them, a thread whose parent is in the list nests under it (0041), oldest
+  // first, collapsed until opened or until one of them is the open thread.
   const parentKey = (i: Item) =>
-    i.kind === "thread" && "threadLineage" in i.view.capabilities && i.thread.parent
+    view.nested && i.kind === "thread" && "threadLineage" in i.view.capabilities && i.thread.parent
       ? `${i.host.id}/${i.thread.parent}`
       : undefined;
   const inList = new Set(pool.map((i) => i.key));
   const children = new Map<string, Item[]>();
-  const created = (i: Item) => (i.kind === "thread" ? i.thread.createdAt : "");
-  for (const i of [...pool].sort((a, b) => created(a).localeCompare(created(b)))) {
+  for (const i of [...pool].sort((a, b) => a.created.localeCompare(b.created))) {
     const key = parentKey(i);
     if (key && inList.has(key)) children.set(key, [...(children.get(key) ?? []), i]);
   }
   const tops = pool.filter((i) => !inList.has(parentKey(i) ?? ""));
-  // A working top-level thread takes its children with it, so a family isn't split across sections.
-  // A thread waiting on a Monitor or a watched pull request stays with them (PLX-777).
-  const workingTops = workingSection
-    ? tops.filter((i) => ["working", "monitoring", "waiting"].includes(i.attention))
-    : [];
-  const topThreads = tops.filter((i) => !workingTops.includes(i));
+  const groups = groupItems(view, o, tops, hasProjects);
   const selectedKey = selection.kind === "thread" ? `${host.id}/${selection.threadId}` : undefined;
   if (selectedKey !== revealed) {
     setRevealed(selectedKey);
@@ -497,13 +734,11 @@ export function ThreadList({
     i,
     ...(expanded.has(i.key) ? (children.get(i.key) ?? []).flatMap(flat) : []),
   ];
-  const threadRows = threadsCollapsed ? [] : topThreads.flatMap(flat);
-  const workingRows = workingOpen ? workingTops.flatMap(flat) : [];
+  const isCollapsed = (g: Group) => o.collapsed.includes(g.id);
 
-  // Mod+1 to Mod+9 open the first nine rows shown, which show their badges while Mod is held: the
-  // Projects section's, unless it's collapsed, then the threads', then Working while that drawer
-  // is open. A collapsed section's rows get no numbers.
-  const listed = [...(collapsed ? [] : projects), ...threadRows, ...workingRows];
+  // Mod+1 to Mod+9 open the first nine rows shown, which show their badges while Mod is held, in
+  // the groups' order. A collapsed group's rows get no numbers.
+  const listed = groups.flatMap((g) => (isCollapsed(g) ? [] : g.items.flatMap(flat)));
   const modHeld = useModHeld();
   const openItem = (item: Item) =>
     onSelect(
@@ -532,6 +767,18 @@ export function ThreadList({
     deleteDialog.current?.showModal();
   };
 
+  // Makes a section and opens its name for editing, filing `rowKey` there when given. The View
+  // groups by section, so it shows.
+  const newSection = (rowKey?: string) => {
+    const id = newId();
+    organize((cur) => ({
+      sections: [...cur.sections, { id, name: "New section" }],
+      placed: rowKey ? { ...cur.placed, [rowKey]: id } : cur.placed,
+    }));
+    if (view.group !== "sections") updateView({ group: "sections" });
+    setRenaming(id);
+  };
+
   const row = (item: Item) => itemRow(item, false);
   const itemRow = (item: Item, nested: boolean) => {
     const n = modHeld ? listed.indexOf(item) : -1;
@@ -545,6 +792,7 @@ export function ThreadList({
       return (
         <ProjectRow
           key={item.key}
+          rowKey={item.key}
           project={item.project}
           runs={item.runs}
           attention={item.attention}
@@ -560,28 +808,34 @@ export function ThreadList({
             setActionError(await item.view.updateProject(item.project.id, change))
           }
           onDelete={"projectDelete" in item.view.capabilities ? () => askDelete(item) : undefined}
+          onNewSection={newSection}
         />
       );
-    const { thread: t, view } = item;
+    const { thread: t, view: v } = item;
     return (
       <ThreadRow
         key={item.key}
+        rowKey={item.key}
         thread={t}
         hostId={item.host.id}
         device={many && item.host.icon ? item.host : undefined}
-        title={titleOf(item)}
-        run={view.state.runs[t.id]}
+        title={item.title}
+        run={v.state.runs[t.id]}
         repo={item.repo}
         attention={item.attention}
         selected={selected}
         badge={badge}
         nested={nested}
-        snoozable={"threadAttention" in view.capabilities}
-        autoResumable={"autoResume" in view.capabilities}
+        compact={view.compact}
+        tags={item.tags}
+        prUrls={item.prUrls}
+        prs={item.prs}
+        snoozable={"threadAttention" in v.capabilities}
+        autoResumable={"autoResume" in v.capabilities}
         onOpen={() => openItem(item)}
-        onArchive={async () => setActionError(await view.archive(t.id, !t.archived))}
+        onArchive={async () => setActionError(await v.archive(t.id, !t.archived))}
         onSnooze={async (until) =>
-          setActionError(await view.update(t.id, { snoozedUntil: until.toISOString() }))
+          setActionError(await v.update(t.id, { snoozedUntil: until.toISOString() }))
         }
         onDelete={() => askDelete(item)}
         onOpenBeside={
@@ -590,9 +844,9 @@ export function ThreadList({
             : undefined
         }
         onFork={
-          "threadFork" in view.capabilities
+          "threadFork" in v.capabilities
             ? async (choice) => {
-                const forked = await view.fork(t.id, undefined, choice);
+                const forked = await v.fork(t.id, undefined, choice);
                 if (typeof forked !== "string") return forked;
                 onSelect(item.host.id, { kind: "thread", threadId: forked });
                 return undefined;
@@ -606,10 +860,11 @@ export function ThreadList({
           });
           setActionError("error" in answer ? answer.error.message : undefined);
         }}
+        onNewSection={newSection}
         onRest={(el) =>
           card.current?.show(el, {
-            title: titleOf(item),
-            run: view.state.runs[t.id],
+            title: item.title,
+            run: v.state.runs[t.id],
             repo: {
               name: item.repo && !item.repo.scratch ? item.repo.name : "No Repo",
               icon: <RepoIcon repo={item.repo} />,
@@ -661,7 +916,7 @@ export function ThreadList({
           </button>
           {isOpen && (
             <ul
-              aria-label={`Threads ${titleOf(item)} started`}
+              aria-label={`Threads ${item.title} started`}
               className="mt-0.5 ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5"
             >
               {kids.map((k) => tree(k, true))}
@@ -669,6 +924,70 @@ export function ThreadList({
           )}
         </li>
       </Fragment>
+    );
+  };
+
+  // A group takes a dragged thread when it files rows: dropping files it there, or in no section.
+  const dropZone = (g: Group) =>
+    g.drop === undefined
+      ? {}
+      : {
+          onDragOver: (e: DragEvent<HTMLElement>) => {
+            if (!e.dataTransfer.types.includes(threadDragType)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            if (dropOver !== g.id) setDropOver(g.id);
+          },
+          onDragLeave: (e: DragEvent<HTMLElement>) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOver(undefined);
+          },
+          onDrop: (e: DragEvent<HTMLElement>) => {
+            setDropOver(undefined);
+            const dragged = draggedThread(e.dataTransfer);
+            if (!dragged) return;
+            e.preventDefault();
+            placeRow(`${dragged.hostId}/${dragged.runId}`, g.drop ?? undefined);
+          },
+        };
+
+  const everythingEmpty = groups.every((g) => g.items.length === 0);
+  const groupBlock = (g: Group, index: number) => {
+    const bodyId = `${listId}-${g.id}`;
+    const collapsed = isCollapsed(g);
+    const empty =
+      g.id === "threads" && everythingEmpty
+        ? q || repos.length || view.tags.length
+          ? "Nothing matches"
+          : "No threads yet"
+        : g.empty;
+    return (
+      <div
+        key={g.id}
+        {...dropZone(g)}
+        className={`rounded-lg ${index > 0 ? "mt-2" : ""} ${dropOver === g.id ? "bg-hover/60 outline-1 outline-ring" : ""}`}
+      >
+        <GroupHeading
+          group={g}
+          collapsed={collapsed}
+          controls={bodyId}
+          renaming={g.section !== undefined && renaming === g.section.id}
+          onToggle={() =>
+            organize((now) => ({
+              collapsed: collapsed
+                ? now.collapsed.filter((id) => id !== g.id)
+                : [...now.collapsed, g.id],
+            }))
+          }
+          onRenameStart={() => g.section && setRenaming(g.section.id)}
+          onRenameEnd={() => setRenaming(undefined)}
+        />
+        <div id={bodyId} hidden={collapsed}>
+          <ul aria-label={g.name} className="flex flex-col gap-0.5">
+            {g.items.map((i) => tree(i, false))}
+          </ul>
+          {g.items.length === 0 && empty && <p className={emptyNote}>{empty}</p>}
+        </div>
+      </div>
     );
   };
 
@@ -690,20 +1009,32 @@ export function ThreadList({
 
   return (
     <>
+      <div className="flex items-center gap-1 px-2 pb-1.5">
+        <ViewMenu />
+        <IconButton label="New section" onClick={() => newSection()}>
+          <ListPlus />
+        </IconButton>
+        <ViewOptions />
+      </div>
       <div className="flex items-center gap-1 px-2">
         <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-border/60 bg-hover/50 px-2.5 transition-colors hover:bg-hover focus-within:border-transparent focus-within:bg-hover focus-within:outline-2 focus-within:outline-ring">
           <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
           <input
             type="search"
             aria-label="Search threads and Projects"
-            placeholder="Search"
+            placeholder="Search or #tag"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setQuery("")}
             className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-faint-foreground focus-visible:outline-none"
           />
         </label>
-        <RepoFilterMenu hosts={hosts} filter={filter} onFilter={setFilter} many={many} />
+        <RepoFilterMenu
+          hosts={hosts}
+          selected={repos}
+          onChange={(next) => updateView({ repos: next })}
+          many={many}
+        />
         <IconButton label="New project or repository" onClick={() => addDialog.current?.open()}>
           <FolderPlus />
         </IconButton>
@@ -711,6 +1042,32 @@ export function ThreadList({
           <SquarePen />
         </IconButton>
       </div>
+      {view.tags.length > 0 && (
+        <div aria-label="Tag filter" className="flex flex-wrap items-center gap-1 px-2 pt-1.5">
+          {view.tags.map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-label={`Stop filtering by #${t}`}
+              onClick={() => updateView({ tags: view.tags.filter((x) => x !== t) })}
+              className="flex items-center gap-0.5 rounded-full bg-selected px-2 py-0.5 text-[11.5px] text-foreground hover:bg-hover [&_svg]:size-3"
+            >
+              #{t}
+              <X aria-hidden />
+            </button>
+          ))}
+          {view.tags.length > 1 && (
+            <button
+              type="button"
+              title="Show threads with any of these tags, or all of them"
+              onClick={() => updateView({ tagMode: view.tagMode === "any" ? "all" : "any" })}
+              className="ml-auto rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-hover hover:text-foreground"
+            >
+              Match {view.tagMode}
+            </button>
+          )}
+        </div>
+      )}
       <div onScroll={hideCard} className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {errors.map((e) => (
           <p key={e} role="alert" className="px-2 pb-1 text-[12px] text-danger">
@@ -727,51 +1084,8 @@ export function ThreadList({
             onClose={onClosePane}
           />
         )}
-        {hasProjects && (
-          <>
-            {/* The heading holds only its toggle, so its name is just "Projects". */}
-            <div className={sectionHeading}>
-              <SectionToggle
-                label="Projects"
-                collapsed={collapsed}
-                controls={projectsId}
-                onToggle={() => collapsedProjects.set(!collapsed)}
-              />
-            </div>
-            <div id={projectsId} hidden={collapsed}>
-              <ul aria-label="Projects" className="flex flex-col gap-0.5">
-                {projects.map((i) => row(i))}
-              </ul>
-              {projects.length === 0 && <p className={emptyNote}>Nothing matches</p>}
-            </div>
-          </>
-        )}
-        <div className={`${sectionHeading} ${hasProjects ? "mt-2" : ""}`}>
-          <SectionToggle
-            label="Threads"
-            collapsed={threadsCollapsed}
-            controls={threadsId}
-            onToggle={() => collapsedThreads.set(!threadsCollapsed)}
-          />
-        </div>
-        <div id={threadsId} hidden={threadsCollapsed}>
-          <ul aria-label="Threads" className="flex flex-col gap-0.5">
-            {topThreads.map((i) => tree(i, false))}
-          </ul>
-          {topThreads.length === 0 && workingTops.length === 0 && (
-            <p className={emptyNote}>
-              {q || filter !== "all" ? "Nothing matches" : "No threads yet"}
-            </p>
-          )}
-        </div>
+        {groups.map(groupBlock)}
       </div>
-      <Drawer
-        label="Working"
-        items={workingTops}
-        row={(item) => tree(item, false)}
-        defaultOpen
-        onOpenChange={setWorkingOpen}
-      />
       <Drawer label="Snoozed" items={snoozedItems} row={row} />
       <Drawer
         label="Archived"
@@ -799,7 +1113,7 @@ export function ThreadList({
         error={deleteError}
         onConfirm={() => void confirmDelete()}
       >
-        “{toDelete && titleOf(toDelete)}” goes for good
+        “{toDelete?.title}” goes for good
         {toDelete?.kind === "project"
           ? projectLoss(toDelete.runs.length)
           : ", with its transcript, worktree, and branch."}
@@ -812,6 +1126,506 @@ export function ThreadList({
           onOpenPullRequests={onOpenPullRequests}
         />
       </div>
+    </>
+  );
+}
+
+/** Files row `key` in section `sectionId`, or in none. */
+function placeRow(key: string, sectionId?: string) {
+  organize((o) => {
+    const { [key]: _, ...placed } = o.placed;
+    return { placed: sectionId ? { ...placed, [key]: sectionId } : placed };
+  });
+}
+
+/**
+ * A group's heading: its name and a chevron, which collapse it, and its count. A section's heading
+ * also has its actions: Rename, which edits the name in place, Move up, Move down, and Delete, which
+ * files its rows in no section.
+ */
+function GroupHeading({
+  group,
+  collapsed,
+  controls,
+  renaming,
+  onToggle,
+  onRenameStart,
+  onRenameEnd,
+}: {
+  group: Group;
+  collapsed: boolean;
+  controls: string;
+  renaming: boolean;
+  onToggle: () => void;
+  onRenameStart: () => void;
+  onRenameEnd: () => void;
+}) {
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const { section } = group;
+  const choose = (action: () => void) => () => {
+    menu.current?.hidePopover();
+    action();
+  };
+  const move = (step: -1 | 1) =>
+    organize((o) => {
+      const at = o.sections.findIndex((s) => s.id === section!.id);
+      const to = at + step;
+      if (to < 0 || to >= o.sections.length) return {};
+      const sections = [...o.sections];
+      [sections[at], sections[to]] = [sections[to]!, sections[at]!];
+      return { sections };
+    });
+  const rename = (name: string) => {
+    onRenameEnd();
+    const next = name.trim();
+    if (next && section)
+      organize((o) => ({
+        sections: o.sections.map((s) => (s.id === section.id ? { ...s, name: next } : s)),
+      }));
+  };
+  const remove = () =>
+    organize((o) => ({
+      sections: o.sections.filter((s) => s.id !== section!.id),
+      placed: Object.fromEntries(Object.entries(o.placed).filter(([, id]) => id !== section!.id)),
+      collapsed: o.collapsed.filter((id) => id !== group.id),
+    }));
+  return (
+    <div className={`${sectionHeading} group/heading`}>
+      {renaming ? (
+        <input
+          aria-label="Section name"
+          defaultValue={group.name}
+          autoFocus
+          spellCheck={false}
+          autoComplete="off"
+          onFocus={(e) => e.currentTarget.select()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") rename(e.currentTarget.value);
+            else if (e.key === "Escape") onRenameEnd();
+          }}
+          onBlur={(e) => rename(e.currentTarget.value)}
+          className="min-w-0 flex-1 rounded bg-transparent text-[12px] font-medium text-foreground outline-1 outline-ring"
+        />
+      ) : (
+        <SectionToggle
+          label={group.name}
+          collapsed={collapsed}
+          controls={controls}
+          onToggle={onToggle}
+        />
+      )}
+      <span className="text-[11px] text-faint-foreground tabular-nums">{group.items.length}</span>
+      {section && !renaming && (
+        <>
+          <button
+            type="button"
+            aria-label={`${group.name} actions`}
+            title="Section actions"
+            popoverTarget={menuId}
+            className="grid size-5 place-items-center rounded-md text-muted-foreground opacity-0 group-hover/heading:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100 [&_svg]:size-3.5"
+          >
+            <Ellipsis />
+          </button>
+          <Menu ref={menu} id={menuId} label="Section actions" align="end" className="min-w-36 p-1">
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={choose(onRenameStart)}
+            >
+              Rename
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={choose(() => move(-1))}
+            >
+              Move up
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={choose(() => move(1))}
+            >
+              Move down
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={`${menuItem} text-danger`}
+              onClick={choose(remove)}
+            >
+              Delete section
+            </button>
+          </Menu>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The View menu: the open View's name, opening a menu of every View to switch to, then New view,
+ * Rename view…, and Delete view while there's another.
+ */
+function ViewMenu() {
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const o = organizer.use();
+  const view = currentView(o);
+  // The name in Rename view, mounted only while it's open.
+  const [name, setName] = useState<string>();
+  const choose = (action: () => void) => () => {
+    menu.current?.hidePopover();
+    action();
+  };
+  const askName = (current: string) => {
+    setName(current);
+    // After this render, which mounts the dialog.
+    queueMicrotask(() => dialog.current?.showModal());
+  };
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`View: ${view.name}`}
+        popoverTarget={menuId}
+        className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] font-medium text-foreground hover:bg-hover [&_svg]:size-3.5 [&_svg]:shrink-0"
+      >
+        <Layers aria-hidden className="text-muted-foreground" />
+        <span className="min-w-0 truncate">{view.name}</span>
+        <ChevronDown aria-hidden className="text-faint-foreground" />
+      </button>
+      <Menu ref={menu} id={menuId} label="Views" focus='[role^="menuitem"]' className="w-60 p-1">
+        {o.views.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={v.id === view.id}
+            className={menuItem}
+            onClick={choose(() => organize(() => ({ viewId: v.id })))}
+          >
+            <span className="min-w-0 truncate">{v.name}</span>
+            <Check
+              aria-hidden
+              className={`ml-auto text-accent ${v.id === view.id ? "" : "invisible"}`}
+            />
+          </button>
+        ))}
+        <div className="my-1 h-px bg-border" />
+        <button
+          type="button"
+          role="menuitem"
+          className={menuItem}
+          onClick={choose(() => {
+            const id = newId();
+            organize((now) => ({
+              views: [...now.views, { ...defaultView, id, name: `View ${now.views.length + 1}` }],
+              viewId: id,
+            }));
+            askName(`View ${o.views.length + 1}`);
+          })}
+        >
+          <Plus aria-hidden />
+          New view
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className={menuItem}
+          onClick={choose(() => askName(view.name))}
+        >
+          <Pencil aria-hidden />
+          Rename view…
+        </button>
+        {o.views.length > 1 && (
+          <button
+            type="button"
+            role="menuitem"
+            className={`${menuItem} text-danger`}
+            onClick={choose(() =>
+              organize((now) => {
+                const views = now.views.filter((v) => v.id !== view.id);
+                return { views, viewId: views[0]!.id };
+              }),
+            )}
+          >
+            <Trash2 aria-hidden />
+            Delete view
+          </button>
+        )}
+      </Menu>
+      {name !== undefined && (
+        <SettingDialog
+          ref={dialog}
+          label="Rename view"
+          action="Rename"
+          onSave={() => {
+            if (name.trim()) updateView({ name: name.trim() });
+            setName(undefined);
+          }}
+          onCancel={() => setName(undefined)}
+        >
+          <label className="block text-[13px]">
+            Name
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="mt-1 w-full rounded-md border border-border bg-transparent px-2 py-1.5 focus-visible:outline-none"
+            />
+          </label>
+        </SettingDialog>
+      )}
+    </>
+  );
+}
+
+const sortNames: Record<SortBy, string> = {
+  activity: "Last activity",
+  created: "Created",
+  name: "Name",
+  status: "Status",
+  pr: "Pull request status",
+};
+const groupNames: Record<GroupBy, string> = {
+  sections: "Sections",
+  repo: "Repo",
+  pr: "Pull request status",
+  tag: "Tag",
+  none: "None",
+};
+
+/**
+ * View options: the open View's sort, grouping, child threads, density, and the tags it filters
+ * by. Each choice saves at once, and the menu stays open for the next.
+ */
+function ViewOptions() {
+  const menuId = useId();
+  const o = organizer.use();
+  const view = currentView(o);
+  const tags = [...new Set([...allTags(o), ...view.tags])].sort();
+  const heading = (text: string) => (
+    <p
+      role="presentation"
+      className="px-2 pt-2.5 pb-1 text-[11px] font-medium text-faint-foreground"
+    >
+      {text}
+    </p>
+  );
+  const radio = (label: string, checked: boolean, change: Partial<View>) => (
+    <button
+      key={label}
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      className={menuItem}
+      onClick={() => updateView(change)}
+    >
+      {label}
+      <Check aria-hidden className={`ml-auto text-accent ${checked ? "" : "invisible"}`} />
+    </button>
+  );
+  return (
+    <>
+      <IconButton
+        label="View options"
+        popoverTarget={menuId}
+        aria-pressed={
+          view.sort !== "activity" || view.group !== "sections" || view.compact || !view.nested
+        }
+      >
+        <SlidersHorizontal />
+      </IconButton>
+      <Menu
+        id={menuId}
+        label="View options"
+        align="end"
+        focus='[role^="menuitem"]'
+        className="max-h-[70vh] w-60 overflow-y-auto p-1"
+      >
+        {heading("Sort")}
+        {(Object.keys(sortNames) as SortBy[]).map((s) =>
+          radio(sortNames[s], view.sort === s, { sort: s }),
+        )}
+        {heading("Group")}
+        {(Object.keys(groupNames) as GroupBy[]).map((g) =>
+          radio(groupNames[g], view.group === g, { group: g }),
+        )}
+        {heading("Child threads")}
+        {radio("Under their parent", view.nested, { nested: true })}
+        {radio("As their own rows", !view.nested, { nested: false })}
+        {heading("Density")}
+        {radio("Comfortable", !view.compact, { compact: false })}
+        {radio("Compact", view.compact, { compact: true })}
+        {tags.length > 0 && heading("Filter by tag")}
+        {tags.map((t) => {
+          const on = view.tags.includes(t);
+          return (
+            <button
+              key={t}
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={on}
+              className={menuItem}
+              onClick={() =>
+                updateView({ tags: on ? view.tags.filter((x) => x !== t) : [...view.tags, t] })
+              }
+            >
+              #{t}
+              <Check aria-hidden className={`ml-auto text-accent ${on ? "" : "invisible"}`} />
+            </button>
+          );
+        })}
+      </Menu>
+    </>
+  );
+}
+
+type OrganizeHandle = { open: (menu: "section" | "tags", source: HTMLElement | null) => void };
+
+/**
+ * A row's Move to section and Tags menus, which its actions menu opens under its actions button
+ * through `ref`. Each change saves at once. The Tags menu adds a typed tag on Enter.
+ */
+function OrganizeMenus({
+  ref,
+  rowKey,
+  onNewSection,
+}: {
+  ref: RefObject<OrganizeHandle | null>;
+  rowKey: string;
+  onNewSection: (rowKey: string) => void;
+}) {
+  const sectionId = useId();
+  const tagsId = useId();
+  const sectionMenu = useRef<HTMLDivElement>(null);
+  const tagMenu = useRef<HTMLDivElement>(null);
+  // Each menu's items render only while it's open.
+  const [shown, setShown] = useState<"section" | "tags">();
+  const [typed, setTyped] = useState("");
+  const o = organizer.use();
+  useImperativeHandle(ref, () => ({
+    open(menu, source) {
+      (menu === "section" ? sectionMenu : tagMenu).current?.showPopover({
+        source: source ?? undefined,
+      });
+    },
+  }));
+  const placed = o.placed[rowKey];
+  const mine = o.tags[rowKey] ?? [];
+  const setTags = (next: string[]) =>
+    organize((now) => {
+      const { [rowKey]: _, ...rest } = now.tags;
+      return { tags: next.length ? { ...rest, [rowKey]: next } : rest };
+    });
+  const choose = (sectionIdToPlace?: string) => () => {
+    sectionMenu.current?.hidePopover();
+    placeRow(rowKey, sectionIdToPlace);
+  };
+  return (
+    <>
+      <Menu
+        ref={sectionMenu}
+        id={sectionId}
+        label="Move to section"
+        align="end"
+        focus='[role^="menuitem"]'
+        className="min-w-44 p-1"
+        onBeforeToggle={(e) => e.newState === "open" && setShown("section")}
+        onClose={() => setShown(undefined)}
+      >
+        {shown === "section" && (
+          <>
+            {[{ id: undefined, name: "No section" }, ...o.sections].map((s) => {
+              const on =
+                s.id === undefined ? !o.sections.some((x) => x.id === placed) : placed === s.id;
+              return (
+                <button
+                  key={s.id ?? ""}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={on}
+                  className={menuItem}
+                  onClick={choose(s.id)}
+                >
+                  <span className="min-w-0 truncate">{s.name}</span>
+                  <Check aria-hidden className={`ml-auto text-accent ${on ? "" : "invisible"}`} />
+                </button>
+              );
+            })}
+            <div className="my-1 h-px bg-border" />
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={() => {
+                sectionMenu.current?.hidePopover();
+                onNewSection(rowKey);
+              }}
+            >
+              <Plus aria-hidden />
+              New section
+            </button>
+          </>
+        )}
+      </Menu>
+      <Menu
+        ref={tagMenu}
+        id={tagsId}
+        label="Tags"
+        align="end"
+        focus="input"
+        className="w-52 p-1"
+        onBeforeToggle={(e) => e.newState === "open" && setShown("tags")}
+        onClose={() => {
+          setShown(undefined);
+          setTyped("");
+        }}
+      >
+        {shown === "tags" && (
+          <>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const tag = typed.trim().replace(/^#+/, "").replace(/\s+/g, "-");
+                if (tag && !mine.includes(tag)) setTags([...mine, tag]);
+                setTyped("");
+              }}
+            >
+              <input
+                aria-label="New tag"
+                placeholder="Add a tag"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                className="mb-1 w-full rounded-md bg-hover px-2 py-1 text-[12.5px] placeholder:text-faint-foreground focus-visible:outline-none"
+              />
+            </form>
+            {[...new Set([...allTags(o), ...mine])].sort().map((t) => {
+              const on = mine.includes(t);
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={on}
+                  className={menuItem}
+                  onClick={() => setTags(on ? mine.filter((x) => x !== t) : [...mine, t])}
+                >
+                  #{t}
+                  <Check aria-hidden className={`ml-auto text-accent ${on ? "" : "invisible"}`} />
+                </button>
+              );
+            })}
+          </>
+        )}
+      </Menu>
     </>
   );
 }
@@ -935,19 +1749,21 @@ function Drawer<T>({
 
 /**
  * The Repos filter (0033): a searchable menu of All repos, No repo, then each host's Spaces and
- * repositories under their own headings, each with its icon. Where the repo's plxd keeps icons, its
+ * repositories under their own headings, each with its icon. Each one toggles, so the open View
+ * shows any set of them (PLX-789), and All repos clears the set. Where the repo's plxd keeps icons, its
  * gear opens the icon picker, and a Space's row renames or deletes it. Spaces are made only from
  * the add palette (AddDialog.tsx).
  */
 function RepoFilterMenu({
   hosts,
-  filter,
-  onFilter,
+  selected,
+  onChange,
   many,
 }: {
   hosts: HostThreads[];
-  filter: RepoFilter;
-  onFilter: (filter: RepoFilter) => void;
+  /** The View's repos, as `${hostId}/${repoId}` or "none". Empty is every one. */
+  selected: string[];
+  onChange: (selected: string[]) => void;
   many: boolean;
 }) {
   const menuId = useId();
@@ -985,14 +1801,16 @@ function RepoFilterMenu({
   const all = hosts.flatMap(({ host, view }) =>
     view.state.repos.filter((r) => !r.scratch).map((repo) => ({ host, view, repo })),
   );
-  const current = all.find((r) => filter === `${r.host.id}/${r.repo.id}`);
+  const chosen = all.filter((r) => selected.includes(`${r.host.id}/${r.repo.id}`));
+  const names = [
+    ...(selected.includes("none") ? ["No repo"] : []),
+    ...chosen.map((r) => r.repo.name),
+  ];
   const repos = all.filter((r) => !q || r.repo.name.toLowerCase().includes(q));
   const spaces = repos.filter((r) => r.repo.space);
   const plain = repos.filter((r) => !r.repo.space);
-  const choose = (next: RepoFilter) => {
-    onFilter(next);
-    menu.current?.hidePopover();
-  };
+  const toggle = (key: string) =>
+    onChange(selected.includes(key) ? selected.filter((k) => k !== key) : [...selected, key]);
   const check = (on: boolean) => (
     <Check aria-hidden className={`ml-auto text-accent ${on ? "" : "invisible"}`} />
   );
@@ -1006,7 +1824,7 @@ function RepoFilterMenu({
   );
 
   const row = ({ host, view, repo }: (typeof repos)[number]) => {
-    const key = `${host.id}/${repo.id}` as const;
+    const key = `${host.id}/${repo.id}`;
     const canEdit = repo.space && "spaces" in view.capabilities;
     const canIcon = "threadAttention" in view.capabilities;
     // Room for the hover actions, which the row makes by pushing its content left.
@@ -1019,15 +1837,15 @@ function RepoFilterMenu({
       >
         <button
           type="button"
-          role="menuitemradio"
-          aria-checked={filter === key}
+          role="menuitemcheckbox"
+          aria-checked={selected.includes(key)}
           className={`${menuItem} group-focus-within/repo:pr-(--actions) group-hover/repo:pr-(--actions)`}
-          onClick={() => choose(key)}
+          onClick={() => toggle(key)}
         >
           <RepoIcon repo={repo} />
           <span className="min-w-0 truncate">{repo.name}</span>
           {many && <span className="shrink-0 text-faint-foreground">{host.name}</span>}
-          {check(filter === key)}
+          {check(selected.includes(key))}
         </button>
         <div className="absolute top-1/2 right-1 flex -translate-y-1/2 gap-0.5 opacity-0 group-hover/repo:opacity-100 focus-within:opacity-100">
           {canEdit && (
@@ -1075,15 +1893,15 @@ function RepoFilterMenu({
     <>
       <button
         type="button"
-        aria-label={`Repos: ${current?.repo.name ?? (filter === "none" ? "No repo" : "All repos")}`}
+        aria-label={`Repos: ${names.join(", ") || "All repos"}`}
         title="Filter by repo"
-        aria-pressed={filter !== "all"}
+        aria-pressed={selected.length > 0}
         popoverTarget={menuId}
         className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground [&_svg]:size-4"
       >
-        {current ? (
-          <RepoIcon repo={current.repo} />
-        ) : filter === "none" ? (
+        {chosen.length === 1 && names.length === 1 ? (
+          <RepoIcon repo={chosen[0]!.repo} />
+        ) : names.length === 1 ? (
           <SquareDashed />
         ) : (
           <ListFilter />
@@ -1117,24 +1935,24 @@ function RepoFilterMenu({
             <button
               type="button"
               role="menuitemradio"
-              aria-checked={filter === "all"}
+              aria-checked={selected.length === 0}
               className={menuItem}
-              onClick={() => choose("all")}
+              onClick={() => onChange([])}
             >
               <Folder aria-hidden />
               All repos
-              {check(filter === "all")}
+              {check(selected.length === 0)}
             </button>
             <button
               type="button"
-              role="menuitemradio"
-              aria-checked={filter === "none"}
+              role="menuitemcheckbox"
+              aria-checked={selected.includes("none")}
               className={menuItem}
-              onClick={() => choose("none")}
+              onClick={() => toggle("none")}
             >
               <SquareDashed aria-hidden />
               No repo
-              {check(filter === "none")}
+              {check(selected.includes("none"))}
             </button>
           </>
         )}
@@ -1216,9 +2034,11 @@ function Footer({
  * status for its actions, which also open by right-clicking the row: Rename, which edits the name
  * in place, Change icon, which opens the icon picker under the row's icon, Full access…, which
  * moves a Project not yet in Bypass there for good (0042), as Create Project now starts every
- * one, Autonomy…, which sets who answers its children's questions (0043), and Delete….
+ * one, Autonomy…, which sets who answers its children's questions (0043), Move to section…, Tags…
+ * (PLX-789), and Delete….
  */
 function ProjectRow({
+  rowKey,
   project,
   runs,
   attention,
@@ -1232,7 +2052,10 @@ function ProjectRow({
   onOpen,
   onUpdate,
   onDelete,
+  onNewSection,
 }: {
+  /** Its key in the organizer: `${hostId}/${projectId}`. */
+  rowKey: string;
   project: Project;
   runs: AgentRun[];
   attention: Attention;
@@ -1253,7 +2076,10 @@ function ProjectRow({
   onUpdate: (change: ProjectChange) => Promise<void>;
   /** Asks to delete it, where its host's plxd can (`projectDelete`). */
   onDelete?: () => void;
+  /** Makes a section and files it there. */
+  onNewSection: (rowKey: string) => void;
 }) {
+  const organizeMenus = useRef<OrganizeHandle>(null);
   const menuId = useId();
   const pickerId = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -1304,7 +2130,6 @@ function ProjectRow({
   };
 
   const icon = <ProjectIcon icon={project.icon} className="size-4" />;
-  const actionable = editable || upgradable || autonomous || !!onDelete;
   const tooltip =
     [runs.length > 0 && `${runs.length} ${runs.length === 1 ? "agent" : "agents"}`, host?.name]
       .filter(Boolean)
@@ -1340,8 +2165,8 @@ function ProjectRow({
           aria-current={selected ? "page" : undefined}
           title={tooltip}
           onClick={onOpen}
-          onContextMenu={actionable ? (e) => openOnContextMenu(e, actions.current) : undefined}
-          className={`${row} ${selected ? current : ""} ${actionable ? "group-has-[:focus-visible]/row:pr-8 group-hover/row:pr-8" : ""}`}
+          onContextMenu={(e) => openOnContextMenu(e, actions.current)}
+          className={`${row} ${selected ? current : ""} group-has-[:focus-visible]/row:pr-8 group-hover/row:pr-8`}
         >
           <span ref={iconSpot} data-project-icon className="grid shrink-0 place-items-center">
             {icon}
@@ -1354,7 +2179,7 @@ function ProjectRow({
           </span>
           <span
             data-status
-            className={`shrink-0 text-[11.5px] text-faint-foreground ${actionable ? "group-has-[:focus-visible]/row:hidden group-hover/row:hidden" : ""}`}
+            className="shrink-0 text-[11.5px] text-faint-foreground group-has-[:focus-visible]/row:hidden group-hover/row:hidden"
           >
             {badge ??
               (attention === "settled" ? (
@@ -1368,7 +2193,7 @@ function ProjectRow({
           </span>
         </button>
       )}
-      {actionable && renaming === undefined && (
+      {renaming === undefined && (
         <>
           <div className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-has-[:focus-visible]/row:opacity-100 group-hover/row:opacity-100">
             <button
@@ -1428,6 +2253,22 @@ function ProjectRow({
                 Autonomy…
               </button>
             )}
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={choose(() => organizeMenus.current?.open("section", actions.current))}
+            >
+              Move to section…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={choose(() => organizeMenus.current?.open("tags", actions.current))}
+            >
+              Tags…
+            </button>
             {onDelete && (
               <button
                 type="button"
@@ -1439,6 +2280,7 @@ function ProjectRow({
               </button>
             )}
           </Menu>
+          <OrganizeMenus ref={organizeMenus} rowKey={rowKey} onNewSection={onNewSection} />
         </>
       )}
       {/* Each pick saves at once; the picker stays open for the next. */}
@@ -1480,24 +2322,28 @@ function ProjectRow({
   );
 }
 
-/** A Project setting's dialog: its choice, then Cancel and `action`, which closes it and saves. */
+/** A setting's dialog: its choice, then Cancel and `action`, which closes it and saves. */
 function SettingDialog({
   ref,
   label,
   action = "Save",
   onSave,
+  onCancel,
   children,
 }: {
   ref: RefObject<HTMLDialogElement | null>;
   label: string;
   action?: string;
   onSave: () => void;
+  /** Runs when it closes without saving: Cancel or Escape. */
+  onCancel?: () => void;
   children: ReactNode;
 }) {
   return (
     <dialog
       ref={ref}
       aria-label={label}
+      onCancel={onCancel}
       className="m-auto w-[26rem] rounded-xl border border-border bg-surface text-foreground shadow-composer backdrop:bg-black/50"
     >
       {/* Save is the submit button, so Enter on a radio saves. */}
@@ -1513,7 +2359,10 @@ function SettingDialog({
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            onClick={() => ref.current?.close()}
+            onClick={() => {
+              ref.current?.close();
+              onCancel?.();
+            }}
             className="rounded-md px-3 py-1.5 text-[13px] hover:bg-hover"
           >
             Cancel
@@ -1561,8 +2410,8 @@ function RowHead({ repo, status }: { repo?: Repo; status: ReactNode }) {
  * The look of a thread's linked pull requests: that of the most common state among those read,
  * and the newest linked one on a tie.
  */
-function majorityLook(prs: PullRequests) {
-  const read = prs.urls.flatMap((url) => prs.get(url)?.pr ?? []);
+function majorityLook(prs: readonly (PullRequest | undefined)[]) {
+  const read = prs.flatMap((pr) => pr ?? []);
   let best: (typeof read)[number] | undefined;
   let top = 0;
   for (const pr of read) {
@@ -1574,12 +2423,14 @@ function majorityLook(prs: PullRequests) {
 
 /**
  * A thread's row (0033): its repo and status (what it asks of the user, or how long ago it was
- * prompted), its title, then its branch, linked pull requests (the number of one, or +N for more),
- * and provider. Resting on it shows its card; hovering or focusing it swaps the status for Snooze,
- * Archive, and more actions, which also open by right-clicking the row: native popovers, so Escape
- * and clicking away close them.
+ * prompted), its title, then its branch, tags, linked pull requests (the number of one, or +N for
+ * more), and provider. Compact, it's one line: its title, pull requests, and status. Resting on it
+ * shows its card; hovering or focusing it swaps the status for Snooze, Archive, and more actions,
+ * which also open by right-clicking the row: native popovers, so Escape and clicking away close
+ * them.
  */
 function ThreadRow({
+  rowKey,
   thread,
   hostId,
   device,
@@ -1590,6 +2441,10 @@ function ThreadRow({
   selected,
   badge,
   nested,
+  compact,
+  tags,
+  prUrls,
+  prs,
   snoozable,
   autoResumable,
   onOpen,
@@ -1599,9 +2454,12 @@ function ThreadRow({
   onOpenBeside,
   onFork,
   onAutoResume,
+  onNewSection,
   onRest,
   onLeave,
 }: {
+  /** Its key in the organizer: `${hostId}/${threadId}`. */
+  rowKey: string;
   thread: Thread;
   /** Its host, which a drag onto the composer names (PLX-378). */
   hostId: string;
@@ -1616,6 +2474,12 @@ function ThreadRow({
   badge?: ReactNode;
   /** Under its parent's row, which names the repo: its status goes beside its title instead. */
   nested?: boolean;
+  /** One line: its title, pull requests, and status. */
+  compact: boolean;
+  tags: string[];
+  /** Its linked pull requests' URLs, oldest first, and each as read. */
+  prUrls: readonly string[];
+  prs: readonly (PullRequest | undefined)[];
   /** Whether its plxd keeps seen and snooze state (`threadAttention`). */
   snoozable: boolean;
   /** Whether its plxd resumes runs after usage limits (`autoResume`, 0049). */
@@ -1630,6 +2494,8 @@ function ThreadRow({
   onFork?: (choice: ForkChoice) => Promise<RpcError | undefined>;
   /** Sets its run's auto-resume override, or clears it with undefined. */
   onAutoResume: (autoResume?: boolean) => void;
+  /** Makes a section and files it there. */
+  onNewSection: (rowKey: string) => void;
   onRest: (row: HTMLElement) => void;
   onLeave: () => void;
 }) {
@@ -1640,6 +2506,7 @@ function ThreadRow({
   const forkMenu = useRef<HTMLDivElement>(null);
   const snoozeMenu = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLButtonElement>(null);
+  const organizeMenus = useRef<OrganizeHandle>(null);
   const [custom, setCustom] = useState("");
   // Each menu's items render only while it's open: set before it shows, so its first item takes
   // focus, and cleared once it has hidden, so focus goes back to its button.
@@ -1655,10 +2522,17 @@ function ThreadRow({
     action();
   };
   const Logo = run?.backend ? (backendLogos[run.backend] ?? instanceLogo(run.backend)) : undefined;
-  // Read once, not polled: a row's state is as of when the sidebar loaded it.
-  const prs = usePullRequests(hostId, run?.id, run?.pullRequests ?? [], false, false);
   const prLook = majorityLook(prs);
-  const hasDetails = !!(run?.branch || prs.urls.length || Logo || device);
+  const hasDetails = !!(run?.branch || prUrls.length || tags.length || Logo || device);
+  const prMark = prUrls.length > 0 && (
+    <span
+      title={`${prUrls.length} linked pull ${prUrls.length === 1 ? "request" : "requests"}`}
+      className={`flex shrink-0 items-center gap-0.5 text-[11.5px] tabular-nums ${prLook.color}`}
+    >
+      <prLook.Icon aria-hidden className="size-3.5" />
+      <span>{prUrls.length > 1 ? `+${prUrls.length - 1}` : `#${numberOf(prUrls[0]!)}`}</span>
+    </span>
+  );
   const snoozedNow = !!thread.snoozedUntil && Date.parse(thread.snoozedUntil) > Date.now();
   const mainLabel = (
     <>
@@ -1700,16 +2574,19 @@ function ThreadRow({
           onLeave();
           dragThread(e.dataTransfer, hostId, thread.id);
         }}
-        className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left hover:bg-hover ${selected ? current : ""}`}
+        className={`flex w-full flex-col gap-0.5 rounded-lg px-2 text-left hover:bg-hover ${compact ? "py-1" : "py-1.5"} ${selected ? current : ""}`}
       >
-        {nested ? (
+        {nested || compact ? (
           <span className="flex w-full items-center gap-2 group-has-[:focus-visible]/row:pr-34 group-hover/row:pr-34">
+            {compact && !nested && <RepoIcon repo={repo} />}
             <span data-title className={`min-w-0 flex-1 truncate text-[13px] ${titleColor}`}>
               {title}
             </span>
+            {compact && prMark}
+            {/* Compact, a status shows only its mark, so the title keeps the room. */}
             <span
               data-status
-              className="shrink-0 text-[11.5px] text-faint-foreground group-has-[:focus-visible]/row:hidden group-hover/row:hidden"
+              className={`shrink-0 text-[11.5px] text-faint-foreground group-has-[:focus-visible]/row:hidden group-hover/row:hidden ${compact && !badge ? "[&>span]:text-[0px]" : ""}`}
             >
               {status}
             </span>
@@ -1722,20 +2599,15 @@ function ThreadRow({
             </span>
           </>
         )}
-        {hasDetails && (
+        {hasDetails && !compact && (
           <span className="flex w-full items-center gap-2 text-[11.5px] text-faint-foreground">
             <span className="min-w-0 flex-1 truncate">{run?.branch}</span>
-            {prs.urls.length > 0 && (
-              <span
-                title={`${prs.urls.length} linked pull ${prs.urls.length === 1 ? "request" : "requests"}`}
-                className={`flex shrink-0 items-center gap-0.5 tabular-nums ${prLook.color}`}
-              >
-                <prLook.Icon aria-hidden className="size-3.5" />
-                <span>
-                  {prs.urls.length > 1 ? `+${prs.urls.length - 1}` : `#${numberOf(prs.urls[0]!)}`}
-                </span>
+            {tags.map((t) => (
+              <span key={t} className="shrink-0 rounded bg-hover px-1">
+                #{t}
               </span>
-            )}
+            ))}
+            {prMark}
             {device?.icon && (
               <span
                 title={device.name}
@@ -1878,6 +2750,22 @@ function ThreadRow({
             <button type="button" role="menuitem" className={menuItem} onClick={choose(onArchive)}>
               {thread.archived ? "Unarchive" : "Archive"}
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={choose(() => organizeMenus.current?.open("section", actions.current))}
+            >
+              Move to section…
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={choose(() => organizeMenus.current?.open("tags", actions.current))}
+            >
+              Tags…
+            </button>
             {onFork && run && (
               // Its latest turn forks once it ends; Fork's own menu opens under the actions button.
               <button
@@ -1919,6 +2807,7 @@ function ThreadRow({
           </>
         )}
       </Menu>
+      <OrganizeMenus ref={organizeMenus} rowKey={rowKey} onNewSection={onNewSection} />
       {onFork && run && (
         <ForkMenu
           ref={forkMenu}

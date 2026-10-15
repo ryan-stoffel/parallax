@@ -169,16 +169,6 @@ export function GeneralSettings() {
       <NewThreads />
       <Section title="Organization">
         <Row
-          title="Working section"
-          description="While a thread is working, list it under Working, above Archived. Off keeps it in Threads."
-        >
-          <Switch
-            label="Working section"
-            checked={sidebar.workingSection}
-            onChange={(workingSection) => setSidebar({ workingSection })}
-          />
-        </Row>
-        <Row
           title="Archive pages"
           description={`Show ${archivePageSize} archived threads at a time, with Show more for the rest. Off lists them all.`}
         >

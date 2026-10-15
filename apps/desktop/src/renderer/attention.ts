@@ -58,8 +58,8 @@ export function runAttention(run: AgentRun, asks: number): Attention {
 /** The side panel's order for a Project's children (0042). */
 export const childOrder: Attention[] = ["needsYou", "working", "done", "failed"];
 
-// Most urgent first: what waits on the user, then news, then work still going.
-const urgency: Attention[] = [
+/** Most urgent first: what waits on the user, then news, then work still going. */
+export const urgency: Attention[] = [
   "needsYou",
   "failed",
   "done",

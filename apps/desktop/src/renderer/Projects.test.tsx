@@ -24,7 +24,7 @@ import type {
   Thread,
 } from "../protocol/generated/protocol";
 import { App } from "./App";
-import { collapsedProjects, collapsedThreads } from "./Sidebar";
+import { organizer, organizerDefaults } from "./organize";
 import { sidebarDefaults, sidebarPrefs } from "./sidebarPrefs";
 import { fakeWatch } from "./fakeWatch";
 
@@ -95,8 +95,7 @@ beforeEach(() => {
   request.mockClear();
   localStorage.clear();
   sidebarPrefs.set(sidebarDefaults);
-  collapsedProjects.set(false);
-  collapsedThreads.set(false);
+  organizer.set(organizerDefaults);
   popoverSources = [];
   listeners = new Set();
   capabilities = {};
@@ -712,8 +711,8 @@ test("the Workspace menu searches every host's repositories, Enter picks the fir
   expect(document.activeElement?.textContent).toBe("parallax");
 });
 
-const projectsList = () =>
-  document.querySelector<HTMLElement>('#sidebar ul[aria-label="Projects"]')!;
+// The sidebar's lists: Projects, or Needs you for one that asks.
+const projectsList = () => document.querySelector<HTMLElement>("#sidebar")!;
 /** A Project's row in the sidebar, by its name. */
 const projectRow = (name: string) =>
   [...projectsList().querySelectorAll<HTMLLIElement>('li[data-kind="project"]')].find((li) =>
@@ -771,7 +770,7 @@ test("Rename edits a Project's name in its row: Enter or leaving the field saves
   );
   expect(
     [...projectRow("ember").querySelectorAll('[role="menuitem"]')].map((b) => b.textContent),
-  ).toEqual(["Rename", "Change icon"]);
+  ).toEqual(["Rename", "Change icon", "Move to section…", "Tags…"]);
   // Right-clicking the row opens the same menu: on the button's release where it comes while the
   // button is down (macOS, Linux), since the release would close a menu shown before it.
   const opened = vi.fn();
@@ -1100,16 +1099,12 @@ test("Create Project's icon opens the picker, project/create sends the chosen ic
   expect(dialogIcon()).toEqual(["layers", "text-accent"]);
 });
 
-test("without projectEdit, a Project row has no actions and Create Project's icon is no button, and nothing sends an icon", async () => {
+test("without projectEdit, a Project row's actions only organize it, Create Project's icon is no button, and nothing sends an icon", async () => {
   await renderApp();
-  expect(projectRow("ember").querySelector('button[aria-label="Project actions"]')).toBeNull();
-  expect(projectRow("ember").querySelector('[role="menu"]')).toBeNull();
+  expect(
+    [...projectRow("ember").querySelectorAll('[role="menuitem"]')].map((b) => b.textContent),
+  ).toEqual(["Move to section…", "Tags…"]);
   expect(iconPicker(projectRow("ember"))).toBeNull();
-  const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-  act(() => void rowButton("ember").dispatchEvent(contextMenu));
-  expect(contextMenu.defaultPrevented).toBe(false);
-  // The age stays put on hover and focus.
-  expect(rowButton("ember").querySelector("[data-status]")!.className).not.toContain("invisible");
 
   await openNewProject();
   expect(iconButton()).toBeNull();
@@ -2184,7 +2179,7 @@ test("Threads collapses like Projects and stays collapsed after a reload", async
   expect(threadTitles()).toEqual(["Fix the flaky test"]);
 });
 
-test("a working thread moves to Working with its children, then back to Threads when it finishes", async () => {
+test("a working thread stays in Threads with its children, its status on its row", async () => {
   const running: Thread = {
     id: "t-run",
     repo: parallax.id,
@@ -2230,47 +2225,15 @@ test("a working thread moves to Working with its children, then back to Threads 
   });
   capabilities = { threadLineage: {} };
   await renderApp();
-  expect(drawer("Working")!.open).toBe(true);
-  expect(drawerTitles("Working")).toEqual(["Ship the sidebar"]);
-  expect(threadTitles()).toEqual(["Read the docs"]);
-  expect(document.querySelector("#sidebar")!.textContent).not.toContain("No threads yet");
-
+  expect(drawer("Working")).toBeUndefined();
+  expect(threadTitles()).toEqual(["Ship the sidebar", "Read the docs"]);
+  expect(statusOf("Ship the sidebar")).toContain("Working");
   await click(
-    [...drawer("Working")!.querySelectorAll("button")].find((b) =>
+    [...document.querySelectorAll("#sidebar button")].find((b) =>
       b.textContent?.startsWith("1 thread"),
     ),
   );
-  expect(drawerTitles("Working")).toEqual(["Ship the sidebar", "Write the notes"]);
-
-  await act(async () =>
-    deliver({
-      type: "event",
-      event: {
-        subscription: "s-1",
-        seq: 8,
-        time: "2026-09-29T12:10:00Z",
-        event: {
-          kind: "agent.updated",
-          runId: running.id,
-          state: {
-            status: "completed",
-            accountId: "claude",
-            updatedAt: "2026-09-29T12:10:00Z",
-          },
-        },
-      },
-    }),
-  );
-  await settle();
-  expect(drawer("Working")).toBeUndefined();
-  // The group stays open, so the child comes back with its parent.
   expect(threadTitles()).toEqual(["Ship the sidebar", "Write the notes", "Read the docs"]);
-
-  sidebarPrefs.set({ ...sidebarDefaults, workingSection: false });
-  act(() => unmount());
-  await renderApp();
-  expect(drawer("Working")).toBeUndefined();
-  expect(threadTitles()).toEqual(["Ship the sidebar", "Read the docs"]);
   // Finishing the run notifies, and the app keeps that notice for the next test.
   const closeToast = () =>
     document.querySelector<HTMLButtonElement>('[aria-label="Notifications"] [aria-label="Close"]');
@@ -2522,13 +2485,15 @@ test("search, the repo filter, and Mod+number cover both sections, and a collaps
   const repoChoice = (name: string) =>
     [
       ...document.querySelectorAll<HTMLElement>(
-        '#sidebar [role="menu"][aria-label="Repos"] [role="menuitemradio"]',
+        '#sidebar [role="menu"][aria-label="Repos"] [role^="menuitem"]',
       ),
     ].find((b) => b.textContent === name);
-  // Neither Project's folder is a listed repository.
+  // Neither Project's folder is a listed repository. Each choice toggles, so a View shows any set.
   await click(repoChoice("No repo"));
   expect(sidebarTitles()).toEqual(["photon", "ember"]);
   await click(repoChoice("parallax"));
+  expect(sidebarTitles()).toEqual(["photon", "ember", "Fix the flaky test"]);
+  await click(repoChoice("No repo"));
   expect(sidebarTitles()).toEqual(["Fix the flaky test"]);
   await click(repoChoice("All repos"));
 
@@ -2546,6 +2511,56 @@ test("search, the repo filter, and Mod+number cover both sections, and a collaps
   expect(crumbs()).toEqual(["This Mac", "parallax", "Fix the flaky test"]);
 });
 
+test("New section names a section in place, a row's menu files it there and tags it, and a tag filters the View (PLX-789)", async () => {
+  withThread();
+  await renderApp();
+  await click(document.querySelector('#sidebar button[aria-label="New section"]'));
+  const name = document.querySelector<HTMLInputElement>(
+    '#sidebar input[aria-label="Section name"]',
+  )!;
+  typeInto(name, "Release");
+  await act(async () => {
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(sectionHeadings()).toEqual(["Release", "Projects", "Threads"]);
+
+  await click(menuItem("ember", "Move to section…"));
+  await click(
+    [...projectRow("ember").querySelectorAll('[role="menuitemradio"]')].find(
+      (b) => b.textContent === "Release",
+    ),
+  );
+  expect(sidebarTitles()).toEqual(["ember", "photon", "Fix the flaky test"]);
+
+  await click(menuItem("ember", "Tags…"));
+  const tag = projectRow("ember").querySelector<HTMLInputElement>('input[aria-label="New tag"]')!;
+  typeInto(tag, "#client");
+  await act(async () => {
+    tag.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await click(
+    [
+      ...document.querySelectorAll(
+        '#sidebar [role="menu"][aria-label="View options"] [role="menuitemcheckbox"]',
+      ),
+    ].find((b) => b.textContent === "#client"),
+  );
+  expect(sidebarTitles()).toEqual(["ember"]);
+  await click(document.querySelector('#sidebar button[aria-label="Stop filtering by #client"]'));
+  expect(sidebarTitles()).toEqual(["ember", "photon", "Fix the flaky test"]);
+
+  // Deleting the section files its rows in none.
+  await click(
+    [
+      ...document.querySelectorAll(
+        '#sidebar [role="menu"][aria-label="Section actions"] [role="menuitem"]',
+      ),
+    ].find((b) => b.textContent === "Delete section"),
+  );
+  expect(sectionHeadings()).toEqual(["Projects", "Threads"]);
+  expect(sidebarTitles()).toEqual(["photon", "ember", "Fix the flaky test"]);
+});
+
 test("Delete… asks first, shows plxd's error in the dialog, then deletes the open Project and leaves its page", async () => {
   capabilities = { projectEdit: {}, projectDelete: {} };
   withThread();
@@ -2557,7 +2572,7 @@ test("Delete… asks first, shows plxd's error in the dialog, then deletes the o
   expect(crumbs()).toEqual(["This Mac", "ember"]);
   expect(
     [...projectRow("ember").querySelectorAll('[role="menuitem"]')].map((b) => b.textContent),
-  ).toEqual(["Rename", "Change icon", "Delete…"]);
+  ).toEqual(["Rename", "Change icon", "Move to section…", "Tags…", "Delete…"]);
   expect(menuItem("ember", "Delete…")!.className).toContain("text-danger");
 
   await click(menuItem("ember", "Delete…"));
@@ -2983,7 +2998,9 @@ test("with spaces, a Space's row in the Repos filter renames and deletes it, and
   // Filtered to the Space, deleting it shows every repo again.
   const trigger = () => document.querySelector('#sidebar [aria-label^="Repos:"]')!;
   await click(
-    [...filter().querySelectorAll('[role="menuitemradio"]')].find((b) => b.textContent === "Notes"),
+    [...filter().querySelectorAll('[role="menuitemcheckbox"]')].find(
+      (b) => b.textContent === "Notes",
+    ),
   );
   expect(trigger().getAttribute("aria-label")).toBe("Repos: Notes");
   await click(press("Delete Notes"));

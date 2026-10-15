@@ -1261,26 +1261,18 @@ describe("on a plxd with providers", () => {
   });
 });
 
-test("General's sidebar switches turn the Working section and archive pages off", async () => {
+test("General's sidebar switch turns archive pages off", async () => {
   sidebarPrefs.set(sidebarDefaults);
   window.parallax.openTargets = async () => [];
   window.parallax.version = async () => "1.2.3";
   await renderSettings("general");
-  const working = document.querySelector<HTMLButtonElement>(
-    '[role="switch"][aria-label="Working section"]',
-  )!;
   const pages = document.querySelector<HTMLButtonElement>(
     '[role="switch"][aria-label="Archive pages"]',
   )!;
-  expect(working.getAttribute("aria-checked")).toBe("true");
   expect(pages.getAttribute("aria-checked")).toBe("true");
-  await click(working);
   await click(pages);
-  expect(sidebarPrefs.get()).toEqual({ workingSection: false, pageArchived: false });
-  expect(JSON.parse(localStorage.getItem("parallax.sidebar")!)).toEqual({
-    workingSection: false,
-    pageArchived: false,
-  });
+  expect(sidebarPrefs.get()).toEqual({ pageArchived: false });
+  expect(JSON.parse(localStorage.getItem("parallax.sidebar")!)).toEqual({ pageArchived: false });
   sidebarPrefs.set(sidebarDefaults);
 });
 

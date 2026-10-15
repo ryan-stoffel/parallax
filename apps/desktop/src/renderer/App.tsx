@@ -55,7 +55,15 @@ import {
   useSnoozeAlarms,
   useThreadAlarms,
 } from "./alarms";
-import { ProjectIcon, RepoIcon, SettingsNav, settingsNames, Sidebar, ThreadList } from "./Sidebar";
+import {
+  ProjectIcon,
+  RepoIcon,
+  SettingsNav,
+  settingsNames,
+  Sidebar,
+  SidebarRail,
+  ThreadList,
+} from "./Sidebar";
 import { useThemePreference } from "./theme";
 import type { ThreadLinks } from "./threadContext";
 import { useAppearanceEffects } from "./appearance";
@@ -143,6 +151,8 @@ export function App() {
     setSettingsHost(hostId);
   };
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // While the sidebar is hidden, whether it shows over the main pane from the rail.
+  const [peek, setPeek] = useState(false);
   // Keep each host's chats independent when switching between them.
   const [openPanels, setOpenPanels] = useState<Record<string, boolean>>({});
   const panelKey = JSON.stringify([
@@ -700,6 +710,33 @@ export function App() {
     sidePanelOpen ? "" : "window-controls-inset",
   ].join(" ");
 
+  // The sidebar's contents, in the sidebar or, while it's hidden, over the main pane from the rail.
+  const sidebarBody = settings ? (
+    <SettingsNav
+      section={settings}
+      onSection={(section) => openSettings(section)}
+      onBack={() => setSettings(null)}
+    />
+  ) : (
+    <ThreadList
+      hosts={listed}
+      host={host}
+      selection={selection}
+      onSelect={openOnHost}
+      onOpenProject={openProject}
+      onOpenSettings={openSettings}
+      onOpenPullRequests={() => {
+        setSettings(null);
+        setPrsOpen(true);
+      }}
+      onDelete={deleteThread}
+      onNewThread={() => picker.current?.showModal()}
+      split={split}
+      onOpenBeside={openBeside}
+      onClosePane={closePane}
+    />
+  );
+
   return (
     <div className="flex h-full">
       {hosts.map((h) => (
@@ -715,39 +752,40 @@ export function App() {
         onPick={newThread}
         onPickElsewhere={pickRepoOn}
       />
-      <Sidebar
-        width={leftWidth}
-        onResize={(width) => resizePanel(0, width)}
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        onNewThread={() => newThread()}
-      >
-        {settings ? (
-          <SettingsNav
-            section={settings}
-            onSection={(section) => openSettings(section)}
-            onBack={() => setSettings(null)}
-          />
-        ) : (
-          <ThreadList
-            hosts={listed}
-            host={host}
-            selection={selection}
-            onSelect={openOnHost}
-            onOpenProject={openProject}
-            onOpenSettings={openSettings}
-            onOpenPullRequests={() => {
-              setSettings(null);
-              setPrsOpen(true);
+      {sidebarOpen ? (
+        <Sidebar
+          width={leftWidth}
+          onResize={(width) => resizePanel(0, width)}
+          open
+          onClose={() => setSidebarOpen(false)}
+          onNewThread={() => newThread()}
+        >
+          {sidebarBody}
+        </Sidebar>
+      ) : (
+        <SidebarRail
+          hosts={listed}
+          host={host}
+          selection={selection}
+          onSelect={openOnHost}
+          onNewThread={() => picker.current?.showModal()}
+          peek={peek}
+          onPeek={setPeek}
+        >
+          <Sidebar
+            width={requestedWidths[0]}
+            open
+            overlay
+            onClose={() => {
+              setPeek(false);
+              setSidebarOpen(true);
             }}
-            onDelete={deleteThread}
-            onNewThread={() => picker.current?.showModal()}
-            split={split}
-            onOpenBeside={openBeside}
-            onClosePane={closePane}
-          />
-        )}
-      </Sidebar>
+            onNewThread={() => newThread()}
+          >
+            {sidebarBody}
+          </Sidebar>
+        </SidebarRail>
+      )}
 
       {/* An expanded side panel takes the main pane's place. */}
       <OpenDocumentContext value={openDoc}>
