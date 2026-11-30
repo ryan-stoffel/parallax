@@ -51,7 +51,7 @@ jobs:
           else
             echo mobile=false >> "$GITHUB_OUTPUT"
           fi
-          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|crates/parallax-(browser-tls|pin)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|daemon/|crates/|sidecar/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
           if grep -qE "$hosted_inputs" "$RUNNER_TEMP/changed"; then
             echo hosted=true >> "$GITHUB_OUTPUT"
           else
@@ -376,7 +376,7 @@ jobs:
   # fails when it bundles Clerk's SDK, loads a script from another origin, or holds the other
   # build's OAuth client id. Then the staging build runs in Chromium under its own CSP, through a
   # routed relay to the plxd job's Linux plxd, and fails on any refusal (PLX-1657). Only when the
-  # PR changes the renderer or the browser's TLS.
+  # PR changes the renderer, the browser's TLS, or plxd, which the test runs.
   hosted:
     needs: [changes, plxd]
     if: needs.changes.outputs.hosted == 'true'

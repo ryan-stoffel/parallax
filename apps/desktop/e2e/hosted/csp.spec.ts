@@ -15,9 +15,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
-import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import {
+  _electron,
+  expect,
+  test,
+  type ConsoleMessage,
+  type ElectronApplication,
+  type Page,
+  type Worker,
+} from "@playwright/test";
 
-import { HOSTED_BUILDS } from "../../src/renderer/hosted/builds";
+import { HOSTED_BUILDS, hostedCsp } from "../../src/renderer/hosted/builds";
 import { stopServe } from "../launch";
 
 // The hosted browser client against its own CSP (0108, PLX-1657): the staging build from
@@ -113,6 +121,8 @@ let browser: ElectronApplication;
 let page: Page;
 /** Every CSP violation the page or a worker reported. */
 const violations: string[] = [];
+/** The page's workers, whose own violation events are read at the end. */
+const workers: Worker[] = [];
 
 test.beforeAll(async () => {
   if (!existsSync(path.join(site, "index.html")))
@@ -184,11 +194,27 @@ esac
     env: env as Record<string, string>,
   });
   page = await browser.firstWindow();
-  // Chromium logs each refusal, a worker's too. Its note that a meta tag can't carry
-  // `frame-ancestors` isn't one: the Worker's header does (0108).
-  page.on("console", (message) => {
+  // Chromium logs each refusal. Its note that a meta tag can't carry `frame-ancestors` isn't one:
+  // the Worker's header does (0108).
+  const refusal = (message: ConsoleMessage) => {
     if (/Refused to|violates the following Content Security Policy/.test(message.text()))
       violations.push(message.text());
+  };
+  page.on("console", refusal);
+  // A worker has its own console and its own violation events. Its listener starts once Playwright
+  // sees the worker, so a refusal while its script first runs shows only on its console.
+  page.on("worker", (worker) => {
+    workers.push(worker);
+    worker.on("console", refusal);
+    void worker
+      .evaluate(() => {
+        const scope = self as unknown as { refused: string[] };
+        scope.refused = [];
+        self.addEventListener("securitypolicyviolation", (e) =>
+          scope.refused.push(`worker ${e.effectiveDirective} refused ${e.blockedURI}`),
+        );
+      })
+      .catch(() => {});
   });
   const context = browser.context();
   await context.exposeFunction("reportViolation", (v: string) => violations.push(v));
@@ -300,6 +326,11 @@ function pdf(): Buffer {
  */
 async function signIn(): Promise<void> {
   await page.goto(`${build.origin}/`);
+  // The policy in force is exactly the build's, so a missing or changed tag fails here.
+  await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute(
+    "content",
+    hostedCsp(build),
+  );
   // The first load makes the key and asks for a link from a device the user already uses.
   const keyed = () =>
     page.evaluate(
@@ -457,5 +488,15 @@ test("the hosted client runs under its own CSP with nothing refused", async () =
   await expect.poll(accent).toBe("#e0457b");
   await page.screenshot({ path: test.info().outputPath("hosted-theme.png") });
 
+  // pdf.js's worker, at least, is still running and was listening.
+  let listening = 0;
+  for (const worker of workers) {
+    const refused = await worker
+      .evaluate(() => (self as unknown as { refused?: string[] }).refused)
+      .catch(() => undefined);
+    if (refused) listening++;
+    violations.push(...(refused ?? []));
+  }
+  expect(listening).toBeGreaterThan(0);
   expect(violations).toEqual([]);
 });
