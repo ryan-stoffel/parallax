@@ -1935,6 +1935,8 @@ export function Composer({
     content: initial?.doc,
     // Pasted text arrives as typed, never reformatted.
     enablePasteRules: false,
+    // Its stylesheet is in index.css: the <style> it would write, the hosted client's CSP refuses.
+    injectCSS: false,
     onUpdate: ({ editor, transaction }) => {
       if (!transaction.getMeta("recall")) recalled.current = undefined;
       setText(toMarkdown(editor.state.doc, { imageName }));

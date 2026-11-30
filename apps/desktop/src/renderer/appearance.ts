@@ -2,6 +2,7 @@ import { useLayoutEffect } from "react";
 
 import { needsTransparentWindow, type WindowMaterial } from "../preload/bridge";
 import { merged, stored } from "./stored";
+import { adopt, sheetOf } from "./styleSheets";
 import {
   customColorsCss,
   themeCss,
@@ -325,15 +326,12 @@ export function applyAppearance(appearance: Appearance, onboarding = false) {
 export function useAppearanceEffects(onboarding = false) {
   const current = useAppearance();
   const added = useAddedThemes();
-  // After index.css in <head>, so a theme's tokens win over Parallax's. Changed colors win over
+  // Adopted after index.css, so a theme's tokens win over Parallax's. Changed colors win over
   // both (customColorsCss).
   useLayoutEffect(() => {
     const modes: Record<string, Mode> = { "parallax-light": "light", "parallax-dark": "dark" };
     for (const t of added.flatMap((e) => e.themes)) modes[t.id] = t.mode;
-    const style = document.createElement("style");
-    style.textContent = `${themeCss(added)}\n${customColorsCss(current.colors, modes)}`;
-    document.head.append(style);
-    return () => style.remove();
+    return adopt(sheetOf(`${themeCss(added)}\n${customColorsCss(current.colors, modes)}`));
   }, [added, current.colors]);
   // Layout effect, so the first paint already has the saved appearance.
   useLayoutEffect(() => {
