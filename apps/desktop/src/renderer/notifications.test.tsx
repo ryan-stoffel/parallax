@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { AgentRun, Thread } from "../protocol/generated/protocol";
 import { useThreadAlarms } from "./alarms";
-import { Notifications } from "./notifications";
+import { Notifications, notify } from "./notifications";
 import type { HostThreads } from "./Sidebar";
 import { emptyThreads, idleThreads, type ThreadsState } from "./threads";
 
@@ -116,4 +116,32 @@ test("a thread waiting on the user as its host's list loads, or reloads, is not 
   rerender(<Alarms list={hosts(0, false)} />);
   rerender(<Alarms list={hosts(1, false)} />);
   expect(titles()).toEqual(["Thread needs your input"]);
+});
+
+test("notices show inside the modal dialog on top, which makes everything outside it inert", async () => {
+  // happy-dom has no :modal; an open dialog stands in for one.
+  vi.spyOn(HTMLDialogElement.prototype, "matches").mockImplementation(function (
+    this: HTMLDialogElement,
+  ) {
+    return this.open;
+  });
+  const stack = () => document.querySelector('[aria-label="Notifications"]')!;
+  render(<Notifications />);
+  act(() => notify({ tone: "info", title: "Copied" }));
+  expect(stack().closest("dialog")).toBeNull();
+
+  const settings = document.body.appendChild(document.createElement("dialog"));
+  await act(async () => settings.showModal());
+  expect(stack().parentElement).toBe(settings);
+  const nested = settings.appendChild(document.createElement("dialog"));
+  await act(async () => nested.showModal());
+  expect(stack().parentElement).toBe(nested);
+
+  // A dialog React removes while open keeps its open attribute.
+  await act(async () => nested.remove());
+  expect(stack().parentElement).toBe(settings);
+  await act(async () => settings.close());
+  expect(stack().closest("dialog")).toBeNull();
+  expect(titles()).toEqual(["Copied"]);
+  settings.remove();
 });
