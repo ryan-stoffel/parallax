@@ -132,8 +132,11 @@ function PageLink({ label, href, icon }: NoticeLink) {
 }
 
 // A manual popover sits in the top layer, above dialogs opened before it. The stack mounts only
-// while it has notices, or moves to another parent, so it shows once per mount.
-const show = (stack: HTMLDivElement | null) => stack?.showPopover();
+// while it has notices, or moves to another parent, so it shows once per mount. One that mounts in
+// a dialog removed in the same commit shows once it moves out.
+const show = (stack: HTMLDivElement | null) => {
+  if (stack?.isConnected) stack.showPopover();
+};
 
 const isModal = (node: Node): node is HTMLDialogElement =>
   node instanceof HTMLDialogElement && node.matches(":modal");
