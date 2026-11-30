@@ -1,6 +1,6 @@
 // @ts-check
-// `plx web verify` against a fake release and a fake site, which, as the Worker does, answers a
-// path with no file with index.html.
+// `plx web verify` against a fake release and a fake site, which, as the Worker does, answers /g
+// with guest.html and a path with no file with index.html.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -9,8 +9,9 @@ import { verify } from "../src/web.mjs";
 
 const csp = "default-src 'none'; frame-ancestors 'none'";
 const page = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp.replaceAll("'", "&#39;")}"><script src="/assets/app.js"></script>`;
+const guest = page.replace("<script", "<p>guest</p><script");
 /** @type {Record<string, string>} */
-const built = { "_headers": "/*\n  X: y\n", "assets/app.js": "console.log(1)", "index.html": page };
+const built = { "_headers": "/*\n  X: y\n", "_redirects": "/g /guest.html 200\n", "assets/app.js": "console.log(1)", "guest.html": guest, "index.html": page };
 const sha = (/** @type {string} */ text) => createHash("sha256").update(text).digest("hex");
 const manifest = Object.entries(built).map(([path, text]) => `${sha(text)}  ${path}\n`).join("");
 
@@ -23,8 +24,8 @@ const release = (tag, names, digest = sha(manifest)) => ({
 const ours = release("v2612.10101.10000", ["parallax-web-2612.10101.10000.sha256"]);
 const other = release("v2612.10202.10000", ["parallax-web-2612.10202.10000.sha256"], "0".repeat(64));
 
-/** The site as deployed: each file at its path, the manifest, and index.html everywhere else. */
-const live = { "/index.html": page, "/assets/app.js": built["assets/app.js"] ?? "", "/manifest.sha256": manifest };
+/** The site as deployed: each file at its path, the manifest, guest.html at /g, and index.html everywhere else. */
+const live = { "/index.html": page, "/guest.html": guest, "/g": guest, "/g/": guest, "/assets/app.js": built["assets/app.js"] ?? "", "/manifest.sha256": manifest };
 
 /**
  * Runs verify against a site serving `site` by path, `null` for a 404, with each path's CSP from
@@ -57,7 +58,7 @@ async function run(site, { tag, headers = {}, releases = [other, ours] } = {}) {
 test("a site serving exactly the release's files passes, and its manifest names the release", async () => {
   const { code, out } = await run(live);
   assert.equal(code, 0, out);
-  assert.match(out, /v2612\.10101\.10000's hosted client: all 7 paths match/);
+  assert.match(out, /v2612\.10101\.10000's hosted client: all 9 paths match/);
   assert.equal((await run(live, { tag: "v2612.10101.10000" })).code, 0);
 });
 
@@ -65,6 +66,15 @@ test("an extra oauth/callback.html served at the callback fails", async () => {
   const { code, out } = await run({ ...live, "/oauth/callback": "<script>steal(location.search)</script>" });
   assert.equal(code, 1);
   assert.match(out, /\/oauth\/callback isn't the release's page/);
+});
+
+test("/g serving index.html, or a CSP header unlike guest.html's own, fails", async () => {
+  const swapped = await run({ ...live, "/g": page });
+  assert.equal(swapped.code, 1);
+  assert.match(swapped.out, /\/g isn't the release's page/);
+  const weaker = await run(live, { headers: { "/g/": "default-src *" } });
+  assert.equal(weaker.code, 1);
+  assert.match(weaker.out, /\/g\/ sends the CSP header "default-src \*"/);
 });
 
 test("a changed file, a missing one, and a weaker CSP on one path are each reported", async () => {

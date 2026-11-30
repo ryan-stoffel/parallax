@@ -14,10 +14,11 @@ preview_urls = false
 
 # The production build, from a release. A path serves only the file at exactly that path:
 # `html_handling = "none"` turns off the mapping of `/x` to `x.html`, so an added `oauth/callback.html`
-# or `g.html` can't take over the pages that get the OAuth code and the guest secret. Any other
-# path, `/`, `/oauth/callback` where Clerk sends a sign-in back, and `/g` among them, serves
-# index.html. `_headers`, which scripts/finish.mjs writes, sets every response's headers, the CSP
-# included.
+# or `g.html` can't take over the pages that get the OAuth code and the guest secret. The one
+# explicit route is `/g` (and `/g/`), a guest link's page, which `_redirects` serves from guest.html
+# in place. Any other path, `/` and `/oauth/callback` where Clerk sends a sign-in back among them,
+# serves index.html. scripts/finish.mjs writes `_redirects` and `_headers`, which sets every
+# response's headers, the CSP included.
 [assets]
 directory = "./dist"
 html_handling = "none"

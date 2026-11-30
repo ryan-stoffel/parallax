@@ -1,9 +1,10 @@
 // @ts-check
 // `plx web verify`: whether the hosted browser client a site serves is a release's (0108). Each
 // release attaches `parallax-web-<version>.sha256`, every file's SHA-256 (web/manifest.mjs). This
-// fetches each of those files from the live site, and the pages a browser lands on (`/`, the OAuth
-// callback, the guest page, and a random path), which must be the release's index.html, and
-// checks that every response's CSP header is that page's own. It detects a swap after the fact,
+// fetches each of those files from the live site, and the pages a browser lands on, which must be
+// the release's guest.html at `/g` and its index.html at `/`, the OAuth callback, and a random
+// path. It checks that each page's CSP header is its own meta CSP, and every other response's is
+// index.html's. It detects a swap after the fact,
 // when someone runs it, and doesn't stop one. It sees an added file only at the paths it fetches,
 // and a version served only to some visitors can pass a check run from elsewhere.
 
@@ -14,10 +15,10 @@ import { fetchRelease, fetchReleases } from "./releases.mjs";
 export const WEB_ORIGIN = "https://app.parallax.codes";
 
 /** Files a build lists that the Worker reads rather than serves. */
-const NOT_SERVED = new Set(["_headers"]);
+const NOT_SERVED = new Set(["_headers", "_redirects"]);
 
-/** Where a browser lands, which the Worker answers with index.html (web/wrangler.toml). */
-const PAGES = ["/", "/oauth/callback", "/g"];
+/** Where a browser lands, and the page the Worker answers with there (web/builds.mjs, wrangler.toml). */
+const PAGES = { "/": "index.html", "/oauth/callback": "index.html", "/g": "guest.html", "/g/": "guest.html" };
 
 /**
  * @typedef {object} VerifyDeps
@@ -102,21 +103,23 @@ export async function verify({ url = WEB_ORIGIN, tag }, deps = realDeps) {
   const index = files.get("index.html");
   if (!index) throw new Error(`${asset.name} lists no index.html.`);
 
-  const pages = new Set([...PAGES, `/${randomUUID()}`]);
-  /** What each path must serve: every listed file, the manifest, and the pages as index.html. */
+  /** @type {Record<string, string>} */
+  const pageFiles = { ...PAGES, [`/${randomUUID()}`]: "index.html" };
+  const pages = new Set(Object.keys(pageFiles));
+  /** What each path must serve: every listed file, the manifest, and each page's file. */
   /** @type {[string, string][]} */
   const expected = [
     ...[...files].filter(([path]) => !NOT_SERVED.has(path)).map(([path, hash]) => /** @type {[string, string]} */ ([`/${path}`, hash])),
     ["/manifest.sha256", sha256(manifestText)],
-    ...[...pages].map((page) => /** @type {[string, string]} */ ([page, files.get(page.slice(1)) ?? index])),
+    ...Object.entries(pageFiles).map(([page, file]) => /** @type {[string, string]} */ ([page, files.get(file) ?? `${file} isn't in the release`])),
   ];
 
   /** @type {string[]} */
   const problems = [];
   /** @type {Map<string, string | null>} */
   const csp = new Map();
-  /** @type {string | undefined} */
-  let page;
+  /** Each page's own meta CSP, by path. @type {Map<string, string | undefined>} */
+  const own = new Map();
   /** @param {string} path @param {string} hash */
   const check = async (path, hash) => {
     try {
@@ -125,7 +128,7 @@ export async function verify({ url = WEB_ORIGIN, tag }, deps = realDeps) {
       if (!response.ok) return void problems.push(`${path} answers ${response.status}`);
       const body = await response.arrayBuffer();
       csp.set(path, response.headers.get("content-security-policy"));
-      if (path === "/") page = new TextDecoder().decode(body);
+      if (pages.has(path)) own.set(path, metaCsp(new TextDecoder().decode(body)));
       if (sha256(body) !== hash) problems.push(`${path} ${pages.has(path) ? "isn't the release's page" : "differs from the release"}`);
     } catch (error) {
       problems.push(`${path} couldn't be read: ${error instanceof Error ? error.message : error}`);
@@ -138,10 +141,12 @@ export async function verify({ url = WEB_ORIGIN, tag }, deps = realDeps) {
     }),
   );
 
-  // _headers isn't served, so every response's CSP header is checked against the page's own.
-  const policy = metaCsp(page ?? "");
-  for (const [path, header] of csp)
+  // _headers isn't served, so each page's CSP header is checked against its own meta CSP, and every
+  // other response's against index.html's.
+  for (const [path, header] of csp) {
+    const policy = own.has(path) ? own.get(path) : own.get("/");
     if (header !== policy) problems.push(`${path} sends the CSP header ${JSON.stringify(header)}, not the page's ${JSON.stringify(policy)}`);
+  }
 
   if (problems.length) {
     deps.log(`${origin} doesn't serve ${release.tag_name}'s hosted client:`);

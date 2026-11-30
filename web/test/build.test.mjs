@@ -1,5 +1,6 @@
 // What every response of the hosted client's Worker carries (0108), and, for each build that's
-// built and finished, that its `_headers`, its page's meta CSP, and its manifest agree with it.
+// built and finished, that its `_headers`, `_redirects`, both pages' meta CSP, and its manifest
+// agree with it.
 // CI's hosted job builds and finishes both before running this.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { HOSTED_BUILDS, hostedCsp } from "../../apps/desktop/src/renderer/hosted/builds.ts";
-import { BUILDS, distOf, headersFile, headersFor } from "../builds.mjs";
+import { BUILDS, distOf, headersFile, headersFor, redirectsFile } from "../builds.mjs";
 import { limitProblems, MANIFEST, manifestOf } from "../manifest.mjs";
 
 test("each build's headers are 0108's, with the build's own CSP", () => {
@@ -41,9 +42,11 @@ const metaCsp = (html) =>
 for (const name of BUILDS) {
   const dir = distOf(name);
   const finished = existsSync(join(dir, MANIFEST));
-  test(`the ${name} build's header CSP is its page's meta CSP, and its manifest is current`, { skip: !finished && `${dir} isn't built and finished` }, () => {
+  test(`the ${name} build's header CSP is each page's meta CSP, and its manifest is current`, { skip: !finished && `${dir} isn't built and finished` }, () => {
     assert.equal(readFileSync(join(dir, "_headers"), "utf8"), headersFile(name));
-    assert.equal(metaCsp(readFileSync(join(dir, "index.html"), "utf8")), headersFor(name)["Content-Security-Policy"]);
+    assert.equal(readFileSync(join(dir, "_redirects"), "utf8"), redirectsFile());
+    for (const page of ["index.html", "guest.html"])
+      assert.equal(metaCsp(readFileSync(join(dir, page), "utf8")), headersFor(name)["Content-Security-Policy"], page);
     assert.equal(readFileSync(join(dir, MANIFEST), "utf8"), manifestOf(dir));
     assert.deepEqual(limitProblems(dir), []);
   });
