@@ -2,9 +2,13 @@
 // only from a link a device the user already uses made (`#connect=<hostId>`), never from the
 // relay's list, which supplies only its name, and counts only once the user confirms its code.
 // Until then the page sends nothing but its sign-in, and the app's code, with anything it could
-// render, isn't loaded.
+// render, isn't loaded. Further computers come from the `approvedHosts` of computers reached
+// before, by pinned host id. Opening one loads the page anew, so its code shows here too, before
+// the app's code and any document preview it renders (PLX-1655).
 
 import { msg } from "../../i18n";
+import type { HostedComputer } from "../../preload/bridge";
+import type { AccessState } from "../../protocol/generated/protocol";
 import type { Action, Screen } from "./Boot";
 import type { HostedBuild } from "./builds";
 import { Refused, type Listed } from "./wire";
@@ -47,6 +51,78 @@ const MIN_LEFT_MS = 60_000;
 
 const HOST_ID = /^[A-Za-z0-9_-]{43}$/;
 
+/** Whether the browser reached `hostId` before, or a computer it reached names it in `approvedHosts`. */
+export const trusted = (kept: Kept, hostId: string) =>
+  Object.hasOwn(kept.hosts, hostId) ||
+  Object.entries(kept.hosts).some(
+    ([id, host]) => id !== hostId && host.approvedHosts?.includes(hostId),
+  );
+
+/**
+ * Puts `state`'s `approvedHosts`, never its `allowedHosts`, beside reached computer `hostId` in
+ * `kept`. Answers whether it did: only a computer this browser reached vouches for others.
+ */
+export function withApprovedHosts(
+  kept: Kept,
+  hostId: string,
+  state: Pick<AccessState, "approvedHosts">,
+): boolean {
+  const reached = kept.hosts[hostId];
+  if (!reached || !Array.isArray(state.approvedHosts)) return false;
+  const approvedHosts = state.approvedHosts.filter((id) => HOST_ID.test(id) && id !== hostId);
+  kept.hosts[hostId] = { ...reached, approvedHosts };
+  return true;
+}
+
+/**
+ * The computers the hosted client offers (0108): those it reached and those their `approvedHosts`
+ * name, never `allowedHosts`, by pinned host id. The relay's list says only which are online and
+ * their names, and one it lists alone isn't offered. One it doesn't list can't be reached either.
+ */
+export function computersOf(kept: Kept, current: string, listed: Listed[]): HostedComputer[] {
+  const ids = new Set(Object.keys(kept.hosts));
+  for (const host of Object.values(kept.hosts))
+    for (const id of host.approvedHosts ?? []) if (HOST_ID.test(id)) ids.add(id);
+  return listed
+    .filter((host) => ids.has(host.hostId))
+    .map(({ hostId, name, online }) => ({
+      hostId,
+      name: name || kept.hosts[hostId]?.name || "",
+      online,
+      current: hostId === current,
+      signIn: hostId !== current && !kept.hosts[hostId]?.session,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What opening another computer runs on. */
+export interface OpenEnv {
+  load(): Promise<Kept>;
+  /** Loads the page anew at `path`, as `/#connect=<hostId>`. */
+  reload(path: string): void;
+  /** Leaves the page for `url`, as for Clerk's sign-in. */
+  navigate(url: string): void;
+  authorizeUrl(connect: string): Promise<string>;
+  now(): number;
+}
+
+/**
+ * Opens `hostId` in place of the computer the app shows, if the hosted client offers it. The page
+ * always loads anew, so a code to confirm shows before the app does. One with no session here
+ * signs in through Clerk first, unless the token is fresh enough for plxd, since each computer
+ * takes only a sign-in made within the last minute.
+ */
+export async function openComputer(env: OpenEnv, hostId: string): Promise<void> {
+  const kept = await env.load();
+  if (!HOST_ID.test(hostId) || !trusted(kept, hostId)) return;
+  const token = kept.token;
+  const now = env.now();
+  const usable = !!token && token.expiresAt - now > MIN_LEFT_MS;
+  const fresh = usable && now - token.issuedAt <= FRESH_MS;
+  if ((usable && kept.hosts[hostId]?.session) || fresh) env.reload(`/#connect=${hostId}`);
+  else env.navigate(await env.authorizeUrl(hostId));
+}
+
 /** The host id a `#connect=<hostId>` link names, if any. */
 export const linkedHost = (hash: string): string | undefined => /^#connect=(.*)$/.exec(hash)?.[1];
 
@@ -80,7 +156,7 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
     connect = linkedHost(env.url.hash);
     if (connect !== undefined) env.replaceUrl("/");
   }
-  const hostId = connect ?? Object.keys(kept.hosts)[0];
+  const hostId = connect ?? kept.last ?? Object.keys(kept.hosts)[0];
   if (hostId === undefined) {
     void env.show({ kind: "link" });
     return undefined;
@@ -89,11 +165,17 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
   const confirmed = kept.hosts[hostId];
   const now = env.now();
   const token = kept.token && kept.token.expiresAt - now > MIN_LEFT_MS ? kept.token : undefined;
-  if (confirmed?.session && token)
+  if (confirmed?.session && token) {
+    if (kept.last !== hostId) await env.save({ ...kept, last: hostId });
     return { hostId, name: confirmed.name, session: confirmed.session };
+  }
   // A sign-in at a computer needs a token issued within the last minute.
   if (!token || now - token.issuedAt > FRESH_MS) {
-    if ((await env.show({ kind: "signIn", again: !!kept.token })) !== "signIn") return undefined;
+    // The token still works at the computers that gave it a session, but not for a new one.
+    const further =
+      !!token && Object.entries(kept.hosts).some(([id, host]) => id !== hostId && host.session);
+    const screen: Screen = { kind: "signIn", again: !!kept.token, ...(further && { further }) };
+    if ((await env.show(screen)) !== "signIn") return undefined;
     env.navigate(await env.authorizeUrl(hostId));
     return undefined;
   }
@@ -110,7 +192,7 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
       hostId,
       token.token,
       env.label,
-      !!confirmed,
+      trusted(kept, hostId),
     );
     let session: string;
     if ("session" in signed) session = signed.session;
@@ -126,7 +208,8 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
       void env.show({ kind: "waiting", name });
       session = await signed.allowed();
     }
-    kept.hosts = { ...kept.hosts, [hostId]: { name, session } };
+    kept.hosts = { ...kept.hosts, [hostId]: { ...confirmed, name, session } };
+    kept.last = hostId;
     await env.save(kept);
     return { hostId, name, session };
   } catch (error) {

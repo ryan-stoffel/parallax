@@ -4,10 +4,13 @@ import { ParallaxMark } from "../logos";
 import { Button } from "../ui/controls";
 import { Spinner } from "../ui/marks";
 
-/** What the hosted client shows before the app: each step of reaching the first computer. */
+/**
+ * What the hosted client shows before the app: each step of reaching a computer. `further` signs
+ * in for a computer beyond those the token already reached.
+ */
 export type Screen =
   | { kind: "link" }
-  | { kind: "signIn"; again: boolean }
+  | { kind: "signIn"; again: boolean; further?: boolean }
   | { kind: "connecting"; name?: string }
   | { kind: "compare"; name: string; code: string }
   | { kind: "waiting"; name: string }
@@ -51,9 +54,15 @@ function Step({ screen, act }: { screen: Screen; act: (action: Action) => void }
         <>
           <h1 className={heading}>{t("Sign in to Parallax")}</h1>
           <p className={body}>
-            {screen.again
-              ? t("Your sign-in ended. Sign in again to reach your computers from this browser.")
-              : t("Sign in with your Parallax account to reach your computers from this browser.")}
+            {screen.further
+              ? t(
+                  "Each of your computers takes only a sign-in made within the last minute. Sign in again to reach this one.",
+                )
+              : screen.again
+                ? t("Your sign-in ended. Sign in again to reach your computers from this browser.")
+                : t(
+                    "Sign in with your Parallax account to reach your computers from this browser.",
+                  )}
           </p>
           <Button variant="primary" className="mt-6" onClick={() => act("signIn")}>
             {t("Sign in")}

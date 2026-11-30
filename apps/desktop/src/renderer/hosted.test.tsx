@@ -4,26 +4,43 @@ import { expect, test, vi } from "vite-plus/test";
 import type { Screen } from "./hosted/Boot";
 import { HOSTED_BUILDS } from "./hosted/builds";
 import type { Reached } from "./hosted/flow";
+import type { Kept } from "./hosted/store";
 
 // PLX-1656: a document preview's CSS can't restyle the code on the first computer's confirm
 // screen, since nothing that renders a preview has loaded while that screen shows. Each module
-// below records when it loads.
-const loaded = vi.hoisted(() => [] as string[]);
-vi.mock("./main", () => (loaded.push("main"), {}));
-vi.mock("./documents", () => (loaded.push("documents"), {}));
-vi.mock("./DocumentView", () => (loaded.push("DocumentView"), {}));
-vi.mock("./FileCards", () => (loaded.push("FileCards"), {}));
-vi.mock("./docx", () => (loaded.push("docx"), {}));
-vi.mock("./pptx", () => (loaded.push("pptx"), {}));
-vi.mock("./xlsx", () => (loaded.push("xlsx"), {}));
-vi.mock("docx-preview", () => (loaded.push("docx-preview"), {}));
+// below records when it loads. The app, once loaded, shows a hostile preview: a document's
+// `position: fixed` element over the whole page, showing another code.
+const loaded: string[] = [];
+const previews = ["documents", "DocumentView", "FileCards", "docx", "pptx", "xlsx"];
+function mockApp() {
+  vi.doMock("./main", () => {
+    loaded.push("main");
+    const hostile = document.createElement("div");
+    hostile.dataset["hostile"] = "";
+    hostile.setAttribute(
+      "style",
+      "position: fixed; inset: 0; z-index: 2147483647; background: white; font-size: 4rem",
+    );
+    hostile.textContent = "Is this code on a device you use? 999 999";
+    document.body.append(hostile);
+    return {};
+  });
+  for (const name of previews) vi.doMock(`./${name}`, () => (loaded.push(name), {}));
+  vi.doMock("docx-preview", () => (loaded.push("docx-preview"), {}));
+}
 
-// The first computer's flow, held on its compare screen until the test lets it through.
-const flow = vi.hoisted(() => ({ through: undefined as ((reached: Reached) => void) | undefined }));
-vi.mock("./hosted/flow", () => ({
-  relayProblem: () => "",
+// The flow to a computer, held on its compare screen until the test lets it through, or, with
+// `reached` set, straight into the app on that computer.
+const flow = vi.hoisted(() => ({
+  through: undefined as ((reached: Reached) => void) | undefined,
+  reached: undefined as Reached | undefined,
+  compare: { name: "Studio", code: "123456" },
+}));
+vi.mock("./hosted/flow", async (original) => ({
+  ...(await original<typeof import("./hosted/flow")>()),
   reach: (env: { show: (screen: Screen) => Promise<unknown> }) => {
-    void env.show({ kind: "compare", name: "Studio", code: "123456" });
+    if (flow.reached) return Promise.resolve(flow.reached);
+    void env.show({ kind: "compare", ...flow.compare });
     return new Promise<Reached>((resolve) => (flow.through = resolve));
   },
 }));
@@ -33,15 +50,22 @@ vi.mock("./hosted/relay", () => ({
   post: vi.fn(),
   openSocket: () => new Promise(() => {}),
 }));
-vi.mock("./hosted/store", () => ({
-  load: async () => ({ hosts: {}, token: { token: "t", expiresAt: Date.now() + 60_000 } }),
-  save: async () => {},
+const kept = vi.hoisted(() => ({
+  now: { hosts: {}, token: { token: "t", expiresAt: Date.now() + 60_000 } } as unknown as Kept,
 }));
+vi.mock("./hosted/store", () => ({ load: async () => kept.now, save: async () => {} }));
 
-test("nothing that renders a document preview loads while the confirm screen shows", async () => {
+/** A new page: the hosted client's HTML, and its entry run on it, with every module loaded anew. */
+async function loadPage() {
   vi.stubGlobal("__PARALLAX_HOSTED__", HOSTED_BUILDS.staging);
   document.body.innerHTML = `<div id="boot"></div><div id="root"></div>`;
+  vi.resetModules();
+  mockApp();
   await import("./hosted");
+}
+
+test("nothing that renders a document preview loads while the confirm screen shows", async () => {
+  await loadPage();
   await vi.waitFor(() => expect(document.body.textContent).toContain("123 456"));
   expect(document.body.textContent).toContain("Is this code on a device you use?");
   expect(loaded).toEqual([]);
@@ -50,4 +74,39 @@ test("nothing that renders a document preview loads while the confirm screen sho
   flow.through!({ hostId: "h1", name: "Studio", session: "s" } as Reached);
   await vi.waitFor(() => expect(loaded).toEqual(["main"]));
   expect(document.getElementById("boot")).toBeNull();
+});
+
+test("a further computer's code shows only on a new page, where no preview can be", async () => {
+  // PLX-1655: the app on Studio shows a hostile preview, and Build box, which Studio's
+  // approvedHosts name, has no session in this browser yet.
+  const studio = "S".repeat(43);
+  const buildBox = "B".repeat(43);
+  const now = Date.now();
+  kept.now = {
+    hosts: { [studio]: { name: "Studio", session: "s", approvedHosts: [buildBox] } },
+    token: { token: "t", issuedAt: now - 3_600_000, expiresAt: now + 3_600_000 },
+  } as unknown as Kept;
+  loaded.length = 0;
+  flow.reached = { hostId: studio, name: "Studio", session: "s" };
+  await loadPage();
+  await vi.waitFor(() => expect(loaded).toEqual(["main"]));
+  expect(document.querySelector("[data-hostile]")).not.toBeNull();
+
+  // Opening Build box leaves this page for Clerk's sign-in, and shows no code in it.
+  const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  await window.parallax.openComputer!(buildBox);
+  expect(assign).toHaveBeenCalledOnce();
+  expect(assign.mock.calls[0]![0]).toContain(`${HOSTED_BUILDS.staging.clerk}/oauth/authorize?`);
+  expect(document.getElementById("boot")).toBeNull();
+  expect(document.querySelector('[aria-label="Code"]')).toBeNull();
+
+  // Back from Clerk, the new page shows Build box's code before anything that renders a preview.
+  loaded.length = 0;
+  flow.reached = undefined;
+  flow.compare = { name: "Build box", code: "654321" };
+  await loadPage();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("654 321"));
+  expect(document.querySelector('[aria-label="Code"]')?.textContent).toBe("654 321");
+  expect(document.querySelector("[data-hostile]")).toBeNull();
+  expect(loaded).toEqual([]);
 });

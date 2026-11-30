@@ -4,6 +4,7 @@ import type { DeviceHost } from "../../preload/bridge";
 import { useConnect, useHosts } from "../hosts";
 import { LoadBalancerCard } from "./AgentsAcrossComputers";
 import { Computers } from "./ConnectSettings";
+import { HostedComputers } from "./HostedComputers";
 import { useAccountSignIn, useLocalAccess } from "./LanSettings";
 
 export { plxdFix } from "./ConnectSettings";
@@ -12,9 +13,15 @@ export { plxdFix } from "./ConnectSettings";
  * Settings > Computers (PLX-1492): the computers this app uses. Every other computer is a card,
  * however it was added, with its status, the one thing it needs, whether the app uses it, and its
  * routes inside. Under them, the Load Balancer over all of them (0101). How this computer is reached
- * is the other Connections page, Sharing & access (`SharingSettings`).
+ * is the other Connections page, Sharing & access (`SharingSettings`). The hosted client lists the
+ * computers it may open instead (`HostedComputers`).
  */
 export function ConnectionSettings() {
+  return window.parallax.computers ? <HostedComputers /> : <AppComputers />;
+}
+
+/** Settings > Computers in the app and plxd's web client. */
+function AppComputers() {
   const hosts = useHosts();
   const connect = useConnect();
   const account = useAccountSignIn();
