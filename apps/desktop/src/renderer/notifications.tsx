@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { animate, duration, easing, reducedMotion } from "./motion";
 import { behaviorPrefs } from "./prefs";
@@ -65,8 +66,12 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+/** The notices whose toast has slid in, so one that moves into or out of a dialog doesn't again. */
+const entered = new Set<number>();
+
 function set(next: readonly Shown[]) {
   shown = next;
+  for (const id of entered) if (!next.some((n) => n.id === id)) entered.delete(id);
   for (const listener of listeners) listener();
 }
 
@@ -127,8 +132,42 @@ function PageLink({ label, href, icon }: NoticeLink) {
 }
 
 // A manual popover sits in the top layer, above dialogs opened before it. The stack mounts only
-// while it has notices, so it shows once per mount.
-const show = (stack: HTMLDivElement | null) => stack?.showPopover();
+// while it has notices, or moves to another parent, so it shows once per mount. One that mounts in
+// a dialog removed in the same commit shows once it moves out.
+const show = (stack: HTMLDivElement | null) => {
+  if (stack?.isConnected) stack.showPopover();
+};
+
+const isModal = (node: Node): node is HTMLDialogElement =>
+  node instanceof HTMLDialogElement && node.matches(":modal");
+
+/**
+ * The modal dialog on top, such as Settings, or null. A modal makes everything outside it inert,
+ * the top layer included, so the stack renders inside it to stay clickable.
+ */
+function useTopModal() {
+  const [top, setTop] = useState<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    // In the order they opened, which is the top layer's: the last is on top.
+    let open = [...document.querySelectorAll("dialog")].filter(isModal);
+    const sync = (records: MutationRecord[] = []) => {
+      for (const { type, target } of records)
+        if (type === "attributes" && isModal(target) && !open.includes(target)) open.push(target);
+      // A dialog React removes while it's open keeps its open attribute.
+      open = open.filter((d) => d.isConnected && isModal(d));
+      setTop(open.at(-1) ?? null);
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["open"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  return top;
+}
 
 /**
  * A toast's exit. The store drops a notice at once, so `notify`, `dismiss`, and the tests stay
@@ -141,7 +180,9 @@ function leave(toast: HTMLElement) {
   const box = toast.getBoundingClientRect();
   if (!box.width || reducedMotion()) return;
   queueMicrotask(() => {
-    if (!toast.isConnected) slideOut(toast, box);
+    // A toast that moved into or out of a dialog is still shown.
+    const moved = document.querySelector(`[data-notice="${toast.dataset["notice"]}"]`);
+    if (!toast.isConnected && !moved) slideOut(toast, box);
   });
 }
 
@@ -180,30 +221,37 @@ const leaveOnRemoval = (toast: HTMLDivElement) => () => leave(toast);
 /** The stack of notices, newest on top. App renders it once. */
 export function Notifications() {
   const list = useSyncExternalStore(subscribe, () => shown);
+  const modal = useTopModal();
   if (list.length === 0) return null;
-  return (
+  // In a dialog, the stack starts below Settings' header, so a toast can't cover its Close button.
+  const stack = (
     <div
       ref={show}
       popover="manual"
       role="region"
       aria-label={t("Notifications")}
-      className="inset-auto top-16 right-4 m-0 flex w-80 flex-col gap-2 overflow-visible border-0 bg-transparent p-0"
+      className={`inset-auto ${modal ? "top-28" : "top-16"} right-4 m-0 flex w-80 flex-col gap-2 overflow-visible border-0 bg-transparent p-0`}
     >
       {list.map((n) => (
         <Toast key={n.id} notice={n} onClose={() => close(n.id)} />
       ))}
     </div>
   );
+  return modal ? createPortal(stack, modal) : stack;
 }
 
 /**
  * One notice. One that isn't sticky closes `NOTICE_MS` after it shows, or after the pointer or
  * focus last left it.
  */
-function Toast({ notice, onClose }: { notice: Notice; onClose: () => void }) {
+function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
   const { tone, title, body, action, secondLink, progress } = notice;
   const sticky = notice.sticky ?? (tone === "attention" || tone === "error" || !!progress);
   const [held, setHeld] = useState(false);
+  const [enter] = useState(() => !entered.has(notice.id));
+  useEffect(() => {
+    entered.add(notice.id);
+  }, [notice.id]);
   const close = useRef(onClose);
   useEffect(() => {
     close.current = onClose;
@@ -217,6 +265,7 @@ function Toast({ notice, onClose }: { notice: Notice; onClose: () => void }) {
   return (
     <div
       ref={leaveOnRemoval}
+      data-notice={notice.id}
       role={tone === "error" ? "alert" : "status"}
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}
@@ -224,7 +273,7 @@ function Toast({ notice, onClose }: { notice: Notice; onClose: () => void }) {
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setHeld(false);
       }}
-      className="toast-in relative rounded-xl border border-border bg-surface py-3 pr-9 pl-3.5 text-foreground shadow-composer"
+      className={`${enter ? "toast-in " : ""}relative rounded-xl border border-border bg-surface py-3 pr-9 pl-3.5 text-foreground shadow-composer`}
     >
       <div className="flex items-center gap-2 text-body font-medium">
         {progress ? (

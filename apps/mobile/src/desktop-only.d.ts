@@ -6,3 +6,7 @@ declare module "lucide-react" {
   export const ArrowUpRight: Icon, Bot: Icon, CircleAlert: Icon, CircleCheck: Icon, Cpu: Icon;
   export const Info: Icon, LoaderCircle: Icon, MessageCircleQuestion: Icon, X: Icon;
 }
+declare module "react-dom" {
+  import type { ReactNode, ReactPortal } from "react";
+  export function createPortal(children: ReactNode, container: Element): ReactPortal;
+}
