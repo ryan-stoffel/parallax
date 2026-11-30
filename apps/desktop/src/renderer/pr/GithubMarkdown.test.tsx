@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 
 import { githubRefs } from "./githubHtml";
 import { GithubMarkdown } from "./GithubMarkdown";
+import { Avatar } from "./parts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -92,4 +93,32 @@ test("footnotes, alerts, task lists, and references render as on GitHub", () => 
     "https://github.com/me/app/commit/abc1234",
   ]);
   expect(el.querySelector("section")!.textContent).toContain("The first commit.");
+});
+
+test("the hosted client loads no image from GitHub: text images are links, avatars initials", () => {
+  vi.stubGlobal("__PARALLAX_HOSTED__", {});
+  try {
+    const opened: string[] = [];
+    const el = document.body.appendChild(document.createElement("div"));
+    act(() =>
+      createRoot(el).render(
+        <>
+          <GithubMarkdown
+            text={'![Shot](https://x.dev/s.png) <img src="https://x.dev/l.png" alt="Logo">'}
+            repo="me/app"
+            onOpen={(url) => opened.push(url)}
+          />
+          <Avatar login="octocat" />
+        </>,
+      ),
+    );
+    expect(el.querySelector("img")).toBeNull();
+    const links = [...el.querySelectorAll("a")];
+    expect(links.map((a) => a.textContent)).toEqual(["Shot", "Logo"]);
+    act(() => links[0]!.click());
+    expect(opened).toEqual(["https://x.dev/s.png"]);
+    expect(el.lastElementChild!.textContent).toBe("o");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

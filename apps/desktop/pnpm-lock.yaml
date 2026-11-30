@@ -10,7 +10,7 @@ overrides:
   vitest: 5.0.5
 
 patchedDependencies:
-  react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee: d9e7b4b2a2f0702c06b127d94e9e23fb0ec24232316ad2b839edc08acb63cb64
+  react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee: 7a8f3a590c685efe2f03f547a0a02b8bbd6072335f2f96e1c7747d1a98c9e071
 
 importers:
 
@@ -219,7 +219,7 @@ importers:
         version: link:shims/react-native
       react-native-enriched-markdown:
         specifier: 1.2.0-nightly-20261022-ca155ffee
-        version: 1.2.0-nightly-20261022-ca155ffee(patch_hash=d9e7b4b2a2f0702c06b127d94e9e23fb0ec24232316ad2b839edc08acb63cb64)(katex@0.19.1)(react-native@shims+react-native)(react@19.3.1)
+        version: 1.2.0-nightly-20261022-ca155ffee(patch_hash=7a8f3a590c685efe2f03f547a0a02b8bbd6072335f2f96e1c7747d1a98c9e071)(katex@0.19.1)(react-native@shims+react-native)(react@19.3.1)
       rehype-highlight:
         specifier: ^7.0.2
         version: 7.0.2
@@ -7025,7 +7025,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee(patch_hash=d9e7b4b2a2f0702c06b127d94e9e23fb0ec24232316ad2b839edc08acb63cb64)(katex@0.19.1)(react-native@shims+react-native)(react@19.3.1):
+  react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee(patch_hash=7a8f3a590c685efe2f03f547a0a02b8bbd6072335f2f96e1c7747d1a98c9e071)(katex@0.19.1)(react-native@shims+react-native)(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-native: link:shims/react-native

@@ -6,6 +6,7 @@ import type { RpcError } from "../../preload/bridge";
 import type { PrCheck, PullRequest } from "../../protocol/generated/protocol";
 import { describeError } from "../errors";
 import { numberOf } from "../github";
+import { isHostedClient } from "../hosted/isHosted";
 import { icons } from "../icons";
 import { locale } from "../locale";
 import { age } from "../Sidebar";
@@ -134,7 +135,10 @@ export function BranchChips({
   );
 }
 
-/** A GitHub user's avatar, 20px, over their initial while it loads or when it can't. */
+/**
+ * A GitHub user's avatar, 20px, over their initial while it loads or when it can't. The hosted
+ * client shows only the initial, since its CSP takes no image from GitHub (0108).
+ */
 export function Avatar({ login }: { login: string }) {
   return (
     <span
@@ -142,12 +146,14 @@ export function Avatar({ login }: { login: string }) {
       className="relative grid size-5 shrink-0 place-items-center overflow-hidden rounded-full bg-accent text-micro font-semibold text-accent-foreground uppercase"
     >
       {login[0]}
-      <img
-        src={`https://github.com/${encodeURIComponent(login)}.png?size=40`}
-        alt=""
-        onError={(e) => e.currentTarget.remove()}
-        className="absolute inset-0 size-full object-cover"
-      />
+      {!isHostedClient() && (
+        <img
+          src={`https://github.com/${encodeURIComponent(login)}.png?size=40`}
+          alt=""
+          onError={(e) => e.currentTarget.remove()}
+          className="absolute inset-0 size-full object-cover"
+        />
+      )}
     </span>
   );
 }

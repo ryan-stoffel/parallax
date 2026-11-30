@@ -51,7 +51,7 @@ jobs:
           else
             echo mobile=false >> "$GITHUB_OUTPUT"
           fi
-          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|crates/parallax-(browser-tls|pin)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|crates/parallax-(browser-tls|pin)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
           if grep -qE "$hosted_inputs" "$RUNNER_TEMP/changed"; then
             echo hosted=true >> "$GITHUB_OUTPUT"
           else
@@ -374,9 +374,11 @@ jobs:
 
   # The hosted browser client (PLX-1619, 0108), built for production and for staging. Each build
   # fails when it bundles Clerk's SDK, loads a script from another origin, or holds the other
-  # build's OAuth client id. Only when the PR changes the renderer or the browser's TLS.
+  # build's OAuth client id. Then the staging build runs in Chromium under its own CSP, through a
+  # routed relay to the plxd job's Linux plxd, and fails on any refusal (PLX-1657). Only when the
+  # PR changes the renderer or the browser's TLS.
   hosted:
-    needs: changes
+    needs: [changes, plxd]
     if: needs.changes.outputs.hosted == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -455,6 +457,21 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build:hosted
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plxd-ubuntu-24.04
+          path: ${{ runner.temp }}/plxd
+
+      # As in the app job.
+      - name: Allow Chromium's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Run the hosted client under its CSP
+        working-directory: apps/desktop
+        run: |
+          chmod +x "$RUNNER_TEMP/plxd/plxd"
+          PLXD_PATH="$RUNNER_TEMP/plxd/plxd" xvfb-run -a pnpm e2e:hosted
 
   # The desktop app on every OS it ships to (0022): checked, built, then launched (PLX-84).
   app:

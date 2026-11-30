@@ -11,6 +11,7 @@
     "build:hosted": "node scripts/voice-assets.mjs && node scripts/build-hosted.mjs",
     "check": "vp check",
     "e2e": "playwright test -c e2e",
+    "e2e:hosted": "playwright test -c e2e/hosted",
     "fmt": "vp fmt",
     "test": "vp test run"
   },

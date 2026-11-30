@@ -4,6 +4,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { codeComponents, highlight } from "../AgentChat";
+import { isHostedClient } from "../hosted/isHosted";
 import { icons } from "../icons";
 import { reducedMotion } from "../motion";
 import { Kbd } from "../ui";
@@ -34,8 +35,8 @@ const https = (url?: string) => !!url && /^https:\/\/[^/]/i.test(url);
  * task lists, footnotes, strikethrough), the HTML GitHub allows (`<details>` folds, centered
  * blocks, `<picture>` and sized images, `<sub>`, `<kbd>`, `<br>`, links), GitHub's alerts, and
  * links for `#12`, `owner/repo#12`, `@user`, and commit hashes in `repo`. Only https images load,
- * as on GitHub, and clicking one is the caller's (the Lightbox). A link opens through `onOpen`, and
- * a footnote's scrolls to its note.
+ * as on GitHub, and none in the hosted client, and clicking one is the caller's (the Lightbox). A
+ * link opens through `onOpen`, and a footnote's scrolls to its note.
  */
 export const GithubMarkdown = memo(function GithubMarkdown({
   text,
@@ -70,9 +71,21 @@ export const GithubMarkdown = memo(function GithubMarkdown({
         </a>
       );
     },
-    // Only https images load. Another one is a link with its alt text, as before it was read.
+    // Only https images load. Another one is a link with its alt text, as before it was read. The
+    // hosted client loads none, since its CSP takes no remote image (0108): an https one is a
+    // link that opens it.
     img: ({ src, alt, width, height }) =>
-      typeof src === "string" && https(src) ? (
+      typeof src === "string" && https(src) && isHostedClient() ? (
+        <a
+          href={src}
+          onClick={(e) => {
+            e.preventDefault();
+            onOpen(src);
+          }}
+        >
+          {alt || t("Image")}
+        </a>
+      ) : typeof src === "string" && https(src) ? (
         <img
           src={src}
           alt={alt ?? ""}
