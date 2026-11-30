@@ -45,6 +45,11 @@ async function connect(build: HostedBuild, token: string, hostId: string, first:
   });
   const { ticket } = (await answer.json().catch(() => ({}))) as { ticket?: string };
   if (!answer.ok || !ticket) throw new Refused(answer.status, "relay");
+  return openStream(build, hostId, ticket, first);
+}
+
+/** The stream relay `ticket` opens to `hostId`, as `connect` opens it. A guest's ticket opens one too. */
+export function openStream(build: HostedBuild, hostId: string, ticket: string, first: Uint8Array) {
   const relay = build.relay.replace(/^http/, "ws");
   const socket = new WebSocket(
     `${relay}/v1/hosts/${hostId}/connect?ticket=${encodeURIComponent(ticket)}`,
@@ -70,6 +75,11 @@ export async function post(
     hostId,
     httpRequest("POST", path, hostName(hostId), headers, body),
   );
+  return answerOf(tls);
+}
+
+/** plxd's answer to the one request on `tls`, read to the connection's end. */
+export async function answerOf(tls: RelayTls): Promise<Answer> {
   let bytes: Uint8Array = new Uint8Array();
   for (let chunk = await tls.read(); chunk; chunk = await tls.read()) bytes = concat(bytes, chunk);
   const response = wholeAnswer(bytes, await tls.ended);
@@ -88,16 +98,29 @@ export async function openSocket(
   session: string,
   key: CryptoKeyPair,
 ): Promise<WebSocket> {
+  const { nonce, upgrade } = await wsUpgrade(hostId, key, session);
+  return socketOver(await connect(build, token, hostId, upgrade), nonce);
+}
+
+/**
+ * plxd's `/ws` upgrade for `hostId` with a proof from `key`, bound to `session` when given, or the
+ * proof alone, as a guest's (0108), and the nonce its 101 must answer.
+ */
+export async function wsUpgrade(hostId: string, key: CryptoKeyPair, session?: string) {
   const nonce = btoa(String.fromCharCode(...randomBytes(16)));
   const upgrade = httpRequest("GET", "/ws", hostName(hostId), {
     Upgrade: "websocket",
     Connection: "Upgrade",
     "Sec-WebSocket-Key": nonce,
     "Sec-WebSocket-Version": "13",
-    Authorization: `DPoP ${session}`,
+    ...(session !== undefined && { Authorization: `DPoP ${session}` }),
     DPoP: await proof(key, "GET", hostUrl(hostId, "/ws"), session),
   });
-  const tls = await connect(build, token, hostId, upgrade);
+  return { nonce, upgrade };
+}
+
+/** The socket on `tls` once plxd answers its upgrade for `nonce` with a 101, else `Refused`. */
+export async function socketOver(tls: RelayTls, nonce: string): Promise<WebSocket> {
   let bytes: Uint8Array = new Uint8Array();
   for (;;) {
     const chunk = await tls.read();

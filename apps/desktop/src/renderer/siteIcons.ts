@@ -24,10 +24,11 @@ export function linkSite(url: string) {
 // changing icons matters.
 export const siteIcons = memory<Readonly<Record<string, string>>>({});
 const askedSites = new Set<string>();
+// A page with no bridge, such as a guest link's (PLX-1622), shows the globe.
 export function askSiteIcon(site: string) {
   if (!site || askedSites.has(site)) return;
   askedSites.add(site);
-  void window.parallax.siteIcon(site).then((icon) => {
+  void window.parallax?.siteIcon?.(site)?.then((icon) => {
     if (icon) siteIcons.set({ ...siteIcons.get(), [site]: icon });
   });
 }

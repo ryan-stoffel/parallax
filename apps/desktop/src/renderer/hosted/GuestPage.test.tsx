@@ -1,0 +1,99 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, test } from "vite-plus/test";
+
+import type { ParallaxBridge } from "../../preload/bridge";
+import "../markdownTest";
+import { guestBridge } from "./guestBridge";
+import { GuestPage, type GuestConnector } from "./GuestPage";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+// happy-dom lays nothing out: a tall transcript and small rows, so the virtualized list renders
+// every row (as AgentChat.test.tsx does).
+Object.defineProperties(HTMLElement.prototype, {
+  clientHeight: {
+    get(this: HTMLElement) {
+      return this.getAttribute("role") === "log" ? 10_000 : 0;
+    },
+  },
+  offsetHeight: {
+    get(this: HTMLElement) {
+      return this.getAttribute("role") === "log" ? 10_000 : 20;
+    },
+  },
+});
+
+const THREAD = "01a0d349-6e00-7c9e-80e2-0426486a8cae";
+const TIME = "2026-11-30T16:00:00Z";
+
+/** A plxd that answers `guest/subscribe` with one reply holding a link to `url`. */
+function connector(url: string): GuestConnector {
+  const entries = [
+    {
+      seq: 2,
+      time: TIME,
+      items: [{ kind: "text", messageId: "m1", text: `See [the docs](${url}).` }],
+    },
+  ];
+  const socket = {
+    onmessage: null as ((event: { data: string }) => void) | null,
+    onclose: null,
+    send(text: string) {
+      const { id } = JSON.parse(text) as { id: number };
+      const thread = { id: THREAD, title: "Shared", status: "completed", createdAt: TIME };
+      const result = { subscription: "s", snapshot: { seq: 2, thread, entries, more: false } };
+      queueMicrotask(() =>
+        socket.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id, result }) }),
+      );
+    },
+    close() {},
+  };
+  return {
+    signIn: async () => ({
+      threadId: THREAD,
+      expiresAt: "2099-01-01T00:00:00Z",
+      canSuggest: false,
+    }),
+    socket: async () => socket as unknown as WebSocket,
+  };
+}
+
+let root: Root | undefined;
+afterEach(() => {
+  act(() => root?.unmount());
+  document.body.replaceChildren();
+});
+
+/** Renders the page for `url`'s link, clicks Open, and lets the thread load. */
+async function open(url: string) {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(<GuestPage link connector={connector(url)} />));
+  await act(async () => host.querySelector("button")!.click());
+  for (let i = 0; i < 20; i++) await act(async () => {});
+  return host;
+}
+
+test("a reply's https link shows on the guest page with its stand-in bridge", async () => {
+  window.parallax = guestBridge();
+  const page = await open("https://example.com/docs");
+  expect(page.querySelector("a[href='https://example.com/docs']")?.textContent).toBe("the docs");
+  expect(page.querySelector("[role=alert]")).toBeNull();
+  expect(page.querySelector("h1")?.textContent).toBe("Shared");
+});
+
+test("a link's site icon asks no bridge where there is none", async () => {
+  delete (window as { parallax?: ParallaxBridge }).parallax;
+  const page = await open("https://example.org/guide");
+  expect(page.querySelector("a[href='https://example.org/guide']")).not.toBeNull();
+  expect(page.querySelector("[role=alert]")).toBeNull();
+});
+
+test("the stand-in bridge refuses host requests and returns unsubscribes", async () => {
+  const bridge = guestBridge();
+  expect(bridge.platform).toBe("web");
+  expect(await bridge.siteIcon("https://example.com")).toBeUndefined();
+  expect(await bridge.request("h", "guest/list", {})).toHaveProperty("error");
+  expect(typeof bridge.onHosts(() => {})).toBe("function");
+});
