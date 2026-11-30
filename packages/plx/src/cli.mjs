@@ -30,10 +30,12 @@ Usage:
   plx connect remove                 Sign in again and remove this computer from your account
   plx doctor                         Check Parallax on this computer, fix what it can, and hand
                                      the rest to claude or codex to look into and file an issue
-  plx web verify [url]               Check that the hosted client at url (default
-                                     ${WEB_ORIGIN}) serves exactly a release's files,
-                                     fetching each one. It detects a swap after the fact, when
-                                     you run it, and doesn't stop one
+  plx web verify [url]               Fetch each file a release's hosted client lists from url
+                                     (default ${WEB_ORIGIN}), and its pages, and
+                                     report any that differ or send another CSP. The release is
+                                     the one whose manifest the site serves, or --release. It
+                                     detects a swap after the fact, when you run it, doesn't stop
+                                     one, and sees an added file only at the paths it fetches
 
 Tailscale (until the release after this one):
   plx devices [--json]               List your devices on your tailnet
@@ -58,7 +60,8 @@ Options:
   --json                     Print devices or connect status as JSON
   --agent claude|codex       The agent doctor hands off to, without asking
   --model <model>            The model doctor's agent uses (default: the agent's own)
-  --release <tag>            The release web verify checks against (default: the newest stable)
+  --release <tag>            The release web verify checks against (default: the one whose
+                             manifest the site serves, among the newest 30 and newest stable)
   -h, --help                 Show this help
   -v, --version              Show plx's version`;
 

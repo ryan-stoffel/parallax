@@ -12,12 +12,15 @@ routes = [{ pattern = "app.parallax.codes", custom_domain = true }]
 workers_dev = false
 preview_urls = false
 
-# The production build, from a release. A path with no file, `/oauth/callback` where Clerk sends a
-# sign-in back among them, serves index.html. `_headers`, which scripts/finish.mjs writes, sets
-# every response's headers, the CSP included.
+# The production build, from a release. A path serves only the file at exactly that path:
+# `html_handling = "none"` turns off the mapping of `/x` to `x.html`, so an added `oauth/callback.html`
+# or `g.html` can't take over the pages that get the OAuth code and the guest secret. Any other
+# path, `/`, `/oauth/callback` where Clerk sends a sign-in back, and `/g` among them, serves
+# index.html. `_headers`, which scripts/finish.mjs writes, sets every response's headers, the CSP
+# included.
 [assets]
 directory = "./dist"
-html_handling = "auto-trailing-slash"
+html_handling = "none"
 not_found_handling = "single-page-application"
 
 # Staging: a second Worker, `parallax-web-staging`, on its `workers.dev` URL with no route on
@@ -31,5 +34,5 @@ routes = []
 
 [env.staging.assets]
 directory = "./dist-staging"
-html_handling = "auto-trailing-slash"
+html_handling = "none"
 not_found_handling = "single-page-application"

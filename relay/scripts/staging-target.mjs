@@ -1,6 +1,7 @@
 // What keeps deploy-staging.mjs on the staging Worker (PLX-1495), apart from it so its test never
-// loads a script that deploys. `site/scripts/deploy-staging.mjs` imports these too (PLX-1648), so a
-// change here changes the site's staging deploy.
+// loads a script that deploys. `site/scripts/deploy-staging.mjs` (PLX-1648) and
+// `web/scripts/deploy-staging.mjs` (PLX-1621) import these too, so a change here changes the site's
+// and the hosted client's staging deploys.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

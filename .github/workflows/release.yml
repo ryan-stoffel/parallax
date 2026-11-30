@@ -293,16 +293,16 @@ jobs:
 
   # The hosted browser client's production build (0108), once per release: built as ci.yml's hosted
   # job builds it, finished for its Worker (web/scripts/finish.mjs writes _headers and
-  # manifest.sha256), and attached as parallax-web-<version>.tar.gz with the manifest beside it.
-  # Ryan deploys app.parallax.codes from those files, by hand. No workflow deploys it.
+  # manifest.sha256), and packed as parallax-web-<version>.tar.gz with the manifest beside it, for
+  # finish to attach. It runs third-party build scripts, so it gets no write access. Ryan deploys
+  # app.parallax.codes from those files, by hand. No workflow deploys it.
   web:
     needs: plan
     if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # For the upload step, which alone has the token in its environment.
     permissions:
-      contents: write
+      contents: read
     env:
       CARGO_TERM_COLOR: always
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
@@ -375,22 +375,18 @@ jobs:
           key: whistle-${{ steps.whistle.outputs.sha }}
           enableCrossOsArchive: true
 
-      - name: Build and finish the hosted client
+      # The archive holds the files at its root, so `tar -xzf <file> -C dist` restores web/dist.
+      - name: Build, finish, and pack the hosted client
+        env:
+          PLX_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           (cd apps/desktop && pnpm install --frozen-lockfile && pnpm build:hosted production)
           node web/scripts/finish.mjs production
-
-      - name: Attach the hosted client
-        env:
-          GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
-          GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          PLX_VERSION: ${{ needs.plan.outputs.version }}
-          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
-        run: scripts/ci/publish-web
+          mkdir -p web/release
+          tar -czf "web/release/parallax-web-$PLX_VERSION.tar.gz" -C web/dist .
+          cp web/dist/manifest.sha256 "web/release/parallax-web-$PLX_VERSION.sha256"
 
       - name: Upload the hosted client
-        if: needs.plan.outputs.dry_run == '1'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hosted-client
@@ -400,10 +396,10 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  # After every build and the hosted client, off the path to the update: joins the Windows builds'
-  # update metadata, as attached to the release, and when all five and the hosted client succeeded
-  # writes SHA256SUMS, with each of the hosted client's files. A dry run reads the builds'
-  # artifacts.
+  # After every build and the hosted client, off the path to the update: attaches the hosted client
+  # the web job packed, joins the Windows builds' update metadata, as attached to the release, and
+  # when all five and the hosted client succeeded writes SHA256SUMS, with each of the hosted
+  # client's files. A dry run reads the builds' artifacts and prints the writes.
   finish:
     needs: [plan, build, web]
     if: ${{ !cancelled() && needs.plan.outputs.build == 'true' }}
@@ -423,6 +419,22 @@ jobs:
           pattern: windows-update-*
           path: windows
           merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.web.result == 'success'
+        with:
+          name: hosted-client
+          path: hosted-client
+
+      - name: Attach the hosted client
+        if: needs.web.result == 'success'
+        env:
+          GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
+          GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PLX_VERSION: ${{ needs.plan.outputs.version }}
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+        run: scripts/ci/publish-web hosted-client
 
       - name: Finish the release
         env:

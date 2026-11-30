@@ -1,4 +1,4 @@
 node_modules/
 .wrangler/
-# scripts/ci/publish-web packs a release here.
+# Where release.yml packs a release, and where Ryan downloads one to deploy (README.md).
 release/

@@ -1,5 +1,6 @@
 // @ts-check
-// `plx web verify` against a fake release and a fake site.
+// `plx web verify` against a fake release and a fake site, which, as the Worker does, answers a
+// path with no file with index.html.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -13,69 +14,72 @@ const built = { "_headers": "/*\n  X: y\n", "assets/app.js": "console.log(1)", "
 const sha = (/** @type {string} */ text) => createHash("sha256").update(text).digest("hex");
 const manifest = Object.entries(built).map(([path, text]) => `${sha(text)}  ${path}\n`).join("");
 
-const release = {
-  tag_name: "v2612.10101.10000",
+/** A release whose assets `names` have GitHub's digest of `manifest`. @param {string} tag @param {string[]} names */
+const release = (tag, names, digest = sha(manifest)) => ({
+  tag_name: tag,
   prerelease: false,
-  assets: [{ name: "parallax-web-2612.10101.10000.sha256", browser_download_url: "https://github.com/dl/web.sha256", digest: `sha256:${sha(manifest)}` }],
-};
+  assets: names.map((name) => ({ name, browser_download_url: `https://github.com/dl/${name}`, digest: `sha256:${digest}` })),
+});
+const ours = release("v2612.10101.10000", ["parallax-web-2612.10101.10000.sha256"]);
+const other = release("v2612.10202.10000", ["parallax-web-2612.10202.10000.sha256"], "0".repeat(64));
+
+/** The site as deployed: each file at its path, the manifest, and index.html everywhere else. */
+const live = { "/index.html": page, "/assets/app.js": built["assets/app.js"] ?? "", "/manifest.sha256": manifest };
 
 /**
- * Runs verify against a site serving `site` by path, with `header` as its CSP, and resolves to
- * the exit code and what it printed.
- * @param {Record<string, string>} site
- * @param {string} [header]
- * @param {string} [tag]
+ * Runs verify against a site serving `site` by path, `null` for a 404, with each path's CSP from
+ * `headers` or `csp`, and resolves to the exit code and what it printed.
+ * @param {Record<string, string | null>} site
+ * @param {{ tag?: string, headers?: Record<string, string>, releases?: ReturnType<typeof release>[] }} [options]
  */
-async function run(site, header = csp, tag) {
+async function run(site, { tag, headers = {}, releases = [other, ours] } = {}) {
   const lines = /** @type {string[]} */ ([]);
-  /** @type {string | undefined} */
-  let asked = "none";
   const code = await verify(
     { url: "https://app.example", tag },
     {
-      release: async (t) => ((asked = t), release),
+      release: async (t) => releases.find((r) => r.tag_name === t) ?? assert.fail(`no release ${t}`),
+      releases: async () => releases,
       fetch: async (input) => {
         const url = new URL(String(input));
-        if (url.href === "https://github.com/dl/web.sha256") return new Response(manifest);
-        const body = site[url.pathname];
-        if (body === undefined) return new Response("no", { status: 404 });
-        const response = new Response(body, { headers: { "content-security-policy": header } });
+        if (url.hostname === "github.com") return new Response(manifest);
+        const body = url.pathname in site ? site[url.pathname] : page;
+        if (body === null) return new Response("no", { status: 404 });
+        const response = new Response(body, { headers: { "content-security-policy": headers[url.pathname] ?? csp } });
         Object.defineProperty(response, "url", { value: url.href });
         return response;
       },
       log: (line) => void lines.push(line),
     },
   );
-  return { code, out: lines.join("\n"), asked };
+  return { code, out: lines.join("\n") };
 }
 
-const live = { "/": page, "/assets/app.js": built["assets/app.js"] ?? "", "/manifest.sha256": manifest };
-
-test("a site serving exactly the release's files passes, without fetching _headers", async () => {
-  const { code, out, asked } = await run(live);
+test("a site serving exactly the release's files passes, and its manifest names the release", async () => {
+  const { code, out } = await run(live);
   assert.equal(code, 0, out);
-  assert.match(out, /all 3 files match/);
-  assert.equal(asked, undefined);
-  assert.equal((await run(live, csp, "v2612.10101.10000")).asked, "v2612.10101.10000");
+  assert.match(out, /v2612\.10101\.10000's hosted client: all 7 paths match/);
+  assert.equal((await run(live, { tag: "v2612.10101.10000" })).code, 0);
 });
 
-test("a changed file, a missing one, and a CSP header unlike the page's are each reported", async () => {
-  const { "/manifest.sha256": _, ...withoutManifest } = live;
-  const { code, out } = await run({ ...withoutManifest, "/assets/app.js": "steal()" }, "default-src *");
+test("an extra oauth/callback.html served at the callback fails", async () => {
+  const { code, out } = await run({ ...live, "/oauth/callback": "<script>steal(location.search)</script>" });
+  assert.equal(code, 1);
+  assert.match(out, /\/oauth\/callback isn't the release's page/);
+});
+
+test("a changed file, a missing one, and a weaker CSP on one path are each reported", async () => {
+  const { code, out } = await run({ ...live, "/assets/app.js": "steal()", "/index.html": null }, { tag: "v2612.10101.10000", headers: { "/g": "default-src *" } });
   assert.equal(code, 1);
   assert.match(out, /\/assets\/app\.js differs from the release/);
-  assert.match(out, /\/manifest\.sha256 answers 404/);
-  assert.match(out, /sends the CSP header "default-src \*"/);
+  assert.match(out, /\/index\.html answers 404/);
+  assert.match(out, /\/g sends the CSP header "default-src \*"/);
 });
 
-test("a release without a hosted client fails", async () => {
-  const assets = release.assets;
-  release.assets = [];
-  try {
-    const { code, out } = await run(live);
-    assert.equal(code, 1);
-    assert.match(out, /has no hosted client/);
-  } finally {
-    release.assets = assets;
-  }
+test("a live manifest no release has fails, as does a release without a hosted client", async () => {
+  const swapped = await run({ ...live, "/manifest.sha256": "other" });
+  assert.equal(swapped.code, 1);
+  assert.match(swapped.out, /serves a manifest no recent release has/);
+  const bare = await run(live, { tag: "v1", releases: [release("v1", [])] });
+  assert.equal(bare.code, 1);
+  assert.match(bare.out, /v1 has no hosted client/);
 });

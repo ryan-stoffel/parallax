@@ -1,5 +1,6 @@
 // wrangler.toml's two Workers (0108): production only on app.parallax.codes, staging only on
-// workers.dev, each serving its own build.
+// workers.dev, each serving its own build, with no `/x` to `x.html` mapping that an added file
+// could use to take over a page.
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -20,6 +21,7 @@ test("production is parallax-web on app.parallax.codes alone, serving dist", () 
   assert.equal(production.main, undefined);
   assert.equal(production.assets?.directory, "./dist");
   assert.equal(production.assets?.not_found_handling, "single-page-application");
+  assert.equal(production.assets?.html_handling, "none");
 });
 
 test("staging is parallax-web-staging on workers.dev with no route, serving dist-staging", () => {
@@ -29,4 +31,5 @@ test("staging is parallax-web-staging on workers.dev with no route, serving dist
   assert.deepEqual([staging.route, ...(staging.routes ?? [])].filter(Boolean), []);
   assert.equal(staging.assets?.directory, "./dist-staging");
   assert.equal(staging.assets?.not_found_handling, "single-page-application");
+  assert.equal(staging.assets?.html_handling, "none");
 });
