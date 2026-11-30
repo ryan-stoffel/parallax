@@ -8,8 +8,9 @@ import { isVideo } from "./transcript";
  * Where main streams a presented file from (main/hosts.ts's `streamFile`, PLX-836): a video, so it
  * plays while it loads and seeks without being read whole first, or with `stream` set, any file,
  * such as an HTML file the side panel shows in a frame (PLX-1484). For a host whose plxd reads
- * files in slices (`fileChunks`, 0074). Null for a file not streamed, and for an older host, which
- * reads it whole as before. Undefined until the host's capabilities are known.
+ * files in slices (`fileChunks`, 0074). Null for a file not streamed, for an older host, and in a
+ * browser, which has no `plx-file:` and whose CSP takes none (0108): each reads it whole as before.
+ * Undefined until the host's capabilities are known.
  */
 export function useStreamUrl(
   hostId: string,
@@ -23,7 +24,7 @@ export function useStreamUrl(
     if (connection?.status === "connected")
       setKnown({ hostId, chunks: connection.capabilities["fileChunks"] !== undefined });
   }, [hostId, connection]);
-  if (!stream) return null;
+  if (!stream || window.parallax.web) return null;
   if (known?.hostId !== hostId) return undefined;
   return known.chunks
     ? `plx-file://file/${[hostId, doc.runId, doc.path].map(encodeURIComponent).join("/")}`

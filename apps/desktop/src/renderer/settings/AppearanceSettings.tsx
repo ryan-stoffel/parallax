@@ -28,6 +28,7 @@ import {
   type AddedExtension,
   type Mode,
 } from "../vscodeThemes";
+import { isHostedClient } from "../hosted/isHosted";
 import { AddThemeDialog } from "./AddThemeDialog";
 import { ColorSettings } from "./ColorSettings";
 import { PageTitle, Row, Section, Switch, quietButton } from "./parts";
@@ -117,7 +118,9 @@ export function AppearanceSettings({
   // The mode whose menu opened Add theme, which gets the added theme.
   const [adding, setAdding] = useState<Mode>();
   const added = useAddedThemes();
-  useEffect(() => void fillIcons(), []);
+  // The hosted client offers no Open VSX, which its CSP doesn't reach (0108).
+  const openVsx = !isHostedClient();
+  useEffect(() => void (openVsx && fillIcons()), [openVsx]);
   const picked = shownThemes(appearance, added);
   const slot = (mode: Mode, id: string) =>
     setAppearance(mode === "light" ? { lightTheme: id } : { darkTheme: id });
@@ -157,19 +160,23 @@ export function AppearanceSettings({
         align="end"
         className="w-64"
         panelClassName="w-72"
-        footer={(close) => (
-          <button
-            type="button"
-            className={menuItem}
-            onClick={() => {
-              close();
-              setAdding(mode);
-            }}
-          >
-            <Plus aria-hidden />
-            {t("Add a theme from Open VSX…")}
-          </button>
-        )}
+        footer={
+          openVsx
+            ? (close) => (
+                <button
+                  type="button"
+                  className={menuItem}
+                  onClick={() => {
+                    close();
+                    setAdding(mode);
+                  }}
+                >
+                  <Plus aria-hidden />
+                  {t("Add a theme from Open VSX…")}
+                </button>
+              )
+            : undefined
+        }
       />
     );
   };
@@ -239,54 +246,56 @@ export function AppearanceSettings({
             />
           </Row>
         )}
-        <div data-setting="installed-themes" className="px-4 py-3">
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <span className="block text-body font-medium">{t("Installed themes")}</span>
-              <span className="block text-meta text-muted-foreground">
-                {t("VS Code themes from Open VSX. Each one's variants join the menus above.")}
-              </span>
+        {openVsx && (
+          <div data-setting="installed-themes" className="px-4 py-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <span className="block text-body font-medium">{t("Installed themes")}</span>
+                <span className="block text-meta text-muted-foreground">
+                  {t("VS Code themes from Open VSX. Each one's variants join the menus above.")}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`${quietButton} flex shrink-0 items-center gap-1.5 border border-border text-foreground`}
+                onClick={() => setAdding(showing("light") ? "light" : "dark")}
+              >
+                <Plus aria-hidden className="size-3.5" />
+                {t("Add theme")}
+              </button>
             </div>
-            <button
-              type="button"
-              className={`${quietButton} flex shrink-0 items-center gap-1.5 border border-border text-foreground`}
-              onClick={() => setAdding(showing("light") ? "light" : "dark")}
-            >
-              <Plus aria-hidden className="size-3.5" />
-              {t("Add theme")}
-            </button>
-          </div>
-          {added.length > 0 && (
-            <ul aria-label={t("Installed themes")} className="mt-3 flex flex-col gap-1">
-              {added.map((e) => (
-                <li
-                  key={e.id}
-                  className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2"
-                >
-                  {e.icon ? (
-                    <img src={e.icon} alt="" className="size-6 rounded-md" />
-                  ) : (
-                    <span
-                      className={`scheme-${e.themes[0]!.mode} theme-${e.themes[0]!.id} theme-orb block size-6 rounded-full`}
-                    />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-body">{e.name}</span>
-                    <span className="block truncate text-meta text-muted-foreground">
-                      {e.themes.map((t) => t.name).join(", ")}
-                    </span>
-                  </span>
-                  <IconButton
-                    label={t("Remove {{name}}", { name: e.name })}
-                    onClick={() => removeExtension(e.id)}
+            {added.length > 0 && (
+              <ul aria-label={t("Installed themes")} className="mt-3 flex flex-col gap-1">
+                {added.map((e) => (
+                  <li
+                    key={e.id}
+                    className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2"
                   >
-                    <Trash2 />
-                  </IconButton>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+                    {e.icon ? (
+                      <img src={e.icon} alt="" className="size-6 rounded-md" />
+                    ) : (
+                      <span
+                        className={`scheme-${e.themes[0]!.mode} theme-${e.themes[0]!.id} theme-orb block size-6 rounded-full`}
+                      />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-body">{e.name}</span>
+                      <span className="block truncate text-meta text-muted-foreground">
+                        {e.themes.map((t) => t.name).join(", ")}
+                      </span>
+                    </span>
+                    <IconButton
+                      label={t("Remove {{name}}", { name: e.name })}
+                      onClick={() => removeExtension(e.id)}
+                    >
+                      <Trash2 />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </Section>
       {adding && (
         <AddThemeDialog

@@ -6,6 +6,8 @@ import { defineConfig } from "@playwright/test";
 // `pnpm e2e`: the built app against a fake-backend plxd (PLX-16). See app.spec.ts.
 export default defineConfig({
   testDir: ".",
+  // The hosted client's CSP test runs against its own build, with its own config.
+  testIgnore: "hosted/**",
   // Outside the repo, so nothing needs ignoring.
   outputDir: path.join(tmpdir(), "parallax-e2e-results"),
   // One app and one plxd, shared by the flows in order.

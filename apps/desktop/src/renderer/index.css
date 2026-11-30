@@ -2818,7 +2818,7 @@ img.ProseMirror-separator {
   display: block;
 }
 
-/* react-native-enriched-markdown's web build (injectStyle.js), which still writes them at load: */
+/* react-native-enriched-markdown's web build (globalStyles.js), whose own <style> the patch drops: */
 .enrm-text ::selection {
   background-color: var(--enrm-selection-bg);
 }

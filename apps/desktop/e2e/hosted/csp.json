@@ -1,0 +1,42 @@
+[
+  { "init": { "sessionId": "e2e-hosted-csp", "model": "fake-model" } },
+  "echoCwd",
+  { "emit": { "kind": "text", "text": "Mass and energy:\n\n$$\nE = mc^2\n$$" } },
+  {
+    "emit": {
+      "kind": "toolCall",
+      "callId": "toolu_pr",
+      "name": "Bash",
+      "input": { "command": "gh pr create --fill" }
+    }
+  },
+  {
+    "emit": {
+      "kind": "toolResult",
+      "callId": "toolu_pr",
+      "status": "ok",
+      "output": "https://github.com/me/app/pull/1\n"
+    }
+  },
+  { "endTurn": {} },
+  "awaitFollowUp",
+  {
+    "emit": {
+      "kind": "toolCall",
+      "callId": "toolu_present",
+      "name": "mcp__plxd__present_files",
+      "input": { "paths": ["clip.webm", "notes.pdf"] }
+    }
+  },
+  {
+    "emit": {
+      "kind": "toolResult",
+      "callId": "toolu_present",
+      "status": "ok",
+      "output": "{\"presentedFiles\": [{\"path\": \"clip.webm\", \"name\": \"clip.webm\", \"kind\": \"webm\"}, {\"path\": \"notes.pdf\", \"name\": \"notes.pdf\", \"kind\": \"pdf\"}], \"message\": \"Shown to the reader above your reply.\"}"
+    }
+  },
+  { "emit": { "kind": "text", "text": "Here they are." } },
+  { "endTurn": {} },
+  "hang"
+]

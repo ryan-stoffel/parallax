@@ -1,7 +1,7 @@
 diff --git a/lib/module/index.web.js b/lib/module/index.web.js
 index a41f6b72cc839e2192dd9f979e7a2374fbd29b1e..ee22210da3cec430314c0041f93c234fdbcf2c47 100644
 --- a/lib/module/index.web.js
-+++ b/lib/module/index.web.js	
++++ b/lib/module/index.web.js
 @@ -1,5 +1,6 @@
  "use strict";
  
@@ -13,7 +13,7 @@ index a41f6b72cc839e2192dd9f979e7a2374fbd29b1e..ee22210da3cec430314c0041f93c234f
 diff --git a/lib/module/web/EnrichedMarkdownText.js b/lib/module/web/EnrichedMarkdownText.js
 index 0f36f61944780629c41c8cd059ddc0f0a370fb89..d314f2269a8e98f6a5dceabe552f4e2ae69055ee 100644
 --- a/lib/module/web/EnrichedMarkdownText.js
-+++ b/lib/module/web/EnrichedMarkdownText.js	
++++ b/lib/module/web/EnrichedMarkdownText.js
 @@ -3,14 +3,14 @@
  import { useState, useEffect, useMemo, useRef } from 'react';
  import { normalizeMarkdownStyle } from "../normalizeMarkdownStyle.web.js";
@@ -138,10 +138,26 @@ index 0f36f61944780629c41c8cd059ddc0f0a370fb89..d314f2269a8e98f6a5dceabe552f4e2a
    const lastIdx = children.length - 1;
    return /*#__PURE__*/_jsx("div", {
      className: ENRM_TEXT_CLASS,
+diff --git a/lib/module/web/globalStyles.js b/lib/module/web/globalStyles.js
+index 44f1c7cccd8e32ba1e96f400cb5eb81833f24044..69657fc4f9b3cdb9da98a1e7721488ef68076cd7 100644
+--- a/lib/module/web/globalStyles.js
++++ b/lib/module/web/globalStyles.js
+@@ -10,7 +10,7 @@ const RULES = [['enrm-selection-style', `.${ENRM_TEXT_CLASS} ::selection { backg
+ // per-element inline margin; the quote is a flex-item BFC so the margin can't
+ // collapse out on its own.
+ ['enrm-blockquote-trailing-margin', `.${ENRM_TEXT_CLASS} blockquote > *:last-child, ` + `.${ENRM_TEXT_CLASS} .${ENRM_ADMONITION_CLASS} > *:last-child { margin-bottom: 0 !important; }`]];
+-for (const [id, css] of RULES) {
+-  injectStyleOnce(id, css);
+-}
++// Parallax: index.css carries these rules, and the hosted client's CSP refuses <style> (0108).
++void RULES;
++void injectStyleOnce;
+ //# sourceMappingURL=globalStyles.js.map
+\ No newline at end of file
 diff --git a/lib/module/web/katex.js b/lib/module/web/katex.js
 index b0dbf6aee9f73208a1a2431aeb3aa7217e7bdf23..879950418fe3b14d7c211427693935ed14106d0f 100644
 --- a/lib/module/web/katex.js
-+++ b/lib/module/web/katex.js	
++++ b/lib/module/web/katex.js
 @@ -1,6 +1,13 @@
  "use strict";
  
@@ -167,7 +183,7 @@ index b0dbf6aee9f73208a1a2431aeb3aa7217e7bdf23..879950418fe3b14d7c211427693935ed
 diff --git a/lib/module/web/parseMarkdown.js b/lib/module/web/parseMarkdown.js
 index 93aa073c850ad125a38aedc7d162b63850d680d6..6a18658312d920ada7da12a42c2adf9d4026ac8f 100644
 --- a/lib/module/web/parseMarkdown.js
-+++ b/lib/module/web/parseMarkdown.js	
++++ b/lib/module/web/parseMarkdown.js
 @@ -16,12 +16,17 @@
  // Caching the Promise (not the resolved value) means concurrent callers share
  // a single WASM initialization — no duplicate loading.
@@ -222,7 +238,7 @@ index 93aa073c850ad125a38aedc7d162b63850d680d6..6a18658312d920ada7da12a42c2adf9d
 diff --git a/lib/module/web/renderers/InlineRenderers.js b/lib/module/web/renderers/InlineRenderers.js
 index c8311d4c7f0f698c4b965d347f78c5b27d67c742..3d891256f8a30bd4d547fc89436fb3fdc557afae 100644
 --- a/lib/module/web/renderers/InlineRenderers.js
-+++ b/lib/module/web/renderers/InlineRenderers.js	
++++ b/lib/module/web/renderers/InlineRenderers.js
 @@ -132,7 +132,11 @@ function LinkRenderer({
      rel: "noopener noreferrer",
      onClick: handleClick,
@@ -239,7 +255,7 @@ index c8311d4c7f0f698c4b965d347f78c5b27d67c742..3d891256f8a30bd4d547fc89436fb3fd
 diff --git a/lib/module/web/renderers/ListRenderers.js b/lib/module/web/renderers/ListRenderers.js
 index 418612bb64a10be4b1278974fc5c9e25319c4002..ea6cff211ec8171998fd6570a3f0b410eeba044c 100644
 --- a/lib/module/web/renderers/ListRenderers.js
-+++ b/lib/module/web/renderers/ListRenderers.js	
++++ b/lib/module/web/renderers/ListRenderers.js
 @@ -11,7 +11,8 @@ function ListRenderer({
    parentType,
    capabilities,

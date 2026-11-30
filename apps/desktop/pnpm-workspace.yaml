@@ -22,7 +22,9 @@ overrides:
 # Enriched Markdown's web renderer parses only after a render, so a message's first frame was empty
 # and a virtualized transcript measured it at that height. The patch parses in the render once the
 # parser has loaded (MarkdownText, AgentChat.tsx). It also adds `renderLinkContent`, which draws
-# an icon before a link's text. Both worth offering upstream.
+# an icon before a link's text. Both worth offering upstream. It also stops globalStyles.js writing
+# its two rules into <style> elements, which the hosted client's CSP refuses (0108): index.css has
+# them.
 patchedDependencies:
   react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee: patches/react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee.patch
 
