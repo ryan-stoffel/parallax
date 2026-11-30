@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node scripts/voice-assets.mjs && node scripts/dev.mjs",
     "build": "node scripts/voice-assets.mjs && vp build && vp pack",
+    "build:hosted": "node scripts/voice-assets.mjs && node scripts/build-hosted.mjs",
     "check": "vp check",
     "e2e": "playwright test -c e2e",
     "fmt": "vp fmt",

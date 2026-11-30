@@ -357,6 +357,19 @@ test("signed out, Parallax Connect offers Sign in where its switch can't turn on
   expect(registerRelay).not.toHaveBeenCalled();
 });
 
+test("Add computer offers no LAN pairing in a browser", async () => {
+  const offersLan = () =>
+    [...document.querySelectorAll("button")].some((b) =>
+      b.textContent?.includes("On this network"),
+    );
+  await show(ConnectionSettings);
+  expect(offersLan()).toBe(true);
+  unmount();
+  window.parallax = { ...window.parallax, web: true };
+  await show(ConnectionSettings);
+  expect(offersLan()).toBe(false);
+});
+
 test("a computer that can't take agent work says why in its card, with its switch off", async () => {
   devices = [
     device("account:old", "old-box", { routes: ["relay:old"] }),

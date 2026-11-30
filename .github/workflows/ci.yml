@@ -20,14 +20,16 @@ defaults:
 
 jobs:
   # Whether the PR changes Rust or anything the rust and browser-tls jobs build or run (PLX-961,
-  # PLX-1615), and whether it changes the mobile app, which the android job builds (PLX-1370). The
-  # checkout is the PR merged into its base, so its first parent is the base.
+  # PLX-1615), whether it changes the mobile app, which the android job builds (PLX-1370), and
+  # whether it changes what the hosted job builds (PLX-1619). The checkout is the PR merged into its
+  # base, so its first parent is the base.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.diff.outputs.rust }}
       mobile: ${{ steps.diff.outputs.mobile }}
+      hosted: ${{ steps.diff.outputs.hosted }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +50,12 @@ jobs:
             echo mobile=true >> "$GITHUB_OUTPUT"
           else
             echo mobile=false >> "$GITHUB_OUTPUT"
+          fi
+          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|crates/parallax-(browser-tls|pin)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+          if grep -qE "$hosted_inputs" "$RUNNER_TEMP/changed"; then
+            echo hosted=true >> "$GITHUB_OUTPUT"
+          else
+            echo hosted=false >> "$GITHUB_OUTPUT"
           fi
 
   # plxd on every OS and arch its hosts run (0023): macOS arm64, Linux x86_64 and arm64 (PLX-17),
@@ -363,6 +371,90 @@ jobs:
           chmod +x "$RUNNER_TEMP/plxd/plxd"
           npm run check
           PLXD_PATH="$RUNNER_TEMP/plxd/plxd" npm test
+
+  # The hosted browser client (PLX-1619, 0108), built for production and for staging. Each build
+  # fails when it bundles Clerk's SDK, loads a script from another origin, or holds the other
+  # build's OAuth client id. Only when the PR changes the renderer or the browser's TLS.
+  hosted:
+    needs: changes
+    if: needs.changes.outputs.hosted == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      WASM_BINDGEN_VERSION: 0.2.128
+      WASM_BINDGEN_SHA256: b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/*
+            !~/.rustup/toolchains/stable-*
+          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Install Rust toolchain for wasm32
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+          rustup component add llvm-tools
+
+      - name: Install wasm-bindgen
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          name="wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasm-bindgen.tar.gz" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/$name.tar.gz"
+          echo "$WASM_BINDGEN_SHA256  $RUNNER_TEMP/wasm-bindgen.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/wasm-bindgen"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Build the browser's TLS module
+        working-directory: packages/relay-tls
+        run: npm run build
+
+      - name: Install pnpm
+        id: pnpm
+        working-directory: apps/desktop
+        run: |
+          corepack enable
+          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Find the Whistle model's hash
+        id: whistle
+        run: |
+          sha=$(sed -n 's/^export const modelSha256 = "\([0-9a-f]\{64\}\)".*/\1/p' apps/desktop/scripts/voice-assets.mjs)
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Whistle model
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/src/renderer/voice-assets/whistle.cact
+          key: whistle-${{ steps.whistle.outputs.sha }}
+          enableCrossOsArchive: true
+
+      - name: Build both hosted clients
+        working-directory: apps/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:hosted
 
   # The desktop app on every OS it ships to (0022): checked, built, then launched (PLX-84).
   app:
@@ -762,7 +854,7 @@ jobs:
   # Branch protection requires this job's name, ci, as the only check (#6). Renaming it blocks every merge.
   ci:
     if: always()
-    needs: [actionlint, android, app, browser-tls, changes, e2e, load, mobile, plxd, relay, rust]
+    needs: [actionlint, android, app, browser-tls, changes, e2e, hosted, load, mobile, plxd, relay, rust]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

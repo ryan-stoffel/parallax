@@ -131,7 +131,7 @@ export const savedSession = () =>
 const forget = () => sessionStore((store) => store.delete("session"));
 
 /** This browser's name in the host's list of paired devices. */
-function deviceLabel(): string {
+export function deviceLabel(): string {
   const agent = navigator.userAgent;
   const device =
     ["iPhone", "iPad", "Android", "Mac", "Windows", "Linux"].find((d) => agent.includes(d)) ?? "";
@@ -704,6 +704,7 @@ export function webBridge(host: WebHost, name: string): ParallaxBridge {
     downloadAction: () => {},
     setDownloadPrefs: () => {},
     updatable: false,
+    web: true,
     locale: navigator.language,
     setLanguage: () => {},
     update: async () => notHere(),

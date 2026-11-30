@@ -14,7 +14,7 @@ import { after, before, test } from "node:test";
 
 import { WebSocketServer } from "ws";
 
-import { loadRelayTls, RelayClosedError, RelayTls, type RelayPin } from "../src/relay-tls.ts";
+import { HIGH_WATER, loadRelayTls, RelayClosedError, RelayTls, type RelayPin } from "../src/relay-tls.ts";
 
 const root = path.join(import.meta.dirname, "../../..");
 const plxd = process.env["PLXD_PATH"] ?? path.join(root, "target/debug/plxd");
@@ -95,7 +95,11 @@ before(async () => {
       if (tcp.connecting) queued.push(data);
       else tcp.write(data);
     });
-    tcp.on("data", (data) => socket.send(data));
+    tcp.on("data", (data) => {
+      socket.send(data);
+      // As a relay that drops the stream without plxd closing its TLS.
+      if (request.url === "/cut") setTimeout(() => (socket.close(4000, "cut"), tcp.destroy()), 300);
+    });
     tcp.on("close", () => socket.close());
     tcp.on("error", () => socket.close());
     socket.on("close", () => tcp.end());
@@ -145,16 +149,19 @@ async function descriptor(pin: RelayPin, early: boolean) {
   const options = early ? { first: request("/.well-known/parallax") } : {};
   const tls = await RelayTls.connect(new WebSocket(bridgeUrl), pin, options);
   const { alpn, resumed, earlyAccepted } = tls;
-  if (!early) tls.write(request("/.well-known/parallax"));
+  if (!early) await tls.write(request("/.well-known/parallax"));
   const response = await readAll(tls);
+  const end = await tls.ended;
   tls.close();
-  return { alpn, resumed, earlyAccepted, response };
+  return { alpn, resumed, earlyAccepted, response, end };
 }
 
 test("reaches plxd pinned to its host id, offering plxd-early-ws first", async () => {
-  const { alpn, resumed, response } = await descriptor({ hostId }, false);
+  const { alpn, resumed, response, end } = await descriptor({ hostId }, false);
   assert.equal(alpn, "plxd-early-ws");
   assert.equal(resumed, false);
+  // plxd closes its TLS after a `Connection: close` answer.
+  assert.deepEqual(end, { clean: true });
   assert.match(response, /^HTTP\/1\.1 200 /);
   assert.equal(JSON.parse(response.slice(response.indexOf("\r\n\r\n") + 4)).hostId, fingerprint);
 });
@@ -205,4 +212,33 @@ test("the relay's close code reaches the caller", async () => {
   assert.ok(closed instanceof RelayClosedError);
   assert.equal(closed.code, 4400);
   assert.equal(closed.reason, "the early frames were lost");
+});
+
+test("a relay that drops the stream ends the connection abruptly, not cleanly", async () => {
+  const tls = await RelayTls.connect(new WebSocket(`${bridgeUrl}/cut`), { hostId });
+  assert.equal(await tls.read(), null);
+  const end = await tls.ended;
+  assert.equal(end.clean, false);
+  assert.ok(!end.clean && end.error instanceof RelayClosedError && end.error.code === 4000);
+  await assert.rejects(tls.write(request("/.well-known/parallax")), /the connection is closed/);
+});
+
+test("a write waits while the WebSocket holds more than HIGH_WATER bytes", async () => {
+  const socket = new WebSocket(bridgeUrl);
+  const tls = await RelayTls.connect(socket, { hostId });
+  let buffered = HIGH_WATER + 1;
+  Object.defineProperty(socket, "bufferedAmount", { get: () => buffered });
+  let sends = 0;
+  const send = socket.send.bind(socket);
+  socket.send = (data) => (sends++, send(data));
+  let done = false;
+  const written = tls.write(request("/.well-known/parallax")).then(() => (done = true));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(sends, 0);
+  assert.equal(done, false);
+  buffered = 0;
+  await written;
+  assert.equal(sends, 1);
+  assert.match(await readAll(tls), /^HTTP\/1\.1 200 /);
+  tls.close();
 });

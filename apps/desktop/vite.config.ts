@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
@@ -5,6 +8,13 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite-plus";
 import type { PackUserConfig } from "vite-plus/pack";
 import { prepareVoice } from "./scripts/voice-assets.mjs";
+import {
+  buildProblems,
+  HOSTED_BUILDS,
+  hostedCsp,
+  isHostedBuildName,
+  type HostedBuildName,
+} from "./src/renderer/hosted/builds";
 
 // The renderer's Content Security Policy, set as a <meta> tag so it applies
 // alike under the dev server and the built app's app:// scheme (appScheme.ts).
@@ -52,6 +62,65 @@ const cspMeta: Plugin = {
   ],
 };
 
+// The hosted browser client (0108): `PARALLAX_HOSTED=production` or `staging` builds hosted.html
+// alone, for that build's origin, into web/dist or web/dist-staging (scripts/build-hosted.mjs).
+const hostedName = process.env["PARALLAX_HOSTED"];
+if (hostedName !== undefined && !isHostedBuildName(hostedName))
+  throw new Error(
+    `PARALLAX_HOSTED is ${hostedName}, not one of ${Object.keys(HOSTED_BUILDS).join(", ")}`,
+  );
+const hostedOut = (name: HostedBuildName) =>
+  fileURLToPath(
+    new URL(`../../web/${name === "production" ? "dist" : `dist-${name}`}`, import.meta.url),
+  );
+
+/**
+ * The hosted build's page: 0108's policy as its CSP meta tag, then, once the files are written,
+ * hosted.html renamed index.html for the Worker, Subresource Integrity on its tags from the files
+ * as written, and the build failed by any of `buildProblems`.
+ */
+function hostedPage(name: HostedBuildName): Plugin {
+  const build = HOSTED_BUILDS[name];
+  const out = hostedOut(name);
+  const modules: string[] = [];
+  return {
+    name: "parallax-hosted",
+    transformIndexHtml: () => [
+      {
+        tag: "meta",
+        attrs: { "http-equiv": "Content-Security-Policy", content: hostedCsp(build) },
+        injectTo: "head-prepend",
+      },
+    ],
+    generateBundle(_, bundle) {
+      for (const file of Object.values(bundle))
+        if (file.type === "chunk") modules.push(...file.moduleIds);
+    },
+    writeBundle() {
+      renameSync(path.join(out, "hosted.html"), path.join(out, "index.html"));
+      const page = path.join(out, "index.html");
+      const html = readFileSync(page, "utf8").replace(
+        /<(script|link)\b([^>]*?)\s(src|href)="(\/[^"]+)"/g,
+        (_tag, element: string, before: string, attribute: string, url: string) => {
+          const bytes = readFileSync(path.join(out, url));
+          const integrity = `sha384-${createHash("sha384").update(bytes).digest("base64")}`;
+          return `<${element}${before} ${attribute}="${url}" integrity="${integrity}"`;
+        },
+      );
+      writeFileSync(page, html);
+      const files = readdirSync(out, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && /\.(html|js|css|json|svg|txt)$/.test(entry.name))
+        .map((entry) => {
+          const file = path.join(entry.parentPath, entry.name);
+          return { name: path.relative(out, file), text: readFileSync(file, "utf8") };
+        });
+      const problems = buildProblems(name, { modules, files, html });
+      if (problems.length)
+        this.error(`The ${name} hosted build mustn't ship: ${problems.join("; ")}`);
+    },
+  };
+}
+
 // Main and preload are separate CommonJS bundles: a sandboxed preload must be
 // one self-contained file. Every dependency is inlined except Electron itself,
 // so the packaged app needs nothing from node_modules (PLX-66).
@@ -83,28 +152,34 @@ const electronBundle = (name: "main" | "preload"): PackUserConfig => ({
 });
 
 export default defineConfig({
-  // Renderer (`vp dev`, `vp build`).
+  // Renderer (`vp dev`, `vp build`). The hosted build's pages sit at `/` and `/oauth/callback`, so
+  // its files load from the origin's root.
   root: "src/renderer",
-  base: "./",
+  base: hostedName ? "/" : "./",
   plugins: [
     react(),
     tailwindcss(),
-    cspMeta,
+    hostedName ? hostedPage(hostedName) : cspMeta,
     { name: "parallax-voice-assets", buildStart: prepareVoice },
   ],
+  // Only the build PARALLAX_HOSTED names: its relay, Clerk instance, and OAuth client id.
+  ...(hostedName && { define: { __PARALLAX_HOSTED__: JSON.stringify(HOSTED_BUILDS[hostedName]) } }),
   optimizeDeps: { exclude: ["cactus-needle"] },
   build: {
-    outDir: "../../dist/renderer",
+    outDir: hostedName ? hostedOut(hostedName) : "../../dist/renderer",
     emptyOutDir: true,
     // The composer uses prosemirror-markdown's serializer only. Its module also builds a parser
     // on markdown-it at load, which marking these calls pure and markdown-it side-effect free
     // leaves out (109 KB). Other modules keep their package.json `sideEffects`.
     rolldownOptions: {
       // The app, and the web client plxd serves (web.html, PLX-651), which loads the same chunks.
-      input: {
-        index: fileURLToPath(new URL("src/renderer/index.html", import.meta.url)),
-        web: fileURLToPath(new URL("src/renderer/web.html", import.meta.url)),
-      },
+      // The hosted client builds alone.
+      input: hostedName
+        ? { hosted: fileURLToPath(new URL("src/renderer/hosted.html", import.meta.url)) }
+        : {
+            index: fileURLToPath(new URL("src/renderer/index.html", import.meta.url)),
+            web: fileURLToPath(new URL("src/renderer/web.html", import.meta.url)),
+          },
       treeshake: {
         manualPureFunctions: ["MarkdownIt", "MarkdownParser", "Schema"],
         moduleSideEffects: (id) => (/[\\/]markdown-it[\\/]/.test(id) ? false : undefined),

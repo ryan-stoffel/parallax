@@ -1,0 +1,186 @@
+import { expect, test, vi } from "vite-plus/test";
+
+import type { Action, Screen } from "./Boot";
+import { HOSTED_BUILDS } from "./builds";
+import {
+  approvalCode,
+  base64url,
+  commitment,
+  fromBase64url,
+  newDpopKey,
+  thumbprint,
+} from "./crypto";
+import { reach, type FlowEnv } from "./flow";
+import type { Kept } from "./store";
+import type { Answer } from "./wire";
+
+const HOST = "H".repeat(43);
+const NOW = 1_000_000;
+
+/** A plxd that holds a new key's request with a commit-reveal code, or knows the key already. */
+function fakeHost(approved = false) {
+  const hostValue = new Uint8Array(32).fill(3);
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const post = async (
+    path: string,
+    _headers: Record<string, string>,
+    body: object,
+  ): Promise<Answer> => {
+    const sent = body as Record<string, unknown>;
+    calls.push({ path, body: sent });
+    if (path === "/api/auth/account")
+      return approved
+        ? { status: 200, json: { accessToken: "session" } }
+        : { status: 202, json: { request: "r1", commitment: await commitment(hostValue) } };
+    if (sent["value"]) return { status: 202, json: { value: base64url(hostValue) } };
+    if (sent["wait"]) return { status: 200, json: { accessToken: "session" } };
+    return { status: 200, json: {} };
+  };
+  return { post, calls, hostValue };
+}
+
+/** An environment with `kept`, answering each screen with the choice `choose` gives it. */
+async function env(
+  url: string,
+  kept: Partial<Kept>,
+  host: ReturnType<typeof fakeHost>,
+  choose: (screen: Screen) => Action | undefined = () => undefined,
+) {
+  const state: Kept = { key: await newDpopKey(), hosts: {}, ...kept };
+  const screens: Screen[] = [];
+  const mocks = { save: vi.fn(async () => undefined), navigate: vi.fn(), replaceUrl: vi.fn() };
+  const e: FlowEnv & { screens: Screen[]; state: Kept; mocks: typeof mocks } = {
+    build: HOSTED_BUILDS.production,
+    url: new URL(url),
+    load: async () => state,
+    save: mocks.save,
+    show: (screen) => {
+      screens.push(screen);
+      const choice = choose(screen);
+      return choice ? Promise.resolve(choice) : new Promise(() => {});
+    },
+    navigate: mocks.navigate,
+    replaceUrl: mocks.replaceUrl,
+    authorizeUrl: async (connect) => `https://clerk.parallax.codes/oauth/authorize?c=${connect}`,
+    finishSignIn: vi.fn(),
+    listHosts: async () => [{ hostId: HOST, name: "studio", online: true }],
+    post: () => host.post,
+    label: "Browser on a Mac",
+    now: () => NOW,
+    screens,
+    state,
+    mocks,
+  };
+  return e;
+}
+
+const fresh = { token: "at", issuedAt: NOW - 1000, expiresAt: NOW + 86_400_000 };
+
+test("with no link and no computer, it asks for a link and reaches nothing", async () => {
+  const host = fakeHost();
+  const e = await env("https://app.parallax.codes/", {}, host);
+  expect(await reach(e)).toBeUndefined();
+  expect(e.screens).toEqual([{ kind: "link" }]);
+  expect(host.calls).toEqual([]);
+});
+
+test("a link without a fresh token signs in first, keeping the link's computer for after", async () => {
+  const host = fakeHost();
+  const e = await env(`https://app.parallax.codes/#connect=${HOST}`, {}, host, (s) =>
+    s.kind === "signIn" ? "signIn" : undefined,
+  );
+  expect(await reach(e)).toBeUndefined();
+  expect(e.mocks.navigate).toHaveBeenCalledWith(
+    `https://clerk.parallax.codes/oauth/authorize?c=${HOST}`,
+  );
+  expect(e.mocks.replaceUrl).toHaveBeenCalledWith("/");
+  expect(host.calls).toEqual([]);
+});
+
+test("a first computer counts only once the user confirms its code, and sends nothing past sign-in before", async () => {
+  const host = fakeHost();
+  let confirm!: (action: Action) => void;
+  const e = await env(`https://app.parallax.codes/#connect=${HOST}`, { token: fresh }, host);
+  e.show = (screen) => {
+    e.screens.push(screen);
+    return screen.kind === "compare"
+      ? new Promise((resolve) => (confirm = resolve))
+      : new Promise(() => {});
+  };
+  const reached = reach(e);
+  await vi.waitFor(() => expect(e.screens.at(-1)?.kind).toBe("compare"));
+  const shown = e.screens.at(-1) as Extract<Screen, { kind: "compare" }>;
+  expect(shown.name).toBe("studio");
+  const sentValue = fromBase64url(String(host.calls[1]!.body["value"]));
+  expect(shown.code).toBe(
+    await approvalCode(host.hostValue, sentValue, HOST, await thumbprint(e.state.key)),
+  );
+  // Only the sign-in and the request's value so far, and nothing kept.
+  expect(host.calls.map((call) => call.path)).toEqual(["/api/auth/account", "/api/auth/approval"]);
+  expect(e.mocks.save).not.toHaveBeenCalled();
+  confirm("match");
+  expect(await reached).toEqual({ hostId: HOST, name: "studio", session: "session" });
+  expect(host.calls.at(-1)!.body).toMatchObject({ request: "r1", wait: true });
+  expect(e.state.hosts[HOST]).toEqual({ name: "studio", session: "session" });
+});
+
+test("codes that don't match drop the request and keep nothing", async () => {
+  const host = fakeHost();
+  const e = await env(`https://app.parallax.codes/#connect=${HOST}`, { token: fresh }, host, (s) =>
+    s.kind === "compare" ? "noMatch" : undefined,
+  );
+  expect(await reach(e)).toBeUndefined();
+  expect(host.calls.at(-1)!.body).toEqual({ request: "r1", deny: true });
+  expect(e.screens.at(-1)).toMatchObject({ kind: "failed" });
+  expect(e.state.hosts).toEqual({});
+});
+
+test("a first computer that answers with a session and no code is refused", async () => {
+  const host = fakeHost(true);
+  const e = await env(`https://app.parallax.codes/#connect=${HOST}`, { token: fresh }, host);
+  expect(await reach(e)).toBeUndefined();
+  expect(e.screens.at(-1)).toMatchObject({
+    kind: "failed",
+    message: "That computer showed no code to compare, so this browser didn't connect to it.",
+  });
+  expect(e.state.hosts).toEqual({});
+});
+
+test("a host whose value isn't the one it committed to is refused before any code shows", async () => {
+  const host = fakeHost();
+  host.hostValue.fill(4);
+  const committed = await commitment(new Uint8Array(32).fill(5));
+  const post = host.post;
+  host.post = async (path, headers, body) => {
+    const answer = await post(path, headers, body);
+    return path === "/api/auth/account"
+      ? { ...answer, json: { ...answer.json, commitment: committed } }
+      : answer;
+  };
+  const e = await env(`https://app.parallax.codes/#connect=${HOST}`, { token: fresh }, host);
+  expect(await reach(e)).toBeUndefined();
+  expect(e.screens.some((s) => s.kind === "compare")).toBe(false);
+  expect(e.screens.at(-1)).toMatchObject({
+    kind: "failed",
+    message: "Another computer answered for that one.",
+  });
+});
+
+test("a confirmed computer with its session goes straight to the app", async () => {
+  const host = fakeHost();
+  const e = await env(
+    "https://app.parallax.codes/",
+    { token: { ...fresh, issuedAt: 0 }, hosts: { [HOST]: { name: "studio", session: "s" } } },
+    host,
+  );
+  expect(await reach(e)).toEqual({ hostId: HOST, name: "studio", session: "s" });
+  expect(host.calls).toEqual([]);
+});
+
+test("a link that names no host id stops there", async () => {
+  const host = fakeHost();
+  const e = await env("https://app.parallax.codes/#connect=../../x", { token: fresh }, host);
+  expect(await reach(e)).toBeUndefined();
+  expect(e.screens.at(-1)).toMatchObject({ kind: "failed" });
+  expect(host.calls).toEqual([]);
+});

@@ -6,6 +6,12 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": "./src/relay-tls.ts",
+  "imports": {
+    "#wasm": {
+      "types": "./src/wasm.d.ts",
+      "default": "./pkg/parallax_browser_tls.js"
+    }
+  },
   "engines": {
     "node": ">=22.18"
   },
