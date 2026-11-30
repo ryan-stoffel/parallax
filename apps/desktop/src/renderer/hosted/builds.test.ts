@@ -4,7 +4,7 @@ import { buildProblems, HOSTED_BUILDS, hostedCsp } from "./builds";
 
 test("production's policy is exactly 0108's, and staging's names only its own relay and Clerk", () => {
   expect(hostedCsp(HOSTED_BUILDS.production)).toBe(
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; manifest-src 'self'; connect-src 'self' blob: https://relay.parallax.codes wss://relay.parallax.codes https://clerk.parallax.codes; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; manifest-src 'self'; connect-src 'self' blob: https://relay.parallax.codes wss://relay.parallax.codes https://clerk.parallax.codes; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
   );
   const staging = hostedCsp(HOSTED_BUILDS.staging);
   expect(staging).toContain(

@@ -5,9 +5,43 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import type { TerminalTarget } from "../preload/bridge";
+import { adopt } from "./styleSheets";
 import { terminalAppShortcut } from "./ui";
 
 const mac = () => window.parallax.platform === "darwin";
+
+/**
+ * xterm.js writes its rows' size, font, and colors, and its scrollbar's colors, into <style>
+ * elements in `screen`, which the hosted client's CSP refuses (0108). This applies their text,
+ * which xterm makes from the theme, the font, and the measured cells, as an adopted stylesheet,
+ * kept in step as xterm rewrites it. Returns what stops it.
+ */
+function adoptXtermStyles(screen: Element): () => void {
+  const sheet = new CSSStyleSheet();
+  const drop = adopt(sheet);
+  const styles = () => [...screen.children].filter((child) => child instanceof HTMLStyleElement);
+  const copy = () =>
+    sheet.replaceSync(
+      styles()
+        .map((style) => style.textContent)
+        .join("\n"),
+    );
+  // The <style> elements' text, not the rows beside them, which change on every write.
+  const edits = new MutationObserver(copy);
+  const watch = () => {
+    for (const style of styles())
+      edits.observe(style, { childList: true, characterData: true, subtree: true });
+    copy();
+  };
+  const added = new MutationObserver(watch);
+  added.observe(screen, { childList: true });
+  watch();
+  return () => {
+    added.disconnect();
+    edits.disconnect();
+    drop();
+  };
+}
 
 /**
  * An xterm.js terminal showing main's terminal `id`, which it opens on `target` when it mounts and
@@ -89,6 +123,7 @@ export function TerminalView({
           !(e.key === "v" || (e.key === "c" && term.hasSelection()))),
     );
     term.open(element);
+    const unstyle = adoptXtermStyles(element.querySelector(".xterm-screen")!);
     // Hidden, it has no size to fit; it fits once shown.
     const fitShown = () => element.clientWidth > 0 && fit.fit();
     fitShown();
@@ -141,6 +176,7 @@ export function TerminalView({
       stop();
       if (!keep) window.parallax.closeTerminal(id);
       term.dispose();
+      unstyle();
     };
   }, [id, background, keep]);
 

@@ -23,6 +23,9 @@ const docxOf = (body: string, numbering?: string) =>
 const p = (text: string, pPr = "") =>
   `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
 
+// jsdom has constructed stylesheets but not the document's list of adopted ones.
+document.adoptedStyleSheets ??= [];
+
 test("a document's page is its section's size and margins, or Letter with one-inch margins", async () => {
   const a4 = await openDocx(
     docxOf(
@@ -57,6 +60,23 @@ test("a page break and a paragraph that breaks before itself start new pages", a
   );
   const pages = pagesOf(docx).map((page) => page.lastElementChild!.textContent);
   expect(pages).toEqual(["OneTwo", "Three", "Four"]);
+});
+
+test("the document adopts a document's stylesheet while any of its pages is on it, with no <style>", async () => {
+  const docx = await openDocx(
+    docxOf(p("One") + `<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>Two</w:t></w:r></w:p>`),
+  );
+  const [one, two] = pagesOf(docx);
+  const adopted = () => document.adoptedStyleSheets.includes(docx.sheet);
+  expect(adopted()).toBe(false);
+  document.body.append(one!, two!);
+  expect(adopted()).toBe(true);
+  expect(document.querySelectorAll("style")).toHaveLength(0);
+  one!.remove();
+  expect(adopted()).toBe(true);
+  two!.remove();
+  expect(adopted()).toBe(false);
+  expect(docx.sheet.cssRules.length).toBeGreaterThan(0);
 });
 
 test("each page resets list counters to where it starts, so later pages keep counting", async () => {

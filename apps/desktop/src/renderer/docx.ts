@@ -1,5 +1,7 @@
 import { t } from "i18next";
 
+import { adopt, sheetOf } from "./styleSheets";
+
 /**
  * A .docx as the side panel shows it (PLX-755), view-only: its body drawn as HTML by docx-preview
  * (PLX-1025), with Word's styles, fonts, list numbering, tables, and images, on pages its first
@@ -12,6 +14,8 @@ export interface Docx {
   scope: string;
   /** docx-preview's stylesheets for the body, scoped to `scope`. */
   css: string;
+  /** `css` as a constructed stylesheet, which the document adopts while a page is on it. */
+  sheet: CSSStyleSheet;
   /**
    * The body's paragraphs and tables, built fresh on each call, in an element with class `scope`.
    * One that starts a page docx-preview broke at (a page break, page break before, or a new
@@ -23,6 +27,45 @@ export interface Docx {
 }
 
 let scopes = 0;
+
+// How many connected pages hold each document's stylesheet.
+const holders = new Map<CSSStyleSheet, { count: number; drop: () => void }>();
+
+type StyleElement = new (sheet: CSSStyleSheet) => HTMLElement;
+
+/**
+ * `<docx-style>`, where a page's <style> would be, which the hosted client's CSP refuses (0108):
+ * while it's connected, the document adopts its stylesheet, so the CSS applies as long as that
+ * <style> did. Defined on first use, and once, as a module loaded again in development finds it.
+ */
+function styleElement(): StyleElement {
+  const defined = customElements.get("docx-style");
+  if (defined) return defined as StyleElement;
+  class DocxStyle extends HTMLElement {
+    constructor(readonly sheet: CSSStyleSheet) {
+      super();
+    }
+    connectedCallback() {
+      const held = holders.get(this.sheet);
+      if (held) held.count++;
+      else holders.set(this.sheet, { count: 1, drop: adopt(this.sheet) });
+    }
+    disconnectedCallback() {
+      const held = holders.get(this.sheet)!;
+      if (--held.count) return;
+      holders.delete(this.sheet);
+      held.drop();
+    }
+  }
+  customElements.define("docx-style", DocxStyle);
+  return DocxStyle;
+}
+
+const styleFor = (docx: Docx) => {
+  const style = new (styleElement())(docx.sheet);
+  style.hidden = true;
+  return style;
+};
 
 // Each document's pages, as its body's block indexes, and the counters each page starts at,
 // measured once.
@@ -48,9 +91,7 @@ export function pagesOf(docx: Docx): HTMLElement[] {
       "style",
       `position:fixed;left:-100000px;top:0;width:${page.width - page.left - page.right}px;visibility:hidden`,
     );
-    const style = document.createElement("style");
-    style.textContent = docx.css;
-    box.append(style, flow);
+    box.append(styleFor(docx), flow);
     document.body.append(box);
     const tops = blocks.map((block) => block.getBoundingClientRect().top);
     const end = flow.getBoundingClientRect().bottom;
@@ -79,13 +120,11 @@ export function pagesOf(docx: Docx): HTMLElement[] {
       "style",
       `width:${page.width}px;${layout.tall[i] ? "min-height" : "height"}:${page.height}px;padding:${page.top}px ${page.right}px ${page.bottom}px ${page.left}px;box-sizing:border-box;overflow:hidden;background:#fff;color:#000`,
     );
-    const style = document.createElement("style");
-    style.textContent = docx.css;
     const text = document.createElement("div");
     text.className = docx.scope;
     text.style.counterReset = layout.counters[i]!;
     text.append(...group.map((n) => blocks[n]!));
-    sheet.append(style, text);
+    sheet.append(styleFor(docx), text);
     return sheet;
   });
 }
@@ -156,6 +195,7 @@ export async function openDocx(bytes: Uint8Array): Promise<Docx> {
     page: pageOf(sections[0]),
     scope,
     css,
+    sheet: sheetOf(css),
     render: () => {
       const flow = document.createElement("div");
       flow.className = scope;

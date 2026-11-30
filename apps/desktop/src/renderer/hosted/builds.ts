@@ -47,7 +47,10 @@ export function hostedCsp({ relay, clerk }: HostedBuild): string {
   return [
     "default-src 'none'",
     "script-src 'self' 'wasm-unsafe-eval'",
-    "style-src 'self' 'unsafe-inline'",
+    // No <style> elements: the renderer's run-time CSS is in adopted stylesheets (styleSheets.ts).
+    // Style attributes stay, for KaTeX's and Pele's markup and xterm.js's 24-bit colors.
+    "style-src 'self'",
+    "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
