@@ -1,5 +1,14 @@
 import { t } from "i18next";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  Component,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import type {
   GuestEntry,
@@ -7,6 +16,7 @@ import type {
   GuestSuggestion,
   GuestThread,
 } from "../../protocol/generated/protocol";
+// ponytail: this carries all of AgentChat's imports into the guest bundle. PLX-1660 splits it.
 import { TranscriptView } from "../AgentChat";
 import { ParallaxMark } from "../logos";
 import {
@@ -279,6 +289,37 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
   }
 }
 
+/**
+ * Around the borrowed transcript: a part of it that throws shows a line and Try again, and the
+ * page's header, connection, and message box stay. The app's parts assume a bridge and a host the
+ * guest page has only in part (guestBridge.ts).
+ */
+class TranscriptBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error("The guest transcript failed", error, info.componentStack);
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" className="grid flex-1 place-items-center p-6 text-center">
+        <div className="flex flex-col items-center gap-3 text-body text-muted-foreground">
+          {t("Part of this thread couldn't be shown.")}
+          <Button variant="outline" onClick={() => this.setState({ failed: false })}>
+            {t("Try again")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+}
+
 /** One centered step, as the hosted client's sign-in screens are (Boot.tsx). */
 function Card({
   heading,
@@ -376,30 +417,33 @@ function ThreadView({
         </div>
       )}
       <div className="@container flex min-h-0 flex-1 flex-col">
-        <TranscriptView
-          rows={transcript.items}
-          sent={noSent}
-          live={!!thread && isRunning(thread.status)}
-          stalled={!!down}
-          turnDone={transcript.turnDone}
-          {...(onNearTop && { onNearTop })}
-          end={
-            shown.length > 0 && (
-              <ul className="flex flex-col items-end gap-3" aria-label={t("Your messages")}>
-                {shown.map((s) => (
-                  <li key={s.id} className="flex max-w-[85%] flex-col items-end gap-1">
-                    <p className="rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap opacity-70">
-                      {s.text}
-                    </p>
-                    <span className="text-caption text-muted-foreground">
-                      {t("Waiting for the owner to send it")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )
-          }
-        />
+        <TranscriptBoundary>
+          <TranscriptView
+            rows={transcript.items}
+            sent={noSent}
+            live={!!thread && isRunning(thread.status)}
+            stalled={!!down}
+            turnDone={transcript.turnDone}
+            {...(onNearTop && { onNearTop })}
+            end={
+              shown.length > 0 && (
+                <ul className="flex flex-col items-end gap-3" aria-label={t("Your messages")}>
+                  {shown.map((s) => (
+                    <li key={s.id} className="flex max-w-[85%] flex-col items-end gap-1">
+                      <p className="rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap opacity-70">
+                        {s.text}
+                      </p>
+                      <span className="text-caption text-muted-foreground">
+                        {/* plxd tells a guest nothing when the owner dismisses one. */}
+                        {t("Sent to the owner. They choose whether to send it.")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )
+            }
+          />
+        </TranscriptBoundary>
       </div>
       {signedIn.canSuggest && (
         <SuggestBox

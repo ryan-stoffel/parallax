@@ -21,6 +21,7 @@ import {
   signIn,
   type GuestFragment,
 } from "./hosted/guestLink";
+import { guestBridge } from "./hosted/guestBridge";
 import { GuestPage, type GuestConnector } from "./hosted/GuestPage";
 import { answerOf, openStream, socketOver, wsUpgrade } from "./hosted/relay";
 import { hostName, httpRequest, Refused } from "./hosted/wire";
@@ -88,6 +89,8 @@ async function start(): Promise<void> {
   const choice = languageChoice.get();
   i18next.use(initReactI18next);
   await setLanguage(choice === "system" ? matchLanguage([navigator.language]) : choice);
+  // The transcript the page borrows from the app reads the bridge, which a guest page lacks.
+  window.parallax = guestBridge();
   const link = parseFragment(location.hash);
   const unused: GuestConnector = {
     signIn: () => Promise.reject(new GuestRefused({ kind: "failed" })),
