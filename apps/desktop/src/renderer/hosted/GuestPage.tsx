@@ -1,0 +1,475 @@
+import { t } from "i18next";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+
+import type {
+  GuestEntry,
+  GuestSnapshot,
+  GuestSuggestion,
+  GuestThread,
+} from "../../protocol/generated/protocol";
+import { TranscriptView } from "../AgentChat";
+import { ParallaxMark } from "../logos";
+import {
+  applyEvents,
+  emptyTranscript,
+  isRunning,
+  rebuild,
+  statusLabel,
+  type Transcript,
+} from "../transcript";
+import { Button } from "../ui/controls";
+import { Spinner } from "../ui/marks";
+import { GuestRefused, type GuestProblem, type GuestSignIn } from "./guestLink";
+import { GuestRpc, GuestRpcError, latestStatus, loggedEvents } from "./guestThread";
+
+/** How the page reaches its link's thread: guest.ts's, or a fake one in tests. */
+export interface GuestConnector {
+  /** Makes or loads this browser's key, then signs in, which binds the link the first time. */
+  signIn(): Promise<GuestSignIn>;
+  /** Opens the guest's socket, once signed in. */
+  socket(): Promise<WebSocket>;
+}
+
+/** A refusal that ends the page: the link is gone or isn't this browser's. Others may pass. */
+const ends = (problem: GuestProblem) =>
+  problem.kind === "ended" || problem.kind === "expired" || problem.kind === "elsewhere";
+
+/** `error` as a problem, with "ended" said as "expired" once `expiresAt` has passed. */
+export function problemOf(error: unknown, expiresAt?: string, now = Date.now()): GuestProblem {
+  const problem = error instanceof GuestRefused ? error.problem : { kind: "failed" as const };
+  if (problem.kind === "ended" && expiresAt && Date.parse(expiresAt) <= now)
+    return { kind: "expired" };
+  return problem;
+}
+
+/** What `problem` says to the guest. */
+function problemText(problem: GuestProblem): string {
+  switch (problem.kind) {
+    case "expired":
+      return t("This link has expired. Guest links last 24 hours. Ask for a new one.");
+    case "ended":
+      return t("This link has ended. Its owner stopped sharing the thread, or the link expired.");
+    case "elsewhere":
+      return t(
+        "This link is open in another browser. A guest link works only in the first browser that opens it.",
+      );
+    case "offline":
+      return t("The computer sharing this thread is offline or asleep.");
+    case "busy":
+      if (problem.error === "daily_limit")
+        return t("This link used its traffic for today. It works again after midnight UTC.");
+      return problem.retryAfter
+        ? t("Too many connections to this thread. Try again in {{seconds}} seconds.", {
+            seconds: problem.retryAfter,
+          })
+        : t("Too many connections to this thread. Try again shortly.");
+    case "failed":
+      return t("Couldn't reach the computer sharing this thread.");
+  }
+}
+
+type Stage =
+  | { kind: "open" }
+  | { kind: "opening" }
+  | { kind: "thread" }
+  | { kind: "stopped"; problem: GuestProblem };
+
+/** Consecutive failed connections after which the page stops trying on its own. */
+const MAX_RETRIES = 3;
+
+/**
+ * A guest link's page (0108): one thread, read-only, with a message box when the link allows
+ * suggestions. On load it shows only Open, so a mail or chat scanner that runs the page but doesn't
+ * click binds nothing. `link` is false when the address holds no whole link.
+ */
+export function GuestPage({ link, connector }: { link: boolean; connector: GuestConnector }) {
+  const [stage, setStage] = useState<Stage>({ kind: "open" });
+  const [signedIn, setSignedIn] = useState<GuestSignIn>();
+  const [thread, setThread] = useState<GuestThread>();
+  const [transcript, setTranscript] = useState<Transcript>(emptyTranscript);
+  const [more, setMore] = useState(false);
+  // Whether the socket is down: reconnecting on its own, or stopped with why.
+  const [down, setDown] = useState<{ problem?: GuestProblem }>();
+  const rpc = useRef<GuestRpc>(undefined);
+  const seq = useRef(0);
+  const failures = useRef(0);
+  const leaving = useRef(false);
+  useEffect(
+    () => () => {
+      leaving.current = true;
+      rpc.current?.close();
+    },
+    [],
+  );
+
+  const threadId = signedIn?.threadId;
+  // These read only refs and state setters, so a call from an older render's socket is current.
+  const add = (entries: readonly GuestEntry[], id: string) => {
+    if (!entries.length) return;
+    const status = latestStatus(entries);
+    if (status) setThread((before) => before && { ...before, status });
+    setTranscript((before) => {
+      const after = applyEvents(before, loggedEvents(entries, id), id);
+      seq.current = Math.max(seq.current, after.seq);
+      return after;
+    });
+  };
+
+  const snapshot = (snap: GuestSnapshot) => {
+    const id = snap.thread.id;
+    const built = applyEvents(emptyTranscript, loggedEvents(snap.entries, id), id);
+    // The snapshot stands at its own seq, past any event that showed the guest nothing.
+    seq.current = Math.max(built.seq, snap.seq);
+    setTranscript({ ...built, seq: seq.current });
+    setThread({ ...snap.thread, status: latestStatus(snap.entries) ?? snap.thread.status });
+    setMore(snap.more);
+  };
+
+  // Opens the socket and subscribes, from the last seq when there is one. Entries that arrive
+  // before the subscription's answer wait for it, so a snapshot can't drop them.
+  const connect = async (signed: GuestSignIn) => {
+    const held: GuestEntry[] = [];
+    let subscribed = false;
+    const socket = await connector.socket();
+    const opened = Date.now();
+    const next = new GuestRpc(
+      socket,
+      ({ entry }) => (subscribed ? add([entry], signed.threadId) : held.push(entry)),
+      () => {
+        if (leaving.current || rpc.current !== next) return;
+        rpc.current = undefined;
+        // A socket that stayed up a minute counts as a success.
+        if (Date.now() - opened > 60_000) failures.current = 0;
+        void reconnect(signed);
+      },
+    );
+    rpc.current = next;
+    const answer = await next.call("guest/subscribe", {
+      threadId: signed.threadId,
+      ...(seq.current > 0 && { afterSeq: seq.current }),
+    });
+    if (answer.snapshot) snapshot(answer.snapshot);
+    subscribed = true;
+    add(held, signed.threadId);
+    setDown(undefined);
+  };
+
+  const reconnect = async (signed: GuestSignIn): Promise<void> => {
+    if (Date.parse(signed.expiresAt) <= Date.now())
+      return setStage({ kind: "stopped", problem: { kind: "expired" } });
+    if (failures.current >= MAX_RETRIES) return setDown({ problem: { kind: "failed" } });
+    setDown({});
+    await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** failures.current));
+    failures.current++;
+    try {
+      await connect(signed);
+    } catch (error) {
+      const problem = problemOf(error, signed.expiresAt);
+      if (ends(problem)) return setStage({ kind: "stopped", problem });
+      if (failures.current >= MAX_RETRIES) return setDown({ problem });
+      void reconnect(signed);
+    }
+  };
+
+  const open = async () => {
+    setStage({ kind: "opening" });
+    let signed: GuestSignIn | undefined;
+    try {
+      signed = await connector.signIn();
+      setSignedIn(signed);
+      await connect(signed);
+      setStage({ kind: "thread" });
+    } catch (error) {
+      rpc.current?.close();
+      rpc.current = undefined;
+      setStage({ kind: "stopped", problem: problemOf(error, signed?.expiresAt) });
+    }
+  };
+
+  const retry = () => {
+    if (!signedIn) return void open();
+    failures.current = 0;
+    void reconnect(signedIn);
+  };
+
+  // Older entries, a page at a time, while there are more and none is on its way.
+  const loading = useRef(false);
+  const older = () => {
+    const first = transcript.events?.[0]?.seq;
+    if (!more || loading.current || !rpc.current || !threadId || first === undefined) return;
+    loading.current = true;
+    rpc.current
+      .call("guest/history", { threadId, before: first })
+      .then((page) => {
+        setMore(page.more);
+        setTranscript((before) =>
+          rebuild(
+            before,
+            [...loggedEvents(page.entries, threadId), ...(before.events ?? [])],
+            threadId,
+          ),
+        );
+      })
+      // Past the link's reads a minute, plxd refuses: the next scroll near the top tries again.
+      .catch(() => undefined)
+      .finally(() => (loading.current = false));
+  };
+
+  if (!link)
+    return (
+      <Card
+        heading={t("This isn't a whole guest link")}
+        body={t("Ask whoever shared it for the link again.")}
+      />
+    );
+  switch (stage.kind) {
+    case "open":
+      return (
+        <Card
+          heading={t("A Parallax thread was shared with you")}
+          body={t(
+            "Open it to read along. It opens in this browser only, and no other browser can open this link after it.",
+          )}
+          action={
+            <Button variant="primary" className="mt-6" onClick={() => void open()}>
+              {t("Open")}
+            </Button>
+          }
+        />
+      );
+    case "opening":
+      return (
+        <Card>
+          <p className="flex items-center gap-2 text-body text-muted-foreground">
+            <Spinner />
+            {t("Opening the thread…")}
+          </p>
+        </Card>
+      );
+    case "stopped":
+      return (
+        <Card
+          heading={t("Couldn't open the thread")}
+          body={<span role="alert">{problemText(stage.problem)}</span>}
+          action={
+            !ends(stage.problem) && (
+              <Button variant="outline" className="mt-6" onClick={retry}>
+                {t("Try again")}
+              </Button>
+            )
+          }
+        />
+      );
+    case "thread":
+      return (
+        <ThreadView
+          thread={thread}
+          signedIn={signedIn!}
+          transcript={transcript}
+          down={down}
+          onRetry={retry}
+          onNearTop={more ? older : undefined}
+          suggest={async (text) => {
+            if (!rpc.current) throw new GuestRpcError("closed");
+            return (await rpc.current.call("guest/suggest", { threadId: threadId!, text }))
+              .suggestion;
+          }}
+        />
+      );
+  }
+}
+
+/** One centered step, as the hosted client's sign-in screens are (Boot.tsx). */
+function Card({
+  heading,
+  body,
+  action,
+  children,
+}: {
+  heading?: string;
+  body?: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <main className="grid min-h-dvh place-items-center bg-background p-6 text-foreground">
+      <div className="flex w-full max-w-md flex-col items-center text-center">
+        <ParallaxMark className="mb-6 size-12" />
+        {heading && <h1 className="text-display font-semibold tracking-tight">{heading}</h1>}
+        {body && <p className="mt-2 text-body text-balance text-muted-foreground">{body}</p>}
+        {action}
+        {children}
+      </div>
+    </main>
+  );
+}
+
+const noSent = new Map();
+
+/** The thread: its header, its transcript, and the message box when the link takes suggestions. */
+function ThreadView({
+  thread,
+  signedIn,
+  transcript,
+  down,
+  onRetry,
+  onNearTop,
+  suggest,
+}: {
+  thread?: GuestThread;
+  signedIn: GuestSignIn;
+  transcript: Transcript;
+  down?: { problem?: GuestProblem };
+  onRetry: () => void;
+  onNearTop?: () => void;
+  suggest: (text: string) => Promise<GuestSuggestion>;
+}) {
+  const [waiting, setWaiting] = useState<GuestSuggestion[]>([]);
+  // A suggestion the owner sent shows as the turn it started, under its own id.
+  const started = useMemo(
+    () =>
+      new Set(transcript.items.flatMap((i) => (i.kind === "user" && i.turnId ? [i.turnId] : []))),
+    [transcript.items],
+  );
+  const shown = waiting.filter((s) => !started.has(s.id));
+  const until = new Date(signedIn.expiresAt).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return (
+    <main className="flex h-dvh flex-col bg-background text-foreground">
+      <header className="flex items-center gap-3 border-b border-border px-4 py-2.5">
+        <ParallaxMark className="size-5 shrink-0" />
+        <h1 className="min-w-0 flex-1 truncate text-body font-medium">
+          {thread?.title ?? t("Untitled thread")}
+        </h1>
+        {thread && (
+          <span className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
+            {isRunning(thread.status) && <Spinner />}
+            {statusLabel(thread.status)}
+          </span>
+        )}
+        <span className="shrink-0 text-caption text-muted-foreground">
+          {signedIn.canSuggest
+            ? t("Guest until {{time}}", { time: until })
+            : t("Read only until {{time}}", { time: until })}
+        </span>
+      </header>
+      {down && (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 border-b border-border px-4 py-1.5 text-caption text-muted-foreground"
+        >
+          {down.problem ? (
+            <>
+              {problemText(down.problem)}
+              <Button size="sm" variant="outline" onClick={onRetry}>
+                {t("Try again")}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Spinner />
+              {t("Reconnecting…")}
+            </>
+          )}
+        </div>
+      )}
+      <div className="@container flex min-h-0 flex-1 flex-col">
+        <TranscriptView
+          rows={transcript.items}
+          sent={noSent}
+          live={!!thread && isRunning(thread.status)}
+          stalled={!!down}
+          turnDone={transcript.turnDone}
+          {...(onNearTop && { onNearTop })}
+          end={
+            shown.length > 0 && (
+              <ul className="flex flex-col items-end gap-3" aria-label={t("Your messages")}>
+                {shown.map((s) => (
+                  <li key={s.id} className="flex max-w-[85%] flex-col items-end gap-1">
+                    <p className="rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap opacity-70">
+                      {s.text}
+                    </p>
+                    <span className="text-caption text-muted-foreground">
+                      {t("Waiting for the owner to send it")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        />
+      </div>
+      {signedIn.canSuggest && (
+        <SuggestBox
+          disabled={!!down}
+          send={async (text) => {
+            const suggestion = await suggest(text);
+            setWaiting((before) => [...before, suggestion]);
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+/** The guest's message box: each message waits until the owner sends or dismisses it. */
+function SuggestBox({
+  send,
+  disabled,
+}: {
+  send: (text: string) => Promise<void>;
+  disabled: boolean;
+}) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const message = text.trim();
+    if (!message || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await send(message);
+      setText("");
+    } catch (error) {
+      setError(
+        error instanceof GuestRpcError && error.kind === "guestRateLimited"
+          ? t("Too many requests this minute. Try again shortly.")
+          : t("The owner's computer didn't take that message."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={(e) => void submit(e)} className="mx-auto w-full max-w-3xl px-5 pb-4">
+      <div className="flex items-end gap-2 rounded-prompt border border-border bg-surface py-1.5 pr-1.5 pl-3.5 shadow-composer transition-colors focus-within:border-foreground/20">
+        <textarea
+          aria-label={t("Message to the owner")}
+          placeholder={t("Suggest a message")}
+          rows={1}
+          value={text}
+          disabled={disabled}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void submit(e);
+          }}
+          className="max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-body outline-none placeholder:text-muted-foreground"
+        />
+        <Button type="submit" variant="primary" disabled={disabled || busy || !text.trim()}>
+          {t("Send")}
+        </Button>
+      </div>
+      <p
+        role={error ? "alert" : undefined}
+        className={`mt-1.5 px-1 text-caption ${error ? "text-danger" : "text-muted-foreground"}`}
+      >
+        {error ??
+          t("Each message waits until the owner sends it. The agent never runs it without them.")}
+      </p>
+    </form>
+  );
+}

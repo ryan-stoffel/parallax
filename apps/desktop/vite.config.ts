@@ -63,7 +63,8 @@ const cspMeta: Plugin = {
 };
 
 // The hosted browser client (0108): `PARALLAX_HOSTED=production` or `staging` builds hosted.html
-// alone, for that build's origin, into web/dist or web/dist-staging (scripts/build-hosted.mjs).
+// and guest.html alone, for that build's origin, into web/dist or web/dist-staging
+// (scripts/build-hosted.mjs).
 const hostedName = process.env["PARALLAX_HOSTED"];
 if (hostedName !== undefined && !isHostedBuildName(hostedName))
   throw new Error(
@@ -75,9 +76,9 @@ const hostedOut = (name: HostedBuildName) =>
   );
 
 /**
- * The hosted build's page: 0108's policy as its CSP meta tag, then, once the files are written,
- * hosted.html renamed index.html for the Worker, Subresource Integrity on its tags from the files
- * as written, and the build failed by any of `buildProblems`.
+ * The hosted build's pages: 0108's policy as their CSP meta tag, then, once the files are written,
+ * hosted.html renamed index.html for the Worker, Subresource Integrity on both pages' tags from the
+ * files as written, and the build failed by any of `buildProblems`.
  */
 function hostedPage(name: HostedBuildName): Plugin {
   const build = HOSTED_BUILDS[name];
@@ -98,16 +99,22 @@ function hostedPage(name: HostedBuildName): Plugin {
     },
     writeBundle() {
       renameSync(path.join(out, "hosted.html"), path.join(out, "index.html"));
-      const page = path.join(out, "index.html");
-      const html = readFileSync(page, "utf8").replace(
-        /<(script|link)\b([^>]*?)\s(src|href)="(\/[^"]+)"/g,
-        (_tag, element: string, before: string, attribute: string, url: string) => {
-          const bytes = readFileSync(path.join(out, url));
-          const integrity = `sha384-${createHash("sha384").update(bytes).digest("base64")}`;
-          return `<${element}${before} ${attribute}="${url}" integrity="${integrity}"`;
-        },
-      );
-      writeFileSync(page, html);
+      // index.html, and guest.html, a guest link's page, which the Worker serves at `/g` (PLX-1622).
+      const html = ["index.html", "guest.html"]
+        .map((name) => {
+          const page = path.join(out, name);
+          const html = readFileSync(page, "utf8").replace(
+            /<(script|link)\b([^>]*?)\s(src|href)="(\/[^"]+)"/g,
+            (_tag, element: string, before: string, attribute: string, url: string) => {
+              const bytes = readFileSync(path.join(out, url));
+              const integrity = `sha384-${createHash("sha384").update(bytes).digest("base64")}`;
+              return `<${element}${before} ${attribute}="${url}" integrity="${integrity}"`;
+            },
+          );
+          writeFileSync(page, html);
+          return html;
+        })
+        .join("\n");
       const files = readdirSync(out, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile() && /\.(html|js|css|json|svg|txt)$/.test(entry.name))
         .map((entry) => {
@@ -173,9 +180,12 @@ export default defineConfig({
     // leaves out (109 KB). Other modules keep their package.json `sideEffects`.
     rolldownOptions: {
       // The app, and the web client plxd serves (web.html, PLX-651), which loads the same chunks.
-      // The hosted client builds alone.
+      // The hosted client builds alone, with its guest link page (guest.html, PLX-1622).
       input: hostedName
-        ? { hosted: fileURLToPath(new URL("src/renderer/hosted.html", import.meta.url)) }
+        ? {
+            hosted: fileURLToPath(new URL("src/renderer/hosted.html", import.meta.url)),
+            guest: fileURLToPath(new URL("src/renderer/guest.html", import.meta.url)),
+          }
         : {
             index: fileURLToPath(new URL("src/renderer/index.html", import.meta.url)),
             web: fileURLToPath(new URL("src/renderer/web.html", import.meta.url)),
