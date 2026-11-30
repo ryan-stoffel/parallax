@@ -59,6 +59,15 @@ export async function fetchReleases(latestStable = false) {
 }
 
 /**
+ * The release tagged `tag`, or with none the newest stable, from GitHub's API.
+ * @param {string} [tag]
+ */
+export async function fetchRelease(tag) {
+  const url = tag ? `${RELEASES_URL}/tags/${encodeURIComponent(tag)}` : `${RELEASES_URL}/latest`;
+  return /** @type {Release} */ (await getJson(url, tag ? `the release ${tag}` : "the latest release"));
+}
+
+/**
  * The JSON GitHub's API answers at `url`.
  * @param {string} url
  * @param {string} what What the URL is, for the error.

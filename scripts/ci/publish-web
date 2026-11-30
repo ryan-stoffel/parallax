@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Packs the hosted client's production build (0108), which web/scripts/finish.mjs finished in
+# web/dist, as parallax-web-<version>.tar.gz, with its manifest beside it as
+# parallax-web-<version>.sha256, and attaches both to the release TAG. Ryan deploys production
+# from these files (web/README.md), and finish-release adds the manifest's lines to SHA256SUMS.
+#
+# Environment: TAG, PLX_VERSION, and GH_TOKEN and GH_REPO for gh. DRY_RUN=1 packs and prints the
+# writes instead of making them. A re-run whose files are both attached already uploads nothing, so
+# the archive and manifest on a release always come from one build.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+retry=$root/scripts/ci/gh-retry
+gh() { "$retry" "$@"; }
+write() {
+  if [ "${DRY_RUN:-}" = 1 ]; then echo "dry run: gh $*"; else gh "$@"; fi
+}
+
+dist=$root/web/dist
+[ -f "$dist/manifest.sha256" ] || { echo "publish-web: $dist isn't finished. Run web/scripts/finish.mjs production." >&2; exit 1; }
+out=$root/web/release
+mkdir -p "$out"
+tarball=$out/parallax-web-$PLX_VERSION.tar.gz
+manifest=$out/parallax-web-$PLX_VERSION.sha256
+# The files at the archive's root, so `tar -xzf <file> -C dist` restores web/dist.
+tar -czf "$tarball" -C "$dist" .
+cp "$dist/manifest.sha256" "$manifest"
+
+if [ "${DRY_RUN:-}" = 1 ]; then
+  existing=
+else
+  existing=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+fi
+if grep -qxF -- "$(basename "$tarball")" <<< "$existing" && grep -qxF -- "$(basename "$manifest")" <<< "$existing"; then
+  echo "The hosted client is already on $TAG."
+  exit 0
+fi
+# The manifest last, so a release never lists it without the files it describes.
+for f in "$tarball" "$manifest"; do write release upload "$TAG" "$f" --clobber; done

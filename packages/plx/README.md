@@ -23,6 +23,7 @@ Every download is checked against the SHA-256 its GitHub release reports, and pl
 | `plx connect unlink` | Turns the relay off here and keeps the registration, so the host id and webhook URLs stay. Signed-in devices keep their sessions until removed in Settings. |
 | `plx connect remove` | Signs in again and removes this computer from your account. |
 | `plx doctor` | Checks Parallax on this computer and hands what's left to your coding agent. See [Doctor](#doctor). |
+| `plx web verify [url]` | Fetches every file a release's hosted client lists (`parallax-web-<version>.sha256`) from the live site, `https://app.parallax.codes` by default, and reports each that differs, is missing, or doesn't load, and a CSP header unlike the page's own. It exits 1 on any. It detects a swap after the fact, when you run it, and doesn't stop one ([0108](../../docs/decisions/0108-hosted-browser-client-guest-links.md)). |
 
 Until the release after this one, the Tailscale commands stay: `plx devices [--json]`, `plx add <device>`, and `plx setup` ([0056](../../docs/decisions/0056-parallax-connect.md)).
 
@@ -36,6 +37,7 @@ Options:
 - `--dry-run`: print the Tailscale steps and install script without installing anything.
 - `--json`: print `plx devices` or `plx connect status` as JSON.
 - `--agent claude|codex` and `--model <model>`: the agent `doctor` hands off to, without asking, and its model.
+- `--release <tag>`: the release `web verify` checks against. Without it, the newest stable.
 
 ## Sign-in
 

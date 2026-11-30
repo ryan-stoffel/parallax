@@ -1,0 +1,35 @@
+# The hosted browser client (0108, PLX-1621): its built files and nothing else. README.md has the
+# deploy steps.
+#
+# A Worker of its own with static assets and no script, apart from the relay's Worker (`relay/`)
+# and the site's (`site/`). The top level is production, which only Ryan deploys, by hand, from a
+# release's files.
+name = "parallax-web"
+compatibility_date = "2026-10-01"
+
+# app.parallax.codes, on the account's parallax.codes zone, and no workers.dev or preview URL.
+routes = [{ pattern = "app.parallax.codes", custom_domain = true }]
+workers_dev = false
+preview_urls = false
+
+# The production build, from a release. A path with no file, `/oauth/callback` where Clerk sends a
+# sign-in back among them, serves index.html. `_headers`, which scripts/finish.mjs writes, sets
+# every response's headers, the CSP included.
+[assets]
+directory = "./dist"
+html_handling = "auto-trailing-slash"
+not_found_handling = "single-page-application"
+
+# Staging: a second Worker, `parallax-web-staging`, on its `workers.dev` URL with no route on
+# `parallax.codes`, serving the staging build, which signs in through Clerk's development instance
+# and reaches the relay's staging Worker. Deploy it only with `pnpm deploy:staging`.
+[env.staging]
+name = "parallax-web-staging"
+workers_dev = true
+preview_urls = false
+routes = []
+
+[env.staging.assets]
+directory = "./dist-staging"
+html_handling = "auto-trailing-slash"
+not_found_handling = "single-page-application"

@@ -29,7 +29,10 @@ if [ "$1 $2" = "release download" ]; then
   file=$7/$5
   if [ -e "$file" ] && [[ $ARGS != *--clobber* ]]; then echo "$file already exists" >&2; exit 1; fi
   if failing; then echo "cut off" > "$file"; echo "HTTP 500" >&2; exit 1; fi
-  printf 'version: 1\nfiles:\n  - url: %s\n' "$5" > "$file"
+  case $5 in
+    *.sha256) printf '%064d  index.html\n%064d  assets/app.js\n' 1 2 > "$file" ;;
+    *) printf 'version: 1\nfiles:\n  - url: %s\n' "$5" > "$file" ;;
+  esac
   exit 0
 fi
 if failing; then echo '{"message":"Server Error"}'; echo "HTTP 500" >&2; exit 1; fi
@@ -58,7 +61,7 @@ run() {
 }
 
 publish() { run publish-build "$@"; }
-finish() { ALL_BUILT=true FAKE_ASSETS="nightly-win-x64.yml nightly-win-arm64.yml" run finish-release "$@"; }
+finish() { ALL_BUILT=true FAKE_ASSETS="nightly-win-x64.yml nightly-win-arm64.yml ${WEB_ASSET-parallax-web-1-nightly.sha256}" run finish-release "$@"; }
 
 expect_calls() {
   local want=$1 got
@@ -97,12 +100,18 @@ expect_calls 4 "mac-arm64.zip --clobber"
 expect_calls 0 "nightly-mac.yml"
 expect_calls 0 "release edit"
 
-# gh api answers a 500 once: its error body stays out of SHA256SUMS, and the retry's answer goes in.
+# gh api answers a 500 once: its error body stays out of SHA256SUMS, and the retry's answer goes in,
+# followed by the hosted client's files from its manifest.
 finish "releases/tags" 1
 expect_status 0
 expect_calls 2 "releases/tags"
-[ "$(cat "$SUMS_COPY")" = "$(printf 'aaa  nightly-win-arm64.yml\nbbb  nightly-win-x64.yml')" ] \
+[ "$(cat "$SUMS_COPY")" = "$(printf 'aaa  nightly-win-arm64.yml\nbbb  nightly-win-x64.yml\n%064d  web/dist/index.html\n%064d  web/dist/assets/app.js' 1 2)" ] \
   || { echo "wrong SHA256SUMS"; cat "$SUMS_COPY"; exit 1; }
+
+# A release without the hosted client's manifest gets no SHA256SUMS.
+WEB_ASSET='' finish
+expect_status 1
+expect_calls 0 "/SHA256SUMS --clobber"
 
 # A download is cut off: the retry replaces what it left.
 finish "nightly-win-x64.yml" 1

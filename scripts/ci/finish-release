@@ -2,10 +2,12 @@
 # Finishes the release TAG once every build has attached what it could (release.yml's finish job):
 # joins the Windows builds' <channel>-win-x64.yml and <channel>-win-arm64.yml, as attached to the
 # release, into the <channel>.yml the updater reads, then, when every build succeeded, writes
-# SHA256SUMS from the digests GitHub keeps for each file. Reading the metadata from the release
+# SHA256SUMS from the digests GitHub keeps for each file, then each of the hosted client's files
+# (0108) as web/dist/<path>, from its attached manifest. Reading the metadata from the release
 # means it always describes the installers there, whichever run attached them.
 #
-# Environment: TAG, CHANNEL, ALL_BUILT (true when every build succeeded), GH_TOKEN, and GH_REPO.
+# Environment: TAG, CHANNEL, ALL_BUILT (true when every build and the hosted client succeeded),
+# GH_TOKEN, and GH_REPO.
 # DRY_RUN=1 prints each write instead of making it, reads the two files from the folder given as
 # the argument (workflow_dispatch has no release), and skips SHA256SUMS.
 set -euo pipefail
@@ -54,5 +56,10 @@ gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets | sort_by(.name)[] | se
     if [[ $digest != sha256:* ]]; then echo "finish-release: no sha256 digest for $name" >&2; exit 1; fi
     printf '%s  %s\n' "${digest#sha256:}" "$name"
   done > "$out/SHA256SUMS"
+web=parallax-web-${TAG#v}.sha256
+grep -qxF -- "$web" <<< "$assets" || { echo "finish-release: $TAG has no $web" >&2; exit 1; }
+gh release download "$TAG" --pattern "$web" --dir "$out" --clobber
+if grep -qvE '^[0-9a-f]{64}  [^ ]' "$out/$web"; then echo "finish-release: $web isn't a manifest" >&2; exit 1; fi
+sed 's#^\([0-9a-f]\{64\}\)  #\1  web/dist/#' "$out/$web" >> "$out/SHA256SUMS"
 cat "$out/SHA256SUMS"
 write release upload "$TAG" "$out/SHA256SUMS" --clobber

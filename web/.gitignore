@@ -1,0 +1,4 @@
+node_modules/
+.wrangler/
+# scripts/ci/publish-web packs a release here.
+release/
