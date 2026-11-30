@@ -1,7 +1,8 @@
 // The hosted browser client's entry (0108), served from app.parallax.codes (or its staging Worker)
 // as hosted.html. It reaches one computer through Parallax Relay, with plxd's TLS pinned to the
 // computer's host id running in the page (RelayTls), and then runs the app on webBridge.ts over that
-// computer's `/ws`. Unlike web.html, which plxd serves itself, it offers no LAN pairing form.
+// computer's `/ws`. Unlike web.html, which plxd serves itself, it offers no LAN pairing form. The
+// app shows one computer at a time: opening another of the user's computers loads the page anew.
 
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +12,15 @@ import { initReactI18next } from "react-i18next";
 import { matchLanguage, msg, setLanguage } from "../i18n";
 import { Boot, type Action, type Screen } from "./hosted/Boot";
 import type { HostedBuild } from "./hosted/builds";
-import { reach, relayProblem, type Reached } from "./hosted/flow";
+import type { AccessState } from "../protocol/generated/protocol";
+import {
+  computersOf,
+  openComputer,
+  reach,
+  relayProblem,
+  withApprovedHosts,
+  type Reached,
+} from "./hosted/flow";
 import { authorizeUrl, finishSignIn } from "./hosted/oauth";
 import { listHosts, openSocket, post } from "./hosted/relay";
 import { Refused } from "./hosted/wire";
@@ -75,14 +84,47 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
         if (status !== 401) return { error: i18next.t(relayProblem(status), { status }) };
         // The relay refused the token, or plxd the session: whichever it was signs in again.
         if (error.by === "relay") delete kept.token;
-        else kept.hosts[hostId] = { name };
+        else {
+          const { approvedHosts } = kept.hosts[hostId] ?? {};
+          kept.hosts[hostId] = { name, ...(approvedHosts && { approvedHosts }) };
+        }
         await save(kept);
         return { error: "revoked" };
       }
     },
     async () => location.assign("/"),
   );
-  window.parallax = webBridge(host, name);
+  host.stateListeners.add((_, state) => {
+    if (state.status === "connected") void keepApprovedHosts(host, hostId);
+  });
+  window.parallax = {
+    ...webBridge(host, name),
+    async computers() {
+      const kept = await load();
+      const token = kept.token;
+      if (!token || token.expiresAt <= Date.now())
+        return i18next.t(msg("Sign in again to see your other computers."));
+      try {
+        return computersOf(kept, hostId, await listHosts(build, token.token), Date.now());
+      } catch {
+        return i18next.t(msg("Couldn't list your computers."));
+      }
+    },
+    openComputer: (id) =>
+      openComputer(
+        {
+          load,
+          reload: (path) => {
+            history.replaceState(null, "", path);
+            location.reload();
+          },
+          navigate: (url) => location.assign(url),
+          authorizeUrl: (connect) => authorizeUrl(build, connect),
+          now: Date.now,
+        },
+        id,
+      ),
+  };
   void host.connect();
   // Wakes a socket a sleeping phone or tab may have lost.
   document.addEventListener("visibilitychange", () => {
@@ -91,6 +133,14 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
   await import("./main");
   // main.tsx keys the title bar's drag and window-button room off the platform; a page has neither.
   document.documentElement.dataset["platform"] = "web";
+}
+
+/** Keeps `hostId`'s lists as it answers them now, which name the further computers (0108). */
+async function keepApprovedHosts(host: WebHost, hostId: string): Promise<void> {
+  const answer = await host.request("access/get", {});
+  if ("error" in answer) return;
+  const kept = await load();
+  if (withApprovedHosts(kept, hostId, answer.result as AccessState)) await save(kept);
 }
 
 // 0108: the page refuses to run inside a frame. The Worker's `frame-ancestors 'none'` stops one

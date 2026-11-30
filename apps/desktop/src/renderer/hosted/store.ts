@@ -1,14 +1,20 @@
 // What the hosted client keeps in this browser's IndexedDB (0108): its DPoP key, which IndexedDB
 // stores without its private half ever being readable, the account's access token for its day,
-// and the computers the user confirmed, with each one's session. Nothing else is kept.
+// and the computers this browser reached, with each one's session and `approvedHosts`. Nothing
+// else is kept.
 
 import { newDpopKey } from "./crypto";
 import type { Token } from "./oauth";
 
-/** A computer the user confirmed by its code, and its session there once plxd gave one. */
+/**
+ * A computer this browser reached: the user confirmed its code, or a computer reached before named
+ * it in its `approvedHosts` (0108). Its session there once plxd gave one, and its own
+ * `approvedHosts` once the app read them, which name the computers it vouches for.
+ */
 export interface Confirmed {
   name: string;
   session?: string;
+  approvedHosts?: string[];
 }
 
 export interface Kept {
@@ -16,6 +22,8 @@ export interface Kept {
   token?: Token;
   /** By host id. */
   hosts: Record<string, Confirmed>;
+  /** The computer the app last showed, which a page with no link opens. */
+  last?: string;
 }
 
 const DB = "parallax-hosted";

@@ -10,11 +10,21 @@ import {
   newDpopKey,
   thumbprint,
 } from "./crypto";
-import { reach, type FlowEnv } from "./flow";
+import {
+  computersOf,
+  openComputer,
+  reach,
+  withApprovedHosts,
+  type FlowEnv,
+  type OpenEnv,
+} from "./flow";
 import type { Kept } from "./store";
 import type { Answer } from "./wire";
 
 const HOST = "H".repeat(43);
+/** A further computer, and one nothing the browser reached names. */
+const BUILD_BOX = "B".repeat(43);
+const STRANGER = "S".repeat(43);
 const NOW = 1_000_000;
 
 /** A plxd that holds a new key's request with a commit-reveal code, or knows the key already. */
@@ -183,4 +193,180 @@ test("a link that names no host id stops there", async () => {
   expect(await reach(e)).toBeUndefined();
   expect(e.screens.at(-1)).toMatchObject({ kind: "failed" });
   expect(host.calls).toEqual([]);
+});
+
+// Further computers (PLX-1655).
+
+test("a computer a reached one names in approvedHosts may answer with a session at once", async () => {
+  const host = fakeHost(true);
+  const e = await env(
+    `https://app.parallax.codes/#connect=${BUILD_BOX}`,
+    {
+      token: fresh,
+      hosts: { [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX] } },
+    },
+    host,
+  );
+  e.listHosts = async () => [{ hostId: BUILD_BOX, name: "build box", online: true }];
+  expect(await reach(e)).toEqual({ hostId: BUILD_BOX, name: "build box", session: "session" });
+  expect(e.screens.some((s) => s.kind === "compare")).toBe(false);
+  expect(e.state.hosts[BUILD_BOX]).toEqual({ name: "build box", session: "session" });
+  expect(e.state.last).toBe(BUILD_BOX);
+});
+
+test("a computer no reached one names is refused a session with no code, as a first one is", async () => {
+  const host = fakeHost(true);
+  const e = await env(
+    `https://app.parallax.codes/#connect=${STRANGER}`,
+    {
+      token: fresh,
+      hosts: { [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX] } },
+    },
+    host,
+  );
+  e.listHosts = async () => [{ hostId: STRANGER, name: "build box", online: true }];
+  expect(await reach(e)).toBeUndefined();
+  expect(e.screens.at(-1)).toMatchObject({
+    kind: "failed",
+    message: "That computer showed no code to compare, so this browser didn't connect to it.",
+  });
+  expect(Object.keys(e.state.hosts)).toEqual([HOST]);
+});
+
+test("a further computer without a fresh token signs in again and says why", async () => {
+  const host = fakeHost();
+  const stale = { ...fresh, issuedAt: NOW - 120_000 };
+  const e = await env(
+    `https://app.parallax.codes/#connect=${BUILD_BOX}`,
+    {
+      token: stale,
+      hosts: { [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX] } },
+    },
+    host,
+    (s) => (s.kind === "signIn" ? "signIn" : undefined),
+  );
+  expect(await reach(e)).toBeUndefined();
+  expect(e.screens).toEqual([{ kind: "signIn", again: true, further: true }]);
+  expect(e.mocks.navigate).toHaveBeenCalledWith(
+    `https://clerk.parallax.codes/oauth/authorize?c=${BUILD_BOX}`,
+  );
+  expect(host.calls).toEqual([]);
+});
+
+test("with no link, the page opens the computer it last showed", async () => {
+  const host = fakeHost();
+  const hosts = {
+    [HOST]: { name: "studio", session: "s" },
+    [BUILD_BOX]: { name: "box", session: "b" },
+  };
+  const e = await env(
+    "https://app.parallax.codes/",
+    { token: fresh, hosts, last: BUILD_BOX },
+    host,
+  );
+  expect(await reach(e)).toEqual({ hostId: BUILD_BOX, name: "box", session: "b" });
+});
+
+test("only approvedHosts are kept, and only beside a computer this browser reached", async () => {
+  const kept: Kept = { key: await newDpopKey(), hosts: { [HOST]: { name: "studio" } } };
+  const state = { approvedHosts: [BUILD_BOX, HOST, "../x"], allowedHosts: [STRANGER] };
+  expect(withApprovedHosts(kept, HOST, state)).toBe(true);
+  expect(kept.hosts[HOST]).toEqual({ name: "studio", approvedHosts: [BUILD_BOX] });
+  // A computer the browser never reached vouches for nothing.
+  expect(withApprovedHosts(kept, BUILD_BOX, { approvedHosts: [STRANGER] })).toBe(false);
+  expect(kept.hosts[BUILD_BOX]).toBeUndefined();
+});
+
+test("the computers offered are those reached and those their approvedHosts name, as the relay lists them", async () => {
+  const kept: Kept = {
+    key: await newDpopKey(),
+    hosts: { [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX, "M".repeat(43)] } },
+  };
+  const listed = [
+    { hostId: STRANGER, name: "listed alone", online: true },
+    { hostId: BUILD_BOX, name: "build box", online: false },
+    { hostId: HOST, name: "studio", online: true },
+  ];
+  expect(computersOf(kept, HOST, listed, NOW)).toEqual([
+    { hostId: BUILD_BOX, name: "build box", online: false, current: false, signIn: true },
+    { hostId: HOST, name: "studio", online: true, current: true, signIn: false },
+  ]);
+});
+
+/** `openComputer`'s environment over `kept`, recording where the page goes. */
+function openEnv(kept: Kept) {
+  const went: string[] = [];
+  const e: OpenEnv = {
+    load: async () => kept,
+    reload: (path) => went.push(`reload ${path}`),
+    navigate: (url) => went.push(`navigate ${url}`),
+    authorizeUrl: async (connect) => `https://clerk.parallax.codes/oauth/authorize?c=${connect}`,
+    now: () => NOW,
+  };
+  return { e, went };
+}
+
+test("opening another computer always loads the page anew, through Clerk when it has no session", async () => {
+  const stale = { ...fresh, issuedAt: NOW - 120_000 };
+  const hosts = {
+    [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX] },
+    [STRANGER]: { name: "old", session: "o" },
+  };
+  const { e, went } = openEnv({ key: await newDpopKey(), token: stale, hosts });
+  await openComputer(e, STRANGER);
+  await openComputer(e, BUILD_BOX);
+  expect(went).toEqual([
+    `reload /#connect=${STRANGER}`,
+    `navigate https://clerk.parallax.codes/oauth/authorize?c=${BUILD_BOX}`,
+  ]);
+});
+
+test("a token from the last minute opens a further computer without Clerk", async () => {
+  const hosts = { [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX] } };
+  const { e, went } = openEnv({ key: await newDpopKey(), token: fresh, hosts });
+  await openComputer(e, BUILD_BOX);
+  expect(went).toEqual([`reload /#connect=${BUILD_BOX}`]);
+});
+
+test("a computer the hosted client doesn't offer doesn't open", async () => {
+  const hosts = { [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX] } };
+  const { e, went } = openEnv({ key: await newDpopKey(), token: fresh, hosts });
+  await openComputer(e, STRANGER);
+  await openComputer(e, "constructor");
+  expect(went).toEqual([]);
+});
+
+test("a row says Sign in exactly when opening it goes through Clerk, by the token's age too", async () => {
+  const hosts = {
+    [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX, STRANGER] },
+    [STRANGER]: { name: "old", session: "o" },
+  };
+  const listed = [HOST, BUILD_BOX, STRANGER].map((hostId) => ({
+    hostId,
+    name: hostId,
+    online: true,
+  }));
+  const tokens = {
+    fresh,
+    stale: { ...fresh, issuedAt: NOW - 120_000 },
+    ending: { ...fresh, issuedAt: NOW - 1000, expiresAt: NOW + 30_000 },
+    none: undefined,
+  };
+  for (const [age, token] of Object.entries(tokens)) {
+    const kept: Kept = { key: await newDpopKey(), hosts, ...(token && { token }) };
+    for (const row of computersOf(kept, HOST, listed, NOW).filter((c) => !c.current)) {
+      const { e, went } = openEnv(kept);
+      await openComputer(e, row.hostId);
+      expect({ age, host: row.hostId, clerk: went[0]!.startsWith("navigate") }).toEqual({
+        age,
+        host: row.hostId,
+        clerk: row.signIn,
+      });
+    }
+  }
+  // A fresh token opens Build box with no Clerk trip, and the row says so.
+  const kept: Kept = { key: await newDpopKey(), hosts, token: fresh };
+  expect(computersOf(kept, HOST, listed, NOW).find((c) => c.hostId === BUILD_BOX)?.signIn).toBe(
+    false,
+  );
 });

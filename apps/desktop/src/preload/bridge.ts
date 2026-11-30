@@ -280,6 +280,17 @@ export interface ParallaxBridge {
    */
   web?: boolean;
   /**
+   * The hosted client's computers (0108): the one the page shows, those this browser reached, and
+   * those their `approvedHosts` name, with the relay's names and whether each is online. Resolves
+   * to an error for people. Only the hosted client has it.
+   */
+  computers?(): Promise<HostedComputer[] | string>;
+  /**
+   * Opens one of `computers` in place of the one the page shows. The page loads anew, through
+   * Clerk's sign-in first when that computer has no session in this browser.
+   */
+  openComputer?(hostId: string): Promise<void>;
+  /**
    * Whether this launch is a fresh install's, which onboards (PLX-806): main found no earlier
    * localStorage or plxd database. Never on the web, or with PLX_SKIP_ONBOARDING set.
    */
@@ -894,6 +905,18 @@ export type AccountAccess =
   | { step: "ask"; why: string }
   /** The relay refused the sign-in's stream as offline. It signs in again once that computer answers. */
   | { step: "offline" };
+
+/** One of the user's computers the hosted client may open (0108), by its pinned host id. */
+export type HostedComputer = {
+  hostId: string;
+  /** The relay's name for it. */
+  name: string;
+  online: boolean;
+  /** The computer the page shows now. */
+  current: boolean;
+  /** It has no session in this browser, so opening it takes a new sign-in. */
+  signIn: boolean;
+};
 
 /** A setup code from `showSetupCode`, and when it lapses, as an RFC 3339 time. */
 export type SetupCode = { code: string; expiresAt: string };
