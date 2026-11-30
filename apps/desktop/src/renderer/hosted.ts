@@ -105,7 +105,7 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
       if (!token || token.expiresAt <= Date.now())
         return i18next.t(msg("Sign in again to see your other computers."));
       try {
-        return computersOf(kept, hostId, await listHosts(build, token.token));
+        return computersOf(kept, hostId, await listHosts(build, token.token), Date.now());
       } catch {
         return i18next.t(msg("Couldn't list your computers."));
       }

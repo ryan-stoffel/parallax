@@ -51,7 +51,11 @@ const MIN_LEFT_MS = 60_000;
 
 const HOST_ID = /^[A-Za-z0-9_-]{43}$/;
 
-/** Whether the browser reached `hostId` before, or a computer it reached names it in `approvedHosts`. */
+/**
+ * Whether the browser reached `hostId` before, or a computer it reached names it in
+ * `approvedHosts`. That carries through chains: a computer reached by another's list counts as
+ * reached, and its own list counts too (0108's note of 2026-11-30).
+ */
 export const trusted = (kept: Kept, hostId: string) =>
   Object.hasOwn(kept.hosts, hostId) ||
   Object.entries(kept.hosts).some(
@@ -79,7 +83,12 @@ export function withApprovedHosts(
  * name, never `allowedHosts`, by pinned host id. The relay's list says only which are online and
  * their names, and one it lists alone isn't offered. One it doesn't list can't be reached either.
  */
-export function computersOf(kept: Kept, current: string, listed: Listed[]): HostedComputer[] {
+export function computersOf(
+  kept: Kept,
+  current: string,
+  listed: Listed[],
+  now: number,
+): HostedComputer[] {
   const ids = new Set(Object.keys(kept.hosts));
   for (const host of Object.values(kept.hosts))
     for (const id of host.approvedHosts ?? []) if (HOST_ID.test(id)) ids.add(id);
@@ -90,9 +99,20 @@ export function computersOf(kept: Kept, current: string, listed: Listed[]): Host
       name: name || kept.hosts[hostId]?.name || "",
       online,
       current: hostId === current,
-      signIn: hostId !== current && !kept.hosts[hostId]?.session,
+      signIn: hostId !== current && needsSignIn(kept, hostId, now),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Whether opening `hostId` goes through Clerk's sign-in first: it does unless this browser has a
+ * session there and a token that still works, or a token fresh enough for plxd to take anywhere.
+ */
+function needsSignIn(kept: Kept, hostId: string, now: number): boolean {
+  const token = kept.token;
+  const usable = !!token && token.expiresAt - now > MIN_LEFT_MS;
+  const fresh = usable && now - token.issuedAt <= FRESH_MS;
+  return !((usable && !!kept.hosts[hostId]?.session) || fresh);
 }
 
 /** What opening another computer runs on. */
@@ -115,12 +135,8 @@ export interface OpenEnv {
 export async function openComputer(env: OpenEnv, hostId: string): Promise<void> {
   const kept = await env.load();
   if (!HOST_ID.test(hostId) || !trusted(kept, hostId)) return;
-  const token = kept.token;
-  const now = env.now();
-  const usable = !!token && token.expiresAt - now > MIN_LEFT_MS;
-  const fresh = usable && now - token.issuedAt <= FRESH_MS;
-  if ((usable && kept.hosts[hostId]?.session) || fresh) env.reload(`/#connect=${hostId}`);
-  else env.navigate(await env.authorizeUrl(hostId));
+  if (needsSignIn(kept, hostId, env.now())) env.navigate(await env.authorizeUrl(hostId));
+  else env.reload(`/#connect=${hostId}`);
 }
 
 /** The host id a `#connect=<hostId>` link names, if any. */

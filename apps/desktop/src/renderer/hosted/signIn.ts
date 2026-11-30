@@ -51,8 +51,8 @@ const refusal = ({ status, json }: Answer, fallback: string) =>
  * Signs in at `hostId` with `token`, issued within the last minute, as plxd requires. A key the
  * host approved gets a session at once, which counts only at a computer this browser reached
  * before or one their `approvedHosts` name (`confirmed`): any other computer that skips the code
- * may be one a lying relay made up. Otherwise
- * the host holds a request, and this resolves with its code.
+ * may be one a lying relay made up. Otherwise the host holds a request, and this resolves with
+ * its code.
  */
 export async function signIn(
   post: Post,

@@ -30,8 +30,10 @@ function mockApp() {
 }
 
 // The flow to a computer, held on its compare screen until the test lets it through, or, with
-// `reached` set, straight into the app on that computer.
+// `reached` set, straight into the app on that computer. `runs` counts how often a page ran it: the
+// only code that shows a compare screen.
 const flow = vi.hoisted(() => ({
+  runs: 0,
   through: undefined as ((reached: Reached) => void) | undefined,
   reached: undefined as Reached | undefined,
   compare: { name: "Studio", code: "123456" },
@@ -39,6 +41,7 @@ const flow = vi.hoisted(() => ({
 vi.mock("./hosted/flow", async (original) => ({
   ...(await original<typeof import("./hosted/flow")>()),
   reach: (env: { show: (screen: Screen) => Promise<unknown> }) => {
+    flow.runs++;
     if (flow.reached) return Promise.resolve(flow.reached);
     void env.show({ kind: "compare", ...flow.compare });
     return new Promise<Reached>((resolve) => (flow.through = resolve));
@@ -100,13 +103,46 @@ test("a further computer's code shows only on a new page, where no preview can b
   expect(document.getElementById("boot")).toBeNull();
   expect(document.querySelector('[aria-label="Code"]')).toBeNull();
 
-  // Back from Clerk, the new page shows Build box's code before anything that renders a preview.
+  // Back from Clerk, the new page shows Build box's code while neither the app (`main`) nor any
+  // module that renders a preview has loaded, so no document can be on the page with it.
   loaded.length = 0;
   flow.reached = undefined;
   flow.compare = { name: "Build box", code: "654321" };
   await loadPage();
   await vi.waitFor(() => expect(document.body.textContent).toContain("654 321"));
   expect(document.querySelector('[aria-label="Code"]')?.textContent).toBe("654 321");
-  expect(document.querySelector("[data-hostile]")).toBeNull();
   expect(loaded).toEqual([]);
+});
+
+test("opening a computer without Clerk reloads the page and runs no flow inside the app", async () => {
+  // Mac mini has a session here, and Build box is opened with a token from the last minute: both
+  // skip Clerk, and either could need its code confirmed on the next page.
+  const studio = "S".repeat(43);
+  const mini = "M".repeat(43);
+  const buildBox = "B".repeat(43);
+  const now = Date.now();
+  kept.now = {
+    hosts: {
+      [studio]: { name: "Studio", session: "s", approvedHosts: [mini, buildBox] },
+      [mini]: { name: "Mac mini", session: "m" },
+    },
+    token: { token: "t", issuedAt: now, expiresAt: now + 3_600_000 },
+  } as unknown as Kept;
+  loaded.length = 0;
+  flow.reached = { hostId: studio, name: "Studio", session: "s" };
+  await loadPage();
+  await vi.waitFor(() => expect(loaded).toEqual(["main"]));
+  const runs = flow.runs;
+
+  const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+  const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  for (const id of [mini, buildBox]) {
+    await window.parallax.openComputer!(id);
+    expect(location.hash).toBe(`#connect=${id}`);
+  }
+  expect(reload).toHaveBeenCalledTimes(2);
+  expect(assign).not.toHaveBeenCalled();
+  // The loaded app never ran the flow again, so no compare screen could show beside a preview.
+  expect(flow.runs).toBe(runs);
+  expect(document.querySelector('[aria-label="Code"]')).toBeNull();
 });

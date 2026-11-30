@@ -287,7 +287,7 @@ test("the computers offered are those reached and those their approvedHosts name
     { hostId: BUILD_BOX, name: "build box", online: false },
     { hostId: HOST, name: "studio", online: true },
   ];
-  expect(computersOf(kept, HOST, listed)).toEqual([
+  expect(computersOf(kept, HOST, listed, NOW)).toEqual([
     { hostId: BUILD_BOX, name: "build box", online: false, current: false, signIn: true },
     { hostId: HOST, name: "studio", online: true, current: true, signIn: false },
   ]);
@@ -334,4 +334,39 @@ test("a computer the hosted client doesn't offer doesn't open", async () => {
   await openComputer(e, STRANGER);
   await openComputer(e, "constructor");
   expect(went).toEqual([]);
+});
+
+test("a row says Sign in exactly when opening it goes through Clerk, by the token's age too", async () => {
+  const hosts = {
+    [HOST]: { name: "studio", session: "s", approvedHosts: [BUILD_BOX, STRANGER] },
+    [STRANGER]: { name: "old", session: "o" },
+  };
+  const listed = [HOST, BUILD_BOX, STRANGER].map((hostId) => ({
+    hostId,
+    name: hostId,
+    online: true,
+  }));
+  const tokens = {
+    fresh,
+    stale: { ...fresh, issuedAt: NOW - 120_000 },
+    ending: { ...fresh, issuedAt: NOW - 1000, expiresAt: NOW + 30_000 },
+    none: undefined,
+  };
+  for (const [age, token] of Object.entries(tokens)) {
+    const kept: Kept = { key: await newDpopKey(), hosts, ...(token && { token }) };
+    for (const row of computersOf(kept, HOST, listed, NOW).filter((c) => !c.current)) {
+      const { e, went } = openEnv(kept);
+      await openComputer(e, row.hostId);
+      expect({ age, host: row.hostId, clerk: went[0]!.startsWith("navigate") }).toEqual({
+        age,
+        host: row.hostId,
+        clerk: row.signIn,
+      });
+    }
+  }
+  // A fresh token opens Build box with no Clerk trip, and the row says so.
+  const kept: Kept = { key: await newDpopKey(), hosts, token: fresh };
+  expect(computersOf(kept, HOST, listed, NOW).find((c) => c.hostId === BUILD_BOX)?.signIn).toBe(
+    false,
+  );
 });
