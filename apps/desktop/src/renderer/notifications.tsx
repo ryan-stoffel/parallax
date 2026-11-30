@@ -223,13 +223,14 @@ export function Notifications() {
   const list = useSyncExternalStore(subscribe, () => shown);
   const modal = useTopModal();
   if (list.length === 0) return null;
+  // In a dialog, the stack starts below Settings' header, so a toast can't cover its Close button.
   const stack = (
     <div
       ref={show}
       popover="manual"
       role="region"
       aria-label={t("Notifications")}
-      className="inset-auto top-16 right-4 m-0 flex w-80 flex-col gap-2 overflow-visible border-0 bg-transparent p-0"
+      className={`inset-auto ${modal ? "top-28" : "top-16"} right-4 m-0 flex w-80 flex-col gap-2 overflow-visible border-0 bg-transparent p-0`}
     >
       {list.map((n) => (
         <Toast key={n.id} notice={n} onClose={() => close(n.id)} />
