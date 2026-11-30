@@ -10,6 +10,10 @@ node_modules/
 apps/desktop/dist/
 apps/desktop/release/
 
+# The hosted browser client's builds (0108)
+web/dist/
+web/dist-staging/
+
 # Env and secrets
 .env
 .env.*
