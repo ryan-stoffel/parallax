@@ -26,10 +26,10 @@ pub const DEVELOPMENT_ISSUER: &str = "https://adjusted-mastodon-8705.clerk.accou
 /// `PLXD_CLERK_CLIENT_IDS` lists others, separated by commas.
 pub const DEFAULT_CLIENT_ID: &str = "mp9Q72aAbB0LC83O";
 
-/// The hosted browser client's OAuth applications on production (0108), whose access tokens count
-/// and mark a sign-in as the hosted client's. None until its application exists.
-/// `PLXD_CLERK_HOSTED_CLIENT_IDS` lists them, separated by commas.
-pub const DEFAULT_HOSTED_CLIENT_IDS: &[&str] = &[];
+/// The hosted browser client's OAuth applications on production (0108), "Parallax Web", whose
+/// access tokens count and mark a sign-in as the hosted client's.
+/// `PLXD_CLERK_HOSTED_CLIENT_IDS` lists others, separated by commas.
+pub const DEFAULT_HOSTED_CLIENT_IDS: &[&str] = &["0WKpwzdJpSLpzrrw"];
 
 /// The desktop app's OAuth application on the development instance.
 /// `PLXD_CLERK_LEGACY_CLIENT_IDS` lists others, separated by commas.
@@ -567,6 +567,19 @@ mod tests {
             subject(&session(|_| {})).as_deref(),
             Some("user_1"),
             "registration reads the user without a check"
+        );
+    }
+
+    #[test]
+    fn the_hosted_client_counts_on_production_by_default_and_not_on_legacy() {
+        let home = Config::from_env();
+        assert_eq!(home.issuer, DEFAULT_ISSUER);
+        assert_eq!(home.hosted_client_ids, ["0WKpwzdJpSLpzrrw"]);
+        let legacy = Config::legacy_from_env().unwrap();
+        assert_eq!(legacy.issuer, DEVELOPMENT_ISSUER);
+        assert!(
+            legacy.hosted_client_ids.is_empty(),
+            "0108: no hosted client on legacy"
         );
     }
 
