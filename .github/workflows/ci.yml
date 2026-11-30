@@ -51,7 +51,7 @@ jobs:
           else
             echo mobile=false >> "$GITHUB_OUTPUT"
           fi
-          hosted_inputs='^(apps/desktop/(src/renderer/|src/i18n/|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|scripts/build-hosted\.mjs$)|packages/relay-tls/|crates/parallax-(browser-tls|pin)/|Cargo\.lock$|\.github/workflows/ci\.yml$)'
+          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|crates/parallax-(browser-tls|pin)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
           if grep -qE "$hosted_inputs" "$RUNNER_TEMP/changed"; then
             echo hosted=true >> "$GITHUB_OUTPUT"
           else

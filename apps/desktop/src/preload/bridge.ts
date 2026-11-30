@@ -275,6 +275,11 @@ export interface ParallaxBridge {
    */
   updatable: boolean;
   /**
+   * Whether this is a browser: plxd's web client (PLX-651) or the hosted one (0108), which offer no
+   * LAN pairing. Absent in the app.
+   */
+  web?: boolean;
+  /**
    * Whether this launch is a fresh install's, which onboards (PLX-806): main found no earlier
    * localStorage or plxd database. Never on the web, or with PLX_SKIP_ONBOARDING set.
    */

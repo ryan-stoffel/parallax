@@ -704,6 +704,7 @@ export function webBridge(host: WebHost, name: string): ParallaxBridge {
     downloadAction: () => {},
     setDownloadPrefs: () => {},
     updatable: false,
+    web: true,
     locale: navigator.language,
     setLanguage: () => {},
     update: async () => notHere(),

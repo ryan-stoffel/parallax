@@ -1,6 +1,14 @@
 import { expect, test } from "vite-plus/test";
 
-import { encodeFrame, FrameReader, httpRequest, jsonBody, Opcode, parseResponse } from "./wire";
+import {
+  encodeFrame,
+  FrameReader,
+  httpRequest,
+  jsonBody,
+  Opcode,
+  parseResponse,
+  wholeAnswer,
+} from "./wire";
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const bytes = (value: string) => new TextEncoder().encode(value);
@@ -22,6 +30,19 @@ test("an answer parses once its head is whole, with what follows kept", () => {
   expect(parsed.headers["content-length"]).toBe("13");
   expect(jsonBody(parsed)).toEqual({ request: 1 });
   expect(() => parseResponse(bytes("SSH-2.0\r\n\r\n"))).toThrow();
+});
+
+test("an answer counts only when whole: its Content-Length, or with none, a clean end", () => {
+  const clean = { clean: true } as const;
+  const cut = { clean: false, error: new Error("the relay closed the stream: 1006") } as const;
+  const sized = bytes('HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{"request":1}');
+  expect(wholeAnswer(sized, cut).status).toBe(200);
+  expect(() => wholeAnswer(sized.subarray(0, sized.length - 2), cut)).toThrow("1006");
+  expect(() => wholeAnswer(sized.subarray(0, sized.length - 2), clean)).toThrow("half");
+  const unsized = bytes('HTTP/1.1 200 OK\r\n\r\n{"request":1}');
+  expect(jsonBody(wholeAnswer(unsized, clean))).toEqual({ request: 1 });
+  expect(() => wholeAnswer(unsized, cut)).toThrow("1006");
+  expect(() => wholeAnswer(bytes("HTTP/1.1 20"), cut)).toThrow("1006");
 });
 
 /** A frame as plxd sends it: unmasked. */

@@ -1339,14 +1339,18 @@ export function Computers({
                   onClick={addMenu.choose(() => setAdding("account"))}
                 />
               )}
-              <AddItem
-                icon={<Wifi aria-hidden />}
-                title={t("On this network")}
-                description={t(
-                  "For a computer on the same network, with no account. You pair it with a one-time code.",
-                )}
-                onClick={addMenu.choose(() => setAdding("lan"))}
-              />
+              {/* A browser pairs with nothing: a hosted page that asks for a code could take a
+                  full-access session no switch refuses (0108). */}
+              {!window.parallax.web && (
+                <AddItem
+                  icon={<Wifi aria-hidden />}
+                  title={t("On this network")}
+                  description={t(
+                    "For a computer on the same network, with no account. You pair it with a one-time code.",
+                  )}
+                  onClick={addMenu.choose(() => setAdding("lan"))}
+                />
+              )}
               <AddItem
                 icon={<Terminal aria-hidden />}
                 title={t("Over SSH")}

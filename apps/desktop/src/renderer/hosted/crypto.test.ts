@@ -20,13 +20,13 @@ const sha256 = (...parts: (string | Uint8Array)[]) => {
   return hash.digest();
 };
 
-test("the code and commitment are 0091's, as the phone and plxd compute them", async () => {
-  const host = new Uint8Array(32).fill(7);
-  const client = new Uint8Array(32).fill(9);
-  const hash = sha256("parallax-approval-code\0", host, client, "host", "\0", "thumb");
-  const expected = String(hash.readBigUInt64BE(0) % 1_000_000n).padStart(6, "0");
-  expect(await approvalCode(host, client, "host", "thumb")).toBe(expected);
-  expect(await commitment(host)).toBe(base64url(sha256("parallax-approval-commit\0", host)));
+// The phone's fixed vectors (apps/mobile/src/access.test.ts), computed apart from either client
+// from remote.rs's formulas, so the browser, the phone, and plxd show one code.
+test("the code and commitment match plxd's", async () => {
+  const host = new Uint8Array(32).fill(1);
+  const client = new Uint8Array(32).fill(2);
+  expect(await commitment(host)).toBe("ZoQ6KShdUPgkGbfSVYmS8qgYFq541Chmhf9lDsqnzEY");
+  expect(await approvalCode(host, client, "A".repeat(43), "B".repeat(43))).toBe("647062");
 });
 
 test("the DPoP key can't be read out, and its thumbprint is RFC 7638's", async () => {

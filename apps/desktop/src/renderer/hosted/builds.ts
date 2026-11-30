@@ -73,7 +73,8 @@ export interface BuiltClient {
 /**
  * Why build `name` mustn't ship, if anything: a module from Clerk's SDK, which would load code from
  * Clerk at run time (0108), a script or stylesheet tag outside the client's own origin or inline,
- * or another build's OAuth client id anywhere in its files. Empty when it may.
+ * or another build's OAuth client id, Clerk host, or relay host anywhere in its files. Empty when
+ * it may.
  */
 export function buildProblems(name: HostedBuildName, built: BuiltClient): string[] {
   const problems: string[] = [];
@@ -81,9 +82,15 @@ export function buildProblems(name: HostedBuildName, built: BuiltClient): string
     if (/(^|[\\/])@clerk[\\/]/.test(id)) problems.push(`it bundles Clerk's SDK: ${id}`);
   for (const [other, build] of Object.entries(HOSTED_BUILDS)) {
     if (other === name) continue;
+    const marks = {
+      "OAuth client id": build.clientId,
+      "Clerk host": new URL(build.clerk).host,
+      "relay host": new URL(build.relay).host,
+    };
     for (const file of built.files)
-      if (file.text.includes(build.clientId))
-        problems.push(`${file.name} holds the ${other} build's OAuth client id`);
+      for (const [what, mark] of Object.entries(marks))
+        if (file.text.includes(mark))
+          problems.push(`${file.name} holds the ${other} build's ${what}`);
   }
   const urls: string[] = [];
   for (const [, attributes, body] of built.html.matchAll(

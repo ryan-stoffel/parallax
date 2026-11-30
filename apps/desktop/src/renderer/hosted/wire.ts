@@ -75,6 +75,23 @@ export function parseResponse(bytes: Uint8Array): HttpResponse | undefined {
   return { status: Number(status), headers, rest: bytes.slice(end + 4) };
 }
 
+/**
+ * The answer in `bytes`, all plxd sent before the connection `end`ed, as RelayTls's `ended` says.
+ * It must be whole: as long as its `Content-Length`, or, with none, ended by plxd's `close_notify`,
+ * since an abrupt end could have cut it anywhere. Throws otherwise.
+ */
+export function wholeAnswer(
+  bytes: Uint8Array,
+  end: { clean: true } | { clean: false; error: Error },
+): HttpResponse {
+  const response = parseResponse(bytes);
+  const length = response?.headers["content-length"];
+  const whole =
+    response && (length === undefined ? end.clean : response.rest.length >= Number(length));
+  if (!whole) throw end.clean ? new Error("plxd sent half an answer") : end.error;
+  return response;
+}
+
 /** A whole answer's JSON body, by its `Content-Length`: `{}` when it has none or isn't JSON. */
 export function jsonBody(response: HttpResponse): Record<string, unknown> {
   const length = Number(response.headers["content-length"] ?? response.rest.length);

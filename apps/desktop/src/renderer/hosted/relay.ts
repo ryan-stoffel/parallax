@@ -13,6 +13,7 @@ import {
   hostUrl,
   httpRequest,
   jsonBody,
+  wholeAnswer,
   Opcode,
   parseResponse,
   Refused,
@@ -71,11 +72,7 @@ export async function post(
   );
   let bytes: Uint8Array = new Uint8Array();
   for (let chunk = await tls.read(); chunk; chunk = await tls.read()) bytes = concat(bytes, chunk);
-  const end = await tls.ended;
-  const response = parseResponse(bytes);
-  // An end before the whole answer, which only an abrupt one can be, breaks it.
-  if (!response || response.rest.length < Number(response.headers["content-length"] ?? 0))
-    throw new Error(end.clean ? "plxd sent half an answer" : end.error.message);
+  const response = wholeAnswer(bytes, await tls.ended);
   return { status: response.status, json: jsonBody(response) };
 }
 
