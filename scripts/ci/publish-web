@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Attaches the hosted client (0108) to the release TAG: parallax-web-<version>.tar.gz and its
+# manifest, parallax-web-<version>.sha256, from the folder given as the argument, where
+# release.yml's web job packed them. Ryan deploys production from these files (web/README.md),
+# and finish-release adds the manifest's lines to SHA256SUMS.
+#
+# Environment: TAG, PLX_VERSION, and GH_TOKEN and GH_REPO for gh. DRY_RUN=1 prints the writes
+# instead of making them. A re-run whose files are both attached already uploads nothing, so the
+# archive and manifest on a release always come from one build.
+set -euo pipefail
+
+retry=$(cd "$(dirname "$0")" && pwd)/gh-retry
+gh() { "$retry" "$@"; }
+write() {
+  if [ "${DRY_RUN:-}" = 1 ]; then echo "dry run: gh $*"; else gh "$@"; fi
+}
+
+tarball=$1/parallax-web-$PLX_VERSION.tar.gz
+manifest=$1/parallax-web-$PLX_VERSION.sha256
+for f in "$tarball" "$manifest"; do
+  [ -f "$f" ] || { echo "publish-web: no $f" >&2; exit 1; }
+done
+
+if [ "${DRY_RUN:-}" = 1 ]; then
+  existing=
+else
+  existing=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+fi
+if grep -qxF -- "$(basename "$tarball")" <<< "$existing" && grep -qxF -- "$(basename "$manifest")" <<< "$existing"; then
+  echo "The hosted client is already on $TAG."
+  exit 0
+fi
+# The manifest last, so a release never lists it without the files it describes.
+for f in "$tarball" "$manifest"; do write release upload "$TAG" "$f" --clobber; done

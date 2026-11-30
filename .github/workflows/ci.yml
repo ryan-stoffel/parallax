@@ -51,7 +51,7 @@ jobs:
           else
             echo mobile=false >> "$GITHUB_OUTPUT"
           fi
-          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|daemon/|crates/|sidecar/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|web/|daemon/|crates/|sidecar/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
           if grep -qE "$hosted_inputs" "$RUNNER_TEMP/changed"; then
             echo hosted=true >> "$GITHUB_OUTPUT"
           else
@@ -375,8 +375,10 @@ jobs:
   # The hosted browser client (PLX-1619, 0108), built for production and for staging. Each build
   # fails when it bundles Clerk's SDK, loads a script from another origin, or holds the other
   # build's OAuth client id. Then the staging build runs in Chromium under its own CSP, through a
-  # routed relay to the plxd job's Linux plxd, and fails on any refusal (PLX-1657). Only when the
-  # PR changes the renderer, the browser's TLS, or plxd, which the test runs.
+  # routed relay to the plxd job's Linux plxd, and fails on any refusal (PLX-1657). Then both are
+  # finished for their Worker and web/'s tests check its config, its headers against each page's
+  # CSP, and each manifest (PLX-1621). Only when the PR changes the renderer, the browser's TLS,
+  # plxd, which the test runs, or web/.
   hosted:
     needs: [changes, plxd]
     if: needs.changes.outputs.hosted == 'true'
@@ -472,6 +474,14 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP/plxd/plxd"
           PLXD_PATH="$RUNNER_TEMP/plxd/plxd" xvfb-run -a pnpm e2e:hosted
+
+      - name: Finish and test both for their Worker
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          node scripts/finish.mjs production
+          node scripts/finish.mjs staging
+          pnpm test
 
   # The desktop app on every OS it ships to (0022): checked, built, then launched (PLX-84).
   app:

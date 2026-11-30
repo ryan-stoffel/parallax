@@ -1,7 +1,8 @@
 // @ts-check
 // plx: Parallax's command line. `plx connect` sets a computer up for Parallax Connect over
-// Parallax Relay with one sign-in (0091), `plx doctor` checks Parallax on this computer, and
-// `devices`, `add`, and `setup` keep the Tailscale path (0056) for the release that migrates it.
+// Parallax Relay with one sign-in (0091), `plx doctor` checks Parallax on this computer, `plx web
+// verify` checks the hosted client against a release (0108), and `devices`, `add`, and `setup`
+// keep the Tailscale path (0056) for the release that migrates it.
 
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -13,6 +14,7 @@ import { attach, VERSION } from "./plxd.mjs";
 import { canOpenBrowser, clerkOf, openBrowser, signIn } from "./signin.mjs";
 import { add, setup } from "./tailscale-setup.mjs";
 import { listDevices, TAGGED } from "./tailscale.mjs";
+import { verify, WEB_ORIGIN } from "./web.mjs";
 
 const HELP = `plx: Parallax's command line.
 
@@ -28,6 +30,12 @@ Usage:
   plx connect remove                 Sign in again and remove this computer from your account
   plx doctor                         Check Parallax on this computer, fix what it can, and hand
                                      the rest to claude or codex to look into and file an issue
+  plx web verify [url]               Fetch each file a release's hosted client lists from url
+                                     (default ${WEB_ORIGIN}), and its pages, and
+                                     report any that differ or send another CSP. The release is
+                                     the one whose manifest the site serves, or --release. It
+                                     detects a swap after the fact, when you run it, doesn't stop
+                                     one, and sees an added file only at the paths it fetches
 
 Tailscale (until the release after this one):
   plx devices [--json]               List your devices on your tailnet
@@ -52,6 +60,8 @@ Options:
   --json                     Print devices or connect status as JSON
   --agent claude|codex       The agent doctor hands off to, without asking
   --model <model>            The model doctor's agent uses (default: the agent's own)
+  --release <tag>            The release web verify checks against (default: the one whose
+                             manifest the site serves, among the newest 30 and newest stable)
   -h, --help                 Show this help
   -v, --version              Show plx's version`;
 
@@ -200,6 +210,12 @@ export async function main(argv, deps = realDeps) {
           return connect.remove(connectDeps);
       }
     }
+    case "web": {
+      const [sub, url, ...more] = rest;
+      if (sub !== "verify" || more.length > 0) return usage("web takes verify and at most one url.");
+      if (url !== undefined && !URL.canParse(url)) return usage(`${url} isn't a url.`);
+      return verify({ url, tag: values.release });
+    }
     case "devices":
       return devices(values.json === true);
     case "add":
@@ -231,6 +247,7 @@ function parse(argv) {
       json: { type: "boolean" },
       agent: { type: "string" },
       model: { type: "string" },
+      release: { type: "string" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
     },

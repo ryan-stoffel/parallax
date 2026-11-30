@@ -7,7 +7,8 @@ name: Release
 # Latest. dry-run, the default manual choice, builds and signs any branch and never publishes. A
 # manual dev run publishes any branch as Parallax (Dev) to the private repo parallax-dev, with the
 # DEV_RELEASE_TOKEN secret, which only Ryan's installs read (0103).
-# Each build attaches its own files as soon as it's done; the dmg is notarized after. Only
+# Each build attaches its own files as soon as it's done; the dmg is notarized after. The hosted
+# browser client is built once and attached with its manifest (0108). Only
 # this workflow can write releases. It runs no tests or lint; the pull request already passed CI.
 on:
   schedule:
@@ -290,11 +291,117 @@ jobs:
           retention-days: 1
           overwrite: true
 
-  # After every build, off the path to the update: joins the Windows builds' update metadata, as
-  # attached to the release, and when all five succeeded writes SHA256SUMS. A dry run reads
-  # the builds' artifacts.
+  # The hosted browser client's production build (0108), once per release: built as ci.yml's hosted
+  # job builds it, finished for its Worker (web/scripts/finish.mjs writes _headers and
+  # manifest.sha256), and packed as parallax-web-<version>.tar.gz with the manifest beside it, for
+  # finish to attach. It runs third-party build scripts, so it gets no write access. Ryan deploys
+  # app.parallax.codes from those files, by hand. No workflow deploys it.
+  web:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      WASM_BINDGEN_VERSION: 0.2.128
+      WASM_BINDGEN_SHA256: b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/*
+            !~/.rustup/toolchains/stable-*
+          key: rustup-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Install Rust toolchain for wasm32
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+          rustup component add llvm-tools
+
+      # The CLI must match the crate's pinned wasm-bindgen.
+      - name: Install wasm-bindgen
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          name="wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasm-bindgen.tar.gz" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/$name.tar.gz"
+          echo "$WASM_BINDGEN_SHA256  $RUNNER_TEMP/wasm-bindgen.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/wasm-bindgen"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Build the browser's TLS module
+        working-directory: packages/relay-tls
+        run: npm run build
+
+      - name: Install pnpm
+        id: pnpm
+        working-directory: apps/desktop
+        run: |
+          corepack enable
+          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Find the Whistle model's hash
+        id: whistle
+        run: |
+          sha=$(sed -n 's/^export const modelSha256 = "\([0-9a-f]\{64\}\)".*/\1/p' apps/desktop/scripts/voice-assets.mjs)
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Whistle model
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/src/renderer/voice-assets/whistle.cact
+          key: whistle-${{ steps.whistle.outputs.sha }}
+          enableCrossOsArchive: true
+
+      # The archive holds the files at its root, so `tar -xzf <file> -C dist` restores web/dist.
+      - name: Build, finish, and pack the hosted client
+        env:
+          PLX_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          (cd apps/desktop && pnpm install --frozen-lockfile && pnpm build:hosted production)
+          node web/scripts/finish.mjs production
+          mkdir -p web/release
+          tar -czf "web/release/parallax-web-$PLX_VERSION.tar.gz" -C web/dist .
+          cp web/dist/manifest.sha256 "web/release/parallax-web-$PLX_VERSION.sha256"
+
+      - name: Upload the hosted client
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-client
+          path: web/release/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+  # After every build and the hosted client, off the path to the update: attaches the hosted client
+  # the web job packed, joins the Windows builds' update metadata, as attached to the release, and
+  # when all five and the hosted client succeeded writes SHA256SUMS, with each of the hosted
+  # client's files. A dry run reads the builds' artifacts and prints the writes.
   finish:
-    needs: [plan, build]
+    needs: [plan, build, web]
     if: ${{ !cancelled() && needs.plan.outputs.build == 'true' }}
     runs-on: ubuntu-24.04
     # Up to six gh calls, each of which gh-retry can stretch past three minutes.
@@ -313,13 +420,29 @@ jobs:
           path: windows
           merge-multiple: true
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.web.result == 'success'
+        with:
+          name: hosted-client
+          path: hosted-client
+
+      - name: Attach the hosted client
+        if: needs.web.result == 'success'
+        env:
+          GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
+          GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PLX_VERSION: ${{ needs.plan.outputs.version }}
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+        run: scripts/ci/publish-web hosted-client
+
       - name: Finish the release
         env:
           GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
           GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
           CHANNEL: ${{ needs.plan.outputs.channel }}
-          ALL_BUILT: ${{ needs.build.result == 'success' }}
+          ALL_BUILT: ${{ needs.build.result == 'success' && needs.web.result == 'success' }}
           DRY_RUN: ${{ needs.plan.outputs.dry_run }}
         run: scripts/ci/finish-release windows
 

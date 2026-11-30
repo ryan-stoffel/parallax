@@ -1,0 +1,18 @@
+{
+  "name": "parallax-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "wrangler dev --env staging",
+    "test": "node --test test/config.test.mjs test/build.test.mjs",
+    "deploy:staging": "node scripts/deploy-staging.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.154.0"
+  },
+  "packageManager": "pnpm@11.10.0"
+}
