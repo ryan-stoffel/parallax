@@ -68,6 +68,15 @@ test("an extra oauth/callback.html served at the callback fails", async () => {
   assert.match(out, /\/oauth\/callback isn't the release's page/);
 });
 
+test("a site serving an older release than the newest stable says so, as after a rollback", async () => {
+  const rolledBack = await run(live);
+  assert.equal(rolledBack.code, 0);
+  assert.match(rolledBack.out, /is serving v2612\.10101\.10000, older than the newest stable, v2612\.10202\.10000\./);
+  const current = await run(live, { releases: [ours] });
+  assert.equal(current.code, 0);
+  assert.doesNotMatch(current.out, /newest stable/);
+});
+
 test("/g serving index.html, or a CSP header unlike guest.html's own, fails", async () => {
   const swapped = await run({ ...live, "/g": page });
   assert.equal(swapped.code, 1);

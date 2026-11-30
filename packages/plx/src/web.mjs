@@ -75,6 +75,8 @@ export async function verify({ url = WEB_ORIGIN, tag }, deps = realDeps) {
 
   /** @type {import("./releases.mjs").Release | undefined} */
   let release;
+  /** Says when the site serves something other than the newest stable, such as after a rollback. */
+  let note = "";
   if (tag) release = await deps.release(tag);
   else {
     const live = await get("/manifest.sha256");
@@ -83,10 +85,16 @@ export async function verify({ url = WEB_ORIGIN, tag }, deps = realDeps) {
       return 1;
     }
     const digest = `sha256:${sha256(await live.arrayBuffer())}`;
-    release = (await deps.releases()).find((r) => webAsset(r)?.digest === digest);
+    const releases = await deps.releases();
+    release = releases.find((r) => webAsset(r)?.digest === digest);
     if (!release) {
       deps.log(`${origin} serves a manifest no recent release has. Name the release it should be with --release.`);
       return 1;
+    }
+    const stable = releases.find((r) => !r.draft && !r.prerelease);
+    if (stable && stable.tag_name !== release.tag_name) {
+      const older = release.tag_name.localeCompare(stable.tag_name, "en", { numeric: true }) < 0;
+      note = `${origin} is serving ${release.tag_name}, ${older ? "older than" : "not"} the newest stable, ${stable.tag_name}.`;
     }
   }
   const asset = webAsset(release);
@@ -148,6 +156,7 @@ export async function verify({ url = WEB_ORIGIN, tag }, deps = realDeps) {
     if (header !== policy) problems.push(`${path} sends the CSP header ${JSON.stringify(header)}, not the page's ${JSON.stringify(policy)}`);
   }
 
+  if (note) deps.log(note);
   if (problems.length) {
     deps.log(`${origin} doesn't serve ${release.tag_name}'s hosted client:`);
     for (const problem of problems.sort()) deps.log(`  ${problem}`);
