@@ -28,7 +28,9 @@
       <h1>Delete your account</h1>
       <p class="lead">
         You can delete your Parallax account yourself, at any time, from the phone app, the desktop app, or the web.
-        It takes effect at once and can't be undone.
+        The account is deleted at once, and that can't be undone. What Parallax Connect keeps for it is deleted when
+        Clerk, our sign-in provider, tells it, with retries for about a day if that fails.
+        <a href="#deleted">What is deleted</a> has the details.
       </p>
 
       <h2 id="phone">From the phone app</h2>
@@ -78,9 +80,9 @@
         </li>
       </ul>
       <p>
-        You don't need to remove your computers first. Clerk, our sign-in provider, tells the relay that the account
-        was deleted. The relay then disconnects the account's computers and refuses their next connection. They stop
-        sending notifications, receiving webhooks, serving guest links, and reaching each other through it.
+        You don't need to remove your computers first. Clerk tells the relay that the account was deleted. The relay
+        then disconnects the account's computers and refuses their next connection. They stop sending notifications,
+        receiving webhooks, serving guest links, and reaching each other through it.
       </p>
       <p>
         If a computer fails to disconnect, Clerk's message is sent again, first after 5 seconds and then for about a
