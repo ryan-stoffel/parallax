@@ -133,13 +133,16 @@
             <td>Each computer</td>
             <td>
               Its id, which is a fingerprint of its public key. The public key. The computer's name, which is its hostname unless you change it, up to
-              64 characters. Which account it belongs to. When it last connected. The number of bytes it relayed today, counted to cap cost,
-              and replaced each day.
+              64 characters. Which account it belongs to. When it last connected. The number of bytes it relayed on
+              the last day it relayed any, counted to cap cost.
             </td>
           </tr>
           <tr>
             <td>Open connections</td>
-            <td>Random ids for the connections open right now, removed when each one closes.</td>
+            <td>
+              Random ids for the connections open right now, removed when each one closes. The browser client's are
+              marked as its own, and a guest's has the link's id.
+            </td>
           </tr>
           <tr>
             <td>Webhooks</td>
@@ -317,9 +320,10 @@
         the system keychain. The page doesn't save your threads or files in the browser.
       </p>
       <p>
-        All of it stays until you clear the browser's site data for <code>app.parallax.codes</code>. An expired token
-        can stay too, but no longer works. Safari can delete the data after 7 days without a visit. The page has no
-        sign-out yet, so when you're done with a browser you share:
+        Except for the one-time values, it stays until you clear the browser's site data for
+        <code>app.parallax.codes</code>. The page also drops a token or a session that is refused. An expired token
+        can stay until you sign in again, but no longer works. Safari can delete the data after 7 days without a
+        visit. The page has no sign-out yet, so when you're done with a browser you share:
       </p>
       <ol>
         <li>
@@ -485,7 +489,11 @@
           tokens on your account push it past the limit of 20, or until you delete your account.
         </li>
         <li><strong>Held webhooks</strong> are deleted when delivered, after 24 hours, or with their computer.</li>
-        <li><strong>Byte counts</strong> are kept for the current day only.</li>
+        <li>
+          <strong>Byte counts</strong> cover the last day a computer relayed anything. They stay until it relays on a
+          later day, you remove it, or you delete your account. Its guests' counts stay until a guest connects on a
+          later day, or the same removal or deletion.
+        </li>
         <li><strong>Logs and usage events</strong> are kept as the Logs and desktop app sections say.</li>
         <li>
           <strong>What the browser client and the guest page keep</strong> stays in that browser as
