@@ -31,11 +31,20 @@ test("pages load only their own files, and every local link resolves", () => {
     for (const [tag, element] of html.matchAll(/<(\w+)\b[^>]*>/g)) {
       for (const [, url] of tag.matchAll(/\s(?:src|srcset|href)="([^"]*)"/g)) {
         // A link may leave the site. Anything the page loads may not.
-        if (element === "a" && (/^https:\/\//.test(url) || url.startsWith("#"))) continue;
+        if (element === "a" && (/^(https:\/\/|mailto:)/.test(url) || url.startsWith("#"))) continue;
         assert.ok(url.startsWith("/") && !url.startsWith("//"), `${name} loads ${url} from another origin`);
         assert.ok(served(url.split("#")[0]), `${name} points at ${url}, which the site doesn't serve`);
       }
     }
+  }
+});
+
+test("every email address is marked so Cloudflare doesn't rewrite it", () => {
+  // Cloudflare's Email Address Obfuscation, on by default, replaces an address with
+  // "[email protected]" and a script to decode it, which the CSP blocks.
+  for (const name of pages) {
+    const html = read(name).replace(/<!--email_off-->.*?<!--\/email_off-->/g, "");
+    assert.doesNotMatch(html, /mailto:|\w@\w/, name);
   }
 });
 

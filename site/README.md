@@ -11,7 +11,8 @@ The public pages both app stores ask for (PLX-1648): the privacy policy, support
 - `public/` is everything the site serves. The pages are plain HTML with one stylesheet, `site.css`, in the app's colors (`apps/mobile/src/theme.ts`). They run no script, set no cookie, and load nothing from another origin.
 - `public/_headers` sets every response's headers: a CSP of `default-src 'none'` that allows only the site's own stylesheet, images, and font, plus HSTS and the rest.
 - `wrangler.toml` is the deploy config: production at the top level and `[env.staging]`.
-- `test/pages.test.mjs` checks that no page has script or inline style, that pages load only their own files, and that every local link resolves.
+- An email address goes between `<!--email_off-->` and `<!--/email_off-->`. Without them Cloudflare's Email Address Obfuscation, on by default, shows `[email protected]` and adds a script to decode it, which the CSP blocks.
+- `test/pages.test.mjs` checks that no page has script or inline style, that pages load only their own files, that every local link resolves, and that every email address has those comments.
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -51,7 +52,11 @@ Production is Ryan's to deploy, by hand. No workflow deploys it, and agents don'
 
 1. `parallax.codes` is already a zone on the Cloudflare account. `wrangler.toml` routes the apex to the Worker as a custom domain, and the deploy creates its DNS record and certificate. The apex has no DNS record today, so nothing is replaced.
 2. Clear the TODOs above.
-3. Deploy and check, with the API token `relay/README.md`'s Deploy describes, whose four permissions cover this Worker too:
+3. Confirm what the pages say about settings outside this repository:
+   - **PostHog discards the IP address.** In project 674045, Settings > Project > IP data capture configuration, "Discard client IP data" is on. Events stored before it was turned on can still hold an address.
+   - **PostHog keeps events for 1 year.** That is the Free plan's [retention](https://posthog.com/docs/data/events-retention). A paid plan's default is 2 years or more, so an upgrade means changing the page.
+   - **`support@parallax.codes` reaches Ryan.** Cloudflare Email Routing on `parallax.codes` has an active rule that forwards it. Send it a test message.
+4. Deploy and check, with the API token `relay/README.md`'s Deploy describes, whose four permissions cover this Worker too:
 
 ```sh
 export CLOUDFLARE_API_TOKEN=<token> CLOUDFLARE_ACCOUNT_ID=<account id>
