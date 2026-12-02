@@ -22,7 +22,7 @@ corepack pnpm dev       # http://localhost:8787
 
 ## The privacy policy is a description of the code
 
-`privacy.html` says what the relay stores, what the phone keeps, and what the desktop app sends. A change to any of those changes the page in the same pull request: `relay/src/user.ts` and `relay/src/host.ts` (what the relay stores), `relay/src/log.ts` (what a log line holds), `relay/src/push.ts` (what a push carries), `apps/desktop/src/main/telemetry.ts` (usage events), and the phone app's permissions in `apps/mobile/app.json`.
+`privacy.html` says what the relay stores, what the phone and the browser client keep, and what the desktop app sends. A change to any of those changes the page in the same pull request: `relay/src/user.ts` and `relay/src/host.ts` (what the relay stores), `relay/src/log.ts` (what a log line holds), `relay/src/push.ts` (what a push carries), `apps/desktop/src/main/telemetry.ts` (usage events), the phone app's permissions in `apps/mobile/app.json`, `apps/desktop/src/renderer/hosted/` and the renderer's `localStorage` (what the browser client and the guest page keep in a browser), `daemon/src/server/remote/guest.rs` (what a guest link shows and keeps), and `web/` (what serves them).
 
 ## TODOs before production
 

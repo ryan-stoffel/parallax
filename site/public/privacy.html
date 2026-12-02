@@ -28,9 +28,9 @@
       <h1>Privacy policy</h1>
       <p class="meta">Effective <span class="todo">TODO (Ryan): effective date</span></p>
       <p class="lead">
-        Parallax runs coding agents on your own computers and lets you reach them from the desktop app and from your
-        phone. Your threads, prompts, code, and files stay on your computers. This page says what the Parallax
-        services do hold, and what they can't see.
+        Parallax runs coding agents on your own computers and lets you reach them from the desktop app, your phone,
+        and a web browser. Your threads, prompts, code, and files stay on your computers. This page says what the
+        Parallax services do hold, and what they can't see.
       </p>
 
       <div class="card">
@@ -40,6 +40,10 @@
           <li>
             Parallax Connect, the relay that links your devices, keeps a list of your computers, your phones' push
             tokens, and byte counts. It carries your threads encrypted end to end and can't read them.
+          </li>
+          <li>
+            The browser client at <code>app.parallax.codes</code> loads its code from our server on each visit, so
+            <a href="#browser-trust">it takes more trust than the installed apps</a>.
           </li>
           <li>Notifications carry a thread's title and text sealed with a key only your devices hold.</li>
           <li>The phone app has no analytics and no advertising code. The desktop app sends usage counts under a hash of your account's id, which you can turn off.</li>
@@ -58,8 +62,10 @@
       <h2 id="yours">What stays on your computers</h2>
       <p>
         The Parallax program on each of your computers keeps your threads, prompts, agent replies, code, files,
-        settings, and the list of devices you approved. None of it is sent to us. The desktop app and the phone app
-        read it over a connection that is encrypted from your device to your computer.
+        settings, and the list of devices you approved. None of it is sent to us. The desktop app, the phone app,
+        and the browser client read it over a connection that is encrypted from your device to your computer. In the
+        browser client, that encryption has <a href="#browser-trust">a limit</a>. If you share a thread with a
+        <a href="#guests">guest link</a>, the guest reads that thread the same way.
       </p>
       <p>
         Your computers talk to the AI providers you signed in to, such as Anthropic, OpenAI, or Cursor, with your own
@@ -87,15 +93,17 @@
         signed in to Parallax. If you set a password, Clerk stores it hashed. The apps never see it.
       </p>
       <p>
-        Each app keeps its sign-in on the device, in the system keychain or the operating system's encrypted storage:
-        a token that renews the session, and the last copy of your name, email address, and picture to show in the
-        app.
+        The desktop app and the phone app keep your sign-in on the device, in the system keychain or the operating
+        system's encrypted storage: a token that renews the session, and the last copy of your name, email address,
+        and picture to show in the app. The browser client keeps its sign-in in
+        <a href="#browser-storage">the browser's own storage</a>.
       </p>
 
       <h2 id="relay">Parallax Connect</h2>
       <p>
-        Parallax Connect is a relay at <code>relay.parallax.codes</code>, running on Cloudflare. It lets your phone
-        and your other computers find and reach a computer that isn't on the same network.
+        Parallax Connect is a relay at <code>relay.parallax.codes</code>, running on Cloudflare. It lets your phone,
+        your other computers, and the browser client find and reach a computer that isn't on the same network, and
+        lets a guest reach a thread you share.
       </p>
 
       <h3>What the relay stores</h3>
@@ -144,8 +152,9 @@
           <tr>
             <td>Guest links</td>
             <td>
-              If you share a thread with a guest link, the link's id, a hash of its pass, when it expires, and the
-              bytes it used today. The link's secret stays in the link and is never sent to the relay.
+              If you share a thread with a guest link, the link's id, a hash of its pass, and when it expires, until
+              the link ends or your computer disconnects from the relay. Also the bytes each link used on the last day
+              a guest connected, until a guest connects on a later day. The link's secret is never sent to the relay.
             </td>
           </tr>
         </tbody>
@@ -158,20 +167,25 @@
         change. That covers your prompts, agent replies, code, files, terminal output, and attachments.
       </p>
       <p>
+        The relay carries the browser client's and a guest's connections the same way. But the code in their browser
+        comes from a site on the same Cloudflare account as the relay, and
+        <a href="#browser-trust">whoever can publish that site could read what the browser can</a>.
+      </p>
+      <p>
         The relay can see which of your computers are online, when a connection opens and closes, and how many bytes
         it carries. A webhook is different: the service that sends one sends it to the relay over HTTPS, so the relay
         handles its contents to pass them on.
       </p>
 
-      <h3>Logs</h3>
+      <h3 id="logs">Logs</h3>
       <p>
         The relay writes operational logs to Cloudflare. A log line holds an event's name, a time, and the first 8
         characters of a computer's id. It holds no account id, email address, token, or content. Per-request logs
         are turned off. Cloudflare keeps these logs for up to 7 days.
       </p>
       <p>
-        Cloudflare handles every request to the relay and so processes your device's IP address. The relay uses it to
-        limit how many requests one address can send each minute, and doesn't store it.
+        Cloudflare handles every request to the relay and so processes the IP address of your device or a guest's.
+        The relay uses it to limit how many requests one address can send each minute, and doesn't store it.
       </p>
 
       <h2 id="push">Notifications</h2>
@@ -247,6 +261,124 @@
         <a href="https://github.com/ryan-stoffel/parallax#usage-data">README</a> has the steps.
       </p>
 
+      <h2 id="browser">The browser client</h2>
+      <p>
+        <a href="https://app.parallax.codes">app.parallax.codes</a> opens your computers in a web browser, through
+        Parallax Connect. A computer refuses it until you turn on Parallax on the web there, in Settings &gt;
+        Connections &gt; Sharing &amp; access. You sign in on Clerk's page, then allow the browser on a device you
+        already use. The browser client has no analytics or advertising code and sends no usage events.
+      </p>
+
+      <h3 id="browser-trust">What you trust when you use it</h3>
+      <p>
+        The page connects to your computer with the same encryption as the apps. But the page is one end of that
+        encryption, and its code comes from our server on each visit.
+        <strong>Whoever can publish that site could change its code, read everything the browser can reach, and use
+        the browser's access to your computers.</strong>
+        That means us, Cloudflare, which serves the site, and anyone who takes over an account or credential that can
+        publish it. Encryption can't prevent it, and a changed page could be served to one person only.
+      </p>
+      <p>
+        A browser is read-only unless you choose otherwise when you allow it, so a changed page could read your
+        threads and files there but not change or run anything. It could also try to get you to type a setup code or
+        allow another sign-in, which could give it full access.
+      </p>
+      <p>
+        The installed desktop and phone apps don't load their code from that site. If you don't want to rely on it,
+        use them and leave Parallax on the web off.
+      </p>
+
+      <h3 id="browser-storage">What it keeps in the browser</h3>
+      <ul>
+        <li>
+          <strong>A key</strong> that proves the browser to your computers. The page's code can't read its private
+          half, but can use it while the page is open.
+        </li>
+        <li>
+          <strong>Your sign-in</strong>, an access token from Clerk that works for a day. The page holds no token that
+          renews it.
+        </li>
+        <li>
+          <strong>Each computer you opened</strong>: its id, which is the fingerprint the page checks the computer's
+          key against, its name, a session there, and the ids of the computers it has approved. Also which one you
+          opened last.
+        </li>
+        <li>
+          <strong>The app's settings and layout</strong>. Some name things on your computers, such as thread ids,
+          folder paths, slash commands, and your project actions with their commands.
+        </li>
+        <li>
+          <strong>While you sign in</strong>, one-time values that check Clerk's answer, and the id of the computer
+          you're opening. They are in that tab only, and go when you come back or close it.
+        </li>
+      </ul>
+      <p>
+        The key, the token, and the computers are in IndexedDB, and the settings in local storage. None of it is in
+        the system keychain. The page doesn't save your threads or files in the browser.
+      </p>
+      <p>
+        All of it stays until you clear the browser's site data for <code>app.parallax.codes</code>. An expired token
+        can stay too, but no longer works. Safari can delete the data after 7 days without a visit. The page has no
+        sign-out yet, so when you're done with a browser you share:
+      </p>
+      <ol>
+        <li>
+          Clear its site data for <code>parallax.codes</code> and every address under it. Clerk keeps its own sign-in
+          there too.
+        </li>
+        <li>
+          In the desktop app, open Settings &gt; Connections &gt; Sharing &amp; access &gt; Devices with access and
+          choose Revoke on the browser. It has a name such as "Browser on a Mac".
+        </li>
+      </ol>
+
+      <h3 id="guests">Guest links</h3>
+      <p>
+        If you share a thread with a guest link, it opens at <code>app.parallax.codes/g</code>, in the first browser
+        that opens it, for up to 24 hours. Stop sharing ends it sooner. The guest sees the thread's title, its status,
+        when it was made, your messages, the agent's replies, and its tool calls with their output, including anything
+        the agent read or printed there.
+      </p>
+      <p>
+        A guest needs no account and gives us no name or email address. Until the guest chooses Open, the page
+        contacts only its own site. After that:
+      </p>
+      <ul>
+        <li>
+          <strong>The guest's browser keeps</strong> a key made for that link and the time the link expires, in
+          IndexedDB. They stay after the link ends, until the guest clears the site data for
+          <code>app.parallax.codes</code>. The link, with its secret, can stay in the browser's history. The thread
+          isn't saved.
+        </li>
+        <li>
+          <strong>The relay handles</strong> the guest's IP address, as <a href="#logs">Logs</a> says, the link's id
+          and pass, and how many bytes the connection carries. It stores what the Guest links row in
+          <a href="#relay">its table</a> lists.
+        </li>
+        <li>
+          <strong>Your computer keeps</strong> the fingerprint of the guest's key and when the link was opened, in
+          memory, until the link ends. If you let the guest suggest messages, each one goes to your computer over the
+          encrypted connection and waits in memory until you send or dismiss it or the link ends. One you send becomes
+          part of the thread and goes to the thread's AI provider.
+        </li>
+      </ul>
+      <p>
+        <a href="#browser-trust">The same trust</a> applies to a guest: whoever can publish the site could read what
+        the guest sees.
+      </p>
+
+      <h3 id="browser-cloudflare">What Cloudflare sees</h3>
+      <p>
+        Cloudflare serves the site, so it handles each request's IP address, its path, and what the browser says about
+        itself. The part of a link after <code>#</code>, which holds a computer's id or a guest link's secret, isn't
+        sent in any request. The site runs no code on the server that could write logs, and it sets no cookies. When a
+        request fails, some browsers send Cloudflare a report of the network error.
+      </p>
+      <p>
+        The page may connect only to its own site, the relay, and Clerk. It loads no images from other sites and
+        contacts none of the services in the next section.
+      </p>
+
       <h2 id="other">Other services the apps contact</h2>
       <p>Each of these sees your device's IP address when the app contacts it:</p>
       <ul>
@@ -284,6 +416,7 @@
       <ul>
         <li>Sign you in and keep your devices signed in.</li>
         <li>Show each of your devices the computers on your account, and connect them.</li>
+        <li>Let a guest open a thread you share.</li>
         <li>Send the notifications you turned on.</li>
         <li>Keep the relay's cost and abuse within limits.</li>
         <li>Count how much the desktop app is used.</li>
@@ -309,7 +442,10 @@
           </tr>
           <tr>
             <td><a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a></td>
-            <td>Runs the relay and this website, stores what the relay stores, and forwards email sent to our support address.</td>
+            <td>
+              Runs the relay, serves this website and the browser client at <code>app.parallax.codes</code>, stores what
+              the relay stores, and forwards email sent to our support address.
+            </td>
           </tr>
           <tr>
             <td><a href="https://www.apple.com/legal/privacy/">Apple</a></td>
@@ -351,6 +487,10 @@
         <li><strong>Held webhooks</strong> are deleted when delivered, after 24 hours, or with their computer.</li>
         <li><strong>Byte counts</strong> are kept for the current day only.</li>
         <li><strong>Logs and usage events</strong> are kept as the Logs and desktop app sections say.</li>
+        <li>
+          <strong>What the browser client and the guest page keep</strong> stays in that browser as
+          <a href="#browser-storage">their section</a> says. Deleting your account doesn't clear it.
+        </li>
       </ul>
 
       <h2 id="delete">Deleting your account</h2>
@@ -389,9 +529,19 @@
 
       <h2 id="security">Security</h2>
       <p>
-        Connections to your computers use TLS 1.3 to a key your device pins, whether they go over your network or
-        through the relay. Sign-ins and keys on your devices are kept in the system keychain. Report a vulnerability
-        privately through
+        The phone app keeps its sign-in and keys in the system keychain or the operating system's encrypted storage.
+        The desktop app keeps its sign-in there, and only in memory on Linux without a keyring. The keys that prove a
+        computer to your other computers are in files in its Parallax data folder, which only your user can read on
+        macOS and Linux. The browser client keeps its sign-in and key in
+        <a href="#browser-storage">the browser's own storage</a>.
+      </p>
+      <p>
+        The desktop app, the phone app, and the browser client connect to your computers with TLS 1.3 to a key they
+        pin, whether over your network or through the relay. In the browser client, that protects you only as far as
+        you can <a href="#browser-trust">trust the site that serves it</a>.
+      </p>
+      <p>
+        Report a vulnerability privately through
         <a href="https://github.com/ryan-stoffel/parallax/security/advisories/new">GitHub's private reporting</a>.
       </p>
 
@@ -405,6 +555,11 @@
       <ul>
         <li>See and change your name, email address, picture, and sign-in methods on your <a href="https://accounts.parallax.codes/user">account page</a>.</li>
         <li>Remove a computer or a device in the desktop app's Settings &gt; Connections &gt; Computers.</li>
+        <li>
+          Revoke a browser in Settings &gt; Connections &gt; Sharing &amp; access &gt; Devices with access. Turning off
+          Parallax on the web there shuts out every browser at <code>app.parallax.codes</code> and ends every guest
+          link on that computer.
+        </li>
         <li>Turn notifications off in your phone's settings.</li>
         <li>Turn desktop usage events off with <code>DO_NOT_TRACK=1</code>.</li>
         <li>Delete your account at any time.</li>
