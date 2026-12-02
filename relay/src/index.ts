@@ -26,15 +26,18 @@
  * - The hosted browser client (0108) lists hosts and gets tickets with `fetch`, answered with CORS
  *   for its origin only, and its token counts on those two routes only. Its tickets open streams
  *   marked `client: "hosted"`.
+ * - Clerk's `user.deleted` webhook (`POST /v1/clerk/webhook`) deletes what the relay keeps for that
+ *   account and closes its hosts' connections (PLX-1612).
  * - A guest link's holder (0108) gets a ticket with the link's relay pass
  *   (`POST /v1/hosts/<id>/guest-tickets`), checked against the hash plxd sent over its WebSocket,
  *   for a stream marked `guest: <linkId>`, within the guests' own budgets.
  *
- * Every route but the WebSockets plxd opens, the webhooks, a plxd's proof above, and a guest's
- * ticket needs a Clerk session token.
+ * Every route but the WebSockets plxd opens, the webhooks, Clerk's, a plxd's proof above, and a
+ * guest's ticket needs a Clerk session token.
  */
 import { allowedUser, list, verifyAccount, verifySession } from "./clerk";
 import { decodeBase64url, sha256 } from "./crypto";
+import { clerkWebhook } from "./deletion";
 import {
   CONTROL_MINTED,
   forwarded,
@@ -44,8 +47,11 @@ import {
   JOIN_MINTED,
   LINK_ID,
   MINTED_HEADER,
+  notJoined,
   PEER_HEADER,
   readCapped,
+  type Refusal,
+  type Registered,
   TIME_HEADER,
 } from "./host";
 import { logError, logged, scrub, short } from "./log";
@@ -85,6 +91,10 @@ export interface Env {
   /** The origins a browser session token's `azp` may name, comma-separated. Unset accepts no
    *  browser. Native apps' tokens carry no `azp`. */
   CLERK_AUTHORIZED_PARTIES?: string;
+  /** The signing secrets of Clerk's webhook endpoints (PLX-1612), `whsec_...`, as a secret. One entry
+   *  per issuer, comma-separated in `CLERK_ISSUER`'s order, and blank for an instance with none, so
+   *  each deletes only its own instance's accounts. Unset refuses every webhook. */
+  CLERK_WEBHOOK_SECRETS?: string;
   /** Set to anything, the relay serves only the Clerk user ids in `ALLOWED_USERS`, and every other
    *  signed-in request gets 403 `user_not_allowed` before any object runs. Unset, as on
    *  production, it serves everyone and ignores `ALLOWED_USERS`. Staging's var (PLX-1495). */
@@ -142,6 +152,71 @@ async function peerUser(env: Env, request: Request, route: string): Promise<stri
   return now === undefined
     ? json(status, { error })
     : json(status, { error, now }, { [TIME_HEADER]: String(now) });
+}
+
+/** What `account` refuses a signed-in request with, past its limit or once Clerk deleted its user
+ *  (PLX-1612), or null. */
+async function refusedBy(account: DurableObjectStub<UserAccount>): Promise<Response | null> {
+  const answer = await account.allow(true);
+  if (!answer) return limited();
+  return answer === "deleted" ? json(401, { error: "unauthorized" }) : null;
+}
+
+/** `work`, which goes on when its caller hangs up, so no registration, removal, or deletion stops
+ *  half done. */
+function outliving(work: Promise<Response>, ctx?: ExecutionContext) {
+  ctx?.waitUntil(work.catch(() => {}));
+  return work;
+}
+
+/**
+ * The answer to a registration or move of host `hostId` to `user`, which `change` makes in the
+ * host's object, with the account's slot for it as [`UserAccount.reserve`] answered. A refusal gives
+ * a reserved slot back. A call that failed may have saved the registration before its answer was
+ * lost, so the slot goes back only when the host says it isn't `user`'s.
+ */
+export async function enroll(
+  env: Env,
+  user: string,
+  hostId: string,
+  slot: "reserved" | "owned",
+  change: () => Promise<Refusal | Registered>,
+): Promise<Response> {
+  const account = env.USERS.get(env.USERS.idFromName(user));
+  const host = () => env.HOSTS.get(env.HOSTS.idFromName(hostId));
+  let result: Refusal | Registered;
+  try {
+    result = await change();
+  } catch (error) {
+    if (slot === "reserved" && (await host().status(user).catch(() => undefined)) === null) await account.release(hostId);
+    throw error;
+  }
+  if ("error" in result) {
+    if (slot === "reserved") await account.release(hostId);
+    return json(result.status, { error: result.error });
+  }
+  if (!result.listed) {
+    // A host's object still on code from before PLX-1612, during a deploy, leaves this to the Worker.
+    const refusal = notJoined(await account.joined(hostId));
+    if (refusal) {
+      await host().unregister(user, true);
+      return json(refusal.status, { error: refusal.error });
+    }
+  }
+  return json(200, { hostId: result.hostId, name: result.name });
+}
+
+/** `POST /v1/hosts`: registers a host under `user`, the account of `token`. */
+async function registerHost(env: Env, request: Request, user: string, token: string): Promise<Response> {
+  const body = (await request.json().catch(() => null)) as { hostId?: unknown } | null;
+  const hostId = typeof body?.hostId === "string" ? body.hostId : "";
+  if (!HOST_ID.test(hostId)) return json(400, { error: "invalid_request" });
+  const account = env.USERS.get(env.USERS.idFromName(user));
+  // The slot is checked for and taken in one call, so parallel registrations can't overrun it.
+  const slot = await account.reserve(hostId);
+  if (slot === "full") return json(403, { error: "too_many_hosts" });
+  const tokenHash = await sha256(token);
+  return enroll(env, user, hostId, slot, async () => env.HOSTS.get(env.HOSTS.idFromName(hostId)).register(user, body, tokenHash));
 }
 
 /** The hosts of `user`, as their list shows them. */
@@ -391,9 +466,15 @@ const routes = {
     if (request.method === "GET" && kind === "hosts" && !id && request.headers.has(PEER_HEADER)) {
       const user = await peerUser(env, request, "hosts");
       if (user instanceof Response) return user;
-      if (!(await env.USERS.get(env.USERS.idFromName(user)).allow()))
-        return json(429, { error: "rate_limited" }, { "retry-after": "60" });
-      return listHosts(env, user);
+      return (await refusedBy(env.USERS.get(env.USERS.idFromName(user)))) ?? listHosts(env, user);
+    }
+
+    // Clerk's webhook (PLX-1612), which its signature proves. Svix sends again what the limit refuses.
+    if (kind === "clerk" && id === "webhook" && parts.length === 3) {
+      if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
+      const address = network(request.headers.get("cf-connecting-ip") ?? "");
+      if (!(await env.ANON.limit({ key: `${address}:clerk` })).success) return limited();
+      return outliving(clerkWebhook(env, request), ctx);
     }
 
     // A guest link's holder, with no account (0108): the anonymous limit first, before any object
@@ -423,40 +504,25 @@ const routes = {
     const { user, hosted } = signedIn;
     if (!allowedUser(env, user)) return json(403, { error: "user_not_allowed" });
     const account = env.USERS.get(env.USERS.idFromName(user));
-    if (!(await account.allow()))
-      return json(429, { error: "rate_limited" }, { "retry-after": "60" });
+    // A ticket is a step of the hosted client's connect, so it skips the look for a tombstone: a
+    // deleted account owns no host, and any it asks for is a 404.
+    const isTicket = route === "POST /hosts/:id/tickets";
+    const refused = isTicket ? ((await account.allow()) ? null : limited()) : await refusedBy(account);
+    if (refused) return refused;
 
     switch (route) {
-      case "POST /hosts": {
-        const body = (await request.json().catch(() => null)) as { hostId?: unknown } | null;
-        const hostId = typeof body?.hostId === "string" ? body.hostId : "";
-        if (!HOST_ID.test(hostId)) return json(400, { error: "invalid_request" });
-        // The slot is checked for and taken in one call, so parallel registrations can't overrun it.
-        const slot = await account.reserve(hostId);
-        if (slot === "full") return json(403, { error: "too_many_hosts" });
-        let result: Awaited<ReturnType<HostRelay["register"]>> | undefined;
-        try {
-          result = await host(hostId).register(user, body, await sha256(token));
-        } finally {
-          // A refused or failed registration gives back the slot it reserved.
-          if (slot === "reserved" && (!result || "error" in result)) await account.release(hostId);
-        }
-        if ("error" in result) return json(result.status, { error: result.error });
-        await account.joined(hostId);
-        return json(200, result);
-      }
+      case "POST /hosts":
+        return outliving(registerHost(env, request, user, token), ctx);
       case "POST /hosts/:id/move":
         if (!HOST_ID.test(id)) return json(404, { error: "not_found" });
-        return moveHost(env, request, id, user, token);
+        return outliving(moveHost(env, request, id, user, token), ctx);
       case "GET /hosts":
         return listHosts(env, user);
       case "DELETE /hosts/:id": {
         if (!HOST_ID.test(id)) return json(404, { error: "not_found" });
-        const removed = await host(id).unregister(user);
-        // Its slot is free either way: a host that's gone, or moved to another user, isn't theirs.
-        // It's marked either way too, so a Remove after the relay lost its data still holds.
-        await account.left(id);
-        return removed ? json(200, { ok: true }) : json(404, { error: "not_found" });
+        const remove = async () =>
+          (await host(id).remove(user, id)) ? json(200, { ok: true }) : json(404, { error: "not_found" });
+        return outliving(remove(), ctx);
       }
       case "POST /hosts/:id/tickets": {
         if (!HOST_ID.test(id)) return json(404, { error: "not_found" });

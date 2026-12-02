@@ -31,22 +31,6 @@
         It takes effect at once and can't be undone.
       </p>
 
-      <h2 id="before">Before you delete</h2>
-      <p>
-        <strong>Remove your computers first.</strong> A computer stays connected to Parallax Connect with its own key
-        after the account is gone. Until you remove it, it keeps sending notifications to the account's phones,
-        receiving its webhooks, serving guest links, and reaching the account's other computers.
-      </p>
-      <ul>
-        <li>In the desktop app, open Settings &gt; Connections &gt; Computers and choose Remove on each computer.</li>
-        <li>The app won't remove the computer you're on. Run <code>plx connect remove</code> there.</li>
-        <li>
-          To keep a computer registered but disconnected, turn off Reach from anywhere in its Settings &gt;
-          Connections &gt; Sharing &amp; access, or run <code>plx connect unlink</code> on it. The relay then still
-          accepts webhooks sent to that computer and holds each for up to 24 hours. Only removing it stops that.
-        </li>
-      </ul>
-
       <h2 id="phone">From the phone app</h2>
       <ol>
         <li>Open Settings and tap your name at the top.</li>
@@ -84,7 +68,25 @@
       <ul>
         <li>Your account: your email address, name, picture, sign-in methods, password, passkeys, and sessions.</li>
         <li>Your sign-in on every device. Each app signs out the next time it checks, within a day.</li>
+        <li>
+          What Parallax Connect, the relay, keeps for the account: its list of computers, its list of computers you
+          removed, and your phones' push tokens.
+        </li>
+        <li>
+          What the relay keeps for each of those computers: its registration, webhook addresses, held webhooks, guest
+          links, and byte counts.
+        </li>
       </ul>
+      <p>
+        You don't need to remove your computers first. Clerk, our sign-in provider, tells the relay that the account
+        was deleted. The relay then disconnects the account's computers and refuses their next connection. They stop
+        sending notifications, receiving webhooks, serving guest links, and reaching each other through it.
+      </p>
+      <p>
+        If a computer fails to disconnect, Clerk's message is sent again, first after 5 seconds and then for about a
+        day, and each try finishes what's left. Until one succeeds, that computer can stay registered and connected.
+        Your push tokens are already gone by then, so it can't send notifications.
+      </p>
 
       <h2 id="kept">What is kept</h2>
       <ul>
@@ -92,29 +94,18 @@
           <strong>Everything on your computers.</strong> Your threads, code, and files never left them, and deleting
           your account doesn't touch them. Uninstall Parallax from a computer to remove its data there.
         </li>
-        <!-- True until the relay removes an account's data and closes its computers' connections on deletion (PLX-1612). Rewrite these items when that ships. -->
         <li>
-          <strong>The relay's record of computers you didn't remove, and their connections.</strong> Parallax
-          Connect doesn't yet learn that an account was deleted. It keeps the account's list of computer ids, each
-          computer's name and public key, and your phones' push tokens, and each computer stays connected and keeps
-          working as "Before you delete" describes. A sign-in issued before the deletion keeps working at the relay
-          for up to a day. After that no app can list or open those computers through the relay.
-        </li>
-        <li>
-          <strong>The ids of computers you removed</strong>, on the account's list of removed computers.
-        </li>
-        <li>
-          <strong>Push tokens</strong>, until Apple or Google retires them.
+          <strong>One mark at the relay that the account was deleted</strong>, for 25 hours after Clerk's latest
+          message about it. A sign-in issued before the deletion can last up to a day, and the mark stops it from
+          listing or adding anything. Then the relay deletes the mark. If a computer still couldn't be disconnected
+          by then, the mark and the list of computers stay until a later message finishes the deletion. The mark then
+          stays 25 more hours.
         </li>
         <li>
           <strong>Usage counts from the desktop app</strong>, which carry a hash of the account's id and no name or
           email address. The hash is a pseudonym, not anonymous.
         </li>
       </ul>
-      <p>
-        <a href="/support">Contact us</a> to have what the relay keeps removed.
-        <span class="todo">TODO (Ryan): confirm you will remove a deleted account's relay data when asked</span>
-      </p>
       <p>The <a href="/privacy">privacy policy</a> lists everything Parallax stores and for how long.</p>
     </main>
 

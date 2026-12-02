@@ -24,8 +24,6 @@ corepack pnpm dev       # http://localhost:8787
 
 `privacy.html` says what the relay stores, what the phone keeps, and what the desktop app sends. A change to any of those changes the page in the same pull request: `relay/src/user.ts` and `relay/src/host.ts` (what the relay stores), `relay/src/log.ts` (what a log line holds), `relay/src/push.ts` (what a push carries), `apps/desktop/src/main/telemetry.ts` (usage events), and the phone app's permissions in `apps/mobile/app.json`.
 
-Two paragraphs, in `privacy.html` and `delete-account.html`, say the relay keeps a deleted account's computers and push tokens. Each has a comment naming PLX-1612. Rewrite them when that ships.
-
 ## TODOs before production
 
 A fact only Ryan can give shows on the page as an orange `TODO (Ryan)` mark, so none goes live unnoticed. List them:
@@ -52,11 +50,12 @@ Production is Ryan's to deploy, by hand. No workflow deploys it, and agents don'
 
 1. `parallax.codes` is already a zone on the Cloudflare account. `wrangler.toml` routes the apex to the Worker as a custom domain, and the deploy creates its DNS record and certificate. The apex has no DNS record today, so nothing is replaced.
 2. Clear the TODOs above.
-3. Confirm what the pages say about settings outside this repository:
+3. Deploy the relay first, with the code that deletes a deleted account's data and with its Clerk webhooks set up and tested, as `relay/README.md`'s Deleted accounts says. Both pages say the relay does this.
+4. Confirm what the pages say about settings outside this repository:
    - **PostHog discards the IP address.** In project 674045, Settings > Project > IP data capture configuration, "Discard client IP data" is on. Events stored before it was turned on can still hold an address.
    - **PostHog keeps events for 1 year.** That is the Free plan's [retention](https://posthog.com/docs/data/events-retention). A paid plan's default is 2 years or more, so an upgrade means changing the page.
    - **`support@parallax.codes` reaches Ryan.** Cloudflare Email Routing on `parallax.codes` has an active rule that forwards it. Send it a test message.
-4. Deploy and check, with the API token `relay/README.md`'s Deploy describes, whose four permissions cover this Worker too:
+5. Deploy and check, with the API token `relay/README.md`'s Deploy describes, whose four permissions cover this Worker too:
 
 ```sh
 export CLOUDFLARE_API_TOKEN=<token> CLOUDFLARE_ACCOUNT_ID=<account id>

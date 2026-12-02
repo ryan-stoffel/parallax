@@ -59,7 +59,18 @@ export const GUEST_LIMITS = {
 
 /** Why the relay refused a request, with its HTTP status, and its clock for a proof at the wrong
  *  time. */
-type Refusal = { status: number; error: string; now?: number };
+export type Refusal = { status: number; error: string; now?: number };
+
+/** A host's registration. `listed` says its object told the account, which one on code from before
+ *  PLX-1612 leaves to the Worker. */
+export type Registered = { hostId: string; name: string; listed?: true };
+
+/** Why a registration is taken back, from what `UserAccount.joined` answered, or null to keep it.
+ *  Anything but the two refusals keeps it. */
+export function notJoined(answer: unknown): Refusal | null {
+  if (answer === "full") return { status: 403, error: "too_many_hosts" };
+  return answer === "deleted" ? { status: 401, error: "unauthorized" } : null;
+}
 
 /** What plxd answers a webhook with. */
 export type HookReply = { status: number; body: unknown };
@@ -223,6 +234,11 @@ export class HostRelay extends DurableObject<Env> {
   /** The proof time of plxd's current control socket, as saved in `lastProof`, which [`host`]
    *  matches against each socket's tag (PLX-1641). */
   private proof?: number;
+  /** How many times this host was removed, so what was under way then can tell (PLX-1612). In
+   *  memory, since an eviction ends that work too. */
+  private removals = 0;
+  /** The last change of this host's registration to start: see [`inTurn`]. */
+  private changes: Promise<unknown> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -425,12 +441,19 @@ export class HostRelay extends DurableObject<Env> {
       const closing = ids ?? Object.keys(streams);
       // Pending arms own their eventual close, after arm has finished.
       const armed = closing.filter((id) => !streams[id]?.pending);
-      for (const id of closing) delete streams[id];
-      if (closing.length) await this.ctx.storage.put<Streams>("streams", streams);
+      // Nothing is written back when the host was removed meanwhile.
+      const listed = closing.filter((id) => id in streams);
+      for (const id of listed) delete streams[id];
+      if (listed.length) await this.ctx.storage.put<Streams>("streams", streams);
       return armed;
     });
+    await this.closeObjects(hostId, code, reason, armed);
+  }
+
+  /** Closes the objects of the streams `ids` names. */
+  private async closeObjects(hostId: string, code: number, reason: string, ids: string[]) {
     await Promise.all(
-      armed.map((id) =>
+      ids.map((id) =>
         this.streamObject(hostId, id)
           ?.close(code, reason)
           .catch((error) => logError("host.closeStreams", this.context(), error)),
@@ -542,6 +565,38 @@ export class HostRelay extends DurableObject<Env> {
   }
 
   /**
+   * Runs one change of this host's registration at a time: what it saves here, and what it then
+   * tells the account. Else a removal's word to the account could land after a later registration's,
+   * and leave the host registered but off the account's list (PLX-1612). Connects don't wait for it.
+   *
+   * A turn has no time limit. It waits only for storage and for calls to other objects, which end or
+   * throw, and going on without an account's answer would bring that race back. One that did hang
+   * would hold up only this host's registrations and removals, until its object restarts.
+   */
+  private inTurn<T>(change: () => Promise<T>): Promise<T> {
+    const turn = this.changes.then(change);
+    this.changes = turn.catch(() => {});
+    return turn;
+  }
+
+  /**
+   * The end of a registration under `user`, in its turn: puts this host on the account's list, with a
+   * second try when the call fails. An account deleted or filled meanwhile refuses it, and the host
+   * is forgotten again. Only those two answers do that: an account's object still on code from before
+   * PLX-1612 answers nothing during a deploy, and the registration stays.
+   */
+  private async join(user: string, hostId: string): Promise<Refusal | null> {
+    const tell = () => this.env.USERS.get(this.env.USERS.idFromName(user)).joined(hostId);
+    const answer = await tell().catch((error) => {
+      logError("host.join", this.context(), error);
+      return tell();
+    });
+    const refusal = notJoined(answer);
+    if (refusal) await (await this.forget(user))?.closed;
+    return refusal;
+  }
+
+  /**
    * Registers this host under `user`, whose session token hashes to `tokenHash`. `body.jwk` must
    * be the key the host id names, and `body.signature` its signature of [`registerMessage`], so
    * nobody registers a key they don't hold. A host registered to another user moves, and its
@@ -551,7 +606,7 @@ export class HostRelay extends DurableObject<Env> {
     user: string,
     body: unknown,
     tokenHash: string,
-  ): Promise<Refusal | { hostId: string; name: string }> {
+  ): Promise<Refusal | Registered> {
     const { hostId, jwk, name, signature } = (body ?? {}) as Record<string, unknown>;
     if (typeof hostId !== "string" || !isHostJwk(jwk) || typeof signature !== "string")
       return { status: 400, error: "invalid_request" };
@@ -561,18 +616,20 @@ export class HostRelay extends DurableObject<Env> {
     // Only the key's holder counts against it, so nobody else can use up its registrations.
     if (!this.limits.allow("register", LIMITS.register))
       return { status: 429, error: "rate_limited" };
-    const before = await this.owner();
-    if (before && backToDevelopment(before.user, user)) return { status: 409, error: "moved_to_production" };
-    if (before && before.user !== user) {
-      this.closeHost(4409, "moved to another user");
-      await this.closeStreams(hostId, 4409, "moved to another user");
-      this.tickets.clear();
-      // The host no longer counts against its old user's slots, and has left their account.
-      await this.env.USERS.get(this.env.USERS.idFromName(before.user)).left(hostId);
-    }
-    const clean = typeof name === "string" ? name.replace(/\p{Cc}/gu, "").trim().slice(0, 64) : "";
-    await this.ctx.storage.put<Owner>("owner", { user, hostId, jwk, name: clean });
-    return { hostId, name: clean };
+    return this.inTurn(async () => {
+      const before = await this.owner();
+      if (before && backToDevelopment(before.user, user)) return { status: 409, error: "moved_to_production" };
+      if (before && before.user !== user) {
+        this.closeHost(4409, "moved to another user");
+        await this.closeStreams(hostId, 4409, "moved to another user");
+        this.tickets.clear();
+        // The host no longer counts against its old user's slots, and has left their account.
+        await this.env.USERS.get(this.env.USERS.idFromName(before.user)).left(hostId);
+      }
+      const clean = typeof name === "string" ? name.replace(/\p{Cc}/gu, "").trim().slice(0, 64) : "";
+      await this.ctx.storage.put<Owner>("owner", { user, hostId, jwk, name: clean });
+      return (await this.join(user, hostId)) ?? { hostId, name: clean, listed: true };
+    });
   }
 
   /**
@@ -580,32 +637,69 @@ export class HostRelay extends DurableObject<Env> {
    * `moveHost` checked. Its connections, streams, held webhooks, and counters stay. A host already
    * `user`'s answers as moved, and one the relay doesn't know registers under `user`.
    */
-  async move(from: string, user: string, hostId: string, jwk: HostJwk, name: string): Promise<Refusal | { hostId: string; name: string }> {
-    const owner = await this.owner();
-    if (owner && owner.user !== from && owner.user !== user) return { status: 409, error: "not_owner" };
-    if (owner && backToDevelopment(owner.user, user)) return { status: 409, error: "moved_to_production" };
-    this.tickets.clear();
-    const kept = owner?.name ?? name.replace(/\p{Cc}/gu, "").trim().slice(0, 64);
-    await this.ctx.storage.put<Owner>("owner", { user, hostId, jwk, name: kept });
-    return { hostId, name: kept };
+  async move(from: string, user: string, hostId: string, jwk: HostJwk, name: string): Promise<Refusal | Registered> {
+    return this.inTurn(async () => {
+      const owner = await this.owner();
+      if (owner && owner.user !== from && owner.user !== user) return { status: 409, error: "not_owner" };
+      if (owner && backToDevelopment(owner.user, user)) return { status: 409, error: "moved_to_production" };
+      this.tickets.clear();
+      const kept = owner?.name ?? name.replace(/\p{Cc}/gu, "").trim().slice(0, 64);
+      await this.ctx.storage.put<Owner>("owner", { user, hostId, jwk, name: kept });
+      return (await this.join(user, hostId)) ?? { hostId, name: kept, listed: true };
+    });
   }
 
   /**
-   * Removes this host, when it is `user`'s: closes its connections and forgets its registration,
-   * webhook list, held webhooks, and traffic. Its key can register again. False when it isn't
-   * theirs.
+   * Removes this host, when it is `user`'s, as [`forget`] does, for their deleted account
+   * (PLX-1612), which keeps its own list. False when it isn't theirs. Waits for its streams to close
+   * only with `wait`: during a deploy, a Worker from before PLX-1612 calls this for a Remove, without
+   * it, and takes the host off the account's list once this answers.
    */
-  async unregister(user: string): Promise<boolean> {
+  async unregister(user: string, wait = false): Promise<boolean> {
+    const gone = await this.inTurn(() => this.forget(user));
+    if (wait) await gone?.closed;
+    else if (gone) this.ctx.waitUntil(gone.closed);
+    return !!gone;
+  }
+
+  /**
+   * Removes this host, `hostId`, when it is `user`'s, at their word. It leaves their account's list
+   * either way: a host that's gone, or moved to another user, isn't theirs, and a Remove after the
+   * relay lost its data still holds. That comes before the wait for its streams to close, so a
+   * registration that comes during the wait stays on the list. False when it isn't theirs.
+   */
+  async remove(user: string, hostId: string): Promise<boolean> {
+    const gone = await this.inTurn(async () => {
+      const gone = await this.forget(user);
+      await this.env.USERS.get(this.env.USERS.idFromName(user)).left(hostId);
+      return gone;
+    });
+    await gone?.closed;
+    return !!gone;
+  }
+
+  /**
+   * Closes this host's connections, when it is `user`'s, and forgets its registration, webhook
+   * list, guest links, held webhooks, and traffic. Its key can register again. Null when it isn't
+   * theirs, else `closed`, which its streams' closes settle.
+   *
+   * Storage goes first, with nothing awaited before it but reads of it, so nothing comes in on the
+   * registration while the streams close (PLX-1612). A stream whose close fails ends at its next
+   * [`report`].
+   */
+  private async forget(user: string): Promise<{ closed: Promise<void> } | null> {
     const owner = await this.owner();
-    if (owner?.user !== user) return false;
+    if (owner?.user !== user) return null;
+    const streams = await this.streams();
+    this.removals += 1;
     this.closeHost(4410, "removed");
-    await this.closeStreams(owner.hostId, 4410, "removed");
     this.tickets.clear();
     this.traffic = undefined;
     this.proof = undefined;
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
-    return true;
+    await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
+    // Pending arms own their eventual close, after arm has finished.
+    const armed = Object.keys(streams).filter((id) => !streams[id]!.pending);
+    return { closed: this.closeObjects(owner.hostId, 4410, "removed", armed) };
   }
 
   /**
@@ -800,13 +894,20 @@ export class HostRelay extends DurableObject<Env> {
    * A stream's report of the bytes it carried since its last, and whether it closed, which frees
    * its place. Answers whether the host's day has room, and for the stream of guest link `guest`,
    * which it was armed with, its link's and the guests' too (0108). When the host's doesn't, every
-   * stream closes. When a guest share's doesn't, only that share's streams do.
+   * stream closes. When a guest share's doesn't, only that share's streams do. A removed host's
+   * stream closes as removed, and nothing is counted for it (PLX-1612).
    */
   async report(stream: string, bytes: number, closed: boolean, guest?: string): Promise<boolean> {
     if (closed) await this.forgetStream(stream);
+    const owner = await this.owner();
+    if (!owner) {
+      // Its close failed when the host was removed. The host id matters only to a stream from
+      // before PLX-1358, and none is left open.
+      if (!closed) await this.closeObjects("", 4410, "removed", [stream]);
+      return false;
+    }
     if (!(await this.count(bytes))) {
-      const owner = await this.owner();
-      if (owner) await this.closeStreams(owner.hostId, 4429, "daily limit");
+      await this.closeStreams(owner.hostId, 4429, "daily limit");
       return false;
     }
     return guest === undefined || this.countGuest(guest, bytes);
@@ -858,6 +959,7 @@ export class HostRelay extends DurableObject<Env> {
    * ids the Worker made for the first spare and its standby (PLX-1623).
    */
   private async hostSocket(proof: string, held: string | null, minted: string[]) {
+    const { removals } = this;
     const owner = await this.owner();
     if (!owner) return json(404, { error: "not_registered" });
     const [at = "", signature = ""] = proof.split(".");
@@ -882,6 +984,8 @@ export class HostRelay extends DurableObject<Env> {
     // The last socket's guest links go with it, and this one sends its own (0108).
     const guests = (await this.ctx.storage.get<Guests>("guests")) !== undefined;
     const queued = await this.queueMinted(minted);
+    // Removed while its signature was checked (PLX-1612).
+    if (this.removals !== removals) return json(404, { error: "not_registered" });
     // No await between them, so Cloudflare writes them at once.
     await Promise.all([
       this.ctx.storage.put({ lastProof: time, minted: queued }),
@@ -899,6 +1003,8 @@ export class HostRelay extends DurableObject<Env> {
     this.hostLeft = Date.now();
     this.closeHost(4409, "replaced");
     const { kept, again } = await this.settleStreams(owner.hostId, held);
+    // Removed while its streams settled, which left no registration for a socket to be plxd's.
+    if (this.removals !== removals) return json(404, { error: "not_registered" });
     const [client, server] = Object.values(new WebSocketPair());
     // The second tag names the host in this socket's log lines, with no storage read to fail. The
     // third is its proof, which marks it as plxd's current socket while it's the last (PLX-1641).
@@ -1029,12 +1135,7 @@ export class HostRelay extends DurableObject<Env> {
           ),
         );
         const ended = listed.filter((_, index) => !joined[index]);
-        if (ended.length)
-          await this.ctx.blockConcurrencyWhile(async () => {
-            const streams = await this.streams();
-            for (const id of ended) delete streams[id];
-            await this.ctx.storage.put<Streams>("streams", streams);
-          });
+        for (const id of ended) await this.forgetStream(id);
       }
       await this.newStream(owner.user, true);
     } else if (parsed?.t === "gone" && typeof parsed.stream === "string") {
@@ -1158,13 +1259,15 @@ export class HostRelay extends DurableObject<Env> {
     });
   }
 
-  /** Keeps a webhook for plxd's return, within T3's limits, first tried at `retryAt` if set. */
+  /** Keeps a webhook for plxd's return, within T3's limits, first tried at `retryAt` if set. None for
+   *  a host removed since [`admitHook`], which has no proof (PLX-1612). */
   private async hold(
     hookId: string,
     head: { id: string },
     body: Uint8Array,
     retryAt: number,
   ): Promise<HookReply> {
+    if (this.proof === undefined) return { status: 404, body: { error: "hook_not_found" } };
     const sql = this.held();
     const totals = sql
       .exec<{ count: number; bytes: number | null }>(
@@ -1202,6 +1305,7 @@ export class HostRelay extends DurableObject<Env> {
   private async deliverHeld() {
     if (this.delivering) return;
     this.delivering = true;
+    const { removals } = this;
     try {
       const sql = this.held();
       const rows = sql
@@ -1224,6 +1328,8 @@ export class HostRelay extends DurableObject<Env> {
           .toArray()[0];
         if (!row) continue;
         const reply = await this.send(JSON.parse(row.head), new Uint8Array(row.body));
+        // Removed meanwhile, and the held webhooks with it.
+        if (this.removals !== removals) return;
         if (reply && reply.status !== 429 && reply.status < 500) {
           sql.exec("DELETE FROM held WHERE id = ?", id);
           continue;
@@ -1242,7 +1348,7 @@ export class HostRelay extends DurableObject<Env> {
       }
     } finally {
       this.delivering = false;
-      await this.schedule();
+      if (this.removals === removals) await this.schedule();
     }
   }
 
@@ -1299,11 +1405,11 @@ function parse(text: string): Record<string, unknown> | undefined {
 }
 
 /**
- * The request's body, null past [`MAX_HOOK_BYTES`], or "slow" when it takes over
- * [`BODY_TIMEOUT`]. Stops reading either way.
+ * The request's body, null past `max` bytes, or "slow" when it takes over [`BODY_TIMEOUT`]. Stops
+ * reading either way.
  */
-export async function readCapped(request: Request): Promise<Uint8Array | null | "slow"> {
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_HOOK_BYTES) {
+export async function readCapped(request: Request, max = MAX_HOOK_BYTES): Promise<Uint8Array | null | "slow"> {
+  if (Number(request.headers.get("content-length") ?? 0) > max) {
     await request.body?.cancel();
     return null;
   }
@@ -1320,7 +1426,7 @@ export async function readCapped(request: Request): Promise<Uint8Array | null | 
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_HOOK_BYTES) return null;
+      if (total > max) return null;
       chunks.push(value);
     }
     const body = new Uint8Array(total);
