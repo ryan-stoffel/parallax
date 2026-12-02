@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
@@ -23,6 +23,8 @@ export default defineConfig({
           CLERK_HOSTED_CLIENT_IDS: "hosted_app,",
           CLERK_JWKS: JSON.stringify({ keys: [{ ...publicKey.export({ format: "jwk" }), kid, alg: "RS256" }] }),
           TEST_CLERK_KEY: JSON.stringify({ ...privateKey.export({ format: "jwk" }), kid }),
+          // Each instance's webhook secret, in the same order (PLX-1612).
+          CLERK_WEBHOOK_SECRETS: [0, 1].map(() => `whsec_${randomBytes(24).toString("base64")}`).join(),
           // Production turns spare placement on (PLX-1544). Tests keep it off, and the placement
           // tests turn it on themselves.
           SPARE_PLACEMENT_TRIES: "0",

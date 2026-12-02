@@ -31,7 +31,7 @@ it("17 concurrent public opens share the legacy spare and pending 16-slot ledger
       refused: [{ status: 429, error: "too_many_streams" }],
     });
     expect(accepted.some((r) => "stream" in r && r.stream === spare.stream)).toBe(true);
-  } finally { await stub.unregister(user); control.ws.close(); }
+  } finally { await stub.unregister(user, true); control.ws.close(); }
 });
 
 async function ledger(stub: ReturnType<typeof testEnv.HOSTS.get>) {
@@ -54,7 +54,7 @@ it.each(["open", "ticket"] as const)("caps 17 parallel %s admissions without a s
     expect(results.filter((r) => "error" in r)).toEqual([{ status: 429, error: "too_many_streams" }]);
     expect(Object.keys(await ledger(stub))).toHaveLength(MAX_STREAMS);
     expect(Object.values(await ledger(stub)).some((s) => s.pending)).toBe(false);
-  } finally { await stub.unregister(user); control.ws.close(); }
+  } finally { await stub.unregister(user, true); control.ws.close(); }
 });
 
 function latch() {
@@ -91,7 +91,7 @@ it("counts pending arms while other admissions proceed without a global RPC gate
     resume.release();
     await pending;
     spy.mockRestore();
-    await stub.unregister(user);
+    await stub.unregister(user, true);
     control.ws.close();
   }
 });
@@ -116,7 +116,7 @@ it.each(["before", "after"] as const)("releases capacity when arm fails %s commi
     expect(await runInDurableObject(object, (_, state) => state.storage.get("armed"))).toBeUndefined();
     expect(await stub.open(user)).toHaveProperty("stream");
     expect(Object.keys(await ledger(stub))).toHaveLength(1);
-  } finally { spy.mockRestore(); await stub.unregister(user); control.ws.close(); }
+  } finally { spy.mockRestore(); await stub.unregister(user, true); control.ws.close(); }
 });
 
 it.each(
@@ -149,7 +149,7 @@ it.each(
         expect((await register(host, await session(name))).status).toBe(200);
         nextUser = accountOf("https://clerk.test", name);
       } else if (cancel === "unregister") {
-        expect(await stub.unregister(user)).toBe(true);
+        expect(await stub.unregister(user, true)).toBe(true);
       } else if (cancel === "report") {
         await stub.report(stream, 0, true);
       } else {
@@ -169,7 +169,7 @@ it.each(
       resume.release();
       await pending;
       spy.mockRestore();
-      await stub.unregister(nextUser);
+      await stub.unregister(nextUser, true);
       nextControl.ws.close();
       control.ws.close();
     }
@@ -204,7 +204,7 @@ it("counts a pending spare without exposing it before arm completes", async () =
   } finally {
     resume.release();
     spy.mockRestore();
-    await stub.unregister(user);
+    await stub.unregister(user, true);
     control.ws.close();
   }
 });

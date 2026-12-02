@@ -3,7 +3,7 @@ import { KeysUnavailable } from "@parallax/clerk-verify";
 import { allowedUser, verifySession } from "./clerk";
 import { isHostJwk, sha256, thumbprint, verifyEs256 } from "./crypto";
 import { registerMessage } from "./host";
-import { type Env, json } from "./index";
+import { enroll, type Env, json } from "./index";
 
 /**
  * `POST /v1/hosts/<id>/move` (PLX-1465): moves host `id` from the account it's on to `user`, the
@@ -33,15 +33,10 @@ export async function moveHost(env: Env, request: Request, id: string, user: str
   const account = env.USERS.get(env.USERS.idFromName(user));
   const slot = await account.reserve(id);
   if (slot === "full") return json(403, { error: "too_many_hosts" });
-  const host = env.HOSTS.get(env.HOSTS.idFromName(id));
-  let result: Awaited<ReturnType<typeof host.move>> | undefined;
-  try {
-    result = await host.move(owner, user, id, jwk, typeof name === "string" ? name : "");
-  } finally {
-    if (slot === "reserved" && (!result || "error" in result)) await account.release(id);
-  }
-  if ("error" in result) return json(result.status, { error: result.error });
-  await account.joined(id);
-  if (owner !== user) await env.USERS.get(env.USERS.idFromName(owner)).release(id);
-  return json(200, result);
+  const current = owner;
+  const answer = await enroll(env, user, id, slot, async () =>
+    env.HOSTS.get(env.HOSTS.idFromName(id)).move(current, user, id, jwk, typeof name === "string" ? name : ""),
+  );
+  if (answer.ok && owner !== user) await env.USERS.get(env.USERS.idFromName(owner)).release(id);
+  return answer;
 }

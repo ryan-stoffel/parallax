@@ -81,7 +81,7 @@ Not declared, and why:
 
 ## Open before submitting
 
-- What the policy says the relay keeps after an account is deleted (PLX-1612) conflicts with both stores' deletion rules until that issue ships. Play's form asks whether deleting the account deletes its data. Answering yes is accurate only after PLX-1612, or if Ryan removes the relay data by hand for each request.
+- Play's form asks whether deleting the account deletes its data. The relay deletes what it keeps for the account when Clerk does (PLX-1612). Answer yes only once Ryan has made the Clerk webhook endpoints and deployed the relay with their signing secrets, as `relay/README.md` says.
 - Android's `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` need Play's photo and video permissions declaration, or the photo picker instead (PLX-1613).
 - Android notifications use FCM. Until the relay has it (PLX-1372, PLX-1556), the Android app registers no push token, and Device or other IDs could be left out for a first Android release without notifications.
 - Age rating and content rating questionnaires: no violence, sexual content, gambling, or user-to-user communication. Apple's questionnaire also asks about AI features. TODO (Ryan): answer it for an app that shows the output of AI agents the user runs on their own computer.

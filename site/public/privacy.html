@@ -338,16 +338,17 @@
       <ul>
         <li><strong>Your account</strong> stays until you delete it.</li>
         <li>
-          <strong>A computer on the relay</strong> stays until you remove it: in the desktop app, Settings &gt;
-          Connections &gt; Computers, then Remove on that computer. The app won't remove the computer you're on, so
-          run <code>plx connect remove</code> there. Removing a computer deletes everything the relay keeps for it,
-          except that its id stays on your account's list of removed computers.
+          <strong>A computer on the relay</strong> stays until you remove it or delete your account. To remove it, in
+          the desktop app, open Settings &gt; Connections &gt; Computers, then choose Remove on that computer. The app
+          won't remove the computer you're on, so run <code>plx connect remove</code> there. Removing a computer
+          deletes everything the relay keeps for it, except that its id stays on your account's list of removed
+          computers until you delete your account.
         </li>
         <li>
-          <strong>A push token</strong> stays until Apple or Google reports that it no longer works, or until newer
-          tokens on your account push it past the limit of 20.
+          <strong>A push token</strong> stays until Apple or Google reports that it no longer works, until newer
+          tokens on your account push it past the limit of 20, or until you delete your account.
         </li>
-        <li><strong>Held webhooks</strong> are deleted when delivered, or after 24 hours.</li>
+        <li><strong>Held webhooks</strong> are deleted when delivered, after 24 hours, or with their computer.</li>
         <li><strong>Byte counts</strong> are kept for the current day only.</li>
         <li><strong>Logs and usage events</strong> are kept as the Logs and desktop app sections say.</li>
       </ul>
@@ -361,27 +362,23 @@
         Deleting removes your account from Clerk: your email address, name, picture, sign-in methods, and sessions.
         Every device is signed out. Your threads and files are untouched, because they are on your computers.
       </p>
-      <!-- True until the relay removes an account's data and closes its computers' connections on deletion (PLX-1612). Rewrite these two paragraphs when that ships. -->
       <p>
-        The relay doesn't yet learn that an account was deleted. Until that is fixed, it keeps the deleted account's
-        list of computers, its list of removed computers, its push tokens, and each computer's registration. A
-        sign-in token issued before the deletion keeps working at the relay until it expires, which is at most one
-        day. After that nobody can sign in to the account, so no app can list or open its computers through the
-        relay.
+        Clerk tells the relay that the account was deleted. The relay then deletes the account's list of computers,
+        its list of removed computers, its push tokens, and everything it keeps for each computer: its registration,
+        webhook addresses, held webhooks, guest links, and byte counts. It disconnects those computers and refuses
+        their next connection, so they stop sending notifications, receiving webhooks, serving guest links, and
+        reaching each other through it.
       </p>
       <p>
-        <strong>The account's computers stay connected to the relay.</strong> A computer connects with its own key,
-        not with your sign-in, so deleting the account doesn't disconnect it. Until you act, each one keeps sending
-        notifications to the phones registered on the account, receiving its webhooks, serving the guest links you
-        made, and reaching the account's other computers. To stop this, remove each computer before you delete the
-        account, as described above, or turn off Reach from anywhere in that computer's Settings &gt; Connections
-        &gt; Sharing &amp; access, or run <code>plx connect unlink</code> on it. Turning it off disconnects the
-        computer and keeps its registration, so the relay still accepts webhooks sent to it and holds each for up to
-        24 hours. Only removing the computer stops that.
+        <strong>The relay keeps one mark for 25 hours</strong> after Clerk's latest message. The mark says only that
+        the account was deleted. A sign-in issued before the deletion can last up to a day, and the mark stops it from
+        listing or adding anything. Then the relay deletes the mark.
       </p>
       <p>
-        To have what the relay still keeps removed, <a href="/support">contact us</a>.
-        <span class="todo">TODO (Ryan): confirm you will remove a deleted account's relay data when asked</span>
+        If a computer fails to disconnect, Clerk's message is sent again, first after 5 seconds and then for about a
+        day, and each try finishes what's left. Until one succeeds, that computer can stay registered and connected,
+        but it can't send notifications, because the push tokens are already gone. If every try fails, the mark and
+        the list of computers stay until a later message finishes the deletion. The mark then stays 25 more hours.
       </p>
       <p>
         An account made before December 2026 may be on Parallax's earlier sign-in service. It is a separate account

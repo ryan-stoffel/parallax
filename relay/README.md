@@ -5,6 +5,7 @@ A Cloudflare Worker with Durable Objects that lets a user's devices reach their 
 - `src/index.ts` routes requests and checks Clerk tokens (`src/clerk.ts`, on `packages/clerk-verify`).
 - `src/host.ts` is one host: its registration, plxd's connection, client streams, and held webhooks.
 - `src/user.ts` is one user: their hosts, the hosts that left their account, push devices, and request budget. `src/push.ts` sends pushes through APNs.
+- `src/deletion.ts` takes Clerk's `user.deleted` webhook, which has the relay delete what it keeps for that account ([Deleted accounts](#deleted-accounts)).
 - `src/log.ts` writes the log lines that say why a connection closed, and how to read them.
 - `wrangler.toml` is the deploy config: production at the top level, `[env.dev]` for `pnpm dev`, and `[env.staging]` ([Staging](#staging)).
 
@@ -112,5 +113,54 @@ Android push needs the JSON key of a service account in the Firebase project `pa
 ```sh
 corepack pnpm exec wrangler secret put FCM_SERVICE_ACCOUNT --env="" < relay-fcm.json
 ```
+
+### Deleted accounts
+
+Clerk tells the relay that a user is deleted with its `user.deleted` webhook, to `POST /v1/clerk/webhook` (PLX-1612). The relay checks Svix's signature and refuses one whose timestamp is over 5 minutes off. Then it deletes the account's device tokens, its host list and removed list, and everything it keeps for each host, and closes the hosts' connections, as Remove does. It keeps one flag on the account's object for 25 hours, so an access token issued before the deletion, which lasts up to a day, can't add anything back. Then an alarm deletes the flag. Raising an access token's lifetime in Clerk past a day needs a longer flag first (`TOMBSTONE_LIFETIME` in `src/user.ts`).
+
+`CLERK_WEBHOOK_SECRETS` is one Worker secret that holds each instance's signing secret, in `CLERK_ISSUER`'s order, comma-separated. The place decides which instance a secret speaks for, so it can only delete that instance's accounts. One secret alone is production's. `whsec_...,whsec_...` adds the development instance's, and a leading comma sets only that. When `CLERK_ISSUER` changes, change this with it. Without the secret, the relay refuses every webhook. Staging has none, and shares no storage with production.
+
+Each endpoint's URL names its instance in `?instance=`. The relay answers 401 when another instance's secret matched, so two secrets in the wrong order fail Clerk's test instead of deleting from the wrong instance.
+
+Ryan sets it up once, on both instances (PLX-1672). The endpoints come first, because Clerk shows a signing secret only then. Then one deploy carries the code and both secrets together. Don't use `wrangler secret put` for it: that makes and deploys a version of its own, so it drops every connection a second time. Until the deploy, Clerk's webhooks get an error and Svix retries each for about 27 hours, so deploy within a day of step 1.
+
+1. In the Clerk dashboard, open Webhooks and select Add Endpoint, once on each instance. Subscribe each to `user.deleted` only, and create it. Each has its own Signing Secret, which step 2 asks for.
+   - Production: `https://relay.parallax.codes/v1/clerk/webhook?instance=clerk.parallax.codes`
+   - Development: `https://relay.parallax.codes/v1/clerk/webhook?instance=adjusted-mastodon-8705.clerk.accounts.dev`
+2. In zsh, in `relay/` on the commit to deploy, run these in order. Step 3's wrangler reads a pipe and can't ask anything, so it needs a working login, the account, and an install that's already done. The first line has wrangler use its own login rather than a token left in the shell. The last line, the `export`, takes the account from that login, which has one. It prints nothing when it worked. If it prints an error, after the tests' last lines, run `corepack pnpm exec wrangler login` and start again.
+
+   ```sh
+   unset CLOUDFLARE_API_TOKEN
+   corepack pnpm install --frozen-lockfile
+   corepack pnpm test
+   export CLOUDFLARE_ACCOUNT_ID="$(corepack pnpm exec wrangler whoami --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).accounts[0].id')"
+   ```
+
+   Then run this line alone, paste the production instance's secret, and press Return. It shows nothing, and the secret doesn't go into the shell's history.
+
+   ```sh
+   read -rs "CLERK_PRODUCTION?Production signing secret: "
+   ```
+
+   Do the same with this line and the development instance's secret.
+
+   ```sh
+   read -rs "CLERK_DEVELOPMENT?Development signing secret: "
+   ```
+
+3. Deploy with both, in place of the deploy command above. The `printf` writes them in `CLERK_ISSUER`'s order, production first. When either doesn't start with `whsec_`, or both are the same, it deploys nothing and says so. Then run step 2's two `read` lines again.
+
+   ```sh
+   if [[ $CLERK_PRODUCTION == whsec_* && $CLERK_DEVELOPMENT == whsec_* && $CLERK_PRODUCTION != "$CLERK_DEVELOPMENT" ]]; then printf '{"CLERK_WEBHOOK_SECRETS":"%s,%s"}' "$CLERK_PRODUCTION" "$CLERK_DEVELOPMENT" | corepack pnpm exec wrangler deploy --env="" --secrets-file /dev/stdin; else echo "Not deployed: paste two different secrets that start with whsec_"; fi
+   unset CLERK_PRODUCTION CLERK_DEVELOPMENT
+   curl -s -o /dev/null -w '%{http_code}\n' https://relay.parallax.codes/v1/clerk/webhook
+   ```
+
+   The last line should print `405`, which says this code is live: a relay from before it prints `401`. It says nothing about the secrets. Only step 4 proves those. Later deploys keep them, with the plain deploy command.
+4. Test each endpoint. In Clerk, on the production instance, open the endpoint's Testing tab, pick `user.deleted`, and select Send Example. Its status should be Succeeded. Then do the same on the development instance. Each deletes an example user who has nothing on the relay. If one Failed with 401, its secret is wrong or the two are swapped. Run steps 2 and 3 again, which deploys again.
+
+Svix retries a webhook that failed, and each retry finishes what's left. If all of them failed, the flag and the host list stay, a host that failed keeps its registration, and the relay logs `account_deletion_unfinished` after 25 hours. Replay the message from the endpoint's Message Attempts.
+
+Code from before this ignores the flag, and its alarm can be lost: in Miniflare it ran with no handler and was gone. After a rollback to it and the next deploy of this code, replay in Clerk, on each instance, the `user.deleted` messages from the day before the rollback onward. Each replay deletes what an old token added and sets the alarm again.
 
 Workers reach APNs over HTTP/2 in production, but not under `wrangler dev` on macOS (cloudflare/workerd#4841), so test a real push against the deployed relay.
