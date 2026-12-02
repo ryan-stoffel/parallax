@@ -183,8 +183,8 @@
 
       <h3 id="logs">Logs</h3>
       <p>
-        The relay writes operational logs to Cloudflare, about connections, errors, and deleted accounts. A log line
-        holds an event's name and a time, and can hold:
+        The relay writes operational logs to Cloudflare, about connections, notifications, errors, and deleted
+        accounts. In a line, the relay writes an event's name and a time, and can write:
       </p>
       <ul>
         <li>8 characters of a computer's id and of a connection's.</li>
@@ -194,11 +194,17 @@
           deleted account had.
         </li>
         <li>An error's message and where in the relay's code it happened, or the error Apple or Google answered.</li>
+        <li>
+          For a notification it can't send because it has no key for Apple's or Google's push service: 8 characters of
+          the phone's push token, and the run's id and state.
+        </li>
       </ul>
       <p>
-        The relay writes no account id, email address, token, or content in a line. It cuts anything shaped like a
-        token or a full id out of a reason or an error's message. Per-request logs are turned off. Cloudflare keeps
-        these logs for up to 7 days.
+        The relay writes no account id, email address, full token, or content in a line. It cuts anything shaped like
+        a token or a full id out of a reason or an error's message. Per-request logs are turned off. Cloudflare can
+        also store, with a line, the address of the request it was written during, and its own record of an error.
+        Those can hold a computer's full id, or a token for a connection, a webhook, or a push. Cloudflare keeps these
+        logs for up to 7 days.
       </p>
       <p>
         Cloudflare handles every request to the relay and so processes the IP address of your device or a guest's.
