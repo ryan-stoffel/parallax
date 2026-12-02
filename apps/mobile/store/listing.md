@@ -11,7 +11,7 @@ Draft text for App Store Connect and Play Console (PLX-1614). Every claim here i
 | Support URL | `https://parallax.codes/support` |
 | Account deletion URL (Play) | `https://parallax.codes/delete-account` |
 | Marketing URL (optional) | `https://parallax.codes` |
-| Copyright | TODO (Ryan): year and legal name |
+| Copyright | 2026 Ryan Thomas Stoffel |
 | Price | Free, with no in-app purchases |
 
 ## App Store

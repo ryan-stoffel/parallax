@@ -52,8 +52,7 @@
       <p>
         Parallax is open source, and its code is public at
         <a href="https://github.com/ryan-stoffel/parallax">github.com/ryan-stoffel/parallax</a>. The Parallax account
-        service and Parallax Connect are run by
-        <span class="todo">TODO (Ryan): the operator's legal name and country</span>, called "we" on this page.
+        service and Parallax Connect are run by Ryan Thomas Stoffel, in the United States, called "we" on this page.
       </p>
 
       <h2 id="yours">What stays on your computers</h2>
@@ -168,8 +167,7 @@
       <p>
         The relay writes operational logs to Cloudflare. A log line holds an event's name, a time, and the first 8
         characters of a computer's id. It holds no account id, email address, token, or content. Per-request logs
-        are turned off. Cloudflare keeps these logs for
-        <span class="todo">TODO (Ryan): Workers Logs retention on the account's plan</span>.
+        are turned off. Cloudflare keeps these logs for up to 7 days.
       </p>
       <p>
         Cloudflare handles every request to the relay and so processes your device's IP address. The relay uses it to
@@ -241,8 +239,8 @@
       </p>
       <p>
         PostHog receives each event over the internet and so receives your IP address. The events tell PostHog to
-        keep no profile for the id and to add no location from the address.
-        <span class="todo">TODO (Ryan): whether the PostHog project discards the IP address, and its event retention</span>
+        keep no profile for the id and to add no location from the address. PostHog discards the address and doesn't
+        store it with the event. Events are kept for 1 year.
       </p>
       <p>
         To turn this off, set <code>DO_NOT_TRACK=1</code> in the app's environment. The project's
@@ -311,7 +309,7 @@
           </tr>
           <tr>
             <td><a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a></td>
-            <td>Runs the relay and this website, and stores what the relay stores.</td>
+            <td>Runs the relay and this website, stores what the relay stores, and forwards email sent to our support address.</td>
           </tr>
           <tr>
             <td><a href="https://www.apple.com/legal/privacy/">Apple</a></td>
@@ -323,7 +321,7 @@
           </tr>
           <tr>
             <td><a href="https://posthog.com/privacy">PostHog</a></td>
-            <td>The desktop app's usage events, and the IP address they arrive from.</td>
+            <td>The desktop app's usage events. It receives the IP address they arrive from and discards it.</td>
           </tr>
           <tr>
             <td><a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a></td>
@@ -332,8 +330,8 @@
         </tbody>
       </table>
       <p>
-        We share data with no one else, unless the law requires it.
-        <span class="todo">TODO (Ryan): confirm the legal-request wording and where data is processed (Clerk, Cloudflare, and PostHog US Cloud)</span>
+        We share data with no one else, unless the law requires it. Clerk, Cloudflare, and PostHog process data in the
+        United States. Cloudflare also handles traffic at data centers near you.
       </p>
 
       <h2 id="retention">How long we keep data</h2>
@@ -386,9 +384,10 @@
         <span class="todo">TODO (Ryan): confirm you will remove a deleted account's relay data when asked</span>
       </p>
       <p>
-        An account made before November 2026 on Parallax's earlier sign-in service is a separate account. Deleting
-        your account at <code>accounts.parallax.codes</code> doesn't delete it. Contact us to have it deleted.
-        <span class="todo">TODO (Ryan): confirm how a user deletes an account on the development Clerk instance, and the date accounts moved</span>
+        An account made before December 2026 may be on Parallax's earlier sign-in service. It is a separate account
+        there, and deleting your account at <code>accounts.parallax.codes</code> doesn't delete it. To delete it,
+        write to <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->
+        from the account's email address.
       </p>
 
       <h2 id="security">Security</h2>
@@ -401,8 +400,8 @@
 
       <h2 id="children">Children</h2>
       <p>
-        Parallax is a tool for software developers and isn't directed at children.
-        <span class="todo">TODO (Ryan): the minimum age, and what happens to a child's account</span>
+        Parallax is a tool for software developers and isn't directed at children. You must be at least 13 to have an
+        account. If we learn that a younger child has one, we delete it.
       </p>
 
       <h2 id="rights">Your choices and rights</h2>
@@ -412,9 +411,97 @@
         <li>Turn notifications off in your phone's settings.</li>
         <li>Turn desktop usage events off with <code>DO_NOT_TRACK=1</code>.</li>
         <li>Delete your account at any time.</li>
-        <li>Ask us for a copy of the data listed on this page, or to correct or delete it, through <a href="/support">Support</a>. <span class="todo">TODO (Ryan): confirm you will answer requests for a copy, a correction, or deletion</span></li>
+        <li>
+          Wherever you live, ask us for a copy of the data listed on this page, or to correct or delete it. Write to
+          <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->
+          from your account's email address, so we can tell that the account is yours.
+        </li>
       </ul>
-      <p><span class="todo">TODO (Ryan): rights wording for the regions you serve, such as GDPR and CCPA, and the legal basis for processing</span></p>
+
+      <h3 id="gdpr">European Economic Area and United Kingdom (GDPR)</h3>
+      <p>The controller of your data is Ryan Thomas Stoffel, at the address above. We use data on these legal bases:</p>
+      <ul>
+        <li><strong>A contract with you</strong>, to provide your account, Parallax Connect, and notifications.</li>
+        <li>
+          <strong>Legitimate interests</strong>, for the desktop app's usage events, security, and the relay's logs.
+          Those interests are knowing how much the app is used, protecting the relay from abuse, and finding out why
+          something failed.
+        </li>
+      </ul>
+      <p>You can ask us to:</p>
+      <ul>
+        <li>Give you a copy of your data, including in a format another service can read.</li>
+        <li>Correct or delete it.</li>
+        <li>Restrict how we use it.</li>
+        <li>
+          Stop a use based on legitimate interests, which is your right to object. For usage events you can also set
+          <code>DO_NOT_TRACK=1</code>.
+        </li>
+      </ul>
+      <p>
+        If you think we broke data protection law, you can complain to us at the address above. You can also complain
+        to the data protection authority where you live or work, or where you think the law was broken. The European
+        Data Protection Board <a href="https://www.edpb.europa.eu/about-edpb/our-members_en">lists them</a>. In the
+        United Kingdom it is the <a href="https://ico.org.uk/make-a-complaint/">Information Commission (ICO)</a>.
+      </p>
+      <p>
+        Your data goes to the United States. The European Commission's
+        <a href="https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/adequacy-decisions_en">adequacy decision</a>
+        for the United States covers only organizations that take part in the EU-U.S. Data Privacy Framework. The
+        <a href="https://www.legislation.gov.uk/uksi/2023/1028/made">United Kingdom's</a> covers only those that also
+        take part in its UK Extension. <a href="https://clerk.com/legal/dpa">Clerk</a>,
+        <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">Cloudflare</a>, and
+        <a href="https://posthog.com/privacy">PostHog</a> each state that they comply with both.
+      </p>
+      <p>
+        You don't have to make an account. Without one you can't add your own computers to Parallax Connect or reach
+        them through it. Opening a guest link needs no account. We make no automated decisions about you that have a
+        legal or similarly significant effect.
+      </p>
+
+      <h3 id="ccpa">California (CCPA)</h3>
+      <p>
+        The California Consumer Privacy Act gives people who live in California these rights with the businesses it
+        covers:
+      </p>
+      <ul>
+        <li>
+          <strong>To know</strong> what personal information a business has about them, where it came from, why the
+          business has it, and who receives it, and <strong>to delete</strong> or <strong>correct</strong> it. We
+          answer requests for a copy, a correction, or deletion from everyone, at the address above.
+        </li>
+        <li>
+          <strong>To opt out of its sale or sharing.</strong> We don't sell it, and we don't share it for advertising
+          based on your activity across other sites and apps, so there is nothing to opt out of.
+        </li>
+        <li>
+          <strong>To limit the use of sensitive personal information.</strong> We use your sign-in details only to
+          sign you in and keep your account secure.
+        </li>
+        <li><strong>To be treated no differently</strong> for using these rights.</li>
+      </ul>
+      <p>The sections above say what we collect. Grouped by that law's categories, it includes:</p>
+      <ul>
+        <li>
+          <strong>Identifiers</strong>: your name, email address, account id, and IP address, your computers' ids and
+          names, and your phones' push tokens.
+        </li>
+        <li>
+          <strong>Internet or other electronic network activity information</strong>: sign-in sessions, when a
+          computer last connected, byte counts, and the desktop app's usage events.
+        </li>
+        <li><strong>Geolocation data</strong>: the approximate location of each sign-in session, kept by Clerk.</li>
+        <li><strong>Visual information</strong>: your profile picture, if your account has one.</li>
+        <li>
+          <strong>Other personal information</strong>: whatever is in a webhook request the relay holds, with its
+          headers and body, and in email you send to our support address.
+        </li>
+      </ul>
+      <p>
+        It comes from you, your devices and computers, the provider you sign in with, and the services that send your
+        webhooks. <a href="#use">How we use data</a>, <a href="#processors">Who else handles data</a>, and
+        <a href="#retention">How long we keep data</a> cover the rest.
+      </p>
 
       <h2 id="changes">Changes to this policy</h2>
       <p>
@@ -425,7 +512,8 @@
       <h2 id="contact">Contact</h2>
       <p>
         Questions about this policy or your data:
-        <span class="todo">TODO (Ryan): contact email address</span>
+        <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->.
+        Cloudflare forwards email sent there to our mailbox.
       </p>
     </main>
 
