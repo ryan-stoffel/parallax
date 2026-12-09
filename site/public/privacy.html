@@ -186,15 +186,17 @@
         The relay keeps no log lines. Cloudflare's Workers Logs are turned off for it.
       </p>
       <p>
-        Cloudflare keeps its own record of a sample of the requests to <code>parallax.codes</code> and every address
-        under it, including the relay, the browser client, and this website. It keeps it for its dashboard's traffic
-        analytics, for at least 31 days, on every Cloudflare plan. A sampled request's record can include its path,
-        which for the relay can hold a computer's full id or a webhook's token. We don't send Cloudflare's request
-        logs anywhere, and Cloudflare's Web Analytics is off.
+        Cloudflare serves this website, the browser client at <code>app.parallax.codes</code>, and the relay at
+        <code>relay.parallax.codes</code>. It keeps its own record of a sample of their requests, for its dashboard's
+        security and traffic analytics, for at least 31 days, on every Cloudflare plan. A sampled request's record can
+        include its IP address, its path, and its query string. For the relay, those can hold a computer's full id, a
+        webhook's token, or a token for a connection. We don't send Cloudflare's request logs anywhere, and
+        Cloudflare's Web Analytics is off.
       </p>
       <p>
         Cloudflare handles every request to the relay and so processes the IP address of your device or a guest's.
         The relay uses it to limit how many requests one address can send each minute, and doesn't store it.
+        Cloudflare's sample of requests, above, can still include it.
       </p>
 
       <h2 id="push">Notifications</h2>
@@ -262,8 +264,8 @@
       </p>
       <p>
         PostHog receives each event over the internet and so receives your IP address. The events tell PostHog to
-        keep no profile for the id and to add no location from the address. Since December 9, 2026, PostHog discards
-        the address and doesn't store it with the event. Events sent before then may include it. PostHog keeps each
+        keep no profile for the id and to add no location from the address. PostHog now discards the address and
+        doesn't store it with the event. Events sent on or before December 9, 2026 may include it. PostHog keeps each
         event for 1 year after it was sent, so the last of those expire by December 9, 2027.
       </p>
       <p>
@@ -484,8 +486,8 @@
         </tbody>
       </table>
       <p>
-        We share data with no one else, unless the law requires it. Clerk, Cloudflare, and PostHog process data in the
-        United States. Cloudflare also handles traffic at data centers near you, and can store the relay's data outside
+        We share data with no one else, unless the law requires it. Clerk, Cloudflare, Google, and PostHog process data in
+        the United States. Cloudflare also handles traffic at data centers near you, and can store the relay's data outside
         the United States, near where it was first used.
       </p>
 
@@ -610,9 +612,10 @@
       <ul>
         <li><strong>A contract with you</strong>, to provide your account, Parallax Connect, and notifications.</li>
         <li>
-          <strong>Legitimate interests</strong>, for the desktop app's usage events and for security. They also cover
-          a guest, who has no account, when the relay uses the guest's IP address to limit requests. Those interests
-          are knowing how much the app is used and protecting the relay from abuse.
+          <strong>Legitimate interests</strong>, for the desktop app's usage events, for security, and for answering
+          email you send us. They also cover a guest, who has no account, when the relay uses the guest's IP address
+          to limit requests. Those interests are knowing how much the app is used, protecting the relay from abuse,
+          and replying to you.
         </li>
       </ul>
       <p>You can ask us to:</p>
@@ -637,7 +640,8 @@
         for the United States covers only organizations that take part in the EU-U.S. Data Privacy Framework. The
         <a href="https://www.legislation.gov.uk/uksi/2023/1028/made">United Kingdom's</a> covers only those that also
         take part in its UK Extension. <a href="https://clerk.com/legal/dpa">Clerk</a>,
-        <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">Cloudflare</a>, and
+        <a href="https://www.cloudflare.com/cloudflare-customer-dpa/">Cloudflare</a>,
+        <a href="https://policies.google.com/privacy/frameworks">Google</a>, and
         <a href="https://posthog.com/privacy">PostHog</a> each state that they comply with both.
       </p>
       <p>
@@ -700,7 +704,8 @@
       <p>
         Questions about this policy or your data:
         <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->.
-        Cloudflare forwards email sent there to our Gmail inbox and keeps no copy. Google stores it there.
+        Cloudflare forwards email sent there to our Gmail inbox and doesn't store the message. Google stores it
+        there.
       </p>
     </main>
 

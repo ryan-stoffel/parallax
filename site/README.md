@@ -54,13 +54,13 @@ Done before the first deploy, on December 9, 2026 (PLX-1670). The pages depend o
 
 - [x] No TODO is left on the pages.
 - [x] The relay is deployed with the code that deletes a deleted account's data, and its Clerk webhooks are set up and tested, as `relay/README.md`'s Deleted accounts says.
-- [x] **PostHog discards the IP address.** In project 674045, Settings > Project > IP data capture configuration, "Discard client IP data" is on since December 9, 2026. Events sent before then can hold an address.
+- [x] **PostHog discards the IP address.** In project 674045, Settings > Project > IP data capture configuration, "Discard client IP data" is on since December 9, 2026. Events sent on or before December 9, 2026 can hold an address.
 - [x] **PostHog keeps events for 1 year.** That is the Free plan's [retention](https://posthog.com/docs/data/events-retention). A paid plan's default is 2 years or more, so an upgrade means changing the page.
 - [x] **`support@parallax.codes` reaches Ryan.** Cloudflare Email Routing on `parallax.codes` forwards it to Ryan's Gmail inbox.
 - [x] **No visitor or relay logs.** Workers Logs are off for production `parallax-relay` (PLX-1678), `parallax-web`, and this Worker. The zone has no Logpush job, and Web Analytics is off for `parallax.codes` and `app.parallax.codes`.
 - [x] **PostHog's data processing agreement is signed.** The page says PostHog works under one. Ryan signed it on December 9, 2026.
 
-What's left is Ryan's: confirm the agreement above, deploy, then set the privacy policy URL in Clerk.
+What's left is Ryan's: deploy, then set the privacy policy URL in Clerk.
 
 1. Deploy and check, with the API token `relay/README.md`'s Deploy describes, whose four permissions cover this Worker too:
 
