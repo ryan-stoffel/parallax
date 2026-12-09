@@ -56,7 +56,11 @@ vi.mock("./hosted/relay", () => ({
 const kept = vi.hoisted(() => ({
   now: { hosts: {}, token: { token: "t", expiresAt: Date.now() + 60_000 } } as unknown as Kept,
 }));
-vi.mock("./hosted/store", () => ({ load: async () => kept.now, save: async () => {} }));
+vi.mock("./hosted/store", () => ({
+  load: async () => kept.now,
+  save: async () => {},
+  clear: async () => {},
+}));
 
 /** A new page: the hosted client's HTML, and its entry run on it, with every module loaded anew. */
 async function loadPage() {
