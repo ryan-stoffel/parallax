@@ -187,10 +187,17 @@ export async function signIn(
   throw new GuestRefused({ kind: "failed" });
 }
 
-/** What this browser keeps for one link: its key, and the link's expiry once plxd said it. */
+/** The longest a link lasts, as plxd's `LIFETIME` (daemon/src/server/remote/guest.rs). */
+export const LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What this browser keeps for one link: its key, and when the link ends. That is plxd's answer
+ * once the link signed in, and until then 24 hours from when the key was made, which no link
+ * outlasts.
+ */
 export interface KeptLink {
   key: CryptoKeyPair;
-  expiresAt?: string;
+  expiresAt: string;
 }
 
 const DB = "parallax-guest";
@@ -214,13 +221,36 @@ function run<T>(
 }
 
 /**
- * Link `linkId`'s key in this browser, made the first time: a non-extractable WebCrypto key, kept
- * in IndexedDB so the link opens again here after a reload. Only Open calls it.
+ * Deletes what this browser keeps for every link that expired by `now`, its key included
+ * (PLX-1674), and resolves to those links' ids. A record from before links were kept with an
+ * expiry never signed in, so no link is bound to its key, and it goes too, unlisted.
  */
-export async function keptLink(linkId: string): Promise<KeptLink> {
+export async function dropExpired(now: number): Promise<string[]> {
+  const ids = await run("readonly", (store) => store.getAllKeys());
+  const expired: string[] = [];
+  for (const id of ids) {
+    if (typeof id !== "string") continue;
+    const kept = await run<Partial<KeptLink> | undefined>("readonly", (store) => store.get(id));
+    if (!kept || (kept.expiresAt && Date.parse(kept.expiresAt) > now)) continue;
+    await run("readwrite", (store) => store.delete(id));
+    if (kept.expiresAt) expired.push(id);
+  }
+  return expired;
+}
+
+/**
+ * Link `linkId`'s key in this browser, made the first time: a non-extractable WebCrypto key, kept
+ * in IndexedDB so the link opens again here after a reload. Only Open calls it. It first deletes
+ * every expired link's key, and refuses this link as expired when its own was one.
+ */
+export async function keptLink(linkId: string, now = Date.now()): Promise<KeptLink> {
+  if ((await dropExpired(now)).includes(linkId)) throw new GuestRefused({ kind: "expired" });
   const kept = await run<KeptLink | undefined>("readonly", (store) => store.get(linkId));
   if (kept) return kept;
-  const fresh: KeptLink = { key: await newDpopKey() };
+  const fresh: KeptLink = {
+    key: await newDpopKey(),
+    expiresAt: new Date(now + LIFETIME_MS).toISOString(),
+  };
   await keepLink(linkId, fresh);
   return fresh;
 }

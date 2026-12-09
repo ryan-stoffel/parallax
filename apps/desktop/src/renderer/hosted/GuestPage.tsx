@@ -38,6 +38,8 @@ export interface GuestConnector {
   signIn(): Promise<GuestSignIn>;
   /** Opens the guest's socket, once signed in. */
   socket(): Promise<WebSocket>;
+  /** Deletes what this browser keeps for links that expired, their keys included. */
+  forget(): Promise<unknown>;
 }
 
 /** A refusal that ends the page: the link is gone or isn't this browser's. Others may pass. */
@@ -111,6 +113,12 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
     },
     [],
   );
+
+  // An expired link's key opens nothing anymore, so the browser stops keeping it (PLX-1674).
+  const expired = stage.kind === "stopped" && stage.problem.kind === "expired";
+  useEffect(() => {
+    if (expired) void connector.forget().catch(() => undefined);
+  }, [expired, connector]);
 
   const threadId = signedIn?.threadId;
   // These read only refs and state setters, so a call from an older render's socket is current.

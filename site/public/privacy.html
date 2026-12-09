@@ -329,19 +329,24 @@
         the system keychain. The page doesn't save your threads or files in the browser.
       </p>
       <p>
-        Except for the one-time values, it stays until you clear the browser's site data for
-        <code>app.parallax.codes</code>. The page also drops a token or a session that is refused. An expired token
-        can stay until you sign in again, but no longer works. Safari can delete the data after 7 days without a
-        visit. The page has no sign-out yet, so when you're done with a browser you share:
+        Sign out, in the menu at the foot of the page's sidebar, deletes all of it from that browser: the key, the
+        token, the computers, and the settings. The page then makes a new key, which none of your computers knows.
+      </p>
+      <p>
+        Until you sign out, everything except the one-time values stays, or until you clear the browser's site data
+        for <code>app.parallax.codes</code>. The page also drops a token or a session that is refused. An expired
+        token can stay until you sign in again, but no longer works. Safari can delete the data after 7 days without
+        a visit. Sign out doesn't reach two things, so when you're done with a browser you share, also:
       </p>
       <ol>
         <li>
-          Clear its site data for <code>parallax.codes</code> and every address under it. Clerk keeps its own sign-in
-          there too.
+          Clear its site data for the other addresses under <code>parallax.codes</code>. Clerk keeps its own sign-in
+          there.
         </li>
         <li>
           In the desktop app, open Settings &gt; Connections &gt; Sharing &amp; access &gt; Devices with access and
-          choose Revoke on the browser. It has a name such as "Browser on a Mac".
+          choose Revoke on the browser. It has a name such as "Browser on a Mac", and stays in that list until you
+          do.
         </li>
       </ol>
 
@@ -358,10 +363,10 @@
       </p>
       <ul>
         <li>
-          <strong>The guest's browser keeps</strong> a key made for that link and the time the link expires, in
-          IndexedDB. They stay after the link ends, until the guest clears the site data for
-          <code>app.parallax.codes</code>. The link, with its secret, can stay in the browser's history. The thread
-          isn't saved.
+          <strong>The guest's browser keeps</strong> a key made for that link and the time by which the link
+          expires, in IndexedDB. The page deletes them when it finds that time has passed: with the link open, or the
+          next time the guest chooses Open on a guest link in that browser. The link, with its secret, can stay in
+          the browser's history. The thread isn't saved.
         </li>
         <li>
           <strong>The relay handles</strong> the guest's IP address, as <a href="#logs">Logs</a> says, the link's id

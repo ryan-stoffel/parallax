@@ -1,10 +1,15 @@
 import { expect, test } from "vite-plus/test";
 
 import { base64url, newDpopKey } from "./crypto";
+import { installFakeIndexedDb } from "./fakeIndexedDb";
 import {
   deriveKeys,
+  dropExpired,
   guestTicket,
   GuestRefused,
+  keepLink,
+  keptLink,
+  LIFETIME_MS,
   parseFragment,
   PATIENCE_MS,
   signIn,
@@ -146,4 +151,45 @@ test("sign-in sends the host key and a proof with no token, and words plxd's ref
   expect(await refused(403)).toEqual({ kind: "elsewhere" });
   expect(await refused(401)).toEqual({ kind: "ended" });
   expect(await refused(404)).toEqual({ kind: "failed" });
+});
+
+const NOW = Date.parse("2026-12-09T12:00:00Z");
+const at = (ms: number) => new Date(ms).toISOString();
+
+test("a link's key is kept until the link expires, then deleted", async () => {
+  const links = () => installed.get("parallax-guest")!.get("links")!;
+  const installed = installFakeIndexedDb();
+  const first = await keptLink("link", NOW);
+  // Until plxd says when the link ends, no later than a link can last.
+  expect(first.expiresAt).toBe(at(NOW + LIFETIME_MS));
+  await keepLink("link", { key: first.key, expiresAt: at(NOW + 60_000) });
+
+  expect((await keptLink("link", NOW + 59_000)).key).toBe(first.key);
+  await expect(keptLink("link", NOW + 60_000)).rejects.toEqual(
+    new GuestRefused({ kind: "expired" }),
+  );
+  expect(links().size).toBe(0);
+});
+
+test("opening a link deletes other links' expired keys and keeps live ones", async () => {
+  const installed = installFakeIndexedDb();
+  const key = await newDpopKey();
+  await keepLink("expired", { key, expiresAt: at(NOW - 1) });
+  await keepLink("live", { key, expiresAt: at(NOW + 1) });
+  // Kept before links had an expiry here, so it never signed in.
+  await keepLink("unbound", { key } as Parameters<typeof keepLink>[1]);
+
+  await keptLink("opened", NOW);
+
+  expect(new Set(installed.get("parallax-guest")!.get("links")!.keys())).toEqual(
+    new Set(["live", "opened"]),
+  );
+});
+
+test("a link that never signed in loses its key a day after it was made", async () => {
+  const installed = installFakeIndexedDb();
+  await keptLink("link", NOW);
+  expect(await dropExpired(NOW + LIFETIME_MS - 1)).toEqual([]);
+  expect(await dropExpired(NOW + LIFETIME_MS)).toEqual(["link"]);
+  expect(installed.get("parallax-guest")!.get("links")!.size).toBe(0);
 });

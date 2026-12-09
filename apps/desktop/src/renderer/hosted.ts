@@ -3,6 +3,7 @@
 // computer's host id running in the page (RelayTls), and then runs the app on webBridge.ts over that
 // computer's `/ws`. Unlike web.html, which plxd serves itself, it offers no LAN pairing form. The
 // app shows one computer at a time: opening another of the user's computers loads the page anew.
+// Sign out, in the app's Profile menu, deletes everything the page keeps in the browser (PLX-1674).
 
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,7 +25,8 @@ import {
 import { authorizeUrl, finishSignIn } from "./hosted/oauth";
 import { listHosts, openSocket, post } from "./hosted/relay";
 import { Refused } from "./hosted/wire";
-import { load, save } from "./hosted/store";
+import { finishSignOut, signOut } from "./hosted/signOut";
+import { clear, load, save } from "./hosted/store";
 import { languageChoice } from "./language";
 import { applyTheme } from "./theme";
 import { deviceLabel, webBridge, WebHost } from "./webBridge";
@@ -34,7 +36,12 @@ import "./index.css";
 declare const __PARALLAX_HOSTED__: HostedBuild;
 const build = __PARALLAX_HOSTED__;
 
+/** What Sign out empties. */
+const browser = { clear, local: localStorage, session: sessionStorage };
+
 async function start(): Promise<void> {
+  // Before anything reads what the browser keeps.
+  await finishSignOut(browser).catch(() => undefined);
   applyTheme();
   const choice = languageChoice.get();
   i18next.use(initReactI18next);
@@ -124,6 +131,8 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
         },
         id,
       ),
+    signOut: () =>
+      signOut({ ...browser, close: () => host.close(), navigate: (path) => location.assign(path) }),
   };
   void host.connect();
   // Wakes a socket a sleeping phone or tab may have lost.
