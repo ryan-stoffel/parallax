@@ -29,8 +29,12 @@ SPARE_PLACEMENT_TRIES = "3"
 
 # Production writes no Workers Logs (PLX-1678). Cloudflare adds the request's URL to every line,
 # and the relay's URLs carry full host ids, webhook tokens, connect tickets, and stream tokens.
-# `[env.staging]` keeps them on.
+# `[env.staging]` keeps them on. `logs` says off too, so the upload replaces Cloudflare's live
+# `logs.enabled` rather than leaving it to the top level.
 [observability]
+enabled = false
+
+[observability.logs]
 enabled = false
 
 [[durable_objects.bindings]]
