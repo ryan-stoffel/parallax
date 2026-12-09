@@ -22,7 +22,7 @@ corepack pnpm dev       # http://localhost:8787
 
 ## The privacy policy is a description of the code
 
-`privacy.html` says what the relay stores, what the phone and the browser client keep, and what the desktop app sends. A change to any of those changes the page in the same pull request: `relay/src/user.ts` and `relay/src/host.ts` (what the relay stores), `relay/src/log.ts` and every `logEvent`, `logError`, and `console.log` call in `relay/src/` (what a log line holds), `relay/src/push.ts` (what a push carries), `apps/desktop/src/main/telemetry.ts` (usage events), the phone app's permissions in `apps/mobile/app.json`, `apps/desktop/src/renderer/hosted/` and the renderer's `localStorage` (what the browser client and the guest page keep in a browser), `daemon/src/server/remote/guest.rs` (what a guest link shows and keeps), and `web/` (what serves them).
+`privacy.html` says what the relay stores, what the phone and the browser client keep, and what the desktop app sends. A change to any of those changes the page in the same pull request: `relay/src/user.ts` and `relay/src/host.ts` (what the relay stores), `relay/wrangler.toml`'s `[observability]` (production keeps no log lines), `relay/src/push.ts` (what a push carries), `apps/desktop/src/main/telemetry.ts` (usage events), the phone app's permissions in `apps/mobile/app.json`, `apps/desktop/src/renderer/hosted/` and the renderer's `localStorage` (what the browser client and the guest page keep in a browser), `daemon/src/server/remote/guest.rs` (what a guest link shows and keeps), and `web/` (what serves them).
 
 ## TODOs before production
 
@@ -48,15 +48,21 @@ corepack pnpm deploy:staging
 
 Production is Ryan's to deploy, by hand. No workflow deploys it, and agents don't.
 
-1. `parallax.codes` is already a zone on the Cloudflare account. `wrangler.toml` routes the apex to the Worker as a custom domain, and the deploy creates its DNS record and certificate. The apex has no DNS record today, so nothing is replaced.
-2. Clear the TODOs above.
-3. Deploy the relay first, with the code that deletes a deleted account's data and with its Clerk webhooks set up and tested, as `relay/README.md`'s Deleted accounts says. Both pages say the relay does this.
-4. Confirm what the pages say about settings outside this repository:
-   - **PostHog discards the IP address.** In project 674045, Settings > Project > IP data capture configuration, "Discard client IP data" is on. Events stored before it was turned on can still hold an address.
-   - **PostHog keeps events for 1 year.** That is the Free plan's [retention](https://posthog.com/docs/data/events-retention). A paid plan's default is 2 years or more, so an upgrade means changing the page.
-   - **`support@parallax.codes` reaches Ryan.** Cloudflare Email Routing on `parallax.codes` has an active rule that forwards it. Send it a test message.
-   - **What Cloudflare stores with a relay log line.** In Workers Logs for `parallax-relay`, open one `host_connected` line and read all its fields (question 8 on PLX-1670). The page says the request's address can be there. If it is, it holds a computer's full id, so settle whether to change the logging before the site goes live.
-5. Deploy and check, with the API token `relay/README.md`'s Deploy describes, whose four permissions cover this Worker too:
+`parallax.codes` is already a zone on the Cloudflare account. `wrangler.toml` routes the apex to the Worker as a custom domain, and the deploy creates its DNS record and certificate. The apex has no DNS record today, so nothing is replaced.
+
+Done before the first deploy, on December 9, 2026 (PLX-1670). The pages depend on each, so a change to one means changing the page:
+
+- [x] No TODO is left on the pages.
+- [x] The relay is deployed with the code that deletes a deleted account's data, and its Clerk webhooks are set up and tested, as `relay/README.md`'s Deleted accounts says.
+- [x] **PostHog discards the IP address.** In project 674045, Settings > Project > IP data capture configuration, "Discard client IP data" is on since December 9, 2026. Events sent on or before December 9, 2026 can hold an address.
+- [x] **PostHog keeps events for 1 year.** That is the Free plan's [retention](https://posthog.com/docs/data/events-retention). A paid plan's default is 2 years or more, so an upgrade means changing the page.
+- [x] **`support@parallax.codes` reaches Ryan.** Cloudflare Email Routing on `parallax.codes` forwards it to Ryan's Gmail inbox.
+- [x] **No visitor or relay logs.** Workers Logs are off for production `parallax-relay` (PLX-1678), `parallax-web`, and this Worker. The zone has no Logpush job, and Web Analytics is off for `parallax.codes` and `app.parallax.codes`.
+- [x] **PostHog's data processing agreement is signed.** The page says PostHog works under one. Ryan signed it on December 9, 2026.
+
+What's left is Ryan's: deploy, then set the privacy policy URL in Clerk.
+
+1. Deploy and check, with the API token `relay/README.md`'s Deploy describes, whose four permissions cover this Worker too:
 
 ```sh
 export CLOUDFLARE_API_TOKEN=<token> CLOUDFLARE_ACCOUNT_ID=<account id>
@@ -69,4 +75,6 @@ curl -sI https://parallax.codes/privacy | grep -i content-security-policy
 
 The first `curl` should print `200`, and the second the CSP from `public/_headers`.
 
-After the first deploy, set Clerk's production instance's privacy policy URL to `https://parallax.codes/privacy`, so the sign-up page shows it, and give the three URLs above to App Store Connect and Play Console.
+2. Set Clerk's production instance's privacy policy URL to `https://parallax.codes/privacy`, so the sign-up page shows it.
+
+The three URLs above go to App Store Connect and Play Console when the phone app is submitted.
