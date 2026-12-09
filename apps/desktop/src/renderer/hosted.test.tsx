@@ -150,3 +150,27 @@ test("opening a computer without Clerk reloads the page and runs no flow inside 
   expect(flow.runs).toBe(runs);
   expect(document.querySelector('[aria-label="Code"]')).toBeNull();
 });
+
+test("a Sign out in another tab closes this one's app, which writes no more and leaves history", async () => {
+  flow.reached = { hostId: "S".repeat(43), name: "Studio", session: "s" };
+  loaded.length = 0;
+  await loadPage();
+  await vi.waitFor(() => expect(loaded).toEqual(["main"]));
+  const replace = vi.spyOn(window.location, "replace").mockImplementation(() => {});
+  const { setItem } = Object.getOwnPropertyDescriptors(Storage.prototype);
+  try {
+    // What the other tab's `localStorage.clear()` fires here.
+    localStorage.clear();
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+
+    expect(replace).toHaveBeenCalledWith("/");
+    // As the app's `beforeunload` would write.
+    localStorage.setItem("parallax.openFiles", "[]");
+    expect(localStorage.length).toBe(0);
+    // The mark that makes this tab's next load forget again.
+    expect(sessionStorage.getItem("parallax.signOut")).toBe("1");
+  } finally {
+    Object.defineProperty(Storage.prototype, "setItem", setItem);
+    sessionStorage.clear();
+  }
+});

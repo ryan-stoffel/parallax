@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "vite-plus/test";
 
 import { installFakeIndexedDb } from "./fakeIndexedDb";
-import { finishSignOut, signOut } from "./signOut";
+import { finishSignOut, followSignOut, signOut, type LeaveEnv } from "./signOut";
 import { clear, load, save } from "./store";
 
 /** A `Storage` over a map. */
@@ -26,6 +26,17 @@ beforeEach(() => {
   databases = installFakeIndexedDb();
 });
 
+/** A page's way out, with each step it took in `steps`. */
+function leaving(session: Storage, steps: string[] = []): LeaveEnv & { steps: string[] } {
+  return {
+    session,
+    steps,
+    close: () => steps.push("close"),
+    quiet: () => steps.push("quiet"),
+    replace: (path) => steps.push(`replace ${path}`),
+  };
+}
+
 /** A browser that signed in and reached a computer. */
 async function signedIn() {
   const kept = await load();
@@ -36,21 +47,16 @@ async function signedIn() {
   return kept;
 }
 
-test("Sign out deletes the key, token, computers, and the app's localStorage, then loads the page", async () => {
+test("Sign out deletes the key, token, computers, and the app's localStorage, then replaces the page", async () => {
   const before = await signedIn();
   const local = storage({ "parallax.theme": "dark", "parallax.openFiles": "[]" });
   const session = storage({ "parallax.signIn": "{}" });
-  const steps: string[] = [];
+  const out = leaving(session);
 
-  await signOut({
-    clear,
-    local,
-    session,
-    close: () => steps.push("close"),
-    navigate: (path) => steps.push(`navigate ${path}`),
-  });
+  await signOut({ clear, local, ...out });
 
-  expect(steps).toEqual(["close", "navigate /"]);
+  // It writes nothing more before it forgets, and the new page takes this one's place in history.
+  expect(out.steps).toEqual(["close", "quiet", "replace /"]);
   expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(0);
   expect(local.length).toBe(0);
   expect(session.getItem("parallax.signIn")).toBeNull();
@@ -65,8 +71,8 @@ test("Sign out deletes the key, token, computers, and the app's localStorage, th
 test("the load after Sign out deletes what the page wrote as it unloaded", async () => {
   const local = storage();
   const session = storage();
-  await signOut({ clear, local, session, close: () => {}, navigate: () => {} });
-  // The app's `beforeunload` writes, and a save that was on its way.
+  await signOut({ clear, local, ...leaving(session) });
+  // A write and a save that were on their way.
   local.setItem("parallax.openFiles", "[]");
   await signedIn();
 
@@ -87,21 +93,53 @@ test("a load that follows no Sign out deletes nothing", async () => {
   expect((await load()).token?.token).toBe("access");
 });
 
-test("Sign out still empties localStorage and loads the page when IndexedDB fails", async () => {
+test("a delete that fails is tried again on each load until it works", async () => {
+  await signedIn();
   const local = storage({ "parallax.theme": "dark" });
-  let navigated = false;
+  const session = storage();
+  const out = leaving(session);
   const failing = () => Promise.reject(new Error("blocked"));
 
-  await expect(
-    signOut({
-      clear: failing,
-      local,
-      session: storage(),
-      close: () => {},
-      navigate: () => (navigated = true),
-    }),
-  ).rejects.toThrow("blocked");
-
+  await signOut({ clear: failing, local, ...out });
+  // localStorage is empty and the page still leaves, marked.
   expect(local.length).toBe(0);
-  expect(navigated).toBe(true);
+  expect(out.steps).toEqual(["close", "quiet", "replace /"]);
+
+  // The next load fails too: it says so, and stays marked for the one after.
+  await expect(finishSignOut({ clear: failing, local, session })).rejects.toThrow("blocked");
+  expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(1);
+
+  await finishSignOut({ clear, local, session });
+  expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(0);
+  expect(session.length).toBe(0);
+});
+
+test("a tab leaves when another tab signs out, and its next load forgets what it wrote", async () => {
+  const local = storage({ "parallax.theme": "dark" });
+  const session = storage();
+  const out = leaving(session);
+  const tab = new EventTarget() as unknown as Window;
+  const stop = followSignOut(tab, out);
+  const hear = (key: string | null) =>
+    tab.dispatchEvent(Object.assign(new Event("storage"), { key }));
+
+  // One setting changing in another tab isn't a sign-out.
+  hear("parallax.theme");
+  expect(out.steps).toEqual([]);
+
+  // Another tab's Sign out emptied localStorage.
+  local.clear();
+  hear(null);
+  expect(out.steps).toEqual(["close", "quiet", "replace /"]);
+
+  // This tab's own load then forgets, as the signed-out tab's does.
+  local.setItem("parallax.openFiles", "[]");
+  await signedIn();
+  await finishSignOut({ clear, local, session });
+  expect(local.length).toBe(0);
+  expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(0);
+
+  stop();
+  hear(null);
+  expect(out.steps).toHaveLength(3);
 });

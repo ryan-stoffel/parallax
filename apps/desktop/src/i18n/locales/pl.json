@@ -3348,6 +3348,7 @@
   "Parallax couldn't deny it: {{why}}": "Parallax nie mógł odmówić: {{why}}",
   "Parallax couldn't find plxd on {{destination}}: it isn't on PATH for ssh commands, in ~/.local/bin, or in a Parallax app in Applications. Install plxd from Settings > Connections, or add plxd's folder to PATH in the shell file that ssh commands read.": "Parallax nie znalazł plxd na {{destination}}: nie ma go w PATH dla poleceń ssh, w ~/.local/bin ani w aplikacji Parallax w Aplikacjach. Zainstaluj plxd w Ustawienia > Połączenia lub dodaj folder plxd do PATH w pliku powłoki, który czytają polecenia ssh.",
   "Parallax couldn't finish signing in.": "Parallax nie mógł dokończyć logowania.",
+  "Parallax couldn't finish signing this browser out.": "Parallax nie mógł dokończyć wylogowywania tej przeglądarki.",
   "Parallax couldn't install plxd on {{destination}}: {{why}}": "Parallax nie mógł zainstalować plxd na {{destination}}: {{why}}",
   "Parallax couldn't install the parallax command.": "Parallax nie mógł zainstalować polecenia parallax.",
   "Parallax couldn't look for computers: {{why}}": "Parallax nie mógł wyszukać komputerów: {{why}}",

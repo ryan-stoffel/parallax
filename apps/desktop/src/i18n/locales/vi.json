@@ -2925,6 +2925,7 @@
   "Parallax couldn't deny it: {{why}}": "Parallax không từ chối được: {{why}}",
   "Parallax couldn't find plxd on {{destination}}: it isn't on PATH for ssh commands, in ~/.local/bin, or in a Parallax app in Applications. Install plxd from Settings > Connections, or add plxd's folder to PATH in the shell file that ssh commands read.": "Parallax không tìm thấy plxd trên {{destination}}: nó không nằm trong PATH cho lệnh ssh, trong ~/.local/bin, hay trong ứng dụng Parallax trong Applications. Hãy cài plxd từ Cài đặt > Kết nối, hoặc thêm thư mục của plxd vào PATH trong tệp shell mà lệnh ssh đọc.",
   "Parallax couldn't finish signing in.": "Parallax không thể hoàn tất đăng nhập.",
+  "Parallax couldn't finish signing this browser out.": "Parallax không thể hoàn tất đăng xuất trình duyệt này.",
   "Parallax couldn't install plxd on {{destination}}: {{why}}": "Parallax không cài được plxd trên {{destination}}: {{why}}",
   "Parallax couldn't install the parallax command.": "Parallax không cài được lệnh parallax.",
   "Parallax couldn't look for computers: {{why}}": "Parallax không tìm được máy tính: {{why}}",

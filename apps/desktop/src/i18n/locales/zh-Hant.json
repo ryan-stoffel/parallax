@@ -2925,6 +2925,7 @@
   "Parallax couldn't deny it: {{why}}": "Parallax 無法拒絕：{{why}}",
   "Parallax couldn't find plxd on {{destination}}: it isn't on PATH for ssh commands, in ~/.local/bin, or in a Parallax app in Applications. Install plxd from Settings > Connections, or add plxd's folder to PATH in the shell file that ssh commands read.": "Parallax 在 {{destination}} 上找不到 plxd：它不在 ssh 指令的 PATH 中、不在 ~/.local/bin 中，也不在「應用程式」中的 Parallax App 內。請從「設定 > 連線」安裝 plxd，或在 ssh 指令讀取的 shell 檔案中將 plxd 的資料夾加入 PATH。",
   "Parallax couldn't finish signing in.": "Parallax 無法完成登入。",
+  "Parallax couldn't finish signing this browser out.": "Parallax 無法完成此瀏覽器的登出。",
   "Parallax couldn't install plxd on {{destination}}: {{why}}": "Parallax 無法在 {{destination}} 上安裝 plxd：{{why}}",
   "Parallax couldn't install the parallax command.": "Parallax 無法安裝 parallax 指令。",
   "Parallax couldn't look for computers: {{why}}": "Parallax 無法尋找電腦：{{why}}",

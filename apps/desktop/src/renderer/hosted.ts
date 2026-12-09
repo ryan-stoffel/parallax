@@ -3,7 +3,8 @@
 // computer's host id running in the page (RelayTls), and then runs the app on webBridge.ts over that
 // computer's `/ws`. Unlike web.html, which plxd serves itself, it offers no LAN pairing form. The
 // app shows one computer at a time: opening another of the user's computers loads the page anew.
-// Sign out, in the app's Profile menu, deletes everything the page keeps in the browser (PLX-1674).
+// Sign out, in the app's Profile menu, deletes everything the page keeps in the browser, and the
+// browser's other tabs that show the app leave with it (PLX-1674).
 
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -25,7 +26,7 @@ import {
 import { authorizeUrl, finishSignIn } from "./hosted/oauth";
 import { listHosts, openSocket, post } from "./hosted/relay";
 import { Refused } from "./hosted/wire";
-import { finishSignOut, signOut } from "./hosted/signOut";
+import { finishSignOut, followSignOut, signOut } from "./hosted/signOut";
 import { clear, load, save } from "./hosted/store";
 import { languageChoice } from "./language";
 import { applyTheme } from "./theme";
@@ -39,9 +40,20 @@ const build = __PARALLAX_HOSTED__;
 /** What Sign out empties. */
 const browser = { clear, local: localStorage, session: sessionStorage };
 
+/** Drops every later write to `localStorage`, such as the app's on `beforeunload`. */
+function quiet(): void {
+  const mark = Storage.prototype.setItem.bind(sessionStorage);
+  Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+    if (this === sessionStorage) mark(key, value);
+  };
+}
+
 async function start(): Promise<void> {
   // Before anything reads what the browser keeps.
-  await finishSignOut(browser).catch(() => undefined);
+  const signedOut = await finishSignOut(browser).then(
+    () => true,
+    () => false,
+  );
   applyTheme();
   const choice = languageChoice.get();
   i18next.use(initReactI18next);
@@ -50,6 +62,14 @@ async function start(): Promise<void> {
   const root = createRoot(boot);
   const show = (screen: Screen) =>
     new Promise<Action>((resolve) => root.render(createElement(Boot, { screen, act: resolve })));
+  if (!signedOut) {
+    // What the browser keeps is still there, so the page doesn't go on to use it.
+    await show({
+      kind: "failed",
+      message: msg("Parallax couldn't finish signing this browser out."),
+    });
+    return location.reload();
+  }
   const reached = await reach({
     build,
     url: new URL(location.href),
@@ -101,6 +121,12 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
     },
     async () => location.assign("/"),
   );
+  // Sign out's page leaves the tab's history, so Back doesn't bring the signed-in page again.
+  const leave = {
+    close: () => host.close(),
+    quiet,
+    replace: (path: string) => location.replace(path),
+  };
   host.stateListeners.add((_, state) => {
     if (state.status === "connected") void keepApprovedHosts(host, hostId);
   });
@@ -131,9 +157,9 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
         },
         id,
       ),
-    signOut: () =>
-      signOut({ ...browser, close: () => host.close(), navigate: (path) => location.assign(path) }),
+    signOut: () => signOut({ ...browser, ...leave }),
   };
+  followSignOut(window, { session: sessionStorage, ...leave });
   void host.connect();
   // Wakes a socket a sleeping phone or tab may have lost.
   document.addEventListener("visibilitychange", () => {

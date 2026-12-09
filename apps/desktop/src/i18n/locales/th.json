@@ -2925,6 +2925,7 @@
   "Parallax couldn't deny it: {{why}}": "Parallax ปฏิเสธไม่ได้: {{why}}",
   "Parallax couldn't find plxd on {{destination}}: it isn't on PATH for ssh commands, in ~/.local/bin, or in a Parallax app in Applications. Install plxd from Settings > Connections, or add plxd's folder to PATH in the shell file that ssh commands read.": "Parallax ไม่พบ plxd บน {{destination}}: ไม่อยู่ใน PATH สำหรับคำสั่ง ssh, ใน ~/.local/bin หรือในแอป Parallax ใน Applications ติดตั้ง plxd จากการตั้งค่า > การเชื่อมต่อ หรือเพิ่มโฟลเดอร์ของ plxd ลงใน PATH ในไฟล์เชลล์ที่คำสั่ง ssh อ่าน",
   "Parallax couldn't finish signing in.": "Parallax ลงชื่อเข้าใช้ไม่สำเร็จ",
+  "Parallax couldn't finish signing this browser out.": "Parallax ออกจากระบบของเบราว์เซอร์นี้ไม่สำเร็จ",
   "Parallax couldn't install plxd on {{destination}}: {{why}}": "Parallax ติดตั้ง plxd บน {{destination}} ไม่ได้: {{why}}",
   "Parallax couldn't install the parallax command.": "Parallax ติดตั้งคำสั่ง parallax ไม่ได้",
   "Parallax couldn't look for computers: {{why}}": "Parallax ค้นหาคอมพิวเตอร์ไม่ได้: {{why}}",

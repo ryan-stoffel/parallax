@@ -2925,6 +2925,7 @@
   "Parallax couldn't deny it: {{why}}": "Parallax가 거부하지 못했습니다: {{why}}",
   "Parallax couldn't find plxd on {{destination}}: it isn't on PATH for ssh commands, in ~/.local/bin, or in a Parallax app in Applications. Install plxd from Settings > Connections, or add plxd's folder to PATH in the shell file that ssh commands read.": "Parallax가 {{destination}}에서 plxd를 찾지 못했습니다. ssh 명령의 PATH, ~/.local/bin, 응용 프로그램의 Parallax 앱 어디에도 없습니다. 설정 > 연결에서 plxd를 설치하거나, ssh 명령이 읽는 셸 파일에서 plxd 폴더를 PATH에 추가하세요.",
   "Parallax couldn't finish signing in.": "Parallax가 로그인을 마치지 못했습니다.",
+  "Parallax couldn't finish signing this browser out.": "Parallax가 이 브라우저의 로그아웃을 마치지 못했습니다.",
   "Parallax couldn't install plxd on {{destination}}: {{why}}": "Parallax가 {{destination}}에 plxd를 설치하지 못했습니다: {{why}}",
   "Parallax couldn't install the parallax command.": "Parallax가 parallax 명령을 설치하지 못했습니다.",
   "Parallax couldn't look for computers: {{why}}": "Parallax가 컴퓨터를 찾지 못했습니다: {{why}}",
