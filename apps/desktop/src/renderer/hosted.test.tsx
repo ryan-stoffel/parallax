@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { expect, test, vi } from "vite-plus/test";
 
-import type { Screen } from "./hosted/Boot";
 import { HOSTED_BUILDS } from "./hosted/builds";
-import type { Reached } from "./hosted/flow";
+import type { FlowEnv, Reached } from "./hosted/flow";
+import { CHANNEL } from "./hosted/signOut";
 import type { Kept } from "./hosted/store";
 
 // PLX-1656: a document preview's CSS can't restyle the code on the first computer's confirm
@@ -34,14 +34,16 @@ function mockApp() {
 // only code that shows a compare screen.
 const flow = vi.hoisted(() => ({
   runs: 0,
+  env: undefined as FlowEnv | undefined,
   through: undefined as ((reached: Reached) => void) | undefined,
   reached: undefined as Reached | undefined,
   compare: { name: "Studio", code: "123456" },
 }));
 vi.mock("./hosted/flow", async (original) => ({
   ...(await original<typeof import("./hosted/flow")>()),
-  reach: (env: { show: (screen: Screen) => Promise<unknown> }) => {
+  reach: (env: FlowEnv) => {
     flow.runs++;
+    flow.env = env;
     if (flow.reached) return Promise.resolve(flow.reached);
     void env.show({ kind: "compare", ...flow.compare });
     return new Promise<Reached>((resolve) => (flow.through = resolve));
@@ -55,10 +57,11 @@ vi.mock("./hosted/relay", () => ({
 }));
 const kept = vi.hoisted(() => ({
   now: { hosts: {}, token: { token: "t", expiresAt: Date.now() + 60_000 } } as unknown as Kept,
+  saved: [] as Kept[],
 }));
 vi.mock("./hosted/store", () => ({
   load: async () => kept.now,
-  save: async () => {},
+  save: async (saved: Kept) => void kept.saved.push(saved),
   clear: async () => {},
 }));
 
@@ -151,26 +154,67 @@ test("opening a computer without Clerk reloads the page and runs no flow inside 
   expect(document.querySelector('[aria-label="Code"]')).toBeNull();
 });
 
+/** What another tab's Sign out does here, with what restores the page for the next test. */
+async function otherTabSignsOut() {
+  const replace = vi.spyOn(window.location, "replace").mockImplementation(() => {});
+  const { setItem } = Object.getOwnPropertyDescriptors(Storage.prototype);
+  const other = new BroadcastChannel(CHANNEL);
+  other.postMessage("signOut");
+  await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+  other.close();
+  return () => {
+    Object.defineProperty(Storage.prototype, "setItem", setItem);
+    sessionStorage.clear();
+    localStorage.clear();
+  };
+}
+
 test("a Sign out in another tab closes this one's app, which writes no more and leaves history", async () => {
   flow.reached = { hostId: "S".repeat(43), name: "Studio", session: "s" };
   loaded.length = 0;
   await loadPage();
   await vi.waitFor(() => expect(loaded).toEqual(["main"]));
-  const replace = vi.spyOn(window.location, "replace").mockImplementation(() => {});
-  const { setItem } = Object.getOwnPropertyDescriptors(Storage.prototype);
+  const restore = await otherTabSignsOut();
   try {
-    // What the other tab's `localStorage.clear()` fires here.
-    localStorage.clear();
-    window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
-
-    expect(replace).toHaveBeenCalledWith("/");
     // As the app's `beforeunload` would write.
     localStorage.setItem("parallax.openFiles", "[]");
     expect(localStorage.length).toBe(0);
     // The mark that makes this tab's next load forget again.
     expect(sessionStorage.getItem("parallax.signOut")).toBe("1");
   } finally {
-    Object.defineProperty(Storage.prototype, "setItem", setItem);
-    sessionStorage.clear();
+    restore();
+  }
+});
+
+test("a tab still comparing its code leaves with another tab's Sign out and saves nothing", async () => {
+  flow.reached = undefined;
+  kept.now = {
+    key: { privateKey: {}, publicKey: {} },
+    hosts: { h1: { name: "Studio" } },
+    token: { token: "t", issuedAt: Date.now(), expiresAt: Date.now() + 60_000 },
+  } as unknown as Kept;
+  kept.saved.length = 0;
+  await loadPage();
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain("Is this code on a device you use?"),
+  );
+  // What the flow holds while the code shows and it waits to be allowed.
+  const env = flow.env!;
+  const held = await env.load();
+  expect(held.token?.token).toBe("t");
+
+  const restore = await otherTabSignsOut();
+  try {
+    expect(sessionStorage.getItem("parallax.signOut")).toBe("1");
+    // The key and token it held are gone, and the session it was about to keep isn't saved.
+    expect(held.key).toBeUndefined();
+    expect(held.token).toBeUndefined();
+    expect(held.hosts).toEqual({});
+    void env.save({ ...held, hosts: { h1: { name: "Studio", session: "s" } } });
+    void env.load();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(kept.saved).toEqual([]);
+  } finally {
+    restore();
   }
 });

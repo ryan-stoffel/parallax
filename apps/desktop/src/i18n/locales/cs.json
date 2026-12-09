@@ -1699,6 +1699,7 @@
   "Couldn't sign in to {{name}}": "Nepodařilo se přihlásit k {{name}}",
   "Couldn't sign in to GitHub": "Nepodařilo se přihlásit ke GitHubu",
   "Couldn't sign in to Parallax": "Nepodařilo se přihlásit k Parallaxu",
+  "Couldn't sign out": "Odhlášení se nezdařilo",
   "Couldn't sign out of {{name}}": "Nepodařilo se odhlásit z {{name}}",
   "Couldn't snooze every thread": "Nepodařilo se odložit všechna vlákna",
   "Couldn't snooze the thread": "Nepodařilo se odložit vlákno",

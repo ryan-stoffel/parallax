@@ -1345,6 +1345,7 @@
   "Couldn't sign in to {{name}}": "無法登入 {{name}}",
   "Couldn't sign in to GitHub": "無法登入 GitHub",
   "Couldn't sign in to Parallax": "無法登入 Parallax",
+  "Couldn't sign out": "無法登出",
   "Couldn't sign out of {{name}}": "無法登出 {{name}}",
   "Couldn't snooze every thread": "無法延後所有對話串",
   "Couldn't snooze the thread": "無法延後對話串",

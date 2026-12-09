@@ -1345,6 +1345,7 @@
   "Couldn't sign in to {{name}}": "{{name}}にサインインできませんでした",
   "Couldn't sign in to GitHub": "GitHubにサインインできませんでした",
   "Couldn't sign in to Parallax": "Parallaxにサインインできませんでした",
+  "Couldn't sign out": "サインアウトできませんでした",
   "Couldn't sign out of {{name}}": "{{name}}からサインアウトできませんでした",
   "Couldn't snooze every thread": "一部のスレッドをスヌーズできませんでした",
   "Couldn't snooze the thread": "スレッドをスヌーズできませんでした",

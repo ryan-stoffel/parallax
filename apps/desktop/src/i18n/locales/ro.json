@@ -1581,6 +1581,7 @@
   "Couldn't sign in to {{name}}": "Autentificarea în {{name}} nu a reușit",
   "Couldn't sign in to GitHub": "Autentificarea în GitHub nu a reușit",
   "Couldn't sign in to Parallax": "Autentificarea în Parallax nu a reușit",
+  "Couldn't sign out": "Deconectarea nu a reușit",
   "Couldn't sign out of {{name}}": "Deconectarea de la {{name}} nu a reușit",
   "Couldn't snooze every thread": "Nu toate conversațiile au putut fi amânate",
   "Couldn't snooze the thread": "Conversația nu a putut fi amânată",

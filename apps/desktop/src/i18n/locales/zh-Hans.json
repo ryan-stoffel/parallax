@@ -1345,6 +1345,7 @@
   "Couldn't sign in to {{name}}": "无法登录 {{name}}",
   "Couldn't sign in to GitHub": "无法登录 GitHub",
   "Couldn't sign in to Parallax": "无法登录 Parallax",
+  "Couldn't sign out": "无法退出登录",
   "Couldn't sign out of {{name}}": "无法退出 {{name}} 的登录",
   "Couldn't snooze every thread": "无法将所有对话设为稍后提醒",
   "Couldn't snooze the thread": "无法将对话设为稍后提醒",

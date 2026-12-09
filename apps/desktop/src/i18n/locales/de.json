@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "Anmeldung bei {{name}} fehlgeschlagen",
   "Couldn't sign in to GitHub": "Anmeldung bei GitHub fehlgeschlagen",
   "Couldn't sign in to Parallax": "Anmeldung bei Parallax fehlgeschlagen",
+  "Couldn't sign out": "Abmeldung fehlgeschlagen",
   "Couldn't sign out of {{name}}": "Abmeldung von {{name}} fehlgeschlagen",
   "Couldn't snooze every thread": "Nicht alle Threads konnten zurückgestellt werden",
   "Couldn't snooze the thread": "Der Thread konnte nicht zurückgestellt werden",

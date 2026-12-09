@@ -1,7 +1,11 @@
 // Sign out in the hosted client (0108, PLX-1674): the browser forgets its key, the account's token,
 // its computers, and the app's settings, then loads the page anew, which starts as a new browser.
-// The browser's other tabs that show the app leave with it. Clerk's own sign-in, on Clerk's
-// address, isn't the page's to delete.
+// It tells the browser's other tabs on a BroadcastChannel, and each leaves the same way, whether
+// it shows the app or is still signing in. Clerk's own sign-in, on Clerk's address, isn't the
+// page's to delete.
+
+/** The BroadcastChannel a tab that signs out tells the browser's other tabs on. */
+export const CHANNEL = "parallax.signOut";
 
 /** Marks, in this tab, a load that follows Sign out and has to forget again. */
 const LEAVING = "parallax.signOut";
@@ -16,9 +20,12 @@ export interface SignOutEnv {
 /** What a page that leaves does on its way out. */
 export interface LeaveEnv {
   session: Storage;
-  /** Ends the connection, so nothing is kept again. */
+  /** Ends the app's connection, when the page has one. */
   close(): void;
-  /** Stops the page writing `localStorage` from here on, as its `beforeunload` would. */
+  /**
+   * Makes the page keep nothing more: it drops the key and token it holds, saves nothing, and
+   * writes no `localStorage`, as its `beforeunload` would.
+   */
   quiet(): void;
   /** Loads `path` in place of this page, which leaves the tab's history. */
   replace(path: string): void;
@@ -35,17 +42,23 @@ async function forget(env: SignOutEnv): Promise<void> {
 }
 
 /**
- * Signs this browser out: it forgets everything, then loads the page in this one's place. The
- * load that follows forgets again (`finishSignOut`), for a write that was on its way and for a
- * delete that failed here.
+ * Signs this browser out: it tells the other tabs with `tell`, forgets everything, then loads the
+ * page in this one's place. The load that follows forgets again (`finishSignOut`), for a write
+ * that was on its way and for a delete that failed here.
  */
-export async function signOut(env: SignOutEnv & LeaveEnv): Promise<void> {
-  env.close();
-  env.quiet();
-  env.session.setItem(LEAVING, "1");
+export async function signOut(env: SignOutEnv & LeaveEnv & { tell(): void }): Promise<void> {
+  leave(env);
+  env.tell();
   await forget(env).catch(() => undefined);
   env.session.setItem(LEAVING, "1");
   env.replace("/");
+}
+
+/** Stops the page keeping anything, and marks its next load to forget. */
+function leave(env: LeaveEnv): void {
+  env.close();
+  env.quiet();
+  env.session.setItem(LEAVING, "1");
 }
 
 /**
@@ -57,21 +70,18 @@ export async function finishSignOut(env: SignOutEnv): Promise<void> {
 }
 
 /**
- * Leaves with a Sign out in another tab of this browser. That tab emptied `localStorage`, which
- * this one hears as a `storage` event with no key. This page then writes nothing more and loads
- * anew, marked, so its load forgets as the other tab's does. Returns what stops listening.
+ * Leaves with a Sign out in another tab of this browser, which says so on `channel`. This page
+ * then keeps nothing more and loads anew, marked, so its load forgets as the other tab's does.
+ * That load tells no one, so two tabs can't send each other round. Returns what stops listening.
  */
 export function followSignOut(
-  target: Pick<Window, "addEventListener" | "removeEventListener">,
+  channel: Pick<BroadcastChannel, "addEventListener" | "removeEventListener">,
   env: LeaveEnv,
 ): () => void {
-  const heard = (event: StorageEvent) => {
-    if (event.key !== null) return;
-    env.close();
-    env.quiet();
-    env.session.setItem(LEAVING, "1");
+  const heard = () => {
+    leave(env);
     env.replace("/");
   };
-  target.addEventListener("storage", heard);
-  return () => target.removeEventListener("storage", heard);
+  channel.addEventListener("message", heard);
+  return () => channel.removeEventListener("message", heard);
 }

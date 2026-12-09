@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "Kunne ikke logge ind på {{name}}",
   "Couldn't sign in to GitHub": "Kunne ikke logge ind på GitHub",
   "Couldn't sign in to Parallax": "Kunne ikke logge ind på Parallax",
+  "Couldn't sign out": "Kunne ikke logge ud",
   "Couldn't sign out of {{name}}": "Kunne ikke logge ud af {{name}}",
   "Couldn't snooze every thread": "Kunne ikke udsætte alle tråde",
   "Couldn't snooze the thread": "Kunne ikke udsætte tråden",

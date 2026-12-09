@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "Kon niet inloggen bij {{name}}",
   "Couldn't sign in to GitHub": "Kon niet inloggen bij GitHub",
   "Couldn't sign in to Parallax": "Kon niet inloggen bij Parallax",
+  "Couldn't sign out": "Kon niet uitloggen",
   "Couldn't sign out of {{name}}": "Kon niet uitloggen bij {{name}}",
   "Couldn't snooze every thread": "Kon niet elke thread laten sluimeren",
   "Couldn't snooze the thread": "Kon de thread niet laten sluimeren",

@@ -1581,6 +1581,7 @@
   "Couldn't sign in to {{name}}": "Impossible de se connecter à {{name}}",
   "Couldn't sign in to GitHub": "Impossible de se connecter à GitHub",
   "Couldn't sign in to Parallax": "Impossible de se connecter à Parallax",
+  "Couldn't sign out": "Impossible de se déconnecter",
   "Couldn't sign out of {{name}}": "Impossible de se déconnecter de {{name}}",
   "Couldn't snooze every thread": "Impossible de mettre en veille tous les fils",
   "Couldn't snooze the thread": "Impossible de mettre le fil en veille",

@@ -1345,6 +1345,7 @@
   "Couldn't sign in to {{name}}": "{{name}}에 로그인하지 못했습니다",
   "Couldn't sign in to GitHub": "GitHub에 로그인하지 못했습니다",
   "Couldn't sign in to Parallax": "Parallax에 로그인하지 못했습니다",
+  "Couldn't sign out": "로그아웃하지 못했습니다",
   "Couldn't sign out of {{name}}": "{{name}}에서 로그아웃하지 못했습니다",
   "Couldn't snooze every thread": "일부 스레드를 다시 알림 설정하지 못했습니다",
   "Couldn't snooze the thread": "스레드를 다시 알림 설정하지 못했습니다",

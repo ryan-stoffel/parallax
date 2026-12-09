@@ -1345,6 +1345,7 @@
   "Couldn't sign in to {{name}}": "ลงชื่อเข้า {{name}} ไม่ได้",
   "Couldn't sign in to GitHub": "ลงชื่อเข้า GitHub ไม่ได้",
   "Couldn't sign in to Parallax": "ลงชื่อเข้า Parallax ไม่ได้",
+  "Couldn't sign out": "ลงชื่อออกไม่ได้",
   "Couldn't sign out of {{name}}": "ลงชื่อออกจาก {{name}} ไม่ได้",
   "Couldn't snooze every thread": "เลื่อนเตือนบางเธรดไม่ได้",
   "Couldn't snooze the thread": "เลื่อนเตือนเธรดไม่ได้",

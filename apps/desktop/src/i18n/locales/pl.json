@@ -1699,6 +1699,7 @@
   "Couldn't sign in to {{name}}": "Nie udało się zalogować do {{name}}",
   "Couldn't sign in to GitHub": "Nie udało się zalogować do GitHub",
   "Couldn't sign in to Parallax": "Nie udało się zalogować do Parallax",
+  "Couldn't sign out": "Nie udało się wylogować",
   "Couldn't sign out of {{name}}": "Nie udało się wylogować z {{name}}",
   "Couldn't snooze every thread": "Nie udało się odłożyć wszystkich wątków",
   "Couldn't snooze the thread": "Nie udało się odłożyć wątku",

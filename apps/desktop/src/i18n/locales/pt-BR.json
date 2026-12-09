@@ -1581,6 +1581,7 @@
   "Couldn't sign in to {{name}}": "Não foi possível entrar em {{name}}",
   "Couldn't sign in to GitHub": "Não foi possível entrar no GitHub",
   "Couldn't sign in to Parallax": "Não foi possível entrar no Parallax",
+  "Couldn't sign out": "Não foi possível sair",
   "Couldn't sign out of {{name}}": "Não foi possível sair de {{name}}",
   "Couldn't snooze every thread": "Não foi possível adiar todas as threads",
   "Couldn't snooze the thread": "Não foi possível adiar a thread",

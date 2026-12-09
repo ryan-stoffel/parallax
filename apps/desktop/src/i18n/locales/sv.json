@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "Kunde inte logga in på {{name}}",
   "Couldn't sign in to GitHub": "Kunde inte logga in på GitHub",
   "Couldn't sign in to Parallax": "Kunde inte logga in på Parallax",
+  "Couldn't sign out": "Kunde inte logga ut",
   "Couldn't sign out of {{name}}": "Kunde inte logga ut från {{name}}",
   "Couldn't snooze every thread": "Kunde inte snooza alla trådar",
   "Couldn't snooze the thread": "Kunde inte snooza tråden",

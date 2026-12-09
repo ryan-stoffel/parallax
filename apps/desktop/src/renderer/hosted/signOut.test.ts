@@ -27,12 +27,16 @@ beforeEach(() => {
 });
 
 /** A page's way out, with each step it took in `steps`. */
-function leaving(session: Storage, steps: string[] = []): LeaveEnv & { steps: string[] } {
+function leaving(
+  session: Storage,
+  steps: string[] = [],
+): LeaveEnv & { steps: string[]; tell(): void } {
   return {
     session,
     steps,
     close: () => steps.push("close"),
     quiet: () => steps.push("quiet"),
+    tell: () => steps.push("tell"),
     replace: (path) => steps.push(`replace ${path}`),
   };
 }
@@ -55,8 +59,9 @@ test("Sign out deletes the key, token, computers, and the app's localStorage, th
 
   await signOut({ clear, local, ...out });
 
-  // It writes nothing more before it forgets, and the new page takes this one's place in history.
-  expect(out.steps).toEqual(["close", "quiet", "replace /"]);
+  // It keeps nothing more and tells the other tabs before it forgets, and the new page takes
+  // this one's place in history.
+  expect(out.steps).toEqual(["close", "quiet", "tell", "replace /"]);
   expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(0);
   expect(local.length).toBe(0);
   expect(session.getItem("parallax.signIn")).toBeNull();
@@ -103,7 +108,7 @@ test("a delete that fails is tried again on each load until it works", async () 
   await signOut({ clear: failing, local, ...out });
   // localStorage is empty and the page still leaves, marked.
   expect(local.length).toBe(0);
-  expect(out.steps).toEqual(["close", "quiet", "replace /"]);
+  expect(out.steps).toEqual(["close", "quiet", "tell", "replace /"]);
 
   // The next load fails too: it says so, and stays marked for the one after.
   await expect(finishSignOut({ clear: failing, local, session })).rejects.toThrow("blocked");
@@ -115,21 +120,15 @@ test("a delete that fails is tried again on each load until it works", async () 
 });
 
 test("a tab leaves when another tab signs out, and its next load forgets what it wrote", async () => {
-  const local = storage({ "parallax.theme": "dark" });
+  const local = storage();
   const session = storage();
   const out = leaving(session);
-  const tab = new EventTarget() as unknown as Window;
-  const stop = followSignOut(tab, out);
-  const hear = (key: string | null) =>
-    tab.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  const channel = new EventTarget() as unknown as BroadcastChannel;
+  const stop = followSignOut(channel, out);
+  const hear = () => channel.dispatchEvent(new Event("message"));
 
-  // One setting changing in another tab isn't a sign-out.
-  hear("parallax.theme");
-  expect(out.steps).toEqual([]);
-
-  // Another tab's Sign out emptied localStorage.
-  local.clear();
-  hear(null);
+  hear();
+  // It tells no one in turn, so two tabs can't send each other round.
   expect(out.steps).toEqual(["close", "quiet", "replace /"]);
 
   // This tab's own load then forgets, as the signed-out tab's does.
@@ -140,6 +139,6 @@ test("a tab leaves when another tab signs out, and its next load forgets what it
   expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(0);
 
   stop();
-  hear(null);
+  hear();
   expect(out.steps).toHaveLength(3);
 });

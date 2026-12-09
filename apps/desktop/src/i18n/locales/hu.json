@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "Nem sikerült bejelentkezni ide: {{name}}",
   "Couldn't sign in to GitHub": "Nem sikerült bejelentkezni a GitHubra",
   "Couldn't sign in to Parallax": "Nem sikerült bejelentkezni a Parallaxba",
+  "Couldn't sign out": "Nem sikerült kijelentkezni",
   "Couldn't sign out of {{name}}": "Nem sikerült kijelentkezni innen: {{name}}",
   "Couldn't snooze every thread": "Nem sikerült minden szálat szundítani",
   "Couldn't snooze the thread": "Nem sikerült szundítani a szálat",

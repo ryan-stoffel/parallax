@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "Kirjautuminen kohteeseen {{name}} epäonnistui",
   "Couldn't sign in to GitHub": "Kirjautuminen GitHubiin epäonnistui",
   "Couldn't sign in to Parallax": "Kirjautuminen Parallaxiin epäonnistui",
+  "Couldn't sign out": "Uloskirjautuminen epäonnistui",
   "Couldn't sign out of {{name}}": "Uloskirjautuminen kohteesta {{name}} epäonnistui",
   "Couldn't snooze every thread": "Kaikkia ketjuja ei voitu torkuttaa",
   "Couldn't snooze the thread": "Ketjua ei voitu torkuttaa",

@@ -1699,6 +1699,7 @@
   "Couldn't sign in to {{name}}": "Не удалось войти в {{name}}",
   "Couldn't sign in to GitHub": "Не удалось войти в GitHub",
   "Couldn't sign in to Parallax": "Не удалось войти в Parallax",
+  "Couldn't sign out": "Не удалось выйти",
   "Couldn't sign out of {{name}}": "Не удалось выйти из {{name}}",
   "Couldn't snooze every thread": "Не удалось отложить все треды",
   "Couldn't snooze the thread": "Не удалось отложить тред",

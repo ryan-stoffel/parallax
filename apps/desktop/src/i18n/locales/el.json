@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "Δεν ήταν δυνατή η σύνδεση στο {{name}}",
   "Couldn't sign in to GitHub": "Δεν ήταν δυνατή η σύνδεση στο GitHub",
   "Couldn't sign in to Parallax": "Δεν ήταν δυνατή η σύνδεση στο Parallax",
+  "Couldn't sign out": "Δεν ήταν δυνατή η αποσύνδεση",
   "Couldn't sign out of {{name}}": "Δεν ήταν δυνατή η αποσύνδεση από το {{name}}",
   "Couldn't snooze every thread": "Δεν ήταν δυνατή η αναβολή όλων των νημάτων",
   "Couldn't snooze the thread": "Δεν ήταν δυνατή η αναβολή του νήματος",

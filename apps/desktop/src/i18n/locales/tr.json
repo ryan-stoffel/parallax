@@ -1463,6 +1463,7 @@
   "Couldn't sign in to {{name}}": "{{name}} oturumu açılamadı",
   "Couldn't sign in to GitHub": "GitHub oturumu açılamadı",
   "Couldn't sign in to Parallax": "Parallax oturumu açılamadı",
+  "Couldn't sign out": "Oturum kapatılamadı",
   "Couldn't sign out of {{name}}": "{{name}} oturumu kapatılamadı",
   "Couldn't snooze every thread": "Tüm konular ertelenemedi",
   "Couldn't snooze the thread": "Konu ertelenemedi",
