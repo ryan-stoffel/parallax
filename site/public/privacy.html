@@ -26,7 +26,7 @@
 
     <main>
       <h1>Privacy policy</h1>
-      <p class="meta">Effective <span class="todo">TODO (Ryan): effective date</span></p>
+      <p class="meta">Effective December 9, 2026</p>
       <p class="lead">
         Parallax runs coding agents on your own computers and lets you reach them from the desktop app, your phone,
         and a web browser. Your threads, prompts, code, and files stay on your computers. This page says what the
@@ -183,28 +183,14 @@
 
       <h3 id="logs">Logs</h3>
       <p>
-        The relay writes operational logs to Cloudflare, about connections, notifications, errors, and deleted
-        accounts. In a line, the relay writes an event's name and a time, and can write:
+        The relay keeps no log lines. Cloudflare's Workers Logs are turned off for it.
       </p>
-      <ul>
-        <li>8 characters of a computer's id and of a connection's.</li>
-        <li>Why a connection closed: which end closed it, and its code and reason.</li>
-        <li>
-          Counts and times: a computer's open connections, how long since it last connected, and how many computers a
-          deleted account had.
-        </li>
-        <li>An error's message and where in the relay's code it happened, or the error Apple or Google answered.</li>
-        <li>
-          For a notification it can't send because it has no key for Apple's or Google's push service: 8 characters of
-          the phone's push token, and the run's id and state.
-        </li>
-      </ul>
       <p>
-        The relay writes no account id, email address, full token, or content in a line. It cuts anything shaped like
-        a token or a full id out of a reason or an error's message. Per-request logs are turned off. Cloudflare can
-        also store, with a line, the address of the request it was written during, and its own record of an error.
-        Those can hold a computer's full id, or a token for a connection, a webhook, or a push. Cloudflare keeps these
-        logs for up to 7 days.
+        Cloudflare keeps its own record of a sample of the requests to <code>parallax.codes</code> and every address
+        under it, including the relay, the browser client, and this website. It keeps it for its dashboard's traffic
+        analytics, for at least 31 days, on every Cloudflare plan. A sampled request's record can include its path,
+        which for the relay can hold a computer's full id or a webhook's token. We don't send Cloudflare's request
+        logs anywhere, and Cloudflare's Web Analytics is off.
       </p>
       <p>
         Cloudflare handles every request to the relay and so processes the IP address of your device or a guest's.
@@ -276,8 +262,9 @@
       </p>
       <p>
         PostHog receives each event over the internet and so receives your IP address. The events tell PostHog to
-        keep no profile for the id and to add no location from the address. PostHog discards the address and doesn't
-        store it with the event. Events are kept for 1 year.
+        keep no profile for the id and to add no location from the address. Since December 9, 2026, PostHog discards
+        the address and doesn't store it with the event. Events sent before then may include it. PostHog keeps each
+        event for 1 year after it was sent, so the last of those expire by December 9, 2027.
       </p>
       <p>
         To turn this off, set <code>DO_NOT_TRACK=1</code> in the app's environment. The project's
@@ -395,8 +382,9 @@
       <p>
         Cloudflare serves the site, so it handles each request's IP address, its path, and what the browser says about
         itself. The part of a link after <code>#</code>, which holds a computer's id or a guest link's secret, isn't
-        sent in any request. The site runs no code on the server that could write logs, and it sets no cookies. When a
-        request fails, some browsers send Cloudflare a report of the network error.
+        sent in any request. The site runs no code on the server that could write logs, and it sets no cookies.
+        Cloudflare keeps a sample of requests to it, as <a href="#logs">Logs</a> says. When a request fails, some
+        browsers send Cloudflare a report of the network error.
       </p>
       <p>
         The page may connect only to its own site, the relay, and Clerk. It loads no images from other sites and
@@ -432,7 +420,7 @@
       </ul>
       <p>
         This website sets no cookies and runs no scripts or analytics. Cloudflare serves it and processes each
-        request's IP address to do so.
+        request's IP address to do so, and keeps a sample of its requests as <a href="#logs">Logs</a> says.
       </p>
 
       <h2 id="use">How we use data</h2>
@@ -477,11 +465,17 @@
           </tr>
           <tr>
             <td><a href="https://policies.google.com/privacy">Google</a></td>
-            <td>Delivers notifications to Android phones, through Firebase.</td>
+            <td>
+              Delivers notifications to Android phones, through Firebase. Stores email sent to our support address, in
+              our Gmail inbox.
+            </td>
           </tr>
           <tr>
             <td><a href="https://posthog.com/privacy">PostHog</a></td>
-            <td>The desktop app's usage events. It receives the IP address they arrive from and discards it.</td>
+            <td>
+              The desktop app's usage events, under a data processing agreement with us. It receives the IP address
+              they arrive from, as <a href="#desktop">The desktop app</a> says.
+            </td>
           </tr>
           <tr>
             <td><a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a></td>
@@ -491,7 +485,8 @@
       </table>
       <p>
         We share data with no one else, unless the law requires it. Clerk, Cloudflare, and PostHog process data in the
-        United States. Cloudflare also handles traffic at data centers near you.
+        United States. Cloudflare also handles traffic at data centers near you, and can store the relay's data outside
+        the United States, near where it was first used.
       </p>
 
       <h2 id="retention">How long we keep data</h2>
@@ -514,7 +509,16 @@
           later day, you remove it, or you delete your account. Its guests' counts stay until a guest connects on a
           later day, or the same removal or deletion.
         </li>
-        <li><strong>Logs and usage events</strong> are kept as the Logs and desktop app sections say.</li>
+        <li>
+          <strong>Cloudflare's sample of requests and the desktop app's usage events</strong> are kept as the
+          <a href="#logs">Logs</a> and <a href="#desktop">desktop app</a> sections say.
+        </li>
+        <li>
+          <strong>Earlier states of the relay's storage.</strong> Cloudflare keeps a history of the relay's storage
+          that can restore it to any point in the past 30 days. What the relay deletes can stay in that history for up
+          to 30 days. The relay never restores from it.
+        </li>
+        <li><strong>Email to our support address</strong> stays in our Gmail inbox until we delete it.</li>
         <li>
           <strong>What the browser client and the guest page keep</strong> stays in that browser as
           <a href="#browser-storage">their section</a> says. Deleting your account doesn't clear it.
@@ -599,13 +603,16 @@
       </ul>
 
       <h3 id="gdpr">European Economic Area and United Kingdom (GDPR)</h3>
-      <p>The controller of your data is Ryan Thomas Stoffel, at the address above. We use data on these legal bases:</p>
+      <p>
+        The controller of your data is Ryan Thomas Stoffel, at the address above. We have no representative in the
+        European Union or the United Kingdom. We use data on these legal bases:
+      </p>
       <ul>
         <li><strong>A contract with you</strong>, to provide your account, Parallax Connect, and notifications.</li>
         <li>
-          <strong>Legitimate interests</strong>, for the desktop app's usage events, security, and the relay's logs.
-          Those interests are knowing how much the app is used, protecting the relay from abuse, and finding out why
-          something failed.
+          <strong>Legitimate interests</strong>, for the desktop app's usage events and for security. They also cover
+          a guest, who has no account, when the relay uses the guest's IP address to limit requests. Those interests
+          are knowing how much the app is used and protecting the relay from abuse.
         </li>
       </ul>
       <p>You can ask us to:</p>
@@ -693,7 +700,7 @@
       <p>
         Questions about this policy or your data:
         <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->.
-        Cloudflare forwards email sent there to our mailbox.
+        Cloudflare forwards email sent there to our Gmail inbox and keeps no copy. Google stores it there.
       </p>
     </main>
 
