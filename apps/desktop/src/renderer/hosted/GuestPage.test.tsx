@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { ParallaxBridge } from "../../preload/bridge";
 import "../markdownTest";
 import { guestBridge } from "./guestBridge";
 import { GuestPage, type GuestConnector } from "./GuestPage";
+import { GuestRefused } from "./guestLink";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // happy-dom lays nothing out: a tall transcript and small rows, so the virtualized list renders
@@ -56,6 +57,7 @@ function connector(url: string): GuestConnector {
       canSuggest: false,
     }),
     socket: async () => socket as unknown as WebSocket,
+    forget: async () => {},
   };
 }
 
@@ -96,4 +98,26 @@ test("the stand-in bridge refuses host requests and returns unsubscribes", async
   expect(await bridge.siteIcon("https://example.com")).toBeUndefined();
   expect(await bridge.request("h", "guest/list", {})).toHaveProperty("error");
   expect(typeof bridge.onHosts(() => {})).toBe("function");
+});
+
+test("the page deletes an expired link's key and one that only ended keeps it", async () => {
+  window.parallax = guestBridge();
+  for (const [kind, calls] of [
+    ["expired", 1],
+    ["ended", 0],
+  ] as const) {
+    const forget = vi.fn(async () => {});
+    const refused: GuestConnector = {
+      signIn: () => Promise.reject(new GuestRefused({ kind })),
+      socket: () => Promise.reject(new GuestRefused({ kind })),
+      forget,
+    };
+    const host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    await act(async () => root!.render(<GuestPage link connector={refused} />));
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelector("[role=alert]")).not.toBeNull();
+    expect(forget).toHaveBeenCalledTimes(calls);
+    act(() => root!.unmount());
+  }
 });

@@ -29,7 +29,9 @@ import { Kbd } from "./ui/marks";
  * menu only while Mod is held. The menu always offers Settings, and in the Inbox sidebar Pull
  * requests, Issues, and Usage first. Signed in, it shows the account with Manage account, which
  * opens the Account dialog, and Sign out. Signed out, it offers Sign in and Create an account,
- * which open Clerk's pages in the browser.
+ * which open Clerk's pages in the browser. The hosted browser client (0108) is signed in but reads
+ * no profile, so there the menu shows no account and offers Sign out, which deletes what that
+ * browser keeps (PLX-1674).
  */
 export function ProfileButton({
   listed,
@@ -46,6 +48,7 @@ export function ProfileButton({
   const modHeld = useModHeld();
   const menu = useRef<HTMLDivElement>(null);
   const profile = useProfile();
+  const hosted = !!window.parallax.computers;
   const [managing, setManaging] = useState(false);
   // Signing out drops the dialog without its close event, so it doesn't come back on sign-in.
   if (managing && !profile) setManaging(false);
@@ -88,7 +91,7 @@ export function ProfileButton({
         </IconButton>
       )}
       <Menu ref={menu} id={id} label={t("Account")} className="w-64 p-1">
-        {profile !== undefined && (
+        {profile !== undefined && !hosted && (
           <>
             <div className="flex items-center gap-2.5 px-2 py-2">
               {profile ? (
@@ -141,7 +144,13 @@ export function ProfileButton({
           {t("Settings")}
           {modHeld && settingsKeys && <Kbd className="ml-auto">{settingsKeys}</Kbd>}
         </button>
-        {profile !== undefined && (
+        {hosted &&
+          item(
+            LogOut,
+            t("Sign out"),
+            closing(() => void window.parallax.signOut()),
+          )}
+        {profile !== undefined && !hosted && (
           <>
             {profile ? (
               <>

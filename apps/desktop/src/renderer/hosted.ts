@@ -3,6 +3,8 @@
 // computer's host id running in the page (RelayTls), and then runs the app on webBridge.ts over that
 // computer's `/ws`. Unlike web.html, which plxd serves itself, it offers no LAN pairing form. The
 // app shows one computer at a time: opening another of the user's computers loads the page anew.
+// Sign out, in the app's Profile menu, deletes everything the page keeps in the browser, and the
+// browser's other tabs of this page leave with it (PLX-1674).
 
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,7 +26,8 @@ import {
 import { authorizeUrl, finishSignIn } from "./hosted/oauth";
 import { listHosts, openSocket, post } from "./hosted/relay";
 import { Refused } from "./hosted/wire";
-import { load, save } from "./hosted/store";
+import { CHANNEL, finishSignOut, followSignOut, signOut, type LeaveEnv } from "./hosted/signOut";
+import { clear, load as loadKept, save as saveKept, type Kept } from "./hosted/store";
 import { languageChoice } from "./language";
 import { applyTheme } from "./theme";
 import { deviceLabel, webBridge, WebHost } from "./webBridge";
@@ -34,7 +37,54 @@ import "./index.css";
 declare const __PARALLAX_HOSTED__: HostedBuild;
 const build = __PARALLAX_HOSTED__;
 
+/** What Sign out empties. */
+const browser = { clear, local: localStorage, session: sessionStorage };
+
+/** Whether this page is leaving, signed out. */
+let left = false;
+const never = new Promise<never>(() => {});
+
+/** The store's `load`. A page that leaves reads nothing more, and what waits on it stops there. */
+const load = async (): Promise<Kept> => {
+  if (left) return never;
+  const kept = await loadKept();
+  return left ? never : kept;
+};
+
+/** The store's `save`. A page that leaves saves nothing more, and what waits on it stops there. */
+const save = (kept: Kept): Promise<unknown> => (left ? never : saveKept(kept));
+
+/**
+ * For a page about to unload, signed out, and never to be used again: it reads and saves nothing
+ * more, and drops every later write to `localStorage`, such as the app's on `beforeunload`.
+ * Nothing undoes it but the load that follows.
+ */
+function quiet(): void {
+  left = true;
+  const mark = Storage.prototype.setItem.bind(sessionStorage);
+  Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+    if (this === sessionStorage) mark(key, value);
+  };
+}
+
+/** The page's way out. `close` ends the app's connection once `runApp` made one. */
+const leave: LeaveEnv = {
+  session: sessionStorage,
+  close: () => {},
+  quiet,
+  // The new page takes this one's place, so Back doesn't bring the signed-in page again.
+  replace: (path: string) => location.replace(path),
+};
+
 async function start(): Promise<void> {
+  // Before any sign-in screen, so a tab that is still signing in leaves too.
+  const tabs = new BroadcastChannel(CHANNEL);
+  followSignOut(tabs, leave);
+  // Before anything reads what the browser keeps.
+  const signedOut = await finishSignOut(browser).then(
+    () => true,
+    () => false,
+  );
   applyTheme();
   const choice = languageChoice.get();
   i18next.use(initReactI18next);
@@ -43,6 +93,15 @@ async function start(): Promise<void> {
   const root = createRoot(boot);
   const show = (screen: Screen) =>
     new Promise<Action>((resolve) => root.render(createElement(Boot, { screen, act: resolve })));
+  if (!signedOut) {
+    // What the browser keeps is still there, so the page doesn't go on to use it.
+    await show({
+      kind: "failed",
+      title: msg("Couldn't sign out"),
+      message: msg("Parallax couldn't finish signing this browser out."),
+    });
+    return location.reload();
+  }
   const reached = await reach({
     build,
     url: new URL(location.href),
@@ -62,14 +121,15 @@ async function start(): Promise<void> {
   if (!reached) return;
   root.unmount();
   boot.remove();
-  await runApp(reached);
+  await runApp(reached, tabs);
 }
 
 /**
- * The app, on `reached`'s computer. A socket that can't open because the account's token ended or
- * plxd forgot the session drops what failed and reloads, which signs in again.
+ * The app, on `reached`'s computer, which tells `tabs` when it signs out. A socket that can't open
+ * because the account's token ended or plxd forgot the session drops what failed and reloads,
+ * which signs in again.
  */
-async function runApp({ hostId, name, session }: Reached): Promise<void> {
+async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel): Promise<void> {
   const host = new WebHost(
     async () => {
       const kept = await load();
@@ -94,6 +154,7 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
     },
     async () => location.assign("/"),
   );
+  leave.close = () => host.close();
   host.stateListeners.add((_, state) => {
     if (state.status === "connected") void keepApprovedHosts(host, hostId);
   });
@@ -124,6 +185,7 @@ async function runApp({ hostId, name, session }: Reached): Promise<void> {
         },
         id,
       ),
+    signOut: () => signOut({ ...browser, ...leave, tell: () => tabs.postMessage("signOut") }),
   };
   void host.connect();
   // Wakes a socket a sleeping phone or tab may have lost.

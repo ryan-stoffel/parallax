@@ -13,6 +13,7 @@ import type { HostedBuild } from "./hosted/builds";
 import {
   askTicket,
   deriveKeys,
+  dropExpired,
   guestTicket,
   GuestRefused,
   keepLink,
@@ -44,10 +45,9 @@ function connector(link: GuestFragment): GuestConnector {
   const prepare = () =>
     (ready ??= (async () => {
       const keys = await deriveKeys(link.secret);
+      // A link that expired by the time this browser kept says so, not just that it ended, and
+      // its key is deleted.
       const kept = await keptLink(linkId);
-      // A link that expired by the time this browser kept says so, not just that it ended.
-      if (kept.expiresAt && Date.parse(kept.expiresAt) <= Date.now())
-        throw new GuestRefused({ kind: "expired" });
       return { keys, key: kept.key };
     })().catch((error: unknown) => {
       ready = undefined;
@@ -68,6 +68,7 @@ function connector(link: GuestFragment): GuestConnector {
       await keepLink(linkId, { key, expiresAt: signed.expiresAt });
       return signed;
     },
+    forget: () => dropExpired(Date.now()),
     async socket() {
       const { key } = await prepare();
       const issued = await ticket();
@@ -95,6 +96,7 @@ async function start(): Promise<void> {
   const unused: GuestConnector = {
     signIn: () => Promise.reject(new GuestRefused({ kind: "failed" })),
     socket: () => Promise.reject(new GuestRefused({ kind: "failed" })),
+    forget: () => Promise.resolve(),
   };
   createRoot(document.getElementById("root")!).render(
     createElement(GuestPage, { link: !!link, connector: link ? connector(link) : unused }),

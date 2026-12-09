@@ -1,7 +1,7 @@
 // What the hosted client keeps in this browser's IndexedDB (0108): its DPoP key, which IndexedDB
 // stores without its private half ever being readable, the account's access token for its day,
 // and the computers this browser reached, with each one's session and `approvedHosts`. Nothing
-// else is kept.
+// else is kept, and Sign out deletes it all (`clear`).
 
 import { newDpopKey } from "./crypto";
 import type { Token } from "./oauth";
@@ -60,3 +60,6 @@ export async function load(): Promise<Kept> {
 }
 
 export const save = (kept: Kept) => run("readwrite", (store) => store.put(kept, STORE));
+
+/** Deletes what this browser keeps: its key, the token, and every computer with its session. */
+export const clear = () => run("readwrite", (store) => store.delete(STORE));

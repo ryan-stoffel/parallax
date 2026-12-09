@@ -6,7 +6,8 @@ import { Spinner } from "../ui/marks";
 
 /**
  * What the hosted client shows before the app: each step of reaching a computer. `further` signs
- * in for a computer beyond those the token already reached.
+ * in for a computer beyond those the token already reached. `message` and `title` are marked for
+ * `t`.
  */
 export type Screen =
   | { kind: "link" }
@@ -14,7 +15,13 @@ export type Screen =
   | { kind: "connecting"; name?: string }
   | { kind: "compare"; name: string; code: string }
   | { kind: "waiting"; name: string }
-  | { kind: "failed"; message: string; values?: Record<string, string | number> };
+  | {
+      kind: "failed";
+      message: string;
+      values?: Record<string, string | number>;
+      /** What failed, when it wasn't connecting. */
+      title?: string;
+    };
 
 /** What the user chose on a screen. */
 export type Action = "signIn" | "match" | "noMatch" | "retry";
@@ -120,7 +127,7 @@ function Step({ screen, act }: { screen: Screen; act: (action: Action) => void }
     case "failed":
       return (
         <>
-          <h1 className={heading}>{t("Couldn't connect")}</h1>
+          <h1 className={heading}>{screen.title ? t(screen.title) : t("Couldn't connect")}</h1>
           <p role="alert" className={body}>
             {t(screen.message, screen.values ?? {})}
           </p>
