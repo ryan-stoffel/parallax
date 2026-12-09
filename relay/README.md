@@ -6,7 +6,7 @@ A Cloudflare Worker with Durable Objects that lets a user's devices reach their 
 - `src/host.ts` is one host: its registration, plxd's connection, client streams, and held webhooks.
 - `src/user.ts` is one user: their hosts, the hosts that left their account, push devices, and request budget. `src/push.ts` sends pushes through APNs.
 - `src/deletion.ts` takes Clerk's `user.deleted` webhook, which has the relay delete what it keeps for that account ([Deleted accounts](#deleted-accounts)).
-- `src/log.ts` writes the log lines that say why a connection closed, and how to read them.
+- `src/log.ts` writes the log lines that say why a connection closed, and how to read them. Only staging keeps them in Workers Logs: Cloudflare adds the request's URL to each line, and production's URLs carry tokens (PLX-1678).
 - `wrangler.toml` is the deploy config: production at the top level, `[env.dev]` for `pnpm dev`, and `[env.staging]` ([Staging](#staging)).
 
 ## Local
@@ -159,7 +159,7 @@ Ryan sets it up once, on both instances (PLX-1672). The endpoints come first, be
    The last line should print `405`, which says this code is live: a relay from before it prints `401`. It says nothing about the secrets. Only step 4 proves those. Later deploys keep them, with the plain deploy command.
 4. Test each endpoint. In Clerk, on the production instance, open the endpoint's Testing tab, pick `user.deleted`, and select Send Example. Its status should be Succeeded. Then do the same on the development instance. Each deletes an example user who has nothing on the relay. If one Failed with 401, its secret is wrong or the two are swapped. Run steps 2 and 3 again, which deploys again.
 
-Svix retries a webhook that failed, and each retry finishes what's left. If all of them failed, the flag and the host list stay, a host that failed keeps its registration, and the relay logs `account_deletion_unfinished` after 25 hours. Replay the message from the endpoint's Message Attempts.
+Svix retries a webhook that failed, and each retry finishes what's left. If all of them failed, the flag and the host list stay, a host that failed keeps its registration, and the relay logs `account_deletion_unfinished` after 25 hours, a line only staging keeps. In production, look for the message under Failed in the endpoint's Message Attempts, and replay it from there.
 
 Code from before this ignores the flag, and its alarm can be lost: in Miniflare it ran with no handler and was gone. After a rollback to it and the next deploy of this code, replay in Clerk, on each instance, the `user.deleted` messages from the day before the rollback onward. Each replay deletes what an old token added and sets the alarm again.
 
