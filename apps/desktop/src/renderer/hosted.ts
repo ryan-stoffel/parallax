@@ -40,33 +40,27 @@ const build = __PARALLAX_HOSTED__;
 /** What Sign out empties. */
 const browser = { clear, local: localStorage, session: sessionStorage };
 
-/** What this page read from the store, and whether it is leaving, signed out. */
-const held = new Set<Kept>();
+/** Whether this page is leaving, signed out. */
 let left = false;
 const never = new Promise<never>(() => {});
 
-/** The store's `load`, whose answer a page that leaves drops. Such a page reads nothing more. */
+/** The store's `load`. A page that leaves reads nothing more, and what waits on it stops there. */
 const load = async (): Promise<Kept> => {
   if (left) return never;
   const kept = await loadKept();
-  if (left) return never;
-  held.add(kept);
-  return kept;
+  return left ? never : kept;
 };
 
 /** The store's `save`. A page that leaves saves nothing more, and what waits on it stops there. */
 const save = (kept: Kept): Promise<unknown> => (left ? never : saveKept(kept));
 
 /**
- * For a page about to unload, signed out, and never to be used again: it drops the key, token, and
- * computers it holds, reads and saves nothing more, and drops every later write to `localStorage`,
- * such as the app's on `beforeunload`. Nothing undoes it but the load that follows.
+ * For a page about to unload, signed out, and never to be used again: it reads and saves nothing
+ * more, and drops every later write to `localStorage`, such as the app's on `beforeunload`.
+ * Nothing undoes it but the load that follows.
  */
 function quiet(): void {
   left = true;
-  for (const kept of held)
-    Object.assign(kept, { key: undefined, token: undefined, hosts: {}, last: undefined });
-  held.clear();
   const mark = Storage.prototype.setItem.bind(sessionStorage);
   Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
     if (this === sessionStorage) mark(key, value);

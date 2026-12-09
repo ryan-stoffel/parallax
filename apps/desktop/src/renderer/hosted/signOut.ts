@@ -23,8 +23,8 @@ export interface LeaveEnv {
   /** Ends the app's connection, when the page has one. */
   close(): void;
   /**
-   * Makes the page keep nothing more: it drops the key and token it holds, saves nothing, and
-   * writes no `localStorage`, as its `beforeunload` would.
+   * Makes the page keep nothing more: it reads and saves nothing from here on, and writes no
+   * `localStorage`, as its `beforeunload` would.
    */
   quiet(): void;
   /** Loads `path` in place of this page, which leaves the tab's history. */

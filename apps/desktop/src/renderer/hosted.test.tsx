@@ -206,14 +206,13 @@ test("a tab still comparing its code leaves with another tab's Sign out and save
   const restore = await otherTabSignsOut();
   try {
     expect(sessionStorage.getItem("parallax.signOut")).toBe("1");
-    // The key and token it held are gone, and the session it was about to keep isn't saved.
-    expect(held.key).toBeUndefined();
-    expect(held.token).toBeUndefined();
-    expect(held.hosts).toEqual({});
+    // The session it was about to keep isn't saved, and it reads nothing more.
     void env.save({ ...held, hosts: { h1: { name: "Studio", session: "s" } } });
-    void env.load();
+    let read = false;
+    void env.load().then(() => (read = true));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(kept.saved).toEqual([]);
+    expect(read).toBe(false);
   } finally {
     restore();
   }
