@@ -58,7 +58,7 @@ Done before the first deploy, on December 9, 2026 (PLX-1670). The pages depend o
 - [x] **PostHog keeps events for 1 year.** That is the Free plan's [retention](https://posthog.com/docs/data/events-retention). A paid plan's default is 2 years or more, so an upgrade means changing the page.
 - [x] **`support@parallax.codes` reaches Ryan.** Cloudflare Email Routing on `parallax.codes` forwards it to Ryan's Gmail inbox.
 - [x] **No visitor or relay logs.** Workers Logs are off for production `parallax-relay` (PLX-1678), `parallax-web`, and this Worker. The zone has no Logpush job, and Web Analytics is off for `parallax.codes` and `app.parallax.codes`.
-- [ ] **PostHog's data processing agreement is signed.** The page says PostHog works under one. Ryan was signing it on December 9, 2026.
+- [x] **PostHog's data processing agreement is signed.** The page says PostHog works under one. Ryan signed it on December 9, 2026.
 
 What's left is Ryan's: confirm the agreement above, deploy, then set the privacy policy URL in Clerk.
 
