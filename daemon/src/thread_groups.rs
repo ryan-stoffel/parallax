@@ -94,15 +94,22 @@ pub(crate) fn changed_since(
     Ok(after)
 }
 
-/// Fails with `threadNotFound` unless every one of `threads` exists.
+/// Fails with `threadNotFound` unless every one of `threads` exists, and with `invalidParams` for
+/// one another thread started: the sidebar lists those under their parent, not in a group.
 fn check_threads(db: &Tx, threads: &[RunId]) -> Result<Vec<Uuid>, ErrorObject> {
     threads
         .iter()
         .map(|run| {
-            db.get_thread((*run).into())
+            let thread = db
+                .get_thread((*run).into())
                 .map_err(|e| store_error(&e))?
-                .map(|thread| thread.id)
-                .ok_or_else(|| threads::thread_not_found(*run))
+                .ok_or_else(|| threads::thread_not_found(*run))?;
+            if thread.parent.is_some() {
+                return Err(ErrorObject::invalid_params(format!(
+                    "another thread started thread {run}, so it can't be in a group"
+                )));
+            }
+            Ok(thread.id)
         })
         .collect()
 }

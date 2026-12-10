@@ -16,7 +16,7 @@ uuid_v7_id! {
 }
 
 /// The longest name a thread group takes, in bytes once trimmed.
-pub const MAX_THREAD_GROUP_NAME_BYTES: usize = 128;
+pub const MAX_THREAD_GROUP_NAME_BYTES: usize = 256;
 
 /// A thread group. Groups list in the order plxd returns them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

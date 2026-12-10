@@ -105,6 +105,7 @@ A decision that affects more than one issue gets a record here. Records supersed
 | [0106](0106-saved-secrets.md) | Settings › Secrets saves a secret on a computer by name, in the keystore, until an expiry or for good; every thread's instructions name them, and `use_secret` copies one to the thread's private file with no card |
 | [0107](0107-issue-trackers.md) | plxd reads and writes the user's GitHub, Linear, and Jira issues with `issue/*`; GitHub is `gh`'s sign-in, Linear and Jira tokens go to the keystore and to `curl` on stdin; Jira's rich text converts to Markdown |
 | [0108](0108-hosted-browser-client-guest-links.md) | A hosted browser client runs rustls in WebAssembly over the relay, pinned to the host id, served from `app.parallax.codes` on its own Worker, off by default per computer, and read-only by default per browser; a guest link shows one thread to one browser for 24 hours, on a marked stream with budgets below the owner's, checked by plxd |
+| [0109](0109-thread-groups.md) | Thread groups are named, ordered lists of threads plxd keeps per computer behind `threadGroups`; four methods change them and each change is one `threadGroups.changed` event with every group; every thread's agent has `thread_group_*` tools; the sidebar lists them under the pins in both modes, where they fold, rename in place, and take dragged rows |
 
 Numbers are assigned in order. Take the next free number when you start the record, add a row to this table in the same PR, and link the record from its issue.
 
@@ -130,4 +131,3 @@ What we will do.
 What becomes easier, what becomes harder, and what follows from it.
 ```
 | [0094](0094-sidebar-modes-drafts-pins.md) | Settings › Appearance › Sidebar picks Inbox (default), by activity, or Traditional, which lists threads in a folder per `host/repo`, by name, No repo last, in denser rows; drafts, several at once, list on top, then pinned threads with a permanent pin that unpins, each under a thin line; thread, Project, and draft rows share one `RowCard` |
-| [0109](0109-thread-groups.md) | Thread groups are named, ordered lists of threads plxd keeps per computer behind `threadGroups`; four methods change them and each change is one `threadGroups.changed` event with every group; every thread's agent has `thread_group_*` tools; the sidebar lists them under the pins in both modes, where they fold, rename in place, and take dragged rows |

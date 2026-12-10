@@ -188,7 +188,8 @@ export function GroupList({
                   onMove(from, rest.indexOf(s) + (edgeOf(e) === "after" ? 1 : 0));
                 } else if (moving && takes(s, e)) {
                   e.preventDefault();
-                  onPlace(moving, s);
+                  // Dropped on its own group's heading, it stays where it was.
+                  if (!s.rows.includes(moving)) onPlace(moving, s);
                 }
                 clear();
               }}

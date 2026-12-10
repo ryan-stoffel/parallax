@@ -1158,7 +1158,8 @@ export function ThreadList({
       const now = viewOf(hostId);
       void now
         ?.createGroup(group.id, group.name, group.threads)
-        .then((failed) => failed ?? now.updateGroup(group.id, { index }));
+        .then((failed) => failed ?? now.updateGroup(group.id, { index }))
+        .then((failed) => actionFailed(failed, t("Couldn't make the group")));
     });
   };
   const rename = async (item: Item, title: string | undefined) => {

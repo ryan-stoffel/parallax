@@ -196,8 +196,6 @@ async fn a_thread_launches_waits_on_reads_searches_and_messages_a_child() {
     host.server.stop().await;
 }
 
-/// The caller is bound by `--thread`: it can't name itself as a sender, and can't wait on,
-/// message, or stop its own turn.
 /// 0109: an agent keeps the user's thread groups with its tools, as the user does with drags. Each
 /// change reaches a subscribed client as one `threadGroups.changed` with every group, and
 /// `thread/list` returns them. A deleted group leaves its threads, and a deleted thread leaves
@@ -334,6 +332,19 @@ async fn a_thread_keeps_the_users_thread_groups() {
         )
         .await;
     assert!(refused.contains("no thread group has id"), "{refused}");
+    let child = mcp
+        .ok(
+            "thread_launch",
+            json!({"prompt": "Write the notes.", "backend": "fake"}),
+        )
+        .await;
+    let refused = mcp
+        .refused(
+            "thread_group_set",
+            json!({"threads": [id(&child)], "group": release["id"]}),
+        )
+        .await;
+    assert!(refused.contains("another thread started"), "{refused}");
 
     // A deleted thread leaves its group, which the watcher hears, and a deleted group leaves its
     // threads.
@@ -354,6 +365,8 @@ async fn a_thread_keeps_the_users_thread_groups() {
     host.server.stop().await;
 }
 
+/// The caller is bound by `--thread`: it can't name itself as a sender, and can't wait on,
+/// message, or stop its own turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_thread_cant_act_on_itself_or_name_a_sender() {
     let host = Host::start(temp_dir(), fake(echo()));

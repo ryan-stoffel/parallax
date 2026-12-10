@@ -31,7 +31,7 @@ pub fn definitions() -> Vec<Value> {
     let group = json!({"type": "string", "description": "The group's id, from thread_group_list."});
     let threads =
         |what: &str| json!({"type": "array", "items": {"type": "string"}, "description": what});
-    let name = json!({"type": "string", "description": "The group's name, at most 128 bytes."});
+    let name = json!({"type": "string", "description": "The group's name, at most 256 bytes."});
     vec![
         tool(
             "thread_group_list",
@@ -72,7 +72,7 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             "thread_group_set",
-            "Put threads in a thread group, each leaving the group it was in, or with no group, take them out of their groups. A pinned thread still lists under the pins, and an archived or snoozed one in its drawer, until that ends. Returns every group as it stands.",
+            "Put threads in a thread group, each leaving the group it was in, or with no group, take them out of their groups. A thread another thread started can't be in one. A pinned thread still lists under the pins, and an archived or snoozed one in its drawer, until that ends. Returns every group as it stands.",
             object(
                 json!({
                     "threads": threads("Run ids of the threads, in the order they go in."),
