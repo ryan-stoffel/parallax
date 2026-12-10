@@ -12,7 +12,7 @@ use parallax_protocol::{AgentListParams, AgentRun, ContextListParams, Orchestrat
 use plxd::backend::fake::Step;
 use plxd::mcp::question::ORCHESTRATOR_TOOLS;
 use plxd::mcp::thread::{CONTEXT_TOOLS, TOOLS};
-use plxd::mcp::{board, delegation, device, files, html, land, preview, triggers};
+use plxd::mcp::{board, delegation, device, files, groups, html, land, preview, triggers};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -45,6 +45,7 @@ pub(crate) fn every_callers_tools() -> Vec<&'static str> {
         preview::TOOLS,
         device::TOOLS,
         triggers::TOOLS,
+        groups::TOOLS,
         delegation::TOOLS,
         plxd::mcp::COMPUTER_TOOLS,
     ]
@@ -367,6 +368,7 @@ async fn the_context_tools_reach_only_the_callers_orchestrator() {
             + preview::TOOLS.len()
             + device::TOOLS.len()
             + triggers::TOOLS.len()
+            + groups::TOOLS.len()
             + delegation::TOOLS.len()
             + plxd::mcp::COMPUTER_TOOLS.len()
     );

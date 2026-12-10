@@ -6,7 +6,7 @@ use crate::id::uuid_v7_id;
 use crate::{
     AgentBackgroundTask, AgentFailureKind, AgentMerge, AgentOutcome, AgentOutputItem, AgentRun,
     AgentRunState, ContextFile, InboxItem, Orchestrator, QueuedMessage, Repo, RepoId, RunId,
-    ScopeId, ScriptStatus, ScriptTrigger, Thread, TurnCheckpoint, TurnId,
+    ScopeId, ScriptStatus, ScriptTrigger, Thread, ThreadGroup, TurnCheckpoint, TurnId,
 };
 
 uuid_v7_id! {
@@ -351,6 +351,13 @@ pub enum ParallaxEvent {
         /// Whether the files went back too.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         restore_files: bool,
+    },
+    /// A thread group was made, renamed, moved, or deleted, or threads joined or left one
+    /// (0109). Host-level. It carries every group, so a client replaces its list.
+    #[serde(rename = "threadGroups.changed")]
+    ThreadGroupsChanged {
+        /// Every group as it stands, in order.
+        groups: Vec<ThreadGroup>,
     },
     /// A kind this version does not know yet.
     #[serde(other)]

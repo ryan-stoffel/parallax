@@ -78,6 +78,7 @@ mod schedule;
 mod scripts;
 mod terminal;
 mod thread;
+mod thread_group;
 pub mod typescript;
 mod usage;
 
@@ -312,6 +313,10 @@ pub use thread::{
     ThreadReceiveParams, ThreadSearchParams, ThreadSearchResult, ThreadSetProjectParams,
     ThreadSetProjectResult, ThreadStartParams, ThreadStartResult, ThreadUpdateParams,
     ThreadUpdateResult, WakeReason,
+};
+pub use thread_group::{
+    MAX_THREAD_GROUP_NAME_BYTES, ThreadGroup, ThreadGroupCreateParams, ThreadGroupDeleteParams,
+    ThreadGroupId, ThreadGroupUpdateParams, ThreadGroupsResult, ThreadSetGroupParams,
 };
 pub use usage::{
     AccountLimits, AccountRuns, AccountUsage, UsageDailyParams, UsageDailyResult, UsageDay,

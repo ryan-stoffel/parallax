@@ -440,6 +440,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "terminals",
     "threadAttention",
     "threadFork",
+    "threadGroups",
     "threadImport",
     "threadImportRemote",
     "threadLineage",

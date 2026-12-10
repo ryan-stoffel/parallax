@@ -124,7 +124,8 @@ pub(crate) async fn start(
             .map_err(|e| store_error(&e))?;
         stage_started(db, &row, None)?;
         // Its run is the orchestrator's thread from here on (0093), taking over from the one it
-        // replaces.
+        // replaces, in its thread group too (0109).
+        let groups = crate::thread_groups::groups(db)?;
         let (thread, before) = db
             .create_orchestrator_thread(row.id, orchestrator.into())
             .map_err(|e| store_error(&e))?;
@@ -132,6 +133,7 @@ pub(crate) async fn start(
         if let Some(before) = before {
             crate::threads::stage_updated(db, &before)?;
         }
+        crate::thread_groups::changed_since(db, &groups)?;
         // In the job that makes the row, so no child's end is both handed over and sent to it
         // (PLX-936).
         let handed = super::wake::handed(db, orchestrator.into(), row.id);

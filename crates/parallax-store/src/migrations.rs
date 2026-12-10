@@ -1018,6 +1018,24 @@ const MIGRATIONS: &[Migration] = &[
             UNIQUE (provider, identity)
         );",
     },
+    // Thread groups (0109, PLX-1681): named groups of threads, in the order `position` gives,
+    // and each group's threads in theirs. A thread is in at most one group, so its id is the
+    // members' key, and a deleted thread or group takes its rows with it.
+    Migration {
+        version: 66,
+        sql: "CREATE TABLE thread_groups (
+            id TEXT NOT NULL PRIMARY KEY,
+            name TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE thread_group_members (
+            thread_id TEXT NOT NULL PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
+            group_id TEXT NOT NULL REFERENCES thread_groups (id) ON DELETE CASCADE,
+            position INTEGER NOT NULL
+        );
+        CREATE INDEX thread_group_members_group ON thread_group_members (group_id, position);",
+    },
 ];
 
 /// Migrations that an existing store backs itself up before, with `VACUUM INTO`, which copies a

@@ -93,6 +93,7 @@ import type {
   ChosenIcon,
   Repo,
   Thread,
+  ThreadGroup as UserGroup,
 } from "../protocol/generated/protocol";
 import { msg } from "../i18n";
 import type { RpcError } from "../preload/bridge";
@@ -195,7 +196,15 @@ import { majorityLook, usePullRequests } from "./PullRequests";
 import { instanceLogo, instanceName } from "./providers";
 import { UpdateButton } from "./Update";
 import { clockOptions } from "./prefs";
+import {
+  GroupIcon,
+  GroupList,
+  GroupPicker,
+  threadGroupOf,
+  type GroupSection,
+} from "./ThreadGroups";
 import { flushToasts, toast, undo, useToasts } from "./undo";
+import { uuidv7 } from "./uuidv7";
 
 import {
   autoClear,
@@ -212,6 +221,7 @@ import {
   todayGroup,
   todayFolded,
   folderFolded,
+  threadGroupFolded,
 } from "./pins";
 import { Favorites, type FavoriteAction } from "./Favorites";
 import { close, Fold, quietFor, shownRows, Tick, ViewOptions } from "./SidebarParts";
@@ -822,8 +832,28 @@ export function ThreadList({
     pinOrder,
     pinned.flatMap((i) => (favoriteThreads.some((f) => f === i) ? [] : [i.key])),
   ).map((k) => byKey.get(k)!);
-  const workingTops = workingSection ? unpinned.filter((i) => working(rowAttention(i))) : [];
-  const topThreads = unpinned.filter((i) => !workingTops.includes(i));
+  // Each computer's thread groups (0109), with the threads of each that list here, in its order.
+  // A pinned thread lists under the pins, and an archived or snoozed one in its drawer.
+  const groupSections: GroupSection[] = hosts.flatMap(({ host: h, view }) =>
+    "threadGroups" in view.capabilities
+      ? view.state.threadGroups.map((group) => ({
+          key: `${h.id}/${group.id}`,
+          group,
+          hostId: h.id,
+          ...(many && { hostName: h.name }),
+          rows: group.threads.flatMap((id) => {
+            const i = byRun.get(`${h.id}/${id}`);
+            return i && unpinned.includes(i) ? [i] : [];
+          }),
+        }))
+      : [],
+  );
+  const groupsShut = threadGroupFolded.use();
+  // A grouped thread stays in its group while it works, and auto-archive leaves it there.
+  const grouped = new Set<Item>(groupSections.flatMap((s) => s.rows));
+  const loose = unpinned.filter((i) => !grouped.has(i));
+  const workingTops = workingSection ? loose.filter((i) => working(rowAttention(i))) : [];
+  const topThreads = loose.filter((i) => !workingTops.includes(i));
   const selectedKey =
     selection.kind === "thread"
       ? `${host.id}/${selection.threadId}`
@@ -856,12 +886,16 @@ export function ThreadList({
   // Today's rows in the order they show, none from a folded group.
   const todayRows = groups ? groups.flatMap((g) => (isFolded(g.key) ? [] : g.rows)) : topThreads;
   // Mod+1 to Mod+9 open the first nine rows shown, which show their badges while Mod is held: the
-  // pinned rows, unless Traditional's Pinned is folded, then Today's, then Working's, while it's open.
+  // pinned rows, unless Traditional's Pinned is folded, then each open group's, then Today's, then
+  // Working's, while it's open.
   const pinsShut = pinnedFolded.use() && folders;
   // A search shows what it finds in Working, as it does in a folded group.
   const workingOpen = sections.working || words.length > 0;
   const listed = [
     ...(pinsShut ? [] : [...pinnedOrchestrators, ...pinnedRows]),
+    ...groupSections.flatMap((s) =>
+      words.length > 0 || !groupsShut.includes(s.key) ? s.rows : [],
+    ),
     ...todayRows,
     ...(workingOpen ? workingTops : []),
   ];
@@ -1078,6 +1112,55 @@ export function ThreadList({
       toast(was ? t("Unpinned") : t("Pinned to top"), () => {
         void viewOf(h.id)?.update(thread.id, { pinned: was });
       });
+  };
+  // Puts a thread in a group of its computer (0109), at `index` among its threads or else at its
+  // end, or with no group takes it out of its own. A group's threads list in it, so one joining
+  // comes out of the pins, Archived, or Snoozed. `make` makes the group, for a new one.
+  const setGroup = async (
+    item: Item & { kind: "thread" },
+    group?: string,
+    index?: number,
+    make?: string,
+  ) => {
+    setMovingKey(undefined);
+    const { thread, view } = item;
+    if (group) {
+      if (takes("today", item)) await moveTo("today", item);
+      if (thread.pinned) {
+        forgetPin(item.key);
+        unfavorite(item.key);
+        await view.update(thread.id, { pinned: false });
+      }
+    }
+    const error =
+      group && make
+        ? await view.createGroup(group, make, [thread.id])
+        : await view.setGroup([thread.id], group, index);
+    actionFailed(error, make ? t("Couldn't make the group") : t("Couldn't move the thread"));
+    return !error;
+  };
+  const [renamingGroup, setRenamingGroup] = useState<string>();
+  // A new group of one thread, named at once.
+  const newGroup = async (item: Item & { kind: "thread" }) => {
+    const id = uuidv7();
+    if (await setGroup(item, id, undefined, t("New group")))
+      setRenamingGroup(`${item.host.id}/${id}`);
+  };
+  // Deletes a group, which keeps its threads, with Undo.
+  const deleteGroup = async ({ group, hostId }: GroupSection) => {
+    const view = viewOf(hostId);
+    if (!view) return;
+    const index = view.state.threadGroups.findIndex((g) => g.id === group.id);
+    const error = await view.removeGroup(group.id);
+    actionFailed(error, t("Couldn't delete the group"));
+    if (error) return;
+    toast(t("Deleted “{{title}}”", { title: short(group.name) }), () => {
+      const now = viewOf(hostId);
+      void now
+        ?.createGroup(group.id, group.name, group.threads)
+        .then((failed) => failed ?? now.updateGroup(group.id, { index }))
+        .then((failed) => actionFailed(failed, t("Couldn't make the group")));
+    });
   };
   const rename = async (item: Item, title: string | undefined) => {
     setRenaming(undefined);
@@ -1339,6 +1422,15 @@ export function ThreadList({
             ? () => setToMove(item)
             : undefined
         }
+        groupPicker={
+          "threadGroups" in view.capabilities && !thread.parent
+            ? {
+                groups: view.state.threadGroups,
+                onPick: (group) => void setGroup(item, group),
+                onNew: () => void newGroup(item),
+              }
+            : undefined
+        }
         onShare={
           !item.orchestration && !thread.archived && "guestLinks" in view.capabilities
             ? () => setToShare(item)
@@ -1545,12 +1637,14 @@ export function ThreadList({
       onPlaced={unfavorite}
     />
   );
-  // A pinned thread dragged onto the thread list unpins, and an archived or snoozed one comes back.
+  // A pinned thread dragged onto the thread list unpins, an archived or snoozed one comes back, and
+  // one in a group leaves it.
   const unpinning = (e: ReactDragEvent<HTMLElement>) =>
     e.dataTransfer.types.includes(pinDragType) && draggedPin()?.kind === "thread";
+  const leavesGroup = (item: Item & { kind: "thread" }) => grouped.has(item);
   const listZone = {
     onDragOver: (e: ReactDragEvent<HTMLElement>) => {
-      if (!unpinning(e) && !(moving && takes("today", moving))) return;
+      if (!unpinning(e) && !(moving && (takes("today", moving) || leavesGroup(moving)))) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       setListOver(true);
@@ -1569,6 +1663,9 @@ export function ThreadList({
       } else if (moving && takes("today", moving)) {
         e.preventDefault();
         void moveTo("today", moving);
+      } else if (moving && leavesGroup(moving)) {
+        e.preventDefault();
+        void setGroup(moving);
       }
     },
   };
@@ -1584,6 +1681,49 @@ export function ThreadList({
     if (openGroupKey && foldStore.get().includes(openGroupKey))
       foldStore.set(foldStore.get().filter((k) => k !== openGroupKey));
   }, [openKey, mode]);
+  const openSection = groupSections.find((s) => s.rows.some((i) => i.key === openKey))?.key;
+  useEffect(() => {
+    if (openSection && threadGroupFolded.get().includes(openSection))
+      threadGroupFolded.set(threadGroupFolded.get().filter((k) => k !== openSection));
+  }, [openKey]);
+  // The thread groups (0109), under the pins in every mode.
+  const groupable = moving && !moving.thread.parent && "threadGroups" in moving.view.capabilities;
+  const threadGroupList = (
+    <GroupList
+      sections={groupSections}
+      folded={groupsShut}
+      searching={words.length > 0}
+      moving={groupable ? moving : undefined}
+      renaming={renamingGroup}
+      rowsClass={`ml-[15px] border-l border-border pl-1 ${folders ? "flex flex-col gap-0.5" : cardGap}`}
+      row={(item, drag) => row(item, false, drag)}
+      news={(rows) => {
+        const dot = newsDot[mostUrgent(rows.map(rowAttention))];
+        return (
+          dot && <span aria-hidden className={`dot-in size-1.5 shrink-0 rounded-full ${dot}`} />
+        );
+      }}
+      onFold={(key, fold) =>
+        threadGroupFolded.set(fold ? [...groupsShut, key] : groupsShut.filter((k) => k !== key))
+      }
+      onRenaming={setRenamingGroup}
+      onRename={async (s, name) =>
+        actionFailed(
+          await viewOf(s.hostId)?.updateGroup(s.group.id, { name }),
+          t("Couldn't rename the group"),
+        )
+      }
+      onMove={async (s, index) =>
+        actionFailed(
+          await viewOf(s.hostId)?.updateGroup(s.group.id, { index }),
+          t("Couldn't move the group"),
+        )
+      }
+      onDelete={(s) => void deleteGroup(s)}
+      onPlace={(item, s, index) => void setGroup(item, s.group.id, index)}
+      onNew={groupable ? () => void newGroup(moving) : undefined}
+    />
+  );
   // A row of the list: a thread's, or an orchestrator thread's.
   const rowOf = (i: Item, nested = false) =>
     i.kind === "orchestrator" ? orchestratorCard(i, nested) : row(i, nested);
@@ -1670,10 +1810,18 @@ export function ThreadList({
   };
   // With nothing left, Today is blank (PLX-1043); a search that finds nothing says so.
   const threadList = () => {
-    const empty = draftRows.length === 0 && todayRows.length === 0 && !groups?.length;
+    const empty =
+      draftRows.length === 0 &&
+      todayRows.length === 0 &&
+      !groups?.length &&
+      !groupSections.some((g) => g.rows.length > 0);
     return (
       // It fills the space left, so a pinned, archived, or snoozed thread can drop anywhere in it.
-      <div {...listZone} className={`flex-1 rounded-lg transition-colors ${listLook}`}>
+      // A thread dragged out of a group always has room to drop, with every thread in a group too.
+      <div
+        {...listZone}
+        className={`flex-1 rounded-lg transition-colors ${listLook} ${moving && leavesGroup(moving) ? "min-h-12" : ""}`}
+      >
         <ul aria-label={t("Threads")} className={cardGap}>
           {groups ? groupList(groups) : topThreads.map((i) => rowOf(i))}
         </ul>
@@ -1959,6 +2107,8 @@ export function ThreadList({
         pinList
       )}
       {(favorites.length > 0 || (folders ? anyPinned : pinnedRows.length > 0)) && <Rule />}
+      {threadGroupList}
+      {groupSections.some((s) => !words.length || s.rows.length > 0) && <Rule />}
       {threadList()}
     </>
   );
@@ -3456,6 +3606,7 @@ function ThreadRow({
   onMove,
   onShare,
   projectPicker,
+  groupPicker,
   onAutoResume,
   onRest,
   onLeave,
@@ -3468,7 +3619,7 @@ function ThreadRow({
   /** Today's one-line look (pins.ts): where it is, its title, and its status. Dense is a card with
    *  less padding, as every row in the Traditional sidebar is. */
   look?: "compact" | "dense";
-  /** A pinned row's move among the pins (PinList.tsx). */
+  /** A pinned row's move among the pins (PinList.tsx), or a group's row's within its group. */
   pinDrag?: PinDrag;
   /** When it was last active (`activeAt`), for its age. */
   at: string;
@@ -3533,6 +3684,12 @@ function ThreadRow({
   onShare?: () => void;
   /** The Projects it can be added to (ThreadProjectMenu.tsx), for Add to Project. */
   projectPicker?: { view: ThreadsView; projects: Repo[] };
+  /** Its computer's thread groups (ThreadGroups.tsx), for Add to group, where its plxd keeps them. */
+  groupPicker?: {
+    groups: readonly UserGroup[];
+    onPick: (group?: string) => void;
+    onNew: () => void;
+  };
   /** Sets its run's auto-resume override, or clears it with undefined. */
   onAutoResume: (autoResume?: boolean) => void;
   onRest: (row: HTMLElement) => void;
@@ -3542,6 +3699,8 @@ function ThreadRow({
   const snoozeId = useId();
   const forkId = useId();
   const projectMenuId = useId();
+  const groupMenuId = useId();
+  const groupMenu = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const forkMenu = useRef<HTMLDivElement>(null);
   const projectMenu = useRef<HTMLDivElement>(null);
@@ -3925,6 +4084,19 @@ function ThreadRow({
                 )}
               />
             )}
+            {groupPicker && (
+              <ToolbarMenuRow
+                icon={<GroupIcon aria-hidden />}
+                label={
+                  threadGroupOf(groupPicker.groups, thread.id)
+                    ? t("Move to group…")
+                    : t("Add to group…")
+                }
+                onClick={choose(() =>
+                  groupMenu.current?.showPopover({ source: actions.current ?? undefined }),
+                )}
+              />
+            )}
             {onFork && run && (
               // Its latest turn forks once it ends; Fork's own menu opens under the actions button.
               <ToolbarMenuRow
@@ -4006,6 +4178,9 @@ function ThreadRow({
           onFork={onFork}
           align="end"
         />
+      )}
+      {groupPicker && (
+        <GroupPicker ref={groupMenu} id={groupMenuId} threadId={thread.id} {...groupPicker} />
       )}
       {projectPicker && (
         <ProjectPicker
