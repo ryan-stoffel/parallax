@@ -113,6 +113,10 @@ struct SetArgs {
 }
 
 /// Runs tool `name`, one of [`TOOLS`].
+///
+/// # Errors
+///
+/// What went wrong, for the model.
 pub async fn call(binding: &Binding, name: &str, arguments: Value) -> Result<String, String> {
     let plxd = &binding.plxd;
     match name {

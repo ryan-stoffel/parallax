@@ -19,6 +19,7 @@ import {
   repoIconsByName,
   threadOrchestrators,
   threadsReducer,
+  type ThreadsAction,
   type ThreadsState,
   type ThreadsView,
   titleOf,
@@ -419,4 +420,26 @@ test("with no pick times, a repository's copies draw the icon of the copy added 
   // A Project keeps its own icon, whatever a repository of its name has.
   const project = copy("brain", { project: true });
   expect(repoIconOf(project, repoIconsByName([first, project]))?.name).toBe("brain");
+});
+
+test("the thread groups come with the snapshot, and threadGroups.changed replaces them (0109)", () => {
+  const group = { id: "g1", name: "Release", threads: ["t1"], createdAt: "2026-12-09T12:00:00Z" };
+  const snapshot: ThreadsAction = {
+    type: "snapshot",
+    orchestrators: [],
+    repos: [],
+    threads: [],
+    runs: [],
+  };
+  const loaded = threadsReducer(emptyThreads, { ...snapshot, groups: [group] });
+  expect(loaded.threadGroups).toEqual([group]);
+
+  const renamed = apply(loaded, {
+    kind: "threadGroups.changed",
+    groups: [{ ...group, name: "Release 2.0", threads: ["t2", "t1"] }],
+  });
+  expect(renamed.threadGroups).toEqual([{ ...group, name: "Release 2.0", threads: ["t2", "t1"] }]);
+
+  // A plxd without `threadGroups` sends none.
+  expect(threadsReducer(renamed, snapshot).threadGroups).toEqual([]);
 });

@@ -130,3 +130,4 @@ What we will do.
 What becomes easier, what becomes harder, and what follows from it.
 ```
 | [0094](0094-sidebar-modes-drafts-pins.md) | Settings › Appearance › Sidebar picks Inbox (default), by activity, or Traditional, which lists threads in a folder per `host/repo`, by name, No repo last, in denser rows; drafts, several at once, list on top, then pinned threads with a permanent pin that unpins, each under a thin line; thread, Project, and draft rows share one `RowCard` |
+| [0109](0109-thread-groups.md) | Thread groups are named, ordered lists of threads plxd keeps per computer behind `threadGroups`; four methods change them and each change is one `threadGroups.changed` event with every group; every thread's agent has `thread_group_*` tools; the sidebar lists them under the pins in both modes, where they fold, rename in place, and take dragged rows |

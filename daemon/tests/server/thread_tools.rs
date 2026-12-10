@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use parallax_protocol::methods::{
     AgentAccept, AgentEvents, AgentList, AgentSend, AgentWait, EventsSubscribe,
-    OrchestrationDispatch, TaskDelegate, ThreadDelete, ThreadList, ThreadStart,
+    OrchestrationDispatch, OrchestrationSubscribeShell, TaskDelegate, ThreadDelete, ThreadList,
+    ThreadStart,
 };
 use parallax_protocol::{
     AcceptId, AgentAcceptParams, AgentDelivery, AgentEventsParams, AgentListParams,
     AgentOutputItem, AgentSendParams, AgentStatus, AgentWaitParams, AgentWaitUntil, ErrorKind,
-    EventsSubscribeParams, OrchestrationCommand, ParallaxEvent, RepoId, RunId, TaskDelegateParams,
-    Thread, ThreadDeleteParams, ThreadListParams, TurnId,
+    EventsSubscribeParams, OrchestrationCommand, ParallaxEvent, RepoId, RunId,
+    SubscribeShellParams, TaskDelegateParams, Thread, ThreadDeleteParams, ThreadListParams, TurnId,
 };
 use plxd::backend::fake::Step;
 use plxd::mcp::thread::TOOLS;
@@ -202,6 +203,7 @@ async fn a_thread_launches_waits_on_reads_searches_and_messages_a_child() {
 /// `thread/list` returns them. A deleted group leaves its threads, and a deleted thread leaves
 /// its group.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines, reason = "one set of groups told step by step")]
 async fn a_thread_keeps_the_users_thread_groups() {
     let host = Host::start(temp_dir(), fake(echo()));
     let mut client = host.client().await;
@@ -305,6 +307,13 @@ async fn a_thread_keeps_the_users_thread_groups() {
         .await
         .unwrap();
     assert_eq!(listed.groups[1].threads, [me], "thread/list has them too");
+    let shell = client
+        .call::<OrchestrationSubscribeShell>(SubscribeShellParams { after_seq: None })
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap();
+    assert_eq!(shell.groups, listed.groups, "and so has the shell");
 
     // What can't be done says why.
     let refused = mcp

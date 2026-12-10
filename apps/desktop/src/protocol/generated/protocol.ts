@@ -13364,6 +13364,11 @@ export type ShellSnapshot = {
 	 * `pr.watches` events replace each part. Absent means none.
 	 */
 	waiting?: Array<RunWaiting>,
+	/**
+	 * The user's thread groups, in order, where plxd has `threadGroups`. Later
+	 * `threadGroups.changed` events replace them. Absent means none.
+	 */
+	groups?: Array<ThreadGroup>,
 };
 
 /**

@@ -53,6 +53,7 @@ import {
   type TailnetDevice,
   type Thread,
   type ThreadRun,
+  type ThreadGroup,
   type ThreadSnapshot,
 } from "../src/protocol/generated/protocol";
 import { createFixtures, HOME, ids, PARALLAX_PATH, uploadSeeds, type RunEvent } from "./fixtures";
@@ -256,6 +257,7 @@ const capabilities: Capabilities = Object.fromEntries(
     "projects",
     "threadAttention",
     "threadFork",
+    "threadGroups",
     "threadImport",
     "threadImportRemote",
     "threadLineage",
@@ -285,6 +287,32 @@ const connected: ConnectionState = {
 
 const db = createFixtures();
 let seq = 0;
+/** This computer's thread groups (0109): two to start, of threads by title. */
+let threadGroups: ThreadGroup[] = [
+  {
+    id: "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+    name: "Release 2.0",
+    titles: ["Tahoe icon variants", "Rate limit the attach endpoint", "Onboarding copy pass"],
+  },
+  {
+    id: "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e02",
+    name: "Reading list",
+    titles: ["Compare SSE vs WebSocket for plxd attach", "Benchmark the tokenizer"],
+  },
+].map(({ titles, ...group }) => ({
+  ...group,
+  threads: titles.flatMap((title) => db.threads.find((t) => t.title === title)?.id ?? []),
+  createdAt: new Date().toISOString(),
+}));
+/** Keeps `groups` as the thread groups and reports them, as every group method does. */
+function setThreadGroups(groups: ThreadGroup[]) {
+  threadGroups = groups;
+  emit({ kind: "threadGroups.changed", groups });
+  return { groups };
+}
+/** The groups with `threads` taken out of every one. */
+const ungrouped = (threads: string[]) =>
+  threadGroups.map((g) => ({ ...g, threads: g.threads.filter((t) => !threads.includes(t)) }));
 const logs = new Map<string, LoggedEvent[]>();
 const runOf = (id: string) => db.runs.find((r) => r.id === id);
 /** A run's scope, as its events carry it: its orchestrator, or its thread's repo entry. */
@@ -1144,7 +1172,30 @@ const handlers: { [M in Method]?: Handler<M> } = {
     return { run };
   },
 
-  "thread/list": () => ({ repos: db.repos, threads: db.threads, seq }),
+  "thread/list": () => ({ repos: db.repos, threads: db.threads, groups: threadGroups, seq }),
+  "threadGroup/create": (p) =>
+    threadGroups.some((g) => g.id === p.id)
+      ? { groups: threadGroups }
+      : setThreadGroups([
+          ...ungrouped(p.threads ?? []),
+          { id: p.id, name: p.name, threads: p.threads ?? [], createdAt: now() },
+        ]),
+  "threadGroup/update": (p) => {
+    const group = threadGroups.find((g) => g.id === p.group);
+    if (!group) return fail("no such thread group");
+    const rest = threadGroups.filter((g) => g !== group);
+    const at = p.index ?? threadGroups.indexOf(group);
+    return setThreadGroups(rest.toSpliced(at, 0, { ...group, ...(p.name && { name: p.name }) }));
+  },
+  "threadGroup/delete": (p) => setThreadGroups(threadGroups.filter((g) => g.id !== p.group)),
+  "thread/setGroup": (p) =>
+    setThreadGroups(
+      ungrouped(p.threads).map((g) =>
+        g.id === p.group
+          ? { ...g, threads: g.threads.toSpliced(p.index ?? g.threads.length, 0, ...p.threads) }
+          : g,
+      ),
+    ),
   "thread/start": (p) => {
     const orchestrator = p.orchestrator
       ? db.orchestrators.find((x) => x.id === p.orchestrator)
@@ -1277,6 +1328,8 @@ const handlers: { [M in Method]?: Handler<M> } = {
     const thread = db.threads.find((t) => t.id === p.runId);
     db.threads = db.threads.filter((t) => t.id !== p.runId);
     if (thread) emit({ kind: "thread.deleted", runId: p.runId, repo: thread.repo });
+    if (threadGroups.some((g) => g.threads.includes(p.runId)))
+      setThreadGroups(ungrouped([p.runId]));
     return {};
   },
   "thread/search": (p) => {
@@ -2517,6 +2570,7 @@ export const mockBridge: ParallaxBridge = {
         repos: known ? (deviceOf(hostId)?.repos?.(db.repos) ?? db.repos) : [],
         threads: known ? db.threads.filter((t) => own(t.id)) : [],
         runs,
+        groups: hostId === LOCAL ? threadGroups : [],
         requests: waiting(runs.map((r) => r.id)),
         waiting: runs.flatMap((r) =>
           background.get(r.id)?.length || watching.get(r.id)?.length

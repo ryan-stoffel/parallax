@@ -138,5 +138,29 @@
     "method": "threadGroup/delete",
     "params": { "group": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01" }
   },
-  { "jsonrpc": "2.0", "id": 6, "result": { "groups": [] } }
+  { "jsonrpc": "2.0", "id": 6, "result": { "groups": [] } },
+  { "jsonrpc": "2.0", "id": 7, "method": "orchestration/subscribeShell", "params": {} },
+  {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "subscription": "01a0f802-0000-7000-8000-000000000001",
+      "snapshot": {
+        "seq": 94,
+        "orchestrators": [],
+        "repos": [],
+        "threads": [],
+        "runs": [],
+        "requests": [],
+        "groups": [
+          {
+            "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+            "name": "Release 2.0",
+            "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"],
+            "createdAt": "2026-12-09T12:00:00Z"
+          }
+        ]
+      }
+    }
+  }
 ]
