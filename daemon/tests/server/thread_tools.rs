@@ -335,11 +335,17 @@ async fn a_thread_keeps_the_users_thread_groups() {
         .await;
     assert!(refused.contains("no thread group has id"), "{refused}");
 
-    // A deleted thread leaves its group, and a deleted group leaves its threads.
+    // A deleted thread leaves its group, which the watcher hears, and a deleted group leaves its
+    // threads.
     client
         .call::<ThreadDelete>(ThreadDeleteParams { run_id: other })
         .await
         .unwrap();
+    until(&mut watcher, |event| {
+        matches!(&event.event, ParallaxEvent::ThreadGroupsChanged { groups }
+            if groups[0].name == "Reading" && groups[0].threads.is_empty())
+    })
+    .await;
     let left = mcp
         .ok("thread_group_delete", json!({"group": release["id"]}))
         .await;

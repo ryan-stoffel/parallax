@@ -74,6 +74,26 @@ fn changed(db: &mut Tx) -> Result<Vec<ThreadGroup>, ErrorObject> {
     Ok(groups)
 }
 
+/// The groups as they stand, after appending `threadGroups.changed` if they aren't `before` any
+/// more. A change made elsewhere that can take a thread out of its group, as deleting it does,
+/// reads them first and ends with this.
+pub(crate) fn changed_since(
+    db: &mut Tx,
+    before: &[ThreadGroup],
+) -> Result<Vec<ThreadGroup>, ErrorObject> {
+    let after = groups(db)?;
+    if after != before {
+        db.stage(
+            jiff::Timestamp::now(),
+            None,
+            ParallaxEvent::ThreadGroupsChanged {
+                groups: after.clone(),
+            },
+        );
+    }
+    Ok(after)
+}
+
 /// Fails with `threadNotFound` unless every one of `threads` exists.
 fn check_threads(db: &Tx, threads: &[RunId]) -> Result<Vec<Uuid>, ErrorObject> {
     threads
@@ -196,9 +216,8 @@ pub(crate) async fn set_group(
         db.set_thread_group(&members, group.map(Uuid::from), index.map(|i| i as usize))
             .map_err(error)?;
         // A call that leaves every thread where it was appends nothing.
-        let after = groups(db)?;
         Ok(ThreadGroupsResult {
-            groups: if after == before { after } else { changed(db)? },
+            groups: changed_since(db, &before)?,
         })
     })
     .await

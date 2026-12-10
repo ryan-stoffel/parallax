@@ -148,10 +148,16 @@ export function GroupList({
     },
     onDragLeave: (e) => left(item.key, e),
     onDrop: (e) => {
-      if (!moving || !takes(s, e) || moving === item) return;
+      if (!moving || !takes(s, e)) return;
       e.preventDefault();
       e.stopPropagation();
-      onPlace(moving, s, placeIn(s.group, moving.thread.id, item.thread.id, edgeOf(e) === "after"));
+      // Dropped back on its own row, it stays where it was.
+      if (moving !== item)
+        onPlace(
+          moving,
+          s,
+          placeIn(s.group, moving.thread.id, item.thread.id, edgeOf(e) === "after"),
+        );
       clear();
     },
   });

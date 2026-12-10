@@ -1809,10 +1809,18 @@ export function ThreadList({
   };
   // With nothing left, Today is blank (PLX-1043); a search that finds nothing says so.
   const threadList = () => {
-    const empty = draftRows.length === 0 && todayRows.length === 0 && !groups?.length;
+    const empty =
+      draftRows.length === 0 &&
+      todayRows.length === 0 &&
+      !groups?.length &&
+      !groupSections.some((g) => g.rows.length > 0);
     return (
       // It fills the space left, so a pinned, archived, or snoozed thread can drop anywhere in it.
-      <div {...listZone} className={`flex-1 rounded-lg transition-colors ${listLook}`}>
+      // A thread dragged out of a group always has room to drop, with every thread in a group too.
+      <div
+        {...listZone}
+        className={`flex-1 rounded-lg transition-colors ${listLook} ${moving && leavesGroup(moving) ? "min-h-12" : ""}`}
+      >
         <ul aria-label={t("Threads")} className={cardGap}>
           {groups ? groupList(groups) : topThreads.map((i) => rowOf(i))}
         </ul>
