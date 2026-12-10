@@ -40,6 +40,7 @@ pub mod computer;
 pub mod delegation;
 pub mod device;
 pub mod files;
+pub mod groups;
 pub mod html;
 pub mod land;
 pub mod memory;

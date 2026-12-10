@@ -15,7 +15,8 @@
 //! through `agent/start` with itself as their orchestrator thread, so they show in the
 //! orchestrator's Agents panel, run as threads that ask through the inbox, in the orchestrator's
 //! mode, and `thread_list` lists its orchestrator's runs, each once. Every caller also gets
-//! [`super::device`]'s tools (PLX-640), [`super::triggers`]', and [`super::delegation`]'s (0063).
+//! [`super::device`]'s tools (PLX-640), [`super::triggers`]', [`super::groups`]' (0109), and
+//! [`super::delegation`]'s (0063).
 //!
 //! `linked_computers` lists the user's other computers, and `thread_launch`, `thread_list`,
 //! `thread_read`, `thread_wait`, `thread_send`, and `thread_interrupt` take a `computer` (0101),
@@ -205,6 +206,7 @@ impl Tools for Server {
             super::preview::TOOLS,
             device::TOOLS,
             super::triggers::TOOLS,
+            super::groups::TOOLS,
             super::delegation::TOOLS,
             super::COMPUTER_TOOLS,
         ]
@@ -227,6 +229,7 @@ impl Tools for Server {
             list.extend(super::preview::definitions());
             list.extend(device::definitions());
             list.extend(super::triggers::definitions());
+            list.extend(super::groups::definitions());
             list.extend(super::delegation::definitions());
             #[cfg(target_os = "macos")]
             list.extend(super::computer::definitions());
@@ -254,6 +257,11 @@ impl Tools for Server {
         }
         if super::triggers::TOOLS.contains(&name) {
             return super::triggers::call(&self.binding, name, arguments)
+                .await
+                .map(Reply::from);
+        }
+        if super::groups::TOOLS.contains(&name) {
+            return super::groups::call(&self.binding, name, arguments)
                 .await
                 .map(Reply::from);
         }

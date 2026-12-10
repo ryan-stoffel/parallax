@@ -265,6 +265,10 @@ fn level(method: RequestName) -> Level {
         | M::ThreadUpdate
         | M::ThreadDelete
         | M::ThreadSetProject
+        | M::ThreadGroupCreate
+        | M::ThreadGroupUpdate
+        | M::ThreadGroupDelete
+        | M::ThreadSetGroup
         | M::ThreadMergeBack
         | M::ProjectCreate
         | M::ProjectDelete
