@@ -7,14 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use parallax_protocol::methods::{
-    AgentAccept, AgentEvents, AgentList, AgentSend, AgentWait, OrchestrationDispatch, TaskDelegate,
-    ThreadDelete, ThreadList, ThreadStart,
+    AgentAccept, AgentEvents, AgentList, AgentSend, AgentWait, EventsSubscribe,
+    OrchestrationDispatch, OrchestrationSubscribeShell, TaskDelegate, ThreadDelete, ThreadList,
+    ThreadStart,
 };
 use parallax_protocol::{
     AcceptId, AgentAcceptParams, AgentDelivery, AgentEventsParams, AgentListParams,
     AgentOutputItem, AgentSendParams, AgentStatus, AgentWaitParams, AgentWaitUntil, ErrorKind,
-    OrchestrationCommand, ParallaxEvent, RepoId, RunId, TaskDelegateParams, Thread,
-    ThreadDeleteParams, ThreadListParams, TurnId,
+    EventsSubscribeParams, OrchestrationCommand, ParallaxEvent, RepoId, RunId,
+    SubscribeShellParams, TaskDelegateParams, Thread, ThreadDeleteParams, ThreadListParams, TurnId,
 };
 use plxd::backend::fake::Step;
 use plxd::mcp::thread::TOOLS;
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
-use crate::agents::{Conn, Host, end_turn, fake, init, real_repo, send_params, text};
+use crate::agents::{Conn, Host, end_turn, fake, init, real_repo, send_params, text, until};
 use crate::mcp::{Mcp, every_callers_tools, mcp_command};
 use crate::support::{PATIENCE, temp_dir};
 use crate::threads::start_params;
@@ -192,6 +193,175 @@ async fn a_thread_launches_waits_on_reads_searches_and_messages_a_child() {
     let found: Vec<&Value> = found["threads"].as_array().unwrap().iter().collect();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["runId"], child.to_string());
+    host.server.stop().await;
+}
+
+/// 0109: an agent keeps the user's thread groups with its tools, as the user does with drags. Each
+/// change reaches a subscribed client as one `threadGroups.changed` with every group, and
+/// `thread/list` returns them. A deleted group leaves its threads, and a deleted thread leaves
+/// its group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines, reason = "one set of groups told step by step")]
+async fn a_thread_keeps_the_users_thread_groups() {
+    let host = Host::start(temp_dir(), fake(echo()));
+    let mut client = host.client().await;
+    let repos = temp_dir();
+    let (me, repo) = caller(&mut client, &repos).await;
+    let other = client
+        .call::<ThreadStart>(start_params(Some(repo), "Write the notes."))
+        .await
+        .unwrap()
+        .run
+        .id;
+    let mut watcher = host.client().await;
+    let seq = watcher
+        .call::<ThreadList>(ThreadListParams {})
+        .await
+        .unwrap()
+        .seq;
+    watcher
+        .call::<EventsSubscribe>(EventsSubscribeParams {
+            after: seq,
+            project: None,
+            run: None,
+            shell: false,
+        })
+        .await
+        .unwrap();
+    let mut mcp = tools(&host, me).await;
+    let names = |groups: &Value| -> Vec<(String, Vec<String>)> {
+        let groups = groups.as_array().unwrap().iter();
+        groups
+            .map(|group| {
+                let threads = group["threads"].as_array().unwrap().iter();
+                (
+                    group["name"].as_str().unwrap().to_owned(),
+                    threads.map(|t| t.as_str().unwrap().to_owned()).collect(),
+                )
+            })
+            .collect()
+    };
+    let (me_id, other_id) = (me.to_string(), other.to_string());
+
+    let release = mcp
+        .ok(
+            "thread_group_create",
+            json!({"name": " Release ", "threads": [me]}),
+        )
+        .await;
+    assert_eq!(release["name"], "Release", "its name is trimmed");
+    let research = mcp
+        .ok("thread_group_create", json!({"name": "Research"}))
+        .await;
+    // The watcher got every group with the first change, not a change to merge.
+    let seen = until(&mut watcher, |event| {
+        matches!(&event.event, ParallaxEvent::ThreadGroupsChanged { groups } if groups.len() == 2)
+    })
+    .await;
+    let ParallaxEvent::ThreadGroupsChanged { groups } = &seen.last().unwrap().event else {
+        unreachable!()
+    };
+    assert_eq!(groups[0].threads, [me]);
+
+    // A thread is in one group: joining Research first, it leaves Release.
+    let set = mcp
+        .ok(
+            "thread_group_set",
+            json!({"threads": [other], "group": release["id"]}),
+        )
+        .await;
+    assert_eq!(names(&set)[0].1, [me_id.clone(), other_id.clone()]);
+    let set = mcp
+        .ok(
+            "thread_group_set",
+            json!({"threads": [other], "group": research["id"], "index": 0}),
+        )
+        .await;
+    assert_eq!(
+        names(&set),
+        [
+            ("Release".to_owned(), vec![me_id.clone()]),
+            ("Research".to_owned(), vec![other_id.clone()]),
+        ]
+    );
+
+    let moved = mcp
+        .ok(
+            "thread_group_update",
+            json!({"group": research["id"], "name": "Reading", "index": 0}),
+        )
+        .await;
+    assert_eq!(moved["name"], "Reading");
+    let listed = mcp.ok("thread_group_list", json!({})).await;
+    assert_eq!(
+        names(&listed),
+        [
+            ("Reading".to_owned(), vec![other_id]),
+            ("Release".to_owned(), vec![me_id.clone()]),
+        ]
+    );
+    let listed = client
+        .call::<ThreadList>(ThreadListParams {})
+        .await
+        .unwrap();
+    assert_eq!(listed.groups[1].threads, [me], "thread/list has them too");
+    let shell = client
+        .call::<OrchestrationSubscribeShell>(SubscribeShellParams { after_seq: None })
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap();
+    assert_eq!(shell.groups, listed.groups, "and so has the shell");
+
+    // What can't be done says why.
+    let refused = mcp
+        .refused("thread_group_update", json!({"group": release["id"]}))
+        .await;
+    assert!(refused.contains("give a name or an index"), "{refused}");
+    let refused = mcp
+        .refused(
+            "thread_group_set",
+            json!({"threads": [RunId::generate()], "group": release["id"]}),
+        )
+        .await;
+    assert!(refused.contains("no thread has run id"), "{refused}");
+    let refused = mcp
+        .refused(
+            "thread_group_set",
+            json!({"threads": [me], "group": RunId::generate()}),
+        )
+        .await;
+    assert!(refused.contains("no thread group has id"), "{refused}");
+    let child = mcp
+        .ok(
+            "thread_launch",
+            json!({"prompt": "Write the notes.", "backend": "fake"}),
+        )
+        .await;
+    let refused = mcp
+        .refused(
+            "thread_group_set",
+            json!({"threads": [id(&child)], "group": release["id"]}),
+        )
+        .await;
+    assert!(refused.contains("another thread started"), "{refused}");
+
+    // A deleted thread leaves its group, which the watcher hears, and a deleted group leaves its
+    // threads.
+    client
+        .call::<ThreadDelete>(ThreadDeleteParams { run_id: other })
+        .await
+        .unwrap();
+    until(&mut watcher, |event| {
+        matches!(&event.event, ParallaxEvent::ThreadGroupsChanged { groups }
+            if groups[0].name == "Reading" && groups[0].threads.is_empty())
+    })
+    .await;
+    let left = mcp
+        .ok("thread_group_delete", json!({"group": release["id"]}))
+        .await;
+    assert_eq!(names(&left), [("Reading".to_owned(), vec![])]);
+    assert_eq!(thread(&mut client, me).await.id, me);
     host.server.stop().await;
 }
 

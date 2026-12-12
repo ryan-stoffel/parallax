@@ -182,6 +182,7 @@ pub(crate) fn run_of(event: &ParallaxEvent) -> Option<RunId> {
         | ParallaxEvent::ThreadStarted { .. }
         | ParallaxEvent::ThreadUpdated { .. }
         | ParallaxEvent::ThreadDeleted { .. }
+        | ParallaxEvent::ThreadGroupsChanged { .. }
         | ParallaxEvent::Unknown => None,
     }
 }

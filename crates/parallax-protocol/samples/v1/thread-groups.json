@@ -1,0 +1,166 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "threadGroup/create",
+    "params": {
+      "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "name": "Release",
+      "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "groups": [
+        {
+          "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+          "name": "Release",
+          "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"],
+          "createdAt": "2026-12-09T12:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "events/event",
+    "params": {
+      "subscription": "01a0d5c0-0a1b-7c2d-8e3f-4a5b6c7d8e01",
+      "seq": 90,
+      "time": "2026-12-09T12:00:00Z",
+      "event": {
+        "kind": "threadGroups.changed",
+        "groups": [
+          {
+            "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+            "name": "Release",
+            "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"],
+            "createdAt": "2026-12-09T12:00:00Z"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "threadGroup/update",
+    "params": {
+      "group": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "name": "Release 2.0",
+      "index": 0
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "groups": [
+        {
+          "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+          "name": "Release 2.0",
+          "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"],
+          "createdAt": "2026-12-09T12:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "thread/setGroup",
+    "params": {
+      "threads": ["01a0f802-3a4b-7c5d-8e6f-7a8b9c0d1e03"],
+      "group": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "index": 0
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "groups": [
+        {
+          "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+          "name": "Release 2.0",
+          "threads": [
+            "01a0f802-3a4b-7c5d-8e6f-7a8b9c0d1e03",
+            "01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"
+          ],
+          "createdAt": "2026-12-09T12:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "thread/setGroup",
+    "params": { "threads": ["01a0f802-3a4b-7c5d-8e6f-7a8b9c0d1e03"] }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {
+      "groups": [
+        {
+          "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+          "name": "Release 2.0",
+          "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"],
+          "createdAt": "2026-12-09T12:00:00Z"
+        }
+      ]
+    }
+  },
+  { "jsonrpc": "2.0", "id": 5, "method": "thread/list", "params": {} },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": {
+      "repos": [],
+      "threads": [],
+      "groups": [
+        {
+          "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+          "name": "Release 2.0",
+          "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"],
+          "createdAt": "2026-12-09T12:00:00Z"
+        }
+      ],
+      "seq": 93
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "method": "threadGroup/delete",
+    "params": { "group": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01" }
+  },
+  { "jsonrpc": "2.0", "id": 6, "result": { "groups": [] } },
+  { "jsonrpc": "2.0", "id": 7, "method": "orchestration/subscribeShell", "params": {} },
+  {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "result": {
+      "subscription": "01a0f802-0000-7000-8000-000000000001",
+      "snapshot": {
+        "seq": 94,
+        "orchestrators": [],
+        "repos": [],
+        "threads": [],
+        "runs": [],
+        "requests": [],
+        "groups": [
+          {
+            "id": "01a0f800-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+            "name": "Release 2.0",
+            "threads": ["01a0f801-2a3b-7c4d-8e5f-6a7b8c9d0e02"],
+            "createdAt": "2026-12-09T12:00:00Z"
+          }
+        ]
+      }
+    }
+  }
+]

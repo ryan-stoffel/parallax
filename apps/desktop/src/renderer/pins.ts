@@ -68,6 +68,9 @@ export const todayFolded = stored<string[]>("parallax:todayFolded", [], strings)
 /** The Folders sidebar's folders folded shut, by folder key (`host/repo`, 0094). */
 export const folderFolded = stored<string[]>("parallax:folderFolded", [], strings);
 
+/** The thread groups folded shut, by group key (`host/group`, 0109). */
+export const threadGroupFolded = stored<string[]>("parallax:threadGroupFolded", [], strings);
+
 /** The favorites: pinned threads moved up into their squares, by key. */
 export const pinFavorites = stored<string[]>("parallax:pinFavorites", [], strings);
 

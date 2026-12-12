@@ -114,6 +114,7 @@ mod spawn;
 mod store;
 pub mod tailnet;
 mod terminals;
+mod thread_groups;
 mod threads;
 pub mod transport;
 pub mod tui;

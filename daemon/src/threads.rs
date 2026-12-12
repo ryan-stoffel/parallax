@@ -356,12 +356,12 @@ pub(crate) fn wake_run(
 
 /// `thread/list`.
 pub(crate) async fn list(daemon: &Arc<Daemon>) -> Result<ThreadListResult, ErrorObject> {
-    let ((repos, threads), seq) = daemon
+    let ((repos, threads, groups), seq) = daemon
         .reader
         .snapshot(&CancellationToken::new(), |db| {
             let repos = db.list_repos().map_err(|e| store_error(&e))?;
             let threads = db.list_threads().map_err(|e| store_error(&e))?;
-            Ok((repos, threads))
+            Ok((repos, threads, crate::thread_groups::groups(db)?))
         })
         .await?;
     Ok(ThreadListResult {
@@ -370,6 +370,7 @@ pub(crate) async fn list(daemon: &Arc<Daemon>) -> Result<ThreadListResult, Error
             .map(repo_entry)
             .collect::<Result<_, _>>()?,
         threads: threads.iter().map(thread_entry).collect::<Result<_, _>>()?,
+        groups,
         seq,
     })
 }

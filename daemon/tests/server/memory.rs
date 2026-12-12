@@ -117,6 +117,7 @@ async fn names(mcp: &mut Mcp) -> Vec<String> {
         plxd::mcp::preview::TOOLS,
         plxd::mcp::device::TOOLS,
         plxd::mcp::triggers::TOOLS,
+        plxd::mcp::groups::TOOLS,
         plxd::mcp::delegation::TOOLS,
         plxd::mcp::COMPUTER_TOOLS,
     ]

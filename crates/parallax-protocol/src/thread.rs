@@ -27,7 +27,7 @@ use crate::id::uuid_v7_id;
 use crate::peer::RemoteThreadRef;
 use crate::{
     AccountChoice, AgentEffort, AgentOutputItem, AgentPermission, AgentRun, ChosenIcon,
-    PromptImage, RunId, ScopeId, TurnId,
+    PromptImage, RunId, ScopeId, ThreadGroup, TurnId,
 };
 
 /// The longest title `thread/start` and `thread/update` take, in bytes once trimmed (0041).
@@ -378,6 +378,11 @@ pub struct ThreadListResult {
     pub repos: Vec<Repo>,
     /// Every thread, oldest first.
     pub threads: Vec<Thread>,
+    /// Every thread group, in order (0109), behind `threadGroups`. Absent from a plxd without
+    /// it, and when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ThreadGroup>>", optional)]
+    pub groups: Vec<ThreadGroup>,
     /// The event log's `seq` from before the list was read. Subscribe to host-level events with
     /// `after` set to it. The list may already reflect some events after it, and replaying them is
     /// harmless.

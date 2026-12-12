@@ -132,6 +132,10 @@ use crate::{
     GuestSubscribeResult, GuestSuggestParams, GuestSuggestResult, GuestSuggestionParams,
 };
 use crate::{
+    ThreadGroupCreateParams, ThreadGroupDeleteParams, ThreadGroupUpdateParams, ThreadGroupsResult,
+    ThreadSetGroupParams,
+};
+use crate::{
     ThreadRemoteControlOriginParams, ThreadRemoteControlOriginResult, ThreadRemoteControlParams,
     ThreadRemoteControlResult,
 };
@@ -577,6 +581,16 @@ method_table! {
         /// `thread/setProject`: adds threads to a Project, or takes them out of one, leaving where
         /// each works as it is (0090). Gated on the `projectThreads` capability.
         ThreadSetProject = "thread/setProject": ThreadSetProjectParams => ThreadSetProjectResult;
+        /// `threadGroup/create`: makes a thread group, idempotent on its client-generated id
+        /// (0109). Gated on the `threadGroups` capability, like every method below through
+        /// `thread/setGroup`, each of which answers with every group as it stands.
+        ThreadGroupCreate = "threadGroup/create": ThreadGroupCreateParams => ThreadGroupsResult;
+        /// `threadGroup/update`: renames a thread group, or moves it among the groups.
+        ThreadGroupUpdate = "threadGroup/update": ThreadGroupUpdateParams => ThreadGroupsResult;
+        /// `threadGroup/delete`: deletes a thread group, leaving its threads in no group.
+        ThreadGroupDelete = "threadGroup/delete": ThreadGroupDeleteParams => ThreadGroupsResult;
+        /// `thread/setGroup`: puts threads in a group at a place, or takes them out of theirs.
+        ThreadSetGroup = "thread/setGroup": ThreadSetGroupParams => ThreadGroupsResult;
         /// `thread/delete`: deletes a normal thread with its run, worktree, and stored events,
         /// stopping its CLI first if it runs.
         ThreadDelete = "thread/delete": ThreadDeleteParams => ThreadDeleteResult;

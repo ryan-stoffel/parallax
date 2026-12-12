@@ -708,11 +708,16 @@ fn a_new_orchestrator_run_takes_over_its_thread() {
         )
         .unwrap();
 
+    let group = Uuid::now_v7();
+    store.add_thread_group(group, "Release").unwrap();
+    store.set_thread_group(&[old], Some(group), None).unwrap();
+
     let (thread, before) = store.create_orchestrator_thread(new, orchestrator).unwrap();
     assert_eq!(
         (thread.orchestrator_id, thread.project_id),
         (Some(orchestrator), Some(project))
     );
+    assert_eq!(store.thread_groups().unwrap()[0].threads, [new]);
     let before = before.unwrap();
     assert_eq!(
         (before.orchestrator_id, before.project_id, before.pinned),
@@ -726,4 +731,67 @@ fn a_new_orchestrator_run_takes_over_its_thread() {
     assert!(store.wake_thread(new, "{}").unwrap().is_none());
     store.set_thread_archived(old, true).unwrap();
     assert!(store.wake_thread(old, "{}").unwrap().is_none());
+}
+
+/// Groups and their threads keep the order they're placed in (0109). A thread is in one group at
+/// a time, and a deleted thread or group takes its places with it.
+#[test]
+fn thread_groups_keep_their_order_and_their_threads_order() {
+    let (_dir, mut store) = open();
+    let repo = store
+        .add_repo(Uuid::now_v7(), &repo_fields("/Users/me/src/parallax"))
+        .unwrap();
+    let threads: [Uuid; 3] = std::array::from_fn(|_| {
+        let id = Uuid::now_v7();
+        let lineage = ThreadFields {
+            forked_from: None,
+            title: None,
+        };
+        store
+            .create_thread_run(id, repo.id, &run_fields(repo.id), &state(), None, &lineage)
+            .unwrap();
+        id
+    });
+    let [a, b, c] = threads;
+    let [first, second] = [Uuid::now_v7(), Uuid::now_v7()];
+    store.add_thread_group(first, "Release").unwrap();
+    store.add_thread_group(second, "Research").unwrap();
+    let order = |store: &Store| -> Vec<(Uuid, Vec<Uuid>)> {
+        let groups = store.thread_groups().unwrap();
+        groups.into_iter().map(|g| (g.id, g.threads)).collect()
+    };
+
+    store.set_thread_group(&[a, b], Some(first), None).unwrap();
+    store.set_thread_group(&[c], Some(first), Some(0)).unwrap();
+    assert_eq!(order(&store), [(first, vec![c, a, b]), (second, vec![])]);
+
+    // Within its group, a thread's index counts the others.
+    store.set_thread_group(&[c], Some(first), Some(1)).unwrap();
+    assert_eq!(order(&store)[0].1, [a, c, b]);
+
+    // Into another group, it leaves the first.
+    store.set_thread_group(&[a], Some(second), Some(9)).unwrap();
+    assert_eq!(order(&store), [(first, vec![c, b]), (second, vec![a])]);
+
+    assert!(store.move_thread_group(second, 0).unwrap());
+    assert!(!store.move_thread_group(second, 0).unwrap());
+    assert!(store.rename_thread_group(second, "Reading").unwrap());
+    assert_eq!(
+        store.thread_group_name(second).unwrap().as_deref(),
+        Some("Reading")
+    );
+    assert_eq!(order(&store), [(second, vec![a]), (first, vec![c, b])]);
+
+    store.set_thread_group(&[b], None, None).unwrap();
+    assert!(store.delete_thread(c).unwrap());
+    assert_eq!(order(&store), [(second, vec![a]), (first, vec![])]);
+
+    assert!(store.delete_thread_group(second).unwrap());
+    assert!(!store.delete_thread_group(second).unwrap());
+    assert_eq!(order(&store), [(first, vec![])]);
+    assert!(store.get_thread(a).unwrap().is_some(), "its threads stay");
+    assert!(
+        store.set_thread_group(&[a], Some(second), None).is_err(),
+        "a deleted group takes no threads"
+    );
 }

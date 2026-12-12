@@ -754,6 +754,10 @@ fn detach(release: bool) -> Vec<Effect> {
 /// Applies `change` to `thread`'s rows and stages its events.
 fn apply(db: &mut Tx, thread: Uuid, change: Change) -> Result<(), ErrorObject> {
     let error = |error| store_error(&error);
+    // A deleted thread leaves its thread group (0109), which the clients hear of.
+    let groups = matches!(change, Change::Delete { .. } | Change::DeleteOrchestrator)
+        .then(|| crate::thread_groups::groups(db))
+        .transpose()?;
     match change {
         Change::Create(new) => {
             let NewRows {
@@ -825,6 +829,9 @@ fn apply(db: &mut Tx, thread: Uuid, change: Change) -> Result<(), ErrorObject> {
                 },
             );
         }
+    }
+    if let Some(before) = groups {
+        crate::thread_groups::changed_since(db, &before)?;
     }
     Ok(())
 }

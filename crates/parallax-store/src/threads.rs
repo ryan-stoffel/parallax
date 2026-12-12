@@ -609,8 +609,8 @@ impl Store {
 
     /// Makes run `id`, which must exist, orchestrator `orchestrator`'s thread (0093): a thread row
     /// in the orchestrator, as its children's are, with orchestration on. The thread that had it,
-    /// from a run this one replaces, keeps its row with orchestration off, and moves its Project
-    /// and pin to the new one. Returns the new thread, and the old one when there was one.
+    /// from a run this one replaces, keeps its row with orchestration off, and moves its Project,
+    /// pin, and place in a thread group to the new one. Returns the new thread, and the old one when there was one.
     ///
     /// # Errors
     ///
@@ -657,6 +657,13 @@ impl Store {
                 pinned
             ],
         )?;
+        // Its place in a thread group (0109) moves too.
+        if let Some(old) = &before {
+            tx.execute(
+                "UPDATE thread_group_members SET thread_id = ?2 WHERE thread_id = ?1",
+                params![old, id.to_string()],
+            )?;
+        }
         let thread = fetch_thread(&tx, id)?.ok_or(StoreError::NotFound { id })?;
         let before = before
             .map(|old| fetch_thread(&tx, Uuid::parse_str(&old)?))

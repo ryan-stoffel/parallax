@@ -23,7 +23,7 @@ use ts_rs::TS;
 
 use crate::{
     AccountChoice, AgentBackgroundTask, AgentEffort, AgentPermission, AgentRun, LoggedEvent,
-    Orchestrator, PromptImage, Repo, RunId, SubscriptionId, Thread, TurnId,
+    Orchestrator, PromptImage, Repo, RunId, SubscriptionId, Thread, ThreadGroup, TurnId,
 };
 
 /// The most events a resume replays before it sends a snapshot instead.
@@ -394,6 +394,11 @@ pub struct ShellSnapshot {
     /// `pr.watches` events replace each part. Absent means none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<RunWaiting>,
+    /// The user's thread groups, in order, where plxd has `threadGroups`. Later
+    /// `threadGroups.changed` events replace them. Absent means none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ThreadGroup>>", optional)]
+    pub groups: Vec<ThreadGroup>,
 }
 
 /// What one run's agent waits on (PLX-777): background tasks, pull request watches, or both.

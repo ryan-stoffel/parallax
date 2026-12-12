@@ -1,5 +1,5 @@
 import { t } from "i18next";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import type { RpcError } from "../preload/bridge";
 import { ErrorCodes } from "../protocol/generated/protocol";
@@ -23,6 +23,8 @@ import type {
   RepoUpdateParams,
   RunWaiting,
   Thread,
+  ThreadGroup as UserGroup,
+  ThreadGroupsResult,
   ParallaxEvent,
 } from "../protocol/generated/protocol";
 import { describeError } from "./errors";
@@ -45,6 +47,8 @@ export interface ThreadsState {
   orchestrators: Orchestrator[];
   repos: Repo[];
   threads: Thread[];
+  /** The user's thread groups, in order, each with its threads in order (0109). */
+  threadGroups: UserGroup[];
   /**
    * By run id: a thread's own title from plxd (0041), or else its run's (`titleOf`). Runs with no
    * thread, such as an orchestrator's, have their run's.
@@ -163,6 +167,7 @@ export const emptyThreads: ThreadsState = {
   orchestrators: [],
   repos: [],
   threads: [],
+  threadGroups: [],
   titles: {},
   runs: {},
   approvals: {},
@@ -201,6 +206,7 @@ export type ThreadsAction =
       threads: Thread[];
       runs: AgentRun[];
       waiting?: RunWaiting[];
+      groups?: UserGroup[];
     }
   | { type: "runs"; runs: AgentRun[] }
   /** An orchestrator's new orchestrator, which no host-level event announces (0024). */
@@ -219,6 +225,7 @@ export function threadsReducer(state: ThreadsState, action: ThreadsAction): Thre
         orchestrators: action.orchestrators,
         repos: action.repos,
         threads: action.threads,
+        threadGroups: action.groups ?? [],
         titles: withThreadTitles(titlesOf(action.runs), action.threads),
         runs: byId(action.runs),
         approvals: {},
@@ -312,6 +319,8 @@ export function threadsReducer(state: ThreadsState, action: ThreadsAction): Thre
         }
         case "thread.deleted":
           return { ...state, threads: state.threads.filter((t) => t.id !== e.runId) };
+        case "threadGroups.changed":
+          return { ...state, threadGroups: e.groups };
         case "agent.background":
           return {
             ...state,
@@ -815,7 +824,27 @@ export interface ThreadsView {
    * (0090). Resolves to an error message, or undefined.
    */
   setProject: (threads: string[], project?: string) => Promise<string | undefined>;
+  /**
+   * Makes a thread group holding `threads`, in order (0109). Reuse `id` with the same name to
+   * retry. Resolves to an error message, or undefined.
+   */
+  createGroup: (id: string, name: string, threads?: string[]) => Promise<string | undefined>;
+  /** Renames a thread group or moves it to `index` among the groups. */
+  updateGroup: (
+    group: string,
+    change: { name?: string; index?: number },
+  ) => Promise<string | undefined>;
+  /** Deletes a thread group. Its threads stay. */
+  removeGroup: (group: string) => Promise<string | undefined>;
+  /**
+   * Puts threads in a group, at `index` among its threads or else at its end, or with no `group`
+   * takes them out of theirs.
+   */
+  setGroup: (threads: string[], group?: string, index?: number) => Promise<string | undefined>;
 }
+
+/** A request's answer: its result, or plxd's error. */
+type Answer<T> = { result: T } | { error: RpcError };
 
 export type RepoChange = Omit<RepoUpdateParams, "repo">;
 
@@ -930,9 +959,9 @@ export function useThreads(
         return setError(old ? undefined : message.error.message);
       }
       if (message.type === "snapshot") {
-        const { orchestrators, repos, threads, runs, requests, waiting } = message.snapshot;
+        const { orchestrators, repos, threads, runs, requests, waiting, groups } = message.snapshot;
         quiet.clear();
-        dispatch({ type: "snapshot", orchestrators, repos, threads, runs, waiting });
+        dispatch({ type: "snapshot", orchestrators, repos, threads, runs, waiting, groups });
         dispatch({ type: "approvals", events: requests });
         setError(undefined);
         setOutdated(false);
@@ -958,6 +987,16 @@ export function useThreads(
       stop();
     };
   }, [hostId, watchKey, failed]);
+
+  // Each thread group method answers with every group as it now stands (0109).
+  const group = useCallback((answer: Answer<ThreadGroupsResult>) => {
+    if ("error" in answer) return describeError(answer.error);
+    dispatch({
+      type: "event",
+      event: { kind: "threadGroups.changed", groups: answer.result.groups },
+    });
+    return undefined;
+  }, []);
 
   // Each applies its own answer at once; the matching event repeats it harmlessly.
   const actions = useMemo(
@@ -1165,8 +1204,25 @@ export function useThreads(
           dispatch({ type: "event", event: { kind: "thread.updated", thread } });
         return undefined;
       },
+
+      createGroup: async (id: string, name: string, threads: string[] = []) =>
+        group(await window.parallax.request(hostId, "threadGroup/create", { id, name, threads })),
+      updateGroup: async (id: string, change: { name?: string; index?: number }) =>
+        group(
+          await window.parallax.request(hostId, "threadGroup/update", { group: id, ...change }),
+        ),
+      removeGroup: async (id: string) =>
+        group(await window.parallax.request(hostId, "threadGroup/delete", { group: id })),
+      setGroup: async (threads: string[], id?: string, index?: number) =>
+        group(
+          await window.parallax.request(hostId, "thread/setGroup", {
+            threads,
+            ...(id && { group: id }),
+            ...(index !== undefined && { index }),
+          }),
+        ),
     }),
-    [hostId, approvals, naming, titleInstructions],
+    [hostId, approvals, naming, titleInstructions, group],
   );
 
   // One object per change, so a parent can keep it and compare.
@@ -1225,4 +1281,8 @@ export const idleThreads: ThreadsView = {
   createProject: async () => notConnected(),
   removeProject: async () => notConnected(),
   setProject: async () => notConnected(),
+  createGroup: async () => notConnected(),
+  updateGroup: async () => notConnected(),
+  removeGroup: async () => notConnected(),
+  setGroup: async () => notConnected(),
 };
