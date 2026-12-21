@@ -121,6 +121,7 @@ import {
 } from "./attention";
 import { AttentionBadge, RingingAlarmMark } from "./AttentionMark";
 import { locale } from "./locale";
+import { SnoozePicker } from "./SnoozePicker";
 import { AutonomyChoice } from "./OrchestratorPermission";
 import { resumeTime } from "./ResumeCard";
 import { ConnectionStatus } from "./ConnectionStatus";
@@ -3706,7 +3707,8 @@ function ThreadRow({
   const projectMenu = useRef<HTMLDivElement>(null);
   const snoozeMenu = useRef<HTMLDivElement>(null);
   const actions = useRef<HTMLButtonElement>(null);
-  const [custom, setCustom] = useState("");
+  // Set while the snooze menu shows its calendar in place of its choices.
+  const [picking, setPicking] = useState(false);
   // Each menu's items render only while it's open: set before it shows, so its first item takes
   // focus, and cleared once it has hidden, so focus goes back to its button.
   const [snoozeOpen, setSnoozeOpen] = useState(false);
@@ -3960,9 +3962,23 @@ function ThreadRow({
           align="end"
           className="min-w-56 p-1"
           onBeforeToggle={(e) => e.newState === "open" && setSnoozeOpen(true)}
-          onClose={() => setSnoozeOpen(false)}
+          onClose={() => {
+            setSnoozeOpen(false);
+            setPicking(false);
+          }}
         >
-          {snoozeOpen && (
+          {snoozeOpen && picking && (
+            <SnoozePicker
+              onPick={(until) => choose(() => onSnooze(until))()}
+              onBack={() => {
+                setPicking(false);
+                requestAnimationFrame(() =>
+                  snoozeMenu.current?.querySelector<HTMLElement>("[data-pick-date]")?.focus(),
+                );
+              }}
+            />
+          )}
+          {snoozeOpen && !picking && (
             <>
               {snoozeChoices().map((c) => (
                 <button
@@ -3979,29 +3995,16 @@ function ThreadRow({
                 </button>
               ))}
               <div className="my-1 h-px bg-border" />
-              <form
-                className="flex items-center gap-1 px-1 py-0.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const until = new Date(custom);
-                  if (!Number.isNaN(until.getTime())) choose(() => onSnooze(until))();
-                }}
+              <button
+                type="button"
+                role="menuitem"
+                data-pick-date
+                className={menuItem}
+                onClick={() => setPicking(true)}
               >
-                <input
-                  type="datetime-local"
-                  aria-label={t("Snooze until")}
-                  value={custom}
-                  onChange={(e) => setCustom(e.target.value)}
-                  className="min-w-0 flex-1 rounded-md bg-hover px-1.5 py-1 text-meta [color-scheme:inherit]"
-                />
-                <button
-                  type="submit"
-                  disabled={!custom}
-                  className="rounded-md px-2 py-1 text-meta hover:bg-hover disabled:opacity-50"
-                >
-                  {t("Custom")}
-                </button>
-              </form>
+                <CalendarClock aria-hidden className="text-muted-foreground" />
+                {t("Pick a date and time")}
+              </button>
               {snoozedNow && (
                 <button
                   type="button"
