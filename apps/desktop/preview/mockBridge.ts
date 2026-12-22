@@ -878,7 +878,8 @@ const handlers: { [M in Method]?: Handler<M> } = {
   },
   "repo/refs": () => ({
     refs: [
-      { name: "develop", default: true, current: true },
+      { name: "bug/PLX-820-embed-screenshots", current: true },
+      { name: "develop", default: true },
       { name: "main" },
       { name: "parallax/parallax", worktree: true },
       { name: "origin/develop", remote: true, default: true },
