@@ -291,12 +291,12 @@ export function NewThreadPicker({
         onMouseMove={(e) => {
           if (e.movementX !== 0 || e.movementY !== 0) setActive(i);
         }}
-        className={`flex w-full items-center gap-3 rounded-lg px-2.5 text-left data-active:bg-hover ${prefs.compact ? "py-1.5" : "py-2"}`}
+        className={`flex w-full items-center gap-3 rounded-lg px-2.5 text-left data-active:bg-hover ${prefs.compact ? "py-1.5" : "min-h-12 py-1.5"}`}
       >
         {row.icon}
         <span className={`min-w-0 flex-1 ${prefs.compact ? "flex items-baseline gap-2.5" : ""}`}>
           <span
-            className={`truncate text-reading ${prefs.compact ? "max-w-[60%] shrink-0" : "block"}`}
+            className={`truncate text-body font-medium ${prefs.compact ? "max-w-[60%] shrink-0" : "block leading-[18px]"}`}
           >
             {row.name}
           </span>
@@ -318,7 +318,8 @@ export function NewThreadPicker({
         setQuery("");
         setActive(0);
         setKind("thread");
-        if (!form.current?.dirty()) forget();
+        // A workspace chosen is kept too, even with nothing else changed.
+        if (!workspace && !form.current?.dirty()) forget();
       }}
       // A click on the backdrop, outside the panel, closes it.
       onMouseDown={(e) => {
@@ -426,7 +427,9 @@ export function NewThreadPicker({
             aria-controls={listId}
             aria-activedescendant={current && `${listId}-${current.value}`}
             aria-label={t("Search repositories and orchestrator threads")}
-            placeholder={t("Search…")}
+            placeholder={
+              prefs.orchestrators ? t("Search repositories and orchestrator threads") : t("Search…")
+            }
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -506,7 +509,7 @@ export function NewThreadPicker({
 function RowHint({ row }: { row: { hint?: string; path?: boolean } }) {
   if (!row.hint) return null;
   return (
-    <span className="flex min-w-0 flex-1 text-body text-muted-foreground">
+    <span className="flex min-w-0 flex-1 text-meta text-faint-foreground">
       {/* Right to left, so a path too long for the row loses its start and keeps its folder. */}
       <span className={`min-w-0 truncate ${row.path ? "[direction:rtl]" : ""}`}>
         <bdi>{row.hint}</bdi>

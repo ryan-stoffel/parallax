@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, test } from "vite-plus/test";
 
-import { addable, droppedFiles, MAX_FILES, stagedRows, withFiles } from "./stagedFiles";
+import { addable, droppedFiles, MAX_FILES, sorted, stagedRows, withFiles } from "./stagedFiles";
 
 const caps = { maxBytes: 10 };
 const file = (path: string, size = 1) => ({
@@ -36,9 +36,17 @@ test("adding a file again replaces it, and a folder's files share a row", () => 
     [file("notes.md", 5), file("a/c/d.md", 3)],
   );
   expect(stagedRows(files).map((r) => [r.name, r.folder, r.files.length, r.bytes])).toEqual([
-    ["a", true, 2, 5],
     ["notes.md", false, 1, 5],
+    ["a", true, 2, 5],
   ]);
+});
+
+test("a file that would replace a different one is asked about, and the same one again is ignored", () => {
+  const had = [file("notes.md", 1), file("a/b.md", 2)];
+  const again = { path: "notes.md", file: had[0]!.file };
+  const { fresh, clashing } = sorted(had, [again, file("a/b.md", 4), file("new.md")]);
+  expect(paths(fresh)).toEqual(["new.md"]);
+  expect(paths(clashing)).toEqual(["a/b.md"]);
 });
 
 test("a dropped folder gives every file in it, however many reads that takes, but no hidden folder's", async () => {

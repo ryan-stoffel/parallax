@@ -9,11 +9,13 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { useId, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type DragEvent, type ReactNode, type Ref } from "react";
+import { flushSync } from "react-dom";
 
 import { droppedFiles, pickedFiles, type StagedFile, type StagedRow } from "./stagedFiles";
 import { sizeOf } from "./documents";
 import { IconButton, Menu, menuItem } from "./ui";
+import { Button } from "./ui/controls";
 import { ProgressBar } from "./ui/marks";
 
 /**
@@ -21,10 +23,13 @@ import { ProgressBar } from "./ui/marks";
  * `onAdd` gets what was picked. Something else can open its menu too, with `popoverTarget={id}`.
  */
 export function AddContext({
+  ref,
   id,
   disabled,
   onAdd,
 }: {
+  /** Its button. */
+  ref?: Ref<HTMLButtonElement>;
   id?: string;
   disabled?: boolean;
   onAdd: (files: StagedFile[]) => void;
@@ -64,7 +69,7 @@ export function AddContext({
   );
   return (
     <>
-      <IconButton label={t("Add context")} popoverTarget={menuId} disabled={disabled}>
+      <IconButton ref={ref} label={t("Add context")} popoverTarget={menuId} disabled={disabled}>
         <Plus />
       </IconButton>
       <Menu ref={menu} id={menuId} label={t("Add context")} align="end" className="w-44">
@@ -109,36 +114,75 @@ export function useFileDrop(onAdd: (files: StagedFile[]) => void, enabled = true
 /** How sending a row's files is going: how many are in, the share of the one going, and why any failed. */
 export type RowProgress = { sent: number; share?: number; failed?: string };
 
-/** The files staged for an orchestrator, a row for each file or folder. */
+/** How much of a long file name's end is always shown, so its version and type are. */
+const tail = 16;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** A file's name, cut before its end when there's no room for it all. */
+function FileName({ name }: { name: string }) {
+  const parts = [...graphemes.segment(name)];
+  const cut = parts.length > tail * 1.5 ? parts[parts.length - tail]!.index : name.length;
+  return (
+    <span className="flex min-w-0 flex-1 whitespace-pre" title={name}>
+      <span className="truncate">{name.slice(0, cut)}</span>
+      {cut < name.length && <span className="shrink-0">{name.slice(cut)}</span>}
+    </span>
+  );
+}
+
+/**
+ * The files staged for an orchestrator, a row for each file or folder. A row that `clashing` files
+ * would replace asks which to keep, and keeps its own until told.
+ */
 export function StagedFiles({
   rows,
   progress,
   onRemove,
+  onEmptied,
+  clashing = [],
+  onResolve,
 }: {
   rows: StagedRow[];
   progress?: (row: StagedRow) => RowProgress;
   /** Absent once they're being sent. */
   onRemove?: (row: StagedRow) => void;
+  /** The last row was removed, taking the focus with it. */
+  onEmptied?: () => void;
+  clashing?: StagedFile[];
+  onResolve?: (clashes: StagedFile[], replace: boolean) => void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  // The focus goes on to the next row's button, or the one before's, rather than nowhere.
+  const remove = (row: StagedRow) => {
+    const at = rows.indexOf(row);
+    flushSync(() => onRemove?.(row));
+    const buttons = list.current?.querySelectorAll<HTMLElement>("[data-remove]") ?? [];
+    const next = buttons[Math.min(at, buttons.length - 1)];
+    if (next) next.focus();
+    else onEmptied?.();
+  };
   return (
     <ul
+      ref={list}
       aria-label={t("Files to add")}
-      className="max-h-36 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border bg-background"
+      // Two rows, and the rest scroll.
+      className="max-h-18 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border bg-background"
     >
       {rows.map((row) => {
+        const clashes = clashing.filter((c) => row.files.some((f) => f.path === c.path));
         const at = progress?.(row);
         const all = row.files.length;
         const Icon = row.folder ? Folder : FileText;
         return (
           <li
             key={`${row.folder}/${row.name}`}
-            className="flex h-9 items-center gap-2 pr-1.5 pl-2.5 text-body"
+            className="flex h-[35px] items-center gap-2 pr-1.5 pl-2.5 text-body"
           >
             <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate" title={row.name}>
-              {row.name}
-            </span>
-            {at?.failed !== undefined ? (
+            <FileName name={row.name} />
+            {clashes.length > 0 ? (
+              <Clash row={row} clashes={clashes} onResolve={onResolve} />
+            ) : at?.failed !== undefined ? (
               <span
                 title={at.failed}
                 className="flex max-w-[55%] min-w-0 items-center gap-1.5 pr-1 text-meta text-danger"
@@ -166,11 +210,12 @@ export function StagedFiles({
                   : sizeOf(row.bytes)}
               </span>
             )}
-            {onRemove && (
+            {onRemove && clashes.length === 0 && (
               <IconButton
                 size="sm"
+                data-remove=""
                 label={t("Remove {{name}}", { name: row.name })}
-                onClick={() => onRemove(row)}
+                onClick={() => remove(row)}
               >
                 <X />
               </IconButton>
@@ -179,5 +224,51 @@ export function StagedFiles({
         );
       })}
     </ul>
+  );
+}
+
+/** What a row asks before other files take its files' places, with the focus on keeping its own. */
+function Clash({
+  row,
+  clashes,
+  onResolve,
+}: {
+  row: StagedRow;
+  clashes: StagedFile[];
+  onResolve?: (clashes: StagedFile[], replace: boolean) => void;
+}) {
+  const [one] = clashes;
+  const had = clashes.length === 1 && row.files.find((f) => f.path === one!.path);
+  return (
+    <span
+      role="group"
+      aria-label={t("Replace {{name}}", { name: row.name })}
+      ref={(el) => {
+        // Once, as it first asks.
+        if (!el || el.dataset["asked"]) return;
+        el.dataset["asked"] = "";
+        el.scrollIntoView?.({ block: "nearest" });
+        el.querySelector("button")?.focus();
+      }}
+      className="flex shrink-0 items-center gap-1"
+    >
+      <span className="mr-1 text-meta text-warning tabular-nums">
+        {had
+          ? t("Replace {{old}} with {{new}}?", {
+              old: sizeOf(had.file.size),
+              new: sizeOf(one!.file.size),
+            })
+          : t("Replace {{count}} files?", {
+              count: clashes.length,
+              defaultValue_one: "Replace {{count}} file?",
+            })}
+      </span>
+      <Button size="sm" onClick={() => onResolve?.(clashes, false)}>
+        {t("Keep")}
+      </Button>
+      <Button size="sm" onClick={() => onResolve?.(clashes, true)}>
+        {t("Replace")}
+      </Button>
+    </span>
   );
 }

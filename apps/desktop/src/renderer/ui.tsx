@@ -745,7 +745,8 @@ export function Tooltips() {
               ...tip,
               side: "right",
               top: r.top + r.height / 2,
-              left: r.right + 8,
+              // Clear of the rail, where its flyouts and menus start too.
+              left: r.right + 18,
             });
           const above = r.bottom + 40 > window.innerHeight;
           setTip({

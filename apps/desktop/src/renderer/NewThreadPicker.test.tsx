@@ -77,9 +77,9 @@ function render(lastUsed: [string, number][] = [], elsewhere: OtherRepo[] = []) 
 const box = () => document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
 const names = () =>
   [...document.querySelectorAll('[role="option"]')].map(
-    (o) => o.querySelector(".text-reading")!.textContent,
+    (o) => o.querySelector(".font-medium")!.textContent,
   );
-const activeName = () => document.querySelector("[data-active] .text-reading")!.textContent;
+const activeName = () => document.querySelector("[data-active] .font-medium")!.textContent;
 const press = (key: string) =>
   act(() => {
     box().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));

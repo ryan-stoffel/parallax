@@ -84,6 +84,7 @@ import {
   type SVGProps,
   type ToggleEvent,
 } from "react";
+import { flushSync } from "react-dom";
 
 import type {
   AgentRun,
@@ -1830,7 +1831,10 @@ export function ThreadList({
         <ul aria-label={t("Threads")} className={cardGap}>
           {groups ? groupList(groups) : topThreads.map((i) => rowOf(i))}
         </ul>
-        {empty && words.length > 0 && <p className={emptyNote}>{t("Nothing matches")}</p>}
+        {/* Not while Working has some, which show in its drawer, or the rail's own list. */}
+        {empty && words.length > 0 && (rail || !workingTops.length) && (
+          <p className={emptyNote}>{t("Nothing matches")}</p>
+        )}
       </div>
     );
   };
@@ -2133,6 +2137,9 @@ export function ThreadList({
     </>
   );
 
+  // A search that finds threads only in the drawers, which then follow the search box.
+  const onlyDrawers =
+    words.length > 0 && !draftRows.length && rows.every((i) => workingTops.includes(i));
   const nothingShown =
     !pool.length && !snoozedItems.length && !archived.length && !draftRows.length;
 
@@ -2232,15 +2239,24 @@ export function ThreadList({
   const news = mostUrgent(
     tops.filter((i) => active(i) && !railPinned.includes(i) && !atWork(i)).map(rowAttention),
   );
-  const railHead = (label: string, count: number, filter = false) => (
+  // `found` is how many of them a search leaves.
+  const railHead = (label: string, count: number, found: number, filter = false) => (
     <div className="flex shrink-0 flex-col gap-1.5 p-2">
       <div className="flex h-7 items-center gap-2 pl-2">
         <h2 className="text-reading font-semibold">{label}</h2>
-        <span className="text-meta text-faint-foreground tabular-nums">{count}</span>
+        <span className="text-meta text-faint-foreground tabular-nums">
+          {words.length ? t("{{active}} of {{total}}", { active: found, total: count }) : count}
+        </span>
         <IconButton
           size="sm"
           label={t("Show full sidebar")}
-          onClick={() => setSidebarView("full")}
+          onClick={() => {
+            // Its search goes along, still being typed.
+            flushSync(() => setSidebarView("full"));
+            const box = search.current;
+            box?.focus();
+            box?.setSelectionRange(box.value.length, box.value.length);
+          }}
           className="ml-auto"
         >
           <PanelLeftOpen />
@@ -2267,56 +2283,80 @@ export function ThreadList({
     ) : (
       nothing
     );
-  const railLists: RailList[] = [
-    {
-      id: "all",
-      label: t("All threads"),
-      icon: <MessagesSquare />,
-      count: inRail(active),
-      attention: news,
-      head: railHead(t("All threads"), inRail(active), true),
-      body: () =>
-        pool.length || draftRows.length ? (
-          list
-        ) : words.length ? (
-          nothing
-        ) : (
-          <EmptyState
-            icon={<MessagesSquare aria-hidden />}
-            title={t("No threads yet")}
-            action={
-              <Button variant="outline" size="sm" onClick={onNewThread}>
-                {t("New thread")}
-              </Button>
-            }
-          />
+  const railDetail = (count: number, ...more: (string | false)[]) =>
+    [t("{{count}} threads", { count, defaultValue_one: "{{count}} thread" }), ...more]
+      .filter(Boolean)
+      .join(" · ");
+  const needing = tops.filter(
+    (i) => active(i) && !railPinned.includes(i) && rowAttention(i) === "needsYou",
+  ).length;
+  const railLists: RailList[] = (
+    [
+      {
+        id: "all",
+        label: t("All threads"),
+        icon: <MessagesSquare />,
+        count: inRail(active),
+        attention: news,
+        detail: railDetail(
+          inRail(active),
+          needing > 0
+            ? t("{{count}} need you", { count: needing, defaultValue_one: "{{count}} needs you" })
+            : news === "failed"
+              ? t("Failed")
+              : news === "done" && t("Done"),
         ),
-    },
-    {
-      id: "working",
-      label: t("Working"),
-      icon: <Activity />,
-      count: workingSection ? inRail(atWork) : 0,
-      head: railHead(t("Working"), inRail(atWork)),
-      body: () => railRows(pool.filter(atWork)),
-    },
-    {
-      id: "snoozed",
-      label: t("Snoozed"),
-      icon: <AlarmClock />,
-      count: inRail((i) => !isArchived(i) && isSnoozed(i)),
-      head: railHead(t("Snoozed"), snoozedItems.length),
-      body: () => railRows(snoozedItems),
-    },
-    {
-      id: "archived",
-      label: t("Archived"),
-      icon: <Archive />,
-      count: inRail(isArchived),
-      head: railHead(t("Archived"), inRail(isArchived)),
-      body: () => railRows(archived, "", pageArchived ? archivePageSize : undefined),
-    },
-  ].filter((l) => l.id === "all" || l.count > 0 || l.id === openList);
+        head: railHead(t("All threads"), inRail(active), pool.length, true),
+        body: () =>
+          pool.length || draftRows.length ? (
+            list
+          ) : words.length ? (
+            nothing
+          ) : (
+            <EmptyState
+              icon={<MessagesSquare aria-hidden />}
+              title={t("No threads yet")}
+              action={
+                <Button variant="outline" size="sm" onClick={onNewThread}>
+                  {t("New thread")}
+                </Button>
+              }
+            />
+          ),
+      },
+      {
+        id: "working",
+        label: t("Working"),
+        icon: <Activity />,
+        count: workingSection ? inRail(atWork) : 0,
+        detail: railDetail(inRail(atWork)),
+        head: railHead(t("Working"), inRail(atWork), pool.filter(atWork).length),
+        body: () => railRows(pool.filter(atWork)),
+      },
+      {
+        id: "snoozed",
+        label: t("Snoozed"),
+        icon: <AlarmClock />,
+        count: inRail((i) => !isArchived(i) && isSnoozed(i)),
+        detail: railDetail(inRail((i) => !isArchived(i) && isSnoozed(i))),
+        head: railHead(
+          t("Snoozed"),
+          inRail((i) => !isArchived(i) && isSnoozed(i)),
+          snoozedItems.length,
+        ),
+        body: () => railRows(snoozedItems),
+      },
+      {
+        id: "archived",
+        label: t("Archived"),
+        icon: <Archive />,
+        count: inRail(isArchived),
+        detail: railDetail(inRail(isArchived)),
+        head: railHead(t("Archived"), inRail(isArchived), archived.length),
+        body: () => railRows(archived, "", pageArchived ? archivePageSize : undefined),
+      },
+    ] satisfies (RailList & { count: number })[]
+  ).filter((l) => l.id === "all" || l.count > 0 || l.id === openList);
 
   // The full sidebar's content over its footer.
   const full = (
@@ -2368,7 +2408,7 @@ export function ThreadList({
       <div
         onScroll={hideCard}
         data-flip-scroll
-        className={`mt-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 *:shrink-0 ${fadeBottom}`}
+        className={`mt-2 flex min-h-0 flex-col overflow-y-auto px-2 *:shrink-0 ${onlyDrawers && !nothingShown ? "" : `flex-1 ${fadeBottom}`}`}
       >
         {words.length > 0 && nothingShown && !searching ? (
           <EmptyCard
@@ -2389,7 +2429,8 @@ export function ThreadList({
       </div>
       <Drawer
         label={t("Working")}
-        quiet
+        // What a search finds there is as much its result as the rest.
+        quiet={!words.length}
         items={workingTops}
         row={(item) => rowOf(item)}
         open={workingOpen}
@@ -2412,6 +2453,7 @@ export function ThreadList({
         onDrop={dropOn("archived")}
         pageSize={pageArchived ? archivePageSize : undefined}
       />
+      {onlyDrawers && !nothingShown && <div className="flex-1" />}
     </>
   );
 

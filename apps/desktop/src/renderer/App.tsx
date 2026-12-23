@@ -1767,8 +1767,8 @@ export function App() {
     );
 
   // A full page, as one card on the window's background, or with tabs off, the main pane itself.
-  const pageCard =
-    "pane-edge pane-card m-1.5 flex min-h-0 flex-1 flex-col overflow-clip rounded-prompt bg-pane";
+  // Beside a rail its top row spans the rail too, so the card starts under that row.
+  const pageCard = `relative pane-edge pane-card m-1.5 flex min-h-0 flex-1 flex-col overflow-clip rounded-prompt bg-pane ${rail ? "under-top-row" : ""}`;
   const pagePlain = "flex min-h-0 flex-1 flex-col";
 
   const page = (
@@ -1953,7 +1953,7 @@ export function App() {
       </Sidebar>
 
       <div
-        className={`relative flex min-w-0 flex-1 overflow-clip ${tabsOn ? "bg-pane-sidebar" : "workspace-shell"}`}
+        className={`relative flex min-w-0 flex-1 overflow-clip ${tabsOn ? "bg-pane-sidebar bg-clip-content" : "workspace-shell"}`}
         data-sidebar-open={sidebarOpen}
         data-rail={rail || undefined}
       >
@@ -2061,6 +2061,7 @@ export function App() {
                         controlsClass={sidePanelOpen ? "" : "window-controls-inset"}
                         closable={closableTab}
                         hideTabs={!closableTab && !group.project}
+                        underRow={rail}
                         onSelectTab={(tabId) => setWorkspace((state) => selectTab(state, tabId))}
                         onCloseTab={(tabId) => setWorkspace((state) => closeTab(state, tabId))}
                         onNewTab={(paneId) => {
@@ -2300,6 +2301,7 @@ export function App() {
           onExpandedChange={setPanelExpanded}
           leading={expanded && showSidebar}
           topBarClassName={expanded ? leadingInset : ""}
+          underTopRow={expanded && rail}
           remoteHost={host.id === localId ? undefined : host.name}
           browse={browse}
           changes={showChanges}

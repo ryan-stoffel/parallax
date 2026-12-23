@@ -976,6 +976,8 @@ test("the icon rail shows New thread, the pinned orchestrators, and every other 
   expect(titles()).toEqual(expect.arrayContaining(["ember", "photon"]));
   typeInto(flyout.querySelector<HTMLInputElement>('input[type="search"]')!, "phot");
   expect(titles()).toEqual(["photon"]);
+  const count = Number(/^\d+/.exec(inSidebar("All threads").dataset["detail"]!)![0]);
+  expect(flyout.querySelector("h2")!.nextElementSibling!.textContent).toBe(`1 of ${count}`);
 
   act(() => inSidebar("New thread").click());
   expect(

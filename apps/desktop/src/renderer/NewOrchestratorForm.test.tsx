@@ -45,7 +45,12 @@ beforeEach(async () => {
       status: "connected",
       plxd: "0.1.0",
       protocol: 1,
-      capabilities: { memory: {}, orchestratorFiles: {}, fileUploads: { maxBytes: 4000 } },
+      capabilities: {
+        memory: {},
+        orchestratorFiles: {},
+        orchestratorPermission: {},
+        fileUploads: { maxBytes: 4000 },
+      },
     }),
     onConnectionState: () => () => {},
     request: request as unknown as ParallaxBridge["request"],
@@ -74,8 +79,16 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+/** Waits for a try to end: the form is ready for another, or it said it's made. */
+const settle = () =>
+  vi.waitFor(async () => {
+    // React shows what changed as each `act` ends, so the wait is between them.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 5))));
+    const { disabled } = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    if (disabled && !onCreated.mock.calls.length) throw new Error("still working");
+  });
 const submit = async () => {
+  onCreated.mockClear();
   act(() => document.querySelector("form")!.requestSubmit());
   await settle();
 };
@@ -85,20 +98,27 @@ const type = (text: string) =>
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(goal, text);
     goal.dispatchEvent(new Event("input", { bubbles: true }));
   });
-const pick = (...names: string[]) =>
+const pickFiles = (...files: File[]) =>
   act(() => {
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, "files", {
       configurable: true,
-      value: names.map((name) => new File(["hello"], name)),
+      value: files,
     });
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
+const pick = (...names: string[]) => pickFiles(...names.map((name) => new File(["hello"], name)));
 const alert = () => document.querySelector('[role="alert"]')?.textContent;
 const button = (name: string) =>
   [...document.querySelectorAll("button")].find((b) => b.textContent === name);
 
 test("it creates the orchestrator, then saves its brief and its files, then opens it", async () => {
+  expect(handle.current!.dirty()).toBe(false);
+  // A setting changed counts as much as anything typed.
+  const access = document.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  act(() => access.click());
+  expect(handle.current!.dirty()).toBe(true);
+  act(() => access.click());
   expect(handle.current!.dirty()).toBe(false);
   type("  Ship the winter release ");
   pick("notes.md", "plan.pdf");
@@ -141,6 +161,47 @@ test("a file that fails keeps the orchestrator, and Retry sends only that file",
     { project: "o1", upload: "/up/plan.pdf", path: "plan.pdf" },
   ]);
   expect(onCreated).toHaveBeenCalledWith("local", made, true);
+});
+
+test("another file of a staged one's name is asked about before it replaces it, and holds up Create", async () => {
+  pick("notes.md", "plan.pdf");
+  const create = () =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Create orchestrator",
+    )!;
+  pickFiles(new File(["hello again"], "notes.md"));
+  const row = () => document.querySelector("ul li")!;
+  expect(row().textContent).toContain("Replace 5 bytes with 11 bytes?");
+  expect(document.activeElement).toBe(button("Keep"));
+  expect(create().disabled).toBe(true);
+  act(() => button("Keep")!.click());
+  expect(row().textContent).toBe("notes.md5 bytes");
+  pickFiles(new File(["hello again"], "notes.md"));
+  act(() => button("Replace")!.click());
+  expect(row().textContent).toBe("notes.md11 bytes");
+  expect(create().disabled).toBe(false);
+
+  // Removing one moves the focus on to the next, then to the button that adds more.
+  const remove = () => document.querySelector<HTMLElement>("[data-remove]");
+  act(() => remove()!.click());
+  expect(document.activeElement).toBe(remove());
+  act(() => remove()!.click());
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Add context");
+});
+
+test("a name left blank says to enter one", async () => {
+  const name = document.querySelector<HTMLInputElement>('input[placeholder="Orchestrator name"]')!;
+  act(() => {
+    name.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, " ");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(alert()).toBeUndefined();
+  act(() => name.blur());
+  expect(alert()).toBe("Enter a name");
+  expect(document.getElementById(name.getAttribute("aria-describedby")!)?.textContent).toBe(
+    "Enter a name",
+  );
 });
 
 test("closed while it's made, it says so rather than open it; closed when it fails, it offers Review", async () => {

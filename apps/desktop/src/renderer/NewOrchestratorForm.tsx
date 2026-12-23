@@ -15,6 +15,7 @@ import {
   addable,
   addContextFile,
   contextCaps,
+  sorted,
   stagedRows,
   withFiles,
   type StagedFile,
@@ -96,13 +97,17 @@ export function NewOrchestratorForm({
   const nameField = useRef<HTMLInputElement>(null);
   const [goal, setGoal] = useState("");
   const [files, setFiles] = useState<StagedFile[]>([]);
+  // Files that would replace a different one staged at their path, until the user says.
+  const [clashing, setClashing] = useState<StagedFile[]>([]);
   const [problem, setProblem] = useState<string>();
   const [chosenIcon, setChosenIcon] = useState<ChosenIcon>();
-  // Settings > Orchestrators' defaults.
-  const [fullAccess, setFullAccess] = useState(() => orchestratorPrefs.get().fullAccess);
-  const [chosenAutonomy, setAutonomy] = useState<OrchestratorAutonomy>(
-    () => orchestratorPrefs.get().autonomy,
-  );
+  // Settings > Orchestrators' defaults, as they were when the form opened.
+  const [defaults] = useState(() => orchestratorPrefs.get());
+  const [fullAccess, setFullAccess] = useState(defaults.fullAccess);
+  const [chosenAutonomy, setAutonomy] = useState<OrchestratorAutonomy>(defaults.autonomy);
+  // Whether a blank name says to enter one: once the user has left it blank.
+  const [leftBlank, setLeftBlank] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
   const pickerId = useId();
   const addId = useId();
   const nameId = useId();
@@ -135,7 +140,13 @@ export function NewOrchestratorForm({
 
   useImperativeHandle(ref, () => ({
     dirty: () =>
-      typed !== undefined || goal !== "" || files.length > 0 || chosenIcon !== undefined || frozen,
+      typed !== undefined ||
+      goal !== "" ||
+      files.length > 0 ||
+      chosenIcon !== undefined ||
+      fullAccess !== defaults.fullAccess ||
+      chosenAutonomy !== defaults.autonomy ||
+      frozen,
     focus: () => {
       nameField.current?.focus();
       if (typed === undefined) nameField.current?.select();
@@ -145,8 +156,15 @@ export function NewOrchestratorForm({
   const stage = (more: StagedFile[]) => {
     if (!caps || more.length === 0) return;
     const { files: ok, problem } = addable(more, caps);
-    setFiles((all) => withFiles(all, ok));
+    const { fresh, clashing: asks } = sorted(files, ok);
+    setFiles((all) => withFiles(all, fresh));
+    setClashing((all) => withFiles(all, asks));
     setProblem(problem);
+  };
+  const resolve = (clashes: StagedFile[], replace: boolean) => {
+    if (replace) setFiles((all) => withFiles(all, clashes));
+    setClashing((all) => all.filter((f) => !clashes.includes(f)));
+    addButton.current?.focus();
   };
   const { over, drop } = useFileDrop(stage, !!caps && !frozen);
 
@@ -230,8 +248,9 @@ export function NewOrchestratorForm({
       : undefined;
   };
 
+  const ready = !!workspace && !!name && !busy && clashing.length === 0;
   const submit = async () => {
-    if (!workspace || !name || busy) return;
+    if (!ready || !workspace) return;
     setError(undefined);
     setProblem(undefined);
     setFailures(new Map());
@@ -289,7 +308,13 @@ export function NewOrchestratorForm({
         {...drop}
       >
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <Question id={nameId} label={t("Name")}>
+          <Question
+            id={nameId}
+            label={t("Name")}
+            error={
+              leftBlank && !name ? { id: `${nameId}-error`, text: t("Enter a name") } : undefined
+            }
+          >
             <div
               className={`flex h-10 items-center gap-1.5 pr-2.5 pl-1.5 ${control} ${frozen ? "opacity-60" : ""}`}
             >
@@ -313,6 +338,9 @@ export function NewOrchestratorForm({
                 placeholder={t("Orchestrator name")}
                 value={typed ?? workspace?.repo.name ?? ""}
                 onChange={(e) => setTyped(e.target.value)}
+                onBlur={() => setLeftBlank(!name)}
+                aria-invalid={(leftBlank && !name) || undefined}
+                aria-describedby={leftBlank && !name ? `${nameId}-error` : undefined}
                 disabled={frozen}
                 spellCheck={false}
                 autoComplete="off"
@@ -324,7 +352,6 @@ export function NewOrchestratorForm({
             <Question id={goalId} label={t("What do you want to work on?")} optional>
               <textarea
                 id={goalId}
-                rows={3}
                 placeholder={t("Plan the next release and keep track of what blocks it")}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
@@ -335,7 +362,7 @@ export function NewOrchestratorForm({
                   e.currentTarget.form?.requestSubmit();
                 }}
                 disabled={frozen}
-                className={`block field-sizing-content max-h-40 min-h-18 w-full resize-none px-3 py-2 text-body placeholder:text-faint-foreground disabled:opacity-60 ${control}`}
+                className={`block h-18 w-full resize-none px-3 py-2 text-body placeholder:text-faint-foreground disabled:opacity-60 short:h-13 ${control}`}
               />
             </Question>
           )}
@@ -343,7 +370,9 @@ export function NewOrchestratorForm({
             <Question
               label={t("Context")}
               optional
-              action={<AddContext id={addId} disabled={frozen} onAdd={stage} />}
+              // Its list shows two rows, so this says how many files there are.
+              count={files.length}
+              action={<AddContext ref={addButton} id={addId} disabled={frozen} onAdd={stage} />}
             >
               {rows.length > 0 ? (
                 <div className={`rounded-lg ${over ? "outline-2 outline-ring" : ""}`}>
@@ -355,6 +384,9 @@ export function NewOrchestratorForm({
                         ? undefined
                         : (row) => setFiles((all) => all.filter((f) => !row.files.includes(f)))
                     }
+                    onEmptied={() => addButton.current?.focus()}
+                    clashing={clashing}
+                    onResolve={resolve}
                   />
                 </div>
               ) : (
@@ -364,7 +396,7 @@ export function NewOrchestratorForm({
                   // The + says the same, and is the one the keyboard stops at.
                   tabIndex={-1}
                   disabled={frozen}
-                  className={`flex h-18 w-full items-center justify-center gap-2 rounded-lg border border-dashed text-body transition-colors ${over ? "border-ring bg-accent/5 text-foreground" : "border-faint-foreground/50 text-muted-foreground enabled:hover:bg-hover"}`}
+                  className={`flex h-18 w-full items-center justify-center gap-2 rounded-lg border border-dashed short:h-12 text-body transition-colors ${over ? "border-ring bg-accent/5 text-foreground" : "border-faint-foreground/50 text-muted-foreground enabled:hover:bg-hover"}`}
                 >
                   <Paperclip aria-hidden className="size-4" />
                   {over ? t("Drop to add") : t("Drop files or folders here")}
@@ -377,52 +409,53 @@ export function NewOrchestratorForm({
               )}
             </Question>
           )}
-          <div className="mt-5 border-t border-border pt-2.5">
-            <Setting label={t("Workspace")}>
-              <WorkspaceMenu
-                hosts={hosts}
-                value={workspace}
+        </div>
+        {/* Out of what scrolls, so what its agents may do is in sight as it's created. */}
+        <div className="shrink-0 border-t border-border px-5 py-2.5">
+          <Setting label={t("Workspace")}>
+            <WorkspaceMenu
+              hosts={hosts}
+              value={workspace}
+              disabled={frozen}
+              onChange={(next) => {
+                setError(undefined);
+                onWorkspace(next);
+              }}
+              onAdd={onAdd}
+            />
+          </Setting>
+          {autonomy && (
+            <Setting label={t("Autonomy")}>
+              <Picker
+                label={t("Autonomy")}
+                align="end"
+                panelClassName="w-72"
                 disabled={frozen}
-                onChange={(next) => {
-                  setError(undefined);
-                  onWorkspace(next);
-                }}
-                onAdd={onAdd}
+                options={autonomyLevels.map((l) => ({
+                  value: l.value,
+                  label: t(l.name),
+                  description: t(l.detail),
+                }))}
+                value={autonomy}
+                onChange={(next) => setAutonomy(next as OrchestratorAutonomy)}
               />
             </Setting>
-            {autonomy && (
-              <Setting label={t("Autonomy")}>
-                <Picker
-                  label={t("Autonomy")}
-                  align="end"
-                  panelClassName="w-72"
+          )}
+          {permission && (
+            <Setting
+              label={t("Full access")}
+              detail={fullAccess ? t("Run commands and edit files without asking") : undefined}
+            >
+              <span className="pr-1.5">
+                <Switch
+                  label={t("Full access")}
+                  checked={fullAccess}
+                  onChange={setFullAccess}
                   disabled={frozen}
-                  options={autonomyLevels.map((l) => ({
-                    value: l.value,
-                    label: t(l.name),
-                    description: t(l.detail),
-                  }))}
-                  value={autonomy}
-                  onChange={(next) => setAutonomy(next as OrchestratorAutonomy)}
                 />
-              </Setting>
-            )}
-            {permission && (
-              <Setting
-                label={t("Full access")}
-                detail={t("Run commands and edit files without asking")}
-              >
-                <span className="pr-1.5">
-                  <Switch
-                    label={t("Full access")}
-                    checked={fullAccess}
-                    onChange={setFullAccess}
-                    disabled={frozen}
-                  />
-                </span>
-              </Setting>
-            )}
-          </div>
+              </span>
+            </Setting>
+          )}
         </div>
         <div className="flex min-h-14 shrink-0 items-center gap-2 border-t border-border px-5 py-3">
           {error && (
@@ -452,7 +485,7 @@ export function NewOrchestratorForm({
             type="submit"
             variant="primary"
             className={busy ? "ml-auto" : ""}
-            disabled={!workspace || !name || !!busy}
+            disabled={!ready}
           >
             {busy === "creating"
               ? t("Creating…")
@@ -486,12 +519,18 @@ function Question({
   id,
   label,
   optional,
+  count = 0,
+  error,
   action,
   children,
 }: {
   id?: string;
   label: string;
   optional?: boolean;
+  /** How many files it has, said in place of its being optional. */
+  count?: number;
+  /** What's wrong with it, beside its label, so nothing under it moves. */
+  error?: { id: string; text: string };
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -500,7 +539,9 @@ function Question({
       {label}
       {optional && (
         <span className="ml-1.5 text-meta font-normal text-faint-foreground">
-          {t("(optional)")}
+          {count > 0
+            ? t("{{count}} files", { count, defaultValue_one: "{{count}} file" })
+            : t("(optional)")}
         </span>
       )}
     </>
@@ -509,7 +550,7 @@ function Question({
     <div
       role={id ? undefined : "group"}
       aria-label={id ? undefined : label}
-      className="mt-4 first:mt-0"
+      className="mt-4 first:mt-0 short:mt-2.5"
     >
       <div className={`flex items-center justify-between ${action ? "mb-1 h-7" : "mb-1.5"}`}>
         {id ? (
@@ -518,6 +559,11 @@ function Question({
           </label>
         ) : (
           <span className="text-body font-medium">{text}</span>
+        )}
+        {error && (
+          <span id={error.id} role="alert" className="mr-auto ml-2 text-meta text-danger">
+            {error.text}
+          </span>
         )}
         {action}
       </div>
@@ -537,10 +583,10 @@ function Setting({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-9 items-center justify-between gap-4">
+    <div className="flex min-h-9 items-center justify-between gap-4 short:min-h-8">
       <span aria-hidden className="flex min-w-0 items-baseline gap-2 text-body">
         <span className="shrink-0">{label}</span>
-        {detail && <span className="truncate text-meta text-faint-foreground">{detail}</span>}
+        {detail && <span className="text-meta text-muted-foreground">{detail}</span>}
       </span>
       {children}
     </div>

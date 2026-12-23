@@ -73,7 +73,8 @@ type DropTarget = TileDrop & { rect: Rect; cells: Cells; label: string };
 /**
  * The window's panes, as cards on a grid (splitLayout.ts) on the window's background. Each card has a
  * row of tabs above it. A card whose only tab has no `leading` before it is one shape with that tab,
- * from the card's left edge. With `hideTabs`, the card rises to the window's top, around the row.
+ * from the card's left edge. With `hideTabs`, the card rises to the window's top, around the row,
+ * unless it stays `underRow`.
  * `leading` starts the first card's row, and `controls` end the top right card's,
  * giving up their room to its tabs when it's narrow. Columns or rows with no room for `minTile` stack,
  * their panes in one tile, which shows the focused one, or the last one shown, and lists all their
@@ -104,6 +105,7 @@ export function SplitTiles({
   controlsClass = "",
   closable,
   hideTabs,
+  underRow = false,
   onSelectTab,
   onCloseTab,
   onNewTab,
@@ -124,6 +126,8 @@ export function SplitTiles({
   closable: boolean;
   /** No tabs and no plus, for the window's only tab on plain New thread, whose page says what it is. */
   hideTabs: boolean;
+  /** Keeps a card under its row even with no tabs in it, since the row starts over the rail (0110). */
+  underRow?: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onNewTab: (paneId: string) => void;
@@ -202,7 +206,8 @@ export function SplitTiles({
   const dividers = dividersOf(tiles, shown);
   // Around each card, and above each view: its row of tabs, or its header among several tiles.
   const inset = tabs ? gutter : 0;
-  const top = tabs ? (hideTabs ? 0 : stripHeight) : several ? headerHeight : 0;
+  const rises = hideTabs && !underRow;
+  const top = tabs ? (rises ? 0 : stripHeight) : several ? headerHeight : 0;
   // Each stack's shown pane: the focused one when it's there, else the one shown last.
   const stackShown = useRef(new Map<Cells, string>());
   const tileOf = (i: number) => tiles.findIndex((tile) => tile.panes.includes(i));
@@ -355,7 +360,7 @@ export function SplitTiles({
             inert={!active}
             style={{
               ...placed(rectOf(tile.cells, shown), inset, top),
-              paddingTop: tabs && hideTabs ? stripHeight : 0,
+              paddingTop: tabs && rises ? stripHeight : 0,
             }}
             data-marked={tiles.length > 1 && i === focused ? "" : undefined}
             className={`absolute flex min-h-0 min-w-0 transition-[left,top,width,height,padding,visibility] duration-200 ease-out group-data-resizing/tiles:transition-none motion-reduce:transition-none ${tabs ? `pane-edge pane-card overflow-clip rounded-prompt ${flushOf(tile, tileOf(i)) && !hideTabs ? "rounded-tl-none" : ""}` : rectOf(tile.cells, shown).left > 0 ? "border-l border-border" : ""} ${active ? "z-[1] bg-pane" : "invisible"}`}

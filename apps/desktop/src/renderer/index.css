@@ -522,6 +522,8 @@
 /* Tailwind's motion-safe and motion-reduce follow .reduce-motion, which also covers the OS's
    setting (appearance.ts). */
 @custom-variant motion-safe (&:where(:root:not(.reduce-motion) *));
+/* A window too short for a dialog at its full size. */
+@custom-variant short (@media (max-height: 620px));
 @custom-variant motion-reduce (&:where(:root.reduce-motion *));
 
 /* Long lines in code blocks, diffs, and file previews (.code-lines) wrap under .word-wrap, from
@@ -872,6 +874,41 @@ body {
 :root #sidebar[data-rail]::before {
   content: none;
 }
+/* With Tabs on, a card that rises to the window's top starts under its top row instead, which spans
+   the rail. The row and the card are one element, clipped to the row over the card's round corners. */
+.pane-card.under-top-row {
+  --row: 52px;
+  margin-top: 0;
+  overflow: visible;
+  border-color: transparent;
+  /* The card's color under the row, up to its round top right corner. */
+  background:
+    radial-gradient(circle at 0 100%, var(--pane) 15px, transparent 16px) 100% var(--row) / 16px
+      16px no-repeat,
+    linear-gradient(var(--pane) 0 0) 0 var(--row) / calc(100% - 16px) 100% no-repeat,
+    linear-gradient(var(--pane) 0 0) 100% calc(var(--row) + 16px) / 16px 100% no-repeat;
+  clip-path: shape(
+    from calc(-1 * var(--rail)) 0,
+    hline to 100%,
+    vline to calc(100% - 16px),
+    arc to calc(100% - 16px) 100% of 16px cw,
+    hline to 16px,
+    arc to 0 calc(100% - 16px) of 16px cw,
+    vline to calc(var(--row) + 16px),
+    arc to 16px var(--row) of 16px cw,
+    hline to calc(-1 * var(--rail)),
+    close
+  );
+}
+.under-top-row::after {
+  content: "";
+  position: absolute;
+  inset: var(--row) -1px -1px;
+  z-index: 40;
+  pointer-events: none;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+}
 /* Its icons fade in as the full sidebar gives way to them. */
 .rail-in {
   animation: rail-in 200ms cubic-bezier(0.23, 1, 0.32, 1);
@@ -1077,6 +1114,13 @@ body {
    its curves, as on glass. */
 /* :root matches the flush tab's .tab-shown[data-flush] .tab-cap, so this wins by coming after it. */
 :root[data-platform="linux"] :is(.pane-card, .tab-shown, .tab-cap) {
+  border-radius: 0;
+}
+:root[data-platform="linux"] .pane-card.under-top-row {
+  background: linear-gradient(var(--pane) 0 0) 0 var(--row) / 100% 100% no-repeat;
+  clip-path: none;
+}
+:root[data-platform="linux"] .under-top-row::after {
   border-radius: 0;
 }
 [data-platform="linux"] .tab-shown::before,

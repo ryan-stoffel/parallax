@@ -92,10 +92,29 @@ export function addable(
   };
 }
 
-/** `files` with `more` added, each replacing one already at its path. */
+/** `files` with `more` added, each taking the place of one already at its path. */
 export function withFiles(files: StagedFile[], more: StagedFile[]): StagedFile[] {
-  const paths = new Set(more.map((f) => f.path));
-  return [...files.filter((f) => !paths.has(f.path)), ...more];
+  const next = new Map([...files, ...more].map((f) => [f.path, f]));
+  return [...next.values()];
+}
+
+/**
+ * `more` split into the files `files` has nothing at the path of, and those that would replace a
+ * different one there, which is the user's to decide. One it already has is in neither.
+ */
+export function sorted(
+  files: StagedFile[],
+  more: StagedFile[],
+): { fresh: StagedFile[]; clashing: StagedFile[] } {
+  const at = new Map(files.map((f) => [f.path, f.file]));
+  const same = (a: File, b: File) => a.size === b.size && a.lastModified === b.lastModified;
+  return {
+    fresh: more.filter((f) => !at.has(f.path)),
+    clashing: more.filter((f) => {
+      const had = at.get(f.path);
+      return had && !same(had, f.file);
+    }),
+  };
 }
 
 /** Rows to list files as: one for each file, or for each folder added, with its files. */

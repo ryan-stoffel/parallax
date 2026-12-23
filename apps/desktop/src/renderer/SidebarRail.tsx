@@ -4,7 +4,9 @@ import { t } from "i18next";
 import { ArrowDown, ArrowUp, Pin, PinOff, SquarePen } from "lucide-react";
 import {
   Fragment,
+  useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type DragEvent,
@@ -42,7 +44,8 @@ export interface RailList {
   id: string;
   label: string;
   icon: ReactNode;
-  count: number;
+  /** How many threads it lists and how many need the user, as its tooltip's second line. */
+  detail: string;
   /** What a thread in it asks of the user, as a dot on its icon. */
   attention?: Attention;
   /** The flyout's head, over its rows. */
@@ -150,13 +153,57 @@ function Pins({
   const menuId = useId();
   const [menuFor, setMenuFor] = useState<string>();
   const [dragging, setDragging] = useState<string>();
-  const [dropAt, setDropAt] = useState<{ key: string; after: boolean }>();
+  // Where a drag would land, and how far down the box that is.
+  const [dropAt, setDropAt] = useState<{ key: string; after: boolean; y: number }>();
+  // A drag's pointer, which stays put as the pins scroll under it.
+  const pointer = useRef<number>(undefined);
+  const box = useRef<HTMLDivElement>(null);
+  // No tooltip after a move until the pointer or the focus does, since it would name a pin the
+  // user didn't rest on, or show where one was as it slides.
+  const [quiet, setQuiet] = useState(false);
   const triggers = useRef(new Map<string, HTMLButtonElement>());
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const move = (key: string, target: string, after: boolean) => {
     const keys = pins.map((p) => p.key).filter((k) => k !== key);
     keys.splice(keys.indexOf(target) + (after ? 1 : 0), 0, key);
-    if (keys.join() !== pins.map((p) => p.key).join()) onReorder(keys);
+    if (keys.join() === pins.map((p) => p.key).join()) return;
+    moved.current = key;
+    setQuiet(true);
+    onReorder(keys);
+  };
+  // The pin just moved, or just opened, stays in view.
+  const moved = useRef<string>(undefined);
+  const reveal = (key?: string) =>
+    key && tiles.current.get(key)?.closest("li")?.scrollIntoView?.({ block: "nearest" });
+  const order = pins.map((p) => p.key).join();
+  useLayoutEffect(() => {
+    reveal(moved.current);
+    moved.current = undefined;
+  }, [order]);
+  const openKey = pins.find((p) => p.selected)?.key;
+  useEffect(() => void reveal(openKey), [openKey]);
+  /** Aims a drag at the edge between pins nearest the pointer. */
+  const aim = () => {
+    const y = pointer.current;
+    const frame = box.current?.getBoundingClientRect();
+    if (y === undefined || !frame) return;
+    let nearest: { key: string; after: boolean; y: number } | undefined;
+    for (const { key } of pins) {
+      const tile = tiles.current.get(key)?.getBoundingClientRect();
+      if (!tile) continue;
+      for (const after of [false, true]) {
+        // The middle of the gap beside it, kept in the box where the pins scroll past its edge.
+        const edge = after ? tile.bottom + 2 : tile.top - 2;
+        if (nearest && Math.abs(edge - y) >= Math.abs(nearest.y - y)) continue;
+        nearest = { key, after, y: edge };
+      }
+    }
+    setDropAt(
+      nearest && {
+        ...nearest,
+        y: Math.min(Math.max(nearest.y - frame.top, 2), frame.height - 2),
+      },
+    );
   };
   const step = (key: string, by: -1 | 1) => {
     const next = pins[pins.findIndex((p) => p.key === key) + by];
@@ -190,113 +237,122 @@ function Pins({
   };
   return (
     <>
-      {/* Clips no dot, and shows no scrollbar beside icons this narrow: they fade at the edges. */}
-      <ul
-        aria-label={t("Pinned orchestrator threads")}
-        className="rail-pins mt-1 flex w-full min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-1.5"
-        onDragOver={(e) => reordering(e) && e.preventDefault()}
+      <div
+        ref={box}
+        className="relative mt-1 flex min-h-0 w-full flex-1 flex-col"
+        onDragOver={(e) => {
+          if (!reordering(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          pointer.current = e.clientY;
+          aim();
+        }}
         onDrop={(e) => {
           if (!reordering(e)) return;
           e.preventDefault();
           if (dragging && dropAt) move(dragging, dropAt.key, dropAt.after);
         }}
+        onPointerMove={() => quiet && setQuiet(false)}
+        onBlur={() => quiet && setQuiet(false)}
       >
-        {pins.length === 0 && (
-          <li className="shrink-0">
-            <span
-              tabIndex={-1}
-              role="img"
-              title={t("Pin an orchestrator thread to keep it here")}
-              data-tooltip="right"
-              className="grid size-8 place-items-center rounded-lg border border-dashed border-border text-faint-foreground [&_svg]:size-3.5"
-            >
-              <Pin aria-hidden />
-            </span>
-          </li>
-        )}
-        {pins.map((pin) => {
-          const dot = dots[pin.attention];
-          const words = [pin.place, dot && t(dot.words)].filter(Boolean).join(" · ");
-          return (
-            <li
-              key={pin.key}
-              data-flip={pin.key}
-              className="relative shrink-0"
-              onDragOver={(e) => {
-                if (!reordering(e)) return;
-                e.dataTransfer.dropEffect = "move";
-                const box = e.currentTarget.getBoundingClientRect();
-                const after = e.clientY > box.top + box.height / 2;
-                setDropAt((d) =>
-                  d?.key === pin.key && d.after === after ? d : { key: pin.key, after },
-                );
-              }}
-            >
-              {dropAt?.key === pin.key && dragging !== pin.key && (
-                <span
-                  aria-hidden
-                  className={`drop-line absolute inset-x-0 z-raised h-0.5 rounded-full bg-accent ${dropAt.after ? "-bottom-[3px]" : "-top-[3px]"}`}
-                />
-              )}
-              <button
-                ref={(el) => {
-                  if (el) tiles.current.set(pin.key, el);
-                  else tiles.current.delete(pin.key);
-                }}
-                type="button"
-                data-row={pin.key}
-                data-tooltip="right"
-                data-detail={words || undefined}
-                aria-label={pin.title}
-                aria-description={words || undefined}
-                aria-current={pin.selected ? "page" : undefined}
-                tabIndex={pin.key === stop ? 0 : -1}
-                draggable
-                onDragStart={(e) => {
-                  setDragging(pin.key);
-                  e.dataTransfer.setData(railDragType, pin.key);
-                  e.dataTransfer.effectAllowed = "move";
-                }}
-                onDragEnd={() => {
-                  setDragging(undefined);
-                  setDropAt(undefined);
-                }}
-                onClick={pin.onOpen}
-                onKeyDown={(e) => keysOn(e, pin)}
-                onContextMenu={(e) => {
-                  setMenuFor(pin.key);
-                  openOnContextMenu(e, triggers.current.get(pin.key) ?? null);
-                }}
-                className={`relative grid size-8 place-items-center rounded-lg outline-none transition-[background-color,transform,opacity] duration-fast focus-visible:ring-2 focus-visible:ring-ring active:scale-95 [&_svg]:size-5 ${dragging === pin.key ? "opacity-40" : ""} ${pin.selected ? "bg-selected" : "hover:bg-hover"}`}
-              >
-                {pin.icon}
-                {pin.badge ? (
-                  <span className="absolute -right-1 -bottom-1 grid">{pin.badge}</span>
-                ) : (
-                  <Dot attention={pin.attention} />
-                )}
-              </button>
-              {/* The context menu's anchor, so it opens beside this icon. */}
-              <button
-                ref={(el) => {
-                  if (el) triggers.current.set(pin.key, el);
-                  else triggers.current.delete(pin.key);
-                }}
-                type="button"
+        {/* Shows no scrollbar beside icons this narrow: they fade at the edges. */}
+        <ul
+          aria-label={t("Pinned orchestrator threads")}
+          className="rail-pins flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-1.5"
+          onScroll={() => dragging && aim()}
+        >
+          {pins.length === 0 && (
+            <li className="shrink-0">
+              <span
                 tabIndex={-1}
-                aria-hidden
-                popoverTarget={menuId}
-                onClick={() => setMenuFor(pin.key)}
-                className="pointer-events-none absolute inset-0 opacity-0"
-              />
+                role="img"
+                title={t("Pin an orchestrator thread to keep it here")}
+                data-tooltip="right"
+                className="grid size-8 place-items-center rounded-lg border border-dashed border-border text-faint-foreground [&_svg]:size-3.5"
+              >
+                <Pin aria-hidden />
+              </span>
             </li>
-          );
-        })}
-      </ul>
+          )}
+          {pins.map((pin) => {
+            const dot = dots[pin.attention];
+            const words = [pin.place, dot && t(dot.words)].filter(Boolean).join(" · ");
+            return (
+              <li
+                key={pin.key}
+                data-flip={pin.key}
+                // Clear of the fade at the edge it's scrolled to.
+                className="relative shrink-0 scroll-my-4.5"
+              >
+                <button
+                  ref={(el) => {
+                    if (el) tiles.current.set(pin.key, el);
+                    else tiles.current.delete(pin.key);
+                  }}
+                  type="button"
+                  data-row={pin.key}
+                  data-tooltip={quiet ? "off" : "right"}
+                  data-detail={words || undefined}
+                  aria-label={pin.title}
+                  aria-description={words || undefined}
+                  aria-current={pin.selected ? "page" : undefined}
+                  tabIndex={pin.key === stop ? 0 : -1}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragging(pin.key);
+                    e.dataTransfer.setData(railDragType, pin.key);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd={() => {
+                    pointer.current = undefined;
+                    setDragging(undefined);
+                    setDropAt(undefined);
+                  }}
+                  onClick={pin.onOpen}
+                  onKeyDown={(e) => keysOn(e, pin)}
+                  onContextMenu={(e) => {
+                    setMenuFor(pin.key);
+                    openOnContextMenu(e, triggers.current.get(pin.key) ?? null);
+                  }}
+                  className={`relative grid size-8 place-items-center rounded-lg outline-none transition-[background-color,transform,opacity] duration-fast focus-visible:ring-2 focus-visible:ring-ring active:scale-95 [&_svg]:size-5 ${dragging === pin.key ? "opacity-40" : ""} ${pin.selected ? "bg-selected" : "hover:bg-hover"}`}
+                >
+                  {pin.icon}
+                  {pin.badge ? (
+                    <span className="absolute -right-1 -bottom-1 grid">{pin.badge}</span>
+                  ) : (
+                    <Dot attention={pin.attention} />
+                  )}
+                </button>
+                {/* The context menu's anchor, so it opens beside this icon. */}
+                <button
+                  ref={(el) => {
+                    if (el) triggers.current.set(pin.key, el);
+                    else triggers.current.delete(pin.key);
+                  }}
+                  type="button"
+                  tabIndex={-1}
+                  aria-hidden
+                  popoverTarget={menuId}
+                  onClick={() => setMenuFor(pin.key)}
+                  className="pointer-events-none absolute inset-0 opacity-0"
+                />
+              </li>
+            );
+          })}
+        </ul>
+        {/* Over the pins rather than among them, so neither their fade nor a scroll hides it. */}
+        {dragging && dropAt && dropAt.key !== dragging && (
+          <span
+            aria-hidden
+            style={{ top: dropAt.y - 1 }}
+            className="drop-line pointer-events-none absolute left-1/2 z-raised h-0.5 w-8 -translate-x-1/2 rounded-full bg-accent"
+          />
+        )}
+      </div>
       <Menu
         id={menuId}
         label={t("Orchestrator actions")}
-        className="mt-0! ml-2 min-w-52 p-1 [position-area:right_span-bottom] [position-try-fallbacks:flip-block]"
+        className="mt-0! ml-4.5 min-w-52 p-1 [position-area:right_span-bottom] [position-try-fallbacks:flip-block]"
       >
         {editing && (
           <>
@@ -389,14 +445,18 @@ function ListButton({
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const words = list.attention && dots[list.attention]?.words;
+  const button = useRef<HTMLButtonElement>(null);
+  // Whether it closed with the focus in it, which goes back to the button that opened it unless
+  // something else took it, as a thread's composer does.
+  const refocus = useRef(false);
   return (
     <>
       <IconButton
+        ref={button}
         size="lg"
         label={list.label}
         data-tooltip="right"
-        data-detail={[String(list.count), words && t(words)].filter(Boolean).join(" · ")}
+        data-detail={list.detail}
         popoverTarget={id}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -411,12 +471,26 @@ function ListButton({
         role="dialog"
         aria-label={list.label}
         data-flyout={open || undefined}
-        onBeforeToggle={(e) => e.target === e.currentTarget && setOpen(e.newState === "open")}
+        onBeforeToggle={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const opening = e.newState === "open";
+          if (opening) e.currentTarget.style.minHeight = "";
+          else refocus.current = e.currentTarget.contains(document.activeElement);
+          setOpen(opening);
+        }}
+        // A search leaves it the size it was, so its box stays under the user's eyes as rows go.
+        onInputCapture={(e) => {
+          const { style, offsetHeight } = e.currentTarget;
+          style.minHeight ||= `min(${offsetHeight}px, calc(100vh - 5rem))`;
+        }}
         onToggle={(e) => {
           // A row's menu opening inside it sends its own.
           if (e.target !== e.currentTarget) return;
-          if (e.newState === "open") onOpen(list.id, e.currentTarget);
-          else onClose();
+          if (e.newState === "open") return onOpen(list.id, e.currentTarget);
+          onClose();
+          if (refocus.current && document.activeElement === document.body)
+            button.current?.focus({ preventScroll: true });
+          refocus.current = false;
         }}
         onClick={(e) => {
           // A row that opened its thread leaves nothing more to do here. Its menu and tools do.

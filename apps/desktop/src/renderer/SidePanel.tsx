@@ -294,6 +294,7 @@ export function SidePanel({
   onExpandedChange,
   leading,
   topBarClassName = "",
+  underTopRow,
   agents,
   knowledge,
   remoteHost,
@@ -322,6 +323,8 @@ export function SidePanel({
   onExpandedChange: (expanded: boolean) => void;
   leading?: ReactNode;
   topBarClassName?: string;
+  /** With Tabs on, starts its card under its top row, which spans the rail beside it (0110). */
+  underTopRow?: boolean;
   agents?: ReactNode;
   knowledge?: ReactNode;
   remoteHost?: string;
@@ -619,7 +622,7 @@ export function SidePanel({
       }
       className={
         tabbed
-          ? `pane-edge pane-card relative m-1.5 ml-0 flex min-w-0 flex-col overflow-clip rounded-prompt bg-pane ${expanded ? "flex-1" : "shrink-0"}`
+          ? `pane-edge pane-card relative m-1.5 ml-0 flex min-w-0 flex-col overflow-clip rounded-prompt bg-pane ${expanded ? "flex-1" : "shrink-0"} ${underTopRow ? "under-top-row" : ""}`
           : `relative flex min-w-0 flex-col bg-pane ${expanded ? "flex-1" : "shrink-0 border-l border-border"}`
       }
     >
