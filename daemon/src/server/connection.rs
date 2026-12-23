@@ -943,6 +943,8 @@ mod tests {
             checks: None,
             proposed_checks: None,
             computer: None,
+            run_model: None,
+            child_model: None,
         }
     }
 

@@ -206,8 +206,9 @@ fn a_version_6_database_gains_runs_events_and_worktree_git_dirs() {
     // column (PLX-909's migration 48), the board items table (PLX-940's migration 49), the
     // orchestrator sessions table (PLX-937's migration 51), the You entries table (PLX-946's
     // migration 52), the pull request guides table (PLX-1188's migration 58), the saved secrets table
-    // (PLX-1558's migration 64), the issue connections table (PLX-1594's migration 65), or the
-    // thread group tables (PLX-1681's migration 66).
+    // (PLX-1558's migration 64), the issue connections table (PLX-1594's migration 65), the
+    // thread group tables (PLX-1681's migration 66), or the orchestrator's model columns
+    // (PLX-1765's migration 67).
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -245,6 +246,8 @@ fn a_version_6_database_gains_runs_events_and_worktree_git_dirs() {
              ALTER TABLE projects DROP COLUMN checks;
              ALTER TABLE projects DROP COLUMN proposed_checks;
              ALTER TABLE projects DROP COLUMN computer;
+             ALTER TABLE projects DROP COLUMN run_model;
+             ALTER TABLE projects DROP COLUMN child_model;
              DELETE FROM schema_version WHERE version >= 7;",
         )
         .unwrap();

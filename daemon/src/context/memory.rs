@@ -237,18 +237,26 @@ pub(crate) const INDEX_BYTES: usize = 8 * 1024;
 /// Room kept under [`INDEX_BYTES`] for the note that ends an index over the cap.
 const NOTE_BYTES: usize = 160;
 
-/// What an orchestrator's child starts with (0044): the brief, the files the user added (0111), as
-/// [`files`] lists them, and the memory index. `over` says the index left entries out, which the
-/// orchestrator's next wake-up asks it to fix.
+/// The file in an orchestrator's folder that holds the user's instructions for every thread in it
+/// (0112). The brief says what to do, and this how to work.
+pub(crate) const INSTRUCTIONS: &str = "instructions.md";
+
+/// The most [`INSTRUCTIONS`] takes, since every thread's first message carries it whole.
+pub(crate) const MAX_INSTRUCTIONS_BYTES: usize = 32 * 1024;
+
+/// What an orchestrator's child starts with (0044): the user's instructions (0112), the brief, the
+/// files the user added (0111), as [`files`] lists them, and the memory index. `over` says the
+/// index left entries out, which the orchestrator's next wake-up asks it to fix.
 #[derive(Debug, Default)]
 pub(crate) struct Start {
+    pub instructions: Option<String>,
     pub brief: Option<String>,
     pub files: String,
     pub index: String,
     pub over: bool,
 }
 
-/// Reads Orchestrator `project`'s brief and builds its memory index from the You, Repo, and
+/// Reads Orchestrator `project`'s instructions and brief and builds its memory index from the You, Repo, and
 /// Orchestrator folders, and lists its files. Repo is left out when no repo entry has the orchestrator's repository. A
 /// file that can't be read is left out too.
 pub(crate) async fn start(daemon: &Daemon, project: ScopeId) -> Result<Start, ErrorObject> {
@@ -267,16 +275,19 @@ pub(crate) async fn start(daemon: &Daemon, project: ScopeId) -> Result<Start, Er
     let built = tokio::task::spawn_blocking(move || {
         let repo_dir = repo_path.and_then(|path| repo_dir(&data_dir, &path, &repos));
         let project_dir = data_dir.context_dir(project);
-        let brief = super::read_text(&project_dir, "brief.md")
-            .map(|brief| brief.trim().to_owned())
-            .filter(|brief| !brief.is_empty());
+        let written = |name| {
+            super::read_text(&project_dir, name)
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty())
+        };
         let you_dir = super::you_dir(&data_dir);
         let mut scopes = vec![("you", you_dir.as_path())];
         scopes.extend(repo_dir.as_deref().map(|dir| ("repo", dir)));
         scopes.push(("orchestrator", project_dir.as_path()));
         let (index, over) = index(&scopes);
         Start {
-            brief,
+            instructions: written(INSTRUCTIONS),
+            brief: written("brief.md"),
             files: files(&project_dir),
             index,
             over,

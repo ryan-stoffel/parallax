@@ -58,7 +58,7 @@ use parallax_protocol::{
     AgentApproveParams, AgentApproveResult, AgentBackgroundTask, AgentFailureKind, AgentOutcome,
     AgentOutputItem, AgentPermission, AgentRun, ApprovalId, DiffSummary, ErrorKind, GitStatus,
     ImageId, InboxKind, OrchestratorSessionEnd, ParallaxEvent, PromptImage, QueueResult,
-    QueuedMessage, Role, RunId, ScopeId, TurnId, WakeReason,
+    QueuedMessage, Role, RoleModel, RunId, ScopeId, TurnId, WakeReason,
 };
 use parallax_store::{
     QueuedRow, Run as RunRow, RunAccept, SessionModelUsage, StoredImage, Worktree,
@@ -393,6 +393,29 @@ struct QueuedExtra {
     parallax: bool,
     hidden: bool,
     held: bool,
+}
+
+/// An orchestrator's `runModel` (0112) that a turn is about to take: as stored, to clear just
+/// that, and as it reads.
+struct Chosen {
+    stored: String,
+    model: RoleModel,
+}
+
+impl Chosen {
+    /// Fills in what `queued` leaves out, all of it, since a message that names any has none.
+    fn onto(&self, queued: &mut Queued) {
+        queued.account = Some(AccountChoice::Subscription {
+            backend: self.model.backend.clone(),
+        });
+        queued.options.model.clone_from(&self.model.model);
+        queued.options.effort = self.model.effort;
+    }
+}
+
+/// Whether `queued` says itself what the run goes on with, over the orchestrator's `runModel`.
+fn names_model(queued: &Queued) -> bool {
+    queued.account.is_some() || queued.options.model.is_some() || queued.options.effort.is_some()
 }
 
 impl Queued {
@@ -1161,6 +1184,7 @@ impl Actor {
         delivery: Delivery,
     ) -> Result<AgentRun, ErrorObject> {
         let (turn_id, from) = (message.turn_id, message.from);
+        let chooses = self.is_orchestrator() && names_model(&message) && !self.has_turn(turn_id);
         if let Some(from) = from {
             self.senders.insert(turn_id, from);
         }
@@ -1173,6 +1197,10 @@ impl Actor {
         let answer = self.send(message, delivery).await;
         if answer.is_err() && from.is_some() {
             self.senders.remove(&turn_id);
+        }
+        // Its own model, effort, or account is newer than what the orchestrator had waiting (0112).
+        if chooses && self.has_turn(turn_id) {
+            self.clear_run_model(None).await;
         }
         // Only the user's own message resets the count and ends a pause (0025): a child's
         // `thread_send` (with `from`) leaves them, so a loop still reaches the cap.
@@ -2162,6 +2190,14 @@ impl Actor {
         if delivery != Delivery::Queue {
             return self.steer(queued, delivery == Delivery::Restart).await;
         }
+        // The turn it starts takes the orchestrator's `runModel` (0112). One that waits goes as it
+        // was sent, and takes what is chosen once it starts its turn.
+        let chosen = self.chosen(&queued).await;
+        let sent = chosen.as_ref().map(|chosen| {
+            let sent = queued.clone();
+            chosen.onto(&mut queued);
+            sent
+        });
         let restarting = self.live.is_some() && self.restarting(&queued).await;
         // An idle session that can't take it ends now, and it starts the next process at once,
         // as it would if the session had already gone.
@@ -2178,21 +2214,32 @@ impl Actor {
         if self.live.is_some()
             && (!self.live_open() || restarting || self.in_flight > 0 || !self.queued.is_empty())
         {
-            return self.queue(queued).await;
+            return self.queue(sent.unwrap_or(queued)).await;
         }
         if self.live.is_some() {
             match self.hand_over(&queued).await? {
                 Ok(seen) => {
                     self.handed_over(queued, seen).await;
+                    self.took(chosen).await;
                     return self.snapshot();
                 }
                 Err(SendError::IdConflict) => return Err(id_conflict(turn_id)),
                 // A backend that takes no messages while it runs gets this one once it's done.
-                Err(SendError::Unsupported) => return self.queue(queued).await,
+                Err(SendError::Unsupported) => return self.queue(sent.unwrap_or(queued)).await,
                 // The CLI is exiting: let the run finish, then resume it with the message.
                 Err(SendError::Finished) => self.drain().await,
             }
         }
+        let answer = self.resume_with(queued).await;
+        // One that didn't start leaves it for a retry.
+        if self.turns.contains_key(&turn_id) {
+            self.took(chosen).await;
+        }
+        answer
+    }
+
+    /// [`Self::resume`] with `queued`.
+    async fn resume_with(&mut self, queued: Queued) -> Result<AgentRun, ErrorObject> {
         let Queued {
             turn_id,
             text,
@@ -2207,6 +2254,99 @@ impl Actor {
         let changes = self.changes(options);
         self.resume(turn_id, text, images, attachments, changes, account)
             .await
+    }
+
+    /// [`Self::resume_with`] for a message nobody is there to send again: a waiting one, or
+    /// plxd's own. It takes the orchestrator's `runModel` (0112), and when no CLI starts on that,
+    /// goes without it, which the transcript says.
+    async fn resume_unattended(&mut self, queued: Queued) -> Result<AgentRun, ErrorObject> {
+        let Some(chosen) = self.chosen(&queued).await else {
+            return self.resume_with(queued).await;
+        };
+        let turn_id = queued.turn_id;
+        let mut filled = queued.clone();
+        chosen.onto(&mut filled);
+        let answer = self.resume_with(filled).await;
+        if self.turns.contains_key(&turn_id) {
+            self.took(Some(chosen)).await;
+            return answer;
+        }
+        let why = match answer {
+            Err(error) => error.message,
+            Ok(_) => self.row.state.error.clone().unwrap_or_default(),
+        };
+        let backend = chosen.model.backend.clone();
+        warn!(run = %self.id, %backend, %why, "an orchestrator couldn't move to the model chosen for it");
+        let answer = self.resume_with(queued).await;
+        // It starts without it, so the choice is what failed: cleared, or every later turn would
+        // try it first. Otherwise something else did, and it waits for the next message.
+        if self.turns.contains_key(&turn_id) {
+            self.took(Some(chosen)).await;
+            self.push(AgentOutputItem::Warning {
+                detail: format!(
+                    "This orchestrator couldn't move to the model chosen in its settings, so it \
+                     goes on with the one it had: {why}"
+                ),
+            })
+            .await;
+        }
+        answer
+    }
+
+    /// Whether message `turn_id` was sent to a CLI, or waits for one.
+    fn has_turn(&self, turn_id: TurnId) -> bool {
+        self.turns.contains_key(&turn_id)
+            || self.queued.iter().any(|queued| queued.turn_id == turn_id)
+    }
+
+    /// The orchestrator's `runModel` (0112), for the turn `queued` starts. `None` for any other
+    /// run, one another run replaced, a message that names a model, effort, or account of its own,
+    /// and a `/compact`, which would have nothing to compact on another backend.
+    async fn chosen(&self, queued: &Queued) -> Option<Chosen> {
+        if !self.is_orchestrator()
+            || names_model(queued)
+            || is_compact(&queued.text, &queued.images)
+        {
+            return None;
+        }
+        let (id, project) = (self.id, self.project.into());
+        let stored = store(&self.daemon, move |db| {
+            let row = db
+                .get_orchestrator(project)
+                .map_err(|error| store_error(&error))?;
+            let Some(stored) = row.and_then(|row| row.run_model) else {
+                return Ok(None);
+            };
+            let current = super::orchestrator::orchestrator_of(db, project)?;
+            Ok((current == Some(id)).then_some(stored))
+        })
+        .await;
+        let stored = stored.unwrap_or_else(|error| {
+            warn!(run = %self.id, error = %error.message, "could not read the model chosen for an orchestrator");
+            None
+        })?;
+        let model = crate::store::role_model(Some(&stored))?;
+        Some(Chosen { stored, model })
+    }
+
+    /// Clears the `runModel` a turn took: the run has it now (0112).
+    async fn took(&self, chosen: Option<Chosen>) {
+        if let Some(chosen) = chosen {
+            self.clear_run_model(Some(chosen.stored)).await;
+        }
+    }
+
+    /// [`super::orchestrator::clear_run_model`]. A failure leaves it for the next message, which
+    /// moves the run to what it already has.
+    async fn clear_run_model(&self, taken: Option<String>) {
+        let project = self.project.into();
+        let cleared = store(&self.daemon, move |db| {
+            super::orchestrator::clear_run_model(db, project, taken.as_deref())
+        })
+        .await;
+        if let Err(error) = cleared {
+            warn!(run = %self.id, error = %error.message, "could not clear the model an orchestrator took");
+        }
     }
 
     /// `agent/send` with `delivery: steer`, and `queue/steer`: `queued` goes into the turn running
@@ -2509,9 +2649,13 @@ impl Actor {
             self.send_queued().await;
         }
         while self.in_flight == 0 && self.live_open() {
-            let Some(next) = self.queued.front().cloned() else {
+            let Some(mut next) = self.queued.front().cloned() else {
                 break;
             };
+            let chosen = self.chosen(&next).await;
+            if let Some(chosen) = &chosen {
+                chosen.onto(&mut next);
+            }
             if self.restarting(&next).await {
                 // It needs a new process: the idle session goes, then it starts one.
                 if !self.busy() {
@@ -2529,6 +2673,7 @@ impl Actor {
                 Ok(Ok(seen)) => {
                     self.queued.pop_front();
                     self.handed_over(next, seen).await;
+                    self.took(chosen).await;
                     self.save_queue().await;
                     continue;
                 }
@@ -2554,22 +2699,8 @@ impl Actor {
             let Some(next) = self.queued.pop_front() else {
                 return;
             };
-            let Queued {
-                turn_id,
-                text,
-                images,
-                attachments,
-                options,
-                account,
-                from: _,
-                parallax: _,
-                hidden: _,
-            } = next;
-            let changes = self.changes(options);
-            let why = match self
-                .resume(turn_id, text, images, attachments, changes, account)
-                .await
-            {
+            let turn_id = next.turn_id;
+            let why = match self.resume_unattended(next).await {
                 Ok(_) if self.live.is_some() => None,
                 Ok(_) => Some(
                     self.row
@@ -3008,22 +3139,25 @@ impl Actor {
         Ok((prepared, repo_path, epoch_end))
     }
 
-    /// [`Self::resume`] with plxd's own `text` alone, as a wake-up's or a resume's turn: no images,
-    /// threads, or changes, on the account the run's session is on.
+    /// [`Self::resume`] with plxd's own `text` alone, as a wake-up's or a resume's turn: no images
+    /// or threads, on the account the run's session is on, or for an orchestrator, what was chosen
+    /// for it since (0112).
     pub(super) async fn resume_text(
         &mut self,
         turn_id: TurnId,
         text: String,
     ) -> Result<AgentRun, ErrorObject> {
-        let changes = RunOptions::default();
-        self.resume(
+        self.resume_unattended(Queued {
             turn_id,
             text,
-            Vec::new(),
-            Attachments::default(),
-            changes,
-            None,
-        )
+            images: Vec::new(),
+            attachments: Attachments::default(),
+            options: RunOptions::default(),
+            account: None,
+            from: None,
+            parallax: true,
+            hidden: false,
+        })
         .await
     }
 

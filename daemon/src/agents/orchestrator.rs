@@ -14,25 +14,26 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    AgentRun, ErrorKind, OrchestratorAutonomy, OrchestratorPermission, OrchestratorStartParams,
-    Role, RunId, ScopeId,
+    AccountChoice, AgentRun, ErrorKind, OrchestratorAutonomy, OrchestratorPermission,
+    OrchestratorStartParams, ParallaxEvent, Role, RunId, ScopeId,
 };
 use parallax_store::{RunFields, RunState};
 use tracing::info;
 use uuid::Uuid;
 
 use super::actor::Actor;
-use super::convert::{NO_WRITE, RUNNING, STARTING, option_name};
+use super::convert::{NO_WRITE, RUNNING, STARTING, option_name, option_value};
 use super::{RunOptions, existing, prepare, requested_account, stage_started, store, store_error};
 use crate::context::memory;
 use crate::methods::question::level;
 use crate::server::Daemon;
 
-/// The most of the brief the system prompt carries, since every request sends it again. The rest is
-/// a `memory_read` away.
-const BRIEF_BYTES: usize = 8 * 1024;
+/// The most of the user's instructions and the brief that the system prompt carries together, since
+/// every request sends it again. The rest is a `memory_read` away.
+const USER_BYTES: usize = 8 * 1024;
 
 /// The orchestrator's instructions, pinned to its system prompt ([`instructions`]).
 const INSTRUCTIONS: &str = include_str!("orchestrator.md");
@@ -48,9 +49,9 @@ pub(crate) async fn start(
         orchestrator,
         run_id,
         prompt,
-        account,
-        model,
-        effort,
+        mut account,
+        mut model,
+        mut effort,
         // It runs in the orchestrator's mode instead (0042).
         permission: _,
         images,
@@ -61,6 +62,35 @@ pub(crate) async fn start(
     let _lane = daemon.dispatcher.lane(run_id).await;
     // An unknown orchestrator has no mode, and fails below with `orchestratorNotFound`.
     let mode = super::orchestrator_mode(&daemon, orchestrator).await?;
+    let mut asked = requested_account(account.as_ref());
+    let named = account.is_some() || model.is_some();
+    // What the user chose for its run, when the request names neither (0112). A retry finds that
+    // taken, so what the request left out is what its first call's run has.
+    let mut taken = None;
+    if !named {
+        let (stored, before) = store(&daemon, move |db| {
+            let row = db
+                .get_orchestrator(orchestrator.into())
+                .map_err(|e| store_error(&e))?;
+            let before = db.get_run(run_id.into()).map_err(|e| store_error(&e))?;
+            Ok((row.and_then(|row| row.run_model), before))
+        })
+        .await?;
+        if let Some(before) = before {
+            asked = before.fields.requested_account;
+            model = before.fields.model;
+            effort = effort.or(before.fields.effort.as_deref().and_then(option_value));
+        } else if let Some(chosen) = crate::store::role_model(stored.as_deref()) {
+            let choice = AccountChoice::Subscription {
+                backend: chosen.backend,
+            };
+            asked = requested_account(Some(&choice));
+            account = Some(choice);
+            model = chosen.model;
+            effort = effort.or(chosen.effort);
+            taken = stored;
+        }
+    }
     let options = RunOptions {
         model,
         effort,
@@ -70,7 +100,7 @@ pub(crate) async fn start(
     let mut fields = RunFields {
         project_id: orchestrator.into(),
         prompt: prompt.clone(),
-        requested_account: requested_account(account.as_ref()),
+        requested_account: asked,
         policy: NO_WRITE.to_owned(),
         backend: String::new(),
         orchestrator_thread: Some(Uuid::from(run_id)),
@@ -128,6 +158,10 @@ pub(crate) async fn start(
             .create_run(run_id.into(), &fields, &state)
             .map_err(|e| store_error(&e))?;
         stage_started(db, &row, None)?;
+        // The run has it now, or one the request named instead (0112).
+        if named || taken.is_some() {
+            clear_run_model(db, orchestrator.into(), taken.as_deref())?;
+        }
         // Its run is the orchestrator's thread from here on (0093), taking over from the one it
         // replaces, in its thread group too (0109).
         let groups = crate::thread_groups::groups(db)?;
@@ -161,6 +195,43 @@ pub(crate) async fn start(
     daemon.agents.spawn(actor);
     super::wake::hand_over(&daemon, run_id, handed);
     run
+}
+
+/// Clears `orchestrator`'s `runModel` once its run has a model (0112), with `orchestrator.updated`:
+/// the stored one a turn has `taken`, unless the user chose another meanwhile, or with `None`,
+/// whichever is there, since the user named another in a message.
+pub(super) fn clear_run_model(
+    db: &mut crate::store::Tx,
+    orchestrator: Uuid,
+    taken: Option<&str>,
+) -> Result<(), ErrorObject> {
+    let Some(row) = db
+        .get_orchestrator(orchestrator)
+        .map_err(|e| store_error(&e))?
+    else {
+        return Ok(());
+    };
+    let Some(stored) = &row.run_model else {
+        return Ok(());
+    };
+    if !db
+        .take_run_model(orchestrator, taken.unwrap_or(stored))
+        .map_err(|e| store_error(&e))?
+    {
+        return Ok(());
+    }
+    let run = orchestrator_of(db, orchestrator)?;
+    let row = parallax_store::Orchestrator {
+        run_model: None,
+        ..row
+    };
+    let orchestrator = crate::store::orchestrator(row, run)?;
+    db.stage(
+        Timestamp::now(),
+        None,
+        ParallaxEvent::OrchestratorUpdated { orchestrator },
+    );
+    Ok(())
 }
 
 /// `orchestrator/fresh`: ends `orchestrator`'s orchestrator's session, so its next message starts
@@ -250,8 +321,8 @@ pub(crate) fn from_threads_prompt(threads: &[RunId]) -> String {
 /// The orchestrator's instructions, where it is, and the orchestrator's autonomy level (0043),
 /// which every CLI process of its run gets in its system prompt, so compaction never drops them and
 /// a new level applies from the next process (0078). `repo` is `None` for one with no repo, `start`
-/// has the brief and files the user gave the orchestrator (0111), as [`given`] says them, and
-/// `project` the instructions of the Project its thread is in (0093).
+/// has the user's instructions (0112) and the brief and files they gave the orchestrator (0111), as
+/// [`given`] says them, and `project` the instructions of the Project its thread is in (0093).
 pub(super) fn instructions(
     repo: Option<&str>,
     autonomy: OrchestratorAutonomy,
@@ -281,21 +352,37 @@ pub(super) fn instructions(
     text
 }
 
-/// What the user gave the orchestrator to work from (0111): its brief and its files' names, or
-/// `None` with neither.
+/// What the user gave the orchestrator to work from: their instructions (0112), and its brief and its
+/// files' names (0111), or `None` with none of them.
 pub(super) fn given(start: &memory::Start) -> Option<String> {
+    // The instructions and the brief each get half, and what the other leaves of its own.
+    let half = |other: Option<&String>| {
+        USER_BYTES - other.map_or(0, |other| other.len().min(USER_BYTES / 2))
+    };
     let mut parts = Vec::new();
+    if let Some(instructions) = &start.instructions {
+        let mut text =
+            "The user's instructions, which you and every thread in the orchestrator follow:\n"
+                .to_owned();
+        push_cut(
+            &mut text,
+            instructions,
+            half(start.brief.as_ref()),
+            memory::INSTRUCTIONS,
+        );
+        parts.push(text);
+    }
     if let Some(brief) = &start.brief {
-        let shown = &brief[..brief.floor_char_boundary(BRIEF_BYTES)];
-        let cut = if shown.len() < brief.len() {
-            "\n(Cut here. memory_read has the rest, at brief.md.)"
-        } else {
-            ""
-        };
-        parts.push(format!(
-            "The orchestrator's brief, which the user wrote and every subagent also starts \
-             with:\n{shown}{cut}"
-        ));
+        let mut text = "The orchestrator's brief, which the user wrote and every subagent also \
+                        starts with:\n"
+            .to_owned();
+        push_cut(
+            &mut text,
+            brief,
+            half(start.instructions.as_ref()),
+            "brief.md",
+        );
+        parts.push(text);
     }
     if !start.files.is_empty() {
         parts.push(start.files.trim_end().to_owned());
@@ -306,11 +393,23 @@ pub(super) fn given(start: &memory::Start) -> Option<String> {
 /// The note ahead of a message to a CLI that started before the user changed what they gave the
 /// orchestrator, which is `now` as [`given`] says it: its system prompt still has the old text.
 pub(super) fn given_again(now: Option<&str>) -> String {
-    let now = now.unwrap_or("The orchestrator has no brief and no files from the user now.");
+    let now =
+        now.unwrap_or("The orchestrator has no instructions, brief, or files from the user now.");
     format!(
         "Parallax, not the user: what the user gave this orchestrator changed after your session \
-         started, so this replaces the brief and files in your instructions.\n{now}"
+         started, so this replaces the user's instructions, the brief, and the files in your \
+         instructions.\n{now}"
     )
+}
+
+/// Adds the first `most` bytes of `file`, the text of `name`, to `text`, saying where the rest is
+/// when that cut it.
+pub(super) fn push_cut(text: &mut String, file: &str, most: usize, name: &str) {
+    let shown = &file[..file.floor_char_boundary(most)];
+    text.push_str(shown);
+    if shown.len() < file.len() {
+        let _ = write!(text, "\n(Cut here. memory_read has the rest, at {name}.)");
+    }
 }
 
 #[cfg(test)]

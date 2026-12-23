@@ -468,6 +468,77 @@ async fn the_brief_and_the_users_files_reach_an_orchestrator_and_its_children() 
     host.server.stop().await;
 }
 
+/// 0112: the user's instructions reach the orchestrator, in its system prompt, and each child, in
+/// its first message, ahead of the brief. Only the user writes them, only for an orchestrator, and
+/// only up to 32 KiB.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_users_instructions_reach_every_thread_and_only_the_user_writes_them() {
+    const TEXT: &str = "Write tests first.";
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backends = roles(
+        vec![init("worker-1"), Step::Hang],
+        vec![vec![init("orchestrator-1"), end_turn("Planned.")]],
+        &seen,
+    );
+    let host = Host::start(temp_dir(), backends);
+    let (mut client, project) = host.orchestrator_client().await;
+    let scope = MemoryScope::Orchestrator { id: project.id };
+    for (path, content) in [
+        ("instructions.md", TEXT),
+        ("brief.md", "Bring p95 under 200 ms."),
+    ] {
+        let params = write(scope, path, content, None);
+        client.call::<MemoryWrite>(params).await.unwrap();
+    }
+    assert_eq!(
+        paths(&mut client, scope).await,
+        ["brief.md", "instructions.md"]
+    );
+    assert_eq!(
+        read(&mut client, scope, "instructions.md")
+            .await
+            .unwrap()
+            .content,
+        TEXT
+    );
+
+    let orchestrator = plan(&mut client, project.id).await;
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+    spawn(&mut client, &orchestrator, "Cache the slowest query.").await;
+    {
+        let seen = seen.lock().unwrap();
+        let system = seen[0].instructions.as_deref().unwrap();
+        for text in [system, seen[1].prompt.as_str()] {
+            let instructions = text.find(TEXT).unwrap_or_else(|| panic!("{text}"));
+            assert!(instructions < text.find("Bring p95").unwrap(), "{text}");
+        }
+    }
+
+    let mut curator = tools(&host, orchestrator.id).await;
+    let mine = json!({"path": "instructions.md", "content": "Mine."});
+    let refused = curator.refused("memory_write", mine.clone()).await;
+    assert!(refused.contains("only the user writes"), "{refused}");
+    let refused = curator.refused("write_context", mine).await;
+    assert!(refused.contains("other than brief.md"), "{refused}");
+
+    let too_long = "x".repeat(32 * 1024 + 1);
+    let (repo, _dir) = repo(&mut client).await;
+    for (scope, content) in [
+        (scope, too_long.as_str()),
+        (MemoryScope::You, TEXT),
+        (MemoryScope::Repo { id: repo.id }, TEXT),
+    ] {
+        let params = write(scope, "instructions.md", content, None);
+        let refused = client.call::<MemoryWrite>(params).await.unwrap_err();
+        assert_eq!(refused.code, INVALID_PARAMS, "{}", refused.message);
+    }
+    let params = write(scope, "instructions.md", &too_long[1..], None);
+    client.call::<MemoryWrite>(params).await.unwrap();
+    delete(&mut client, scope, "instructions.md").await;
+    assert_eq!(paths(&mut client, scope).await, ["brief.md"]);
+    host.server.stop().await;
+}
+
 /// 0111: only a file the user uploaded is copied in, and only under `files/`.
 #[tokio::test]
 async fn an_orchestrator_takes_only_uploaded_files_under_its_own_folder() {

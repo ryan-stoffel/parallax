@@ -112,6 +112,11 @@ async fn the_handshake_agrees_on_a_version_and_reports_the_host() {
             ("orchestratorEdit".to_owned(), serde_json::Map::new()),
             ("orchestratorFiles".to_owned(), serde_json::Map::new()),
             ("orchestratorFromThreads".to_owned(), serde_json::Map::new()),
+            (
+                "orchestratorInstructions".to_owned(),
+                serde_json::Map::new()
+            ),
+            ("orchestratorModels".to_owned(), serde_json::Map::new()),
             ("orchestratorPermission".to_owned(), serde_json::Map::new()),
             ("orchestratorPlacement".to_owned(), serde_json::Map::new()),
             ("orchestratorTasks".to_owned(), serde_json::Map::new()),

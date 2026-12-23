@@ -410,11 +410,17 @@ pub(crate) async fn write(
     let name = context::validate_relative_path(&path)?.to_owned();
     // 0044's folders hold memory, which only `memory/*` and the memory tools write, so a child
     // can't skip `memory_propose` and an orchestrator's write always adds its `learned` item. The
-    // brief is the user's, written or approved by them, so it goes through `memory/*` too.
-    if name.contains('/') || name.eq_ignore_ascii_case("brief.md") {
+    // brief is the user's, written or approved by them, so it goes through `memory/*` too, and so
+    // do their instructions (0112).
+    if name.contains('/')
+        || ["brief.md", context::memory::INSTRUCTIONS]
+            .iter()
+            .any(|users| name.eq_ignore_ascii_case(users))
+    {
         return Err(ErrorObject::invalid_params(
-            "context/write takes one file name other than brief.md; the brief, memory, \
-             knowledge, history, and proposals are written through memory/*",
+            "context/write takes one file name other than brief.md and instructions.md; the \
+             brief, instructions, memory, knowledge, history, and proposals are written through \
+             memory/*",
         ));
     }
     // plxd renders the board from its items (0081), so a write here would be lost at the next

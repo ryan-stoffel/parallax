@@ -35,8 +35,8 @@ use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     AccountChoice, AccountId, ChosenIcon, ErrorKind, ImageMediaType, KeyAccount, Orchestrator,
     OrchestratorAutonomy, OrchestratorCreateParams, OrchestratorPermission,
-    OrchestratorUpdateParams, ParallaxEvent, PromptImage, Provider, QueueStats, Role, RunId,
-    ScopeId, StoreState,
+    OrchestratorUpdateParams, ParallaxEvent, PromptImage, Provider, QueueStats, Role, RoleModel,
+    RunId, ScopeId, StoreState,
 };
 use parallax_store::{
     AccountFields, OrchestratorEdit, OrchestratorFields, RoleDefault, Store, StoreError,
@@ -792,8 +792,26 @@ pub(crate) fn edit(params: OrchestratorUpdateParams) -> (Uuid, OrchestratorEdit)
             checks: params.checks,
             proposed_checks: params.proposed_checks,
             computer: params.computer,
+            run_model: params.run_model.map(stored_model),
+            child_model: params.child_model.map(stored_model),
         },
     )
+}
+
+/// An orchestrator's model as its column keeps it (0112): JSON, or empty for one with no backend,
+/// which clears it.
+#[expect(clippy::needless_pass_by_value, reason = "maps an Option's value")]
+fn stored_model(model: RoleModel) -> String {
+    if model.backend.is_empty() {
+        return String::new();
+    }
+    // Plain data, which serializes.
+    serde_json::to_string(&model).unwrap_or_default()
+}
+
+/// A stored model as the protocol's. One this build can't read counts as none.
+pub(crate) fn role_model(stored: Option<&str>) -> Option<RoleModel> {
+    serde_json::from_str(stored?).ok()
 }
 
 /// A project's permission mode as the `projects.permission` column keeps it (0042).
@@ -873,6 +891,8 @@ pub(crate) fn orchestrator(
         checks: row.checks,
         proposed_checks: row.proposed_checks,
         computer: row.computer,
+        run_model: role_model(row.run_model.as_deref()),
+        child_model: role_model(row.child_model.as_deref()),
         created_at: row.created_at,
         updated_at: row.updated_at,
     })

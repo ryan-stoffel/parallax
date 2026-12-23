@@ -4,7 +4,7 @@
 //! Memory lives in a scope's context folder ([`crate::context`]): You in `context/you`, a repo
 //! entry's in `context/<repo id>`, an orchestrator's in `context/<project id>`. The app writes as
 //! the user. A thread's Parallax tools name their run in `from`: only an orchestrator's current
-//! orchestrator writes, though not the brief, and its write adds a `learned` item to the
+//! orchestrator writes, though not the brief or the instructions (0112), and its write adds a `learned` item to the
 //! orchestrator's inbox (0043). A proposal is saved as `proposals/<slug>.md`: an orchestrator's
 //! child's in the orchestrator's folder, naming the scope it is for, until its orchestrator's next
 //! wake-up carries it; an orchestrator's the same way, for the user, such as a rewrite the Memory
@@ -42,6 +42,8 @@ pub(crate) const MAX_PROPOSAL_BYTES: usize = 4 * 1024;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
     Brief,
+    /// The user's instructions for an orchestrator's threads (0112), in its scope only.
+    Instructions,
     Entry,
     Knowledge,
     Proposal,
@@ -53,6 +55,7 @@ enum Place {
 fn place(path: &str) -> Place {
     match path.split_once('/') {
         None if path == "brief.md" => Place::Brief,
+        None if path == memory::INSTRUCTIONS => Place::Instructions,
         Some(("memory", _)) => Place::Entry,
         Some(("knowledge", _)) => Place::Knowledge,
         Some(("proposals", _)) => Place::Proposal,
@@ -61,16 +64,27 @@ fn place(path: &str) -> Place {
     }
 }
 
-/// `path`, checked as a shared context path and as one of `allowed`'s places.
-fn checked<'a>(path: &'a str, allowed: &[Place], method: &str) -> Result<&'a str, ErrorObject> {
+/// `path`, checked as a shared context path and as one of `allowed`'s places in `scope`.
+fn checked<'a>(
+    path: &'a str,
+    scope: MemoryScope,
+    allowed: &[Place],
+    method: &str,
+) -> Result<&'a str, ErrorObject> {
     let path = context::validate_relative_path(path)?;
-    if !allowed.contains(&place(path)) {
+    let place = place(path);
+    if !allowed.contains(&place) || !in_scope(place, scope) {
         return Err(ErrorObject::invalid_params(format!(
             "memory/{method} doesn't take {path}; memory is brief.md, memory/<kind>/<slug>.md, \
-             and knowledge/<slug>.md"
+             and knowledge/<slug>.md, and an orchestrator's instructions.md"
         )));
     }
     Ok(path)
+}
+
+/// Whether `scope` has `place`: only an orchestrator has instructions.
+fn in_scope(place: Place, scope: MemoryScope) -> bool {
+    place != Place::Instructions || matches!(scope, MemoryScope::Orchestrator { .. })
 }
 
 pub(super) async fn list(
@@ -86,7 +100,8 @@ pub(super) async fn list(
     run_blocking(move || {
         let mut files = Vec::new();
         for (path, metadata) in context::list_files(&dir).map_err(io_error(""))? {
-            if matches!(place(&path), Place::History | Place::Other) {
+            let place = place(&path);
+            if matches!(place, Place::History | Place::Other) || !in_scope(place, params.scope) {
                 continue;
             }
             let header = header_of(&dir, &path);
@@ -107,12 +122,13 @@ pub(super) async fn read(
 ) -> Result<MemoryReadResult, ErrorObject> {
     let all = [
         Place::Brief,
+        Place::Instructions,
         Place::Entry,
         Place::Knowledge,
         Place::Proposal,
         Place::History,
     ];
-    let path = checked(&params.path, &all, "read")?.to_owned();
+    let path = checked(&params.path, params.scope, &all, "read")?.to_owned();
     let dir = scope_dir(context, params.scope).await?;
     let agent = params.from.is_some();
     // An agent's read stamps the entry, which sync mustn't overwrite or race (0082).
@@ -166,8 +182,19 @@ pub(super) async fn write(
         source,
         from,
     } = params;
-    let allowed = [Place::Brief, Place::Entry, Place::Knowledge];
-    let path = checked(&path, &allowed, "write")?.to_owned();
+    let allowed = [
+        Place::Brief,
+        Place::Instructions,
+        Place::Entry,
+        Place::Knowledge,
+    ];
+    let path = checked(&path, scope, &allowed, "write")?.to_owned();
+    if place(&path) == Place::Instructions && content.len() > memory::MAX_INSTRUCTIONS_BYTES {
+        return Err(ErrorObject::invalid_params(format!(
+            "instructions.md must be at most {} KiB",
+            memory::MAX_INSTRUCTIONS_BYTES / 1024
+        )));
+    }
     let entry = memory::entry_kind(&path);
     let title = match (entry, title) {
         (Some(_), Some(title)) => Some(check_title(&title)?),
@@ -183,6 +210,11 @@ pub(super) async fn write(
             if place(&path) == Place::Brief {
                 return Err(ErrorObject::invalid_params(
                     "only the user writes the brief; propose your rewrite with memory_propose",
+                ));
+            }
+            if place(&path) == Place::Instructions {
+                return Err(ErrorObject::invalid_params(
+                    "only the user writes instructions.md, in the orchestrator's settings",
                 ));
             }
             Some((from, project))
@@ -238,11 +270,12 @@ pub(super) async fn delete(
 ) -> Result<MemoryDeleteResult, ErrorObject> {
     let allowed = [
         Place::Brief,
+        Place::Instructions,
         Place::Entry,
         Place::Knowledge,
         Place::Proposal,
     ];
-    let path = checked(&params.path, &allowed, "delete")?.to_owned();
+    let path = checked(&params.path, params.scope, &allowed, "delete")?.to_owned();
     let dir = scope_dir(context, params.scope).await?;
     let deleted = path.clone();
     let sync = you_lock(context, params.scope).await;

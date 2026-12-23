@@ -262,7 +262,10 @@ pub(crate) fn initialize(
 /// `context/readBytes` and `context/saveArtifact`, and files of any type in an orchestrator's
 /// `artifacts/<thread>/`, which `context/list` lists. `orchestratorFiles` (0111):
 /// `context/addFile` and `context/removeFile`, and the files the user added in an orchestrator's
-/// `files/`, which `context/list` lists and its agents are told of. `hostUpdate` (PLX-700, 0066): `host/update`,
+/// `files/`, which `context/list` lists and its agents are told of. `orchestratorModels` (0112):
+/// `runModel` and `childModel` on `Orchestrator` and `orchestrator/update`.
+/// `orchestratorInstructions` (0112): `instructions.md` in an orchestrator's memory, which every
+/// thread in it starts with. `hostUpdate` (PLX-700, 0066): `host/update`,
 /// which installs a newer plxd and restarts into it. `hubs` (0089): `hubs/list`, `hubs/save`, and
 /// `hubs/remove`, the two provider instances each enabled hub adds, and `hub` on `ProviderInfo`,
 /// which an older plxd never fills. `hubAccounts` (PLX-1070): `hubs/accounts/*`, which signs a
@@ -405,6 +408,8 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "orchestratorEpochs",
     "orchestratorFiles",
     "orchestratorFromThreads",
+    "orchestratorInstructions",
+    "orchestratorModels",
     "orchestratorPermission",
     "orchestratorPlacement",
     "orchestratorTasks",

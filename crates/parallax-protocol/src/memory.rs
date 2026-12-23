@@ -8,6 +8,10 @@
 //! starts with its kind, title, source, date, and writer, one `Field: value` line each, then a
 //! blank line and the body. plxd writes that header, and reports it from the file as it stands.
 //!
+//! Behind the `orchestratorInstructions` capability (0112), an orchestrator's scope also has
+//! `instructions.md`: the user's instructions for every thread in it, which each one starts with,
+//! where the brief is its goal. It takes at most 32 KiB, and only the user writes it.
+//!
 //! `memory/syncList` and `memory/syncRead`, behind the `youSync` capability, are plxd's, which
 //! pulls You memory from the user's other Connect devices with them (0082).
 
@@ -170,7 +174,8 @@ pub struct MemoryListParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryListResult {
-    /// The brief, entries, knowledge, and proposals, ordered by path.
+    /// The brief, an orchestrator's instructions, entries, knowledge, and proposals, ordered by
+    /// path.
     pub files: Vec<MemoryFile>,
 }
 
@@ -199,10 +204,11 @@ pub struct MemoryReadResult {
     pub content: String,
 }
 
-/// Params of `memory/write`: replaces `brief.md`, `knowledge/<slug>.md`, or an entry,
-/// `memory/<kind>/<slug>.md`, in full. For an entry, plxd writes the header from `title`, which it
+/// Params of `memory/write`: replaces `brief.md`, an orchestrator's `instructions.md`,
+/// `knowledge/<slug>.md`, or an entry, `memory/<kind>/<slug>.md`, in full. For an entry, plxd writes the header from `title`, which it
 /// then needs, `source`, today's UTC date, and the writer. Fails with `contextTooLarge` over the
-/// shared context caps. Only the user writes the brief: an orchestrator proposes it.
+/// shared context caps, and with `invalidParams` for instructions over 32 KiB. Only the user writes
+/// the instructions and the brief, which an orchestrator proposes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryWriteParams {
@@ -236,8 +242,8 @@ pub struct MemoryWriteResult {
     pub file: MemoryFile,
 }
 
-/// Params of `memory/delete`: deletes the brief, an entry, knowledge, or a proposal. Fails with
-/// `contextNotFound` if there is no such file.
+/// Params of `memory/delete`: deletes the brief, an orchestrator's instructions, an entry,
+/// knowledge, or a proposal. Fails with `contextNotFound` if there is no such file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryDeleteParams {

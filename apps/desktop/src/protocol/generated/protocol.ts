@@ -2148,6 +2148,20 @@ export type Orchestrator = {
 	 */
 	computer?: string,
 	/**
+	 * What its run takes on its next message, or its first (0112), behind the
+	 * `orchestratorModels` capability: chosen, and not taken yet. Once a message takes it, it is
+	 * absent again and the run has it instead. When no CLI starts on it for a wake-up or a
+	 * waiting message, that goes on the model the run had, and it's absent again too. Absent
+	 * means the run keeps what it has.
+	 */
+	runModel?: RoleModel,
+	/**
+	 * What a new child starts on when nothing names an account or a model for it (0112), behind
+	 * `orchestratorModels`. Absent means the worker role's default account
+	 * (`accounts/defaults/*`), on its CLI's default model.
+	 */
+	childModel?: RoleModel,
+	/**
 	 * When the orchestrator was created, in RFC 3339 UTC.
 	 */
 	createdAt: string,
@@ -2223,6 +2237,35 @@ export type OrchestratorAutonomy = "ask" | "routine" | "full";
  * A newer plxd may send a value this version does not know; treat it as unknown.
  */
 export type OrchestratorPermission = "auto" | "bypass";
+
+/**
+ * What an orchestrator's run or its children run on (0112): a provider instance, with its model
+ * and effort.
+ */
+export type RoleModel = {
+	/**
+	 * The provider instance's id, as [`AccountChoice::Subscription`]'s `backend`. Empty in
+	 * `orchestrator/update` clears the choice, and never sent back.
+	 */
+	backend: string,
+	/**
+	 * The model, as `agent/start`'s. Absent means the instance's default.
+	 */
+	model?: string,
+	/**
+	 * How hard the model thinks, as `agent/start`'s. Absent means the CLI's default.
+	 */
+	effort?: AgentEffort,
+};
+
+/**
+ * How hard a run's model thinks, behind the `runOptions` capability (PLX-97). Claude Code takes
+ * every level as `--effort`, and downgrades `xhigh` on models that lack it. A backend that can't
+ * honor a level refuses the run with `unsupportedOption`.
+ *
+ * A newer peer may send a level this version does not know; treat it as unknown.
+ */
+export type AgentEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * An agent run's id: a version 7 UUID that the client generates once and sends again on every
@@ -3859,15 +3902,6 @@ export type AgentStartParams = {
 	 */
 	explore?: boolean,
 };
-
-/**
- * How hard a run's model thinks, behind the `runOptions` capability (PLX-97). Claude Code takes
- * every level as `--effort`, and downgrades `xhigh` on models that lack it. A backend that can't
- * honor a level refuses the run with `unsupportedOption`.
- *
- * A newer peer may send a level this version does not know; treat it as unknown.
- */
-export type AgentEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * What a run's tools may do. `agent/start` takes only `workspaceWrite`; an orchestrator,
@@ -7927,7 +7961,8 @@ export type OrchestratorStartParams = {
 	prompt: string,
 	/**
 	 * The account to run on. Absent means the orchestrator role's default
-	 * (`accounts/defaults/*`). Only a backend that can coordinate takes it: Claude Code.
+	 * (`accounts/defaults/*`), or with no `model` either, the orchestrator's `runModel` (0112).
+	 * Only a backend that can coordinate takes it.
 	 */
 	account?: AccountChoice,
 	/**
@@ -7977,7 +8012,8 @@ export type OrchestratorFreshParams = {
  * `orchestratorPermission` (0042), its autonomy level, behind `orchestratorAutonomy` (0043), its
  * base branch, behind `integrationBranch` (0045), automatic landing, behind `landing` (0045), how
  * its children are placed, behind `orchestratorPlacement` (0046), its checks, behind `checks`
- * (0045), or the computer its children run on, behind `orchestratorComputer` (0057).
+ * (0045), the computer its children run on, behind `orchestratorComputer` (0057), or the models
+ * its run and its children take, behind `orchestratorModels` (0112).
  *
  * A field that is absent stays as it is, and `icon` replaces the whole icon. `name` follows
  * `orchestrator/create`'s rules, and the repository can't change. A rename, a new icon, a new
@@ -8047,6 +8083,21 @@ export type OrchestratorUpdateParams = {
 	 * `unsupportedOption`. Children already started keep their computer.
 	 */
 	computer?: string,
+	/**
+	 * What its run takes on its next message, or its first, behind `orchestratorModels` (0112).
+	 * An empty `backend` clears it, and absent keeps it. An instance that can't run an
+	 * orchestrator in this one's mode, or that lacks the effort, fails with `unsupportedOption`,
+	 * and an unknown one with `accountNotFound`. A message that names its own account, model, or
+	 * effort wins, and clears it too, and one sent into a running turn leaves it for the next.
+	 * On the instance the run is already on, an absent model or effort leaves the run's.
+	 */
+	runModel?: RoleModel,
+	/**
+	 * What a new child starts on when nothing names an account or a model for it, behind
+	 * `orchestratorModels` (0112), checked as `runModel` is. An empty `backend` clears it, and
+	 * absent keeps it. Children already started keep theirs.
+	 */
+	childModel?: RoleModel,
 };
 
 /**
@@ -10942,7 +10993,8 @@ export type MemoryScope = { "kind": "you" } | { "kind": "repo",
  */
 export type MemoryListResult = {
 	/**
-	 * The brief, entries, knowledge, and proposals, ordered by path.
+	 * The brief, an orchestrator's instructions, entries, knowledge, and proposals, ordered by
+	 * path.
 	 */
 	files: Array<MemoryFile>,
 };
@@ -11080,10 +11132,11 @@ export type MemoryReadResult = {
 };
 
 /**
- * Params of `memory/write`: replaces `brief.md`, `knowledge/<slug>.md`, or an entry,
- * `memory/<kind>/<slug>.md`, in full. For an entry, plxd writes the header from `title`, which it
+ * Params of `memory/write`: replaces `brief.md`, an orchestrator's `instructions.md`,
+ * `knowledge/<slug>.md`, or an entry, `memory/<kind>/<slug>.md`, in full. For an entry, plxd writes the header from `title`, which it
  * then needs, `source`, today's UTC date, and the writer. Fails with `contextTooLarge` over the
- * shared context caps. Only the user writes the brief: an orchestrator proposes it.
+ * shared context caps, and with `invalidParams` for instructions over 32 KiB. Only the user writes
+ * the instructions and the brief, which an orchestrator proposes.
  */
 export type MemoryWriteParams = {
 	/**
@@ -11125,8 +11178,8 @@ export type MemoryWriteResult = {
 };
 
 /**
- * Params of `memory/delete`: deletes the brief, an entry, knowledge, or a proposal. Fails with
- * `contextNotFound` if there is no such file.
+ * Params of `memory/delete`: deletes the brief, an orchestrator's instructions, an entry,
+ * knowledge, or a proposal. Fails with `contextNotFound` if there is no such file.
  */
 export type MemoryDeleteParams = {
 	/**
