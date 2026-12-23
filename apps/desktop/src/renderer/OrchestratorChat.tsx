@@ -2,7 +2,7 @@ import { t } from "i18next";
 import { GitBranch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Orchestrator, PromptImage } from "../protocol/generated/protocol";
+import type { ContextFile, Orchestrator, PromptImage } from "../protocol/generated/protocol";
 import { AgentChat, CheckoutLabel, PinnedApprovals, TranscriptView } from "./AgentChat";
 import { queueOf, useAnswers, type Asked } from "./Approval";
 import { Composer, tabItem } from "./Composer";
@@ -11,18 +11,20 @@ import type { Host } from "./hosts";
 import { describeError } from "./errors";
 import { imageCaps } from "./images";
 import { uploadBytes } from "./uploads";
-import type { RunOptions } from "./models";
+import { useCatalog, type Provider, type RunOptions } from "./models";
 import { notify } from "./notifications";
+import { OrchestratorWelcome } from "./OrchestratorWelcome";
+import { newThreadPrefs, type RepoPrefs } from "./prefs";
 import { accountOptions, defaultBackend } from "./settings/shared";
 import { RefMenu } from "./RefMenu";
-import { ProjectIcon } from "./Sidebar";
 import type { ThreadsView } from "./threads";
 import type { ThreadLinks } from "./threadContext";
 import { uuidv7 } from "./uuidv7";
 
 /**
- * An orchestrator chat (0024). Until its first message the orchestrator introduces itself, and
- * sending starts the orchestrator, showing the message with the transcript's loader at once. From
+ * An orchestrator chat (0024). Until its first message the orchestrator greets the user and offers
+ * ways to begin (0112), and sending starts it, showing the message with the transcript's loader at
+ * once. From
  * then on it is the orchestrator run's `AgentChat`, so replies, Stop, and the transcript work as a
  * thread's do. Every message goes to the orchestrator, which starts the orchestrator's children
  * (0042). Its children and inbox stay in the thread details and side panel. Key it by host and
@@ -39,6 +41,9 @@ export function OrchestratorChat({
   others,
   threadLinks,
   settingsClosed,
+  files,
+  suggest,
+  onSuggest,
 }: {
   hostId: string;
   host?: Host;
@@ -55,6 +60,11 @@ export function OrchestratorChat({
   threadLinks: ThreadLinks;
   /** How many times Settings has closed. The default is read again each time, as it may have changed there. */
   settingsClosed?: number;
+  /** Its context files, which the greeting counts, or undefined until they've loaded. */
+  files?: readonly ContextFile[];
+  /** A message to put in the composer, from the greeting or the side panel's Context tab. */
+  suggest?: { text: string };
+  onSuggest: (text: string) => void;
 }) {
   const connection = useShownConnection(hostId);
   const connected = connection?.status === "connected";
@@ -69,6 +79,8 @@ export function OrchestratorChat({
   const [started, setStarted] = useState<string>();
   // The orchestrator default's backend, whose models and efforts the first message offers.
   const [backend, setBackend] = useState<string>();
+  const catalog = useCatalog(hostId);
+  const prefs = newThreadPrefs.use();
   // Before there's an orchestrator, subagents started by hand still ask here (PLX-196).
   const { answers, answer, dismiss } = useAnswers(hostId);
   const asked = useMemo(() => queueOf(others ?? [], answers), [others, answers]);
@@ -129,11 +141,16 @@ export function OrchestratorChat({
   const start = async (
     id: string,
     text: string,
-    { model, effort, permission }: RunOptions,
+    { model, effort, permission, account }: RunOptions,
     images: PromptImage[],
   ) => {
     setStarted(id);
-    const options = { model, effort, ...(!orchestrator.permission && { permission }) };
+    const options = {
+      model,
+      effort,
+      ...(!orchestrator.permission && { permission }),
+      ...(account && { account }),
+    };
     let error = await startOrchestrator(orchestrator.id, id, text, images, options);
     const kind = error?.data?.kind;
     if (kind === "noDefaultAccount" || kind === "accountNotFound") {
@@ -164,6 +181,8 @@ export function OrchestratorChat({
         others={others}
         orchestratorMode={orchestrator.permission}
         threadLinks={threadLinks}
+        next={orchestrator.runModel}
+        suggest={suggest}
       />
     );
 
@@ -205,6 +224,23 @@ export function OrchestratorChat({
   if (connected && !("orchestrator" in connection.capabilities))
     disabledReason = t("This host's plxd can't run an orchestrator yet");
 
+  // What the composer offers first: the model its settings chose (0112), else the account new
+  // orchestrators start on, whichever provider new threads use.
+  const chosen = orchestrator.runModel;
+  const startsOn = chosen?.backend ?? backend;
+  const defaults: RepoPrefs | undefined = chosen
+    ? {
+        model: { provider: chosen.backend, id: chosen.model ?? "" },
+        ...(chosen.effort && { effort: chosen.effort }),
+      }
+    : startsOn && prefs.model?.provider !== startsOn
+      ? { model: { provider: startsOn, id: "" } }
+      : undefined;
+  const unavailable: Partial<Record<Provider, string>> = {};
+  for (const i of catalog.instances)
+    if (!i.orchestrator)
+      unavailable[i.id] = t("{{name}} can't run an orchestrator yet.", { name: i.name });
+
   return (
     <>
       {starting ? (
@@ -215,22 +251,7 @@ export function OrchestratorChat({
           live={false}
         />
       ) : (
-        // It gives way first in a short window, so a pinned card and the composer keep their
-        // room, and whole: once it doesn't fit, it wraps into a second column, out of view,
-        // rather than show cut in two (PLX-259).
-        <div className="flex min-h-0 flex-1 flex-col flex-wrap content-start justify-center overflow-hidden text-center">
-          {/* The first column's width, so the second starts past the edge. */}
-          <span aria-hidden className="w-full" />
-          <div className="flex w-full flex-col items-center px-8 pb-[8vh]">
-            <ProjectIcon icon={orchestrator.icon} className="size-8" />
-            <h2 className="mt-5 text-heading font-medium tracking-tight">{orchestrator.name}</h2>
-            <p className="mt-2 max-w-sm text-reading text-muted-foreground">
-              {t(
-                "Describe a feature or a bug and the orchestrator starts an agent on it. Send several back to back to run them together.",
-              )}
-            </p>
-          </div>
-        </div>
+        <OrchestratorWelcome orchestrator={orchestrator} files={files} onSuggest={onSuggest} />
       )}
       {/* As in AgentChat: bounded, so a pinned card's preview gives way to a grown composer. */}
       <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5">
@@ -246,7 +267,11 @@ export function OrchestratorChat({
           newThread={!starting}
           onSend={send}
           // Hidden while it starts, as the orchestrator's chat keeps its run's.
-          backend={starting ? undefined : backend}
+          backend={starting ? undefined : startsOn}
+          repoDefaults={defaults}
+          unavailable={unavailable}
+          suggest={suggest}
+          placeholder={starting ? undefined : t("Ask the orchestrator or describe a task")}
           hostId={hostId}
           connected={connected}
           disabledReason={disabledReason}

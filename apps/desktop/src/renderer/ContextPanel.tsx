@@ -7,6 +7,7 @@ import {
   FileText,
   Folder,
   GitMerge,
+  X,
 } from "lucide-react";
 import { useEffect, useState, type SVGProps } from "react";
 import Markdown, { type Components } from "react-markdown";
@@ -18,13 +19,13 @@ import { useConnectedNow } from "./ConnectionStatus";
 import { download, readSlices, retried, sizeOf } from "./documents";
 import { describeError } from "./errors";
 import { dayLabel, locale } from "./locale";
-import { clockOptions } from "./prefs";
 import { GitHubLogo } from "./logos";
 import { codeComponents, highlight } from "./AgentChat";
+import { IconButton } from "./ui";
 import { Button } from "./ui/controls";
 import { Spinner } from "./ui/marks";
 
-/** The status board the orchestrator keeps, as `orchestrator.md` asks; the orchestrator tab shows it as its plan. */
+/** The status board the orchestrator keeps, as `orchestrator.md` asks; its Context tab shows it as its plan. */
 export const board = "notes.md";
 
 /** Applies one of an orchestrator's events to its context files: a changed file joins or replaces its row, by path. */
@@ -34,8 +35,17 @@ function applyContextEvent(files: ContextFile[], event: ParallaxEvent): ContextF
   return [...rest, event.file].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-/** An orchestrator's context files, as `useOrchestratorContext` keeps them, and why they didn't load. */
-export type OrchestratorContext = { files: ContextFile[]; error?: string };
+/**
+ * An orchestrator's context files, as `useOrchestratorContext` keeps them, whether they've loaded,
+ * and why they didn't.
+ */
+export type OrchestratorContext = {
+  files: ContextFile[];
+  loaded?: boolean;
+  error?: string;
+  /** Takes the list `context/removeFile` answers with, since no event says a file is gone. */
+  onRemoved?: (files: ContextFile[]) => void;
+};
 
 /**
  * An orchestrator's shared context files (0005), by path, kept live: `context/list`, then the
@@ -47,12 +57,14 @@ export function useOrchestratorContext(
   connected: boolean,
 ): OrchestratorContext {
   const [files, setFiles] = useState<ContextFile[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string>();
   const connectedNow = useConnectedNow(hostId);
 
   useEffect(() => {
     // Another orchestrator's files, or why they failed, never show under this one.
     setFiles([]);
+    setLoaded(false);
     setError(undefined);
   }, [hostId, orchestrator, connected]);
 
@@ -74,6 +86,7 @@ export function useOrchestratorContext(
       if (stopped) return;
       if ("error" in list) return setError(describeError(list.error));
       setFiles(list.result.files);
+      setLoaded(true);
       setError(undefined);
       // `shell` leaves out the runs' output, which only the transcript reads (PLX-453). plxd
       // refuses it without `project` (PLX-1340).
@@ -98,7 +111,7 @@ export function useOrchestratorContext(
     };
   }, [hostId, orchestrator, connected, connectedNow]);
 
-  return { files, error };
+  return { files, loaded, error, onRemoved: setFiles };
 }
 
 /**
@@ -338,25 +351,24 @@ const boardHeadings: Components = {
   h2: ({ children }) => <h4 className="board-section">{children}</h4>,
 };
 
-/** "Today at 8:49 AM", "Yesterday at…", or "Oct 20 at…": when `at` was. */
-function when(at: string): string {
-  const time = Date.parse(at);
-  const day = dayLabel(time, Date.now(), { month: "short", day: "numeric" });
-  return t("{{day}} at {{time}}", {
-    day,
-    time: new Date(time).toLocaleTimeString(locale(), clockOptions()),
-  });
-}
+/** The folder of the files the user added (0111), which plxd keeps apart from the agents' own. */
+const added = "files/";
+
+/** A file's path as the user knows it: what they added is under its own name, not in `files/`. */
+export const shownPath = (path: string) =>
+  path.startsWith(added) ? path.slice(added.length) : path;
 
 /** An orchestrator's context files as a tree: each folder once, above its files, by path. */
 function fileTree(files: readonly ContextFile[]) {
   // `key` is a folder's whole path, as two folders may share a name under different parents.
-  const rows: { key: string; name: string; depth: number; at: string; path?: string }[] = [];
+  const rows: { key: string; name: string; depth: number; at: string; file?: ContextFile }[] = [];
   const folders = new Map<string, (typeof rows)[number]>();
-  for (const f of files.toSorted((a, b) => a.path.localeCompare(b.path, locale()))) {
-    const parts = f.path.split("/");
+  const byName = (a: ContextFile, b: ContextFile) =>
+    shownPath(a.path).localeCompare(shownPath(b.path), locale());
+  for (const f of files.toSorted(byName)) {
+    const parts = shownPath(f.path).split("/");
     parts.slice(0, -1).forEach((name, depth) => {
-      const key = parts.slice(0, depth + 1).join("/");
+      const key = `${parts.slice(0, depth + 1).join("/")}/`;
       const folder = folders.get(key);
       // A folder shows when anything in it last changed.
       if (folder) folder.at = f.modifiedAt > folder.at ? f.modifiedAt : folder.at;
@@ -371,58 +383,91 @@ function fileTree(files: readonly ContextFile[]) {
       name: parts.at(-1)!,
       depth: parts.length - 1,
       at: f.modifiedAt,
-      path: f.path,
+      file: f,
     });
   }
   return rows;
 }
 
+/** How many of a tree's rows show before Show all. */
+const treeRows = 8;
+
 /**
- * All of an orchestrator's context files, as a tree of folders and files, each with when it last
- * changed. A file is a filled row that opens with `onOpen`.
+ * An orchestrator's context files, as a tree of folders and files, each with when it last changed.
+ * A file opens with `onOpen`, and one the user added goes with `onRemove`, where the host takes it.
  */
 export function AllFiles({
   files,
   onOpen,
+  onRemove,
 }: {
   files: readonly ContextFile[];
   onOpen: (path: string) => void;
+  onRemove?: (file: ContextFile) => void;
 }) {
+  const [all, setAll] = useState(false);
+  const tree = fileTree(files);
+  // One row more than fits shows, rather than a button in its place.
+  const cut = !all && tree.length > treeRows + 1;
   return (
-    <ul aria-label={t("All files")} className="flex flex-col gap-1">
-      {fileTree(files).map((row) => {
-        const inner = (
-          <>
-            {row.path ? (
-              <FileText aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
-            ) : (
-              <Folder aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
-            )}
-            <span className="min-w-0 flex-1 truncate font-mono text-body">{row.name}</span>
-            <span className="shrink-0 text-meta text-faint-foreground">{when(row.at)}</span>
-          </>
-        );
-        const indent = { marginLeft: row.depth * 16 };
-        return (
-          <li key={row.key} className="flex flex-col">
-            {row.path ? (
-              <button
-                type="button"
-                onClick={() => onOpen(row.path!)}
-                style={indent}
-                className="flex items-center gap-2.5 rounded-lg bg-hover px-3 py-2 text-left hover:bg-selected"
+    <>
+      <ul aria-label={t("All files")} className="flex flex-col">
+        {(cut ? tree.slice(0, treeRows) : tree).map(({ key, name, depth, at, file }) => {
+          const inner = (
+            <>
+              {file ? <FileText aria-hidden /> : <Folder aria-hidden />}
+              <span className="min-w-0 flex-1 truncate text-body text-foreground">{name}</span>
+            </>
+          );
+          const row =
+            "flex h-8 min-w-0 flex-1 items-center gap-2 text-left text-faint-foreground [&_svg]:size-3.5 [&_svg]:shrink-0";
+          const remove =
+            file?.path.startsWith(added) && onRemove ? () => onRemove(file) : undefined;
+          return (
+            <li
+              key={key}
+              className={`group relative flex items-center rounded-lg pr-2 ${file ? "hover:bg-hover" : ""}`}
+              style={{ paddingLeft: 8 + depth * 16 }}
+            >
+              {file ? (
+                <button
+                  type="button"
+                  title={shownPath(file.path)}
+                  onClick={() => onOpen(file.path)}
+                  // Its whole row opens it, but for Remove.
+                  className={`${row} before:absolute before:inset-0 before:rounded-lg`}
+                >
+                  {inner}
+                </button>
+              ) : (
+                <span className={row}>{inner}</span>
+              )}
+              <span
+                className={`shrink-0 pl-2 text-meta text-faint-foreground tabular-nums ${remove ? "group-focus-within:invisible group-hover:invisible" : ""}`}
               >
-                {inner}
-              </button>
-            ) : (
-              <div style={indent} className="flex items-center gap-2.5 px-3 py-1.5">
-                {inner}
-              </div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+                {dayLabel(Date.parse(at), Date.now(), { month: "short", day: "numeric" })}
+              </span>
+              {remove && (
+                <IconButton
+                  size="sm"
+                  reveal
+                  label={t("Remove {{name}}", { name })}
+                  onClick={remove}
+                  className="absolute right-1"
+                >
+                  <X />
+                </IconButton>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {cut && (
+        <Button size="sm" onClick={() => setAll(true)} className="mt-1">
+          {t("Show all {{count}} files", { count: files.length })}
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -488,7 +533,7 @@ function MarkdownMark(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-/** A context file opened from the orchestrator tab, with a way back and its links to other files. */
+/** A context file opened from the Context tab, with a way back and its links to other files. */
 export function ContextReader({
   hostId,
   orchestrator,
@@ -507,14 +552,14 @@ export function ContextReader({
   const Reader = isNote(file.path) ? ContextDoc : OtherFile;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <button
-        type="button"
-        onClick={onBack}
-        className="mx-2 flex min-w-0 items-center gap-1 self-start rounded-lg py-1 pr-2 pl-1 text-body text-muted-foreground hover:bg-hover hover:text-foreground"
-      >
-        <ChevronLeft aria-hidden className="size-4 shrink-0" />
-        <span className="truncate">{file.path}</span>
-      </button>
+      <div className="flex h-10 shrink-0 items-center gap-1 px-2">
+        <IconButton label={t("Back")} onClick={onBack} autoFocus>
+          <ChevronLeft />
+        </IconButton>
+        <h2 className="min-w-0 truncate text-body font-medium" title={shownPath(file.path)}>
+          {file.path === board ? t("Plan") : shownPath(file.path)}
+        </h2>
+      </div>
       <Reader
         key={file.path}
         hostId={hostId}

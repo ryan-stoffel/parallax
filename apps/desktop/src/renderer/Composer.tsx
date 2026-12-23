@@ -1072,6 +1072,12 @@ export interface ComposerProps {
    * value is added once.
    */
   insert?: string;
+  /**
+   * A message to start from, such as one of an orchestrator's suggestions. Each new object goes in
+   * the box, which takes focus: in place of the last one while the user hasn't changed it, or else
+   * after a blank line under what they typed.
+   */
+  suggest?: { text: string };
   /** Agent text to cite, added at the end of the box as a chip, which takes focus. Each new value is added once. */
   cite?: Citation;
   /** The thread's earlier prompts, oldest first, which Up and Down recall into an empty box. */
@@ -1166,6 +1172,7 @@ export function Composer({
   placeholder: hint,
   orchestratorMode,
   insert,
+  suggest,
   cite,
   history = [],
   menus,
@@ -2444,6 +2451,18 @@ export function Composer({
       .insertContent(project + insert)
       .run();
   }, [insert, editor]);
+
+  const suggested = useRef<string>(undefined);
+  useEffect(() => {
+    if (!suggest) return;
+    const line = { type: "paragraph", content: [{ type: "text", text: suggest.text }] };
+    if (editor.isEmpty || editor.getText() === suggested.current)
+      editor.commands.setContent({ type: "doc", content: [line] });
+    else
+      editor.commands.insertContentAt(editor.state.doc.content.size, [{ type: "paragraph" }, line]);
+    editor.commands.focus("end");
+    suggested.current = suggest.text;
+  }, [suggest, editor]);
 
   useEffect(() => {
     if (!cite) return;

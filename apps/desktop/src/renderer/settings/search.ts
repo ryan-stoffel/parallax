@@ -658,18 +658,28 @@ export const settingsIndex: SettingEntry[] = [
     [msg("Autonomy"), msg("Who answers a new orchestrator's questions"), msg("ask routine full")],
   ]),
   ...entries("orchestrators", undefined, [
+    [
+      msg("Thread instructions"),
+      msg("What every thread of an orchestrator is told"),
+      msg("rules prompt system"),
+    ],
+    [
+      msg("Models"),
+      msg("What an orchestrator and its threads run on"),
+      msg("default provider effort reasoning"),
+    ],
     [msg("Base branch"), msg("What its integration branch is cut from"), msg("integration target")],
     [
       msg("Land automatically"),
-      msg("Its children land without your approval"),
+      msg("Its threads land without your approval"),
       msg("auto land merge"),
     ],
     [
-      msg("Children at once"),
-      msg("How many of its children run together"),
+      msg("Threads at once"),
+      msg("How many of its threads run together"),
       msg("max parallel concurrency"),
     ],
-    [msg("Allow API keys"), msg("Whether its children may run on an API key"), msg("account")],
+    [msg("Allow API keys"), msg("Whether its threads may run on an API key"), msg("account")],
     [msg("Checks"), msg("The command run after each landing"), msg("test ci verify")],
   ]),
   ...entries("devices", undefined, [

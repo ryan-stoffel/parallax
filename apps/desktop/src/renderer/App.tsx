@@ -21,6 +21,7 @@ import {
   Minimize2,
   PanelBottom,
   PanelRight,
+  Settings,
 } from "lucide-react";
 import {
   useCallback,
@@ -55,7 +56,6 @@ import { FileTabs } from "./FileEditor";
 import { FilesPanel } from "./FilesPanel";
 import { openFilesOf } from "./openFiles";
 import { useInbox } from "./Inbox";
-import { KnowledgePanel } from "./Knowledge";
 import { NewThread } from "./NewThread";
 import { DevicePanel } from "./DevicePanel";
 import { DocumentView } from "./DocumentView";
@@ -78,10 +78,10 @@ import { iconImageBytes } from "./images";
 import { useRepoLogos } from "./repoLogos";
 import type { ComposerUsageData } from "./ComposerUsage";
 import { ThreadDetails, ThreadDetailsButton, useThreadDetails } from "./ThreadDetails";
-import { AgentsPanel, useOrchestratorAgents } from "./OrchestratorAgents";
+import { useOrchestratorAgents } from "./OrchestratorAgents";
 import { useOrchestratorContext } from "./ContextPanel";
+import { ContextView } from "./ContextView";
 import { OrchestratorChat } from "./OrchestratorChat";
-import { OrchestratorHome, waitingCount } from "./OrchestratorHome";
 import { linkedPr, PullRequestList, PullRequestView, usePullRequests } from "./PullRequests";
 import { icons } from "./icons";
 import { switchIssuesView } from "./issuePrefs";
@@ -104,6 +104,11 @@ import { ProjectContext, ProjectHeader, ProjectThreads } from "./ProjectHome";
 import { UsagePage } from "./UsagePage";
 import type { PrEntry } from "./pullRequestSearch";
 import { SettingsDialog } from "./Settings";
+import {
+  OrchestratorSettingsDialog,
+  type OrchestratorSettingsHandle,
+} from "./OrchestratorSettingsDialog";
+import { ThreadsPanel, waitingCount } from "./ThreadsPanel";
 import { SidePanel } from "./SidePanel";
 import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
@@ -145,6 +150,7 @@ import {
   isRepository,
   lineageOf,
   noRepo,
+  orchestratorRuns,
   otherRepos,
   repoless,
   sharedRepoIcons,
@@ -655,7 +661,7 @@ export function App() {
     connected && !!orchestrator && "inbox" in connection.capabilities,
     answerable,
   );
-  // The orchestrator's context files, which its orchestrator tab reads.
+  // The orchestrator's context files, which its Context tab lists and its greeting counts.
   const context = useOrchestratorContext(
     host.id,
     orchestrator?.id ?? "",
@@ -666,21 +672,30 @@ export function App() {
   const agentTitle = agentId
     ? (threads.state.titles[agentId] ?? (agent ? titleOf(agent) : t("Subagent")))
     : undefined;
-  // Whose memory the side panel's Knowledge view shows, on a plxd with `memory` (0044): the open
-  // orchestrator's, with its repository's, or the open thread's repository's. ponytail: a repo
+  // The repository whose memory the open orchestrator's agents read too (0044). ponytail: a repo
   // entry's path is canonical and an orchestrator's is as created, so an orchestrator made through
   // a symlink finds no Repo scope; match canonical paths if that shows up.
-  const memoryRepo = orchestrator
-    ? threads.state.repos.find((r) => isRepository(r) && r.path === orchestrator.repoPath)?.id
-    : selection.kind === "thread" && group.id !== noRepo
-      ? group.id
-      : undefined;
-  const memory = connected && "memory" in connection.capabilities && (orchestrator || memoryRepo);
-  // The run whose folder the side panel's Files view browses: the open thread or subagent.
-  const filesRunId = selection.kind === "thread" ? selection.threadId : agentId;
-  // The open thread's linked pull requests, on a plxd that links them (PLX-318).
+  const memoryRepo =
+    orchestrator &&
+    threads.state.repos.find((r) => isRepository(r) && r.path === orchestrator.repoPath)?.id;
   const threadRun =
     selection.kind === "thread" ? threads.state.runs[selection.threadId] : undefined;
+  // The run whose files, changes, and pull requests the side panel shows: the open thread's, or in
+  // an orchestrator, its open subagent's or its own.
+  const filesRunId =
+    selection.kind === "thread" ? selection.threadId : (agentId ?? orchestrator?.run);
+  const panelRun =
+    threadRun ??
+    (agentId ? agent : orchestrator?.run ? threads.state.runs[orchestrator.run] : undefined);
+  // The orchestrator's settings, which the gear opens over its chat (0112).
+  const orchestratorSettings = useRef<OrchestratorSettingsHandle>(null);
+  // A message put in the orchestrator's composer for the user to send, by its greeting or its
+  // Context tab. The composer takes it once.
+  const [suggest, setSuggest] = useState<{ text: string }>();
+  useEffect(() => {
+    if (suggest) setSuggest(undefined);
+  }, [suggest]);
+  // The open run's linked pull requests, on a plxd that links them (PLX-318).
   const linksPrs = connected && "pullRequests" in connection.capabilities;
   // A Claude Remote Control thread's session, for Thread details (PLX-1140).
   const remoteThread = isRemoteControl(threadRun);
@@ -717,8 +732,8 @@ export function App() {
   }, [firstOpen, moveKey]);
   const prs = usePullRequests(
     host.id,
-    threadRun?.id,
-    (linksPrs && threadRun?.pullRequests) || [],
+    panelRun?.id,
+    (linksPrs && panelRun?.pullRequests) || [],
     connected && "prDiff" in connection.capabilities,
   );
   // A PR action that fails for a missing or signed-out gh offers this, on a plxd that sets it up.
@@ -1306,6 +1321,12 @@ export function App() {
           threads.state,
           selection.kind === "thread" ? { threadId: selection.threadId } : { repoId: group.id },
         );
+  // An orchestrator has no drawer, so its terminal is the side panel's.
+  const panelFolder =
+    folder ??
+    ((filesRunId && folderOf(host.id, threads.state, { threadId: filesRunId })) ||
+      (memoryRepo && folderOf(host.id, threads.state, { repoId: memoryRepo })) ||
+      undefined);
   const deleted = useDeleted(views);
   const drawerOpen = panelsAllowed && !!folder && drawers.has(folder.key);
   const toggleDrawer = () => {
@@ -1471,8 +1492,10 @@ export function App() {
     openPr(url);
     details.close();
   };
-  // A Project's page, which New thread in a Project opens, has no Thread details.
+  // A Project's page, which New thread in a Project opens, has no Thread details, and neither does
+  // an orchestrator's own chat, whose settings take its place (0112).
   const projectPage = selection.kind === "new" && !!group.project;
+  const ownSettings = !!orchestrator && !agentId;
   // Thread details for the open thread, inside its tile's card in every mode, so it's part of the
   // thread and changing mode keeps its dialogs and work under way. A thread with no repository of
   // the user's, in No repo or a Project, has no Git: its scratch branch means nothing to the user.
@@ -1598,7 +1621,17 @@ export function App() {
           {workspace.maximized ? <Minimize2 /> : <Maximize2 />}
         </IconButton>
       )}
-      {!projectPage && (
+      {/* An orchestrator has its settings where a thread has its details. */}
+      {ownSettings && (
+        <IconButton
+          label={t("Orchestrator settings")}
+          aria-haspopup="dialog"
+          onClick={() => orchestratorSettings.current?.open()}
+        >
+          <Settings />
+        </IconButton>
+      )}
+      {!projectPage && !ownSettings && (
         <ThreadDetailsButton open={details.mode !== "hidden"} onToggle={() => details.toggle()} />
       )}
       {folder && (
@@ -1762,6 +1795,9 @@ export function App() {
           others={othersAsked(orchestrator.run)}
           threadLinks={threadLinks}
           settingsClosed={settingsClosed.count}
+          files={context.loaded || context.error || offline ? context.files : undefined}
+          suggest={suggest}
+          onSuggest={(text) => setSuggest({ text })}
         />
       )
     );
@@ -1778,6 +1814,18 @@ export function App() {
       ))}
       <Notifications />
       {!onboarding && <AccountPrompts />}
+      {orchestrator && (
+        <OrchestratorSettingsDialog
+          key={`${host.id}/${orchestrator.id}`}
+          ref={orchestratorSettings}
+          hostId={host.id}
+          orchestrator={orchestrator}
+          view={threads}
+          repo={memoryRepo}
+          runs={orchestratorRuns(threads.state, orchestrator.id, inOrchestrator).length}
+          onOpenNotifications={() => openSettings("general")}
+        />
+      )}
       {onboarding && <Onboarding onStart={() => picker.current?.open()} />}
       {moveDialog && (
         <MoveRemoteControl
@@ -2089,7 +2137,9 @@ export function App() {
                             placeView(state, drop.hostId, view, paneId, before),
                           );
                         }}
-                        details={threadDetails(projectPage ? "hidden" : details.mode)}
+                        details={threadDetails(
+                          projectPage || ownSettings ? "hidden" : details.mode,
+                        )}
                         // A tab anywhere, or a sidebar thread not over a composer, which takes it to
                         // attach (PLX-378).
                         drop={{
@@ -2317,7 +2367,7 @@ export function App() {
           }
           pullRequest={showPr}
           showDevice={showDevice}
-          showOrchestrator={showHome}
+          showThreads={showHome}
           showFiles={showFiles}
           filesTabs={
             filesRunId
@@ -2325,12 +2375,7 @@ export function App() {
               : undefined
           }
           device={(shown) => (
-            <DevicePanel
-              hostId={host.id}
-              runId={threadRun?.id}
-              shown={shown}
-              request={showDevice}
-            />
+            <DevicePanel hostId={host.id} runId={panelRun?.id} shown={shown} request={showDevice} />
           )}
           documents={{
             runId: filesRunId,
@@ -2346,30 +2391,49 @@ export function App() {
           orchestrator={
             orchestrator && {
               waiting: waitingCount(orchestrator, agents, inbox),
-              home: (
-                <OrchestratorHome
+              threads: (
+                <ThreadsPanel
                   key={`${host.id}/${orchestrator.id}`}
-                  hostId={host.id}
-                  context={context}
                   orchestrator={orchestrator}
                   agents={agents}
                   titles={threads.state.titles}
                   inbox={inbox}
                   answerable={answerable}
+                  loading={!offline && threads.loading}
+                  openId={agentId}
+                  disabledReason={offline}
                   onOpen={openAgent}
+                />
+              ),
+              context: (
+                <ContextView
+                  key={`${host.id}/${orchestrator.id}`}
+                  hostId={host.id}
+                  orchestrator={orchestrator.id}
+                  repo={memoryRepo}
+                  context={context}
+                  onAskPlan={() => {
+                    openAgent();
+                    setSuggest({
+                      text: t(
+                        "Break this work into steps, say what depends on what, and wait for my go-ahead before you start any threads.",
+                      ),
+                    });
+                  }}
+                  onManage={() => orchestratorSettings.current?.open("memory")}
                 />
               ),
             }
           }
           pullRequests={
-            linksPrs && threadRun
+            linksPrs && panelRun
               ? {
                   urls: prs.urls,
                   get: prs.get,
                   list: <PullRequestList prs={prs} onOpen={openPr} />,
                   view: (url) => (
                     <PullRequestView
-                      key={`${host.id}/${threadRun.id}`}
+                      key={`${host.id}/${panelRun.id}`}
                       url={url}
                       prs={prs}
                       onSetUpGithub={setUpGithub}
@@ -2387,30 +2451,17 @@ export function App() {
                 }
               : undefined
           }
-          agents={
-            orchestrator && (
-              <AgentsPanel
-                // Another orchestrator's start box starts empty, with its own retry id.
-                key={`${host.id}/${orchestrator.id}`}
-                agents={agents}
-                titles={threads.state.titles}
-                openId={agentId}
-                onOpen={openAgent}
-                disabledReason={offline}
-              />
-            )
-          }
           changesView={
-            threadRun && (
+            panelRun && (
               <ChangesPanel
-                key={`${host.id}/${threadRun.id}`}
+                key={`${host.id}/${panelRun.id}`}
                 hostId={host.id}
-                runId={threadRun.id}
-                prompt={threadRun.prompt}
-                backend={threadRun.backend}
-                sessionId={threadRun.sessionId}
-                running={isRunning(threadRun.status)}
-                version={threads.state.checkpoints[threadRun.id]}
+                runId={panelRun.id}
+                prompt={panelRun.prompt}
+                backend={panelRun.backend}
+                sessionId={panelRun.sessionId}
+                running={isRunning(panelRun.status)}
+                version={threads.state.checkpoints[panelRun.id]}
                 request={showChanges}
                 onRequestShown={() => setShowChanges(undefined)}
                 unavailable={
@@ -2450,27 +2501,11 @@ export function App() {
               />
             )
           }
-          knowledge={
-            (orchestrator || memory) && (
-              <KnowledgePanel
-                key={`${host.id}/${orchestrator?.id ?? memoryRepo}`}
-                hostId={host.id}
-                orchestrator={orchestrator?.id}
-                repo={memoryRepo}
-                orchestratorRun={
-                  orchestrator?.run ? agents.runs.find((r) => r.id === orchestrator.run) : undefined
-                }
-                titles={threads.state.titles}
-                memory={!!memory}
-                expanded={panelExpanded}
-              />
-            )
-          }
           terminal={(shown, empty) => (
             <TerminalPool
               prefix="panel"
               label={t("Side panel terminal")}
-              active={shown ? folder : undefined}
+              active={shown ? panelFolder : undefined}
               deleted={deleted}
               empty={empty}
             />

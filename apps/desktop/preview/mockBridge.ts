@@ -236,6 +236,8 @@ const capabilities: Capabilities = Object.fromEntries(
     "orchestratorDelete",
     "orchestratorEdit",
     "orchestratorFiles",
+    "orchestratorInstructions",
+    "orchestratorModels",
     "orchestratorFromThreads",
     "orchestratorPermission",
     "orchestratorPlacement",
@@ -1132,6 +1134,9 @@ const handlers: { [M in Method]?: Handler<M> } = {
     if (!orchestrator) return fail("no such orchestrator", "orchestratorNotFound");
     const { orchestrator: _, ...change } = p;
     Object.assign(orchestrator, change);
+    // An empty backend clears a chosen model.
+    if (change.runModel?.backend === "") delete orchestrator.runModel;
+    if (change.childModel?.backend === "") delete orchestrator.childModel;
     emit({ kind: "orchestrator.updated", orchestrator });
     return { orchestrator };
   },
@@ -1770,7 +1775,13 @@ const handlers: { [M in Method]?: Handler<M> } = {
     sessions: db.usageSessions.filter((d) => d.date >= p.since),
   }),
 
-  "context/list": (p) => ({ files: (db.context[p.project] ?? []).map((d) => d.file) }),
+  // An orchestrator's memory is in the same folder, so its files list here too.
+  "context/list": (p) => ({
+    files: [
+      ...(db.context[p.project] ?? []),
+      ...(db.memory[scopeKey({ kind: "orchestrator", id: p.project })] ?? []),
+    ].map((d) => d.file),
+  }),
   "context/read": (p) => {
     const doc = db.context[p.project]?.find((d) => d.file.path === p.path);
     return doc
@@ -1778,6 +1789,16 @@ const handlers: { [M in Method]?: Handler<M> } = {
       : fail(`no context file ${p.path}`, "contextNotFound");
   },
 
+  "context/readBytes": (p) => {
+    const doc = db.context[p.project]?.find((d) => d.file.path === p.path);
+    if (!doc) return fail(`no context file ${p.path}`, "contextNotFound");
+    // An added file keeps its bytes as a binary string, and a written one its text.
+    const bytes = p.path.startsWith("files/")
+      ? doc.content
+      : unescape(encodeURIComponent(doc.content));
+    const at = p.offset ?? 0;
+    return { file: doc.file, content: btoa(bytes.slice(at, at + (p.length ?? 1 << 20))) };
+  },
   "context/addFile": (p) => {
     const data = uploads.get(p.upload);
     if (data === undefined) return fail(`${p.upload} is not an uploaded file`, "invalidParams");

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
@@ -54,6 +54,9 @@ async function panel() {
     open?: boolean;
     browse?: { url?: string; agentTab?: string };
     agentTabs?: AgentTabs;
+    scope?: string;
+    orchestrator?: { threads: ReactNode; context: ReactNode; waiting: number };
+    showThreads?: object;
   }) =>
     act(() =>
       root!.render(
@@ -222,4 +225,40 @@ test("a page takes focus when the user shows it, not when it falls to the front"
   await frame();
   expect(onPage()).toHaveLength(1);
   focus.mockRestore();
+});
+
+test("an orchestrator's Threads and Context come first and never close, and + opens the views beside them", async () => {
+  const { draw, onClose } = await panel();
+  const orchestrator = { threads: "Its threads", context: "Its context", waiting: 2 };
+  const pins = () =>
+    [...document.querySelectorAll('ul[aria-label="Orchestrator"] li')].map((li) => li.textContent);
+  const shown = () => document.querySelector("#side-panel")!.textContent;
+  draw({ scope: "o-1", orchestrator });
+  expect(pins()).toEqual(["Threads2", "Context"]);
+  expect(shown()).toContain("Its threads");
+  expect(document.querySelector('ul[aria-label="Orchestrator"] [aria-label^="Close"]')).toBeNull();
+
+  click("Context");
+  expect(shown()).toContain("Its context");
+  // The list the + opens is every thread's, and Escape goes back to where it was opened.
+  click("Open a view");
+  const views = [...document.querySelectorAll("#side-panel nav button")].map((b) => b.textContent);
+  expect(views).toEqual(["BrowserB", "DeviceM", "TerminalT", "FilesF", "DiffD", "Pull requestsP"]);
+  act(() => {
+    document
+      .querySelector("#side-panel")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(shown()).toContain("Its context");
+
+  // Closing the last view it opened leaves the two, and the panel open.
+  click("Open a view");
+  click("Browser");
+  expect(strip()).toContain("New Tab");
+  click("Close New Tab");
+  expect(onClose).not.toHaveBeenCalled();
+  expect(pins()).toHaveLength(2);
+
+  draw({ scope: "o-1", orchestrator, showThreads: {} });
+  expect(shown()).toContain("Its threads");
 });

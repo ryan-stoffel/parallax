@@ -664,17 +664,9 @@ const subagent = (id: string, prompt: string, more: Partial<AgentRun> = {}): Age
   orchestratorThread: orchestratorRunId,
   ...more,
 });
-/** Opens a side panel view from its list, as + does. An orchestrator opens the panel on its own tab. */
-async function openView(name: string) {
-  await click(document.querySelector('#side-panel button[aria-label="Open a view"]'));
-  await click(
-    [...document.querySelectorAll("#side-panel nav button")].find((b) =>
-      b.textContent?.startsWith(name),
-    ),
-  );
-}
-const agentRow = (title: string) =>
-  [...document.querySelectorAll('#side-panel [aria-label="Agents"] button')].find((b) =>
+/** A thread's row in the side panel's Threads tab, which an orchestrator opens on. */
+const threadRow = (title: string) =>
+  [...document.querySelectorAll("#side-panel [data-thread]")].find((b) =>
     b.textContent?.startsWith(title),
   );
 
@@ -761,9 +753,9 @@ test("with approvals, an orchestrator and a subagent started here ask plxd to fo
   await click(button("Send"));
   expect(calls("orchestrator/start")).toEqual([expect.objectContaining({ approvals: true })]);
 
-  await openView("Agents");
+  await click(document.querySelector('#side-panel button[aria-label="Start a thread"]'));
   const box = document.querySelector<HTMLTextAreaElement>(
-    '#side-panel textarea[aria-label="New subagent\'s task"]',
+    '#side-panel textarea[aria-label="New thread\'s task"]',
   )!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
@@ -772,7 +764,7 @@ test("with approvals, an orchestrator and a subagent started here ask plxd to fo
     );
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click(document.querySelector('#side-panel button[aria-label="Start subagent"]'));
+  await click(document.querySelector('#side-panel button[type="submit"]'));
   expect(calls("agent/start")).toEqual([
     expect.objectContaining({ prompt: "Bump the version", approvals: true }),
   ]);
@@ -785,8 +777,7 @@ test("a subagent's request is pinned in the orchestrator's chat by name, its row
   });
   expect(pinned()!.textContent).toContain("Subagent: Write the docs");
   expect(pinned()!.textContent).toContain("git tag v1.2.0");
-  await openView("Agents");
-  expect(agentRow("Write the docs")!.textContent).toContain("Needs approval");
+  expect(threadRow("Write the docs")!.textContent).toContain("Wants to run Bash: git tag v1.2.0");
 
   await click(pinnedButton("Open its chat"));
   expect(crumbs()).toEqual(["ember", "Write the docs"]);
@@ -813,7 +804,7 @@ test("a subagent's request is pinned in the orchestrator's chat by name, its row
       },
     }),
   );
-  expect(agentRow("Write the docs")!.textContent).not.toContain("Needs approval");
+  expect(threadRow("Write the docs")!.textContent).not.toContain("Wants to run");
 });
 
 // The sidebar's orchestrators section (PLX-340).

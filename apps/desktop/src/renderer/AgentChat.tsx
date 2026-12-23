@@ -66,6 +66,7 @@ import type {
   ThreadRun,
   ModelRef,
   RemoteThreadRef,
+  RoleModel,
 } from "../protocol/generated/protocol";
 import {
   ApprovalDetails,
@@ -300,6 +301,8 @@ export function AgentChat({
   orchestratorMode,
   compose,
   onComposed,
+  suggest,
+  next,
   threadLinks,
   subagent,
   onOpenSubagent,
@@ -350,6 +353,13 @@ export function AgentChat({
    */
   compose?: { text: string; send: boolean };
   onComposed?: () => void;
+  /** A message to start from, put in the composer (`ComposerProps.suggest`). */
+  suggest?: ComposerProps["suggest"];
+  /**
+   * What the next message runs on, chosen in an orchestrator's settings and not taken yet (0112).
+   * The composer shows it as the run's own, so sending without a pick takes it.
+   */
+  next?: RoleModel;
   /**
    * The host's threads: the composer attaches them where plxd takes them (PLX-378), and the
    * transcript's attached threads open from their chips.
@@ -1018,9 +1028,13 @@ export function AgentChat({
           unanswered={stopBack}
           disabledReason={disabledReason}
           tab={tab}
-          backend={remote ? undefined : box?.backend}
-          started={box}
-          accountId={box?.accountId}
+          backend={remote ? undefined : (next?.backend ?? box?.backend)}
+          started={
+            box && next
+              ? { ...box, backend: next.backend, model: next.model, effort: next.effort }
+              : box
+          }
+          accountId={next ? undefined : box?.accountId}
           requestUsage={transcript.requestUsage}
           threadUsage={transcript.threadUsage}
           onUsage={reportUsage}
@@ -1035,6 +1049,7 @@ export function AgentChat({
           manualDenied={manualDenied}
           orchestratorMode={orchestratorMode}
           insert={compose && !compose.send ? compose.text : undefined}
+          suggest={suggest}
           cite={cite}
           menus={
             connected && "composerMenus" in connection.capabilities ? { hostId, runId } : undefined

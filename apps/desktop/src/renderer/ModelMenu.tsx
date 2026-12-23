@@ -70,12 +70,15 @@ export function ModelMenu({
   unavailable = {},
   value: chosen,
   onChange,
+  align,
 }: {
   catalog: Catalog;
   /** Instances whose models can't be picked here, by why. */
   unavailable?: Partial<Record<Provider, string>>;
   value: Model;
   onChange: (model: Model) => void;
+  /** Which of its button's edges the panel lines up with: `end` at the end of a settings row. */
+  align?: "start" | "end";
 }) {
   const all = catalog.models.filter((m) =>
     catalog.instances.some((i) => i.id === m.provider && i.enabled),
@@ -183,7 +186,7 @@ export function ModelMenu({
           if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
           moveFocus(e);
         }}
-        className={`${menuPanel()} model-menu pop-in h-[26rem] w-[30rem] flex-col overflow-hidden p-0 [&:popover-open]:flex`}
+        className={`${menuPanel(align)} model-menu pop-in h-[26rem] w-[30rem] flex-col overflow-hidden p-0 [&:popover-open]:flex`}
       >
         <div className="flex min-h-0 flex-1">
           <div className="model-menu-rail flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border py-2">

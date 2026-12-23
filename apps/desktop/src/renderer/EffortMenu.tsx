@@ -80,6 +80,7 @@ export function EffortMenu({
   fastMode,
   fast = false,
   onFast,
+  align,
 }: {
   value: AgentEffort;
   onChange: (value: AgentEffort) => void;
@@ -92,6 +93,8 @@ export function EffortMenu({
   fastMode?: string;
   fast?: boolean;
   onFast?: (fast: boolean) => void;
+  /** Which of its button's edges the panel lines up with: `end` at the end of a settings row. */
+  align?: "start" | "end";
 }) {
   const id = useId();
   const level = levels.findIndex((l) => l.value === value);
@@ -122,7 +125,7 @@ export function EffortMenu({
       <div
         id={id}
         popover="auto"
-        className={`${menuPanel()} w-80 p-4 ${full ? "effort-full" : ""}`}
+        className={`${menuPanel(align)} w-80 p-4 ${full ? "effort-full" : ""}`}
       >
         <div className="mb-4 min-w-0">
           <div className="text-reading">

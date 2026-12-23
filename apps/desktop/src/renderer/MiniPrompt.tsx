@@ -18,17 +18,14 @@ import { behaviorPrefs } from "./prefs";
  * off Jest, use Vitest"): a box and Send, with only the model tucked under it. It sends the change
  * to the orchestrator, whose rewrite comes back as a proposal (0044), on the model picked, which
  * the orchestrator then keeps (`sendModel`); one on another provider moves it there
- * (`sendAccount`). `large` is the full-screen Knowledge view's, wider and taller. Off until the
- * orchestrator has a orchestrator.
+ * (`sendAccount`). Off until the orchestrator has started.
  */
 export function MiniPrompt({
   hostId,
   orchestratorRun,
-  large,
 }: {
   hostId: string;
   orchestratorRun?: AgentRun;
-  large?: boolean;
 }) {
   const connection = useShownConnection(hostId);
   const connected = connection?.status === "connected";
@@ -89,25 +86,23 @@ export function MiniPrompt({
   };
 
   return (
-    <div className={large ? "mx-auto w-full max-w-2xl px-6 pb-6" : "px-3 pb-3"}>
+    <div className="px-3 pb-3">
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
-        className={`relative z-10 flex items-end gap-2 border border-border bg-surface shadow-composer transition-colors focus-within:border-foreground/20 ${large ? "rounded-prompt py-2.5 pr-2.5 pl-5" : "rounded-prompt py-1.5 pr-1.5 pl-3.5"}`}
+        className="relative z-10 flex items-end gap-2 rounded-prompt border border-border bg-surface py-1.5 pr-1.5 pl-3.5 shadow-composer transition-colors focus-within:border-foreground/20"
       >
         <textarea
           ref={box}
           aria-label={t("Change knowledge")}
           placeholder={
             orchestratorRun
-              ? large
-                ? t("Tell the orchestrator what changed, what to remember, or what to forget")
-                : t("Change what it knows, in plain words")
+              ? t("Change what it knows, in plain words")
               : t("Start the orchestrator to change what it knows")
           }
-          rows={large ? 2 : 1}
+          rows={1}
           value={text}
           disabled={off || busy}
           onChange={(e) => setText(e.target.value)}
@@ -118,26 +113,24 @@ export function MiniPrompt({
             e.preventDefault();
             void send();
           }}
-          className={`field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-60 ${large ? "py-1.5 text-reading leading-relaxed" : "py-1 text-body leading-snug"}`}
+          className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent py-1 text-body leading-snug placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-60"
         />
         <button
           type="submit"
           aria-label={t("Send")}
           disabled={!canSend}
-          className={`send-sky grid shrink-0 place-items-center rounded-full bg-send text-send-foreground disabled:bg-selected disabled:text-faint-foreground ${large ? "size-9" : "size-7"}`}
+          className="send-sky grid size-7 shrink-0 place-items-center rounded-full bg-send text-send-foreground disabled:bg-selected disabled:text-faint-foreground"
         >
           {busy ? (
             <LoaderCircle className="size-3.5 animate-spin" />
           ) : (
-            <ArrowUp className={large ? "size-4" : "size-3.5"} />
+            <ArrowUp className="size-3.5" />
           )}
         </button>
       </form>
       {model && (
         // Tucked under the box, as the composer's tab is.
-        <div
-          className={`tucked -mt-4 flex items-center rounded-b-xl border border-t-0 border-border bg-surface pt-4 pb-0.5 ${large ? "mx-6 px-2" : "mx-4 px-1"}`}
-        >
+        <div className="tucked mx-4 -mt-4 flex items-center rounded-b-xl border border-t-0 border-border bg-surface px-1 pt-4 pb-0.5">
           <ModelPick providers={providers} models={offered} value={model} onChange={setPicked} />
         </div>
       )}

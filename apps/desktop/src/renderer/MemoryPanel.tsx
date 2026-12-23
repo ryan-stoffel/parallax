@@ -203,7 +203,11 @@ function memoryCalls(hostId: string) {
  * `context.changed` event in the Repo or orchestrator folder (You's isn't watched), and on
  * `reload`.
  */
-function useMemory(hostId: string, orchestrator: string | undefined, repo: string | undefined) {
+export function useMemory(
+  hostId: string,
+  orchestrator: string | undefined,
+  repo: string | undefined,
+) {
   const [files, setFiles] = useState<Memory[]>();
   const [error, setError] = useState<string>();
   // Bumped to list and subscribe again: after a change here, or a `resync`.
@@ -320,21 +324,18 @@ function useEditing() {
 }
 
 /**
- * The side panel's Memory view (0044, 0083) for an orchestrator, or for a thread's repository, from
+ * Memory (0044, 0083) for an orchestrator, in its settings, or for a thread's repository, from
  * the You, Repo, and orchestrator scopes: the proposals waiting for the user first, then the
  * orchestrator's brief in place, the entries by kind, the ones to review (unused for 60 days, or
  * stale), and knowledge documents. Every row is a mark, a title, one muted line, and one thing at
  * its end, and opens to its text and actions. Show it only on a plxd with `memory`, and key it by
- * host and folder. `titles` names the threads a source's run id points at. `start` and `footer` are
- * the Knowledge view's: what it shows before the list, given the listed files, and the box under
- * it.
+ * host and folder. `titles` names the threads a source's run id points at.
  */
 export function MemoryPanel({
   hostId,
   orchestrator,
   repo,
   titles,
-  start,
   footer,
 }: {
   hostId: string;
@@ -344,8 +345,6 @@ export function MemoryPanel({
   repo?: string;
   /** Threads' titles by run id. */
   titles?: Readonly<Record<string, string>>;
-  /** Before everything, scrolling with it, given the listed files (none until they load). */
-  start?: (files: readonly Memory[]) => ReactNode;
   /** Under the list, such as a box that sends a change to the orchestrator. */
   footer?: ReactNode;
 }) {
@@ -387,7 +386,6 @@ export function MemoryPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
-        {start?.(files ?? [])}
         {list(t("To review"), sections?.proposals, "proposal")}
         {orchestrator && sections && (
           <Brief
