@@ -3675,6 +3675,9 @@ impl Actor {
             instructions: Some(super::orchestrator::instructions(
                 repo.map(|repo| repo.to_string_lossy()).as_deref(),
                 autonomy,
+                &crate::context::memory::start(&self.daemon, self.project)
+                    .await
+                    .map_err(|error| error.message)?,
                 self.standing_instructions().await?.as_deref(),
             )),
         })

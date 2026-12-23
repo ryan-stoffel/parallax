@@ -26,8 +26,13 @@ use uuid::Uuid;
 use super::actor::Actor;
 use super::convert::{NO_WRITE, RUNNING, STARTING, option_name};
 use super::{RunOptions, existing, prepare, requested_account, stage_started, store, store_error};
+use crate::context::memory;
 use crate::methods::question::level;
 use crate::server::Daemon;
+
+/// The most of the brief the system prompt carries, which CLIs take as an argument: Windows allows
+/// a command line of 32 KiB, and the rest of the instructions take a third of it.
+const BRIEF_BYTES: usize = 8 * 1024;
 
 /// The orchestrator's instructions, pinned to its system prompt ([`instructions`]).
 const INSTRUCTIONS: &str = include_str!("orchestrator.md");
@@ -244,11 +249,13 @@ pub(crate) fn from_threads_prompt(threads: &[RunId]) -> String {
 
 /// The orchestrator's instructions, where it is, and the orchestrator's autonomy level (0043),
 /// which every CLI process of its run gets in its system prompt, so compaction never drops them and
-/// a new level applies from the next process (0078). `repo` is `None` for one with no repo, and
-/// `project` the instructions of the Project its thread is in (0093).
+/// a new level applies from the next process (0078). `repo` is `None` for one with no repo, `start`
+/// has the brief and files the user gave the orchestrator (0110), and `project` the instructions of
+/// the Project its thread is in (0093).
 pub(super) fn instructions(
     repo: Option<&str>,
     autonomy: OrchestratorAutonomy,
+    start: &memory::Start,
     project: Option<&str>,
 ) -> String {
     let place = match repo {
@@ -267,6 +274,21 @@ pub(super) fn instructions(
          it is then, since the user can change it.",
         level(autonomy)
     );
+    if let Some(brief) = &start.brief {
+        let shown = &brief[..brief.floor_char_boundary(BRIEF_BYTES)];
+        let _ = write!(
+            text,
+            "\n\nThe orchestrator's brief, which the user wrote and every subagent also starts \
+             with:\n{shown}"
+        );
+        if shown.len() < brief.len() {
+            text.push_str("\n(Cut here. memory_read has the rest, at brief.md.)");
+        }
+    }
+    if !start.files.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(start.files.trim_end());
+    }
     if let Some(project) = project {
         text.push_str("\n\n");
         text.push_str(project);

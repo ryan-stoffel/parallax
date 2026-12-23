@@ -133,9 +133,10 @@ pub use connect::{
     TailnetDevice, TailscaleState,
 };
 pub use context::{
-    ContextFile, ContextListParams, ContextListResult, ContextReadBytesParams,
-    ContextReadBytesResult, ContextReadParams, ContextReadResult, ContextSaveArtifactParams,
-    ContextWriteId, ContextWriteParams, ContextWriteResult,
+    ContextAddFileParams, ContextFile, ContextListParams, ContextListResult,
+    ContextReadBytesParams, ContextReadBytesResult, ContextReadParams, ContextReadResult,
+    ContextRemoveFileParams, ContextSaveArtifactParams, ContextWriteId, ContextWriteParams,
+    ContextWriteResult,
 };
 pub use defaults::{
     AccountChoice, AccountsDefaultsGetParams, AccountsDefaultsGetResult, AccountsDefaultsSetParams,

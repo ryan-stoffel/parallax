@@ -7,15 +7,16 @@ use std::time::Duration;
 
 use parallax_protocol::jsonrpc::{ErrorObject, INVALID_PARAMS};
 use parallax_protocol::methods::{
-    AgentList, ContextList, ContextSaveArtifact, ContextWrite, InboxList, MemoryDelete, MemoryList,
-    MemoryPropose, MemoryRead, MemoryWrite, RepoAdd,
+    AgentList, ContextAddFile, ContextList, ContextRemoveFile, ContextSaveArtifact, ContextWrite,
+    HostUpload, InboxList, MemoryDelete, MemoryList, MemoryPropose, MemoryRead, MemoryWrite,
+    RepoAdd,
 };
 use parallax_protocol::{
-    AgentListParams, AgentRun, AgentStatus, ContextListParams, ContextSaveArtifactParams,
-    ContextWriteId, ContextWriteParams, ErrorKind, InboxKind, InboxListParams, MemoryDeleteParams,
-    MemoryFile, MemoryKind, MemoryListParams, MemoryProposeParams, MemoryReadParams,
-    MemoryReadResult, MemoryScope, MemoryWriteParams, Orchestrator, Repo, RepoAddParams, RepoId,
-    RunId, ScopeId,
+    AgentListParams, AgentRun, AgentStatus, ContextAddFileParams, ContextListParams,
+    ContextRemoveFileParams, ContextSaveArtifactParams, ContextWriteId, ContextWriteParams,
+    ErrorKind, HostUploadParams, InboxKind, InboxListParams, MemoryDeleteParams, MemoryFile,
+    MemoryKind, MemoryListParams, MemoryProposeParams, MemoryReadParams, MemoryReadResult,
+    MemoryScope, MemoryWriteParams, Orchestrator, Repo, RepoAddParams, RepoId, RunId, ScopeId,
 };
 use plxd::backend::RunRequest;
 use plxd::backend::fake::Step;
@@ -384,4 +385,110 @@ async fn a_symlinked_source_is_never_saved_as_an_artifact() {
         "{listed:?}"
     );
     host.server.stop().await;
+}
+
+/// Uploads a file named `name` as the app does, and returns its path on the host.
+async fn upload(client: &mut Conn, name: &str) -> String {
+    let params = HostUploadParams {
+        name: name.to_owned(),
+        // "%PDF", which isn't text.
+        data: "JVBERv8=".to_owned(),
+        upload_id: None,
+        offset: None,
+        last: None,
+    };
+    client.call::<HostUpload>(params).await.unwrap().path
+}
+
+/// 0110: what the user says and adds when they create an orchestrator reaches the orchestrator, in
+/// its system prompt, and each child, in its first message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_brief_and_the_users_files_reach_an_orchestrator_and_its_children() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backends = roles(
+        vec![init("worker-1"), Step::Hang],
+        vec![vec![init("orchestrator-1"), end_turn("Planned.")]],
+        &seen,
+    );
+    let host = Host::start(temp_dir(), backends);
+    let (mut client, project) = host.orchestrator_client().await;
+    let scope = MemoryScope::Orchestrator { id: project.id };
+    let brief = write(scope, "brief.md", "Bring p95 under 200 ms.", None);
+    client.call::<MemoryWrite>(brief).await.unwrap();
+    let uploaded = upload(&mut client, "spec.pdf").await;
+    let add = |upload: &str, path: &str| ContextAddFileParams {
+        project: project.id,
+        upload: upload.to_owned(),
+        path: path.to_owned(),
+    };
+    // Twice, as a retry sends it.
+    for _ in 0..2 {
+        let params = add(&uploaded, "design/spec.pdf");
+        let added = client.call::<ContextAddFile>(params).await.unwrap().file;
+        assert_eq!(
+            (added.path.as_str(), added.size),
+            ("files/design/spec.pdf", 5)
+        );
+    }
+
+    let orchestrator = plan(&mut client, project.id).await;
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+    spawn(&mut client, &orchestrator, "Cache the slowest query.").await;
+    let folder = host.dir.path().join("context").join(project.id.to_string());
+    let listed = format!("in {}", folder.join("files/").display());
+    {
+        let seen = seen.lock().unwrap();
+        let instructions = seen[0].instructions.as_deref().unwrap();
+        let child = seen[1].prompt.as_str();
+        for text in [instructions, child] {
+            assert!(text.contains("Bring p95 under 200 ms."), "{text}");
+            assert!(text.contains(&listed), "{text}");
+            assert!(text.contains("\n- design/spec.pdf"), "{text}");
+        }
+    }
+
+    let remove = |path: &str| ContextRemoveFileParams {
+        project: project.id,
+        path: path.to_owned(),
+    };
+    let brief = client.call::<ContextRemoveFile>(remove("brief.md")).await;
+    assert_eq!(
+        brief.unwrap_err().code,
+        INVALID_PARAMS,
+        "not the user's file"
+    );
+    for _ in 0..2 {
+        let params = remove("files/design/spec.pdf");
+        let left = client.call::<ContextRemoveFile>(params).await.unwrap();
+        assert!(left.files.iter().all(|file| file.path == "brief.md"));
+    }
+    assert!(!folder.join("files/design").exists());
+    host.server.stop().await;
+}
+
+/// 0110: only a file the user uploaded is copied in, and only under `files/`.
+#[tokio::test]
+async fn an_orchestrator_takes_only_uploaded_files_under_its_own_folder() {
+    let host = Host::start(temp_dir(), fake(vec![init("s-1"), end_turn("Done.")]));
+    let mut client = host.client().await;
+    let project = create(&mut client, orchestrator_params(host.dir.path())).await;
+    let uploaded = upload(&mut client, "a.pdf").await;
+    let outside = temp_dir();
+    let secret = outside.path().join("secret.pdf");
+    std::fs::write(&secret, b"secret").unwrap();
+    let secret = secret.to_str().unwrap();
+    for (upload, path) in [
+        (secret, "a.pdf"),
+        (uploaded.as_str(), "../a.pdf"),
+        (uploaded.as_str(), ".env"),
+        (uploaded.as_str(), ""),
+    ] {
+        let params = ContextAddFileParams {
+            project: project.id,
+            upload: upload.to_owned(),
+            path: path.to_owned(),
+        };
+        let refused = client.call::<ContextAddFile>(params).await;
+        assert_eq!(refused.unwrap_err().code, INVALID_PARAMS, "{path}");
+    }
 }

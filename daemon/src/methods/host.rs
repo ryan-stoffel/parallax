@@ -260,7 +260,9 @@ pub(crate) fn initialize(
 /// file or refusing it. Its options are `chunkBytes`, the most file bytes a piece or slice carries,
 /// and `maxBytes`, the largest file pieces make. `orchestratorArtifacts` (PLX-941):
 /// `context/readBytes` and `context/saveArtifact`, and files of any type in an orchestrator's
-/// `artifacts/<thread>/`, which `context/list` lists. `hostUpdate` (PLX-700, 0066): `host/update`,
+/// `artifacts/<thread>/`, which `context/list` lists. `orchestratorFiles` (0110):
+/// `context/addFile` and `context/removeFile`, and the files the user added in an orchestrator's
+/// `files/`, which `context/list` lists and its agents are told of. `hostUpdate` (PLX-700, 0066): `host/update`,
 /// which installs a newer plxd and restarts into it. `hubs` (0089): `hubs/list`, `hubs/save`, and
 /// `hubs/remove`, the two provider instances each enabled hub adds, and `hub` on `ProviderInfo`,
 /// which an older plxd never fills. `hubAccounts` (PLX-1070): `hubs/accounts/*`, which signs a
@@ -399,6 +401,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "orchestratorDelete",
     "orchestratorEdit",
     "orchestratorEpochs",
+    "orchestratorFiles",
     "orchestratorFromThreads",
     "orchestratorPermission",
     "orchestratorPlacement",

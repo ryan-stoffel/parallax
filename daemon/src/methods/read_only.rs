@@ -206,6 +206,8 @@ fn level(method: RequestName) -> Level {
         | M::DeviceState
         | M::ContextWrite
         | M::ContextSaveArtifact
+        | M::ContextAddFile
+        | M::ContextRemoveFile
         | M::AgentStart
         | M::AgentSend
         | M::AgentCancel
