@@ -2100,7 +2100,13 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       version: "0.159.3",
       signedIn: true,
       account: "personal@example.test",
-      models: [],
+      // The first is this account's alone, and Work offers the rest too, so `@` says whose (0110).
+      models: [
+        { id: "gpt-6.3-astra", name: "GPT 6.3 Astra" },
+        { id: GPT, name: "GPT 6.1 Sol" },
+        { id: "gpt-6-astra", name: "GPT-6 Astra" },
+        { id: "gpt-6-luna", name: "GPT-6 Luna" },
+      ],
       permissions: ["manual", "edit", "auto", "bypass"],
       efforts: true,
       orchestrator: true,
@@ -2135,6 +2141,7 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       home: "/Users/ryan/.codex-work",
     },
     account: "work@example.test",
+    models: [],
   });
   const clis: DetectedCli[] = [
     {

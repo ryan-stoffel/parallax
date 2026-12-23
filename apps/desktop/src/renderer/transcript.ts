@@ -18,6 +18,7 @@ import type {
   JsonValue,
   LoggedEvent,
   ParallaxEvent,
+  ModelRef,
   RemoteThreadRef,
   RunId,
   SecretStatus,
@@ -47,6 +48,7 @@ type ItemBody =
       threads?: RunId[];
       computers?: string[];
       remoteThreads?: RemoteThreadRef[];
+      models?: ModelRef[];
     }
   /** `partial` while it is still arriving as `textDelta`s. */
   | { kind: "assistant"; key: string; text: string; messageId?: string; partial?: boolean }
@@ -694,6 +696,7 @@ function applyOutput(
         ...(!!item.threads?.length && { threads: item.threads }),
         ...(!!item.computers?.length && { computers: item.computers }),
         ...(!!item.remoteThreads?.length && { remoteThreads: item.remoteThreads }),
+        ...(!!item.models?.length && { models: item.models }),
       };
       if (item.turnId)
         items.push({

@@ -661,6 +661,35 @@ test("Stop or Esc before the agent answers puts the prompt back in the box, but 
   expect(composer().textContent).toBe("");
 });
 
+test("a follow-up naming a model goes through agent/send, which has a field for it (0110)", async () => {
+  const { request } = fakeBridge(4, {
+    capabilities: { threadContext: { maxThreads: 8 }, modelMentions: {} },
+  });
+  const links = { hostId: "local", state: emptyThreads, open: vi.fn() };
+  render(<AgentChat hostId="local" runId={runId} threadLinks={links} />);
+  await settle();
+  const model = { backend: "codex", model: "gpt-6-astra", name: "GPT-6 Astra" };
+  act(
+    () =>
+      void composer().editor!.commands.setContent([
+        { type: "text", text: "Ask " },
+        { type: "modelRef", attrs: { ...model, kind: "codex" } },
+      ]),
+  );
+  await act(
+    async () =>
+      void composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+  );
+  await settle();
+  expect(request).toHaveBeenCalledWith(
+    "local",
+    "agent/send",
+    expect.objectContaining({ text: 'Ask @"GPT-6 Astra"', models: [model] }),
+  );
+  // Its chip is in the transcript while it's on its way.
+  expect(document.querySelector('[role="log"] [title="Model: GPT-6 Astra"]')).not.toBeNull();
+});
+
 test("the box keeps what it holds across a visit to a subagent (PLX-887)", async () => {
   fakeBridge(4);
   const chat = (subagent?: string) => (

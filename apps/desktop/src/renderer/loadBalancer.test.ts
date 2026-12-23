@@ -110,6 +110,9 @@ test("a draft is pinned by threads and files from this computer, and not by anot
   expect(
     tiesOf({ doc: doc({ type: "mention", attrs: { token: "/review" } }), threads: [] }).pinned,
   ).toBeUndefined();
+  // Nor is a model, which another computer may offer too (0110).
+  const attrs = { backend: "codex", model: "gpt-6.3-astra", name: "GPT 6.3 Astra", kind: "codex" };
+  expect(tiesOf({ doc: doc({ type: "modelRef", attrs }), threads: [] })).toEqual({ named: [] });
   // A thread on another computer is a reference, but the draft can't move onto what it names.
   expect(
     tiesOf({

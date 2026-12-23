@@ -45,6 +45,7 @@ import {
   type ScheduledTask,
   type LoggedEvent,
   type MemoryScope,
+  type ModelRef,
   type ParallaxEvent,
   type ParallaxRequests,
   type ProviderInfo,
@@ -222,6 +223,7 @@ const capabilities: Capabilities = Object.fromEntries(
     "integrationBranch",
     "landing",
     "memory",
+    "modelMentions",
     "openPr",
     "orchestration",
     "pins",
@@ -595,9 +597,19 @@ let fakeCall = 0;
  * in (a thought, calls and their results, a message between them), a reply that arrives in
  * pieces, and its end.
  */
-function fakeTurn(runId: string, turnId: string | undefined, text: string | undefined) {
+function fakeTurn(
+  runId: string,
+  turnId: string | undefined,
+  text: string | undefined,
+  models?: ModelRef[],
+) {
   patchRun(runId, { status: "running" });
-  output(runId, { kind: "turnStarted", ...(turnId && { turnId }), ...(text && { text }) });
+  output(runId, {
+    kind: "turnStarted",
+    ...(turnId && { turnId }),
+    ...(text && { text }),
+    ...(models && { models }),
+  });
   const call = (at: number, ms: number, name: string, input: JsonValue) => {
     const callId = `toolu_preview_${++fakeCall}`;
     later(at, () => output(runId, { kind: "toolCall", callId, name, input }));
@@ -665,7 +677,7 @@ function fakeTurn(runId: string, turnId: string | undefined, text: string | unde
   });
 }
 
-function startRun(run: AgentRun, thread?: Thread) {
+function startRun(run: AgentRun, thread?: Thread, models?: ModelRef[]) {
   db.runs.push(run);
   logs.set(run.id, []);
   emit({ kind: "agent.started", runId: run.id, run }, run.project);
@@ -673,7 +685,7 @@ function startRun(run: AgentRun, thread?: Thread) {
     db.threads.push(thread);
     emit({ kind: "thread.started", thread });
   }
-  later(300, () => fakeTurn(run.id, undefined, undefined));
+  later(300, () => fakeTurn(run.id, undefined, undefined, models));
 }
 
 const scopeKey = (scope: MemoryScope) =>
@@ -1233,7 +1245,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
       ...(orchestrator?.run && { parent: orchestrator.run }),
       ...(p.parent && { parent: p.parent }),
     };
-    startRun(run, thread);
+    startRun(run, thread, p.models);
     // As plxd does (0058): a title and a branch from the naming model, a moment later.
     if (p.naming && !p.checkout && p.prompt.trim())
       later(1500, () => {
@@ -1478,13 +1490,16 @@ const handlers: { [M in Method]?: Handler<M> } = {
       threads: ___,
       from: ____,
       delivery: _____,
+      computers: ______,
+      remoteThreads: _______,
+      models,
       ...options
     } = p;
     const change: Partial<AgentRun> = { status: "running" };
     for (const [k, v] of Object.entries(options))
       if (v !== undefined && k !== "account") Object.assign(change, { [k]: v });
     patchRun(p.runId, change);
-    later(150, () => fakeTurn(p.runId, turnId, text));
+    later(150, () => fakeTurn(p.runId, turnId, text, models));
     return { run: { ...run } };
   },
   // Only a message runs here, as agent/send does, and a revert (0062), which undoes the turns

@@ -18,6 +18,7 @@ import type {
   OrchestratorStartParams,
   OrchestratorUpdateParams,
   PromptImage,
+  ModelRef,
   RemoteThreadRef,
   Repo,
   RepoUpdateParams,
@@ -36,10 +37,12 @@ import { isRunning, trackApprovals, updateRun, type ApprovalsByRun } from "./tra
 import { useWatchKey } from "./useWatchKey";
 import { uuidv7 } from "./uuidv7";
 
-/** What a message names beyond its host (0101), beside its attached threads. */
+/** What a message names beside its attached threads: other computers and their threads (0101), and models. */
 export interface Mentions {
   computers?: string[];
   remoteThreads?: RemoteThreadRef[];
+  /** Models to hand part of the work to (0110). */
+  models?: ModelRef[];
 }
 
 /** A host's orchestrators, repo entries, and normal threads (0017), and each thread's title and run. */
@@ -1031,6 +1034,7 @@ export function useThreads(
           ...(threads.length > 0 && { threads }),
           ...(!!mentions?.computers?.length && { computers: mentions.computers }),
           ...(!!mentions?.remoteThreads?.length && { remoteThreads: mentions.remoteThreads }),
+          ...(!!mentions?.models?.length && { models: mentions.models }),
           ...(groupId !== noRepo && { repo: groupId }),
           ...options,
           // The checkout keeps its own branch, so a name gives it none.

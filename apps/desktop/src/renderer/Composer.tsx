@@ -117,12 +117,26 @@ import { ScrollThumb } from "./ScrollThumb";
 import { dismiss, notify } from "./notifications";
 import { behaviorPrefs, chatPrefs, newThreadPrefs, type RepoPrefs } from "./prefs";
 import { accessLevels } from "./catalog";
-import { useCatalog, type Model, type Provider, type RunOptions } from "./models";
+import {
+  accountFor,
+  modelsFor,
+  nameModel,
+  runsNamed,
+  typingModel,
+  useCatalog,
+  type Catalog,
+  type Model,
+  type NamedModel,
+  type Provider,
+  type RunOptions,
+} from "./models";
+import { logoOf } from "./providers";
 import { RepoIcon } from "./Sidebar";
 import {
   agentWorkOn,
   ComputerChip,
   lookOf,
+  ModelChip,
   readAgentWork,
   ThreadRefChip,
   type AttachThreads,
@@ -154,13 +168,14 @@ export const accessOptions: Record<AgentPermission, PickerOption> = {
   bypass: access("bypass", <LockOpen />),
 };
 
-/** What the inline thread and image chips read to draw themselves: the attached images, how to
- * remove one, the host's threads, and the other computers. */
+/** What the inline chips read to draw themselves: the attached images, how to remove one, the
+ * host's threads and models, and the other computers. */
 const RefsContext = createContext<{
   images: readonly PromptImage[];
   removeImage?: (i: number) => void;
   threads?: ThreadsState;
   others?: readonly OtherComputer[];
+  catalog?: Catalog;
 }>({
   images: [],
 });
@@ -181,6 +196,7 @@ const chipNodes = new Set([
   "threadRef",
   "computerRef",
   "remoteThreadRef",
+  "modelRef",
   "imageRef",
   "citeRef",
 ]);
@@ -276,6 +292,25 @@ const RemoteThreadRefNode = chipNode(
         runId={node.attrs["runId"] as string}
         saved={node.attrs["title"] as string}
         on={other?.host}
+      />
+    );
+  },
+);
+
+// A model named in the text (0110): sent as its name, `@"GPT 6.3 Astra"`, beside its instance and id.
+const ModelRefNode = chipNode(
+  "modelRef",
+  { backend: "", model: "", name: "", kind: "" },
+  ({ node }) => {
+    const { catalog } = useContext(RefsContext);
+    const named = node.attrs as NamedModel;
+    const runs = catalog && runsNamed(catalog, named);
+    const instance = catalog?.instances.find((i) => i.id === runs?.backend);
+    return (
+      <ModelChip
+        Logo={logoOf(instance ?? { kind: named.kind, name: "" })}
+        name={named.name}
+        missing={!runs}
       />
     );
   },
@@ -415,13 +450,14 @@ function threadsIn(doc: ProseMirrorNode): string[] {
   return [...new Set(ids)];
 }
 
-/** The most computers, and the most threads on other computers, a message names (0101). */
+/** The most computers, threads on other computers (0101), and models (0110) a message names. */
 const maxMentions = 8;
 
-/** The computers and threads on them that `doc` names, in order, once each. */
+/** The computers, threads on them, and models that `doc` names, in order, once each. */
 function mentionsIn(doc: ProseMirrorNode) {
   const computers = new Set<string>();
   const remoteThreads = new Map<string, RemoteThreadRef>();
+  const models = new Map<string, NamedModel>();
   doc.descendants((node) => {
     if (node.type.name === "computerRef") computers.add(node.attrs["computer"] as string);
     if (node.type.name === "remoteThreadRef")
@@ -430,8 +466,17 @@ function mentionsIn(doc: ProseMirrorNode) {
         runId: node.attrs["runId"] as string,
         title: node.attrs["title"] as string,
       });
+    if (node.type.name === "modelRef") {
+      const named = node.attrs as NamedModel;
+      const key = `${named.backend}/${named.model}`;
+      if (!models.has(key)) models.set(key, named);
+    }
   });
-  return { computers: [...computers], remoteThreads: [...remoteThreads.values()] };
+  return {
+    computers: [...computers],
+    remoteThreads: [...remoteThreads.values()],
+    models: [...models.values()],
+  };
 }
 
 /**
@@ -525,6 +570,7 @@ const extensions = [
   ThreadRefNode,
   ComputerRefNode,
   RemoteThreadRefNode,
+  ModelRefNode,
   ImageRefNode,
   CiteRefNode,
   typedAs(Bold, /(?:^|\s)(\*\*([^*\s](?:[^*]*[^*\s])?)\*\*)$/),
@@ -568,6 +614,7 @@ const markdown = new MarkdownSerializer(
     threadRef: (state, node) => state.text(`@"${node.attrs["title"] as string}"`, false),
     computerRef: (state, node) => state.text(`@"${node.attrs["name"] as string}"`, false),
     remoteThreadRef: (state, node) => state.text(`@"${node.attrs["title"] as string}"`, false),
+    modelRef: (state, node) => state.text(`@"${node.attrs["name"] as string}"`, false),
     imageRef: (state, node) => {
       const name = (state.options as Naming).imageName?.(node.attrs["key"] as string);
       if (name) state.text(`[${name}]`, false);
@@ -672,7 +719,8 @@ const manualDenials = {
 };
 
 /** What a `/`, `@`, or `#` at the start of a word, up to the cursor, is typing: its kind, what
- * follows it, and where it is, for the menus. */
+ * follows it, and where it is, for the menus. A space ends it, but in an `@` that `spaced` says
+ * goes on, as a model's name does. */
 interface Trigger {
   kind: "/" | "@" | "#";
   query: string;
@@ -680,11 +728,13 @@ interface Trigger {
   to: number;
 }
 
-function triggerAt(editor: Editor): Trigger | undefined {
+function triggerAt(editor: Editor, spaced: (query: string) => boolean): Trigger | undefined {
   const { $from, empty } = editor.state.selection;
   if (!empty || $from.parent.type.spec.code) return undefined;
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
-  const match = /(?:^|\s)([/@#])(\S*)$/.exec(before);
+  const long = /(?:^|\s)(@)([^\s@\ufffc][^@\ufffc]*\s[^@\ufffc]*)$/.exec(before);
+  const match =
+    /(?:^|\s)([/@#])(\S*)$/.exec(before) ?? (long && spaced(long[2]!) ? long : undefined);
   if (!match) return undefined;
   const query = match[2]!;
   return {
@@ -826,7 +876,14 @@ interface MenuEntry {
   /** Muted text at the row's end, such as how long ago a thread was prompted. */
   meta?: string;
   /** Its heading, in English, shown with `t`. */
-  group: "Controls" | "Commands and skills" | "Computers" | "Threads" | "Files" | "Pull requests";
+  group:
+    | "Controls"
+    | "Commands and skills"
+    | "Computers"
+    | "Models"
+    | "Threads"
+    | "Files"
+    | "Pull requests";
   /** Shown dimmed, and picking it does nothing. `detail` says why. */
   disabled?: boolean;
   pick: () => void;
@@ -1016,7 +1073,8 @@ export interface ComposerProps {
   /**
    * The host's threads, on a plxd with `threadContext` (0047): `@` lists them above the files, and
    * a sidebar row dropped on the box attaches one, as a chip in the text. On a plxd with
-   * `agentWork`, `@` also lists the other computers and their threads (0101). Absent: none of it.
+   * `agentWork`, `@` also lists the other computers and their threads (0101), and with `models`,
+   * the host's models (0110). Absent: none of it.
    */
   attach?: AttachThreads;
   /** What the box starts with, such as a reopened draft (PLX-788). Read once, as it mounts. */
@@ -1057,6 +1115,8 @@ const lineWidth = 480;
  * for what's typed (`rankThreads`). Picking one, or dropping a sidebar row on the box, attaches it
  * as a chip in the text, sent as `@"Title"` (PLX-378). On a plxd with `agentWork` it lists the
  * account's other connected computers and their threads too (0101), which go out beside the threads.
+ * On one with `modelMentions` it lists the models the host offers (0110), above the threads, whose
+ * names may be typed with their spaces.
  * Under a `PullRequestsContext`, `#` lists the thread's pull requests, newest first. Picking one
  * puts it in the text as a chip, sent as its URL (PLX-1342).
  */
@@ -1137,6 +1197,7 @@ export function Composer({
   const [named, setNamed] = useState<ReturnType<typeof mentionsIn>>({
     computers: [],
     remoteThreads: [],
+    models: [],
   });
   // Why an image, file, or thread wasn't added, in a notification an add that takes clears.
   const setAttachError = (why?: string) =>
@@ -1368,19 +1429,26 @@ export function Composer({
     if (namingAt === undefined || !othersKey) return;
     for (const id of othersKey.split("\n")) void readAgentWork(id);
   }, [namingAt, othersKey]);
+  // Models a message can name (0110): not in a Remote Control session, which has none of
+  // Parallax's tools to run one with.
+  const namesModels = !!attach?.models && !inlineFiles;
+  const overCap = (name: "computerRef" | "remoteThreadRef" | "modelRef") =>
+    name === "modelRef"
+      ? t("A message names at most {{max}} models.", { max: maxMentions })
+      : `A message names at most ${maxMentions} computers and threads on them.`;
   // Takes chips past a message's caps out of the text, the last ones first, saying why.
   const keepMentionCap = () => {
-    for (const name of ["computerRef", "remoteThreadRef"]) {
+    for (const name of ["computerRef", "remoteThreadRef", "modelRef"] as const) {
       let seen = 0;
       const tr = withoutNodes(editor.state, name, () => ++seen > maxMentions);
       if (!tr) continue;
       editor.view.dispatch(tr);
-      setAttachError(`A message names at most ${maxMentions} computers and threads on them.`);
+      setAttachError(overCap(name));
     }
   };
-  // Puts one computer or remote thread in the text where `@` was typed, up to its cap.
+  // Puts one computer, remote thread, or model in the text where `@` was typed, up to its cap.
   const addMention = (
-    name: "computerRef" | "remoteThreadRef",
+    name: "computerRef" | "remoteThreadRef" | "modelRef",
     attrs: Record<string, string>,
     at: Trigger,
   ) => {
@@ -1390,7 +1458,7 @@ export function Composer({
     });
     const chain = editor.chain().focus();
     if (seen >= maxMentions) {
-      setAttachError(`A message names at most ${maxMentions} computers and threads on them.`);
+      setAttachError(overCap(name));
       chain.deleteRange(at).run();
       return;
     }
@@ -1577,6 +1645,25 @@ export function Composer({
             addMention("computerRef", { computer: o.relayId, name: o.host.name }, trigger),
         };
       });
+    const modelRows = (namesModels ? modelsFor(catalog, trigger.query) : []).map((m): MenuEntry => {
+      const Logo = logoOf(instanceOf(m.provider)!);
+      return {
+        key: `model:${m.provider}/${m.id}`,
+        label: m.name,
+        icon: <Logo aria-hidden />,
+        where: accountFor(catalog, m),
+        detail: t("The agent hands {{model}} its part of the work and brings back the result.", {
+          model: m.name,
+        }),
+        group: msg("Models"),
+        pick: () =>
+          addMention(
+            "modelRef",
+            { ...nameModel(catalog, m, mentionsIn(editor.state.doc).models) },
+            trigger,
+          ),
+      };
+    });
     // Only the state the app holds, so typing asks no computer anything.
     const remoteThreads = listed
       .filter((o) => workOn[o.host.id] && o.capable)
@@ -1621,7 +1708,7 @@ export function Composer({
       };
     });
     // Threads here, then on other computers, under one heading.
-    entries = [...computerRows, ...threadRows, ...remoteRows, ...fileRows];
+    entries = [...computerRows, ...modelRows, ...threadRows, ...remoteRows, ...fileRows];
   } else if (trigger?.kind === "#") {
     const title = (url: string) => pullRequests?.get(url)?.pr?.title ?? "";
     entries = byName(
@@ -1796,8 +1883,14 @@ export function Composer({
     const remoteThreads = naming.remoteThreads
       .filter((t) => lists(t.computer))
       .slice(0, maxMentions);
+    // As this host runs them, and none it can't, whose name goes as text.
+    const models = (namesModels ? naming.models : []).flatMap(
+      (named) => runsNamed(catalog, named) ?? [],
+    );
     const mentioned: [] | [Mentions] =
-      computers.length + remoteThreads.length > 0 ? [{ computers, remoteThreads }] : [];
+      computers.length + remoteThreads.length + models.length > 0
+        ? [{ computers, remoteThreads, ...(models.length > 0 && { models }) }]
+        : [];
     // Images too, so the agent has each as a file as well as seeing it (PLX-799).
     const uploads = canUpload
       ? [...sentFiles, ...sentImages.map((image, i) => encodedImage(image, i + 1))]
@@ -1894,7 +1987,7 @@ export function Composer({
         addThreads(back.threads.filter((id) => !named.includes(id)));
         keepThreadCap();
       }
-      // Each computer and remote thread the text names becomes its chip again.
+      // Each computer, remote thread, and model the text names becomes its chip again.
       const named: [string, { node: string; attrs: Record<string, string> }][] = (
         back.mentions?.remoteThreads ?? []
       ).map(({ computer, runId, title }) => [
@@ -1904,6 +1997,10 @@ export function Composer({
       for (const computer of back.mentions?.computers ?? []) {
         const name = others?.find((o) => o.relayId === computer)?.host.name;
         if (name) named.push([name, { node: "computerRef", attrs: { computer, name } }]);
+      }
+      for (const { backend, model, name } of back.mentions?.models ?? []) {
+        const kind = instanceOf(backend)?.kind ?? "";
+        named.push([name, { node: "modelRef", attrs: { backend, model, name, kind } }]);
       }
       const tr = chipsIn(editor.state, new Map(named));
       if (tr) editor.view.dispatch(tr);
@@ -1950,7 +2047,7 @@ export function Composer({
       if (mentions) editor.view.dispatch(mentions);
     },
     onSelectionUpdate: ({ editor }) => {
-      const at = triggerAt(editor);
+      const at = triggerAt(editor, (query) => namesModels && typingModel(catalog, query));
       setTrigger(at);
       setActive(0);
       if (!at) setClosedAt(undefined);
@@ -2627,6 +2724,7 @@ export function Composer({
                   removeImage: uploading ? undefined : removeImage,
                   threads: attach?.state,
                   others: attach?.others,
+                  catalog,
                 }}
               >
                 <EditorContent editor={editor} />

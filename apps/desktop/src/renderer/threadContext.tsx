@@ -1,7 +1,7 @@
 // Threads attached to a message as context (PLX-378, decision 0047): how one looks as a chip, in
 // the composer and in the sent message, and what attaching takes.
 import { t } from "i18next";
-import { MessagesSquare, Server } from "lucide-react";
+import { Cpu, MessagesSquare, Server } from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -12,12 +12,13 @@ import {
 } from "react";
 
 import type { ConnectionState } from "../preload/bridge";
-import type { RemoteThreadRef } from "../protocol/generated/protocol";
+import type { ModelRef, RemoteThreadRef } from "../protocol/generated/protocol";
 import { lastPrompt } from "./attention";
 import type { Host } from "./hosts";
 import { Chip, withMentions } from "./Mention";
+import { logoOf, useProviders } from "./providers";
 import { hostIcon } from "./RunTargetMenu";
-import { age, backendLogos } from "./Sidebar";
+import { age, backendLogo, backendLogos } from "./Sidebar";
 import { memory } from "./stored";
 import type { ThreadsState } from "./threads";
 
@@ -48,6 +49,8 @@ export interface ThreadLinks {
 export interface AttachThreads extends ThreadLinks {
   max: number;
   self?: string;
+  /** Whether a message can name models (0110). */
+  models?: boolean;
 }
 
 /**
@@ -64,7 +67,8 @@ export function attachThreads(
   if (!links || typeof max !== "number") return undefined;
   // A plxd without `agentWork` can't take a message naming them.
   const others = capabilities && "agentWork" in capabilities ? links.others : undefined;
-  return { ...links, max, self, others };
+  const models = !!capabilities && "modelMentions" in capabilities;
+  return { ...links, max, self, others, models };
 }
 
 /** Whether each other computer has `agentWork` on, by host id, as last read. */
@@ -90,6 +94,38 @@ export function ComputerChip({ host, name }: { host?: Host; name: string }) {
       {name}
     </Chip>
   );
+}
+
+/**
+ * A model as a chip (0110): its provider's logo and its name. `missing` is one this computer can't
+ * run, drawn dimmed, whose name goes as text alone.
+ */
+export function ModelChip({
+  Logo = Cpu,
+  name,
+  missing,
+}: {
+  Logo?: ComponentType<SVGProps<SVGSVGElement>>;
+  name: string;
+  missing?: boolean;
+}) {
+  const title = missing
+    ? t("{{model}} isn't available on this computer, so it won't be asked.", { model: name })
+    : t("Model: {{model}}", { model: name });
+  return (
+    <span className={missing ? "opacity-50" : undefined}>
+      <Chip tone="model" title={title} icon={<Logo aria-hidden />}>
+        {name}
+      </Chip>
+    </span>
+  );
+}
+
+/** A model a sent message named, with the logo of the instance that runs it on the open host. */
+function SentModelChip({ model: { backend, name } }: { model: ModelRef }) {
+  const listed = useProviders(useContext(ThreadLinksContext)?.hostId)?.providers;
+  const found = listed?.find((p) => p.instance.id === backend)?.instance;
+  return <ModelChip Logo={found ? logoOf(found) : backendLogo(backend)} name={name} />;
 }
 
 /** The open host's threads, for the transcript's chips, which open the thread they name. */
@@ -197,23 +233,26 @@ function take<T>(list: T[], is: (item: T) => boolean): T | undefined {
  * chip where it was typed. Each token takes the next attachment of its name: a computer by its name,
  * a thread on another computer by its saved title, and a thread here by its title now. A token holds
  * the title at sending, so one left over goes to the next thread here, which is one renamed or
- * deleted since. What no token took leads the text. A token nothing takes stays text.
+ * deleted since. What no token took leads the text. A token nothing takes stays text. A model's
+ * name is one model's alone (`nameModel`), so each token of that name is its chip.
  */
 export function SentText({
   text,
   threads,
   computers,
   remoteThreads,
+  models,
   known,
 }: {
   text: string;
   threads?: readonly string[];
   computers?: readonly string[];
   remoteThreads?: readonly RemoteThreadRef[];
+  models?: readonly ModelRef[];
   known: (token: string) => boolean;
 }): ReactNode {
   const links = useContext(ThreadLinksContext);
-  if (!threads?.length && !computers?.length && !remoteThreads?.length)
+  if (!threads?.length && !computers?.length && !remoteThreads?.length && !models?.length)
     return withMentions(text, known);
   const hosts = (computers ?? []).flatMap((id) => {
     const other = links?.others?.find((o) => o.relayId === id);
@@ -230,22 +269,28 @@ export function SentText({
     ...hosts.map((h) => h.name),
     ...remote.map((t) => t.title),
     ...here.flatMap((id) => titleHere(id) ?? []),
+    ...(models ?? []).map((m) => m.name),
   ].sort((a, b) => b.length - a.length);
   const exact = titles.map((t) => `@"${t}"`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pieces = text.split(new RegExp(`(${[...exact, '@"[^"]*"'].join("|")})`));
   const titleAt = (i: number) => pieces[i]!.slice(2, -1);
   const chips: ReactNode[] = [];
+  const drawn = new Set<ModelRef>();
   for (let i = 1; i < pieces.length; i += 2) {
     const title = titleAt(i);
     const host = take(hosts, (h) => h.name === title);
     const thread = host ? undefined : take(remote, (t) => t.title === title);
-    const runId = host || thread ? undefined : take(here, (id) => titleHere(id) === title);
+    const model = host || thread ? undefined : models?.find((m) => m.name === title);
+    const runId = host || thread || model ? undefined : take(here, (id) => titleHere(id) === title);
     if (host) chips[i] = <ComputerChip key={i} host={host} name={host.name} />;
     else if (thread)
       chips[i] = (
         <SentThreadChip key={i} runId={thread.runId} saved={title} computer={thread.computer} />
       );
-    else if (runId) chips[i] = <SentThreadChip key={i} runId={runId} saved={title} />;
+    else if (model) {
+      chips[i] = <SentModelChip key={i} model={model} />;
+      drawn.add(model);
+    } else if (runId) chips[i] = <SentThreadChip key={i} runId={runId} saved={title} />;
   }
   for (let i = 1; i < pieces.length; i += 2) {
     const runId = chips[i] ? undefined : here.shift();
@@ -257,6 +302,9 @@ export function SentText({
       <SentThreadChip key={t.runId} runId={t.runId} saved={t.title} computer={t.computer} />
     )),
     ...here.map((runId) => <SentThreadChip key={runId} runId={runId} saved="" />),
+    ...(models ?? [])
+      .filter((m) => !drawn.has(m))
+      .map((m) => <SentModelChip key={`${m.backend}/${m.model}`} model={m} />),
     ...pieces.map((piece, i) =>
       i % 2 ? (chips[i] ?? piece) : <Fragment key={i}>{withMentions(piece, known)}</Fragment>,
     ),

@@ -64,6 +64,7 @@ import type {
   JsonValue,
   PromptImage,
   ThreadRun,
+  ModelRef,
   RemoteThreadRef,
 } from "../protocol/generated/protocol";
 import {
@@ -206,6 +207,7 @@ type Row =
       threads?: string[];
       computers?: string[];
       remoteThreads?: RemoteThreadRef[];
+      models?: ModelRef[];
       turnId?: string;
     };
 /**
@@ -507,7 +509,7 @@ export function AgentChat({
         ([turnId]) =>
           !seen.has(turnId) && !cancelled.has(turnId) && !queue.some((m) => m.id === turnId),
       )
-      .map(([turnId, { text, images, threads, computers, remoteThreads }]) => ({
+      .map(([turnId, { text, images, threads, computers, remoteThreads, models }]) => ({
         kind: "pending" as const,
         key: `pending:${turnId}`,
         text,
@@ -515,6 +517,7 @@ export function AgentChat({
         threads,
         computers,
         remoteThreads,
+        models,
         turnId,
       }));
     const shown = items.filter(
@@ -591,6 +594,7 @@ export function AgentChat({
     const mentions = {
       computers: row.computers ?? mine?.computers,
       remoteThreads: row.remoteThreads ?? mine?.remoteThreads,
+      models: row.models ?? mine?.models,
     };
     // Only one still on its way can be dropped, and so offer Send again.
     return {
@@ -666,7 +670,11 @@ export function AgentChat({
         was.images,
         [...(was.threads ?? [])],
         undefined,
-        was.mentions,
+        // A model whose name was edited out isn't asked for anything.
+        {
+          ...was.mentions,
+          models: was.mentions?.models?.filter((m) => was.text.includes(`@"${m.name}"`)),
+        },
       );
       if (failed === undefined) return;
       sendFailed(failed);
@@ -1987,6 +1995,7 @@ export const RowView = memo(function RowView({
       const threads = row.threads ?? sent?.threads;
       const computers = row.computers ?? sent?.computers;
       const remoteThreads = row.remoteThreads ?? sent?.remoteThreads;
+      const models = row.models ?? sent?.models;
       return (
         <div className="group/prompt flex flex-col items-end gap-1.5">
           {files.length > 0 && (
@@ -2008,7 +2017,8 @@ export const RowView = memo(function RowView({
             said?.trim() !== "" ||
             !!threads?.length ||
             !!computers?.length ||
-            !!remoteThreads?.length) && (
+            !!remoteThreads?.length ||
+            !!models?.length) && (
             <div className="max-w-[85%] rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap">
               {/* A follow-up from an older log, which has no text for it. */}
               {said !== undefined ? (
@@ -2017,6 +2027,7 @@ export const RowView = memo(function RowView({
                   threads={threads}
                   computers={computers}
                   remoteThreads={remoteThreads}
+                  models={models}
                   known={known}
                 />
               ) : (

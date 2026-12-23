@@ -630,10 +630,11 @@ test("a revert drops the turns it undid, from their first message on (0062)", ()
   expect(build(turn(kept, "one"), reverted(0, [kept])).items).toEqual([]);
 });
 
-test("a first message and a follow-up keep the computers and remote threads they name (0101)", () => {
+test("a first message and a follow-up keep the computers, remote threads, and models they name (0101, 0110)", () => {
   const named = {
     computers: ["box"],
     remoteThreads: [{ computer: "box", runId: uuidv7(), title: "Upload test" }],
+    models: [{ backend: "codex", model: "gpt-6.3-astra", name: "GPT 6.3 Astra" }],
   };
   const turn = (turnId: string | undefined) =>
     output({ kind: "turnStarted", turnId, wake: false, images: [], threads: [], ...named });

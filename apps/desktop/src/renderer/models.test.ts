@@ -2,7 +2,15 @@ import { expect, test } from "vite-plus/test";
 
 import type { ProviderInfo, ProviderInstance } from "../protocol/generated/protocol";
 import { hubModelName, isNew } from "./catalog";
-import { catalogOf, instanceModels } from "./models";
+import {
+  catalogOf,
+  instanceModels,
+  modelsFor,
+  nameModel,
+  runsNamed,
+  typingModel,
+  type NamedModel,
+} from "./models";
 import { knownModel } from "./Subagents";
 
 const info = (instance: Partial<ProviderInstance>, rest: Partial<ProviderInfo> = {}) =>
@@ -246,4 +254,82 @@ test("hub display names format raw slugs without rewriting routes, dates, or cus
   );
   expect(hubModelName({ id: "gpt-6.1-terra", name: "my-custom-alias" })).toBe("my-custom-alias");
   expect(hubModelName({ id: "gpt-6.1-terra", name: "GPT-6.1 Terra" })).toBe("GPT-6.1 Terra");
+});
+
+// Two Codex accounts and Claude, for naming models with `@` (0110).
+const accounts = catalogOf(
+  "naming",
+  [
+    info(
+      { id: "claude", kind: "claude", name: "Claude" },
+      { models: [{ id: "claude-fable-5-2", name: "Fable 5.2" }] },
+    ),
+    ...["codex", "codex-2"].map((id) =>
+      info(
+        { id, name: id === "codex" ? "Codex" : "Codex 2" },
+        {
+          account: `${id}@example.com`,
+          models: [
+            { id: "gpt-6.3-astra", name: "GPT 6.3 Astra" },
+            { id: "gpt-6-luna", name: "GPT-6 Luna" },
+          ],
+        },
+      ),
+    ),
+  ],
+  {},
+  [],
+);
+const found = (query: string) => modelsFor(accounts, query).map((m) => `${m.provider}/${m.name}`);
+
+test("@ finds models by name, by a word of it, and by account, with each provider's first when nothing is typed", () => {
+  expect(found("")).toEqual([
+    "claude/Fable 5.2",
+    "codex/GPT 6.3 Astra",
+    "codex-2/GPT 6.3 Astra",
+    "codex/GPT-6 Luna",
+  ]);
+  expect(found("gpt 6.3 a")).toEqual(["codex/GPT 6.3 Astra", "codex-2/GPT 6.3 Astra"]);
+  expect(found("gpt 6 l")).toEqual(["codex/GPT-6 Luna", "codex-2/GPT-6 Luna"]);
+  expect(found("5.2")).toEqual(["claude/Fable 5.2"]);
+  expect(found("claude")).toEqual(["claude/Fable 5.2"]);
+  expect(found("codex-2 luna")).toEqual(["codex-2/GPT-6 Luna"]);
+  expect(found("stra")).toEqual([]);
+});
+
+test("a space goes on with an @ only while it spells a model's name", () => {
+  for (const query of ["gpt ", "GPT 6.3 as", "fable 5.2", "claude fable"])
+    expect(typingModel(accounts, query), query).toBe(true);
+  for (const query of ["gpt 6.3 astra ", "fable 5.2 please", "src/a.ts and", "able 5"])
+    expect(typingModel(accounts, query), query).toBe(false);
+});
+
+test("a named model says whose it is when another account offers it, never by email", () => {
+  const [fable, astra, other] = modelsFor(accounts, "");
+  expect(nameModel(accounts, fable!, []).name).toBe("Fable 5.2");
+  expect(nameModel(accounts, astra!, []).name).toBe("GPT 6.3 Astra (codex)");
+  expect(nameModel(accounts, other!, []).name).toBe("GPT 6.3 Astra (codex-2)");
+  // One of the same name from another provider is already in the message.
+  const named = { backend: "router", model: "fable", name: "Fable 5.2" };
+  expect(nameModel(accounts, fable!, [named]).name).toBe("Fable 5.2 (claude)");
+});
+
+test("a named model runs on its account, on another of its kind where it's missing, or not at all", () => {
+  const named = (backend: string, model: string, kind: string): NamedModel => ({
+    backend,
+    model,
+    name: "It",
+    kind,
+  });
+  expect(runsNamed(accounts, named("codex-2", "gpt-6-luna", "acp"))?.backend).toBe("codex-2");
+  expect(runsNamed(accounts, named("work", "gpt-6-luna", "acp"))).toEqual({
+    backend: "codex",
+    model: "gpt-6-luna",
+    name: "It",
+  });
+  expect(runsNamed(accounts, named("work", "gpt-6-luna", "claude"))).toBeUndefined();
+  expect(runsNamed(accounts, named("claude", "gone", "claude"))).toBeUndefined();
+  // Before the host's providers load, it's taken to have it.
+  const loading = catalogOf("naming", [], {}, []);
+  expect(runsNamed(loading, named("work", "gone", "claude"))?.backend).toBe("work");
 });
