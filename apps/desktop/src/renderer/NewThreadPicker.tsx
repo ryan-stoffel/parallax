@@ -146,20 +146,34 @@ export function NewThreadPicker({
   const shownKind = useRef(kind);
   shownKind.current = kind;
 
+  // Bumped for a new form, once the last one's draft is done with. That waits until the dialog is
+  // next asked for, so it fades out as it was.
+  const [draft, setDraft] = useState(0);
+  const spent = useRef(false);
+  const change = (next: PickerKind) => {
+    setKind(next);
+    if (spent.current) {
+      spent.current = false;
+      setDraft((n) => n + 1);
+      setWorkspace(undefined);
+      setDrafting(next === "orchestrator");
+    } else if (next === "orchestrator") setDrafting(true);
+  };
   const show = (next: PickerKind) => {
     // Rendered before showModal, so it never shows the other kind first, and before its focus.
     flushSync(() => {
-      setKind(next);
-      if (next === "orchestrator") setDrafting(true);
-      if (!dialog.current?.open) setUsedAtOpen(lastUsed);
+      change(next);
+      if (dialog.current?.open) return;
+      setUsedAtOpen(lastUsed);
+      setQuery("");
+      setActive(0);
     });
     if (!dialog.current?.open) dialog.current?.showModal();
     if (next === "orchestrator") form.current?.focus();
     else search.current?.focus();
   };
   const forget = () => {
-    setDrafting(false);
-    setWorkspace(undefined);
+    spent.current = true;
   };
   useImperativeHandle(ref, () => ({
     open: (start = "thread") => show(start),
@@ -174,8 +188,7 @@ export function NewThreadPicker({
   const arrowed = useRef(false);
   const switchKind = (next: PickerKind) => {
     if (!arrowed.current) return show(next);
-    setKind(next);
-    if (next === "orchestrator") setDrafting(true);
+    change(next);
   };
 
   // Each row's value is its group id, or for another computer's repository, `host/entry`, since
@@ -315,9 +328,6 @@ export function NewThreadPicker({
       onClose={(e) => {
         // A popover's or a file chooser's own close comes up here too.
         if (e.target !== e.currentTarget) return;
-        setQuery("");
-        setActive(0);
-        setKind("thread");
         // A workspace chosen is kept too, even with nothing else changed.
         if (!workspace && !form.current?.dirty()) forget();
       }}
@@ -350,6 +360,7 @@ export function NewThreadPicker({
       {drafting && (
         <div hidden={kind !== "orchestrator"} className="flex min-h-0 flex-1 flex-col">
           <NewOrchestratorForm
+            key={draft}
             ref={form}
             hosts={hosts}
             hostId={openHost}

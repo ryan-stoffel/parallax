@@ -153,12 +153,13 @@ test("Tab in the search goes to a new orchestrator thread, named for the reposit
   expect(onPick).not.toHaveBeenCalled();
 });
 
-test("open() switches the open dialog, and closing goes back to Thread", () => {
+test("open() switches the open dialog, and it opens on Thread again after", () => {
   render();
   expect(side()).toBe("thread");
   act(() => handle.current!.open("orchestrator"));
   expect(side()).toBe("orchestrator");
   act(() => document.querySelector("dialog")!.close());
+  act(() => handle.current!.open());
   expect(side()).toBe("thread");
   // Nothing was typed, so there's no draft to keep.
   expect(nameBox()).toBeNull();
