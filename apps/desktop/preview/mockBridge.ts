@@ -233,6 +233,7 @@ const capabilities: Capabilities = Object.fromEntries(
     "orchestratorAutonomy",
     "orchestratorDelete",
     "orchestratorEdit",
+    "orchestratorFiles",
     "orchestratorFromThreads",
     "orchestratorPermission",
     "orchestratorPlacement",
@@ -1760,6 +1761,23 @@ const handlers: { [M in Method]?: Handler<M> } = {
     return doc
       ? { file: doc.file, content: doc.content }
       : fail(`no context file ${p.path}`, "contextNotFound");
+  },
+
+  "context/addFile": (p) => {
+    const data = uploads.get(p.upload);
+    if (data === undefined) return fail(`${p.upload} is not an uploaded file`, "invalidParams");
+    const path = `files/${p.path}`;
+    const file = { path, size: atob(data).length, modifiedAt: now(), lastWriter: "app" };
+    db.context[p.project] = [
+      ...(db.context[p.project] ?? []).filter((d) => d.file.path !== path),
+      { file, content: atob(data) },
+    ];
+    emit({ kind: "context.changed", file });
+    return { file };
+  },
+  "context/removeFile": (p) => {
+    db.context[p.project] = (db.context[p.project] ?? []).filter((d) => d.file.path !== p.path);
+    return { files: db.context[p.project]!.map((d) => d.file) };
   },
 
   "inbox/list": (p) => ({ items: db.inbox[p.orchestrator] ?? [], seq }),

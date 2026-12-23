@@ -101,7 +101,6 @@ import type { RpcError } from "../preload/bridge";
 import type { Selection, SettingsSection } from "./App";
 import { clock } from "./Approval";
 import { drafts, threadDrafts, type Draft } from "./drafts";
-import { AddDialog, type AddDialogHandle } from "./AddDialog";
 import {
   highlight,
   jumpTarget,
@@ -346,8 +345,6 @@ interface ThreadListProps {
   selection: Selection;
   /** Opens something on `hostId`, which becomes the open host. */
   onSelect: (hostId: string, selection: Selection) => void;
-  /** Opens an orchestrator, on another host by opening that host first. */
-  onOpenOrchestrator: (hostId: string, orchestratorId: string) => void;
   onOpenSettings: (section: SettingsSection) => void;
   /** The page open in place of the main pane, whose nav row reads as selected (0090). */
   page?: NavRow;
@@ -357,12 +354,10 @@ interface ThreadListProps {
   openProject?: string;
   /** An orchestrator's menu, for the orchestrators page's cards (0090). */
   orchestratorMenu?: Ref<ProjectMenuHandle>;
-  /** Opens Create Project, from the add palette's New Project, where the open host makes Projects. */
-  onNewProject?: () => void;
   /** Deletes a thread. Resolves to an error message, or undefined. */
   onDelete: (hostId: string, thread: Thread) => Promise<string | undefined>;
-  /** The add palette, for the command menu's New orchestrator and Add repository (PLX-993). */
-  addDialog?: Ref<AddDialogHandle>;
+  /** Opens the add palette (AddDialog): New Project, or a way to add a repository. */
+  onAdd: () => void;
   /** New thread, which opens Mod+N's picker of the repository it goes in. */
   onNewThread: () => void;
   /** Tiles a thread beside the open one. */
@@ -476,24 +471,6 @@ export const sectionsStore = stored<Record<string, Partial<Sections>>>(
 /** Each scope's last open row, by key, so switching back reopens it. */
 const lastOpenStore = stored<Record<string, string>>("parallax:lastOpen", {}, record);
 
-/**
- * Why Local folder can't browse a computer, by id. This computer's folders are read by main, so it
- * always can; another needs a connected plxd with `hostFolders`.
- */
-const unbrowsable = (hosts: HostThreads[]) =>
-  new Map(
-    hosts.flatMap(({ host, view }): [string, string][] =>
-      host.id === localId || "hostFolders" in view.capabilities
-        ? []
-        : [
-            [
-              host.id,
-              Object.keys(view.capabilities).length ? t("Update plxd to browse") : t("Offline"),
-            ],
-          ],
-    ),
-  );
-
 const mac = () => window.parallax.platform === "darwin";
 /** Whether a press is Mod (Cmd on macOS, Ctrl elsewhere) and nothing else, as with Mod+Z. */
 const modOnly = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) =>
@@ -564,23 +541,17 @@ export function ThreadList({
   host,
   selection,
   onSelect,
-  onOpenOrchestrator,
   onOpenSettings,
   page,
   onOpenPage,
   openProject,
   orchestratorMenu,
-  onNewProject,
   onDelete,
-  addDialog: addDialogRef,
+  onAdd,
   onNewThread,
   onOpenBeside,
   onOpenInTab,
 }: ThreadListProps) {
-  const addDialog = useRef<AddDialogHandle>(null);
-  useImperativeHandle(addDialogRef, () => ({
-    open: (start, workspace) => addDialog.current?.open(start, workspace),
-  }));
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const entryDialogs = useRef<EntryDialogsHandle>(null);
@@ -636,7 +607,6 @@ export function ThreadList({
   // Changes that aren't moves, such as switching repos or typing a search, don't slide rows.
   const quiet = useFlip("#sidebar");
 
-  const open = hosts.find((h) => h.host.id === host.id)?.view;
   const many = hosts.length > 1;
   // Threads marked unread (pins.ts) read as Done or Failed again until opened.
   const unread = pinUnread.use();
@@ -2370,7 +2340,7 @@ export function ThreadList({
           )}
           <IconButton
             label={projectsOn ? t("New project or repository") : t("Add repository")}
-            onClick={() => addDialog.current?.open()}
+            onClick={onAdd}
           >
             <FolderPlus />
           </IconButton>
@@ -2383,7 +2353,7 @@ export function ThreadList({
           current={page}
           onNewThread={onNewThread}
           onOpen={onOpenPage}
-          onAdd={() => addDialog.current?.open()}
+          onAdd={onAdd}
           search={
             <label className={`sky-search ${navRow} focus-within:bg-hover`}>
               <Search aria-hidden />
@@ -2500,16 +2470,6 @@ export function ThreadList({
       )}
       <RowPeek ref={card} />
       <Toasts />
-      <AddDialog
-        ref={addDialog}
-        hosts={hosts.map((h) => h.host)}
-        unbrowsable={unbrowsable(hosts)}
-        hostId={host.id}
-        repos={open?.state.repos ?? []}
-        create={open?.createOrchestrator ?? (async () => t("Not connected"))}
-        onCreated={(hostId, orchestrator) => onOpenOrchestrator(hostId, orchestrator.id)}
-        onNewProject={onNewProject}
-      />
       <EntryDialogs
         ref={entryDialogs}
         onError={(error) => actionFailed(error, t("Couldn't change the orchestrator"))}

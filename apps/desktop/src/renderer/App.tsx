@@ -36,8 +36,7 @@ import { flushSync } from "react-dom";
 
 import type { InboxItem, PreviewTab, Repo, RepoId, Thread } from "../protocol/generated/protocol";
 import { type RepoAction } from "./Actions";
-import type { AddDialogHandle } from "./AddDialog";
-import type { Workspace } from "./WorkspaceMenu";
+import { AddDialog, type AddDialogHandle } from "./AddDialog";
 import { CrashScreen } from "./Crash";
 import { CommandMenu, type CommandMenuHandle, type MenuItem } from "./CommandMenu";
 import { AgentChat } from "./AgentChat";
@@ -73,7 +72,7 @@ import { Notifications } from "./notifications";
 import { Onboarding } from "./Onboarding";
 import { Splash } from "./Splash";
 import { useOnboarding } from "./firstRun";
-import { localId, useHosts } from "./hosts";
+import { localId, useHosts, type Host } from "./hosts";
 import { useProviderLink } from "./linkedProviders";
 import { iconImageBytes } from "./images";
 import { useRepoLogos } from "./repoLogos";
@@ -1071,19 +1070,9 @@ export function App() {
     start.id === host.id ? newThread(groupId) : openOnHost(start.id, { kind: "new", groupId });
   // Mod+N's picker of the repository a new thread goes in.
   const picker = useRef<NewThreadPickerHandle>(null);
-  // Mod+K's command menu (PLX-993), and the sidebar's add palette, which its New orchestrator and
-  // Add repository open. The palette shows with the thread list, so Settings closes first.
+  // Mod+K's command menu (PLX-993), and the add palette, which its Add repository opens too.
   const commandMenu = useRef<CommandMenuHandle>(null);
   const addDialog = useRef<AddDialogHandle>(null);
-  const openAdd = (start?: "orchestrator", workspace?: Workspace) => {
-    // Inside a hidden sidebar, the palette would open with no size.
-    flushSync(() => {
-      setSettings(null);
-      setMainPage(undefined);
-      if (sidebarShown === "hidden") setSidebarView("full");
-    });
-    addDialog.current?.open(start, workspace);
-  };
   // Create Project (0090), from the orchestrators page or the add palette, where the open host makes
   // them.
   const newProject =
@@ -1218,7 +1207,7 @@ export function App() {
       text: t("Add repository"),
       keywords: "folder clone github new",
       icon: <FolderGit2 />,
-      run: () => openAdd(),
+      run: () => addDialog.current?.open(),
     },
     {
       id: "theme",
@@ -1341,8 +1330,9 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const command = appShortcut(e);
-      // A new thread waits for an open dialog, the picker included, to close.
+      // A new thread waits for an open dialog to close, but its own, which switches to what was asked.
       const dialog = !!document.querySelector("dialog[open]");
+      const picking = !dialog || !!picker.current?.isOnTop();
       // The command menu's shortcuts work in it too: its own toggles it, the others go to a page.
       const menuOpen = [...document.querySelectorAll("dialog[open]")].some(
         (d) => d.getAttribute("aria-label") === t("Command menu"),
@@ -1363,9 +1353,9 @@ export function App() {
       else if (command === "terminal") {
         if (panelsAllowed && folder) toggleDrawer();
       } else if (command === "newThread") {
-        if (!dialog) picker.current?.open();
+        if (picking) picker.current?.open();
       } else if (command === "newOrchestrator") {
-        if (!dialog) picker.current?.open("orchestrator");
+        if (picking) picker.current?.open("orchestrator");
       } else if (command === "newTab") {
         if (!tabsOn || dialog || settings) return;
         setMainPage(undefined);
@@ -1871,6 +1861,7 @@ export function App() {
       />
       <NewThreadPicker
         ref={picker}
+        hosts={hosts}
         groups={startGroups.filter((g) => !g.project)}
         repos={startState.repos}
         hostId={start.id}
@@ -1879,7 +1870,16 @@ export function App() {
         onPick={pickStartRepo}
         onPickElsewhere={pickRepoOn}
         orchestrators={pickerOrchestrators}
-        onNewOrchestrator={(workspace) => openAdd("orchestrator", workspace)}
+        openHost={host.id}
+        createOrchestrator={threads.createOrchestrator}
+        onOrchestrator={(hostId, orchestrator) => openOrchestrator(hostId, orchestrator.id)}
+        onAddWorkspace={(source, onAdded) => addDialog.current?.open(source, onAdded)}
+      />
+      <AddDialog
+        ref={addDialog}
+        hosts={hosts}
+        unbrowsable={unbrowsable(listed)}
+        onNewProject={newProject}
       />
       {settings && (
         <SettingsDialog
@@ -1927,7 +1927,6 @@ export function App() {
             // An orchestrator opens on its orchestrator's chat and the orchestrator tab (0083).
             if (next.kind === "orchestrator") setShowHome({});
           }}
-          onOpenOrchestrator={openOrchestrator}
           onOpenSettings={openSettings}
           page={mainPage}
           onOpenPage={openMainPage}
@@ -1937,9 +1936,8 @@ export function App() {
               : undefined
           }
           orchestratorMenu={orchestratorMenu}
-          onNewProject={newProject}
           onDelete={deleteThread}
-          addDialog={addDialog}
+          onAdd={() => addDialog.current?.open()}
           onNewThread={() => picker.current?.open()}
           onOpenBeside={(threadId) => setWorkspace((state) => openBeside(state, host.id, threadId))}
           onOpenInTab={
@@ -2481,6 +2479,24 @@ export function App() {
   );
   return <SharedRepoIcons value={repoIcons}>{page}</SharedRepoIcons>;
 }
+
+/**
+ * Why Local folder can't browse a computer, by id. This computer's folders are read by main, so it
+ * always can; another needs a connected plxd with `hostFolders`.
+ */
+const unbrowsable = (listed: { host: Host; view: ThreadsView }[]) =>
+  new Map(
+    listed.flatMap(({ host, view }): [string, string][] =>
+      host.id === localId || "hostFolders" in view.capabilities
+        ? []
+        : [
+            [
+              host.id,
+              Object.keys(view.capabilities).length ? t("Update plxd to browse") : t("Offline"),
+            ],
+          ],
+    ),
+  );
 
 const stepButton =
   "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground enabled:hover:bg-hover enabled:hover:text-foreground disabled:opacity-35 [&_svg]:size-4";

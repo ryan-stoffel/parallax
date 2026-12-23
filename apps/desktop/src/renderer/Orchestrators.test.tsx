@@ -224,11 +224,6 @@ const crumbs = () =>
     ),
   ];
 const dialog = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="New project"]')!;
-const inDialog = (name: string) =>
-  [...dialog().querySelectorAll("button")].find(
-    (b) => b.textContent === name || b.getAttribute("aria-label") === name,
-  );
-const nameBox = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
 // The main pane's composer, whose editor Tiptap keeps on its element for tests.
 const composer = () =>
   document.querySelector<TiptapEditorHTMLElement>('main [role="textbox"][aria-label="Message"]');
@@ -274,10 +269,14 @@ const openNewOrchestrator = async () => {
   );
   const picker = document.querySelector('dialog[aria-label="New thread in"]')!;
   await click(picker.querySelector('input[type="radio"][value="orchestrator"]'));
-  await click(picker.querySelector('[role="option"]'));
 };
-const workspaceButton = () =>
-  dialog().querySelector('button[aria-haspopup="menu"]')!.getAttribute("aria-label");
+/** New thread's dialog, on its Orchestrator side. */
+const creation = () =>
+  document.querySelector<HTMLDialogElement>('dialog[aria-label="New orchestrator thread"]');
+const nameBox = () =>
+  creation()!.querySelector<HTMLInputElement>('input[placeholder="Orchestrator name"]')!;
+const createButton = () =>
+  creation()!.querySelector<HTMLButtonElement>('button[type="submit"]:not([name])')!;
 
 test("lists plxd's orchestrators as rows, most recently active first, and adds one from orchestrator.created", async () => {
   await renderApp();
@@ -310,28 +309,28 @@ test("Create orchestrator names it after its repository, shows plxd's error, ret
   });
   await renderApp();
   await openNewOrchestrator();
-  expect(dialog().open).toBe(true);
-  // A large name under the orchestrator's icon, then the Workspace: the open host's first
-  // repository.
+  expect(creation()!.open).toBe(true);
+  // Filled in for the repository last used, so Enter alone would create it.
   expect(nameBox().value).toBe("parallax");
-  expect(nameBox().placeholder).toBe("New orchestrator");
-  expect(workspaceButton()).toBe("Workspace: parallax on This Mac");
-  // The orchestrator's model is picked per message (PLX-46), not here.
-  expect(dialog().querySelector('[aria-label^="Model"]')).toBeNull();
+  expect(document.activeElement).toBe(nameBox());
+  expect(creation()!.querySelector('[aria-label="Workspace: parallax on This Mac"]')).toBeTruthy();
+  // This plxd keeps no brief or files for an orchestrator, so neither is asked for.
+  expect(creation()!.querySelector("textarea")).toBeNull();
+  expect(creation()!.textContent).not.toContain("Context");
   typeInto(nameBox(), "");
-  expect(inDialog("Create orchestrator")!.disabled).toBe(true);
+  expect(createButton().disabled).toBe(true);
   typeInto(nameBox(), "parallax");
 
-  await click(inDialog("Create orchestrator"));
-  expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+  await click(createButton());
+  expect(creation()!.querySelector('[role="alert"]')?.textContent).toBe(
     "/src/parallax is not the top folder of a git repository: it has no .git.",
   );
-  expect(dialog().open).toBe(true);
+  expect(creation()!.open).toBe(true);
 
   answers["orchestrator/create"] = (p) => ({
     result: { orchestrator: { ...orchestrator("parallax", "2026-09-29T12:00:00Z"), id: p["id"] } },
   });
-  await click(inDialog("Create orchestrator"));
+  await click(createButton());
   const [first, retry] = calls("orchestrator/create");
   expect(first).toEqual({
     id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7/),
@@ -340,7 +339,7 @@ test("Create orchestrator names it after its repository, shows plxd's error, ret
   });
   expect(retry).toEqual(first);
   expect(hostsOf("orchestrator/create")).toEqual(["local", "local"]);
-  expect(dialog().open).toBe(false);
+  expect([...document.querySelectorAll("dialog")].some((d) => d.open)).toBe(false);
   expect(crumbs()).toEqual(["parallax"]);
   expect(orchestratorRows()).toContain("parallax");
 });
@@ -441,22 +440,21 @@ test("with orchestratorPermission and orchestratorAutonomy, Create orchestrator 
         };
   await renderApp();
   await openNewOrchestrator();
-  expect(modeChoice(dialog())).toEqual([]);
-  expect(dialog().textContent).toContain(
-    "Agents in this orchestrator run commands and edit files without asking.",
-  );
-  const fullAccess = dialog().querySelector<HTMLInputElement>('input[role="switch"]')!;
-  expect(fullAccess.checked).toBe(true);
-  const autonomy = (value: string) =>
-    dialog().querySelector<HTMLInputElement>(
-      `fieldset[aria-label="Autonomy"] input[value="${value}"]`,
-    )!;
-  expect(autonomy("routine").checked).toBe(true);
+  expect(modeChoice(creation()!)).toEqual([]);
+  const fullAccess = creation()!.querySelector<HTMLButtonElement>(
+    '[role="switch"][aria-label="Full access"]',
+  )!;
+  expect(fullAccess.getAttribute("aria-checked")).toBe("true");
+  expect(creation()!.querySelector('[aria-label="Autonomy: Routine"]')).toBeTruthy();
 
-  await click(inDialog("Create orchestrator"));
+  await click(createButton());
   await click(fullAccess);
-  await click(autonomy("ask"));
-  await click(inDialog("Create orchestrator"));
+  await click(
+    [...creation()!.querySelectorAll('[role="menuitemradio"]')].find((b) =>
+      b.textContent?.startsWith("Ask me"),
+    ),
+  );
+  await click(createButton());
   const [first, second] = calls("orchestrator/create");
   expect(first).toEqual({
     id: expect.any(String),
@@ -467,7 +465,7 @@ test("with orchestratorPermission and orchestratorAutonomy, Create orchestrator 
   });
   expect(second).toEqual({ ...first, id: expect.any(String), permission: "auto", autonomy: "ask" });
   expect(second!["id"]).not.toBe(first!["id"]);
-  expect(dialog().open).toBe(false);
+  expect([...document.querySelectorAll("dialog")].some((d) => d.open)).toBe(false);
 });
 
 test("with orchestratorPermission, an orchestrator not in Bypass offers Full access…, a one-way move to Bypass, and one in Bypass offers no mode", async () => {
