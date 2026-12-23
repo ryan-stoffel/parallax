@@ -43,9 +43,11 @@ export function ConfirmDialog({
   title,
   titleClass = "",
   action,
+  cancel,
   busy,
   error,
   onConfirm,
+  onClose,
   alternate,
   safe,
   children,
@@ -54,9 +56,13 @@ export function ConfirmDialog({
   title: ReactNode;
   titleClass?: string;
   action: string;
+  /** What Cancel says, when what it goes back to has a better name. */
+  cancel?: string;
   busy?: string;
   error?: string;
   onConfirm: () => void;
+  /** It closed, by any way out, `onConfirm`'s among them. */
+  onClose?: () => void;
   /** A second way to go ahead, as a plain button before `action`'s. */
   alternate?: { action: string; onConfirm: () => void };
   /** `action` destroys nothing, so it isn't drawn as if it did. */
@@ -65,12 +71,17 @@ export function ConfirmDialog({
 }) {
   const titleId = useId();
   return (
-    <Dialog ref={ref} width={alternate ? "md" : "sm"} aria-labelledby={titleId}>
+    <Dialog
+      ref={ref}
+      width={alternate ? "md" : "sm"}
+      aria-labelledby={titleId}
+      onClose={(e) => e.target === e.currentTarget && onClose?.()}
+    >
       <form method="dialog" className="px-5 pt-4 pb-4">
         <h2 id={titleId} className={`text-reading font-semibold ${titleClass}`}>
           {title}
         </h2>
-        <p className="mt-1.5 text-body text-muted-foreground">{children}</p>
+        <p className="mt-1.5 text-body wrap-anywhere text-muted-foreground">{children}</p>
         {error && (
           <p role="alert" className="mt-2 text-body text-danger">
             {error}
@@ -78,7 +89,7 @@ export function ConfirmDialog({
         )}
         <div className="mt-4 flex justify-end gap-2">
           <Button type="submit" value="cancel">
-            {t("Cancel")}
+            {cancel ?? t("Cancel")}
           </Button>
           {alternate && (
             <Button variant="outline" disabled={!!busy} onClick={alternate.onConfirm}>

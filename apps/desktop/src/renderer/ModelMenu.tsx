@@ -70,6 +70,7 @@ export function ModelMenu({
   unavailable = {},
   value: chosen,
   onChange,
+  label,
   align,
 }: {
   catalog: Catalog;
@@ -77,6 +78,8 @@ export function ModelMenu({
   unavailable?: Partial<Record<Provider, string>>;
   value: Model;
   onChange: (model: Model) => void;
+  /** Names its button, over the model alone. */
+  label?: string;
   /** Which of its button's edges the panel lines up with: `end` at the end of a settings row. */
   align?: "start" | "end";
 }) {
@@ -161,7 +164,8 @@ export function ModelMenu({
         type="button"
         popoverTarget={id}
         aria-haspopup="menu"
-        aria-label={t("Model: {{model}}", { model: chosen.name })}
+        aria-label={label ?? t("Model: {{model}}", { model: chosen.name })}
+        title={label}
         className={`${menuButton} min-w-0 [&>svg]:-translate-y-[0.5px]`}
       >
         <Logo />

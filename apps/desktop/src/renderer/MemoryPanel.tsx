@@ -896,6 +896,8 @@ function Editor({
     >
       <textarea
         aria-label={t("Edit {{name}}", { name: label })}
+        // An orchestrator's settings ask before closing over it.
+        data-unsaved={text === initial ? undefined : "draft"}
         autoFocus
         rows={6}
         value={text}

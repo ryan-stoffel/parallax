@@ -1098,6 +1098,8 @@ export interface ComposerProps {
   attach?: AttachThreads;
   /** What the box starts with, such as a reopened draft (PLX-788). Read once, as it mounts. */
   initial?: ComposerContents;
+  /** Takes focus as it opens, once. */
+  autoFocus?: boolean;
   /** Kept up to date with what the box holds, for its screen to save as a draft as it closes. */
   contents?: RefObject<ComposerContents | undefined>;
   /**
@@ -1178,6 +1180,7 @@ export function Composer({
   menus,
   attach,
   initial,
+  autoFocus,
   contents,
   away = false,
   onBack,
@@ -2357,9 +2360,9 @@ export function Composer({
   useEffect(() => setNamed(mentionsIn(editor.state.doc)), [editor]);
 
   // A draft New Thread reopens or seeds goes on where its text ends.
-  const startsWithDraft = useRef(newThread && !!initial);
+  const startsFocused = useRef(autoFocus || (newThread && !!initial));
   useEffect(() => {
-    if (startsWithDraft.current) editor.commands.focus("end");
+    if (startsFocused.current) editor.commands.focus("end");
   }, [editor]);
 
   // Run ids are the host's own, so attached threads don't follow a New Thread draft to another

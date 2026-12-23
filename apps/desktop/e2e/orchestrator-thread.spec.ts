@@ -93,7 +93,7 @@ test("an orchestrator's row pins and archives as a thread's does", async () => {
   if (proof) await page.screenshot({ path: path.join(proof, "orchestrator-archived.png") });
 });
 
-// The orchestrator tab's Plan follows the board while it's open (PLX-1539): the window's
+// The Context tab's Plan follows the board while it's open (PLX-1539): the window's
 // subscription has to reach plxd with its project, which no fixture checks.
 test("an orchestrator's plan shows a board item as plxd adds it", async () => {
   launched = await launch("agent.json");
@@ -103,7 +103,9 @@ test("an orchestrator's plan shows a board item as plxd adds it", async () => {
   const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
   await working.locator("summary").click();
   await page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" }).click();
-  const plan = page.locator('aside[aria-label="Side panel"] section[aria-label="Plan"]');
+  const panel = page.locator('aside[aria-label="Side panel"]');
+  await panel.getByRole("button", { name: "Context", exact: true }).click();
+  const plan = panel.locator('section[aria-label="Plan"]');
   await expect(plan).toBeVisible();
   // Past the tab's own first read, so only an event can bring the item.
   await page.waitForTimeout(1000);

@@ -30,12 +30,22 @@ export interface Given {
   repo?: string;
 }
 
-/** What `orchestrator` was given, from its context files. */
-export function givenOf(orchestrator: Orchestrator, files: readonly ContextFile[]): Given {
+/** What the form that made it put in, known before its context files are listed. */
+export type JustGiven = Pick<Given, "goal" | "files">;
+
+/** What `orchestrator` was given, from its context files or the form that made it. */
+export function givenOf(
+  orchestrator: Orchestrator,
+  from: readonly ContextFile[] | JustGiven,
+): Given {
   const repo = orchestrator.repoPath?.split("/").filter(Boolean).at(-1);
   return {
-    goal: files.some((f) => f.path === "brief.md" && f.size > 0),
-    files: files.filter((f) => f.path.startsWith("files/")).length,
+    ...("goal" in from
+      ? from
+      : {
+          goal: from.some((f) => f.path === "brief.md" && f.size > 0),
+          files: from.filter((f) => f.path.startsWith("files/")).length,
+        }),
     ...(repo && { repo }),
   };
 }
@@ -160,19 +170,19 @@ export function greetingFor(orchestrator: string, given: Given, first?: string):
  */
 export function OrchestratorWelcome({
   orchestrator,
-  files,
+  given: from,
   onSuggest,
 }: {
   orchestrator: Orchestrator;
-  /** Its context files, or undefined until they've loaded. */
-  files?: readonly ContextFile[];
+  /** What it was given (`givenOf`), or undefined until that's known. */
+  given?: readonly ContextFile[] | JustGiven;
   onSuggest: (text: string) => void;
 }) {
   const now = useMinute();
   const profile = useProfile();
-  // Both load in a moment, and a greeting that changed as they did would read as a flicker.
-  if (!files || profile === undefined) return <div className="min-h-0 flex-1" />;
-  const given = givenOf(orchestrator, files);
+  // It loads in a moment, and a greeting that changed as it did would read as a flicker.
+  if (!from) return <div className="min-h-0 flex-1" />;
+  const given = givenOf(orchestrator, from);
   const made = Date.parse(orchestrator.createdAt);
   const [before, name, after] = greetingFor(
     orchestrator.name,

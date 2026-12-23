@@ -53,11 +53,14 @@ export function Section({
   title,
   icon,
   action,
+  note,
   children,
 }: {
   title: string;
   icon?: ReactNode;
   action?: ReactNode;
+  /** A line under the card, on all of it. */
+  note?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -70,6 +73,7 @@ export function Section({
         {action}
       </div>
       <div className="rounded-xl border border-border/50 bg-(--pane-card)">{children}</div>
+      {note && <p className="mt-2 text-meta text-muted-foreground">{note}</p>}
     </section>
   );
 }

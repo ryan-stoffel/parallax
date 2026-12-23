@@ -19,10 +19,11 @@ import {
   useState,
   type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { msg } from "../i18n";
 import type { Orchestrator } from "../protocol/generated/protocol";
-import { useShownConnection } from "./ConnectionStatus";
+import { useLastCapabilities } from "./ConnectionStatus";
 import { MemoryPanel } from "./MemoryPanel";
 import { MiniPrompt } from "./MiniPrompt";
 import { keepsDeletedWorktrees } from "./settings/hostSettings";
@@ -148,16 +149,31 @@ function Pages({
   /** Set to what closes it, for the dialog's own ways to. */
   close: { current?: () => void };
 }) {
-  const connection = useShownConnection(hostId);
-  const capabilities = connection?.status === "connected" ? connection.capabilities : {};
+  const capabilities = useLastCapabilities(hostId);
   const saves = useSaves(orchestrator, view);
-  const section = { hostId, orchestrator, save: saves.save };
+  const section = { hostId, orchestrator, saves };
+  const root = useRef<HTMLDivElement>(null);
   const losing = useRef<HTMLDialogElement>(null);
-  const requestClose = async () => {
+  const discarding = useRef(false);
+  /** Closes it, then does `next`, unless text of the user's would be lost: then it asks first. */
+  const requestClose = async (next?: () => void) => {
     // A field saves as it's left.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    if (await saves.settled()) onClose();
-    else if (!losing.current?.open) losing.current?.showModal();
+    const saved = await saves.settled();
+    // A memory edit has a Save of its own.
+    if (saved && !root.current?.querySelector('[data-unsaved="draft"]')) {
+      onClose();
+      next?.();
+    } else if (!losing.current?.open) losing.current?.showModal();
+  };
+  /** Goes back to the text it asked about, on whichever page that is. */
+  const keepEditing = () => {
+    if (discarding.current) return void (discarding.current = false);
+    const field = root.current?.querySelector<HTMLElement>("[data-unsaved]");
+    const at = field?.closest<HTMLElement>("[data-page]")?.dataset["page"];
+    if (!field || !at) return;
+    flushSync(() => onPage(at as SettingsPage));
+    field.focus();
   };
   useLayoutEffect(() => {
     close.current = () => void requestClose();
@@ -172,11 +188,15 @@ function Pages({
         "orchestratorPlacement" in capabilities),
   );
   const current = shown.find((p) => p.id === page) ?? shown[0]!;
-  const panelId = useId();
-  const tabId = (id: SettingsPage) => `${panelId}-${id}`;
+  // A page stays, hidden, once it's been looked at, so another one never costs what's typed in it.
+  const seen = useRef(new Set<SettingsPage>()).current;
+  seen.add(current.id);
+  const baseId = useId();
+  const tabId = (id: SettingsPage) => `${baseId}-${id}`;
+  const panelId = (id: SettingsPage) => `${baseId}-${id}-page`;
   const run = orchestrator.run ? view.state.runs[orchestrator.run] : undefined;
   return (
-    <div className="flex h-full flex-col">
+    <div ref={root} className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2.5 pl-5">
         <h2 id={titleId} className="min-w-0 flex-1 truncate text-reading font-semibold">
           {t("Orchestrator settings")}
@@ -212,7 +232,7 @@ function Pages({
               type="button"
               role="tab"
               id={tabId(id)}
-              aria-controls={panelId}
+              aria-controls={seen.has(id) ? panelId(id) : undefined}
               aria-selected={id === current.id}
               tabIndex={id === current.id ? 0 : -1}
               title={t(name)}
@@ -224,75 +244,77 @@ function Pages({
             </button>
           ))}
         </div>
-        <div
-          key={current.id}
-          id={panelId}
-          role="tabpanel"
-          aria-labelledby={tabId(current.id)}
-          // The memory list has a scroll of its own, over the box that asks for a change.
-          className={
-            current.id === "memory"
-              ? "flex min-w-0 flex-1 flex-col"
-              : "min-w-0 flex-1 overflow-y-auto px-5 pt-5 pb-1 [&>section]:mb-7"
-          }
-        >
-          {current.id === "general" && (
-            <>
-              <GeneralSection {...section} run={saves.run} />
-              <ModelsSection {...section} state={view.state} />
-            </>
-          )}
-          {current.id === "notifications" && (
-            <NotificationsSection
-              {...section}
-              onOpenSettings={() => {
-                onClose();
-                onOpenNotifications();
-              }}
-            />
-          )}
-          {current.id === "memory" && (
-            <MemoryPanel
-              hostId={hostId}
-              orchestrator={orchestrator.id}
-              repo={repo}
-              titles={view.state.titles}
-              footer={<MiniPrompt hostId={hostId} orchestratorRun={run} />}
-            />
-          )}
-          {current.id === "landing" && (
-            <LandingSection
-              {...section}
-              repoId={view.state.repos.find((r) => r.path === orchestrator.repoPath)?.id}
-            />
-          )}
-          {current.id === "access" && (
-            <>
-              <AccessSection {...section} />
-              <LimitsSection {...section} />
-            </>
-          )}
-          {current.id === "remove" && (
-            <Remove
-              hostId={hostId}
-              orchestrator={orchestrator}
-              view={view}
-              runs={runs}
-              onClose={onClose}
-            />
-          )}
-        </div>
+        {pages
+          .filter(({ id }) => seen.has(id))
+          .map(({ id }) => (
+            <div
+              key={id}
+              id={panelId(id)}
+              role="tabpanel"
+              aria-labelledby={tabId(id)}
+              data-page={id}
+              hidden={id !== current.id}
+              // The memory list has a scroll of its own, over the box that asks for a change.
+              className={
+                id === "memory"
+                  ? "flex min-w-0 flex-1 flex-col"
+                  : "min-w-0 flex-1 overflow-y-auto px-5 pt-5 pb-1 [&>section]:mb-7"
+              }
+            >
+              {id === "general" ? (
+                <>
+                  <GeneralSection {...section} />
+                  <ModelsSection {...section} state={view.state} />
+                </>
+              ) : id === "notifications" ? (
+                <NotificationsSection
+                  {...section}
+                  onOpenSettings={() => void requestClose(onOpenNotifications)}
+                />
+              ) : id === "memory" ? (
+                <MemoryPanel
+                  hostId={hostId}
+                  orchestrator={orchestrator.id}
+                  repo={repo}
+                  titles={view.state.titles}
+                  footer={<MiniPrompt hostId={hostId} orchestratorRun={run} />}
+                />
+              ) : id === "landing" ? (
+                <LandingSection
+                  {...section}
+                  repoId={view.state.repos.find((r) => r.path === orchestrator.repoPath)?.id}
+                />
+              ) : id === "access" ? (
+                <>
+                  <AccessSection {...section} />
+                  <LimitsSection {...section} />
+                </>
+              ) : (
+                <Remove
+                  hostId={hostId}
+                  orchestrator={orchestrator}
+                  view={view}
+                  runs={runs}
+                  onArchived={() => void requestClose()}
+                  onDeleted={onClose}
+                />
+              )}
+            </div>
+          ))}
       </div>
       <ConfirmDialog
         ref={losing}
-        title={t("Close without saving?")}
-        action={t("Close")}
+        title={t("Discard unsaved changes?")}
+        action={t("Discard changes")}
+        cancel={t("Keep editing")}
         onConfirm={() => {
+          discarding.current = true;
           losing.current?.close();
           onClose();
         }}
+        onClose={keepEditing}
       >
-        {t("What you last typed couldn't be saved.")}
+        {t("Closing loses what you typed and haven’t saved.")}
       </ConfirmDialog>
     </div>
   );
@@ -304,13 +326,15 @@ function Remove({
   orchestrator,
   view,
   runs,
-  onClose,
+  onArchived,
+  onDeleted,
 }: {
   hostId: string;
   orchestrator: Orchestrator;
   view: ThreadsView;
   runs: number;
-  onClose: () => void;
+  onArchived: () => void;
+  onDeleted: () => void;
 }) {
   const capabilities = view.capabilities;
   const [kept, setKept] = useState(false);
@@ -324,7 +348,7 @@ function Remove({
     const failed = await view.archive(orchestrator.run!, !archived);
     setBusy(undefined);
     if (failed) setError(failed);
-    else onClose();
+    else onArchived();
   };
   const remove = async () => {
     setBusy("delete");
@@ -335,7 +359,7 @@ function Remove({
     setBusy(undefined);
     if (failed) return setError(failed);
     confirm.current?.close();
-    onClose();
+    onDeleted();
   };
   return (
     <>

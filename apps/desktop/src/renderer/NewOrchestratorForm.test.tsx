@@ -145,7 +145,7 @@ test("it creates the orchestrator, then saves its brief and its files, then open
     { project: "o1", upload: "/up/notes.md", path: "notes.md" },
     { project: "o1", upload: "/up/plan.pdf", path: "plan.pdf" },
   ]);
-  expect(onCreated).toHaveBeenCalledWith("local", made, true);
+  expect(onCreated).toHaveBeenCalledWith("local", made, { goal: true, files: 2 }, true);
   expect(notify).not.toHaveBeenCalled();
 });
 
@@ -169,7 +169,7 @@ test("a file that fails keeps the orchestrator, and Retry sends only that file",
   expect(calls("context/addFile")).toEqual([
     { project: "o1", upload: "/up/plan.pdf", path: "plan.pdf" },
   ]);
-  expect(onCreated).toHaveBeenCalledWith("local", made, true);
+  expect(onCreated).toHaveBeenCalledWith("local", made, { goal: true, files: 2 }, true);
 });
 
 test("a file edited since it was added says so, and can be removed or added again", async () => {
@@ -300,13 +300,13 @@ test("closed while it's made, it says so rather than open it; closed when it fai
 
   notify.mockClear();
   await submit();
-  expect(onCreated).toHaveBeenLastCalledWith("local", made, false);
+  expect(onCreated).toHaveBeenLastCalledWith("local", made, { goal: false, files: 0 }, false);
   const ready = notify.mock.calls[0]![0];
   expect(ready.title).toBe("atlas is ready");
   // Opening it from there isn't creating it again, which would end the next one's draft.
   onCreated.mockClear();
   (ready.action as { run: () => void }).run();
-  expect(onOpen).toHaveBeenCalledWith("local", made);
+  expect(onOpen).toHaveBeenCalledWith("local", made, { goal: false, files: 0 });
   expect(onCreated).not.toHaveBeenCalled();
 });
 
@@ -334,5 +334,5 @@ test("while the host is disconnected it keeps what's in it and waits, so nothing
   await settle();
   expect(calls("context/addFile")).toHaveLength(2);
   expect(create).toHaveBeenCalledOnce();
-  expect(onCreated).toHaveBeenCalledWith("local", made, true);
+  expect(onCreated).toHaveBeenCalledWith("local", made, { goal: true, files: 1 }, true);
 });

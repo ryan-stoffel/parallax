@@ -354,9 +354,9 @@ test("chats with the orchestrator, whose transcript outlives a reload and a plxd
 
 test("shows the orchestrator's tasks in its side panel, opens their chats, and marks the orchestrator's wake-up (PLX-47)", async () => {
   // The last test left ember's orchestrator open, interrupted by the restart, with its side panel
-  // on the orchestrator tab.
+  // on Threads.
   const panel = page.getByRole("complementary", { name: "Side panel" });
-  await expect(panel.getByRole("button", { name: /^Orchestrator/ })).toHaveAttribute(
+  await expect(panel.getByRole("button", { name: /^Threads/ })).toHaveAttribute(
     "aria-current",
     "true",
   );

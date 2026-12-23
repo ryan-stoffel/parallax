@@ -2,6 +2,7 @@ import { t } from "i18next";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { ConnectionState } from "../preload/bridge";
+import type { Capabilities } from "../protocol/generated/protocol";
 import { ReconnectGrace, shownState } from "./reconnectGrace";
 
 // Every host's connection state as clients show it (`useShownConnection`), for status and what it
@@ -68,6 +69,18 @@ export function useShownConnection(hostId: string): ConnectionState | undefined 
   // On every mount too, since the state may have changed while nothing listened.
   useEffect(() => ask(hostId), [hostId]);
   return state;
+}
+
+/**
+ * `hostId`'s capabilities as it last sent them, or none before it first connects, so a form keeps
+ * its fields, and what's typed in them, while the connection is down.
+ */
+export function useLastCapabilities(hostId: string): Capabilities {
+  const connection = useShownConnection(hostId);
+  const last = useRef<{ hostId: string; capabilities: Capabilities }>(undefined);
+  if (connection?.status === "connected")
+    last.current = { hostId, capabilities: connection.capabilities };
+  return last.current?.hostId === hostId ? last.current.capabilities : {};
 }
 
 /**

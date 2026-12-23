@@ -95,6 +95,8 @@ export function ThreadsPanel({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Group>();
   const [starting, setStarting] = useState(false);
+  // Answers being typed, by question, so a search or a fold that hides one keeps its text.
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [folded, setFolded] = useState<ReadonlySet<Group>>(new Set(["resolved"]));
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -284,6 +286,8 @@ export function ThreadsPanel({
                     current={row.run.id === openId}
                     onOpen={() => open(row)}
                     onAnswer={answer(row)}
+                    drafts={drafts}
+                    onDraft={(id, text) => setDrafts((all) => ({ ...all, [id]: text }))}
                   />
                 ))}
               </ThreadGroup>
@@ -559,12 +563,17 @@ function ThreadRow({
   current,
   onOpen,
   onAnswer,
+  drafts,
+  onDraft,
 }: {
   row: Row;
   now: number;
   current: boolean;
   onOpen: () => void;
   onAnswer: (text: string) => Promise<string | undefined>;
+  /** Answers being typed, by question. */
+  drafts: Readonly<Record<string, string>>;
+  onDraft: (questionId: string, text: string) => void;
 }) {
   const { run, group } = row;
   const failed = row.attention === "failed";
@@ -630,6 +639,8 @@ function ThreadRow({
           key={asking.id}
           question={asking.question}
           assumption={asking.assumption || undefined}
+          text={drafts[asking.id] ?? ""}
+          onText={(text) => onDraft(asking.id, text)}
           onAnswer={onAnswer}
         />
       )}
@@ -644,13 +655,16 @@ function ThreadRow({
 function QuestionBox({
   question,
   assumption,
+  text,
+  onText,
   onAnswer,
 }: {
   question: string;
   assumption?: string;
+  text: string;
+  onText: (text: string) => void;
   onAnswer: (text: string) => Promise<string | undefined>;
 }) {
-  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const send = async (answer: string) => {
     if (!answer.trim() || busy) return;
@@ -658,7 +672,7 @@ function QuestionBox({
     const failed = await onAnswer(answer.trim());
     setBusy(false);
     if (failed) notify({ tone: "error", title: t("Couldn't send your answer"), body: failed });
-    else setText("");
+    else onText("");
   };
   return (
     <div className="pr-2 pb-2 pl-7.5 @max-[17.5rem]:pl-2">
@@ -682,14 +696,14 @@ function QuestionBox({
             e.preventDefault();
             void send(text);
           }}
-          className="flex items-center gap-2 py-1 pr-1.5 pl-3"
+          className="flex items-center gap-2 rounded-md py-1 pr-1.5 pl-3 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-ring"
         >
           <input
             aria-label={t("Answer: {{question}}", { question })}
             placeholder={assumption ? t("Or answer something else") : t("Your answer")}
             value={text}
             disabled={busy}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => onText(e.target.value)}
             className="h-7 min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
           />
           <button

@@ -1,5 +1,5 @@
 import { t } from "i18next";
-import { BookOpen, ChevronDown, FileText, Inbox, Target } from "lucide-react";
+import { BookOpen, ChevronDown, CircleAlert, FileText, Inbox, Target } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { ContextFile } from "../protocol/generated/protocol";
@@ -65,24 +65,27 @@ export function ContextView({
   onAskPlan: () => void;
   onManage: () => void;
 }) {
-  const { files, loaded, error } = context;
+  const { files, loaded, error, retry } = context;
   const connection = useShownConnection(hostId);
   const capabilities = connection?.status === "connected" ? connection.capabilities : {};
   // The files opened one from another, the last in front, and what opened the first.
   const [trail, setTrail] = useState<string[]>([]);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<Element | null>(null);
+  const tab = useRef<HTMLDivElement>(null);
   const open = (path: string) => {
-    if (trail.length === 0 && document.activeElement instanceof HTMLElement)
-      opener.current = document.activeElement;
+    if (trail.length === 0) opener.current = document.activeElement;
     setTrail((paths) => [...paths, path]);
   };
   const back = () => setTrail((paths) => paths.slice(0, -1));
   const path = trail.at(-1);
   const reading = files.find((f) => f.path === path);
   useEffect(() => {
-    if (path !== undefined) return;
-    opener.current?.focus();
+    const from = opener.current;
+    if (path !== undefined || !from) return;
     opener.current = null;
+    // Its row may have gone meanwhile, and a press on the plan itself focuses nothing.
+    const back = tab.current?.contains(from) ? from : tab.current?.querySelector("h3 button");
+    if (back instanceof HTMLElement) back.focus();
   }, [path]);
 
   const plan = files.find((f) => f.path === board);
@@ -92,6 +95,7 @@ export function ContextView({
       {path !== undefined &&
         (reading ? (
           <ContextReader
+            key={reading.path}
             hostId={hostId}
             orchestrator={orchestrator}
             files={files}
@@ -110,56 +114,74 @@ export function ContextView({
           </div>
         ))}
       <div
+        ref={tab}
         hidden={path !== undefined}
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-6"
         aria-label={t("Context")}
         role="region"
       >
         <div className="mx-auto w-full max-w-3xl divide-y divide-border">
-          <Disclosure
-            id="plan"
-            title={t("Plan")}
-            end={
-              plan && (
-                <span className="text-meta text-faint-foreground">
-                  {t("Updated {{day}}", { day: dayOf(plan.modifiedAt) })}
-                </span>
-              )
-            }
-          >
-            {plan ? (
-              <Clipped more={t("Open full plan")} onMore={() => open(board)}>
-                <ContextBody
-                  hostId={hostId}
-                  orchestrator={orchestrator}
-                  files={files}
-                  file={plan}
-                  onOpen={open}
+          {/* Plan and Files come in one list, so it fails, and is tried again, once for both. */}
+          {error && (
+            <div role="alert" className="flex items-start gap-2 px-2 py-3 text-body">
+              <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-danger" />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{t("Couldn’t load shared context")}</p>
+                <p className="mt-0.5 text-meta wrap-anywhere text-muted-foreground">{error}</p>
+              </div>
+              {retry && (
+                <Button size="sm" variant="outline" onClick={retry}>
+                  {t("Retry")}
+                </Button>
+              )}
+            </div>
+          )}
+          {(!error || loaded) && (
+            <Disclosure
+              id="plan"
+              title={t("Plan")}
+              end={
+                plan && (
+                  <span className="text-meta text-faint-foreground">
+                    {t("Updated {{day}}", { day: dayOf(plan.modifiedAt) })}
+                  </span>
+                )
+              }
+            >
+              {plan ? (
+                <Clipped more={t("Open full plan")} onMore={() => open(board)}>
+                  <ContextBody
+                    hostId={hostId}
+                    orchestrator={orchestrator}
+                    files={files}
+                    file={plan}
+                    onOpen={open}
+                  />
+                </Clipped>
+              ) : loaded ? (
+                <Nothing
+                  text={t("No plan yet.")}
+                  action={
+                    <Button size="sm" variant="outline" onClick={onAskPlan}>
+                      {t("Ask for a plan")}
+                    </Button>
+                  }
                 />
-              </Clipped>
-            ) : error ? (
-              <Problem text={error} />
-            ) : loaded ? (
-              <Nothing
-                text={t("No plan yet.")}
-                action={
-                  <Button size="sm" variant="outline" onClick={onAskPlan}>
-                    {t("Ask for a plan")}
-                  </Button>
-                }
-              />
-            ) : (
-              <Loading />
-            )}
-          </Disclosure>
-          <Files
-            key={`${hostId}/${orchestrator}`}
-            hostId={hostId}
-            orchestrator={orchestrator}
-            context={context}
-            files={others}
-            onOpen={open}
-          />
+              ) : (
+                <Loading />
+              )}
+            </Disclosure>
+          )}
+          {(!error || loaded) && (
+            <Files
+              key={`${hostId}/${orchestrator}`}
+              hostId={hostId}
+              orchestrator={orchestrator}
+              context={context}
+              files={others}
+              onOpen={open}
+            />
+          )}
           <Disclosure
             id="memory"
             title={t("Memory")}
@@ -254,7 +276,11 @@ const Loading = () => <Spinner label={t("Loading…")} className="mx-2 my-1" />;
 /** The most of a plan the tab shows before Open full plan, in pixels. */
 const planHeight = 260;
 
-/** `children` cut to a height, fading out over a button that opens all of it. */
+/**
+ * `children` cut to a height, fading out over a button that opens all of it. While it's cut it's
+ * only a picture: a press anywhere opens it, and Tab goes to the button rather than to a link under
+ * the fade.
+ */
 function Clipped({
   more,
   onMore,
@@ -270,7 +296,10 @@ function Clipped({
     const el = inner.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     // A little over isn't worth a button.
-    const observer = new ResizeObserver(() => setCut(el.offsetHeight > planHeight + 40));
+    const observer = new ResizeObserver(() => {
+      // Hidden, as while a file is open over it, it has no height to go by.
+      if (el.offsetHeight > 0) setCut(el.offsetHeight > planHeight + 40);
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -279,8 +308,15 @@ function Clipped({
       <div
         className={cut ? "overflow-hidden mask-b-from-75%" : undefined}
         style={cut ? { maxHeight: planHeight } : undefined}
+        onClick={cut ? onMore : undefined}
       >
-        <div ref={inner}>{children}</div>
+        <div
+          ref={inner}
+          inert={cut}
+          className={cut ? "[&_a]:text-inherit! [&_button]:text-inherit!" : ""}
+        >
+          {children}
+        </div>
       </div>
       {cut && (
         <Button size="sm" onClick={onMore} className="mt-1 -ml-2">
@@ -339,10 +375,10 @@ function Files({
     // Those that are in show in the list; what's left failed, to try again.
     setQueue(more.filter((f) => failed.has(f.path)));
   };
-  const add = (picked: StagedFile[]) => {
-    if (!caps || picked.length === 0) return;
+  const add = (picked: StagedFile[], unread?: string) => {
+    if (!caps || (picked.length === 0 && !unread)) return;
     const { files: ok, problem } = addable(picked, caps);
-    setProblem(problem);
+    setProblem(problem ?? unread);
     // What failed before goes again with them.
     const next = withFiles(queue, ok);
     if (ok.length === 0) return;
@@ -431,8 +467,6 @@ function Files({
               })
             }
           />
-        ) : context.error ? (
-          <Problem text={context.error} />
         ) : !context.loaded ? (
           <Loading />
         ) : (

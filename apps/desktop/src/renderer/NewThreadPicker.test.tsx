@@ -149,7 +149,11 @@ test("Tab in the search goes to a new orchestrator thread, named for the reposit
   expect(document.activeElement).toBe(nameBox());
   await act(async () => nameBox().form!.requestSubmit());
   expect(createOrchestrator.mock.calls[0]!.slice(1, 3)).toEqual(["beacon", "/code/beacon"]);
-  expect(onOrchestrator).toHaveBeenCalledWith("local", { id: "o2", name: "beacon" });
+  expect(onOrchestrator).toHaveBeenCalledWith(
+    "local",
+    { id: "o2", name: "beacon" },
+    { goal: false, files: 0 },
+  );
   expect(document.querySelector("dialog")!.open).toBe(false);
   expect(onPick).not.toHaveBeenCalled();
 });

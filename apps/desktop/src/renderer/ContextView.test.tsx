@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 import type { ParallaxBridge } from "../preload/bridge";
 import type { ContextFile } from "../protocol/generated/protocol";
+import type { OrchestratorContext } from "./ContextPanel";
 import { ContextView } from "./ContextView";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -35,7 +36,11 @@ afterEach(() => act(() => unmount()));
 const settle = async () => {
   for (let i = 0; i < 10; i++) await act(async () => {});
 };
-async function render(files: ContextFile[], capabilities: Record<string, unknown> = {}) {
+async function render(
+  files: ContextFile[],
+  capabilities: Record<string, unknown> = {},
+  context: Partial<OrchestratorContext> = {},
+) {
   window.parallax = {
     platform: "darwin",
     request,
@@ -54,7 +59,7 @@ async function render(files: ContextFile[], capabilities: Record<string, unknown
       <ContextView
         hostId="local"
         orchestrator="o-1"
-        context={{ files, loaded: true, onRemoved: spies.onRemoved }}
+        context={{ files, loaded: true, onRemoved: spies.onRemoved, ...context }}
         onAskPlan={spies.onAskPlan}
         onManage={spies.onManage}
       />,
@@ -93,18 +98,44 @@ test("with no plan, a button asks the orchestrator for one", async () => {
   expect(onAskPlan).toHaveBeenCalledOnce();
 });
 
-test("a file opens over the tab, and Back returns to it", async () => {
+test("a file opens over the tab, and Back or Escape returns to its row", async () => {
   await render([file("report.md")]);
   const tab = () => document.querySelector<HTMLElement>('[role="region"][aria-label="Context"]')!;
-  await click(
+  const row = () =>
     [...section("Files").querySelectorAll("button")].find((b) =>
       b.textContent?.includes("report.md"),
-    )!,
-  );
+    )!;
+  act(() => row().focus());
+  await click(row());
   expect(tab().hidden).toBe(true);
   expect(document.body.textContent).toContain("About report.md");
   await click(button("Back"));
   expect(tab().hidden).toBe(false);
+  expect(document.activeElement).toBe(row());
+  await click(row());
+  await act(async () =>
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(tab().hidden).toBe(false);
+  expect(document.activeElement).toBe(row());
+});
+
+test("a list that fails says so once, over the memory that still loads, and is tried again", async () => {
+  const retry = vi.fn();
+  await render([], { memory: {} }, { loaded: false, error: "The disk is full.", retry });
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(document.body.textContent).toContain("The disk is full.");
+  expect(section("Plan")).toBeNull();
+  expect(section("Files")).toBeNull();
+  expect(section("Memory")).not.toBeNull();
+  await click(button("Retry"));
+  expect(retry).toHaveBeenCalledOnce();
+  // One it had before the failure stays.
+  act(() => unmount());
+  await render([file("report.md")], {}, { error: "The disk is full.", retry });
+  expect(section("Files").textContent).toContain("report.md");
 });
 
 test("only a file the user added can be removed, after asking, by its whole path", async () => {

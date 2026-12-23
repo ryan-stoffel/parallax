@@ -171,8 +171,7 @@ export function OrchestratorPane({
   orchestrator: Orchestrator;
   view: ThreadsView;
 }) {
-  const { save, run } = useSaves(orchestrator, view);
-  const section = { hostId, orchestrator, save };
+  const section = { hostId, orchestrator, saves: useSaves(orchestrator, view) };
   return (
     <>
       <div className="flex items-start gap-3">
@@ -185,7 +184,7 @@ export function OrchestratorPane({
           </PageTitle>
         </div>
       </div>
-      <GeneralSection {...section} run={run} />
+      <GeneralSection {...section} />
       <ModelsSection {...section} state={view.state} />
       <NotificationsSection {...section} />
       <AccessSection {...section} />

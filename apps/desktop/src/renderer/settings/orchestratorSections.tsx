@@ -3,14 +3,14 @@ import { RotateCcw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { AgentEffort, Orchestrator, RoleModel } from "../../protocol/generated/protocol";
-import { useConnectedNow, useShownConnection } from "../ConnectionStatus";
+import { useConnectedNow, useLastCapabilities, useShownConnection } from "../ConnectionStatus";
 import { EffortMenu } from "../EffortMenu";
 import { describeError } from "../errors";
 import { IconPicker } from "../IconPicker";
 import { iconImageBytes } from "../images";
 import { ModelMenu } from "../ModelMenu";
 import { useCatalog, type Catalog, type Model, type Provider } from "../models";
-import { notify } from "../notifications";
+import { dismiss, notify } from "../notifications";
 import { autonomyLevels } from "../OrchestratorPermission";
 import {
   behaviorPrefs,
@@ -45,17 +45,21 @@ type Change = Parameters<ThreadsView["updateOrchestrator"]>[1];
 export interface OrchestratorSection {
   hostId: string;
   orchestrator: Orchestrator;
-  save: Saves["save"];
+  saves: Saves;
 }
+
+/** A field whose text the user would lose if it didn't save. */
+type TextField = "name" | "instructions" | "checks";
 
 export interface Saves {
   /** Saves `change`, saying so if it fails. */
   save: (change: Change) => Promise<boolean>;
-  /**
-   * Runs `work`, which resolves to why it failed, or undefined. A failed one named by `text` is
-   * text the user would lose, until another by that name succeeds.
-   */
-  run: (work: () => Promise<string | undefined>, text?: string) => Promise<boolean>;
+  /** Runs `work`, which resolves to why it failed, or undefined. `field` is whose text it saves. */
+  run: (work: () => Promise<string | undefined>, field?: TextField) => Promise<boolean>;
+  /** Why a field's text isn't saved, until it is or is dropped. */
+  failed: Readonly<Partial<Record<TextField, string>>>;
+  /** Forgets that a field's text wasn't saved, as when it's put back. */
+  drop: (field: TextField) => void;
   /** Whether anything is on its way, or once it's in, "saved". */
   status?: "saving" | "saved";
   /** Waits for all that's on its way, and resolves to whether no text was left unsaved. */
@@ -66,23 +70,31 @@ export interface Saves {
 export function useSaves(orchestrator: Orchestrator, view: ThreadsView): Saves {
   const [pending, setPending] = useState(0);
   const [saved, setSaved] = useState(false);
+  const [failed, setFailed] = useState<Saves["failed"]>({});
   const running = useRef(new Set<Promise<boolean>>());
-  const lost = useRef(new Set<string>());
-  const run: Saves["run"] = async (work, text) => {
-    const going = work().then(
-      (failed) => {
-        if (failed)
-          notify({
-            key: `orchestrator-settings/${orchestrator.id}`,
-            tone: "error",
-            title: t("Couldn't save {{name}}", { name: orchestrator.name }),
-            body: failed,
-          });
-        if (text && failed) lost.current.add(text);
-        else if (text) lost.current.delete(text);
-        return !failed;
-      },
-      () => false,
+  // As `failed`, which a wait for all of them can't read before it's drawn.
+  const lost = useRef(new Set<TextField>());
+  const notice = `orchestrator-settings/${orchestrator.id}`;
+  const mark = (field: TextField, why?: string) => {
+    if (why) lost.current.add(field);
+    else lost.current.delete(field);
+    if (lost.current.size === 0) dismiss(notice);
+    setFailed((all) => ({ ...all, [field]: why }));
+  };
+  const run: Saves["run"] = async (work, field) => {
+    const ended = (why?: string) => {
+      if (why)
+        notify({
+          key: notice,
+          tone: "error",
+          title: t("Couldn't save {{name}}", { name: orchestrator.name }),
+          body: why,
+        });
+      if (field) mark(field, why);
+      return !why;
+    };
+    const going = work().then(ended, (error: unknown) =>
+      ended(error instanceof Error ? error.message : String(error)),
     );
     running.current.add(going);
     setPending((n) => n + 1);
@@ -97,9 +109,12 @@ export function useSaves(orchestrator: Orchestrator, view: ThreadsView): Saves {
     save: (change) =>
       run(
         () => view.updateOrchestrator(orchestrator.id, change),
-        Object.keys(change).find((key) => ["name", "checks"].includes(key)),
+        "name" in change ? "name" : "checks" in change ? "checks" : undefined,
       ),
-    status: pending > 0 ? "saving" : saved ? "saved" : undefined,
+    failed,
+    drop: (field) => mark(field),
+    status:
+      pending > 0 ? "saving" : saved && !Object.values(failed).some(Boolean) ? "saved" : undefined,
     settled: async () => {
       await Promise.all(running.current);
       return lost.current.size === 0;
@@ -107,23 +122,48 @@ export function useSaves(orchestrator: Orchestrator, view: ThreadsView): Saves {
   };
 }
 
-const useCapabilities = (hostId: string) => {
-  const connection = useShownConnection(hostId);
-  return connection?.status === "connected" ? connection.capabilities : {};
-};
+/** Under a field whose text didn't save: why, and to try again or put back what's saved. */
+function Unsaved({
+  why,
+  onRetry,
+  onRevert,
+}: {
+  why: string;
+  onRetry: () => void;
+  onRevert: () => void;
+}) {
+  return (
+    // A press here doesn't leave the field, which would save it before Revert puts it back.
+    <div className="mt-1.5 flex items-start gap-1" onMouseDown={(e) => e.preventDefault()}>
+      <p role="alert" className="min-w-0 flex-1 py-1 text-meta wrap-anywhere text-danger">
+        {t("Not saved. {{reason}}", { reason: why })}
+      </p>
+      <Button size="sm" onClick={onRetry}>
+        {t("Retry")}
+      </Button>
+      <Button size="sm" onClick={onRevert}>
+        {t("Revert")}
+      </Button>
+    </div>
+  );
+}
 
 /** Its name and icon, and what every thread it starts is told. */
-export function GeneralSection({
-  hostId,
-  orchestrator,
-  save,
-  run,
-}: OrchestratorSection & { run: Saves["run"] }) {
+export function GeneralSection({ hostId, orchestrator, saves }: OrchestratorSection) {
   const connection = useShownConnection(hostId);
-  const capabilities = useCapabilities(hostId);
+  const capabilities = useLastCapabilities(hostId);
   const pickerId = useId();
   const [name, setName] = useState(orchestrator.name);
   const iconable = "orchestratorEdit" in capabilities;
+  const revert = () => {
+    setName(orchestrator.name);
+    saves.drop("name");
+  };
+  const commit = () => {
+    const next = name.trim();
+    if (next && next !== orchestrator.name) void saves.save({ name: next });
+    else revert();
+  };
   return (
     <Section title={t("General")}>
       <Row title={iconable ? t("Name and icon") : t("Name")}>
@@ -136,7 +176,7 @@ export function GeneralSection({
               <IconPicker
                 id={pickerId}
                 value={orchestrator.icon}
-                onPick={(icon) => void save({ icon })}
+                onPick={(icon) => void saves.save({ icon })}
                 maxImageBytes={iconImageBytes(connection)}
               />
             </>
@@ -147,14 +187,11 @@ export function GeneralSection({
           )}
           <input
             aria-label={t("Name")}
+            data-unsaved={saves.failed.name && "failed"}
             value={name}
             maxLength={128}
             onChange={(e) => setName(e.target.value)}
-            onBlur={() => {
-              const next = name.trim();
-              if (next && next !== orchestrator.name) void save({ name: next });
-              else setName(orchestrator.name);
-            }}
+            onBlur={commit}
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
             }}
@@ -162,8 +199,13 @@ export function GeneralSection({
           />
         </div>
       </Row>
+      {saves.failed.name && (
+        <div className="border-b border-border/40 px-4 pb-2">
+          <Unsaved why={saves.failed.name} onRetry={commit} onRevert={revert} />
+        </div>
+      )}
       {"orchestratorInstructions" in capabilities && (
-        <Instructions hostId={hostId} orchestrator={orchestrator.id} run={run} />
+        <Instructions hostId={hostId} orchestrator={orchestrator.id} saves={saves} />
       )}
     </Section>
   );
@@ -176,11 +218,11 @@ const maxInstructions = 32 * 1024;
 function Instructions({
   hostId,
   orchestrator,
-  run,
+  saves,
 }: {
   hostId: string;
   orchestrator: string;
-  run: Saves["run"];
+  saves: Saves;
 }) {
   const connectedNow = useConnectedNow(hostId);
   // What the host has, once it's read, and what's typed over it.
@@ -211,9 +253,10 @@ function Instructions({
   const shown = text ?? kept ?? "";
   const size = new TextEncoder().encode(shown).length;
   const over = size > maxInstructions;
+  const failed = saves.failed.instructions;
   const commit = () => {
-    if (text === undefined || text === kept) return;
-    void run(async () => {
+    if (text === undefined || text === kept) return failed && saves.drop("instructions");
+    void saves.run(async () => {
       if (over) return t("The instructions are too long. Shorten them to save them.");
       const at = {
         scope: { kind: "orchestrator", id: orchestrator } as const,
@@ -251,6 +294,7 @@ function Instructions({
         id={id}
         aria-describedby={`${id}-about`}
         aria-invalid={over || undefined}
+        data-unsaved={failed && "failed"}
         rows={4}
         disabled={kept === undefined}
         placeholder={t("Use pnpm. Run the tests before opening a pull request.")}
@@ -259,6 +303,16 @@ function Instructions({
         onBlur={commit}
         className={`${field} mt-2! field-sizing-content max-h-72 min-h-22 resize-none disabled:opacity-60 aria-invalid:border-danger`}
       />
+      {failed && (
+        <Unsaved
+          why={failed}
+          onRetry={commit}
+          onRevert={() => {
+            setText(undefined);
+            saves.drop("instructions");
+          }}
+        />
+      )}
       {error && (
         <p role="alert" className="mt-1.5 text-meta text-danger">
           {error}
@@ -275,10 +329,10 @@ const pickerBox = "rounded-lg border border-border bg-background";
 export function ModelsSection({
   hostId,
   orchestrator,
-  save,
+  saves: { save },
   state,
 }: OrchestratorSection & { state: ThreadsView["state"] }) {
-  const capabilities = useCapabilities(hostId);
+  const capabilities = useLastCapabilities(hostId);
   const catalog = useCatalog(hostId);
   const prefs = newThreadPrefs.use();
   const connectedNow = useConnectedNow(hostId);
@@ -319,12 +373,11 @@ export function ModelsSection({
       <ModelRow
         title={t("Orchestrator")}
         description={
-          !run
-            ? t("What it starts on.")
-            : orchestrator.runModel
-              ? t("It moves to this on its next message.")
-              : t("What it runs on. A change starts with its next message.")
+          run
+            ? t("The model it runs on. A change applies from its next message.")
+            : t("The model it starts on.")
         }
+        picked={t("Applies from its next message.")}
         reset={run ? t("Keep the current model") : t("Use the default model")}
         catalog={catalog}
         unavailable={cannot}
@@ -334,7 +387,10 @@ export function ModelsSection({
       />
       <ModelRow
         title={t("Threads")}
-        description={t("What a new thread starts on, unless you or the orchestrator pick another.")}
+        description={t(
+          "The model new threads start on, unless you or the orchestrator pick another.",
+        )}
+        picked={t("For new threads.")}
         reset={t("Use the default model")}
         catalog={catalog}
         unavailable={off}
@@ -346,10 +402,14 @@ export function ModelsSection({
   );
 }
 
-/** A role's model and effort. `value` is the user's pick, and `fallback` what goes without one. */
+/**
+ * A role's model and effort. `value` is the user's pick, and `fallback` what goes without one. A
+ * pick is described by `picked`, after its account when more than one offers that model.
+ */
 function ModelRow({
   title,
   description,
+  picked,
   reset,
   catalog,
   unavailable,
@@ -359,6 +419,7 @@ function ModelRow({
 }: {
   title: string;
   description: string;
+  picked: string;
   /** Names the button that drops the pick. */
   reset: string;
   catalog: Catalog;
@@ -415,8 +476,13 @@ function ModelRow({
     };
     rest.current = { timer: window.setTimeout(commit, 400), commit };
   };
+  const account = instance(model.provider)?.name ?? model.provider;
+  const several = catalog.models.filter((m) => m.id === model.id).length > 1;
   return (
-    <Row title={title} description={description}>
+    <Row
+      title={title}
+      description={value ? (several ? `${account} · ${picked}` : picked) : description}
+    >
       {value && (
         <IconButton label={reset} onClick={() => void onChange({ backend: "" })}>
           <RotateCcw />
@@ -428,6 +494,7 @@ function ModelRow({
           unavailable={unavailable}
           value={model}
           onChange={pick}
+          label={[title, model.name, account].join(", ")}
           align="end"
         />
       </span>
@@ -440,22 +507,10 @@ function ModelRow({
   );
 }
 
-const alerts = (): { alert: OrchestratorAlert; title: string; description: string }[] => [
-  {
-    alert: "needsYou",
-    title: t("Needs you"),
-    description: t("When it or one of its threads has a question or needs approval."),
-  },
-  {
-    alert: "done",
-    title: t("Finished"),
-    description: t("When it or one of its threads finishes."),
-  },
-  {
-    alert: "failed",
-    title: t("Failed"),
-    description: t("When it or one of its threads fails."),
-  },
+const alerts = (): { alert: OrchestratorAlert; title: string; description?: string }[] => [
+  { alert: "needsYou", title: t("Needs you"), description: t("Questions and approval requests.") },
+  { alert: "done", title: t("Finished") },
+  { alert: "failed", title: t("Failed") },
 ];
 
 /** Which of its notifications reach the user on this computer, over Settings > General's. */
@@ -472,7 +527,10 @@ export function NotificationsSection({
   const { systemNotifications, inAppNotifications } = behaviorPrefs.use();
   const none = !systemNotifications && !inAppNotifications;
   return (
-    <Section title={t("Notifications")}>
+    <Section
+      title={t("Notifications")}
+      note={t("For this orchestrator and its threads, on this computer.")}
+    >
       {none && (
         <Row
           title={t("Notifications are off for every thread")}
@@ -513,8 +571,8 @@ export const autonomyDetail = (autonomy: string) => {
 };
 
 /** What it and its threads may do without the user. */
-export function AccessSection({ hostId, orchestrator, save }: OrchestratorSection) {
-  const capabilities = useCapabilities(hostId);
+export function AccessSection({ hostId, orchestrator, saves: { save } }: OrchestratorSection) {
+  const capabilities = useLastCapabilities(hostId);
   // Asking before the one-way move to Bypass (0042), as the sidebar's Full access does.
   const [confirming, setConfirming] = useState(false);
   const permission = "orchestratorPermission" in capabilities;
@@ -579,14 +637,11 @@ export function AccessSection({ hostId, orchestrator, save }: OrchestratorSectio
 }
 
 /** How many of its threads run at once, and on whose bill. */
-export function LimitsSection({ hostId, orchestrator, save }: OrchestratorSection) {
-  if (!("orchestratorPlacement" in useCapabilities(hostId))) return null;
+export function LimitsSection({ hostId, orchestrator, saves: { save } }: OrchestratorSection) {
+  if (!("orchestratorPlacement" in useLastCapabilities(hostId))) return null;
   return (
     <Section title={t("Limits")}>
-      <Row
-        title={t("Threads at once")}
-        description={t("How many run together. Over it, a new thread waits in its queue.")}
-      >
+      <Row title={t("Threads at once")} description={t("Additional threads wait in the queue.")}>
         <input
           key={orchestrator.maxChildren}
           type="number"
@@ -609,7 +664,7 @@ export function LimitsSection({ hostId, orchestrator, save }: OrchestratorSectio
       <Row
         title={t("Allow API keys")}
         description={t(
-          "Off, a thread never starts on an API key account, nor falls back to one at a usage limit.",
+          "Threads can use API key accounts, including as a fallback at a usage limit. Usage charges may apply.",
         )}
       >
         <Switch
@@ -630,15 +685,20 @@ export const lands = (capabilities: object, orchestrator: Orchestrator) =>
 export function LandingSection({
   hostId,
   orchestrator,
-  save,
+  saves,
   repoId,
 }: OrchestratorSection & {
   /** The repo entry at its repository, whose branches it lists. */
   repoId?: string;
 }) {
-  const capabilities = useCapabilities(hostId);
+  const { save } = saves;
+  const capabilities = useLastCapabilities(hostId);
   const [refs, setRefs] = useState<RepoRef[]>();
   const [checks, setChecks] = useState(orchestrator.checks ?? "");
+  const commitChecks = () => {
+    if (checks !== (orchestrator.checks ?? "")) void save({ checks });
+    else if (saves.failed.checks) saves.drop("checks");
+  };
   const canRef = "integrationBranch" in capabilities && "repoRefs" in capabilities;
   const connectedNow = useConnectedNow(hostId);
   useEffect(() => {
@@ -724,11 +784,20 @@ export function LandingSection({
               placeholder={orchestrator.proposedChecks ?? "pnpm test"}
               value={checks}
               onChange={(e) => setChecks(e.target.value)}
-              onBlur={() => {
-                if (checks !== (orchestrator.checks ?? "")) void save({ checks });
-              }}
+              onBlur={commitChecks}
+              data-unsaved={saves.failed.checks && "failed"}
               className={`${field} font-mono`}
             />
+            {saves.failed.checks && (
+              <Unsaved
+                why={saves.failed.checks}
+                onRetry={commitChecks}
+                onRevert={() => {
+                  setChecks(orchestrator.checks ?? "");
+                  saves.drop("checks");
+                }}
+              />
+            )}
           </div>
         </Section>
       )}

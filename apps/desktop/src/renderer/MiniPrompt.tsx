@@ -96,6 +96,7 @@ export function MiniPrompt({
       >
         <textarea
           ref={box}
+          data-unsaved={text.trim() ? "draft" : undefined}
           aria-label={t("Change knowledge")}
           placeholder={
             orchestratorRun

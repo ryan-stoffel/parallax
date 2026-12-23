@@ -43,6 +43,8 @@ export type OrchestratorContext = {
   files: ContextFile[];
   loaded?: boolean;
   error?: string;
+  /** Lists them again after `error`. */
+  retry?: () => void;
   /** Takes the list `context/removeFile` answers with, since no event says a file is gone. */
   onRemoved?: (files: ContextFile[]) => void;
 };
@@ -59,6 +61,7 @@ export function useOrchestratorContext(
   const [files, setFiles] = useState<ContextFile[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string>();
+  const [tries, setTries] = useState(0);
   const connectedNow = useConnectedNow(hostId);
 
   useEffect(() => {
@@ -109,9 +112,13 @@ export function useOrchestratorContext(
       stopped = true;
       unsubscribe();
     };
-  }, [hostId, orchestrator, connected, connectedNow]);
+  }, [hostId, orchestrator, connected, connectedNow, tries]);
 
-  return { files, loaded, error, onRemoved: setFiles };
+  const retry = () => {
+    setError(undefined);
+    setTries((n) => n + 1);
+  };
+  return { files, loaded, error, retry, onRemoved: setFiles };
 }
 
 /**
@@ -464,7 +471,10 @@ export function AllFiles({
       </ul>
       {cut && (
         <Button size="sm" onClick={() => setAll(true)} className="mt-1">
-          {t("Show all {{count}} files", { count: files.length })}
+          {t("Show all {{count}} files", {
+            count: files.length,
+            defaultValue_one: "Show {{count}} file",
+          })}
         </Button>
       )}
     </>
@@ -551,7 +561,15 @@ export function ContextReader({
 }) {
   const Reader = isNote(file.path) ? ContextDoc : OtherFile;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onBack();
+      }}
+    >
       <div className="flex h-10 shrink-0 items-center gap-1 px-2">
         <IconButton label={t("Back")} onClick={onBack} autoFocus>
           <ChevronLeft />

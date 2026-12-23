@@ -212,6 +212,12 @@ test("a child's question is answered in place, with its own pick or the user's w
   expect(section("Needs you")).toContain("Which date format?");
   await click(button("ISO 8601"));
   await type("Answer: Which date format?", "RFC 3339");
+  // A search that hides the row, or its group folded, keeps what's typed.
+  await type("Search threads", "nothing like it");
+  expect(listed()).toEqual([]);
+  await click(button("Clear search"));
+  await click(button("Needs you"));
+  await click(button("Needs you"));
   await click(button("Send answer"));
   expect(answer.mock.calls.map((call) => (call as unknown[]).at(-1))).toEqual([
     "ISO 8601",

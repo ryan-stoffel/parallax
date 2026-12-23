@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -28,6 +29,7 @@ import {
   type ReactNode,
   Fragment,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { msg } from "../i18n";
 import type { BrowserAction } from "../preload/bridge";
@@ -219,7 +221,7 @@ function firstPanel(scope: string, orchestrated: boolean): Scoped {
  * a `panelTabButton`.
  */
 export const panelTab = (shown: boolean) =>
-  `group/tab flex h-6 max-w-40 shrink-0 items-center rounded-md pl-1 text-meta ${shown ? "bg-[var(--browser-tab,var(--selected))] text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground"}`;
+  `group/tab flex h-6 max-w-[min(10rem,100%)] shrink-0 items-center rounded-md pl-1 text-meta ${shown ? "bg-[var(--browser-tab,var(--selected))] text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground"}`;
 export const panelTabButton = "flex h-full min-w-0 flex-1 items-center pr-2 pl-1 text-left";
 
 /**
@@ -340,6 +342,15 @@ export function SidePanel({
   useLayoutEffect(() => {
     if (open) last.current = { width, expanded };
   }, [open, width, expanded]);
+  // Hiding it from inside leaves focus on the button that shows it again.
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const within = panel.current;
+    if (open || !within?.contains(document.activeElement)) return;
+    [...document.querySelectorAll<HTMLElement>('[aria-controls="side-panel"]')]
+      .find((b) => !within.contains(b))
+      ?.focus();
+  }, [open]);
   const shownWidth = open ? width : last.current.width;
   const slides = !(open ? expanded : last.current.expanded);
   // Each scope's panel. A thread shows the last view it showed that's still open, else the last one
@@ -590,7 +601,8 @@ export function SidePanel({
               count: orchestrator.waiting,
               defaultValue_one: "{{count}} thread needs you",
             })}
-            className="font-mono text-caption text-warning tabular-nums"
+            // On the light theme's selected tab, the warning color is too faint to read.
+            className={`font-mono text-caption tabular-nums ${s === current ? "text-foreground dark:text-warning" : "text-warning"}`}
           >
             {orchestrator.waiting > 99 ? "99+" : orchestrator.waiting}
           </span>
@@ -646,12 +658,34 @@ export function SidePanel({
       </li>
     );
   };
+  // The tab in front stays in sight as it changes and as the strip gets narrower.
+  const strip = useRef<HTMLUListElement>(null);
+  const front = current?.key;
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || !front) return;
+    const show = () =>
+      el
+        .querySelector('[aria-current="true"]')
+        ?.closest("li")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(show);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [front, extras.length]);
+  const views = useRef<HTMLUListElement>(null);
   const plus = (
     <IconButton
       id="side-panel-open-view"
       label={t("Open a view")}
       aria-pressed={!current}
-      onClick={() => update((panel) => ({ listing: !panel.listing }))}
+      onClick={() => {
+        flushSync(() => update((panel) => ({ listing: !panel.listing })));
+        // The arrow keys and the views' letters work from there.
+        views.current?.querySelector("button")?.focus();
+      }}
     >
       <Plus />
     </IconButton>
@@ -659,6 +693,7 @@ export function SidePanel({
 
   return (
     <aside
+      ref={panel}
       id="side-panel"
       aria-label={t("Side panel")}
       hidden={!open}
@@ -705,7 +740,7 @@ export function SidePanel({
             {plus}
           </>
         )}
-        <ul aria-label={t("Open views")} className="flex min-w-0 gap-1 overflow-x-auto">
+        <ul ref={strip} aria-label={t("Open views")} className="flex min-w-0 gap-1 overflow-x-auto">
           {extras.map(tabOf)}
         </ul>
         {pins.length === 0 && plus}
@@ -776,7 +811,23 @@ export function SidePanel({
           <h2 id="side-panel-views" className="mb-4 text-reading font-medium">
             {t("Open a view")}
           </h2>
-          <ul className="w-full max-w-72">
+          <ul
+            ref={views}
+            className="w-full max-w-72"
+            onKeyDown={(e) => {
+              const all = [...e.currentTarget.querySelectorAll("button")];
+              const at = all.findIndex((b) => b === document.activeElement);
+              const to = {
+                ArrowDown: (at + 1) % all.length,
+                ArrowUp: (at - 1 + all.length) % all.length,
+                Home: 0,
+                End: all.length - 1,
+              }[e.key];
+              if (to === undefined) return;
+              e.preventDefault();
+              all[to]?.focus();
+            }}
+          >
             {surfaces.map((s) => (
               <li key={s.name}>
                 <button

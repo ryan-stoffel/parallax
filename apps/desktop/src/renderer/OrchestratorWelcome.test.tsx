@@ -10,6 +10,7 @@ import {
   OrchestratorWelcome,
   suggestionsFor,
   type Given,
+  type JustGiven,
 } from "./OrchestratorWelcome";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -24,7 +25,7 @@ const file = (path: string, size = 10): ContextFile => ({
 });
 
 /** The greeting, for a signed-in user, one signed out (null), or one not known yet. */
-async function welcome(files?: ContextFile[], profile?: Partial<Profile> | null) {
+async function welcome(given?: ContextFile[] | JustGiven, profile?: Partial<Profile> | null) {
   window.parallax = {
     onProfile: (listener) => {
       if (profile !== undefined) listener(profile as Profile | null);
@@ -48,7 +49,7 @@ async function welcome(files?: ContextFile[], profile?: Partial<Profile> | null)
             createdAt: "2026-10-04T12:00:00Z",
           } as Orchestrator
         }
-        files={files}
+        given={given}
         onSuggest={onSuggest}
       />,
     ),
@@ -75,15 +76,22 @@ test("it greets the user by name, names the orchestrator and what it was given, 
   );
 });
 
-test("signed out, it greets without a name, and it says nothing until both have loaded", async () => {
+test("signed out, it greets without a name, and it says nothing until what it was given is known", async () => {
   await welcome([], null);
   expect(document.body.textContent).toContain("Hi, I can review ember to help start");
   act(() => unmount());
   await welcome(undefined, null);
   expect(document.body.textContent).toBe("");
-  act(() => unmount());
-  await welcome([], undefined);
-  expect(document.body.textContent).toBe("");
+});
+
+test("one just made is greeted by what the form put in, before its files are listed", async () => {
+  await welcome({ goal: true, files: 1 }, null);
+  expect(document.body.textContent).toContain(
+    "I can use your 1 file to plan the work in your brief.",
+  );
+  expect([...document.querySelectorAll("button")].map((b) => b.textContent)).toContain(
+    "Summarize files",
+  );
 });
 
 test("every mix of what it was given gets a sentence and three different ways to begin", () => {

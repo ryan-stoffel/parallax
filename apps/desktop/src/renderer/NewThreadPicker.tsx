@@ -16,6 +16,7 @@ import type { Orchestrator, Repo } from "../protocol/generated/protocol";
 import { close, Footer, navigate } from "./AddDialog";
 import type { Host } from "./hosts";
 import { NewOrchestratorForm, type NewOrchestratorHandle } from "./NewOrchestratorForm";
+import type { JustGiven } from "./OrchestratorWelcome";
 import { pickerPrefs, setPickerPrefs, type PickerPrefs } from "./prefs";
 import { RepoIcon } from "./Sidebar";
 import { noRepo, type OtherRepo, type ThreadGroup, type ThreadsView } from "./threads";
@@ -122,8 +123,8 @@ export function NewThreadPicker({
   /** The open computer, which `createOrchestrator` makes one on. */
   openHost: string;
   createOrchestrator: ThreadsView["createOrchestrator"];
-  /** Opens an orchestrator thread the form made. */
-  onOrchestrator: (hostId: string, orchestrator: Orchestrator) => void;
+  /** Opens an orchestrator thread the form made with `given`. */
+  onOrchestrator: (hostId: string, orchestrator: Orchestrator, given: JustGiven) => void;
   /** Adds a repository for an orchestrator thread, over this dialog, and gives `onAdded` it. */
   onAddWorkspace: (source: WorkspaceSource, onAdded: (workspace: Workspace) => void) => void;
 }) {
@@ -375,15 +376,15 @@ export function NewThreadPicker({
               forget();
               dialog.current?.close();
             }}
-            onCreated={(hostId, orchestrator, open) => {
+            onCreated={(hostId, orchestrator, given, open) => {
               forget();
               if (!open) return;
               dialog.current?.close();
-              onOrchestrator(hostId, orchestrator);
+              onOrchestrator(hostId, orchestrator, given);
             }}
-            onOpen={(hostId, orchestrator) => {
+            onOpen={(hostId, orchestrator, given) => {
               dialog.current?.close();
-              onOrchestrator(hostId, orchestrator);
+              onOrchestrator(hostId, orchestrator, given);
             }}
           />
         </div>

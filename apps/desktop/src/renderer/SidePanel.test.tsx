@@ -244,6 +244,19 @@ test("an orchestrator's Threads and Context come first and never close, and + op
   click("Open a view");
   const views = [...document.querySelectorAll("#side-panel nav button")].map((b) => b.textContent);
   expect(views).toEqual(["BrowserB", "DeviceM", "TerminalT", "FilesF", "DiffD", "Pull requestsP"]);
+  // Its first view takes focus, and the arrow keys go through the rest, around either end.
+  const press = (key: string) =>
+    act(() => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+  expect(document.activeElement?.textContent).toBe("BrowserB");
+  press("ArrowDown");
+  expect(document.activeElement?.textContent).toBe("DeviceM");
+  press("End");
+  press("ArrowDown");
+  expect(document.activeElement?.textContent).toBe("BrowserB");
   act(() => {
     document
       .querySelector("#side-panel")!

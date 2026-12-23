@@ -28,6 +28,7 @@ import { IconPicker } from "./IconPicker";
 import { iconImageBytes } from "./images";
 import { notify } from "./notifications";
 import { autonomyLevels } from "./OrchestratorPermission";
+import type { JustGiven } from "./OrchestratorWelcome";
 import { orchestratorPrefs } from "./prefs";
 import { ProjectIcon } from "./Sidebar";
 import type { ThreadsView } from "./threads";
@@ -93,10 +94,10 @@ export function NewOrchestratorForm({
   onReview: () => void;
   /** Closes it and forgets what's in it. */
   onCancel: () => void;
-  /** It's made. `open` says to go to it, as when the user watched it finish. */
-  onCreated: (hostId: string, orchestrator: Orchestrator, open: boolean) => void;
+  /** It's made, with `given`. `open` says to go to it, as when the user watched it finish. */
+  onCreated: (hostId: string, orchestrator: Orchestrator, given: JustGiven, open: boolean) => void;
   /** Opens one made earlier, from its notice, leaving what the form has now. */
-  onOpen: (hostId: string, orchestrator: Orchestrator) => void;
+  onOpen: (hostId: string, orchestrator: Orchestrator, given: JustGiven) => void;
 }) {
   // The repository's folder name until one is typed.
   const [typed, setTyped] = useState<string>();
@@ -319,7 +320,8 @@ export function NewOrchestratorForm({
 
   const done = (at: { hostId: string; orchestrator: Orchestrator }) => {
     const watching = isShown();
-    onCreated(at.hostId, at.orchestrator, watching);
+    const given = { goal: briefSaved.current, files: caps ? files.length : 0 };
+    onCreated(at.hostId, at.orchestrator, given, watching);
     // Closed while it was working: say so rather than take the user away from what they're doing.
     if (!watching)
       notify({
@@ -327,7 +329,7 @@ export function NewOrchestratorForm({
         title: t("{{name}} is ready", { name }),
         action: {
           label: t("Open thread"),
-          run: () => onOpen(at.hostId, at.orchestrator),
+          run: () => onOpen(at.hostId, at.orchestrator, given),
         },
       });
   };
@@ -526,7 +528,14 @@ export function NewOrchestratorForm({
           {complete ? undefined : made && !busy ? (
             <Button
               className="ml-auto"
-              onClick={() => onCreated(made.hostId, made.orchestrator, true)}
+              onClick={() =>
+                onCreated(
+                  made.hostId,
+                  made.orchestrator,
+                  { goal: briefSaved.current, files: sent.size },
+                  true,
+                )
+              }
             >
               {t("Open thread")}
             </Button>

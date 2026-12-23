@@ -4,10 +4,20 @@ import type { Profile } from "../preload/bridge";
 
 export { activityOf, dayKey, dayOf, rhythmOf, type Activity } from "./activity";
 
+// As last heard, so a view that opens later has the name from its first render.
+let known: Profile | null | undefined;
+
 /** The signed-in Parallax account (0067), kept current. Null when signed out, undefined until known. */
 export function useProfile(): Profile | null | undefined {
-  const [profile, setProfile] = useState<Profile | null>();
-  useEffect(() => window.parallax.onProfile(setProfile), []);
+  const [profile, setProfile] = useState(known);
+  useEffect(
+    () =>
+      window.parallax.onProfile((now) => {
+        known = now;
+        setProfile(now);
+      }),
+    [],
+  );
   return profile;
 }
 

@@ -160,12 +160,13 @@ const click = async (element: HTMLElement) => {
   await act(async () => element.click());
   await settle();
 };
-const page = (name: string) =>
-  click(
-    [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find(
-      (tab) => tab.textContent === name,
-    )!,
-  );
+const tab = (name: string) =>
+  [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === name)!;
+const page = (name: string) => click(tab(name));
+const losing = () =>
+  [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].find((d) =>
+    d.textContent?.includes("Discard unsaved changes?"),
+  )!;
 const instructions = () => dialog().querySelector<HTMLTextAreaElement>("textarea")!;
 const type = (box: HTMLInputElement | HTMLTextAreaElement, text: string) =>
   act(async () => {
@@ -207,18 +208,77 @@ test("Close saves the field being typed in and waits for it", async () => {
   expect(dialog().open).toBe(false);
 });
 
-test("Close asks before losing words that couldn't be saved", async () => {
+test("Close asks before losing words that couldn't be saved, and Keep editing goes back to them", async () => {
   await open({ update: async () => "The host is out of space." });
   await type(dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "Ember two");
   await click(button("Close"));
   expect(dialog().open).toBe(true);
   expect(document.body.textContent).toContain("The host is out of space.");
-  const losing = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].find((d) =>
-    d.textContent?.includes("Close without saving?"),
-  )!;
+  await page("Notifications");
+  await click(button("Close"));
+  await click(button("Keep editing", losing()));
+  expect(tab("General").getAttribute("aria-selected")).toBe("true");
+  expect((document.activeElement as HTMLInputElement).value).toBe("Ember two");
+  await click(button("Close"));
+  await click(button("Discard changes", losing()));
+  expect(dialog().open).toBe(false);
+});
+
+test("words that didn't save stay in their field, to try again or put back", async () => {
+  answers["memory/read"] = () => ({ content: "Use pnpm.", revision: "r" });
+  const { update } = await open({ update: vi.fn(async () => "The host is out of space.") });
+  const name = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+  await type(name(), "Ember two");
+  await act(async () => name().blur());
+  await settle();
+  expect(dialog().textContent).toContain("Not saved. The host is out of space.");
+  expect(dialog().textContent).not.toContain("Saved");
+  await click(button("Retry"));
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).toContain("Couldn't save ember");
+  await click(button("Revert"));
+  expect(name().value).toBe("ember");
+  expect(document.body.textContent).not.toContain("Couldn't save ember");
+  expect(dialog().textContent).not.toContain("Not saved.");
+
+  // A connection that dies while it saves counts too, and another page doesn't cost the text.
+  answers["memory/write"] = () => {
+    throw new Error("The connection closed.");
+  };
+  await type(instructions(), "Use pnpm. Build before publishing.");
+  await act(async () => instructions().blur());
+  await settle();
+  await page("Notifications");
+  await page("General");
+  expect(instructions().value).toBe("Use pnpm. Build before publishing.");
+  expect(dialog().textContent).toContain("Not saved. The connection closed.");
+  answers["memory/write"] = () => ({});
+  await click(button("Retry"));
+  expect(dialog().textContent).not.toContain("Not saved.");
+  await click(button("Close"));
+  expect(dialog().open).toBe(false);
+});
+
+test("a memory being edited is kept on another page, and Close asks before losing it", async () => {
+  answers["memory/list"] = () => ({
+    files: [{ path: "brief.md", kind: "brief", size: 9, modifiedAt: "2026-10-04T12:00:00Z" }],
+  });
+  answers["memory/read"] = () => ({ content: "Ship it.\n", revision: "r" });
+  await open();
+  await page("Memory");
+  const editor = () => dialog().querySelector<HTMLTextAreaElement>('textarea[aria-label^="Edit"]')!;
   await click(
-    [...losing.querySelectorAll<HTMLElement>("button")].findLast((b) => b.textContent === "Close")!,
+    [...dialog().querySelectorAll<HTMLElement>("button")].find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Edit"),
+    )!,
   );
+  await type(editor(), "Ship it on Friday.");
+  await page("General");
+  await page("Memory");
+  expect(editor().value).toBe("Ship it on Friday.");
+  await click(button("Close"));
+  expect(dialog().open).toBe(true);
+  await click(button("Discard changes", losing()));
   expect(dialog().open).toBe(false);
 });
 

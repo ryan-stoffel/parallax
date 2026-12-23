@@ -82,6 +82,7 @@ import { useOrchestratorAgents } from "./OrchestratorAgents";
 import { useOrchestratorContext } from "./ContextPanel";
 import { ContextView } from "./ContextView";
 import { OrchestratorChat } from "./OrchestratorChat";
+import type { JustGiven } from "./OrchestratorWelcome";
 import { linkedPr, PullRequestList, PullRequestView, usePullRequests } from "./PullRequests";
 import { icons } from "./icons";
 import { switchIssuesView } from "./issuePrefs";
@@ -323,6 +324,11 @@ export function App() {
   // An orchestrator just created on another host, opened once that host is open and lists it: the
   // check below drops an orchestrator selection the open host's list doesn't have.
   const [opening, setOpening] = useState<{ hostId: string; orchestratorId: string }>();
+  // The orchestrator the user just made, until they leave it: its greeting names what the form put
+  // in before its files are listed, and its composer takes focus.
+  const [justMade, setJustMade] = useState<
+    JustGiven & { hostId: string; orchestratorId: string }
+  >();
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   // The host Set up GitHub opened Source control on (PLX-423).
   const [settingsHost, setSettingsHost] = useState<string>();
@@ -621,7 +627,16 @@ export function App() {
   ) {
     setOpening(undefined);
     setSelection({ kind: "orchestrator", orchestratorId: opening.orchestratorId });
-  }
+  } else if (
+    justMade &&
+    !opening &&
+    !(
+      host.id === justMade.hostId &&
+      selection.kind === "orchestrator" &&
+      selection.orchestratorId === justMade.orchestratorId
+    )
+  )
+    setJustMade(undefined);
   // The open orchestrator. Once its host is removed, the next host's list doesn't have it.
   const orchestrator =
     selection.kind === "orchestrator"
@@ -997,7 +1012,8 @@ export function App() {
 
   // An orchestrator created on the open host is in its list already. Another host's list loads once
   // that host is open.
-  const openOrchestrator = (hostId: string, orchestratorId: string) => {
+  const openOrchestrator = (hostId: string, orchestratorId: string, given?: JustGiven) => {
+    setJustMade(given && { ...given, hostId, orchestratorId });
     if (hostId === host.id) return setSelection({ kind: "orchestrator", orchestratorId });
     setWorkspace((state) => navigate(state, hostId, { kind: "new", stay: true }));
     setOpening({ hostId, orchestratorId });
@@ -1795,7 +1811,12 @@ export function App() {
           others={othersAsked(orchestrator.run)}
           threadLinks={threadLinks}
           settingsClosed={settingsClosed.count}
-          files={context.loaded || context.error || offline ? context.files : undefined}
+          given={
+            context.loaded
+              ? context.files
+              : (justMade ?? (context.error || offline ? context.files : undefined))
+          }
+          justMade={!!justMade}
           suggest={suggest}
           onSuggest={(text) => setSuggest({ text })}
         />
@@ -1920,7 +1941,9 @@ export function App() {
         orchestrators={pickerOrchestrators}
         openHost={host.id}
         createOrchestrator={threads.createOrchestrator}
-        onOrchestrator={(hostId, orchestrator) => openOrchestrator(hostId, orchestrator.id)}
+        onOrchestrator={(hostId, orchestrator, given) =>
+          openOrchestrator(hostId, orchestrator.id, given)
+        }
         onAddWorkspace={(source, onAdded) => addDialog.current?.open(source, onAdded)}
       />
       <AddDialog

@@ -13,7 +13,7 @@ import { imageCaps } from "./images";
 import { uploadBytes } from "./uploads";
 import { useCatalog, type Provider, type RunOptions } from "./models";
 import { notify } from "./notifications";
-import { OrchestratorWelcome } from "./OrchestratorWelcome";
+import { OrchestratorWelcome, type JustGiven } from "./OrchestratorWelcome";
 import { newThreadPrefs, type RepoPrefs } from "./prefs";
 import { accountOptions, defaultBackend } from "./settings/shared";
 import { RefMenu } from "./RefMenu";
@@ -41,7 +41,8 @@ export function OrchestratorChat({
   others,
   threadLinks,
   settingsClosed,
-  files,
+  given,
+  justMade,
   suggest,
   onSuggest,
 }: {
@@ -60,8 +61,10 @@ export function OrchestratorChat({
   threadLinks: ThreadLinks;
   /** How many times Settings has closed. The default is read again each time, as it may have changed there. */
   settingsClosed?: number;
-  /** Its context files, which the greeting counts, or undefined until they've loaded. */
-  files?: readonly ContextFile[];
+  /** What it was given, which its greeting names, or undefined until that's known. */
+  given?: readonly ContextFile[] | JustGiven;
+  /** The user just made it and came here to begin, so the composer takes focus. */
+  justMade?: boolean;
   /** A message to put in the composer, from the greeting or the side panel's Context tab. */
   suggest?: { text: string };
   onSuggest: (text: string) => void;
@@ -251,7 +254,7 @@ export function OrchestratorChat({
           live={false}
         />
       ) : (
-        <OrchestratorWelcome orchestrator={orchestrator} files={files} onSuggest={onSuggest} />
+        <OrchestratorWelcome orchestrator={orchestrator} given={given} onSuggest={onSuggest} />
       )}
       {/* As in AgentChat: bounded, so a pinned card's preview gives way to a grown composer. */}
       <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5">
@@ -265,6 +268,7 @@ export function OrchestratorChat({
         {/* In the same place while it starts, so a failed start puts the message back. */}
         <Composer
           newThread={!starting}
+          autoFocus={justMade}
           onSend={send}
           // Hidden while it starts, as the orchestrator's chat keeps its run's.
           backend={starting ? undefined : startsOn}
