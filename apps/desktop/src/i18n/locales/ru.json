@@ -3773,6 +3773,7 @@
   "Removed: {{text}}": "Удалено: {{text}}",
   "rename": "переименовать rename",
   "Rename": "Переименовать",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Переименуйте {{file}}, чтобы добавить его. Путь слишком длинный или содержит «:» или «\\».",
   "Rename {{name}}": "Переименовать {{name}}",
   "rename computer name local icon": "переименовать компьютер имя локальный значок rename computer name local icon",
   "Rename orchestrator": "Переименовать оркестратор",

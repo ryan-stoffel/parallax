@@ -18,6 +18,7 @@ import { msg } from "../i18n";
 import type { Attention } from "./attention";
 import { statusLabel, StatusDot, useShownConnection } from "./ConnectionStatus";
 import type { FavoriteAction } from "./Favorites";
+import { placed } from "./pins";
 import { close } from "./SidebarParts";
 import { IconButton, Menu, menuItem, openOnContextMenu } from "./ui";
 
@@ -164,9 +165,9 @@ function Pins({
   const triggers = useRef(new Map<string, HTMLButtonElement>());
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const move = (key: string, target: string, after: boolean) => {
-    const keys = pins.map((p) => p.key).filter((k) => k !== key);
-    keys.splice(keys.indexOf(target) + (after ? 1 : 0), 0, key);
-    if (keys.join() === pins.map((p) => p.key).join()) return;
+    const before = pins.map((p) => p.key);
+    const keys = placed(before, key, target, after);
+    if (keys.join() === before.join()) return;
     moved.current = key;
     setQuiet(true);
     onReorder(keys);

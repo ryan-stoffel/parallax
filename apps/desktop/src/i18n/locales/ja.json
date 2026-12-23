@@ -3317,6 +3317,7 @@
   "Removed: {{text}}": "削除: {{text}}",
   "rename": "名前を変更 rename",
   "Rename": "名前を変更",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "{{file}}を追加するには名前を変更してください。パスが長すぎるか、「:」または「\\」が含まれています。",
   "Rename {{name}}": "{{name}}の名前を変更",
   "rename computer name local icon": "名前を変更 コンピューター 名前 ローカル アイコン rename computer name local icon",
   "Rename orchestrator": "オーケストレーターの名前を変更",

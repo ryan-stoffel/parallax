@@ -3317,6 +3317,7 @@
   "Removed: {{text}}": "Dihapus: {{text}}",
   "rename": "ganti nama",
   "Rename": "Ganti nama",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Ganti nama {{file}} untuk menambahkannya. Jalurnya terlalu panjang, atau berisi “:” atau “\\”.",
   "Rename {{name}}": "Ganti nama {{name}}",
   "rename computer name local icon": "ganti nama komputer nama lokal ikon",
   "Rename orchestrator": "Ganti nama orkestrator",

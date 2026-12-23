@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Poistettu: {{text}}",
   "rename": "nimeä uudelleen",
   "Rename": "Nimeä uudelleen",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Nimeä {{file}} uudelleen, jotta voit lisätä sen. Sen polku on liian pitkä tai sisältää merkin ”:” tai ”\\”.",
   "Rename {{name}}": "Nimeä {{name}} uudelleen",
   "rename computer name local icon": "nimeä uudelleen tietokone nimi paikallinen kuvake rename computer name local icon",
   "Rename orchestrator": "Nimeä orkestroija uudelleen",

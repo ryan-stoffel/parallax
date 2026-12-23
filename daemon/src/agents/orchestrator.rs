@@ -30,8 +30,8 @@ use crate::context::memory;
 use crate::methods::question::level;
 use crate::server::Daemon;
 
-/// The most of the brief the system prompt carries, which CLIs take as an argument: Windows allows
-/// a command line of 32 KiB, and the rest of the instructions take a third of it.
+/// The most of the brief the system prompt carries, since every request sends it again. The rest is
+/// a `memory_read` away.
 const BRIEF_BYTES: usize = 8 * 1024;
 
 /// The orchestrator's instructions, pinned to its system prompt ([`instructions`]).
@@ -250,8 +250,8 @@ pub(crate) fn from_threads_prompt(threads: &[RunId]) -> String {
 /// The orchestrator's instructions, where it is, and the orchestrator's autonomy level (0043),
 /// which every CLI process of its run gets in its system prompt, so compaction never drops them and
 /// a new level applies from the next process (0078). `repo` is `None` for one with no repo, `start`
-/// has the brief and files the user gave the orchestrator (0111), and `project` the instructions of
-/// the Project its thread is in (0093).
+/// has the brief and files the user gave the orchestrator (0111), as [`given`] says them, and
+/// `project` the instructions of the Project its thread is in (0093).
 pub(super) fn instructions(
     repo: Option<&str>,
     autonomy: OrchestratorAutonomy,
@@ -274,26 +274,43 @@ pub(super) fn instructions(
          it is then, since the user can change it.",
         level(autonomy)
     );
-    if let Some(brief) = &start.brief {
-        let shown = &brief[..brief.floor_char_boundary(BRIEF_BYTES)];
-        let _ = write!(
-            text,
-            "\n\nThe orchestrator's brief, which the user wrote and every subagent also starts \
-             with:\n{shown}"
-        );
-        if shown.len() < brief.len() {
-            text.push_str("\n(Cut here. memory_read has the rest, at brief.md.)");
-        }
-    }
-    if !start.files.is_empty() {
+    for part in [given(start).as_deref(), project].into_iter().flatten() {
         text.push_str("\n\n");
-        text.push_str(start.files.trim_end());
-    }
-    if let Some(project) = project {
-        text.push_str("\n\n");
-        text.push_str(project);
+        text.push_str(part);
     }
     text
+}
+
+/// What the user gave the orchestrator to work from (0111): its brief and its files' names, or
+/// `None` with neither.
+pub(super) fn given(start: &memory::Start) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(brief) = &start.brief {
+        let shown = &brief[..brief.floor_char_boundary(BRIEF_BYTES)];
+        let cut = if shown.len() < brief.len() {
+            "\n(Cut here. memory_read has the rest, at brief.md.)"
+        } else {
+            ""
+        };
+        parts.push(format!(
+            "The orchestrator's brief, which the user wrote and every subagent also starts \
+             with:\n{shown}{cut}"
+        ));
+    }
+    if !start.files.is_empty() {
+        parts.push(start.files.trim_end().to_owned());
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// The note ahead of a message to a CLI that started before the user changed what they gave the
+/// orchestrator, which is `now` as [`given`] says it: its system prompt still has the old text.
+pub(super) fn given_again(now: Option<&str>) -> String {
+    let now = now.unwrap_or("The orchestrator has no brief and no files from the user now.");
+    format!(
+        "Parallax, not the user: what the user gave this orchestrator changed after your session \
+         started, so this replaces the brief and files in your instructions.\n{now}"
+    )
 }
 
 #[cfg(test)]

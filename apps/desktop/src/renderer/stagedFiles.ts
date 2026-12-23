@@ -25,22 +25,33 @@ export function contextCaps(connection?: ConnectionState): UploadCaps | undefine
 /** plxd refuses a hidden file, such as `.env` or `.git/config`. */
 const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
 
+/**
+ * Whether plxd takes `path` under `files/`, as `validate_relative_path` (daemon/src/context/mod.rs)
+ * says: at most 255 bytes, with no `:`, `\`, or character that would break a line.
+ */
+const nameable = (path: string) =>
+  !/[:\\\p{Cc}\u2028\u2029]/u.test(path) && new TextEncoder().encode(`files/${path}`).length <= 255;
+
 /** The files an `<input type="file">` picked, one with `webkitdirectory` included. */
 export const pickedFiles = (files: Iterable<File>): StagedFile[] =>
   [...files].map((file) => ({ path: file.webkitRelativePath || file.name, file }));
 
 /**
  * The files dropped, with every file inside a dropped folder. It stops soon after `MAX_FILES`,
- * which `addable` then refuses. The drop's items are read before it first waits, since the browser
- * empties them once the event ends.
+ * which `addable` then refuses. A file or folder that can't be read is left out, and `problem` says
+ * why. The drop's items are read before it first waits, since the browser empties them once the
+ * event ends.
  */
-export async function droppedFiles(data: DataTransfer): Promise<StagedFile[]> {
+export async function droppedFiles(
+  data: DataTransfer,
+): Promise<{ files: StagedFile[]; problem?: string }> {
   const entries = [...data.items].flatMap((item) => {
     const entry = item.kind === "file" ? item.webkitGetAsEntry?.() : undefined;
     return entry ? [entry] : [];
   });
-  if (entries.length === 0) return pickedFiles(data.files);
+  if (entries.length === 0) return { files: pickedFiles(data.files) };
   const found: StagedFile[] = [];
+  let problem: string | undefined;
   const walk = async (entry: FileSystemEntry, path: string): Promise<void> => {
     if (found.length > MAX_FILES || (hidden(path) && path.includes("/"))) return;
     if (entry.isFile) {
@@ -57,11 +68,17 @@ export async function droppedFiles(data: DataTransfer): Promise<StagedFile[]> {
         reader.readEntries(resolve, reject),
       );
       if (batch.length === 0) return;
-      for (const child of batch) await walk(child, `${path}/${child.name}`);
+      for (const child of batch) await tryWalk(child, `${path}/${child.name}`);
     }
   };
-  for (const entry of entries) await walk(entry, entry.name);
-  return found;
+  const tryWalk = (entry: FileSystemEntry, path: string) =>
+    walk(entry, path).catch((error: unknown) => {
+      problem ??= t("A file couldn't be read: {{error}}", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  for (const entry of entries) await tryWalk(entry, entry.name);
+  return { files: found, problem };
 }
 
 /**
@@ -79,16 +96,21 @@ export function addable(
     };
   const seen = files.filter((f) => !hidden(f.path));
   const big = seen.find((f) => f.file.size > caps.maxBytes);
+  const misnamed = seen.find((f) => !nameable(f.path));
   const alone = files.find((f) => hidden(f.path) && !f.path.includes("/"));
   return {
-    files: seen.filter((f) => f.file.size <= caps.maxBytes),
+    files: seen.filter((f) => f.file.size <= caps.maxBytes && nameable(f.path)),
     problem: big
       ? t("{{file}} is larger than this host takes.", { file: big.file.name })
-      : alone
-        ? t("{{file}} is hidden, so agents can’t be given it.", { file: alone.file.name })
-        : files.length > 0 && seen.length === 0
-          ? t("There are no files in that folder.")
-          : undefined,
+      : misnamed
+        ? t("Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.", {
+            file: misnamed.file.name,
+          })
+        : alone
+          ? t("{{file}} is hidden, so agents can’t be given it.", { file: alone.file.name })
+          : files.length > 0 && seen.length === 0
+            ? t("There are no files in that folder.")
+            : undefined,
   };
 }
 

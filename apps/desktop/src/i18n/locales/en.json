@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Removed: {{text}}",
   "rename": "rename",
   "Rename": "Rename",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.",
   "Rename {{name}}": "Rename {{name}}",
   "rename computer name local icon": "rename computer name local icon",
   "Rename orchestrator": "Rename orchestrator",

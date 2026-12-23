@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Borttaget: {{text}}",
   "rename": "byt namn",
   "Rename": "Byt namn",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Byt namn på {{file}} för att lägga till den. Sökvägen är för lång eller innehåller ”:” eller ”\\”.",
   "Rename {{name}}": "Byt namn på {{name}}",
   "rename computer name local icon": "byt namn dator namn lokal ikon",
   "Rename orchestrator": "Byt namn på orkestrerare",

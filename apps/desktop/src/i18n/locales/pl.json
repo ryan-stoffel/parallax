@@ -3773,6 +3773,7 @@
   "Removed: {{text}}": "Usunięto: {{text}}",
   "rename": "zmień nazwę",
   "Rename": "Zmień nazwę",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Zmień nazwę {{file}}, aby dodać ten plik. Jego ścieżka jest za długa albo zawiera „:” lub „\\”.",
   "Rename {{name}}": "Zmień nazwę {{name}}",
   "rename computer name local icon": "zmień nazwę komputer nazwa lokalna ikona",
   "Rename orchestrator": "Zmień nazwę orkiestratora",

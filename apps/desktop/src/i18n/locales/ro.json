@@ -3621,6 +3621,7 @@
   "Removed: {{text}}": "Eliminat: {{text}}",
   "rename": "redenumește",
   "Rename": "Redenumește",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Redenumește {{file}} pentru a-l adăuga. Calea este prea lungă sau conține „:” sau „\\”.",
   "Rename {{name}}": "Redenumește {{name}}",
   "rename computer name local icon": "redenumește computer nume local pictogramă",
   "Rename orchestrator": "Redenumește orchestratorul",

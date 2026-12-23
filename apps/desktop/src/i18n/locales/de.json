@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Entfernt: {{text}}",
   "rename": "umbenennen",
   "Rename": "Umbenennen",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Benenne {{file}} um, um die Datei hinzuzufügen. Ihr Pfad ist zu lang oder enthält „:“ oder „\\“.",
   "Rename {{name}}": "{{name}} umbenennen",
   "rename computer name local icon": "computer umbenennen name lokal symbol",
   "Rename orchestrator": "Orchestrator umbenennen",

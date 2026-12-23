@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Αφαιρέθηκε: {{text}}",
   "rename": "μετονομασία rename",
   "Rename": "Μετονομασία",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Μετονομάστε το {{file}} για να το προσθέσετε. Η διαδρομή του είναι πολύ μεγάλη ή περιέχει «:» ή «\\».",
   "Rename {{name}}": "Μετονομασία {{name}}",
   "rename computer name local icon": "μετονομασία υπολογιστής όνομα τοπικό εικονίδιο rename computer name local icon",
   "Rename orchestrator": "Μετονομασία ενορχηστρωτή",

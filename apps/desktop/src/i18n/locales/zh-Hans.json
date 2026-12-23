@@ -3317,6 +3317,7 @@
   "Removed: {{text}}": "已移除：{{text}}",
   "rename": "重命名",
   "Rename": "重命名",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "请重命名 {{file}} 后再添加。其路径过长，或包含“:”或“\\”。",
   "Rename {{name}}": "重命名 {{name}}",
   "rename computer name local icon": "重命名 电脑 名称 本地 图标",
   "Rename orchestrator": "重命名编排器",

@@ -796,9 +796,24 @@ async fn context_tool(
                 "{path} is an artifact, a file shown to the reader, which read_context can't read"
             ));
         }
+        // plxd refuses a large one and one that isn't text, naming a method the agent doesn't have.
+        let added = path.starts_with(crate::context::FILES);
         let read = plxd
-            .call::<ContextRead>(ContextReadParams { project, path })
-            .await?;
+            .call::<ContextRead>(ContextReadParams {
+                project,
+                path: path.clone(),
+            })
+            .await
+            .map_err(|error| {
+                if added {
+                    format!(
+                        "read_context can't read {path}: open it in the folder your instructions \
+                         name for the user's files"
+                    )
+                } else {
+                    error
+                }
+            })?;
         return Ok(read.content);
     }
     let WriteContextArgs { path, content } = parse(arguments)?;

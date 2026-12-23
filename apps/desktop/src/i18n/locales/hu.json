@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Eltávolítva: {{text}}",
   "rename": "átnevezés",
   "Rename": "Átnevezés",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "A hozzáadáshoz nevezze át ezt: {{file}}. Az elérési útja túl hosszú, vagy „:” vagy „\\” karakter van benne.",
   "Rename {{name}}": "{{name}} átnevezése",
   "rename computer name local icon": "számítógép átnevezése név helyi ikon",
   "Rename orchestrator": "Orkesztrátor átnevezése",

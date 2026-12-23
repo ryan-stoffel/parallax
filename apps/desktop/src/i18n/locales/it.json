@@ -3621,6 +3621,7 @@
   "Removed: {{text}}": "Rimosso: {{text}}",
   "rename": "rinomina",
   "Rename": "Rinomina",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Rinomina {{file}} per aggiungerlo. Il percorso è troppo lungo o contiene “:” o “\\”.",
   "Rename {{name}}": "Rinomina {{name}}",
   "rename computer name local icon": "rinomina computer nome locale icona",
   "Rename orchestrator": "Rinomina orchestratore",

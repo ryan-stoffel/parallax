@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Fjernet: {{text}}",
   "rename": "omdøb",
   "Rename": "Omdøb",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Omdøb {{file}} for at tilføje den. Stien er for lang eller indeholder “:” eller “\\”.",
   "Rename {{name}}": "Omdøb {{name}}",
   "rename computer name local icon": "omdøb computer navn lokal ikon",
   "Rename orchestrator": "Omdøb orkestrator",

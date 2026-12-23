@@ -542,6 +542,8 @@ struct Setup {
     thread_tools: Option<ThreadTools>,
     thread: bool,
     instructions: Option<String>,
+    /// What the user gave the orchestrator, as `instructions` says it (0111).
+    given: Option<String>,
 }
 
 #[derive(Default)]
@@ -634,6 +636,8 @@ pub(super) struct Actor {
     /// Whether an orchestrator's provider compacted its session since its last turn began, so the
     /// next one carries the orchestrator's state again (PLX-937). Lost on a restart.
     compacted: bool,
+    /// What the user gave the orchestrator (0111), as its live CLI last heard it.
+    given: Option<String>,
 }
 
 impl Actor {
@@ -687,6 +691,7 @@ impl Actor {
             parallax_turns: HashSet::new(),
             hidden_turns: HashSet::new(),
             compacted: false,
+            given: None,
         }
     }
 
@@ -2313,19 +2318,29 @@ impl Actor {
         // A turn a shared thread can't start takes no checkpoint (0063).
         self.admit_shared().await?;
         self.checkpoint_before_turn().await;
+        let mut given = None;
         if self.is_orchestrator() && !self.busy() {
             let project = super::integration(&self.daemon, self.project).await?;
             if let Some(project) = project {
-                self.orchestrator_setup(project.repo_path.as_deref().map(Path::new))
+                let setup = self
+                    .orchestrator_setup(project.repo_path.as_deref().map(Path::new))
                     .await
                     .map_err(|why| ErrorObject::parallax(ErrorKind::WorktreeFailed, why))?;
+                given = Some(setup.given);
             }
         }
+        // A CLI runs `/compact` only as the whole message, so the next message carries the note.
+        let given =
+            given.filter(|now| *now != self.given && !is_compact(&queued.text, &queued.images));
         let (mut follow_up, seen) = queued
             .follow_up(&self.daemon, self.id, self.project)
             .await?;
         let compacted = self.compacted;
         follow_up.text = self.after_compaction(follow_up.text).await;
+        if let Some(now) = &given {
+            let note = super::orchestrator::given_again(now.as_deref());
+            follow_up.text = format!("{note}\n\n{}", follow_up.text);
+        }
         // A new model or mode the session takes on this turn ([`Actor::restarting`]), which the
         // run keeps once the CLI has the message.
         let mut changes = self.changes(queued.options.clone());
@@ -2340,6 +2355,11 @@ impl Actor {
         };
         // The next turn carries the note instead.
         self.compacted |= compacted && sent.is_err();
+        if let Some(now) = given
+            && sent.is_ok()
+        {
+            self.given = now;
+        }
         if sent.is_ok()
             && changes != RunOptions::default()
             && let Some((_, backend)) = self
@@ -3513,6 +3533,7 @@ impl Actor {
             thread_tools,
             thread,
             instructions,
+            given,
         } = match setup {
             Ok(setup) => setup,
             Err(message) => {
@@ -3550,6 +3571,7 @@ impl Actor {
                 // The session outlives its turns until it is released (0060).
                 started.run.hold(true);
                 self.live = Some(Live::new(started.run, started.events, temp));
+                self.given = given;
                 self.daemon.agents.running.fetch_add(1, Ordering::Relaxed);
                 // The prompt's turn.
                 self.in_flight = 1;
@@ -3602,6 +3624,7 @@ impl Actor {
             thread_tools: Some(self.thread_tools()?),
             thread: true,
             instructions,
+            given: None,
         })
     }
 
@@ -3672,6 +3695,9 @@ impl Actor {
                 .map_err(|error| format!("could not make the orchestrator's folder: {error}"))?;
             path
         };
+        let start = crate::context::memory::start(&self.daemon, self.project)
+            .await
+            .map_err(|error| error.message)?;
         Ok(Setup {
             cwd,
             sandbox: None,
@@ -3682,11 +3708,10 @@ impl Actor {
             instructions: Some(super::orchestrator::instructions(
                 repo.map(|repo| repo.to_string_lossy()).as_deref(),
                 autonomy,
-                &crate::context::memory::start(&self.daemon, self.project)
-                    .await
-                    .map_err(|error| error.message)?,
+                &start,
                 self.standing_instructions().await?.as_deref(),
             )),
+            given: super::orchestrator::given(&start),
         })
     }
 

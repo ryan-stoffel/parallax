@@ -3317,6 +3317,7 @@
   "Removed: {{text}}": "ลบ: {{text}}",
   "rename": "เปลี่ยนชื่อ rename",
   "Rename": "เปลี่ยนชื่อ",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "เปลี่ยนชื่อ {{file}} เพื่อเพิ่มไฟล์นี้ พาธยาวเกินไป หรือมี “:” หรือ “\\”",
   "Rename {{name}}": "เปลี่ยนชื่อ {{name}}",
   "rename computer name local icon": "เปลี่ยนชื่อ คอมพิวเตอร์ ชื่อ ในเครื่อง ไอคอน rename computer name local icon",
   "Rename orchestrator": "เปลี่ยนชื่อออร์เคสเตรเตอร์",

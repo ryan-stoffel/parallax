@@ -3773,6 +3773,7 @@
   "Removed: {{text}}": "Odebráno: {{text}}",
   "rename": "přejmenovat",
   "Rename": "Přejmenovat",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Chcete-li přidat {{file}}, přejmenujte ho. Jeho cesta je příliš dlouhá nebo obsahuje „:“ nebo „\\“.",
   "Rename {{name}}": "Přejmenovat {{name}}",
   "rename computer name local icon": "přejmenovat počítač název místní ikona",
   "Rename orchestrator": "Přejmenovat orchestrátor",

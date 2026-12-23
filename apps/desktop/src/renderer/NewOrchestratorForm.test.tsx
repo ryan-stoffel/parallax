@@ -3,7 +3,7 @@ import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
-import type { HostResponse, ParallaxBridge } from "../preload/bridge";
+import type { ConnectionState, HostResponse, ParallaxBridge } from "../preload/bridge";
 import type { Orchestrator, Repo } from "../protocol/generated/protocol";
 import type { Host } from "./hosts";
 import { NewOrchestratorForm, type NewOrchestratorHandle } from "./NewOrchestratorForm";
@@ -29,7 +29,20 @@ let shown: boolean;
 const handle = createRef<NewOrchestratorHandle>();
 const create = vi.fn();
 const onCreated = vi.fn();
+const onOpen = vi.fn();
 const onReview = vi.fn();
+let connection: (state: ConnectionState) => void;
+const connected: ConnectionState = {
+  status: "connected",
+  plxd: "0.1.0",
+  protocol: 1,
+  capabilities: {
+    memory: {},
+    orchestratorFiles: {},
+    orchestratorPermission: {},
+    fileUploads: { maxBytes: 4000 },
+  },
+};
 const notify = vi.spyOn(notifications, "notify").mockImplementation(() => {});
 
 beforeEach(async () => {
@@ -41,18 +54,11 @@ beforeEach(async () => {
   };
   window.parallax = {
     platform: "darwin",
-    connectionState: async () => ({
-      status: "connected",
-      plxd: "0.1.0",
-      protocol: 1,
-      capabilities: {
-        memory: {},
-        orchestratorFiles: {},
-        orchestratorPermission: {},
-        fileUploads: { maxBytes: 4000 },
-      },
-    }),
-    onConnectionState: () => () => {},
+    connectionState: async () => connected,
+    onConnectionState: (listen: (hostId: string, state: ConnectionState) => void) => {
+      connection = (state) => act(() => listen("local", state));
+      return () => {};
+    },
     request: request as unknown as ParallaxBridge["request"],
   } as Partial<ParallaxBridge> as ParallaxBridge;
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -70,6 +76,7 @@ beforeEach(async () => {
         onReview={onReview}
         onCancel={vi.fn()}
         onCreated={onCreated}
+        onOpen={onOpen}
       />,
     ),
   );
@@ -218,6 +225,36 @@ test("closed while it's made, it says so rather than open it; closed when it fai
   expect(onCreated).toHaveBeenLastCalledWith("local", made, false);
   const ready = notify.mock.calls[0]![0];
   expect(ready.title).toBe("atlas is ready");
+  // Opening it from there isn't creating it again, which would end the next one's draft.
+  onCreated.mockClear();
   (ready.action as { run: () => void }).run();
-  expect(onCreated).toHaveBeenLastCalledWith("local", made, true);
+  expect(onOpen).toHaveBeenCalledWith("local", made);
+  expect(onCreated).not.toHaveBeenCalled();
+});
+
+test("while the host is disconnected it keeps what's in it and waits, so nothing is left out", async () => {
+  type("Ship it");
+  pick("notes.md");
+  answers["context/addFile"] = () => refused("The connection closed.");
+  await submit();
+  expect(onCreated).not.toHaveBeenCalled();
+  connection({
+    status: "failed",
+    error: { reason: "exited", message: "" } as never,
+    retrying: false,
+  });
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("This Mac isn't connected.");
+  expect(document.querySelector("textarea")!.value).toBe("Ship it");
+  expect(document.querySelector("ul")!.textContent).toContain("notes.md");
+  expect(button("Retry")!.disabled).toBe(true);
+  act(() => document.querySelector("form")!.requestSubmit());
+  expect(onCreated).not.toHaveBeenCalled();
+
+  delete answers["context/addFile"];
+  connection(connected);
+  act(() => button("Retry")!.click());
+  await settle();
+  expect(calls("context/addFile")).toHaveLength(2);
+  expect(create).toHaveBeenCalledOnce();
+  expect(onCreated).toHaveBeenCalledWith("local", made, true);
 });

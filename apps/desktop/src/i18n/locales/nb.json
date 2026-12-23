@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Fjernet: {{text}}",
   "rename": "endre navn",
   "Rename": "Endre navn",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Gi {{file}} et nytt navn for å legge den til. Banen er for lang eller inneholder «:» eller «\\».",
   "Rename {{name}}": "Endre navn på {{name}}",
   "rename computer name local icon": "endre navn datamaskin navn lokal symbol",
   "Rename orchestrator": "Endre navn på orkestrator",

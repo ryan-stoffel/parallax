@@ -107,13 +107,19 @@ const settled = (layout: PinLayout, shown: readonly string[]): PinLayout => {
   return extra.length ? { order: [...layout.order, ...extra] } : layout;
 };
 
+/** `keys` with `key` just before or after `target`, or last with no such one. Beside itself, it stays. */
+export function placed(keys: readonly string[], key: string, target: string, after: boolean) {
+  if (key === target) return [...keys];
+  const rest = keys.filter((k) => k !== key);
+  const at = rest.indexOf(target);
+  rest.splice(at < 0 ? rest.length : at + (after ? 1 : 0), 0, key);
+  return rest;
+}
+
 /** Moves pin `key` just before or after `target`. */
 export function placeAt(shown: readonly string[], key: string, target: string, after: boolean) {
   if (key === target) return;
-  const order = settled(pinLayout.get(), shown).order.filter((k) => k !== key);
-  const at = order.indexOf(target);
-  order.splice(at < 0 ? order.length : at + (after ? 1 : 0), 0, key);
-  pinLayout.set({ order });
+  pinLayout.set({ order: placed(settled(pinLayout.get(), shown).order, key, target, after) });
 }
 
 /** Moves pin `key` to the end. */

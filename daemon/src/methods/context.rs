@@ -44,6 +44,9 @@ pub(crate) async fn list(
     .await
 }
 
+/// The largest file the user added that `context/read` answers whole, as text.
+const MAX_ADDED_TEXT_BYTES: u64 = 512 * 1024;
+
 pub(crate) async fn read(
     context: &Context,
     params: ContextReadParams,
@@ -60,9 +63,28 @@ pub(crate) async fn read(
     let daemon = Arc::clone(&context.daemon);
     run_blocking(move || {
         let dir = context::ensure_dir(&daemon.data_dir, project).map_err(io_error(&name))?;
+        // What the user added can be as large, and of any type (0111).
+        let added = name.starts_with(context::FILES);
+        let not_text = || {
+            ErrorObject::invalid_params(format!(
+                "{name} isn't text of at most {} KiB; read it in slices with context/readBytes",
+                MAX_ADDED_TEXT_BYTES / 1024
+            ))
+        };
+        if added {
+            let (_, metadata) = context::open_file(&dir, &name).map_err(io_error(&name))?;
+            if metadata.len() > MAX_ADDED_TEXT_BYTES {
+                return Err(not_text());
+            }
+        }
         let (bytes, metadata) = context::read_file(&dir, &name).map_err(io_error(&name))?;
-        let text = String::from_utf8(bytes)
-            .map_err(|_| ErrorObject::internal_error(format!("{name} is not valid UTF-8 text")))?;
+        let text = String::from_utf8(bytes).map_err(|_| {
+            if added {
+                not_text()
+            } else {
+                ErrorObject::internal_error(format!("{name} is not valid UTF-8 text"))
+            }
+        })?;
         let writer = daemon.context.writer_of(project, &name);
         let file = context::context_file(&name, &metadata, writer);
         Ok(ContextReadResult {

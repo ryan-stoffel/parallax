@@ -3773,6 +3773,7 @@
   "Removed: {{text}}": "Вилучено: {{text}}",
   "rename": "перейменувати",
   "Rename": "Перейменувати",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Перейменуйте {{file}}, щоб додати його. Шлях задовгий або містить «:» чи «\\».",
   "Rename {{name}}": "Перейменувати {{name}}",
   "rename computer name local icon": "перейменувати комп’ютер назва локальний значок",
   "Rename orchestrator": "Перейменувати оркестратор",

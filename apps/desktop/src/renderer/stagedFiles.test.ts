@@ -23,6 +23,13 @@ test("addable leaves out a folder's hidden files, and says why a file or a folde
     problem: ".env is hidden, so agents can’t be given it.",
   });
   expect(addable([file("a/.DS_Store")], caps).problem).toBe("There are no files in that folder.");
+  // What plxd refuses: `files/` and the path are at most 255 bytes.
+  const long = "é".repeat(124);
+  const named = addable([file(`${long}x`), file(`${long}xy`), file("9:30.md"), file("a\\b")], caps);
+  expect(paths(named.files)).toEqual([`${long}x`]);
+  expect(named.problem).toBe(
+    `Rename ${long}xy to add it. Its path is too long, or has a “:” or “\\”.`,
+  );
   const many = Array.from({ length: MAX_FILES + 1 }, (_, i) => file(`a/${i}`));
   expect(addable(many, caps)).toEqual({
     files: [],
@@ -81,10 +88,31 @@ test("a dropped folder gives every file in it, however many reads that takes, bu
     items: dropped.map((e) => ({ kind: "file", webkitGetAsEntry: () => e })),
     files: [],
   } as unknown as DataTransfer;
-  expect(paths(await droppedFiles(data))).toEqual([
+  const { files, problem } = await droppedFiles(data);
+  expect(paths(files)).toEqual([
     "design/spec.md",
     "design/icons/a.svg",
     "design/icons/b.svg",
     "notes.md",
   ]);
+  expect(problem).toBeUndefined();
+});
+
+test("a dropped file that can't be read is left out and said, and the rest are added", async () => {
+  const entry = (name: string, readable: boolean) => ({
+    name,
+    isFile: true,
+    file: (done: (f: File) => void, fail: (e: Error) => void) =>
+      readable ? done(new File(["x"], name)) : fail(new Error("Permission denied")),
+  });
+  const data = {
+    items: [entry("locked.md", false), entry("notes.md", true)].map((e) => ({
+      kind: "file",
+      webkitGetAsEntry: () => e,
+    })),
+    files: [],
+  } as unknown as DataTransfer;
+  const { files, problem } = await droppedFiles(data);
+  expect(paths(files)).toEqual(["notes.md"]);
+  expect(problem).toBe("A file couldn't be read: Permission denied");
 });

@@ -3317,6 +3317,7 @@
   "Removed: {{text}}": "Đã xóa: {{text}}",
   "rename": "đổi tên rename",
   "Rename": "Đổi tên",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Đổi tên {{file}} để thêm tệp này. Đường dẫn quá dài hoặc có “:” hay “\\”.",
   "Rename {{name}}": "Đổi tên {{name}}",
   "rename computer name local icon": "đổi tên máy tính tên cục bộ biểu tượng rename computer name local icon",
   "Rename orchestrator": "Đổi tên bộ điều phối",

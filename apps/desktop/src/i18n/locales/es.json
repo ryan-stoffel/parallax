@@ -3621,6 +3621,7 @@
   "Removed: {{text}}": "Quitado: {{text}}",
   "rename": "renombrar",
   "Rename": "Renombrar",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Cambia el nombre de {{file}} para agregarlo. Su ruta es demasiado larga o contiene «:» o «\\».",
   "Rename {{name}}": "Renombrar {{name}}",
   "rename computer name local icon": "renombrar equipo nombre local icono",
   "Rename orchestrator": "Renombrar orquestador",

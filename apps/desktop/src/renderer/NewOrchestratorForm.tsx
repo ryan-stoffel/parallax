@@ -2,6 +2,7 @@ import { t } from "i18next";
 import { Paperclip } from "lucide-react";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
+import type { ConnectionState } from "../preload/bridge";
 import type {
   ChosenIcon,
   Orchestrator,
@@ -69,6 +70,7 @@ export function NewOrchestratorForm({
   onReview,
   onCancel,
   onCreated,
+  onOpen,
 }: {
   ref: Ref<NewOrchestratorHandle>;
   hosts: Host[];
@@ -88,6 +90,8 @@ export function NewOrchestratorForm({
   onCancel: () => void;
   /** It's made. `open` says to go to it, as when the user watched it finish. */
   onCreated: (hostId: string, orchestrator: Orchestrator, open: boolean) => void;
+  /** Opens one made earlier, from its notice, leaving what the form has now. */
+  onOpen: (hostId: string, orchestrator: Orchestrator) => void;
 }) {
   // A computer removed since it was chosen isn't one to create on.
   const workspace = given && hosts.some((h) => h.id === given.hostId) ? given : undefined;
@@ -115,7 +119,15 @@ export function NewOrchestratorForm({
 
   // The Workspace's host decides, since the orchestrator is made there. Without `orchestratorEdit`
   // its plxd would drop an icon, so none is shown or sent.
-  const connection = useShownConnection(workspace?.hostId ?? hostId);
+  const madeOn = workspace?.hostId ?? hostId;
+  const now = useShownConnection(madeOn);
+  // While it's disconnected, the form keeps the fields it had and waits, rather than make one
+  // without what's in them.
+  const last = useRef<{ hostId: string; connection: ConnectionState }>(undefined);
+  if (now?.status === "connected") last.current = { hostId: madeOn, connection: now };
+  const connection = last.current?.hostId === madeOn ? last.current.connection : now;
+  const offline = now !== undefined && now.status !== "connected";
+  const hostName = hosts.find((h) => h.id === madeOn)?.name ?? "";
   const capabilities = connection?.status === "connected" ? connection.capabilities : {};
   const iconable = "orchestratorEdit" in capabilities;
   const maxImageBytes = iconImageBytes(connection);
@@ -153,13 +165,13 @@ export function NewOrchestratorForm({
     },
   }));
 
-  const stage = (more: StagedFile[]) => {
-    if (!caps || more.length === 0) return;
+  const stage = (more: StagedFile[], unread?: string) => {
+    if (!caps || (more.length === 0 && !unread)) return;
     const { files: ok, problem } = addable(more, caps);
     const { fresh, clashing: asks } = sorted(files, ok);
     setFiles((all) => withFiles(all, fresh));
     setClashing((all) => withFiles(all, asks));
-    setProblem(problem);
+    setProblem(problem ?? unread);
   };
   const resolve = (clashes: StagedFile[], replace: boolean) => {
     if (replace) setFiles((all) => withFiles(all, clashes));
@@ -248,7 +260,7 @@ export function NewOrchestratorForm({
       : undefined;
   };
 
-  const ready = !!workspace && !!name && !busy && clashing.length === 0;
+  const ready = !!workspace && !!name && !busy && !offline && clashing.length === 0;
   const submit = async () => {
     if (!ready || !workspace) return;
     setError(undefined);
@@ -285,7 +297,7 @@ export function NewOrchestratorForm({
         title: t("{{name}} is ready", { name }),
         action: {
           label: t("Open thread"),
-          run: () => onCreated(at.hostId, at.orchestrator, true),
+          run: () => onOpen(at.hostId, at.orchestrator),
         },
       });
   };
@@ -458,13 +470,21 @@ export function NewOrchestratorForm({
           )}
         </div>
         <div className="flex min-h-14 shrink-0 items-center gap-2 border-t border-border px-5 py-3">
-          {error && (
-            <p
-              role="alert"
-              className="mr-2 max-h-24 min-w-0 flex-1 overflow-y-auto text-meta text-danger"
-            >
-              {error}
-            </p>
+          {(error || (offline && !busy)) && (
+            <div className="mr-2 max-h-24 min-w-0 flex-1 overflow-y-auto text-meta">
+              {error && (
+                <p role="alert" className="text-danger">
+                  {error}
+                </p>
+              )}
+              {offline && !busy && (
+                <p role="status" className="text-muted-foreground">
+                  {now.status === "connecting"
+                    ? t("Reconnecting to {{name}}…", { name: hostName })
+                    : t("{{name}} isn't connected.", { name: hostName })}
+                </p>
+              )}
+            </div>
           )}
           {made && !busy ? (
             <Button

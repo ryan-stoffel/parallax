@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Kaldırıldı: {{text}}",
   "rename": "yeniden adlandır",
   "Rename": "Yeniden adlandır",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "{{file}} dosyasını eklemek için yeniden adlandırın. Yolu çok uzun veya “:” ya da “\\” içeriyor.",
   "Rename {{name}}": "{{name}} öğesini yeniden adlandır",
   "rename computer name local icon": "yeniden adlandır bilgisayar adı yerel simge",
   "Rename orchestrator": "Orkestratörü yeniden adlandır",

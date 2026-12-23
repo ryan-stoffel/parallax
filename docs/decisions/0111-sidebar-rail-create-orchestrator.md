@@ -50,7 +50,7 @@ Files need two methods, behind `orchestratorFiles`:
 
 | Method | What it does |
 | --- | --- |
-| `context/addFile` | Moves a file `host/upload` saved into the orchestrator's `files/`, at a path the client picks |
+| `context/addFile` | Copies a file `host/upload` saved into the orchestrator's `files/`, at a path the client picks |
 | `context/removeFile` | Deletes one from `files/` |
 
 plxd refuses a path outside `files/`, a hidden name, and a file over 256 MiB. The agents are told the files' names and where they are, not their contents.

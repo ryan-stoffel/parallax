@@ -3469,6 +3469,7 @@
   "Removed: {{text}}": "Verwijderd: {{text}}",
   "rename": "naam wijzigen",
   "Rename": "Naam wijzigen",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "Hernoem {{file}} om het toe te voegen. Het pad is te lang of bevat ‘:’ of ‘\\’.",
   "Rename {{name}}": "Naam van {{name}} wijzigen",
   "rename computer name local icon": "naam wijzigen computer naam lokaal pictogram rename name local icon",
   "Rename orchestrator": "Naam van orchestrator wijzigen",

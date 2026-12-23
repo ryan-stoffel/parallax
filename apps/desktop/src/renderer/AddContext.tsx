@@ -86,7 +86,10 @@ export function AddContext({
  * Makes an element take files dropped on it: spread `drop` on it, and draw `over` while files are
  * held over it. A drop of anything else, such as text, is left alone.
  */
-export function useFileDrop(onAdd: (files: StagedFile[]) => void, enabled = true) {
+export function useFileDrop(
+  onAdd: (files: StagedFile[], problem?: string) => void,
+  enabled = true,
+) {
   const [over, setOver] = useState(false);
   const has = (e: DragEvent) => enabled && e.dataTransfer.types.includes("Files");
   return {
@@ -105,7 +108,7 @@ export function useFileDrop(onAdd: (files: StagedFile[]) => void, enabled = true
         if (!has(e)) return;
         e.preventDefault();
         setOver(false);
-        void droppedFiles(e.dataTransfer).then(onAdd);
+        void droppedFiles(e.dataTransfer).then(({ files, problem }) => onAdd(files, problem));
       },
     },
   };

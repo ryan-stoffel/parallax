@@ -380,6 +380,10 @@ export function NewThreadPicker({
               dialog.current?.close();
               onOrchestrator(hostId, orchestrator);
             }}
+            onOpen={(hostId, orchestrator) => {
+              dialog.current?.close();
+              onOrchestrator(hostId, orchestrator);
+            }}
           />
         </div>
       )}

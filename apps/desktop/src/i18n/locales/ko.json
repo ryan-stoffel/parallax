@@ -3317,6 +3317,7 @@
   "Removed: {{text}}": "제거됨: {{text}}",
   "rename": "이름 바꾸기",
   "Rename": "이름 바꾸기",
+  "Rename {{file}} to add it. Its path is too long, or has a “:” or “\\”.": "{{file}}을(를) 추가하려면 이름을 바꾸세요. 경로가 너무 길거나 ‘:’ 또는 ‘\\’가 들어 있습니다.",
   "Rename {{name}}": "{{name}} 이름 바꾸기",
   "rename computer name local icon": "이름 바꾸기 컴퓨터 이름 로컬 아이콘",
   "Rename orchestrator": "오케스트레이터 이름 바꾸기",
