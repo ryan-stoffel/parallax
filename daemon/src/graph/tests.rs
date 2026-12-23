@@ -47,6 +47,7 @@ fn started(turn_id: Option<TurnId>, text: &str) -> AgentOutputItem {
         threads: Vec::new(),
         computers: Vec::new(),
         remote_threads: Vec::new(),
+        models: Vec::new(),
     }
 }
 

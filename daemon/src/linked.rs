@@ -430,6 +430,7 @@ async fn start_thread(
             threads: params.threads,
             computers: Vec::new(),
             remote_threads: Vec::new(),
+            models: Vec::new(),
             // As a thread the user starts there: full Claude Code, asking that computer's app.
             approvals: true,
             checkout: params.workspace == PeerWorkspace::Checkout,

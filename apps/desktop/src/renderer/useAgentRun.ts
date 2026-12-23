@@ -264,19 +264,20 @@ export function useAgentRun(hostId: string, runId: string, opening: boolean): Ag
       images: PromptImage[] = [],
       threads: string[] = [],
       delivery?: AgentDelivery,
-      { computers = [], remoteThreads = [] }: Mentions = {},
+      { computers = [], remoteThreads = [], models = [] }: Mentions = {},
     ) => {
       const turnId = uuidv7();
       setSent((prev) =>
-        new Map(prev).set(turnId, { text, images, threads, computers, remoteThreads }),
+        new Map(prev).set(turnId, { text, images, threads, computers, remoteThreads, models }),
       );
       const attached = {
         ...(images.length > 0 && { images }),
         ...(threads.length > 0 && { threads }),
       };
-      // `message.dispatch` has no field for what `mentions` names, and `agent/send` does (0101).
+      // `message.dispatch` has no field for what `mentions` names, and `agent/send` does (0101,
+      // 0110).
       const answer =
-        computers.length > 0 || remoteThreads.length > 0
+        computers.length > 0 || remoteThreads.length > 0 || models.length > 0
           ? await window.parallax.request(hostId, "agent/send", {
               runId,
               turnId,
@@ -285,6 +286,7 @@ export function useAgentRun(hostId: string, runId: string, opening: boolean): Ag
               ...attached,
               ...(computers.length > 0 && { computers }),
               ...(remoteThreads.length > 0 && { remoteThreads }),
+              ...(models.length > 0 && { models }),
               ...(delivery && { delivery }),
             })
           : await window.parallax.request(hostId, "orchestration/dispatch", {

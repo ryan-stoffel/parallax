@@ -588,6 +588,7 @@ pub(crate) async fn start(
         threads,
         computers,
         remote_threads,
+        models,
         notify,
         naming,
     } = params;
@@ -623,6 +624,7 @@ pub(crate) async fn start(
             threads,
             computers,
             remote_threads,
+            models,
         },
         account,
         orchestrator_thread: None,

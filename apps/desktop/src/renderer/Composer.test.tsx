@@ -6,7 +6,12 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 
 import type { ConnectionState, ParallaxBridge } from "../preload/bridge";
-import type { AgentRun, PromptImage, PullRequest } from "../protocol/generated/protocol";
+import type {
+  AgentRun,
+  PromptImage,
+  ProviderInfo,
+  PullRequest,
+} from "../protocol/generated/protocol";
 import { Composer, type ComposerProps } from "./Composer";
 import type { ImageCaps } from "./images";
 import { PullRequestsContext } from "./Mention";
@@ -19,6 +24,7 @@ import {
   setBehaviorPrefs,
   setChatPrefs,
 } from "./prefs";
+import { loadProviders } from "./providers";
 import type { PullRequests } from "./PullRequests";
 import type { AttachThreads } from "./threadContext";
 import { dragThread } from "./threadDrag";
@@ -622,7 +628,12 @@ const withMenus = async (
   pullRequests?: PullRequests,
 ) => {
   request.mockClear();
-  window.parallax = { platform: "darwin", request } as Partial<ParallaxBridge> as ParallaxBridge;
+  window.parallax = {
+    platform: "darwin",
+    request,
+    onConnectionState: () => () => {},
+    connectionState: () => new Promise(() => {}),
+  } as Partial<ParallaxBridge> as ParallaxBridge;
   const runId = `run-${++runs}`;
   const composer = render(
     onSend,
@@ -827,6 +838,239 @@ test("a sidebar row dropped on the box attaches its thread once, but not another
   await without.type("@flaky");
   expect(chips()).toEqual([]);
   expect(request).not.toHaveBeenCalledWith("local", "thread/search", expect.anything());
+});
+
+// A host offering `models`, as `[instance, model]`, for naming them with `@` (0110).
+const offering = async (hostId: string, ...models: [string, string][]) => {
+  const providers = [...new Set(models.map(([id]) => id))].map((id) => ({
+    instance: { id, kind: "codex", name: id, enabled: true, args: [], env: [], models: [] },
+    installed: true,
+    models: models.filter((m) => m[0] === id).map((m) => ({ id: m[1].toLowerCase(), name: m[1] })),
+    permissions: [],
+    efforts: false,
+    orchestrator: false,
+  })) as unknown as ProviderInfo[];
+  request.mockResolvedValueOnce({ logId: "log-1", result: { providers } } as never);
+  window.parallax = { platform: "darwin", request } as Partial<ParallaxBridge> as ParallaxBridge;
+  await loadProviders(hostId, true);
+};
+/** The composer on `hostId`, whose plxd takes models. */
+const naming = (hostId: string): Partial<ComposerProps> => ({
+  hostId,
+  attach: { ...hostThreads("run-self"), hostId, models: true },
+  menus: { hostId, repo: "r" },
+});
+const modelChips = () =>
+  [...document.querySelectorAll('.composer-shell [data-chip="modelRef"]')].map((c) =>
+    c.querySelector("[title]")!.getAttribute("title")!,
+  );
+
+test("@ finds a model by its name, spaces and all, and names it as a chip and beside the text (0110)", async () => {
+  await offering(
+    "m1",
+    ["claude", "Fable 5.2"],
+    ["codex", "GPT 6.3 Astra"],
+    ["codex", "GPT 6 Luna"],
+  );
+  const onSend = vi.fn(async () => undefined);
+  const { box, type, press, rerender } = await withMenus(onSend, naming("m1"));
+  await type("Have @gpt 6.3");
+  expect(options()[0]).toBe("GPT 6.3 Astra");
+  await press("Enter");
+  await settle();
+  expect(onSend).not.toHaveBeenCalled();
+  expect(modelChips()).toEqual(["Model: GPT 6.3 Astra"]);
+  await type("review it and @gpt 6.3 astra");
+  await press("Enter");
+  await settle();
+  // A space after what isn't a model's name closes the menu, so Enter sends.
+  await type("agree @fable please");
+  expect(options()).toEqual([]);
+  await press("Enter");
+  expect(onSend).toHaveBeenCalledWith(
+    'Have @"GPT 6.3 Astra" review it and @"GPT 6.3 Astra" agree @fable please',
+    expect.anything(),
+    [],
+    [],
+    {
+      computers: [],
+      remoteThreads: [],
+      models: [{ backend: "codex", model: "gpt 6.3 astra", name: "GPT 6.3 Astra" }],
+    },
+  );
+
+  // A plxd that can't take them lists none.
+  rerender({ attach: { ...naming("m1").attach!, models: false } });
+  act(() => void box.editor!.commands.clearContent(true));
+  await type("@gpt");
+  expect(options()).not.toContain("GPT 6.3 Astra");
+});
+
+test("a space after an @ lets Enter send, until the arrows pick a model, and a click still does (0110)", async () => {
+  await offering("m6", ["claude", "Fable 5.2"], ["codex", "GPT 6.3 Astra"]);
+  const onSend = vi.fn(async () => undefined);
+  const { box, type, press } = await withMenus(onSend, naming("m6"));
+  const highlighted = () => document.querySelector('[role="option"][aria-selected="true"]');
+  await type("thanks @claude");
+  expect(highlighted()?.textContent).toContain("Fable 5.2");
+  await type(" ");
+  // The menu stays, with nothing for Enter to pick, wherever the pointer is.
+  expect(options()[0]).toBe("Fable 5.2");
+  act(
+    () =>
+      void document
+        .querySelector('[role="option"]')!
+        .dispatchEvent(new MouseEvent("mousemove", { bubbles: true })),
+  );
+  expect(highlighted()).toBeNull();
+  expect(box.getAttribute("aria-activedescendant")).toBeNull();
+  await press("Tab");
+  expect(modelChips()).toEqual([]);
+  await press("Enter");
+  expect(onSend).toHaveBeenCalledWith("thanks @claude", expect.anything(), [], []);
+
+  await type("ask @claude ");
+  await press("ArrowDown");
+  expect(highlighted()?.textContent).toContain("Fable 5.2");
+  await press("Enter");
+  await settle();
+  expect(modelChips()).toEqual(["Model: Fable 5.2"]);
+  await type("@claude ");
+  await act(
+    async () =>
+      void document
+        .querySelector('[role="option"]')!
+        .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })),
+  );
+  await settle();
+  expect(modelChips()).toHaveLength(2);
+  expect(onSend).toHaveBeenCalledTimes(1);
+});
+
+test("a model chip is deleted whole by Backspace, and copies and pastes as itself (0110)", async () => {
+  await offering("m7", ["codex", "GPT 6.3 Astra"]);
+  const { box, type, press, paste } = await withMenus(vi.fn(), naming("m7"));
+  await type("@astra");
+  await press("Enter");
+  await settle();
+  act(() => void box.editor!.commands.selectAll());
+  const data = new DataTransfer();
+  act(
+    () =>
+      void box.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true })),
+  );
+  expect(data.getData("text/plain").trim()).toBe('@"GPT 6.3 Astra"');
+  // Just after the chip, ahead of the space it left.
+  act(() => void box.editor!.commands.focus(2));
+  await press("Backspace");
+  await settle();
+  expect(modelChips()).toEqual([]);
+  expect(box.editor!.getText().trim()).toBe("");
+  await paste([], {
+    "text/plain": data.getData("text/plain"),
+    "text/html": data.getData("text/html"),
+  });
+  await settle();
+  expect(modelChips()).toEqual(["Model: GPT 6.3 Astra"]);
+  const attrs = { backend: "codex", model: "gpt 6.3 astra", name: "GPT 6.3 Astra", kind: "codex" };
+  expect(JSON.stringify(box.editor!.getJSON())).toContain(JSON.stringify(attrs));
+});
+
+test("a model chip is dimmed where plxd takes no models, and goes as text (0110)", async () => {
+  await offering("m8", ["codex", "GPT 6.3 Astra"]);
+  const onSend = vi.fn(async () => undefined);
+  const { type, press, rerender } = await withMenus(onSend, naming("m8"));
+  await type("@astra");
+  await press("Enter");
+  await settle();
+  rerender({ attach: { ...naming("m8").attach!, models: false } });
+  await settle();
+  const asText = ["GPT 6.3 Astra can't be asked here, so its name goes as plain text."];
+  expect(modelChips()).toEqual(asText);
+  rerender({ inlineFiles: true });
+  await settle();
+  expect(modelChips()).toEqual(asText);
+  await press("Enter");
+  expect(onSend).toHaveBeenCalledWith('@"GPT 6.3 Astra"', expect.anything(), [], []);
+});
+
+test("two accounts' model that is one on the draft's new computer goes once, by one name (0110)", async () => {
+  await offering("m9", ["a", "Astra"], ["b", "Astra"]);
+  await offering("m10", ["c", "Astra"]);
+  const onSend = vi.fn(async () => undefined);
+  const { type, press, rerender } = await withMenus(onSend, naming("m9"));
+  await type("@astra");
+  await press("Enter");
+  await type("and @astra");
+  await press("ArrowDown");
+  await press("Enter");
+  await settle();
+  expect(modelChips()).toEqual(["Model: Astra (a)", "Model: Astra (b)"]);
+  rerender(naming("m10"));
+  await settle();
+  expect(modelChips()).toEqual(["Model: Astra", "Model: Astra"]);
+  await press("Enter");
+  expect(onSend).toHaveBeenCalledWith('@"Astra" and @"Astra"', expect.anything(), [], [], {
+    computers: [],
+    remoteThreads: [],
+    models: [{ backend: "c", model: "astra", name: "Astra" }],
+  });
+});
+
+test("a named model the draft's new computer can't run is dimmed and goes as text (0110)", async () => {
+  await offering("m2", ["codex", "GPT 6.3 Astra"], ["claude", "Fable 5.2"]);
+  await offering("m3", ["work", "Fable 5.2"]);
+  const onSend = vi.fn(async () => undefined);
+  const { type, press, rerender } = await withMenus(onSend, naming("m2"));
+  await type("@astra");
+  await press("Enter");
+  await type("@fable");
+  await press("Enter");
+  await settle();
+  rerender(naming("m3"));
+  await settle();
+  expect(modelChips()).toEqual([
+    "GPT 6.3 Astra can't be asked here, so its name goes as plain text.",
+    "Model: Fable 5.2",
+  ]);
+  await press("Enter");
+  expect(onSend).toHaveBeenCalledWith('@"GPT 6.3 Astra" @"Fable 5.2"', expect.anything(), [], [], {
+    computers: [],
+    remoteThreads: [],
+    models: [{ backend: "work", model: "fable 5.2", name: "Fable 5.2" }],
+  });
+});
+
+test("a stopped prompt comes back with its models as chips (0110)", async () => {
+  await offering("m5", ["codex", "GPT 6.3 Astra"]);
+  const model = { backend: "codex", model: "gpt 6.3 astra", name: "GPT 6.3 Astra" };
+  await withMenus(vi.fn(), {
+    ...naming("m5"),
+    onStop: async () => undefined,
+    unanswered: {
+      text: 'Ask @"GPT 6.3 Astra" and @"GPT 6.3 Astra"',
+      images: async () => [],
+      mentions: { models: [model] },
+    },
+  });
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click(),
+  );
+  await settle();
+  expect(modelChips()).toEqual(["Model: GPT 6.3 Astra", "Model: GPT 6.3 Astra"]);
+});
+
+test("a message names at most eight models (0110)", async () => {
+  const names = Array.from({ length: 9 }, (_, i) => `Model ${i + 1}`);
+  await offering("m4", ...names.map((name): [string, string] => ["codex", name]));
+  const { type, press } = await withMenus(vi.fn(), naming("m4"));
+  for (const name of names) {
+    await type(`@${name}`);
+    await press("Enter");
+    await settle();
+  }
+  expect(modelChips()).toHaveLength(8);
+  expect(notices.textContent).toContain("A message names at most 8 models.");
 });
 
 test("scrolled up from the end, an empty box steps back until it's focused or holds text", async () => {

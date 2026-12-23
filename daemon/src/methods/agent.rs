@@ -90,6 +90,7 @@ pub(crate) async fn send(
     check_message("text", &params.text, &params.images)?;
     params.threads = agents::attached::check(&context.daemon, params.threads).await?;
     agents::attached::check_mentions(&params.computers, &params.remote_threads)?;
+    params.models = agents::attached::check_models(params.models)?;
     let run = context
         .detached(|daemon| agents::send(daemon, params))
         .await?;
@@ -117,6 +118,7 @@ pub(super) fn plain_message(
         threads: Vec::new(),
         computers: Vec::new(),
         remote_threads: Vec::new(),
+        models: Vec::new(),
         from,
         delivery: None,
     }

@@ -172,6 +172,7 @@ async fn act(
                 threads,
                 computers: Vec::new(),
                 remote_threads: Vec::new(),
+                models: Vec::new(),
                 from: None,
                 delivery: None,
             };

@@ -23,6 +23,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::agent::ModelRef;
 use crate::id::uuid_v7_id;
 use crate::peer::RemoteThreadRef;
 use crate::{
@@ -661,6 +662,12 @@ pub struct ThreadStartParams {
     /// a long one costs nothing until then. Otherwise as `computers`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_threads: Vec<RemoteThreadRef>,
+    /// Models the user named in the first message, behind `modelMentions` (0110). The agent is
+    /// told, ahead of the message, to have each do its part of the work as a child of its own.
+    /// `turnStarted` lists them, and `text` and the run's `prompt` leave them out. At most 8, not
+    /// counting repeats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelRef>,
     /// The model that names the thread once it has started (0058), behind `threadNaming`. plxd
     /// asks it for a title and a branch name from `prompt`, then sets the title unless the thread
     /// has one by then, and renames the worktree's branch while it has no upstream, reporting it

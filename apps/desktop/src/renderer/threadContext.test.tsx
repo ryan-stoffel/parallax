@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
+import type { ParallaxBridge } from "../preload/bridge";
 import { emptyThreads, type ThreadsState } from "./threads";
 import { SentText, ThreadLinksContext, type OtherComputer } from "./threadContext";
 
@@ -119,4 +120,17 @@ test("a title with a quote or a skill-like word is a chip, and one the text neve
   expect(lead.textContent).toBe("Upload teston build-boxhello");
   act(() => lead.querySelector("button")!.click());
   expect(openOther).toHaveBeenCalledWith("account:box", "far");
+});
+
+test("a named model is a chip with its provider's logo wherever its name is, and leads when the text never names it (0110)", () => {
+  window.parallax = {
+    onConnectionState: () => () => {},
+    connectionState: () => new Promise(() => {}),
+  } as Partial<ParallaxBridge> as ParallaxBridge;
+  const astra = { backend: "codex", model: "gpt-6.3-astra", name: "GPT 6.3 Astra" };
+  const fable = { backend: "claude", model: "claude-fable-5-2", name: "Fable 5.2" };
+  const div = render('ask @"GPT 6.3 Astra", then @"GPT 6.3 Astra" again', { models: [astra] });
+  expect(div.textContent).toBe("ask GPT 6.3 Astra, then GPT 6.3 Astra again");
+  expect(div.querySelectorAll('[title="Model: GPT 6.3 Astra"] svg')).toHaveLength(2);
+  expect(render("hello", { models: [fable] }).textContent).toBe("Fable 5.2hello");
 });

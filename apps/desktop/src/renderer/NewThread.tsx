@@ -24,7 +24,8 @@ import {
   type Candidate,
 } from "./loadBalancer";
 import { uploadBytes } from "./uploads";
-import type { RunOptions } from "./models";
+import { useCatalog, type RunOptions } from "./models";
+import { listedProviders, loadProviders } from "./providers";
 import { dismiss, notify, update } from "./notifications";
 import { newThreadPrefs, useRepoPrefs } from "./prefs";
 import { RefMenu } from "./RefMenu";
@@ -298,6 +299,8 @@ export function NewThread({
     askForAccount = true,
   ): Promise<string | undefined> => {
     const error = await start(attempt);
+    // Its retry and Continue would start it, and the models it names, on the computer picked since.
+    if (error && where.current.hostId !== hostId) return describeError(error);
     failed.current = error ? attempt : undefined;
     if (!error) {
       onStarted(attempt.runId, attempt.background);
@@ -480,18 +483,45 @@ export function NewThread({
   const hostName = (id: string) => hosts.find((h) => h.id === id)?.name ?? t("that computer");
   // The computer the thread runs on as far as the user can tell: the one picked, while it's set up.
   const shownHostId = moving?.hostId ?? asking?.hostId ?? hostId;
+  const catalog = useCatalog(hostId);
+  // What asking a computer for its providers came to, for a held send: `error` says why it couldn't.
+  const [asked, setAsked] = useState<{ hostId: string; error: string | undefined }>();
   // A held send goes once the move is over, from this render's props: the new computer's.
   useEffect(() => {
     if (!held || moving || asking) return;
     if (arriving && !groups.some((g) => g.id === arriving)) return;
+    const [, options, images, threads, background, mentions] = held.send;
+    // A failed move's notification says why.
+    let failure = moveFailed ? "" : undefined;
+    // The models it names go as this computer runs them (0110), which its providers say.
+    const takesModels = connected && "modelMentions" in connection.capabilities;
+    if (mentions?.movedTo && failure === undefined) {
+      if (!connection) return;
+      if (takesModels && !catalog.instances.length && !listedProviders(hostId)) {
+        failure = asked?.hostId === hostId ? asked.error : undefined;
+        if (failure === undefined) {
+          void loadProviders(hostId).then((error) => setAsked({ hostId, error }));
+          return;
+        }
+      }
+    }
     setHeld(undefined);
     setArriving(undefined);
-    if (moveFailed) {
-      // A notification says why.
+    setAsked(undefined);
+    if (failure !== undefined) {
       setStarting(undefined);
       opening.current = false;
-      held.done("");
-    } else void send(...held.send).then(held.done);
+      held.done(failure);
+      return;
+    }
+    if (!mentions?.movedTo) return void send(...held.send).then(held.done);
+    const { models: _, movedTo, ...rest } = mentions;
+    const there = movedTo(takesModels && catalog.instances.length ? catalog : undefined);
+    void send(there.text, options, images, threads, background, {
+      ...rest,
+      // Left out when there are none, as the box's are, so a retry from it is the same start.
+      ...(there.models.length > 0 && { models: there.models }),
+    }).then(held.done);
   });
 
   // The Load Balancer (0101): a new draft starts on it, and its pick holds for the draft until a

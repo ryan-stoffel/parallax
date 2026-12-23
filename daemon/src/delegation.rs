@@ -313,6 +313,19 @@ fn inherit(
     })
 }
 
+/// Whether run `owner`, in `scope`, may delegate a task into its workspace as [`claim`] checks it,
+/// before or after `owner` is recorded. One that can't starts children with `thread_launch`.
+pub(crate) fn can_delegate(
+    db: &Store,
+    owner: RunId,
+    scope: ScopeId,
+) -> Result<bool, parallax_store::StoreError> {
+    let writes = db
+        .get_run(owner.into())?
+        .is_none_or(|row| row.fields.policy != agents::NO_WRITE);
+    Ok(writes && db.get_repo(scope.into())?.is_some())
+}
+
 /// Checks that `owner` can share its workspace with new thread `run_id`, and records its lineage
 /// unless a retry did: the owner's row, its repo entry, and whether this inserted it. The
 /// lineage names the worktree's owner, which is `owner`'s own owner when it shares one too.
