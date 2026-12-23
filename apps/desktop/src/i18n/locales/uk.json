@@ -450,7 +450,7 @@
   "{{minutes}} min": "{{minutes}} хв",
   "{{minutes}}m": "{{minutes}} хв",
   "{{minutes}}m {{seconds}}s": "{{minutes}} хв {{seconds}} с",
-  "{{model}} isn't available on this computer, so it won't be asked.": "Модель {{model}} недоступна на цьому комп’ютері, тому запит їй не надійде.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "До моделі {{model}} тут не можна звернутися, тому її назва надішлеться звичайним текстом.",
   "{{name}} · {{used}}% used": "{{name}} · використано {{used}}%",
   "{{name}} actions": "Дії: {{name}}",
   "{{name}} and {{count}} others_one": "{{name}} та ще {{count}}",

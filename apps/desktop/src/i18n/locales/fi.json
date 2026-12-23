@@ -268,7 +268,7 @@
   "{{minutes}} min": "{{minutes}} min",
   "{{minutes}}m": "{{minutes}} min",
   "{{minutes}}m {{seconds}}s": "{{minutes}} min {{seconds}} s",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} ei ole käytettävissä tällä tietokoneella, joten siltä ei kysytä.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "Mallilta {{model}} ei voi kysyä täällä, joten sen nimi lähetetään pelkkänä tekstinä.",
   "{{name}} · {{used}}% used": "{{name}} · {{used}} % käytetty",
   "{{name}} actions": "{{name}}-toiminnot",
   "{{name}} and {{count}} others_one": "{{name}} ja {{count}} muu",

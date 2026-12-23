@@ -7,7 +7,9 @@ import {
   instanceModels,
   modelsFor,
   nameModel,
-  runsNamed,
+  refsOf,
+  sentModels,
+  stillNamed,
   typingModel,
   type NamedModel,
 } from "./models";
@@ -266,7 +268,7 @@ const accounts = catalogOf(
     ),
     ...["codex", "codex-2"].map((id) =>
       info(
-        { id, name: id === "codex" ? "Codex" : "Codex 2" },
+        { id, kind: "codex", name: id === "codex" ? "Codex" : "Codex 2" },
         {
           account: `${id}@example.com`,
           models: [
@@ -314,22 +316,60 @@ test("a named model says whose it is when another account offers it, never by em
   expect(nameModel(accounts, fable!, [named]).name).toBe("Fable 5.2 (claude)");
 });
 
-test("a named model runs on its account, on another of its kind where it's missing, or not at all", () => {
-  const named = (backend: string, model: string, kind: string): NamedModel => ({
-    backend,
-    model,
-    name: "It",
-    kind,
-  });
-  expect(runsNamed(accounts, named("codex-2", "gpt-6-luna", "acp"))?.backend).toBe("codex-2");
-  expect(runsNamed(accounts, named("work", "gpt-6-luna", "acp"))).toEqual({
-    backend: "codex",
-    model: "gpt-6-luna",
-    name: "It",
-  });
-  expect(runsNamed(accounts, named("work", "gpt-6-luna", "claude"))).toBeUndefined();
-  expect(runsNamed(accounts, named("claude", "gone", "claude"))).toBeUndefined();
+const named = (backend: string, model: string, kind: string, name = "It"): NamedModel => ({
+  backend,
+  model,
+  name,
+  kind,
+});
+
+test("a named model runs on its account, on another of its provider where it's missing, or not at all", () => {
+  const backendOf = (...n: Parameters<typeof named>) =>
+    refsOf(sentModels(accounts, [named(...n)]))[0]?.backend;
+  expect(backendOf("codex-2", "gpt-6-luna", "codex")).toBe("codex-2");
+  expect(backendOf("work", "gpt-6-luna", "codex")).toBe("codex");
+  expect(backendOf("work", "gpt-6-luna", "claude")).toBeUndefined();
+  expect(backendOf("claude", "gone", "claude")).toBeUndefined();
   // Before the host's providers load, it's taken to have it.
   const loading = catalogOf("naming", [], {}, []);
-  expect(runsNamed(loading, named("work", "gone", "claude"))?.backend).toBe("work");
+  expect(refsOf(sentModels(loading, [named("work", "gone", "claude")]))).toHaveLength(1);
+  // A host that takes no models gets none.
+  expect(refsOf(sentModels(undefined, [named("codex", "gpt-6-luna", "codex")]))).toEqual([]);
+});
+
+test("an agent added over ACP doesn't stand in for another with the same model", () => {
+  const gemini = info({ id: "gemini", name: "Gemini" }, { models: [{ id: "auto", name: "Auto" }] });
+  const host = catalogOf("acp", [gemini], {}, []);
+  expect(refsOf(sentModels(host, [named("kimi", "auto", "acp")]))).toEqual([]);
+  expect(refsOf(sentModels(host, [named("gemini", "auto", "acp")]))).toHaveLength(1);
+});
+
+test("two named models that are one on this host go out once, under one name of its own", () => {
+  const one = catalogOf(
+    "one",
+    [
+      info(
+        { id: "main", kind: "codex", name: "Codex" },
+        { models: [{ id: "astra", name: "Astra" }] },
+      ),
+    ],
+    {},
+    [],
+  );
+  const [a, b] = ["a", "b"].map((id) => named(id, "astra", "codex", `Astra (${id})`));
+  const sent = sentModels(one, [a!, b!]);
+  const astra = { backend: "main", model: "astra", name: "Astra" };
+  expect(refsOf(sent)).toEqual([astra]);
+  expect([...sent.values()]).toEqual([astra, astra]);
+  // One keeping its own account keeps its name, and another that goes as text keeps it too.
+  const gone = named("x", "gone", "claude", "Astra");
+  expect(refsOf(sentModels(one, [gone, a!]))[0]!.name).toBe("Astra (main)");
+  expect(refsOf(sentModels(one, [a!, named("main", "astra", "codex", "Mine")]))).toEqual([
+    { ...astra, name: "Mine" },
+  ]);
+});
+
+test("an edit keeps the models its text still names", () => {
+  const models = [named("a", "a", "codex", "A"), named("b", "b", "codex", "B")];
+  expect(stillNamed('Ask @"B" and A', models)).toEqual([models[1]]);
 });

@@ -30,7 +30,7 @@ import type {
 } from "../protocol/generated/protocol";
 import { describeError } from "./errors";
 import type { Host } from "./hosts";
-import type { RunOptions } from "./models";
+import type { Catalog, RunOptions } from "./models";
 import { slugify } from "./naming";
 import { newThreadPrefs } from "./prefs";
 import { isRunning, trackApprovals, updateRun, type ApprovalsByRun } from "./transcript";
@@ -43,6 +43,11 @@ export interface Mentions {
   remoteThreads?: RemoteThreadRef[];
   /** Models to hand part of the work to (0110). */
   models?: ModelRef[];
+  /**
+   * The text and models as they go on another computer, `catalog` being its own, or undefined for
+   * one that takes no models: for a send New Thread holds while it moves. Never sent.
+   */
+  movedTo?: (catalog: Catalog | undefined) => { text: string; models: ModelRef[] };
 }
 
 /** A host's orchestrators, repo entries, and normal threads (0017), and each thread's title and run. */

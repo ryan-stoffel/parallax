@@ -268,7 +268,7 @@
   "{{minutes}} min": "{{minutes}} λεπ.",
   "{{minutes}}m": "{{minutes}} λ.",
   "{{minutes}}m {{seconds}}s": "{{minutes}} λ. {{seconds}} δ.",
-  "{{model}} isn't available on this computer, so it won't be asked.": "Το {{model}} δεν είναι διαθέσιμο σε αυτόν τον υπολογιστή, οπότε δεν θα ερωτηθεί.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "Το {{model}} δεν μπορεί να ερωτηθεί εδώ, οπότε το όνομά του στέλνεται ως απλό κείμενο.",
   "{{name}} · {{used}}% used": "{{name}} · {{used}}% σε χρήση",
   "{{name}} actions": "Ενέργειες {{name}}",
   "{{name}} and {{count}} others_one": "{{name}} και {{count}} ακόμη",

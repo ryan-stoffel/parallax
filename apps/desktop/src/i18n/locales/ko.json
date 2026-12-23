@@ -177,7 +177,7 @@
   "{{minutes}} min": "{{minutes}}분",
   "{{minutes}}m": "{{minutes}}분",
   "{{minutes}}m {{seconds}}s": "{{minutes}}분 {{seconds}}초",
-  "{{model}} isn't available on this computer, so it won't be asked.": "이 컴퓨터에서 {{model}} 모델을 사용할 수 없어 요청하지 않습니다.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "여기서는 {{model}}에 요청할 수 없어 이름이 일반 텍스트로 전송됩니다.",
   "{{name}} · {{used}}% used": "{{name}} · {{used}}% 사용됨",
   "{{name}} actions": "{{name}} 작업",
   "{{name}} and {{count}} others_other": "{{name}} 외 {{count}}명",

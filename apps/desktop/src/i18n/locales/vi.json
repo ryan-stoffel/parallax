@@ -177,7 +177,7 @@
   "{{minutes}} min": "{{minutes}} phút",
   "{{minutes}}m": "{{minutes}} phút",
   "{{minutes}}m {{seconds}}s": "{{minutes}} phút {{seconds}} giây",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} không có trên máy tính này nên sẽ không được hỏi.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "Không thể hỏi {{model}} ở đây nên tên của nó được gửi dưới dạng văn bản thuần.",
   "{{name}} · {{used}}% used": "{{name}} · đã dùng {{used}}%",
   "{{name}} actions": "Thao tác {{name}}",
   "{{name}} and {{count}} others_other": "{{name}} và {{count}} người khác",

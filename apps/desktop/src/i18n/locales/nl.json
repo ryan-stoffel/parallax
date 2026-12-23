@@ -268,7 +268,7 @@
   "{{minutes}} min": "{{minutes}} min",
   "{{minutes}}m": "{{minutes}}m",
   "{{minutes}}m {{seconds}}s": "{{minutes}}m {{seconds}}s",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} is niet beschikbaar op deze computer en wordt dus niet gevraagd.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "{{model}} kan hier niet worden gevraagd, dus de naam wordt als platte tekst verstuurd.",
   "{{name}} · {{used}}% used": "{{name}} · {{used}}% gebruikt",
   "{{name}} actions": "Acties voor {{name}}",
   "{{name}} and {{count}} others_one": "{{name}} en {{count}} andere",

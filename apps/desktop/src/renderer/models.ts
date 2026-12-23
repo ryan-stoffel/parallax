@@ -10,8 +10,8 @@ import { instanceModels, models, type Model, type Provider } from "./catalog";
 import {
   accountLabel,
   discoveredAt,
-  instanceName,
   kindOf,
+  listedProviders,
   useLegacyProviders,
   useProviders,
 } from "./providers";
@@ -302,23 +302,78 @@ export function nameModel(catalog: Catalog, m: Model, others: readonly ModelRef[
         o.provider !== m.provider &&
         instanceIn(catalog, o.provider)?.kind === kind,
     ) || others.some((o) => o.name === m.name && (o.backend !== m.provider || o.model !== m.id));
-  const name = twin ? `${m.name} (${instanceName(m.provider) ?? m.provider})` : m.name;
+  const listed = listedProviders(catalog.hostId)?.providers;
+  const own = listed?.find((p) => p.instance.id === m.provider)?.instance.name;
+  const name = twin ? `${m.name} (${own ?? m.provider})` : m.name;
   return { backend: m.provider, model: m.id, name, kind };
 }
 
 /**
- * What runs `named` on `catalog`'s host: itself, or on a host without its account, the same model on
- * another of its kind. Undefined when the host has none, such as after New Thread moves to another
- * computer. A host whose providers haven't loaded is taken to have it.
+ * The model of `catalog`'s host that `named` is: itself, or on a host without its account, the same
+ * one on another of its provider. Agents added over ACP are each their own provider, so a model of
+ * one is no other's. Undefined when the host has none.
  */
-export function runsNamed(catalog: Catalog, named: NamedModel): ModelRef | undefined {
-  const { backend, model, name, kind } = named;
-  if (!catalog.instances.length) return { backend, model, name };
-  const same = catalog.known.filter((m) => m.id === model);
-  const found =
-    same.find((m) => m.provider === backend && instanceIn(catalog, backend)?.enabled) ??
-    catalog.models.find((m) => m.id === model && instanceIn(catalog, m.provider)?.kind === kind);
-  return found && { backend: found.provider, model, name };
+function runsNamed(catalog: Catalog, { backend, model, kind }: NamedModel): Model | undefined {
+  const same = (m: Model) => m.id === model && m.provider === backend;
+  return (
+    (instanceIn(catalog, backend)?.enabled ? catalog.known.find(same) : undefined) ??
+    (kind === "acp"
+      ? undefined
+      : catalog.models.find(
+          (m) => m.id === model && instanceIn(catalog, m.provider)?.kind === kind,
+        ))
+  );
 }
+
+/** What tells one model on one instance from the rest. */
+export const refKey = ({ backend, model }: Pick<ModelRef, "backend" | "model">) =>
+  `${backend}/${model}`;
+
+/** What each model a message names goes out as, by its `refKey`: undefined for one that can't. */
+export type SentModels = ReadonlyMap<string, ModelRef | undefined>;
+
+/**
+ * What `named`, a message's models in order, go out as on `catalog`'s host, whose text then calls
+ * each by its name here. New Thread's draft may have moved from another computer since they were
+ * named, so two may be one model there, and one may be under another account's name. No two models
+ * share a name, one that goes as text alone included. None go without a `catalog`: a host that
+ * takes none. A host whose providers haven't loaded is taken to have them all.
+ */
+export function sentModels(catalog: Catalog | undefined, named: readonly NamedModel[]): SentModels {
+  const sent = new Map<string, ModelRef | undefined>(named.map((n) => [refKey(n), undefined]));
+  if (!catalog) return sent;
+  if (!catalog.instances.length) {
+    for (const { backend, model, name } of named)
+      sent.set(refKey({ backend, model }), { backend, model, name });
+    return sent;
+  }
+  const found = named.map((n) => ({ n, runs: runsNamed(catalog, n) }));
+  const taken: ModelRef[] = found.filter((f) => !f.runs).map((f) => f.n);
+  const refs = new Map<string, ModelRef>();
+  // Those under their own account keep their names, so the moved ones go around them.
+  const moved = (f: (typeof found)[number]) => f.runs?.provider !== f.n.backend;
+  for (const { n, runs } of [...found].sort((a, b) => Number(moved(a)) - Number(moved(b)))) {
+    if (!runs) continue;
+    const at = { backend: runs.provider, model: runs.id };
+    let ref = refs.get(refKey(at));
+    if (!ref) {
+      const free = at.backend === n.backend && !taken.some((o) => o.name === n.name);
+      ref = { ...at, name: free ? n.name : nameModel(catalog, runs, taken).name };
+      refs.set(refKey(at), ref);
+      taken.push(ref);
+    }
+    sent.set(refKey(n), ref);
+  }
+  return sent;
+}
+
+/** `sent`'s models, once each, in the message's order. */
+export const refsOf = (sent: SentModels): ModelRef[] => [
+  ...new Set([...sent.values()].filter((ref) => ref !== undefined)),
+];
+
+/** Those of `models` that `text` still names, as after an edit: plxd asks nothing of the rest. */
+export const stillNamed = (text: string | undefined, models: ModelRef[] | undefined) =>
+  models?.filter((m) => text?.includes(`@"${m.name}"`));
 
 export { instanceModels, models, type Model, type Provider };

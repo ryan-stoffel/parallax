@@ -49,6 +49,15 @@ pub(crate) struct Attachments {
     pub models: Vec<ModelRef>,
 }
 
+impl Attachments {
+    /// Keeps the models `text` still names as `@"name"`, after an edit of the message: the agent is
+    /// asked nothing of one the edit took out (0110).
+    pub fn keep_named(&mut self, text: &str) {
+        self.models
+            .retain(|model| text.contains(&format!("@\"{}\"", model.name)));
+    }
+}
+
 impl From<Vec<RunId>> for Attachments {
     fn from(threads: Vec<RunId>) -> Self {
         Self {

@@ -69,6 +69,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FocusEvent,
@@ -121,7 +122,9 @@ import {
   accountFor,
   modelsFor,
   nameModel,
-  runsNamed,
+  refKey,
+  refsOf,
+  sentModels,
   typingModel,
   useCatalog,
   type Catalog,
@@ -129,6 +132,7 @@ import {
   type NamedModel,
   type Provider,
   type RunOptions,
+  type SentModels,
 } from "./models";
 import { logoOf } from "./providers";
 import { RepoIcon } from "./Sidebar";
@@ -176,6 +180,7 @@ const RefsContext = createContext<{
   threads?: ThreadsState;
   others?: readonly OtherComputer[];
   catalog?: Catalog;
+  models?: SentModels;
 }>({
   images: [],
 });
@@ -302,14 +307,16 @@ const ModelRefNode = chipNode(
   "modelRef",
   { backend: "", model: "", name: "", kind: "" },
   ({ node }) => {
-    const { catalog } = useContext(RefsContext);
+    const { catalog, models } = useContext(RefsContext);
     const named = node.attrs as NamedModel;
-    const runs = catalog && runsNamed(catalog, named);
+    const key = refKey(named);
+    // One just put in isn't in `models` until the box renders.
+    const runs = models?.has(key) ? models.get(key) : named;
     const instance = catalog?.instances.find((i) => i.id === runs?.backend);
     return (
       <ModelChip
         Logo={logoOf(instance ?? { kind: named.kind, name: "" })}
-        name={named.name}
+        name={runs?.name ?? named.name}
         missing={!runs}
       />
     );
@@ -614,7 +621,11 @@ const markdown = new MarkdownSerializer(
     threadRef: (state, node) => state.text(`@"${node.attrs["title"] as string}"`, false),
     computerRef: (state, node) => state.text(`@"${node.attrs["name"] as string}"`, false),
     remoteThreadRef: (state, node) => state.text(`@"${node.attrs["title"] as string}"`, false),
-    modelRef: (state, node) => state.text(`@"${node.attrs["name"] as string}"`, false),
+    modelRef: (state, node) => {
+      const named = node.attrs as NamedModel;
+      const sent = (state.options as Naming).models?.get(refKey(named));
+      state.text(`@"${(sent ?? named).name}"`, false);
+    },
     imageRef: (state, node) => {
       const name = (state.options as Naming).imageName?.(node.attrs["key"] as string);
       if (name) state.text(`[${name}]`, false);
@@ -660,9 +671,11 @@ function asLines(node: ProseMirrorNode): ProseMirrorNode {
   return node.copy(Fragment.from(children));
 }
 
-/** How the text names what its chips stand for: a pasted image by its number among the images. */
+/** How the text names what its chips stand for: a pasted image by its number among the images, and
+ * a model by the name it goes out with. */
 interface Naming {
   imageName?: (key: string) => string | undefined;
+  models?: SentModels;
 }
 
 const toMarkdown = (node: ProseMirrorNode, naming: Naming = {}) =>
@@ -1354,7 +1367,8 @@ export function Composer({
   // menu until what opened it goes.
   const [trigger, setTrigger] = useState<Trigger>();
   const [closedAt, setClosedAt] = useState<number>();
-  const [active, setActive] = useState(0);
+  // The row the arrows or the pointer moved to, undefined until they do.
+  const [active, setActive] = useState<number>();
   // Each list with what it was fetched for, so a list for another backend or folder isn't shown.
   const [commands, setCommands] = useState<{ key: string; list: AgentCommand[] }>();
   const [paths, setPaths] = useState<{ key: string; list: string[] }>();
@@ -1432,6 +1446,10 @@ export function Composer({
   // Models a message can name (0110): not in a Remote Control session, which has none of
   // Parallax's tools to run one with.
   const namesModels = !!attach?.models && !inlineFiles;
+  const sentAs = useMemo(
+    () => sentModels(namesModels ? catalog : undefined, named.models),
+    [namesModels, catalog, named.models],
+  );
   const overCap = (name: "computerRef" | "remoteThreadRef" | "modelRef") =>
     name === "modelRef"
       ? t("A message names at most {{max}} models.", { max: maxMentions })
@@ -1733,7 +1751,10 @@ export function Composer({
     undefined;
   const menuOpen =
     !!menus && !!trigger && trigger.from !== closedAt && (entries.length > 0 || !!loading);
-  const highlighted = Math.min(active, entries.length - 1);
+  // A space after an `@` may just be the sentence going on, as in "thanks @claude ", so no row is
+  // highlighted and Enter sends, until the arrows pick one.
+  const waits = trigger?.kind === "@" && /\s$/.test(trigger.query) && active === undefined;
+  const highlighted = waits ? -1 : Math.min(active ?? 0, entries.length - 1);
   // Opens below the box when a tall prompt leaves no room for it above (its list, footer, and margin).
   const box = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -1875,21 +1896,38 @@ export function Composer({
       (id) => id !== attach?.self && attach?.state.threads.some((t) => t.id === id),
     );
     // Without the space a chip leaves after itself at the end.
-    let sentText = toMarkdown(editor.state.doc, { imageName }).replace(/\s+$/, "");
+    const { doc } = editor.state;
+    const textWith = (models: SentModels) =>
+      toMarkdown(doc, { imageName, models }).replace(/\s+$/, "");
+    // Adds the files below to it.
+    let withAdded = (text: string) => text;
     // Only computers this box lists: undo or a draft can bring back one it no longer does.
-    const naming = mentionsIn(editor.state.doc);
+    const naming = mentionsIn(doc);
     const lists = (relayId: string) => !!others?.some((o) => o.relayId === relayId);
     const computers = naming.computers.filter(lists).slice(0, maxMentions);
     const remoteThreads = naming.remoteThreads
       .filter((t) => lists(t.computer))
       .slice(0, maxMentions);
     // As this host runs them, and none it can't, whose name goes as text.
-    const models = (namesModels ? naming.models : []).flatMap(
-      (named) => runsNamed(catalog, named) ?? [],
-    );
+    const sending = sentModels(namesModels ? catalog : undefined, naming.models);
+    const models = refsOf(sending);
+    const movedTo: Mentions["movedTo"] =
+      newThread && naming.models.length > 0
+        ? (there) => {
+            const moved = sentModels(there, naming.models);
+            return { text: withAdded(textWith(moved)), models: refsOf(moved) };
+          }
+        : undefined;
     const mentioned: [] | [Mentions] =
-      computers.length + remoteThreads.length + models.length > 0
-        ? [{ computers, remoteThreads, ...(models.length > 0 && { models }) }]
+      computers.length + remoteThreads.length + models.length > 0 || movedTo
+        ? [
+            {
+              computers,
+              remoteThreads,
+              ...(models.length > 0 && { models }),
+              ...(movedTo && { movedTo }),
+            },
+          ]
         : [];
     // Images too, so the agent has each as a file as well as seeing it (PLX-799).
     const uploads = canUpload
@@ -1912,7 +1950,7 @@ export function Composer({
       );
       if (typeof paths === "string")
         return notify({ tone: "error", title: t("Couldn't upload the files"), body: paths });
-      sentText = withFiles(sentText, paths);
+      withAdded = (text) => withFiles(text, paths);
     }
     if (inlineFiles && sentFiles.length > 0) {
       const read = await Promise.all(sentFiles.map((f) => readTextFile(f)));
@@ -1920,11 +1958,13 @@ export function Composer({
       if (failed && "error" in failed)
         return notify({ tone: "error", title: t("Couldn't attach the files"), body: failed.error });
       const texts = read.map((r) => ("text" in r ? r.text : ""));
-      sentText = withInlineFiles(
-        sentText,
-        sentFiles.map((f, i) => ({ name: f.name, text: texts[i]! })),
-      );
+      withAdded = (text) =>
+        withInlineFiles(
+          text,
+          sentFiles.map((f, i) => ({ name: f.name, text: texts[i]! })),
+        );
     }
+    const sentText = withAdded(textWith(sending));
     editor.commands.clearContent();
     // Only what's sent: images added during an upload stay.
     setImages((all) => all.filter((i) => !sentImages.includes(i)));
@@ -2049,7 +2089,7 @@ export function Composer({
     onSelectionUpdate: ({ editor }) => {
       const at = triggerAt(editor, (query) => namesModels && typingModel(catalog, query));
       setTrigger(at);
-      setActive(0);
+      setActive(undefined);
       if (!at) setClosedAt(undefined);
     },
     editorProps: {
@@ -2065,7 +2105,7 @@ export function Composer({
         ...(menuOpen &&
           entries.length > 0 && {
             "aria-controls": menuId,
-            "aria-activedescendant": `${menuId}-${highlighted}`,
+            ...(highlighted >= 0 && { "aria-activedescendant": `${menuId}-${highlighted}` }),
           }),
         // One row beside its actions, growing up to seven before it scrolls, never beneath them.
         class:
@@ -2083,13 +2123,15 @@ export function Composer({
         // ahead of their keymaps.
         if (!chatPrefs.get().richComposer && formats(event)) return true;
         const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-        if (menuOpen && plain && !event.isComposing) {
+        const picks = event.key === "Enter" || event.key === "Tab";
+        if (menuOpen && plain && !event.isComposing && !(waits && picks)) {
           const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
           if (event.key === "Escape") setClosedAt(trigger.from);
           // Only a loading row: the keys do what they do without a menu.
           else if (entries.length === 0) return false;
+          else if (step && waits) setActive(step > 0 ? 0 : entries.length - 1);
           else if (step) setActive((highlighted + step + entries.length) % entries.length);
-          else if (event.key === "Enter" || event.key === "Tab") {
+          else if (picks) {
             if (!entries[highlighted]!.disabled) entries[highlighted]!.pick();
           } else return false;
           return true;
@@ -2303,6 +2345,9 @@ export function Composer({
     pickedPermission,
     chosenProvider,
   ]);
+
+  // What a reopened draft's text names, before any edit.
+  useEffect(() => setNamed(mentionsIn(editor.state.doc)), [editor]);
 
   // A draft New Thread reopens or seeds goes on where its text ends.
   const startsWithDraft = useRef(newThread && !!initial);
@@ -2572,7 +2617,8 @@ export function Composer({
                           e.preventDefault();
                           if (!entry.disabled) entry.pick();
                         }}
-                        onMouseMove={() => setActive(i)}
+                        // Not while Enter sends: the highlight is what Enter picks.
+                        onMouseMove={() => !waits && setActive(i)}
                         className={`flex h-9 w-full cursor-default items-center gap-2.5 rounded-md px-2.5 text-left text-body ${i === highlighted ? "bg-hover" : ""} ${entry.disabled ? "opacity-50" : ""}`}
                       >
                         <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_img]:size-4 [&_svg]:size-4">
@@ -2630,7 +2676,7 @@ export function Composer({
                   <span aria-hidden className="flex shrink-0 items-center gap-2.5">
                     {[
                       ["↑↓", t("move")],
-                      ["↵", t("pick")],
+                      ...(waits ? [] : [["↵", t("pick")]]),
                       ["esc", t("close")],
                     ].map(([key, what]) => (
                       <span key={key} className="flex items-center gap-1">
@@ -2725,6 +2771,7 @@ export function Composer({
                   threads: attach?.state,
                   others: attach?.others,
                   catalog,
+                  models: sentAs,
                 }}
               >
                 <EditorContent editor={editor} />

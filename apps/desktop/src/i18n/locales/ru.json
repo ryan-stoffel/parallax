@@ -450,7 +450,7 @@
   "{{minutes}} min": "{{minutes}} мин",
   "{{minutes}}m": "{{minutes}} мин",
   "{{minutes}}m {{seconds}}s": "{{minutes}} мин {{seconds}} с",
-  "{{model}} isn't available on this computer, so it won't be asked.": "Модель {{model}} недоступна на этом компьютере, поэтому запрос ей не отправится.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "К модели {{model}} здесь нельзя обратиться, поэтому её название отправится обычным текстом.",
   "{{name}} · {{used}}% used": "{{name}} · использовано {{used}}%",
   "{{name}} actions": "Действия: {{name}}",
   "{{name}} and {{count}} others_one": "{{name}} и еще {{count}}",

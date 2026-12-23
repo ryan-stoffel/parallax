@@ -116,7 +116,7 @@ import { codeRuns, markdownBlocks, SPLIT_FROM } from "./markdownBlocks";
 import { mentionsOf, PullRequestsContext } from "./Mention";
 import { isHttps, prNumber } from "./github";
 import { dollarMath, mathSource } from "./math";
-import { useCatalog, type Provider, type RunOptions } from "./models";
+import { stillNamed, useCatalog, type Provider, type RunOptions } from "./models";
 import { kinds } from "./providers";
 import { PlanStrip, PlanLine, ProposedPlan } from "./Plan";
 import { latestPlan, withPlans, type PlanRow, type ProposedPlanRow } from "./plans";
@@ -594,7 +594,7 @@ export function AgentChat({
     const mentions = {
       computers: row.computers ?? mine?.computers,
       remoteThreads: row.remoteThreads ?? mine?.remoteThreads,
-      models: row.models ?? mine?.models,
+      models: row.models ?? stillNamed(said, mine?.models),
     };
     // Only one still on its way can be dropped, and so offer Send again.
     return {
@@ -673,7 +673,7 @@ export function AgentChat({
         // A model whose name was edited out isn't asked for anything.
         {
           ...was.mentions,
-          models: was.mentions?.models?.filter((m) => was.text.includes(`@"${m.name}"`)),
+          models: stillNamed(was.text, was.mentions?.models),
         },
       );
       if (failed === undefined) return;
@@ -1995,7 +1995,8 @@ export const RowView = memo(function RowView({
       const threads = row.threads ?? sent?.threads;
       const computers = row.computers ?? sent?.computers;
       const remoteThreads = row.remoteThreads ?? sent?.remoteThreads;
-      const models = row.models ?? sent?.models;
+      // One an edit of it while it waited took out went to no one.
+      const models = row.models ?? stillNamed(text, sent?.models);
       return (
         <div className="group/prompt flex flex-col items-end gap-1.5">
           {files.length > 0 && (

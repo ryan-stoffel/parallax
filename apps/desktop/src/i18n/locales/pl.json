@@ -450,7 +450,7 @@
   "{{minutes}} min": "{{minutes}} min",
   "{{minutes}}m": "{{minutes}} min",
   "{{minutes}}m {{seconds}}s": "{{minutes}} min {{seconds}} s",
-  "{{model}} isn't available on this computer, so it won't be asked.": "Model {{model}} nie jest dostępny na tym komputerze, więc nie zostanie zapytany.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "Modelu {{model}} nie można tu zapytać, więc jego nazwa zostanie wysłana jako zwykły tekst.",
   "{{name}} · {{used}}% used": "{{name}} · wykorzystano {{used}}%",
   "{{name}} actions": "Akcje: {{name}}",
   "{{name}} and {{count}} others_one": "{{name}} i {{count}} inny",

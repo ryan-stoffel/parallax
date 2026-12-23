@@ -177,7 +177,7 @@
   "{{minutes}} min": "{{minutes}}分",
   "{{minutes}}m": "{{minutes}}分",
   "{{minutes}}m {{seconds}}s": "{{minutes}}分{{seconds}}秒",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}}はこのコンピューターで利用できないため、依頼されません。",
+  "{{model}} can't be asked here, so its name goes as plain text.": "ここでは{{model}}に依頼できないため、名前はただのテキストとして送信されます。",
   "{{name}} · {{used}}% used": "{{name}} · {{used}}%使用済み",
   "{{name}} actions": "{{name}}のアクション",
   "{{name}} and {{count}} others_other": "{{name}}ほか{{count}}人",

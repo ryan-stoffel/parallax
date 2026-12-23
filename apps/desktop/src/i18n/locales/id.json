@@ -177,7 +177,7 @@
   "{{minutes}} min": "{{minutes}} mnt",
   "{{minutes}}m": "{{minutes}} mnt",
   "{{minutes}}m {{seconds}}s": "{{minutes}} mnt {{seconds}} dtk",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} tidak tersedia di komputer ini, jadi tidak akan ditanya.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "{{model}} tidak dapat ditanya di sini, jadi namanya dikirim sebagai teks biasa.",
   "{{name}} · {{used}}% used": "{{name}} · {{used}}% terpakai",
   "{{name}} actions": "Tindakan {{name}}",
   "{{name}} and {{count}} others_other": "{{name}} dan {{count}} lainnya",

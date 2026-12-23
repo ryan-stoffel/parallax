@@ -268,7 +268,7 @@
   "{{minutes}} min": "{{minutes}} perc",
   "{{minutes}}m": "{{minutes}} p",
   "{{minutes}}m {{seconds}}s": "{{minutes}} p {{seconds}} mp",
-  "{{model}} isn't available on this computer, so it won't be asked.": "A(z) {{model}} nem érhető el ezen a számítógépen, ezért nem kap kérést.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "A(z) {{model}} itt nem kérdezhető, ezért a neve egyszerű szövegként megy el.",
   "{{name}} · {{used}}% used": "{{name}} · {{used}}% felhasználva",
   "{{name}} actions": "{{name}} műveletei",
   "{{name}} and {{count}} others_one": "{{name}} és még egy",

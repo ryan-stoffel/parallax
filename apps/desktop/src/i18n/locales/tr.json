@@ -268,7 +268,7 @@
   "{{minutes}} min": "{{minutes}} dk",
   "{{minutes}}m": "{{minutes}} dk",
   "{{minutes}}m {{seconds}}s": "{{minutes}} dk {{seconds}} sn",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} bu bilgisayarda kullanılamıyor, bu yüzden ona sorulmayacak.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "{{model}} modeline burada sorulamaz, bu yüzden adı düz metin olarak gönderilir.",
   "{{name}} · {{used}}% used": "{{name}} · %{{used}} kullanıldı",
   "{{name}} actions": "{{name}} eylemleri",
   "{{name}} and {{count}} others_one": "{{name}} ve {{count}} kişi daha",

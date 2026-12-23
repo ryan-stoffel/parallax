@@ -177,7 +177,7 @@
   "{{minutes}} min": "{{minutes}} นาที",
   "{{minutes}}m": "{{minutes}} นาที",
   "{{minutes}}m {{seconds}}s": "{{minutes}} นาที {{seconds}} วิ",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} ใช้ไม่ได้บนคอมพิวเตอร์เครื่องนี้ จึงจะไม่ถูกถาม",
+  "{{model}} can't be asked here, so its name goes as plain text.": "ถาม {{model}} ที่นี่ไม่ได้ ชื่อจึงถูกส่งเป็นข้อความธรรมดา",
   "{{name}} · {{used}}% used": "{{name}} · ใช้ไป {{used}}%",
   "{{name}} actions": "การดำเนินการของ {{name}}",
   "{{name}} and {{count}} others_other": "{{name}} และอีก {{count}} คน",

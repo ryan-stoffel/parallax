@@ -2624,6 +2624,7 @@ impl Actor {
                     return Err(ErrorObject::invalid_params("text must not be empty"));
                 }
                 let mut edited = self.queued.clone();
+                edited[at].attachments.keep_named(&text);
                 edited[at].text = text;
                 self.store_queue(&edited, None).await?;
                 self.queued = edited;

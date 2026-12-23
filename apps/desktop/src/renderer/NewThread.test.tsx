@@ -600,6 +600,126 @@ test("A send while the picked computer adds the repository waits, then starts th
   );
 });
 
+/** A computer's `providers/list` with these Codex accounts, all offering these models. */
+const codexes = (ids: string[], models: string[]) => ({
+  result: {
+    providers: ids.map((id) => ({
+      instance: { id, kind: "codex", name: id, enabled: true, args: [], env: [], models: [] },
+      installed: true,
+      models: models.map((name) => ({ id: name.toLowerCase(), name })),
+      permissions: [],
+      efforts: false,
+      orchestrator: false,
+    })),
+  },
+});
+const modelChip = (backend: string, name: string, model: string) => ({
+  type: "modelRef",
+  attrs: { backend, model, name, kind: "codex" },
+});
+
+test.each([true, false])(
+  "a send held while its computer changes names models as that one runs them, when it takes any: %s (0110)",
+  async (takesModels) => {
+    const mini = `ssh-models-${takesModels}`;
+    window.parallax.hosts = async () => [{ id: mini, name: "mac mini", destination: "mini" }];
+    const modern = { providers: {}, threadContext: { maxThreads: 8 } };
+    window.parallax.connectionState = async (host) => ({
+      status: "connected",
+      plxd: "0.1.0",
+      protocol: 1,
+      capabilities: host === mini && !takesModels ? modern : { ...modern, modelMentions: {} },
+    });
+    let finish: (answer: RpcResponse<unknown>) => void = () => {};
+    let list: (answer: RpcResponse<unknown>) => void = () => {};
+    request.mockImplementation(async (host, method, params) => {
+      if (method === "providers/list") {
+        if (host !== mini) return codexes(["a", "b"], ["Astra", "Luna"]);
+        return new Promise((resolve) => (list = resolve));
+      }
+      if (host === mini && method === "thread/list")
+        return { result: { repos: [], threads: [], seq: 1 } };
+      if (host === mini && method === "repo/add")
+        return new Promise((resolve) => (finish = resolve));
+      const answer = answers[method];
+      return answer
+        ? answer(params)
+        : { error: { code: -32601, message: `${method} isn't faked` } };
+    });
+    answers["thread/start"] = (p) => ({
+      result: {
+        thread: { id: p["runId"], repo: p["repo"], createdAt: "2026-09-26T12:05:00Z" },
+        run: run(p["runId"] as string, "Ask"),
+      },
+    });
+    await renderApp();
+    await choose("Runs on", "mac miniSSH · miniClones parallax");
+    act(
+      () =>
+        void composer().editor!.commands.setContent([
+          { type: "text", text: "Ask " },
+          modelChip("a", "Astra (a)", "astra"),
+          { type: "text", text: " " },
+          modelChip("b", "Astra (b)", "astra"),
+          { type: "text", text: " " },
+          modelChip("a", "Luna (a)", "luna"),
+        ]),
+    );
+    await send();
+    expect(calls("thread/start")).toEqual([]);
+    await act(async () => finish({ result: { repo: { ...parallax, id: `r-${mini}` } } }));
+    await settle();
+    // Its providers say what it runs.
+    if (takesModels) expect(calls("thread/start")).toEqual([]);
+    await act(async () => list(codexes(["c"], ["Astra"])));
+    await settle();
+    const [started] = calls("thread/start") as Record<string, unknown>[];
+    expect(started!["repo"]).toBe(`r-${mini}`);
+    expect(started!["models"]).toEqual(
+      takesModels ? [{ backend: "c", model: "astra", name: "Astra" }] : undefined,
+    );
+    expect(started!["prompt"]).toBe(
+      takesModels
+        ? 'Ask @"Astra" @"Astra" @"Luna (a)"'
+        : 'Ask @"Astra (a)" @"Astra (b)" @"Luna (a)"',
+    );
+  },
+);
+
+test("a background start that fails after its computer changed isn't tried on the new one", async () => {
+  window.parallax.hosts = async () => [{ id: "ssh-mini", name: "mac mini", destination: "mini" }];
+  let fail: (answer: RpcResponse<unknown>) => void = () => {};
+  answers["thread/start"] = () => new Promise((resolve) => (fail = resolve));
+  answers["repo/add"] = () => ({ result: { repo: { ...parallax, id: "r-mini" } } });
+  request.mockImplementation(async (host, method, params) => {
+    if (host === "ssh-mini" && method === "thread/list")
+      return { result: { repos: [], threads: [], seq: 1 } };
+    const answer = answers[method];
+    return answer ? answer(params) : { error: { code: -32601, message: `${method} isn't faked` } };
+  });
+  await renderApp();
+  act(() => void composer().editor!.commands.setContent("Fix it"));
+  await act(
+    async () =>
+      void composer().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
+      ),
+  );
+  await settle();
+  expect(calls("thread/start")).toHaveLength(1);
+  await choose("Runs on", "mac miniSSH · miniClones parallax");
+  await act(async () =>
+    fail({
+      error: { code: -32000, message: "no account", data: { kind: "noDefaultAccount" } },
+    } as RpcResponse<unknown>),
+  );
+  await settle();
+  // It says why, and asks for no account to start it with.
+  expect(notice()?.[1]).toBe("Choose an account to run threads on this host.");
+  expect(request.mock.calls.filter(([, m]) => m === "accounts/list")).toEqual([]);
+  expect(composer().textContent).toBe("Fix it");
+});
+
 test("the Load Balancer holds a send that finds no computer until one is picked (0101)", async () => {
   window.parallax.hosts = async () => [{ id: "ssh-mini", name: "mac mini", destination: "mini" }];
   loadBalancer.set({ on: true, preferences: {}, leftOut: [] });

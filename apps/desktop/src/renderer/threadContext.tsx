@@ -97,8 +97,8 @@ export function ComputerChip({ host, name }: { host?: Host; name: string }) {
 }
 
 /**
- * A model as a chip (0110): its provider's logo and its name. `missing` is one this computer can't
- * run, drawn dimmed, whose name goes as text alone.
+ * A model as a chip (0110): its provider's logo and its name. `missing` is one that can't be asked,
+ * as on a computer without it, drawn dimmed, whose name goes as text alone.
  */
 export function ModelChip({
   Logo = Cpu,
@@ -110,7 +110,7 @@ export function ModelChip({
   missing?: boolean;
 }) {
   const title = missing
-    ? t("{{model}} isn't available on this computer, so it won't be asked.", { model: name })
+    ? t("{{model}} can't be asked here, so its name goes as plain text.", { model: name })
     : t("Model: {{model}}", { model: name });
   return (
     <span className={missing ? "opacity-50" : undefined}>

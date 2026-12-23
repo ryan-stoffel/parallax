@@ -359,7 +359,7 @@
   "{{minutes}} min": "{{minutes}} min",
   "{{minutes}}m": "{{minutes}} min",
   "{{minutes}}m {{seconds}}s": "{{minutes}} min {{seconds}} s",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} n’est pas disponible sur cet ordinateur et ne sera donc pas sollicité.",
+  "{{model}} can't be asked here, so its name goes as plain text.": "{{model}} ne peut pas être sollicité ici, son nom est donc envoyé en texte brut.",
   "{{name}} · {{used}}% used": "{{name}} · {{used}} % utilisé",
   "{{name}} actions": "Actions de {{name}}",
   "{{name}} and {{count}} others_one": "{{name}} et {{count}} autre",

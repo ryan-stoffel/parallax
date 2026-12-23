@@ -662,7 +662,7 @@ test("Stop or Esc before the agent answers puts the prompt back in the box, but 
 });
 
 test("a follow-up naming a model goes through agent/send, which has a field for it (0110)", async () => {
-  const { request } = fakeBridge(4, {
+  const { request, emit } = fakeBridge(4, {
     capabilities: { threadContext: { maxThreads: 8 }, modelMentions: {} },
   });
   const links = { hostId: "local", state: emptyThreads, open: vi.fn() };
@@ -687,7 +687,27 @@ test("a follow-up naming a model goes through agent/send, which has a field for 
     expect.objectContaining({ text: 'Ask @"GPT-6 Astra"', models: [model] }),
   );
   // Its chip is in the transcript while it's on its way.
-  expect(document.querySelector('[role="log"] [title="Model: GPT-6 Astra"]')).not.toBeNull();
+  const chip = () => document.querySelector('[role="log"] [title="Model: GPT-6 Astra"]');
+  expect(chip()).not.toBeNull();
+  // Edited in the queue to name no one, it goes with no model, and shows none.
+  const sent = request.mock.calls.find(([, method]) => method === "agent/send")!;
+  const { turnId } = sent[2] as { turnId: string };
+  emit({
+    type: "event",
+    event: {
+      subscription: "s",
+      seq: 50,
+      time: "",
+      event: {
+        kind: "agent.output",
+        runId,
+        items: [{ kind: "turnStarted", turnId, text: "Ask no one" }],
+      },
+    },
+  });
+  await settle();
+  expect(transcriptText()).toContain("Ask no one");
+  expect(chip()).toBeNull();
 });
 
 test("the box keeps what it holds across a visit to a subagent (PLX-887)", async () => {

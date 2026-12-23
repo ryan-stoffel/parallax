@@ -177,7 +177,7 @@
   "{{minutes}} min": "{{minutes}} 分钟",
   "{{minutes}}m": "{{minutes}} 分钟",
   "{{minutes}}m {{seconds}}s": "{{minutes}} 分 {{seconds}} 秒",
-  "{{model}} isn't available on this computer, so it won't be asked.": "{{model}} 在此电脑上不可用，因此不会向它提问。",
+  "{{model}} can't be asked here, so its name goes as plain text.": "此处无法向 {{model}} 提问，因此其名称会作为纯文本发送。",
   "{{name}} · {{used}}% used": "{{name}} · 已用 {{used}}%",
   "{{name}} actions": "{{name}} 操作",
   "{{name}} and {{count}} others_other": "{{name}} 和其他 {{count}} 人",
