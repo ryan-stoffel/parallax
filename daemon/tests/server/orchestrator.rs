@@ -15,7 +15,7 @@ use parallax_protocol::methods::{
 use parallax_protocol::{
     AccountChoice, AgentDelivery, AgentEventsParams, AgentListParams, AgentOutputItem,
     AgentPermission, AgentRun, AgentSendParams, AgentStartParams, AgentStatus, ErrorKind,
-    EventsEventParams, EventsSubscribeParams, HostHealthParams, OrchestratorCreateParams,
+    EventsEventParams, EventsSubscribeParams, HostHealthParams, ModelRef, OrchestratorCreateParams,
     OrchestratorDeleteParams, OrchestratorDeleteResult, OrchestratorListParams,
     OrchestratorPermission, OrchestratorStartParams, OrchestratorUpdateParams, ParallaxEvent,
     Provider, RunId, ScopeId, TurnId,
@@ -89,6 +89,47 @@ fn orchestrator_worktree(host: &Host, orchestrator: ScopeId) -> PathBuf {
         .path()
         .join("coordinators")
         .join(orchestrator.to_string())
+}
+
+/// An orchestrator can't delegate into its workspace, so a model the user names in a message to it
+/// comes with `thread_launch`, which it can call, and that tool's own arguments (0110).
+#[tokio::test]
+async fn a_model_named_to_an_orchestrator_is_launched_as_its_child() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let script = vec![init("orchestrator-1"), end_turn("Ready.")];
+    let host = Host::start(temp_dir(), recording(script, &seen));
+    let mut client = host.client().await;
+    let orchestrator = create(&mut client, orchestrator_params(host.dir.path())).await;
+    subscribe(&mut client, orchestrator.id, 0).await;
+    let run = client
+        .call::<OrchestratorStart>(start_params(orchestrator.id, "Plan it."))
+        .await
+        .unwrap()
+        .run;
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+    client
+        .call::<AgentSend>(AgentSendParams {
+            models: vec![ModelRef {
+                backend: "codex".to_owned(),
+                model: "gpt-6.3-astra".to_owned(),
+                name: "GPT 6.3 Astra".to_owned(),
+            }],
+            ..send_params(run.id, TurnId::generate(), "Have it write the tests")
+        })
+        .await
+        .unwrap();
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+
+    let prompt = seen.lock().unwrap()[1].prompt.clone();
+    assert!(
+        prompt.contains("call thread_launch with backend and model exactly"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(r#"<model name="GPT 6.3 Astra" backend="codex" model="gpt-6.3-astra" />"#),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("delegate_task"), "{prompt}");
 }
 
 /// PLX-397: what an orchestrator writes stays in its own worktree. Neither the user's checkout nor

@@ -497,7 +497,7 @@ async fn dispatch_one(
     info!(run = %id, account = ?account, "placing a waiting child");
     let pending = Pending {
         images: extra.images,
-        threads: extra.threads,
+        attachments: extra.attachments,
     };
     ask(daemon, id, |reply| Command::Place {
         account,
@@ -523,7 +523,25 @@ mod tests {
     use parallax_protocol::ProviderKind;
     use parallax_store::LimitSnapshot;
 
-    use super::{Decision, Instance, decide};
+    use super::{Decision, Extra, Instance, decide};
+
+    /// A waiting child's queue row keeps everything attached to its first message, and one an older
+    /// plxd wrote, with its threads alone, still reads.
+    #[test]
+    fn a_queue_row_keeps_what_is_attached() {
+        let thread = "01a0d360-1a2b-7c3d-8e4f-5a6b7c8d9e01";
+        let extra: Extra = serde_json::from_value(serde_json::json!({
+            "images": [], "threads": [thread], "account": null
+        }))
+        .unwrap();
+        assert_eq!(extra.attachments.threads, [thread.parse().unwrap()]);
+        let named =
+            serde_json::json!([{"backend": "codex", "model": "gpt-6.3-astra", "name": "Astra"}]);
+        let mut row = serde_json::to_value(&extra).unwrap();
+        row["models"] = named.clone();
+        let extra: Extra = serde_json::from_value(row).unwrap();
+        assert_eq!(serde_json::to_value(&extra).unwrap()["models"], named);
+    }
 
     fn now() -> Timestamp {
         "2026-10-04T12:00:00Z".parse().unwrap()

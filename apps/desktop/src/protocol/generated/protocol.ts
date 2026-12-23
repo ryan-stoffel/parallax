@@ -4082,6 +4082,10 @@ export type AgentSendParams = {
 	 */
 	remoteThreads?: Array<RemoteThreadRef>,
 	/**
+	 * Models the user named in the message, as `thread/start`'s (0110).
+	 */
+	models?: Array<ModelRef>,
+	/**
 	 * The thread sending it through its Parallax tools (0041), which the turn's `turnStarted`
 	 * names. It must be a run on the host, or the send fails with `runNotFound`. Absent for the
 	 * user's own message. Behind `threadTools`.
@@ -4101,6 +4105,24 @@ export type AgentSendParams = {
  * A newer peer may send a value this version does not know; treat it as unknown.
  */
 export type AgentDelivery = "queue" | "steer";
+
+/**
+ * A model the user named in a message, for the agent to hand its part of the work to (0110).
+ */
+export type ModelRef = {
+	/**
+	 * The provider instance that runs it, as [`AccountChoice::Subscription`]'s `backend`.
+	 */
+	backend: string,
+	/**
+	 * The model's id on that instance.
+	 */
+	model: string,
+	/**
+	 * Its name, as the message's text has it: `@"GPT 6.3 Astra"`.
+	 */
+	name: string,
+};
 
 /**
  * A thread on another computer attached to a message as a reference, which the agent reads with
@@ -4608,7 +4630,11 @@ export type AgentOutputItem = { "kind": "sessionStarted",
 	/**
 	 * The threads on other computers attached to the turn's message (0101), as `computers`.
 	 */
-	remoteThreads?: Array<RemoteThreadRef>, } | { "kind": "textDelta",
+	remoteThreads?: Array<RemoteThreadRef>,
+	/**
+	 * The models the user named in the turn's message (0110), as `computers`.
+	 */
+	models?: Array<ModelRef>, } | { "kind": "textDelta",
 	/**
 	 * The vendor's id for the message, when it has one.
 	 */
@@ -7047,6 +7073,13 @@ export type ThreadStartParams = {
 	 * a long one costs nothing until then. Otherwise as `computers`.
 	 */
 	remoteThreads?: Array<RemoteThreadRef>,
+	/**
+	 * Models the user named in the first message, behind `modelMentions` (0110). The agent is
+	 * told, ahead of the message, to have each do its part of the work as a child of its own.
+	 * `turnStarted` lists them, and `text` and the run's `prompt` leave them out. At most 8, not
+	 * counting repeats.
+	 */
+	models?: Array<ModelRef>,
 	/**
 	 * The model that names the thread once it has started (0058), behind `threadNaming`. plxd
 	 * asks it for a title and a branch name from `prompt`, then sets the title unless the thread

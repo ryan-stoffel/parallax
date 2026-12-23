@@ -106,6 +106,7 @@ A decision that affects more than one issue gets a record here. Records supersed
 | [0107](0107-issue-trackers.md) | plxd reads and writes the user's GitHub, Linear, and Jira issues with `issue/*`; GitHub is `gh`'s sign-in, Linear and Jira tokens go to the keystore and to `curl` on stdin; Jira's rich text converts to Markdown |
 | [0108](0108-hosted-browser-client-guest-links.md) | A hosted browser client runs rustls in WebAssembly over the relay, pinned to the host id, served from `app.parallax.codes` on its own Worker, off by default per computer, and read-only by default per browser; a guest link shows one thread to one browser for 24 hours, on a marked stream with budgets below the owner's, checked by plxd |
 | [0109](0109-thread-groups.md) | Thread groups are named, ordered lists of threads plxd keeps per computer behind `threadGroups`; four methods change them and each change is one `threadGroups.changed` event with every group; every thread's agent has `thread_group_*` tools; the sidebar lists them under the pins in both modes, where they fold, rename in place, and take dragged rows |
+| [0110](0110-name-models-in-a-message.md) | `@` in the composer names other models, as a chip with the provider's logo; the message carries `models` behind `modelMentions`, and plxd tells the agent to hand each its part with `delegate_task`, or `thread_launch` for an orchestrator |
 
 Numbers are assigned in order. Take the next free number when you start the record, add a row to this table in the same PR, and link the record from its issue.
 
