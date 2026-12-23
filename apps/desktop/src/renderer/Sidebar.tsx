@@ -128,7 +128,7 @@ import { ConnectionStatus } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
 import { hostIcon } from "./RunTargetMenu";
 import { ProfileButton } from "./ProfileMenu";
-import { localId, type Host } from "./hosts";
+import { type Host } from "./hosts";
 import { IconPicker } from "./IconPicker";
 import { icons } from "./icons";
 import { imageUrl } from "./images";
