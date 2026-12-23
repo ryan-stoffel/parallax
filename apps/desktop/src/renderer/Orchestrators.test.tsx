@@ -850,6 +850,7 @@ test("Delete… asks first, shows plxd's error in the dialog, then deletes the o
   await click(rowButton("ember"));
   expect(crumbs()).toEqual(["ember"]);
   expect(menuItems("ember").map((b) => b.textContent)).toEqual([
+    "Pin to top",
     "Rename…",
     "Change icon…",
     "Delete…",

@@ -6,6 +6,10 @@ import { stored } from "./stored";
 /** The sidebar header (traffic lights, hide button, brand) needs 240px to avoid clipping. */
 export const SIDEBAR_MIN = 240;
 const PANEL_MIN = 200;
+/** The width of the sidebar as a rail of icons (0110). */
+export const RAIL_WIDTH = 52;
+/** Dragged narrower than this, the sidebar becomes the rail, and wider, the rail the sidebar. */
+const RAIL_SNAP = 160;
 
 /**
  * The widest the sidebar and the side panel drag in a window `viewport` wide: a fifth of it and
@@ -46,12 +50,24 @@ export function PanelResize({
   side,
   width,
   onResize,
+  rail,
+  onRail,
 }: {
   side: "left" | "right";
   width: number;
   onResize: (width: number) => void;
+  /** Whether the sidebar is a rail, which a drag wider, Right, or a double-click opens in full. */
+  rail?: boolean;
+  /** Makes the sidebar a rail, or full again. */
+  onRail?: (rail: boolean) => void;
 }) {
   const drag = useRef<{ x: number; width: number } | null>(null);
+  const dragTo = (next: number) => {
+    if (!onRail) return onResize(next);
+    const small = next < RAIL_SNAP;
+    if (small !== !!rail) onRail(small);
+    if (!small) onResize(next);
+  };
   const finish = (e: PointerEvent<HTMLDivElement>) => {
     drag.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId))
@@ -74,16 +90,18 @@ export function PanelResize({
       }}
       onPointerMove={(e) => {
         if (drag.current)
-          onResize(drag.current.width + (e.clientX - drag.current.x) * (side === "left" ? 1 : -1));
+          dragTo(drag.current.width + (e.clientX - drag.current.x) * (side === "left" ? 1 : -1));
       }}
       onPointerUp={finish}
       onPointerCancel={finish}
       onLostPointerCapture={() => {
         drag.current = null;
       }}
+      onDoubleClick={() => rail && onRail?.(false)}
       onKeyDown={(e) => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
+        if (rail) return e.key === "ArrowRight" ? onRail?.(false) : undefined;
         onResize(width + (e.key === "ArrowRight" ? 16 : -16) * (side === "left" ? 1 : -1));
       }}
     />

@@ -173,12 +173,17 @@ export function Fold({ open, children }: { open: boolean; children: ReactNode })
 
 /**
  * The sidebar's rows, in order, matching `also` (a selector to append to `[data-row]`), less any
- * in a shut `Fold` or closed folder: what Up, Down, and focus after a change move through.
+ * in a shut `Fold` or closed folder: what Up, Down, and focus after a change move through. While
+ * the rail has a list open in a flyout, only that list's (0110).
  */
-export const shownRows = (also = "") =>
-  [...document.querySelectorAll<HTMLElement>(`#sidebar [data-row]${also}`)].filter(
+export const shownRows = (also = "") => {
+  const root = document.querySelector("#sidebar [data-flyout]")
+    ? "#sidebar [data-flyout]"
+    : "#sidebar";
+  return [...document.querySelectorAll<HTMLElement>(`${root} [data-row]${also}`)].filter(
     (r) => !r.closest("[inert]"),
   );
+};
 
 /** Runs `then` after closing the menu it's in, for a favorite's or pin's menu items. */
 export const close = (then: () => void) => (e: { currentTarget: HTMLElement }) => {

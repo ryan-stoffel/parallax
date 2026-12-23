@@ -20,7 +20,6 @@ import {
   MessageCircleQuestion,
   Minimize2,
   PanelBottom,
-  PanelLeftOpen,
   PanelRight,
 } from "lucide-react";
 import {
@@ -64,7 +63,7 @@ import { DocumentView } from "./DocumentView";
 import type { DocRef } from "./documents";
 import { doctorDraft, drafts, freshDraftId } from "./drafts";
 import { OpenDocumentContext } from "./FileCards";
-import { panelMax, panelSizes, panelWidths, SIDEBAR_MIN } from "./PanelResize";
+import { panelMax, panelSizes, panelWidths, RAIL_WIDTH, SIDEBAR_MIN } from "./PanelResize";
 import {
   NewThreadPicker,
   type NewThreadPickerHandle,
@@ -92,7 +91,14 @@ import { IssuesPage } from "./IssuesPage";
 import { PullRequestsPage } from "./PullRequestsPage";
 import { NewChatProject, ProjectsPage } from "./ProjectsPage";
 import { projectEntries, projectsBeta, useProjectsOn, type ProjectEntry } from "./projectList";
-import { pinnedProjects, togglePinnedProject } from "./sidebarPrefs";
+import {
+  pinnedProjects,
+  setSidebarView,
+  sidebarView,
+  togglePinnedProject,
+  toggleSidebar,
+} from "./sidebarPrefs";
+import { SidebarToggle } from "./SidebarToggle";
 import { RunTargetMenu } from "./RunTargetMenu";
 import { ThreadBar } from "./ThreadBar";
 import { ProjectContext, ProjectHeader, ProjectThreads } from "./ProjectHome";
@@ -349,19 +355,22 @@ export function App() {
     openSettings("browser");
     if (askedSettings.title) setSettingsFocus({ anchor: anchorOf(askedSettings.title) });
   }, [askedSettings]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // All of the sidebar, a rail of icons, or none of it (0110).
+  const sidebarShown = sidebarView.use();
+  const sidebarOpen = sidebarShown === "full";
+  const rail = sidebarShown === "rail";
   // A hidden sidebar peeks over the workspace while the pointer is at the window's left edge or on
   // it. Undefined until the first peek, so hiding a docked sidebar still slides the workspace with
   // it, then false between peeks, so a peek slides away floating. Docking ends it.
   const [peek, setPeek] = useState<boolean>();
-  if (sidebarOpen && peek !== undefined) setPeek(undefined);
+  if (sidebarShown !== "hidden" && peek !== undefined) setPeek(undefined);
   // An orchestrator's menu items, from the sidebar, which holds their dialogs and icon picker. Each
   // shows the sidebar first, since a modal in a hidden sidebar would leave the window inert.
   const orchestratorActions = (entry: ProjectEntry) =>
     (orchestratorMenu.current?.actionsFor(entry) ?? []).map((action) => ({
       ...action,
       run: (square: HTMLElement) => {
-        if (!sidebarOpen) flushSync(() => setSidebarOpen(true));
+        if (sidebarShown === "hidden") flushSync(() => setSidebarView("full"));
         action.run(square);
       },
     }));
@@ -1071,7 +1080,7 @@ export function App() {
     flushSync(() => {
       setSettings(null);
       setMainPage(undefined);
-      setSidebarOpen(true);
+      if (sidebarShown === "hidden") setSidebarView("full");
     });
     addDialog.current?.open(start, workspace);
   };
@@ -1350,7 +1359,7 @@ export function App() {
           setPanelOpen(true);
           setBrowse({});
         }
-      } else if (command === "sidebar") setSidebarOpen((open) => !open);
+      } else if (command === "sidebar") toggleSidebar();
       else if (command === "terminal") {
         if (panelsAllowed && folder) toggleDrawer();
       } else if (command === "newThread") {
@@ -1433,18 +1442,6 @@ export function App() {
     return () => window.removeEventListener("mouseup", onMouseUp);
   });
 
-  // Shown in the main pane's top row only while the sidebar is hidden.
-  const showSidebar = !sidebarOpen && (
-    <IconButton
-      label={t("Show sidebar")}
-      command="sidebar"
-      aria-expanded={false}
-      aria-controls="sidebar"
-      onClick={() => setSidebarOpen(true)}
-    >
-      <PanelLeftOpen />
-    </IconButton>
-  );
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const requestedWidths = panelSizes.use();
   useEffect(() => {
@@ -1455,7 +1452,7 @@ export function App() {
   const sidePanelOpen = panelsAllowed && panelOpen;
   const expanded = sidePanelOpen && panelExpanded;
   const [leftWidth, rightWidth] = panelWidths(
-    viewportWidth,
+    viewportWidth - (rail ? RAIL_WIDTH : 0),
     sidebarOpen ? requestedWidths[0] : 0,
     sidePanelOpen && !expanded ? requestedWidths[1] : 0,
   );
@@ -1464,7 +1461,8 @@ export function App() {
   const resizePanel = (side: 0 | 1, value: number) => {
     const other =
       side === 0 ? (sidePanelOpen && !expanded ? rightWidth : 0) : sidebarOpen ? leftWidth : 0;
-    const maximum = Math.max(0, viewportWidth - Math.min(400, viewportWidth / 2) - other);
+    const room = viewportWidth - (rail && side === 1 ? RAIL_WIDTH : 0);
+    const maximum = Math.max(0, room - Math.min(400, viewportWidth / 2) - other);
     const next: [number, number] = [...panelSizes.get()];
     next[side] = Math.max(
       Math.min(side === 0 ? SIDEBAR_MIN : 200, maximum),
@@ -1475,10 +1473,8 @@ export function App() {
   };
   // A page's top row meets the traffic lights without the sidebar, and Windows' window buttons
   // without the side panel.
-  const topBarInset = [
-    sidebarOpen ? "" : "traffic-light-inset",
-    sidePanelOpen ? "" : "window-controls-inset",
-  ].join(" ");
+  const leadingInset = sidebarOpen ? "" : `traffic-light-inset ${rail ? "over-rail" : ""}`;
+  const topBarInset = [leadingInset, sidePanelOpen ? "" : "window-controls-inset"].join(" ");
 
   // The PR view takes over from Thread details when it opens a pull request.
   const openPrFromDetails = (url?: string) => {
@@ -1592,6 +1588,14 @@ export function App() {
         <ChevronRight />
       </IconButton>
     </div>
+  );
+  // In the page's top row only while the sidebar, collapsed, has none of its own. Over a rail it
+  // brings Back and Forward, which the full sidebar's row holds, and leads the whole window.
+  const showSidebar = !sidebarOpen && (
+    <>
+      <SidebarToggle />
+      {rail && historyButtons}
+    </>
   );
   // The top bar's buttons: in the top right card's row of tabs, or the classic top bar's right end.
   const panelButtons = (
@@ -1897,21 +1901,22 @@ export function App() {
           }}
         />
       )}
-      {!sidebarOpen && (
+      {sidebarShown === "hidden" && (
         <div aria-hidden className="sidebar-peek-edge" onMouseEnter={() => setPeek(true)} />
       )}
       <Sidebar
         history={sidebarOpen && historyButtons}
         width={sidebarOpen ? leftWidth : peekWidth}
-        onResize={sidebarOpen ? (width) => resizePanel(0, width) : undefined}
-        open={sidebarOpen || peek === true}
-        peek={!sidebarOpen && peek !== undefined}
+        onResize={sidebarShown === "hidden" ? undefined : (width) => resizePanel(0, width)}
+        onRail={(on) => setSidebarView(on ? "rail" : "full")}
+        open={sidebarShown !== "hidden" || peek === true}
+        rail={rail}
+        peek={sidebarShown === "hidden" && peek !== undefined}
         onPeekLeave={() => setPeek(false)}
-        onClose={() => setSidebarOpen(false)}
-        onDock={() => setSidebarOpen(true)}
         onNewThread={() => newThread()}
       >
         <ThreadList
+          rail={rail}
           hosts={listed}
           host={host}
           selection={selection}
@@ -1952,6 +1957,7 @@ export function App() {
       <div
         className={`relative flex min-w-0 flex-1 overflow-clip ${tabsOn ? "bg-pane-sidebar" : "workspace-shell"}`}
         data-sidebar-open={sidebarOpen}
+        data-rail={rail || undefined}
       >
         {/* An expanded side panel takes the main pane's place. */}
         <OpenDocumentContext value={openDoc}>
@@ -2052,7 +2058,7 @@ export function App() {
                         onResize={(cuts) => setWorkspace((state) => ({ ...state, cuts }))}
                         maximized={!!workspace.maximized}
                         leading={showSidebar}
-                        leadingClass={sidebarOpen ? "" : "traffic-light-inset"}
+                        leadingClass={leadingInset}
                         controls={topControls}
                         controlsClass={sidePanelOpen ? "" : "window-controls-inset"}
                         closable={closableTab}
@@ -2295,7 +2301,7 @@ export function App() {
           expanded={expanded}
           onExpandedChange={setPanelExpanded}
           leading={expanded && showSidebar}
-          topBarClassName={expanded && !sidebarOpen ? "traffic-light-inset" : ""}
+          topBarClassName={expanded ? leadingInset : ""}
           remoteHost={host.id === localId ? undefined : host.name}
           browse={browse}
           changes={showChanges}
