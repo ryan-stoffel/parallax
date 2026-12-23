@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use super::actor::{Command, session_account};
+use super::attached::Attachments;
 use super::convert::{NO_WRITE, RUNNING, STARTING, WAITING};
 use super::worker::StoredKeyAccounts;
 use super::{ask, in_mode, orchestrator_mode, store, store_error, wake};
@@ -342,7 +343,8 @@ pub(super) fn api_keys(
 #[serde(default)]
 struct Extra {
     images: Vec<PromptImage>,
-    threads: Vec<RunId>,
+    #[serde(flatten)]
+    attachments: Attachments,
     account: Option<AccountChoice>,
 }
 
@@ -353,12 +355,12 @@ pub(super) async fn queue(
     run: &AgentRun,
     prompt: String,
     images: Vec<PromptImage>,
-    threads: Vec<RunId>,
+    attachments: Attachments,
     account: Option<AccountChoice>,
 ) -> Result<(), ErrorObject> {
     let extra = Extra {
         images,
-        threads,
+        attachments,
         account,
     };
     let row = parallax_store::Placement {
@@ -384,7 +386,7 @@ pub(super) async fn queue(
 /// A waiting child's first message, for its actor to start it with once placed.
 pub(super) struct Pending {
     pub images: Vec<PromptImage>,
-    pub threads: Vec<RunId>,
+    pub attachments: Attachments,
 }
 
 /// Run `id`'s first message, taking it out of the queue, if it waits to be placed.
@@ -408,7 +410,7 @@ fn pending(row: &parallax_store::Placement) -> Pending {
     let extra: Extra = serde_json::from_str(&row.extra).unwrap_or_default();
     Pending {
         images: extra.images,
-        threads: extra.threads,
+        attachments: extra.attachments,
     }
 }
 
@@ -495,7 +497,7 @@ async fn dispatch_one(
     info!(run = %id, account = ?account, "placing a waiting child");
     let pending = Pending {
         images: extra.images,
-        threads: extra.threads,
+        attachments: extra.attachments,
     };
     ask(daemon, id, |reply| Command::Place {
         account,
@@ -521,7 +523,25 @@ mod tests {
     use parallax_protocol::ProviderKind;
     use parallax_store::LimitSnapshot;
 
-    use super::{Decision, Instance, decide};
+    use super::{Decision, Extra, Instance, decide};
+
+    /// A waiting child's queue row keeps everything attached to its first message, and one an older
+    /// plxd wrote, with its threads alone, still reads.
+    #[test]
+    fn a_queue_row_keeps_what_is_attached() {
+        let thread = "01a0d360-1a2b-7c3d-8e4f-5a6b7c8d9e01";
+        let extra: Extra = serde_json::from_value(serde_json::json!({
+            "images": [], "threads": [thread], "account": null
+        }))
+        .unwrap();
+        assert_eq!(extra.attachments.threads, [thread.parse().unwrap()]);
+        let named =
+            serde_json::json!([{"backend": "codex", "model": "gpt-6.3-astra", "name": "Astra"}]);
+        let mut row = serde_json::to_value(&extra).unwrap();
+        row["models"] = named.clone();
+        let extra: Extra = serde_json::from_value(row).unwrap();
+        assert_eq!(serde_json::to_value(&extra).unwrap()["models"], named);
+    }
 
     fn now() -> Timestamp {
         "2026-10-04T12:00:00Z".parse().unwrap()

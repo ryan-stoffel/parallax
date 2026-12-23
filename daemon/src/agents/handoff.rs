@@ -285,6 +285,7 @@ mod tests {
             threads: Vec::new(),
             computers: Vec::new(),
             remote_threads: Vec::new(),
+            models: Vec::new(),
         }
     }
 

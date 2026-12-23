@@ -18,6 +18,7 @@ import type {
   OrchestratorStartParams,
   OrchestratorUpdateParams,
   PromptImage,
+  ModelRef,
   RemoteThreadRef,
   Repo,
   RepoUpdateParams,
@@ -29,17 +30,24 @@ import type {
 } from "../protocol/generated/protocol";
 import { describeError } from "./errors";
 import type { Host } from "./hosts";
-import type { RunOptions } from "./models";
+import type { Catalog, RunOptions } from "./models";
 import { slugify } from "./naming";
 import { newThreadPrefs } from "./prefs";
 import { isRunning, trackApprovals, updateRun, type ApprovalsByRun } from "./transcript";
 import { useWatchKey } from "./useWatchKey";
 import { uuidv7 } from "./uuidv7";
 
-/** What a message names beyond its host (0101), beside its attached threads. */
+/** What a message names beside its attached threads: other computers and their threads (0101), and models. */
 export interface Mentions {
   computers?: string[];
   remoteThreads?: RemoteThreadRef[];
+  /** Models to hand part of the work to (0110). */
+  models?: ModelRef[];
+  /**
+   * The text and models as they go on another computer, `catalog` being its own, or undefined for
+   * one that takes no models: for a send New Thread holds while it moves. Never sent.
+   */
+  movedTo?: (catalog: Catalog | undefined) => { text: string; models: ModelRef[] };
 }
 
 /** A host's orchestrators, repo entries, and normal threads (0017), and each thread's title and run. */
@@ -1031,6 +1039,7 @@ export function useThreads(
           ...(threads.length > 0 && { threads }),
           ...(!!mentions?.computers?.length && { computers: mentions.computers }),
           ...(!!mentions?.remoteThreads?.length && { remoteThreads: mentions.remoteThreads }),
+          ...(!!mentions?.models?.length && { models: mentions.models }),
           ...(groupId !== noRepo && { repo: groupId }),
           ...options,
           // The checkout keeps its own branch, so a name gives it none.

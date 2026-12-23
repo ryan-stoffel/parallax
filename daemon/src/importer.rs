@@ -686,6 +686,7 @@ fn transcript(
         threads: Vec::new(),
         computers: Vec::new(),
         remote_threads: Vec::new(),
+        models: Vec::new(),
     };
     let mut items = vec![
         AgentOutputItem::Notice {

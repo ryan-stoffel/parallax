@@ -486,6 +486,9 @@ test("the setting, naming a computer and its thread, and the Load Balancer", asy
   await buildBox.click();
   await page.keyboard.type("@flaky");
   await page.getByRole("option", { name: /Fix the flaky upload test/ }).click();
+  // So does a model, by its provider and id (0110).
+  await page.keyboard.type("@both");
+  await page.getByRole("option", { name: /^both/ }).click();
   await page.keyboard.type("compare these");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const transcript = page.getByRole("log", { name: "Transcript" });
@@ -494,6 +497,7 @@ test("the setting, naming a computer and its thread, and the Load Balancer", asy
   await expect(transcript.getByTitle("Computer: build-box")).toBeVisible();
   const openThread = transcript.getByTitle("Open Fix the flaky upload test");
   await expect(openThread).toBeVisible();
+  await expect(transcript.getByTitle("Model: both")).toBeVisible();
   await expect(transcript).not.toContainText('@"');
 
   const { runs } = (await request<{ runs: { id: string }[] }>("local", "agent/list", {})).result;
@@ -505,6 +509,9 @@ test("the setting, naming a computer and its thread, and the Load Balancer", asy
   const attached = `"remoteThreads":[{"computer":"${box.hostId}","runId":"${threadOnBox}","title":"Fix the flaky upload test"}]`;
   expect(await logged()).toContain(named);
   expect(await logged()).toContain(attached);
+  expect(await logged()).toContain(
+    '"models":[{"backend":"both","model":"both-model","name":"both"}]',
+  );
 
   // A follow-up names build-box too, through `agent/send`.
   await page.getByRole("button", { name: "Stop" }).click();

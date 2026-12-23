@@ -348,7 +348,8 @@ fn capabilities_advertised(orchestrator_computer: bool) -> Capabilities {
 /// (PLX-1364): `access/setReadOnly`, and a read-only device is refused what isn't a read.
 /// `relayPushKey` (0100): `relay/pushKey`. `agentWork` (0101): `agentWork` in `host/settings`, `load` in
 /// `host/health`, `POST /api/auth/peer` on the remote listener, `computers` and `remoteThreads` on
-/// `thread/start` and `agent/send`, and `peer/*`.
+/// `thread/start` and `agent/send`, and `peer/*`. `modelMentions` (0110): `models` on
+/// `thread/start`, `agent/send`, and `turnStarted`.
 const PLAIN_CAPABILITIES: &[&str] = &[
     "accountAccess",
     "accountHomes",
@@ -393,6 +394,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "issues",
     "landing",
     "memory",
+    "modelMentions",
     "openPr",
     "orchestration",
     "orchestrator",

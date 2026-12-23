@@ -101,6 +101,7 @@ async fn the_handshake_agrees_on_a_version_and_reports_the_host() {
             ("issues".to_owned(), serde_json::Map::new()),
             ("landing".to_owned(), serde_json::Map::new()),
             ("memory".to_owned(), serde_json::Map::new()),
+            ("modelMentions".to_owned(), serde_json::Map::new()),
             ("openPr".to_owned(), serde_json::Map::new()),
             ("orchestration".to_owned(), serde_json::Map::new()),
             ("peerGit".to_owned(), serde_json::Map::new()),

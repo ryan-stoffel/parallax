@@ -2,7 +2,17 @@ import { expect, test } from "vite-plus/test";
 
 import type { ProviderInfo, ProviderInstance } from "../protocol/generated/protocol";
 import { hubModelName, isNew } from "./catalog";
-import { catalogOf, instanceModels } from "./models";
+import {
+  catalogOf,
+  instanceModels,
+  modelsFor,
+  nameModel,
+  refsOf,
+  sentModels,
+  stillNamed,
+  typingModel,
+  type NamedModel,
+} from "./models";
 import { knownModel } from "./Subagents";
 
 const info = (instance: Partial<ProviderInstance>, rest: Partial<ProviderInfo> = {}) =>
@@ -246,4 +256,120 @@ test("hub display names format raw slugs without rewriting routes, dates, or cus
   );
   expect(hubModelName({ id: "gpt-6.1-terra", name: "my-custom-alias" })).toBe("my-custom-alias");
   expect(hubModelName({ id: "gpt-6.1-terra", name: "GPT-6.1 Terra" })).toBe("GPT-6.1 Terra");
+});
+
+// Two Codex accounts and Claude, for naming models with `@` (0110).
+const accounts = catalogOf(
+  "naming",
+  [
+    info(
+      { id: "claude", kind: "claude", name: "Claude" },
+      { models: [{ id: "claude-fable-5-2", name: "Fable 5.2" }] },
+    ),
+    ...["codex", "codex-2"].map((id) =>
+      info(
+        { id, kind: "codex", name: id === "codex" ? "Codex" : "Codex 2" },
+        {
+          account: `${id}@example.com`,
+          models: [
+            { id: "gpt-6.3-astra", name: "GPT 6.3 Astra" },
+            { id: "gpt-6-luna", name: "GPT-6 Luna" },
+          ],
+        },
+      ),
+    ),
+  ],
+  {},
+  [],
+);
+const found = (query: string) => modelsFor(accounts, query).map((m) => `${m.provider}/${m.name}`);
+
+test("@ finds models by name, by a word of it, and by account, with each provider's first when nothing is typed", () => {
+  expect(found("")).toEqual([
+    "claude/Fable 5.2",
+    "codex/GPT 6.3 Astra",
+    "codex-2/GPT 6.3 Astra",
+    "codex/GPT-6 Luna",
+  ]);
+  expect(found("gpt 6.3 a")).toEqual(["codex/GPT 6.3 Astra", "codex-2/GPT 6.3 Astra"]);
+  expect(found("gpt 6 l")).toEqual(["codex/GPT-6 Luna", "codex-2/GPT-6 Luna"]);
+  expect(found("5.2")).toEqual(["claude/Fable 5.2"]);
+  expect(found("claude")).toEqual(["claude/Fable 5.2"]);
+  expect(found("codex-2 luna")).toEqual(["codex-2/GPT-6 Luna"]);
+  expect(found("stra")).toEqual([]);
+});
+
+test("a space goes on with an @ only while it spells a model's name", () => {
+  for (const query of ["gpt ", "GPT 6.3 as", "fable 5.2", "claude fable"])
+    expect(typingModel(accounts, query), query).toBe(true);
+  for (const query of ["gpt 6.3 astra ", "fable 5.2 please", "src/a.ts and", "able 5"])
+    expect(typingModel(accounts, query), query).toBe(false);
+});
+
+test("a named model says whose it is when another account offers it, never by email", () => {
+  const [fable, astra, other] = modelsFor(accounts, "");
+  expect(nameModel(accounts, fable!, []).name).toBe("Fable 5.2");
+  expect(nameModel(accounts, astra!, []).name).toBe("GPT 6.3 Astra (codex)");
+  expect(nameModel(accounts, other!, []).name).toBe("GPT 6.3 Astra (codex-2)");
+  // One of the same name from another provider is already in the message.
+  const named = { backend: "router", model: "fable", name: "Fable 5.2" };
+  expect(nameModel(accounts, fable!, [named]).name).toBe("Fable 5.2 (claude)");
+});
+
+const named = (backend: string, model: string, kind: string, name = "It"): NamedModel => ({
+  backend,
+  model,
+  name,
+  kind,
+});
+
+test("a named model runs on its account, on another of its provider where it's missing, or not at all", () => {
+  const backendOf = (...n: Parameters<typeof named>) =>
+    refsOf(sentModels(accounts, [named(...n)]))[0]?.backend;
+  expect(backendOf("codex-2", "gpt-6-luna", "codex")).toBe("codex-2");
+  expect(backendOf("work", "gpt-6-luna", "codex")).toBe("codex");
+  expect(backendOf("work", "gpt-6-luna", "claude")).toBeUndefined();
+  expect(backendOf("claude", "gone", "claude")).toBeUndefined();
+  // Before the host's providers load, it's taken to have it.
+  const loading = catalogOf("naming", [], {}, []);
+  expect(refsOf(sentModels(loading, [named("work", "gone", "claude")]))).toHaveLength(1);
+  // A host that takes no models gets none.
+  expect(refsOf(sentModels(undefined, [named("codex", "gpt-6-luna", "codex")]))).toEqual([]);
+});
+
+test("an agent added over ACP doesn't stand in for another with the same model", () => {
+  const gemini = info({ id: "gemini", name: "Gemini" }, { models: [{ id: "auto", name: "Auto" }] });
+  const host = catalogOf("acp", [gemini], {}, []);
+  expect(refsOf(sentModels(host, [named("kimi", "auto", "acp")]))).toEqual([]);
+  expect(refsOf(sentModels(host, [named("gemini", "auto", "acp")]))).toHaveLength(1);
+});
+
+test("two named models that are one on this host go out once, under one name of its own", () => {
+  const one = catalogOf(
+    "one",
+    [
+      info(
+        { id: "main", kind: "codex", name: "Codex" },
+        { models: [{ id: "astra", name: "Astra" }] },
+      ),
+    ],
+    {},
+    [],
+  );
+  const [a, b] = ["a", "b"].map((id) => named(id, "astra", "codex", `Astra (${id})`));
+  const sent = sentModels(one, [a!, b!]);
+  const astra = { backend: "main", model: "astra", name: "Astra" };
+  expect(refsOf(sent)).toEqual([astra]);
+  expect([...sent.values()]).toEqual([astra, astra]);
+  // One keeping its own account keeps its name, and another that goes as text keeps it too.
+  const gone = named("x", "gone", "claude", "Astra");
+  expect(refsOf(sentModels(one, [gone, a!]))[0]!.name).toBe("Astra (main)");
+  expect(refsOf(sentModels(one, [a!, named("main", "astra", "codex", "Mine")]))).toEqual([
+    { ...astra, name: "Mine" },
+  ]);
+});
+
+test("an edit keeps the models its text still names", () => {
+  const models = [named("a", "a", "codex", "A"), named("b", "b", "codex", "B")];
+  expect(stillNamed('Ask @"B" and A', models)).toEqual([models[1]]);
 });

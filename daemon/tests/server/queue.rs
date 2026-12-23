@@ -7,7 +7,7 @@ use parallax_protocol::methods::{
 };
 use parallax_protocol::{
     AgentOutcome, AgentOutputItem, AgentSendParams, AgentStatus, ErrorKind, EventsEventParams,
-    Orchestrator, ParallaxEvent, QueueCancelParams, QueueEditParams, QueueListParams,
+    ModelRef, Orchestrator, ParallaxEvent, QueueCancelParams, QueueEditParams, QueueListParams,
     QueueReorderParams, QueuedMessage, RunId, TurnId,
 };
 use plxd::backend::fake::Step;
@@ -66,7 +66,10 @@ fn turns(items: &[AgentOutputItem]) -> Vec<(TurnId, String)> {
         .collect()
 }
 
-/// Puts `c` first, cancels `b`, and edits `a`, checking what each refuses on the way.
+/// The third message as edited, which still names one of its two models.
+const THIRD: &str = "Third, by @\"GPT 6.3 Astra\"";
+
+/// Puts `c` first, cancels `b`, and edits `c` and `a`, checking what each refuses on the way.
 async fn reorder_cancel_and_edit(client: &mut Conn, run_id: RunId, [a, b, c]: [TurnId; 3]) {
     let reordered = client
         .call::<QueueReorder>(QueueReorderParams {
@@ -105,6 +108,15 @@ async fn reorder_cancel_and_edit(client: &mut Conn, run_id: RunId, [a, b, c]: [T
         .await
         .unwrap_err();
     assert_eq!(kind(&gone), ErrorKind::QueuedMessageNotFound);
+    // Each edit takes out a model it named (0110), and the third's keeps the other.
+    client
+        .call::<QueueEdit>(QueueEditParams {
+            run_id,
+            id: c,
+            text: THIRD.to_owned(),
+        })
+        .await
+        .unwrap();
     let edited = client
         .call::<QueueEdit>(QueueEditParams {
             run_id,
@@ -118,7 +130,7 @@ async fn reorder_cancel_and_edit(client: &mut Conn, run_id: RunId, [a, b, c]: [T
         [
             QueuedMessage {
                 id: c,
-                text: "Third".to_owned(),
+                text: THIRD.to_owned(),
                 images: 0,
                 threads: Vec::new(),
             },
@@ -143,19 +155,37 @@ async fn waiting_messages_are_edited_reordered_cancelled_and_sent_in_order_after
     let other_id = other.run_id;
     client.call::<ThreadStart>(other).await.unwrap();
 
+    let astra = ModelRef {
+        backend: "codex".to_owned(),
+        model: "gpt-6.3-astra".to_owned(),
+        name: "GPT 6.3 Astra".to_owned(),
+    };
     let (a, b, c) = (TurnId::generate(), TurnId::generate(), TurnId::generate());
-    for (turn, message) in [(a, "First"), (b, "Second"), (c, "Third")] {
+    let fable = ModelRef {
+        backend: "claude".to_owned(),
+        model: "claude-fable-5-2".to_owned(),
+        name: "Fable 5.2".to_owned(),
+    };
+    let both = "Third, by @\"GPT 6.3 Astra\" and @\"Fable 5.2\"";
+    for (turn, message) in [(a, "First, by @\"Fable 5.2\""), (b, "Second"), (c, both)] {
         // The second has a thread attached, which clients see while it waits, and the other
-        // thread sends the third, which its turn still names after the restart.
+        // thread sends the third, which its turn still names after the restart, with the model
+        // its edit leaves in it (0110).
         let threads = if turn == b {
             vec![other_id]
         } else {
             Vec::new()
         };
         let from = (turn == c).then_some(other_id);
+        let models = [&astra, &fable]
+            .into_iter()
+            .filter(|model| message.contains(&model.name))
+            .cloned()
+            .collect();
         let sent = client
             .call::<AgentSend>(AgentSendParams {
                 threads,
+                models,
                 from,
                 ..send_params(run_id, turn, message)
             })
@@ -204,11 +234,14 @@ async fn waiting_messages_are_edited_reordered_cancelled_and_sent_in_order_after
     let transcript = items(&events);
     assert_eq!(
         turns(&transcript),
-        [(c, "Third".to_owned()), (a, "First, edited".to_owned())]
+        [(c, THIRD.to_owned()), (a, "First, edited".to_owned())]
     );
     assert!(transcript.iter().any(|item| matches!(item,
-        AgentOutputItem::TurnStarted { turn_id: Some(turn), from: Some(from), .. }
-            if *turn == c && *from == other_id)));
+        AgentOutputItem::TurnStarted { turn_id: Some(turn), from: Some(from), models, .. }
+            if *turn == c && *from == other_id && *models == [astra.clone()])));
+    assert!(transcript.iter().any(|item| matches!(item,
+        AgentOutputItem::TurnStarted { turn_id: Some(turn), models, .. }
+            if *turn == a && models.is_empty())));
     assert!(transcript.contains(&AgentOutputItem::Text {
         message_id: None,
         text: "First, edited".to_owned(),

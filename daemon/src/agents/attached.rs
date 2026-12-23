@@ -13,11 +13,15 @@
 //! [`check_mentions`] checks. [`prompt`] says which computers the user named and how to run work on
 //! them, and lists each thread on another computer as a reference for the agent to read with
 //! `thread_read`, so attaching a long one costs nothing until then.
+//!
+//! Both take `models` too (0110), which [`check_models`] checks. [`prompt`] tells the agent to hand
+//! each model its part of the work through its Parallax tools: `delegate_task`, or `thread_launch`
+//! for a run that can't delegate, such as an orchestrator's.
 
 use std::fmt::Write as _;
 
 use parallax_protocol::jsonrpc::ErrorObject;
-use parallax_protocol::{ErrorKind, RemoteThreadRef, RunId};
+use parallax_protocol::{ErrorKind, ModelRef, RemoteThreadRef, RunId, ScopeId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -41,6 +45,17 @@ pub(crate) struct Attachments {
     pub computers: Vec<String>,
     /// Threads on the user's other computers (0101).
     pub remote_threads: Vec<RemoteThreadRef>,
+    /// Models the user named, already checked (0110).
+    pub models: Vec<ModelRef>,
+}
+
+impl Attachments {
+    /// Keeps the models `text` still names as `@"name"`, after an edit of the message: the agent is
+    /// asked nothing of one the edit took out (0110).
+    pub fn keep_named(&mut self, text: &str) {
+        self.models
+            .retain(|model| text.contains(&format!("@\"{}\"", model.name)));
+    }
 }
 
 impl From<Vec<RunId>> for Attachments {
@@ -87,6 +102,50 @@ pub(crate) fn check_mentions(
     Ok(())
 }
 
+/// The longest provider instance id, model id, or name a named model may have, in bytes.
+const MAX_MODEL_BYTES: usize = 256;
+
+/// `models` without repeats of one model on one provider instance, in order, after checking there
+/// are at most [`MAX_THREADS`], each with an instance, a model id, and sane lengths. Whether the
+/// instance and the model still exist is `delegate_task`'s to say, since a message can wait in the
+/// queue while they change.
+pub(crate) fn check_models(models: Vec<ModelRef>) -> Result<Vec<ModelRef>, ErrorObject> {
+    let mut unique: Vec<ModelRef> = Vec::with_capacity(models.len().min(MAX_THREADS));
+    for model in models {
+        let ModelRef {
+            backend,
+            model: id,
+            name,
+        } = &model;
+        if backend.trim().is_empty() || id.trim().is_empty() {
+            return Err(ErrorObject::invalid_params(
+                "a named model needs its backend and its model id",
+            ));
+        }
+        if [backend, id, name]
+            .iter()
+            .any(|value| value.len() > MAX_MODEL_BYTES)
+        {
+            return Err(ErrorObject::invalid_params(format!(
+                "a named model's backend, model id, and name are at most {MAX_MODEL_BYTES} bytes each"
+            )));
+        }
+        if unique
+            .iter()
+            .any(|seen| seen.backend == *backend && seen.model == *id)
+        {
+            continue;
+        }
+        if unique.len() == MAX_THREADS {
+            return Err(ErrorObject::invalid_params(format!(
+                "a message names at most {MAX_THREADS} models"
+            )));
+        }
+        unique.push(model);
+    }
+    Ok(unique)
+}
+
 /// `text` as its CLI gets it, and the source `seq` each attached thread's summary read.
 pub(super) struct Prompt {
     pub text: String,
@@ -131,10 +190,12 @@ pub(crate) async fn check(daemon: &Daemon, threads: Vec<RunId>) -> Result<Vec<Ru
 /// `text` as its CLI gets it: a summary of each of `attachments`' threads first, from what their
 /// logs hold now, then of each thread that merged its context back into `target`
 /// (`thread_merge_back`, 0063) and isn't among them, then the computers and the threads on them it
-/// names (0101). `text` alone when there are none.
+/// names (0101), then the models it names (0110). `text` alone when there are none. `scope` is
+/// `target`'s, which may not be recorded yet.
 pub(super) async fn prompt(
     daemon: &Daemon,
     target: RunId,
+    scope: ScopeId,
     attachments: &Attachments,
     text: &str,
 ) -> Result<Prompt, ErrorObject> {
@@ -148,7 +209,14 @@ pub(super) async fn prompt(
     .filter_map(|id| RunId::try_from(id).ok())
     .filter(|id| !threads.contains(id))
     .collect();
-    let mentions = mentioned(daemon, attachments).await;
+    let mut mentions = mentioned(daemon, attachments).await;
+    if !attachments.models.is_empty() {
+        let delegates = store(daemon, move |db| {
+            crate::delegation::can_delegate(db, target, scope).map_err(|e| store_error(&e))
+        })
+        .await?;
+        mentions.push_str(&named_models(&attachments.models, delegates));
+    }
     if threads.is_empty() && merged.is_empty() && mentions.is_empty() {
         return Ok(Prompt {
             text: text.to_owned(),
@@ -218,6 +286,50 @@ async fn mentioned(daemon: &Daemon, attachments: &Attachments) -> String {
     }
     text
 }
+
+/// What a message says about the models it names: how to hand each its part of the work, with
+/// `delegate_task` when the run `delegates`, and with `thread_launch` when plxd refuses it that.
+fn named_models(models: &[ModelRef], delegates: bool) -> String {
+    let (call, provider) = if delegates {
+        (
+            "delegate_task with target.providerInstanceId and target.model",
+            "providerInstanceId",
+        )
+    } else {
+        ("thread_launch with backend and model", "backend")
+    };
+    let mut text = format!("{MODELS_ASK} {call} {MODELS_HOW}\n\n");
+    for ModelRef {
+        backend,
+        model,
+        name,
+    } in models
+    {
+        let _ = writeln!(
+            text,
+            "<model name={} {provider}={} model={} />",
+            super::wake::quoted(name),
+            super::wake::quoted(backend),
+            super::wake::quoted(model),
+        );
+    }
+    text.push('\n');
+    text
+}
+
+/// What comes before the models a message names: that the user wants them to do the work, up to
+/// the tool that starts one.
+const MODELS_ASK: &str = "The user named these models in their message as @\"name\", which asks you to have each do \
+     its part of the work itself. For each one, call";
+
+/// The rest of it, after the tool. Without the limits, agents do the part themselves or give it to
+/// a native subagent on their own model.
+const MODELS_HOW: &str = "exactly as given here. It doesn't see this conversation, so put everything it needs in its \
+     task: only its part, or the whole request when the message doesn't split it. Don't do its \
+     part yourself, and don't use a subagent of your own or another model in its place. When it \
+     ends, give the user its result and say which model it's from. If it can't start or fails, \
+     say so. Skip the call only when the message just talks about the model and asks nothing of \
+     it:";
 
 /// What comes before the computers a message names.
 const COMPUTERS: &str = "The user named these of their computers. To run work on one, pass its id as computer to \

@@ -1744,6 +1744,7 @@ impl App {
                 threads: Vec::new(),
                 computers: Vec::new(),
                 remote_threads: Vec::new(),
+                models: Vec::new(),
                 naming: None,
             })
             .await?;

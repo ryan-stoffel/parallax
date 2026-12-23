@@ -13,9 +13,10 @@ export const PullRequestsContext = createContext<Pick<PullRequests, "urls" | "ge
 );
 
 // Each kind of mention's colors: a skill in violet, a file in the accent, and a thread, a computer,
-// an image, or a pull request faintly filled and outlined. A thread's, a computer's, and an
-// image's text is the text's own color, with a thread's and a computer's icon muted, and a pull
-// request's number takes its state's.
+// an image, a model, or a pull request faintly filled and outlined. A thread's, a computer's, an
+// image's, and a model's text is the text's own color, with a thread's and a computer's icon muted
+// and a model's logo in its brand's color or the text's, and a pull request's number takes its
+// state's.
 const tones = {
   pullRequest: "bg-foreground/[0.06] ring-1 ring-foreground/10 ring-inset",
   skill: "bg-project-violet/12 text-project-violet",
@@ -23,6 +24,7 @@ const tones = {
   thread:
     "bg-foreground/[0.06] text-foreground ring-1 ring-foreground/10 ring-inset [&>svg]:text-muted-foreground",
   image: "bg-foreground/[0.06] text-foreground ring-1 ring-foreground/10 ring-inset",
+  model: "bg-foreground/[0.06] text-foreground ring-1 ring-foreground/10 ring-inset",
 };
 
 /** A mention in a message, as the composer draws one: icons and a name, kept whole, with `end`

@@ -654,6 +654,7 @@ pub(crate) async fn deliver(daemon: &Arc<Daemon>, wake: Wake) {
                 threads: Vec::new(),
                 computers: Vec::new(),
                 remote_threads: Vec::new(),
+                models: Vec::new(),
                 naming: None,
             },
         )
@@ -709,6 +710,7 @@ async fn send(
         threads: Vec::new(),
         computers: Vec::new(),
         remote_threads: Vec::new(),
+        models: Vec::new(),
         from: None,
         delivery: None,
     };

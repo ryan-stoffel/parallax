@@ -1180,6 +1180,7 @@ async fn launch(binding: &Binding, args: LaunchArgs) -> Result<String, String> {
             threads,
             computers: Vec::new(),
             remote_threads: Vec::new(),
+            models: Vec::new(),
             // As a thread the user starts: full Claude Code, asking the app (0034).
             approvals: true,
             checkout,
@@ -1299,6 +1300,7 @@ async fn send(binding: &Binding, args: SendArgs) -> Result<String, String> {
             threads,
             computers: Vec::new(),
             remote_threads: Vec::new(),
+            models: Vec::new(),
             from: Some(caller),
             delivery: steer.then_some(AgentDelivery::Steer),
         })

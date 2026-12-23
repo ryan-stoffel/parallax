@@ -27,6 +27,7 @@ pub(super) async fn start(
     super::agent::check_message("prompt", &params.prompt, &params.images)?;
     params.threads = agents::attached::check(&context.daemon, params.threads).await?;
     agents::attached::check_mentions(&params.computers, &params.remote_threads)?;
+    params.models = agents::attached::check_models(params.models)?;
     context
         .detached(|daemon| threads::start(daemon, params))
         .await
