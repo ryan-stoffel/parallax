@@ -25,7 +25,7 @@ import {
 } from "./loadBalancer";
 import { uploadBytes } from "./uploads";
 import { useCatalog, type RunOptions } from "./models";
-import { loadProviders } from "./providers";
+import { listedProviders, loadProviders } from "./providers";
 import { dismiss, notify, update } from "./notifications";
 import { newThreadPrefs, useRepoPrefs } from "./prefs";
 import { RefMenu } from "./RefMenu";
@@ -484,38 +484,43 @@ export function NewThread({
   // The computer the thread runs on as far as the user can tell: the one picked, while it's set up.
   const shownHostId = moving?.hostId ?? asking?.hostId ?? hostId;
   const catalog = useCatalog(hostId);
-  // The computer whose providers a held send asked for, once they came or couldn't.
-  const [providersAsked, setProvidersAsked] = useState<string>();
+  // What asking a computer for its providers came to, for a held send: `error` says why it couldn't.
+  const [asked, setAsked] = useState<{ hostId: string; error: string | undefined }>();
   // A held send goes once the move is over, from this render's props: the new computer's.
   useEffect(() => {
     if (!held || moving || asking) return;
     if (arriving && !groups.some((g) => g.id === arriving)) return;
-    const [prompt, options, images, threads, background, mentions] = held.send;
+    const [, options, images, threads, background, mentions] = held.send;
+    // A failed move's notification says why.
+    let failure = moveFailed ? "" : undefined;
     // The models it names go as this computer runs them (0110), which its providers say.
     const takesModels = connected && "modelMentions" in connection.capabilities;
-    if (mentions?.movedTo && !moveFailed) {
+    if (mentions?.movedTo && failure === undefined) {
       if (!connection) return;
-      if (takesModels && !catalog.instances.length && providersAsked !== hostId) {
-        const done = () => setProvidersAsked(hostId);
-        void loadProviders(hostId).then(done, done);
-        return;
+      if (takesModels && !catalog.instances.length && !listedProviders(hostId)) {
+        failure = asked?.hostId === hostId ? asked.error : undefined;
+        if (failure === undefined) {
+          void loadProviders(hostId).then((error) => setAsked({ hostId, error }));
+          return;
+        }
       }
     }
     setHeld(undefined);
     setArriving(undefined);
-    if (moveFailed) {
-      // A notification says why.
+    setAsked(undefined);
+    if (failure !== undefined) {
       setStarting(undefined);
       opening.current = false;
-      held.done("");
+      held.done(failure);
       return;
     }
-    const there = mentions?.movedTo?.(
-      takesModels && catalog.instances.length ? catalog : undefined,
-    );
-    void send(there?.text ?? prompt, options, images, threads, background, {
-      ...mentions,
-      ...(there && { models: there.models }),
+    if (!mentions?.movedTo) return void send(...held.send).then(held.done);
+    const { models: _, movedTo, ...rest } = mentions;
+    const there = movedTo(takesModels && catalog.instances.length ? catalog : undefined);
+    void send(there.text, options, images, threads, background, {
+      ...rest,
+      // Left out when there are none, as the box's are, so a retry from it is the same start.
+      ...(there.models.length > 0 && { models: there.models }),
     }).then(held.done);
   });
 
