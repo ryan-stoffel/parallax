@@ -56,10 +56,10 @@ function ViewGlyph({ view }: { view: SidebarView }) {
 
 /**
  * Shows the sidebar in full, or collapses it to the view last chosen, as Mod+S does. Resting on it,
- * right-clicking it, or Down on it drops a menu of the three views. `docks`, on a hidden sidebar's
- * peek, keeps it shown.
+ * right-clicking it, or Down on it drops a menu of the three views. `at` says where it is: in the
+ * full sidebar, which it hides; on a hidden one's peek, which it keeps shown; or in the main pane.
  */
-export function SidebarToggle({ docks = false }: { docks?: boolean }) {
+export function SidebarToggle({ at }: { at: "sidebar" | "peek" | "main" }) {
   const view = sidebarView.use();
   const collapsed = sidebarCollapsed.use();
   const keys = useShortcutLabel("sidebar");
@@ -70,7 +70,8 @@ export function SidebarToggle({ docks = false }: { docks?: boolean }) {
   // Opened by resting on it, the menu leaves focus where it was, and goes when the pointer does.
   // Opened by a press, it takes focus and stays.
   const [rested, setRested] = useState(false);
-  const full = view === "full" && !docks;
+  // By its place rather than the view, since the full sidebar slides out as it was.
+  const full = at === "sidebar";
   const isOpen = () => !!menu.current?.matches(":popover-open");
   const cancel = () => window.clearTimeout(timer.current);
   const open = (byRest: boolean) => {
@@ -108,7 +109,7 @@ export function SidebarToggle({ docks = false }: { docks?: boolean }) {
         onClick={() => {
           cancel();
           menu.current?.hidePopover();
-          if (docks) setSidebarView("full");
+          if (at === "peek") setSidebarView("full");
           else toggleSidebar();
         }}
         onContextMenu={(e) => {
@@ -122,7 +123,7 @@ export function SidebarToggle({ docks = false }: { docks?: boolean }) {
           open(false);
         }}
       >
-        <ViewGlyph view={docks ? "full" : view} />
+        <ViewGlyph view={at === "main" ? view : "full"} />
       </IconButton>
       <button
         ref={anchor}

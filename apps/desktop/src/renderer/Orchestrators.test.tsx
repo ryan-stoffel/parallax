@@ -27,10 +27,13 @@ import { moreShown } from "./SidebarNav";
 import {
   navDefaults,
   pinnedProjects,
+  setSidebarView,
+  sidebarCollapsed,
   sidebarDefaults,
   sidebarMode,
   sidebarNav,
   sidebarPrefs,
+  sidebarView,
 } from "./sidebarPrefs";
 import { fakeWatch } from "./fakeWatch";
 import { projectsBeta } from "./projectList";
@@ -104,6 +107,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now, toFake: ["Date"] });
   request.mockClear();
   localStorage.clear();
+  sidebarView.set("full");
+  sidebarCollapsed.set("hidden");
   sidebarPrefs.set(sidebarDefaults);
   sidebarNav.set(navDefaults);
   // These tests are Traditional's head (0090); one below covers Inbox and Traditional's list (0094).
@@ -935,6 +940,72 @@ test("a hidden sidebar peeks from the window's left edge until the pointer leave
   expect(sidebar.dataset["peek"]).toBeUndefined();
   expect(workspace.getAttribute("data-sidebar-open")).toBe("true");
   expect(document.querySelector(".sidebar-peek-edge")).toBeNull();
+});
+
+/** The rail's pinned icons, by name, and its lists. */
+const railPins = () =>
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '#sidebar ul[aria-label="Pinned orchestrator threads"] button[data-row]',
+    ),
+  ].map((b) => b.getAttribute("aria-label"));
+const inSidebar = (label: string) =>
+  document.querySelector<HTMLButtonElement>(`#sidebar button[aria-label="${label}"]`)!;
+
+test("the icon rail shows New thread, the pinned orchestrators, and every other thread in a flyout", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember"]);
+  sidebarView.set("rail");
+  await renderApp();
+  expect(railPins()).toEqual(["ember"]);
+  // Nothing is working, snoozed, or archived, so only All threads has an icon.
+  expect(
+    [...document.querySelectorAll('#sidebar [role="group"][aria-label="Threads"] > button')].map(
+      (b) => b.getAttribute("aria-label"),
+    ),
+  ).toEqual(["All threads"]);
+  await click(inSidebar("ember"));
+  expect(crumbs()).toEqual(["ember"]);
+  expect(inSidebar("ember").getAttribute("aria-current")).toBe("page");
+
+  const flyout = document.querySelector<HTMLElement>("#sidebar .rail-flyout")!;
+  await act(async () => flyout.showPopover());
+  await settle();
+  const titles = () => [...flyout.querySelectorAll("[data-title]")].map((n) => n.textContent);
+  expect(titles()).toEqual(expect.arrayContaining(["ember", "photon"]));
+  typeInto(flyout.querySelector<HTMLInputElement>('input[type="search"]')!, "phot");
+  expect(titles()).toEqual(["photon"]);
+
+  act(() => inSidebar("New thread").click());
+  expect(
+    document.querySelector<HTMLDialogElement>('dialog[aria-label="New thread in"]')?.open,
+  ).toBe(true);
+});
+
+test("Mod+S goes between the full sidebar and the collapsed view last chosen, and Alt+Down moves a rail icon", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember", "local/p-photon"]);
+  await renderApp();
+  const modS = () => pressKey("s", { code: "KeyS", metaKey: true });
+  modS();
+  expect(sidebarView.get()).toBe("hidden");
+  modS();
+  expect(sidebarView.get()).toBe("full");
+  act(() => setSidebarView("rail"));
+  modS();
+  expect(sidebarView.get()).toBe("full");
+  modS();
+  expect(sidebarView.get()).toBe("rail");
+
+  const [first, second] = railPins();
+  act(() => {
+    inSidebar(first!).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }),
+    );
+  });
+  expect(railPins()).toEqual([second, first]);
 });
 
 test("without orchestratorDelete there's no Delete…, and another client's orchestrator.deleted removes the open orchestrator's row and leaves its page", async () => {

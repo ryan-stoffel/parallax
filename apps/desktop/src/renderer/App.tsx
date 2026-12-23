@@ -1583,7 +1583,7 @@ export function App() {
   // brings Back and Forward, which the full sidebar's row holds, and leads the whole window.
   const showSidebar = !sidebarOpen && (
     <>
-      <SidebarToggle />
+      <SidebarToggle at="main" />
       {rail && historyButtons}
     </>
   );

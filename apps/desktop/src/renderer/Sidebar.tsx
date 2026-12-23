@@ -316,7 +316,7 @@ export function Sidebar({
       {/* Positioned, so it paints over the sky. */}
       {!rail && (
         <TopBar className="traffic-light-inset night-sky-text relative">
-          <SidebarToggle docks={peek} />
+          <SidebarToggle at={peek ? "peek" : "sidebar"} />
           <button
             type="button"
             onClick={onNewThread}
