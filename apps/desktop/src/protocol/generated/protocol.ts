@@ -3723,7 +3723,7 @@ export type ContextSaveArtifactParams = {
 };
 
 /**
- * Params of `context/addFile`, behind `orchestratorFiles` (0110): copies a file the user uploaded
+ * Params of `context/addFile`, behind `orchestratorFiles` (0111): copies a file the user uploaded
  * with `host/upload` into an orchestrator's `files/`, replacing one already at that path, so a
  * retry changes nothing. The orchestrator and every child it starts are told the files are there.
  * Fails with `invalidParams` for a path that wasn't uploaded, and `contextTooLarge` when the
@@ -3746,7 +3746,7 @@ export type ContextAddFileParams = {
 };
 
 /**
- * Params of `context/removeFile`, behind `orchestratorFiles` (0110): deletes a file the user added
+ * Params of `context/removeFile`, behind `orchestratorFiles` (0111): deletes a file the user added
  * to an orchestrator. Succeeds when it's already gone, and fails with `invalidParams` for a path
  * outside `files/`.
  */

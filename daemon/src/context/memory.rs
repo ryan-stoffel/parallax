@@ -237,7 +237,7 @@ pub(crate) const INDEX_BYTES: usize = 8 * 1024;
 /// Room kept under [`INDEX_BYTES`] for the note that ends an index over the cap.
 const NOTE_BYTES: usize = 160;
 
-/// What an orchestrator's child starts with (0044): the brief, the files the user added (0110), as
+/// What an orchestrator's child starts with (0044): the brief, the files the user added (0111), as
 /// [`files`] lists them, and the memory index. `over` says the index left entries out, which the
 /// orchestrator's next wake-up asks it to fix.
 #[derive(Debug, Default)]
@@ -289,7 +289,7 @@ pub(crate) async fn start(daemon: &Daemon, project: ScopeId) -> Result<Start, Er
 /// How many of the user's files [`files`] names.
 const MAX_FILES_LISTED: usize = 50;
 
-/// The files the user added to the orchestrator whose context folder is `dir` (0110), named where
+/// The files the user added to the orchestrator whose context folder is `dir` (0111), named where
 /// an agent can open them: one line each, then how many more there are. Empty with none.
 fn files(dir: &Path) -> String {
     let folder = dir.join(super::FILES);

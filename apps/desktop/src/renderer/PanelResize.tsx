@@ -6,7 +6,7 @@ import { stored } from "./stored";
 /** The sidebar header (traffic lights, hide button, brand) needs 240px to avoid clipping. */
 export const SIDEBAR_MIN = 240;
 const PANEL_MIN = 200;
-/** The width of the sidebar as a rail of icons (0110). */
+/** The width of the sidebar as a rail of icons (0111). */
 export const RAIL_WIDTH = 52;
 /** Dragged narrower than this, the sidebar becomes the rail, and wider, the rail the sidebar. */
 const RAIL_SNAP = 160;

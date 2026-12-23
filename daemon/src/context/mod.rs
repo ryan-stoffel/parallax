@@ -80,7 +80,7 @@ pub(crate) const MAX_PROJECT_BYTES: u64 = 20 * MAX_FILE_BYTES;
 /// The largest a project's `history/`, `artifacts/`, `files/`, and `.versions/` may total: 2 GiB.
 pub(crate) const MAX_BULK_BYTES: u64 = 2048 * MAX_FILE_BYTES;
 
-/// The folder of the files the user added to an orchestrator (0110), of any type.
+/// The folder of the files the user added to an orchestrator (0111), of any type.
 pub(crate) const FILES: &str = "files/";
 
 const ALLOWED_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];

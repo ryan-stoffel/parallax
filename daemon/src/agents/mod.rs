@@ -1400,7 +1400,7 @@ pub(super) fn first_prompt(prompt: &str, place: &Place) -> Result<String, ErrorO
 
 /// The start of an orchestrator child's first message (0042): the orchestrator's name, the plxd
 /// tools every kind gives a child, which always runs with `approvals` (0041), and then the brief,
-/// the user's files (0110), and memory index when there are any (0044). The task follows it.
+/// the user's files (0111), and memory index when there are any (0044). The task follows it.
 fn child_header(project: &str, start: &memory::Start) -> String {
     let tools = [
         crate::mcp::thread::TOOLS,

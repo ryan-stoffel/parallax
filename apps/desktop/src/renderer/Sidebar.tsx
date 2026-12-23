@@ -249,10 +249,10 @@ const emptyNote = "px-2 py-1 text-body text-faint-foreground";
 interface SidebarProps {
   width?: number;
   onResize?: (width: number) => void;
-  /** Makes the sidebar a rail, or full again, as a drag of its edge does (0110). */
+  /** Makes the sidebar a rail, or full again, as a drag of its edge does (0111). */
   onRail?: (rail: boolean) => void;
   open: boolean;
-  /** Shows as a rail of icons, under the page's top row (0110). */
+  /** Shows as a rail of icons, under the page's top row (0111). */
   rail?: boolean;
   /** Floats over the workspace, shown while the pointer is on it, as a hidden sidebar's peek. */
   peek?: boolean;
@@ -337,7 +337,7 @@ export function Sidebar({
 export type { HostThreads } from "./sidebarItems";
 
 interface ThreadListProps {
-  /** Shows as a rail of icons, whose lists open in flyouts (0110). */
+  /** Shows as a rail of icons, whose lists open in flyouts (0111). */
   rail?: boolean;
   /** Every host's list, this computer first. */
   hosts: HostThreads[];
@@ -881,7 +881,7 @@ export function ThreadList({
   const pinsShut = pinnedFolded.use() && folders;
   // A search shows what it finds in Working, as it does in a folded group.
   const workingOpen = sections.working || words.length > 0;
-  // The rail's pins (0110): the active orchestrator threads pinned in either sidebar, whatever the
+  // The rail's pins (0111): the active orchestrator threads pinned in either sidebar, whatever the
   // filter and search show, in the pins' order.
   const railPinned = rail
     ? orderOf(
@@ -2198,7 +2198,7 @@ export function ThreadList({
     />
   );
 
-  // The rail's icons (0110). Unpinning one clears both ways it can be pinned.
+  // The rail's icons (0111). Unpinning one clears both ways it can be pinned.
   const railPins = railPinned.map((i): RailPin => {
     const orchestration = i.kind === "orchestrator" ? i : i.orchestration!;
     const n = modHeld ? listed.indexOf(i) : -1;

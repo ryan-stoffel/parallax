@@ -323,7 +323,7 @@ export function SidePanel({
   onExpandedChange: (expanded: boolean) => void;
   leading?: ReactNode;
   topBarClassName?: string;
-  /** With Tabs on, starts its card under its top row, which spans the rail beside it (0110). */
+  /** With Tabs on, starts its card under its top row, which spans the rail beside it (0111). */
   underTopRow?: boolean;
   agents?: ReactNode;
   knowledge?: ReactNode;

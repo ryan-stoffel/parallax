@@ -1,4 +1,4 @@
-// The sidebar as a rail of icons (0110): New thread, the pinned orchestrator threads, then under a
+// The sidebar as a rail of icons (0111): New thread, the pinned orchestrator threads, then under a
 // short rule the lists of every other thread, each a flyout beside it, and the account.
 import { t } from "i18next";
 import { ArrowDown, ArrowUp, Pin, PinOff, SquarePen } from "lucide-react";

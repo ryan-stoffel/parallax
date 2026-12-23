@@ -354,7 +354,7 @@ export function App() {
     openSettings("browser");
     if (askedSettings.title) setSettingsFocus({ anchor: anchorOf(askedSettings.title) });
   }, [askedSettings]);
-  // All of the sidebar, a rail of icons, or none of it (0110).
+  // All of the sidebar, a rail of icons, or none of it (0111).
   const sidebarShown = sidebarView.use();
   const sidebarOpen = sidebarShown === "full";
   const rail = sidebarShown === "rail";

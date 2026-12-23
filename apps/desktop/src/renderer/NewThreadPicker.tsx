@@ -70,7 +70,7 @@ const orders: { value: PickerPrefs["order"]; label: string }[] = [
 const page = 5;
 
 /**
- * New thread's dialog, which Mod+N opens on Thread and Mod+Shift+O on Orchestrator (0110). One size
+ * New thread's dialog, which Mod+N opens on Thread and Mod+Shift+O on Orchestrator (0111). One size
  * for both, so switching moves nothing.
  *
  * Thread lists which repository, or Chat, a new thread goes in, then the orchestrator threads to

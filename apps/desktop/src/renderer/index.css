@@ -813,7 +813,7 @@ body {
   }
 }
 
-/* The sidebar as a rail of icons (0110). It's narrower than the traffic lights, so the page's top
+/* The sidebar as a rail of icons (0111). It's narrower than the traffic lights, so the page's top
    row spans the window over it: the workspace starts at the window's left edge and sets what's under
    that row in by the rail, which shows through where the workspace draws nothing. */
 #sidebar[data-rail] {

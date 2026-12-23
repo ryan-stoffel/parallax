@@ -8,7 +8,7 @@
 //! one file name. `context/list` and `context/read` also reach memory's folders (0044, PLX-405),
 //! such as `memory/decision/x.md`, which only `memory/*` writes. Behind `orchestratorArtifacts`,
 //! `context/list` also lists `artifacts/`, which only `context/saveArtifact` writes and only
-//! `context/readBytes` reads. Behind `orchestratorFiles` (0110), it lists `files/` too, the files the
+//! `context/readBytes` reads. Behind `orchestratorFiles` (0111), it lists `files/` too, the files the
 //! user added to the orchestrator, of any type, which `context/addFile` writes and
 //! `context/removeFile` deletes.
 
@@ -157,7 +157,7 @@ pub struct ContextSaveArtifactParams {
     pub path: String,
 }
 
-/// Params of `context/addFile`, behind `orchestratorFiles` (0110): copies a file the user uploaded
+/// Params of `context/addFile`, behind `orchestratorFiles` (0111): copies a file the user uploaded
 /// with `host/upload` into an orchestrator's `files/`, replacing one already at that path, so a
 /// retry changes nothing. The orchestrator and every child it starts are told the files are there.
 /// Fails with `invalidParams` for a path that wasn't uploaded, and `contextTooLarge` when the
@@ -174,7 +174,7 @@ pub struct ContextAddFileParams {
     pub path: String,
 }
 
-/// Params of `context/removeFile`, behind `orchestratorFiles` (0110): deletes a file the user added
+/// Params of `context/removeFile`, behind `orchestratorFiles` (0111): deletes a file the user added
 /// to an orchestrator. Succeeds when it's already gone, and fails with `invalidParams` for a path
 /// outside `files/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

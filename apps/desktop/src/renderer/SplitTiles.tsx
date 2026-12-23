@@ -126,7 +126,7 @@ export function SplitTiles({
   closable: boolean;
   /** No tabs and no plus, for the window's only tab on plain New thread, whose page says what it is. */
   hideTabs: boolean;
-  /** Keeps a card under its row even with no tabs in it, since the row starts over the rail (0110). */
+  /** Keeps a card under its row even with no tabs in it, since the row starts over the rail (0111). */
   underRow?: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;

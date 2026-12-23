@@ -250,7 +250,7 @@ pub(crate) fn from_threads_prompt(threads: &[RunId]) -> String {
 /// The orchestrator's instructions, where it is, and the orchestrator's autonomy level (0043),
 /// which every CLI process of its run gets in its system prompt, so compaction never drops them and
 /// a new level applies from the next process (0078). `repo` is `None` for one with no repo, `start`
-/// has the brief and files the user gave the orchestrator (0110), and `project` the instructions of
+/// has the brief and files the user gave the orchestrator (0111), and `project` the instructions of
 /// the Project its thread is in (0093).
 pub(super) fn instructions(
     repo: Option<&str>,

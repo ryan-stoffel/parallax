@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 import { uuidv7 } from "../src/renderer/uuidv7";
 import { close, launch, printFailure, type Launched } from "./launch";
 
-// The sidebar as a rail of icons, and an orchestrator thread created from it (0110, PLX-1764).
+// The sidebar as a rail of icons, and an orchestrator thread created from it (0111, PLX-1764).
 
 let launched: Launched | undefined;
 test.afterEach(async () => {

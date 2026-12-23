@@ -1,4 +1,4 @@
-// The files a user adds to an orchestrator (0110): picked or dropped, whole folders included, then
+// The files a user adds to an orchestrator (0111): picked or dropped, whole folders included, then
 // sent to its host with `host/upload` and kept in its `files/` with `context/addFile`.
 import { t } from "i18next";
 

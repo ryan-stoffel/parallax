@@ -1,5 +1,5 @@
 // The sidebar's button, in its own top row or the page's while it's collapsed, and the menu of its
-// three views (0110) that resting on it drops, as macOS's green button drops the window's.
+// three views (0111) that resting on it drops, as macOS's green button drops the window's.
 import { t } from "i18next";
 import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";

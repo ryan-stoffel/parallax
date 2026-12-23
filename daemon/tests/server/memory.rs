@@ -400,7 +400,7 @@ async fn upload(client: &mut Conn, name: &str) -> String {
     client.call::<HostUpload>(params).await.unwrap().path
 }
 
-/// 0110: what the user says and adds when they create an orchestrator reaches the orchestrator, in
+/// 0111: what the user says and adds when they create an orchestrator reaches the orchestrator, in
 /// its system prompt, and each child, in its first message.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_brief_and_the_users_files_reach_an_orchestrator_and_its_children() {
@@ -466,7 +466,7 @@ async fn the_brief_and_the_users_files_reach_an_orchestrator_and_its_children() 
     host.server.stop().await;
 }
 
-/// 0110: only a file the user uploaded is copied in, and only under `files/`.
+/// 0111: only a file the user uploaded is copied in, and only under `files/`.
 #[tokio::test]
 async fn an_orchestrator_takes_only_uploaded_files_under_its_own_folder() {
     let host = Host::start(temp_dir(), fake(vec![init("s-1"), end_turn("Done.")]));

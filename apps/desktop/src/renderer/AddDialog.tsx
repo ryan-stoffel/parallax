@@ -64,7 +64,7 @@ export type AddDialogHandle = {
  * off to `onNewProject`'s dialog; the rest open a step of their own in the same dialog, and Back
  * returns to the step before. With more than one computer, Local folder first asks which
  * (PLX-769). They make or find a repository, register it with its computer's plxd (`repo/add`),
- * then close. New orchestrator thread's Workspace menu opens it on top of its own dialog (0110).
+ * then close. New orchestrator thread's Workspace menu opens it on top of its own dialog (0111).
  */
 export function AddDialog({
   ref,

@@ -39,7 +39,7 @@ export function ProfileButton({
   onOpenSettings,
   onOpenPage,
 }: {
-  /** On the sidebar's rail (0110): the picture alone, named beside it. */
+  /** On the sidebar's rail (0111): the picture alone, named beside it. */
   rail?: boolean;
   listed: HostThreads[];
   onOpenSettings: (section: SettingsSection) => void;

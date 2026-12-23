@@ -44,7 +44,7 @@ export type NewOrchestratorHandle = {
 };
 
 /**
- * New orchestrator thread, New thread's dialog's other side (0110). It asks what Claude's New
+ * New orchestrator thread, New thread's dialog's other side (0111). It asks what Claude's New
  * project does: a name with its icon, what to work on, and files to start with, all but the name
  * optional, then where it runs and what its agents may do. The name starts as its repository's, so
  * Enter alone creates one.

@@ -1,4 +1,4 @@
-# 0110: The sidebar collapses to a rail of pinned orchestrators, and one dialog creates one
+# 0111: The sidebar collapses to a rail of pinned orchestrators, and one dialog creates one
 
 - Status: accepted; amends [0093](0093-orchestrator-threads-and-projects.md)'s New thread picker, and [0094](0094-sidebar-modes-drafts-pins.md)'s sidebar, which could only show or hide
 - Date: 2026-12-23

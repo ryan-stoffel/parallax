@@ -1,6 +1,6 @@
 //! `context/list`, `context/read`, and `context/write` (0005, #155), and behind
 //! `orchestratorArtifacts`, `context/readBytes` and `context/saveArtifact` (PLX-941), and behind
-//! `orchestratorFiles`, `context/addFile` and `context/removeFile` (0110).
+//! `orchestratorFiles`, `context/addFile` and `context/removeFile` (0111).
 //!
 //! File I/O runs on tokio's blocking pool (`spawn_blocking`), not the request's own task, since
 //! reading, writing, and listing a project's shared context folder are ordinary blocking
@@ -163,7 +163,7 @@ pub(crate) async fn save_artifact(
     Ok(ContextWriteResult { file: saved? })
 }
 
-/// `context/addFile` (0110): copies an uploaded file into the orchestrator's `files/<path>`,
+/// `context/addFile` (0111): copies an uploaded file into the orchestrator's `files/<path>`,
 /// deleting the oldest artifacts first when the bulk folders would pass their cap, with a
 /// `needsYou` inbox item saying so.
 pub(crate) async fn add_file(
@@ -229,7 +229,7 @@ pub(crate) async fn add_file(
     Ok(ContextWriteResult { file: saved? })
 }
 
-/// `context/removeFile` (0110): deletes a file the user added, and the folders it leaves empty.
+/// `context/removeFile` (0111): deletes a file the user added, and the folders it leaves empty.
 pub(crate) async fn remove_file(
     context: &Context,
     params: ContextRemoveFileParams,

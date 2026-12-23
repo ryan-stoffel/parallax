@@ -50,7 +50,7 @@ export function togglePinnedProject(key: string) {
 }
 
 /**
- * How much of the sidebar shows (0110): all of it, a rail of icons (the pinned orchestrator
+ * How much of the sidebar shows (0111): all of it, a rail of icons (the pinned orchestrator
  * threads, and the lists of the rest), or none of it.
  */
 export type SidebarView = "full" | "rail" | "hidden";
