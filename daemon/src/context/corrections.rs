@@ -66,6 +66,7 @@ pub(crate) fn tell(
                 threads: Vec::new(),
                 computers: Vec::new(),
                 remote_threads: Vec::new(),
+                models: Vec::new(),
                 from: None,
                 delivery: Some(AgentDelivery::Queue),
             };

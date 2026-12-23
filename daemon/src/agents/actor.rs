@@ -441,8 +441,9 @@ impl Queued {
         &self,
         daemon: &Daemon,
         target: RunId,
+        scope: ScopeId,
     ) -> Result<(FollowUp, Vec<(Uuid, u64)>), ErrorObject> {
-        let prompt = attached::prompt(daemon, target, &self.attachments, &self.text).await?;
+        let prompt = attached::prompt(daemon, target, scope, &self.attachments, &self.text).await?;
         Ok((
             FollowUp {
                 turn_id: self.turn_id,
@@ -2222,7 +2223,9 @@ impl Actor {
                  options, or account; queue the message instead",
             ));
         }
-        let (mut steer, seen) = queued.follow_up(&self.daemon, self.id).await?;
+        let (mut steer, seen) = queued
+            .follow_up(&self.daemon, self.id, self.project)
+            .await?;
         steer.steer = true;
         let busy = self.busy();
         // Into an idle session, it starts a turn, which takes a slot.
@@ -2318,7 +2321,9 @@ impl Actor {
                     .map_err(|why| ErrorObject::parallax(ErrorKind::WorktreeFailed, why))?;
             }
         }
-        let (mut follow_up, seen) = queued.follow_up(&self.daemon, self.id).await?;
+        let (mut follow_up, seen) = queued
+            .follow_up(&self.daemon, self.id, self.project)
+            .await?;
         let compacted = self.compacted;
         follow_up.text = self.after_compaction(follow_up.text).await;
         // A new model or mode the session takes on this turn ([`Actor::restarting`]), which the
@@ -2851,7 +2856,8 @@ impl Actor {
         let from = self.row.fields.backend.clone();
         let session_id = session_id.filter(|_| backend == from && epoch_end.is_none());
         let paths = self.checkout_paths(repo_path.as_deref()).await?;
-        let attached = attached::prompt(&self.daemon, self.id, &attachments, &text).await?;
+        let attached =
+            attached::prompt(&self.daemon, self.id, self.project, &attachments, &text).await?;
         let (mut sent, seen) = (attached.text, attached.seen);
         // The run's fields before it moves, to move it back if its new CLI doesn't start.
         let moved_from = self
@@ -3832,6 +3838,7 @@ impl Actor {
             threads,
             computers,
             remote_threads,
+            models,
         } = item
         else {
             return;
@@ -3841,6 +3848,7 @@ impl Actor {
         *threads = attachments.threads;
         *computers = attachments.computers;
         *remote_threads = attachments.remote_threads;
+        *models = attachments.models;
         if let Some(turn_id) = turn_id {
             *hidden = self.hidden_turns.contains(turn_id);
             // An orchestrator's wake-up, a usage limit's resume, or a hidden message: plxd's own
@@ -5015,6 +5023,7 @@ mod tests {
             threads: Vec::new(),
             computers: Vec::new(),
             remote_threads: Vec::new(),
+            models: Vec::new(),
         };
         // An account fallback starts the same turn again, which stays hidden.
         for _ in 0..2 {

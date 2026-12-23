@@ -1,6 +1,6 @@
 //! `thread/search` and threads attached to a message as context (PLX-372, decision 0047).
 
-use parallax_protocol::AgentOutputItem;
+use parallax_protocol::{AgentOutputItem, ModelRef};
 
 use super::*;
 
@@ -149,6 +149,95 @@ async fn a_named_computer_and_a_remote_thread_go_ahead_of_the_message() {
         .await
         .unwrap_err();
     assert!(refused.message.contains("relay id"), "{refused:?}");
+}
+
+fn model(backend: &str, id: &str, name: &str) -> ModelRef {
+    ModelRef {
+        backend: backend.to_owned(),
+        model: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// A named model reaches the CLI ahead of the user's text, with the exact target to delegate to
+/// (0110), on the first message and on a follow-up. The transcript keeps it, once, beside the
+/// user's own words.
+#[tokio::test]
+async fn a_named_model_goes_ahead_of_the_message_as_a_task_to_delegate() {
+    let (host, prompts) = recording();
+    let mut client = host.client().await;
+    let astra = model("codex", "gpt-6.3-astra", "GPT 6.3 \"Astra\"");
+    let params = ThreadStartParams {
+        models: vec![astra.clone(), astra.clone()],
+        ..on_other("Ask it to review")
+    };
+    let run = client.finished_thread(params).await;
+    client
+        .call::<AgentSend>(AgentSendParams {
+            models: vec![model("claude", "claude-opus-5-6", "Opus 5.6")],
+            ..send_params(run, TurnId::generate(), "Now this one")
+        })
+        .await
+        .unwrap();
+    client.until(completed(run)).await;
+
+    let sent = prompts.lock().unwrap().clone();
+    let (first, second) = (&sent[0].0, &sent[1].0);
+    let line =
+        r#"<model name="GPT 6.3 \"Astra\"" providerInstanceId="codex" model="gpt-6.3-astra" />"#;
+    assert_eq!(first.matches(line).count(), 1, "{first}");
+    assert!(
+        first.contains("call delegate_task with target.providerInstanceId and target.model"),
+        "{first}"
+    );
+    assert!(!first.contains("thread_launch"), "{first}");
+    assert!(
+        first.ends_with("The user's message:\nAsk it to review"),
+        "{first}"
+    );
+    assert!(second.contains(r#"model="claude-opus-5-6""#), "{second}");
+    assert!(!second.contains("gpt-6.3-astra"), "{second}");
+
+    let turns = client.turns_started(run).await;
+    assert!(
+        matches!(&turns[0], AgentOutputItem::TurnStarted { models, .. } if *models == [astra]),
+        "{turns:?}"
+    );
+    assert!(
+        matches!(&turns[1], AgentOutputItem::TurnStarted { text, models, .. }
+            if text.as_deref() == Some("Now this one") && models[0].name == "Opus 5.6"),
+        "{turns:?}"
+    );
+}
+
+/// A message naming too many models, or one without its instance or id, is refused (0110).
+#[tokio::test]
+async fn a_named_model_must_say_what_runs_it() {
+    let (host, prompts) = recording();
+    let mut client = host.client().await;
+    let many = (0..9)
+        .map(|n| model("codex", &format!("m{n}"), "M"))
+        .collect();
+    let long = "x".repeat(257);
+    for (models, why) in [
+        (many, "at most 8 models"),
+        (
+            vec![model("", "gpt-6.3-astra", "Astra")],
+            "needs its backend",
+        ),
+        (vec![model("codex", " ", "Astra")], "needs its backend"),
+        (vec![model("codex", "gpt-6.3-astra", &long)], "256 bytes"),
+    ] {
+        let refused = client
+            .call::<ThreadStart>(ThreadStartParams {
+                models,
+                ..on_other("Hand it over")
+            })
+            .await
+            .unwrap_err();
+        assert!(refused.message.contains(why), "{refused:?}");
+    }
+    assert!(prompts.lock().unwrap().is_empty());
 }
 
 /// An attached thread's summary reaches the CLI ahead of the user's text, on the first message

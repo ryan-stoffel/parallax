@@ -99,8 +99,9 @@ pub use agent::{
     AgentRun, AgentRunResult, AgentRunState, AgentSendParams, AgentSetPermissionParams,
     AgentStartParams, AgentStatus, AgentStopTaskParams, AgentStopTaskResult, AgentSubagentStatus,
     AgentTodoItem, AgentTodoStatus, AgentToolStatus, AgentWaitParams, AgentWaitResult,
-    AgentWaitUntil, DiffSummary, ImageId, ImageMediaType, LoggedEvent, OrchestratorSessionEnd,
-    OrchestratorThreadId, PromptImage, RunId, SecretDelivery, SecretInput, SecretStatus, TurnId,
+    AgentWaitUntil, DiffSummary, ImageId, ImageMediaType, LoggedEvent, ModelRef,
+    OrchestratorSessionEnd, OrchestratorThreadId, PromptImage, RunId, SecretDelivery, SecretInput,
+    SecretStatus, TurnId,
 };
 pub use approval::{
     AgentApprovalAnswer, AgentApprovalBy, AgentApprovalDecision, AgentApproveParams,

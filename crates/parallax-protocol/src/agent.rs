@@ -588,6 +588,9 @@ pub enum AgentOutputItem {
         /// The threads on other computers attached to the turn's message (0101), as `computers`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         remote_threads: Vec<RemoteThreadRef>,
+        /// The models the user named in the turn's message (0110), as `computers`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        models: Vec<ModelRef>,
     },
     /// Part of the assistant's reply, as it streams.
     TextDelta {
@@ -1166,6 +1169,9 @@ pub struct AgentSendParams {
     /// Threads on the user's other computers attached to the message, as `thread/start`'s (0101).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_threads: Vec<RemoteThreadRef>,
+    /// Models the user named in the message, as `thread/start`'s (0110).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelRef>,
     /// The thread sending it through its Parallax tools (0041), which the turn's `turnStarted`
     /// names. It must be a run on the host, or the send fails with `runNotFound`. Absent for the
     /// user's own message. Behind `threadTools`.
@@ -1177,6 +1183,19 @@ pub struct AgentSendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery: Option<AgentDelivery>,
+}
+
+/// A model the user named in a message, for the agent to hand its part of the work to (0110).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRef {
+    /// The provider instance that runs it, as [`AccountChoice::Subscription`]'s `backend`.
+    pub backend: String,
+    /// The model's id on that instance.
+    pub model: String,
+    /// Its name, as the message's text has it: `@"GPT 6.3 Astra"`.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// Params of `agent/cancel`: stops a running agent, which ends as `cancelled`. Cancelling a run

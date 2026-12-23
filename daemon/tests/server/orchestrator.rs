@@ -559,6 +559,7 @@ async fn runs_finishing_during_a_orchestrator_turn_wake_it_once_with_no_client_c
         threads: Vec::new(),
         computers: Vec::new(),
         remote_threads: Vec::new(),
+        models: Vec::new(),
     }));
     host.server.stop().await;
 }

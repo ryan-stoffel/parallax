@@ -172,6 +172,7 @@ pub(crate) fn start_params(repo: Option<RepoId>, prompt: &str) -> ThreadStartPar
         threads: Vec::new(),
         computers: Vec::new(),
         remote_threads: Vec::new(),
+        models: Vec::new(),
         naming: None,
     }
 }

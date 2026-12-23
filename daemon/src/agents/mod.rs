@@ -1188,7 +1188,7 @@ pub(crate) async fn create_started(
         return Ok(CreatedRun { run, thread: row });
     }
     // The attached threads are read before anything is created, so a failure leaves nothing.
-    let attached = attached::prompt(&daemon, run_id, &attachments, &prompt).await?;
+    let attached = attached::prompt(&daemon, run_id, project, &attachments, &prompt).await?;
     let (sent, seen) = (attached.text, attached.seen);
     // An orchestrator's child goes where its rules say, or waits (0046).
     let requested = account.clone();
@@ -1275,15 +1275,7 @@ pub(crate) async fn create_started(
     }
     if waiting.is_some() {
         let run = agent_run(&row, worktree.as_ref())?;
-        placement::queue(
-            &daemon,
-            &run,
-            prompt,
-            images,
-            attachments.threads,
-            requested,
-        )
-        .await?;
+        placement::queue(&daemon, &run, prompt, images, attachments, requested).await?;
         if orchestrator_thread.is_none() {
             wake::started(&daemon, &run);
         }
@@ -1601,6 +1593,7 @@ async fn deliver(
         threads,
         computers,
         remote_threads,
+        models,
         from,
         delivery: _,
     } = params;
@@ -1615,6 +1608,7 @@ async fn deliver(
             threads,
             computers,
             remote_threads,
+            models,
         },
         options: RunOptions {
             model,
@@ -1767,6 +1761,7 @@ async fn continue_cut(daemon: &Arc<Daemon>, id: RunId) {
         threads: Vec::new(),
         computers: Vec::new(),
         remote_threads: Vec::new(),
+        models: Vec::new(),
         from: None,
         delivery: None,
     };
