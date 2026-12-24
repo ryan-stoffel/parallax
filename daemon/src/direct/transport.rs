@@ -10,6 +10,7 @@ use std::time::Duration;
 use data_encoding::BASE64URL_NOPAD;
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{Endpoint, TransportConfig};
+use ring::hmac;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
 use stun_types::attribute::XorMappedAddress;
@@ -20,6 +21,9 @@ use tokio::time::timeout;
 
 const NAME: &str = "direct.parallax.invalid";
 const ALPN: &[u8] = b"plxd-direct-v1";
+const MIN_PROBE_PORT: u16 = 10_240;
+const PROBES: u32 = 5;
+const INTERVAL: Duration = Duration::from_millis(250);
 
 pub(super) type Direct = tokio::io::Join<quinn::RecvStream, quinn::SendStream>;
 
@@ -33,6 +37,7 @@ pub(super) struct Offer {
 
 pub(super) struct Attempt {
     socket: UdpSocket,
+    low_port: bool,
     certificate: CertificateDer<'static>,
     key: PrivatePkcs8KeyDer<'static>,
     check: [u8; 16],
@@ -52,11 +57,14 @@ fn public(ip: Ipv4Addr) -> bool {
 }
 
 fn candidate(address: SocketAddrV4) -> io::Result<SocketAddrV4> {
+    if address.port() < 1024 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     #[cfg(any(test, feature = "fake-backend"))]
-    if loopback() && address.ip().is_loopback() && address.port() >= 1024 {
+    if loopback() && address.ip().is_loopback() {
         return Ok(address);
     }
-    if !public(*address.ip()) || address.port() < 10240 {
+    if !public(*address.ip()) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(address)
@@ -117,6 +125,10 @@ async fn discover() -> io::Result<(UdpSocket, SocketAddrV4)> {
 
 pub(super) async fn gather() -> io::Result<(Attempt, Offer)> {
     let (socket, address) = timeout(Duration::from_secs(3), discover()).await??;
+    offer(socket, address)
+}
+
+fn offer(socket: UdpSocket, address: SocketAddrV4) -> io::Result<(Attempt, Offer)> {
     let cert = rcgen::generate_simple_self_signed(vec![NAME.into()]).map_err(io::Error::other)?;
     let certificate = CertificateDer::from(cert.cert);
     let key = PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
@@ -130,6 +142,7 @@ pub(super) async fn gather() -> io::Result<(Attempt, Offer)> {
     Ok((
         Attempt {
             socket,
+            low_port: address.port() < MIN_PROBE_PORT,
             certificate,
             key,
             check,
@@ -138,23 +151,78 @@ pub(super) async fn gather() -> io::Result<(Attempt, Offer)> {
     ))
 }
 
+// A plain echo service must not be able to complete the challenge.
+fn proof_key(low: &[u8; 16], high: &[u8; 16]) -> hmac::Key {
+    let key = [b"plxd-direct-v1:return".as_slice(), low, high].concat();
+    hmac::Key::new(hmac::HMAC_SHA256, &key)
+}
+
 impl Attempt {
-    // Open both NAT filters with small, locally generated packets. Do not send a QUIC
-    // flight until the expected address sends the check from the protected exchange.
-    async fn punch(&self, peer: &Offer) -> io::Result<()> {
+    // A lower port can only receive replies. Even the sender of a valid offer
+    // must receive our fresh challenge on that socket before we start QUIC.
+    async fn answer_low(&self, peer: &Offer) -> io::Result<()> {
+        let key = proof_key(&peer.check, &self.check);
+        let mut challenge = [0; 16];
+        getrandom::fill(&mut challenge).map_err(io::Error::other)?;
+        let mut replies = 0;
         let mut buf = [0; 1500];
-        for _ in 0..5 {
+        loop {
+            let (n, source) = self.socket.recv_from(&mut buf).await?;
+            if source != SocketAddr::V4(peer.address) {
+                continue;
+            }
+            if buf[..n] == peer.check && replies < PROBES {
+                self.socket.send_to(&challenge, source).await?;
+                replies += 1;
+            } else if replies > 0 && n == 32 && hmac::verify(&key, &challenge, &buf[..n]).is_ok() {
+                // Two copies tolerate one lost reply and fit the 32-byte proof.
+                for _ in 0..2 {
+                    self.socket.send_to(&self.check, source).await?;
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    async fn punch(&self, peer: &Offer) -> io::Result<()> {
+        if peer.address.port() < MIN_PROBE_PORT {
+            if self.low_port {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            // Our offer may still be in transit. Let connect's deadline bound the wait.
+            return self.answer_low(peer).await;
+        }
+        // The lower port initiates. Only answer one challenge per probe, and
+        // require the high side's original check after we send a proof.
+        let mut buf = [0; 1500];
+        let mut proof_sent = false;
+        for _ in 0..PROBES {
             self.socket.send_to(&self.check, peer.address).await?;
             let receive = async {
+                let mut answered = false;
                 loop {
                     let (n, source) = self.socket.recv_from(&mut buf).await?;
-                    if source == SocketAddr::V4(peer.address) && buf[..n] == peer.check {
-                        return Ok::<_, io::Error>(());
+                    if source != SocketAddr::V4(peer.address) || n != 16 {
+                        continue;
+                    }
+                    if buf[..n] == peer.check {
+                        if !self.low_port || proof_sent {
+                            return Ok::<_, io::Error>(());
+                        }
+                    } else if self.low_port && !answered {
+                        let key = proof_key(&self.check, &peer.check);
+                        let proof = hmac::sign(&key, &buf[..n]);
+                        self.socket.send_to(proof.as_ref(), source).await?;
+                        answered = true;
+                        proof_sent = true;
                     }
                 }
             };
-            if let Ok(result) = timeout(Duration::from_millis(250), receive).await {
+            if let Ok(result) = timeout(INTERVAL, receive).await {
                 result?;
+                if self.low_port {
+                    return Ok(());
+                }
                 // The first packet may have hit a closed NAT. Allow one lost reply
                 // before handing this socket to QUIC, which won't answer checks.
                 for _ in 0..2 {
@@ -299,7 +367,7 @@ mod tests {
     use tokio_tungstenite::{WebSocketStream, tungstenite::Message as Frame};
 
     #[test]
-    fn public_unicast_high_ports_only() {
+    fn public_unicast_unprivileged_ports_only() {
         for ip in [
             "0.1.1.1",
             "10.0.0.1",
@@ -318,8 +386,96 @@ mod tests {
         ] {
             assert!(!public(ip.parse().unwrap()));
         }
-        assert!(candidate("1.1.1.1:53".parse().unwrap()).is_err());
-        assert!(candidate("1.1.1.1:50000".parse().unwrap()).is_ok());
+        for port in [0, 53, 1023, 1024, 10239, 10240, 65535] {
+            let address = |ip| SocketAddrV4::new(ip, port);
+            assert!(candidate(address(Ipv4Addr::new(10, 0, 0, 1))).is_err());
+            for ip in [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::LOCALHOST] {
+                assert_eq!(candidate(address(ip)).is_ok(), port >= 1024);
+            }
+        }
+    }
+
+    async fn mapping(ports: std::ops::Range<u16>) -> (Attempt, Offer) {
+        let addrs: Vec<_> = ports
+            .rev()
+            .map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .collect();
+        let socket = UdpSocket::bind(addrs.as_slice()).await.unwrap();
+        let SocketAddr::V4(address) = socket.local_addr().unwrap() else {
+            unreachable!()
+        };
+        offer(socket, candidate(address).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_lower_port_can_initiate_in_either_role() {
+        for host_is_low in [true, false] {
+            let (low, lower) = mapping(9000..MIN_PROBE_PORT).await;
+            let (high, higher) = mapping(MIN_PROBE_PORT..12_000).await;
+            if host_is_low {
+                exchange(low, lower, high, higher).await;
+            } else {
+                exchange(high, higher, low, lower).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn lower_ports_require_an_inbound_check_and_return_proof() {
+        let (low, lower) = mapping(9000..MIN_PROBE_PORT).await;
+        let (high, higher) = mapping(MIN_PROBE_PORT..12_000).await;
+        let (other, _) = mapping(9000..MIN_PROBE_PORT).await;
+        let rejected = timeout(Duration::from_secs(1), other.punch(&lower))
+            .await
+            .unwrap();
+        assert_eq!(rejected.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        let probe = async {
+            low.socket.connect(higher.address).await.unwrap();
+            other.socket.connect(higher.address).await.unwrap();
+            let read = || async {
+                let mut data = [0; 1500];
+                let n = low.socket.recv(&mut data).await.unwrap();
+                data[..n].to_vec()
+            };
+            let quiet = || async {
+                let mut data = [0; 1500];
+                tokio::select! {
+                    _ = read() => panic!("unexpected reply to lower port"),
+                    _ = other.socket.recv(&mut data) => panic!("reply to wrong address"),
+                    () = tokio::time::sleep(Duration::from_millis(50)) => {}
+                }
+            };
+            other.socket.send(&lower.check).await.unwrap();
+            low.socket.send(&[0; 16]).await.unwrap();
+            quiet().await;
+            low.socket.send(&lower.check).await.unwrap();
+            let challenge = read().await;
+            assert_eq!(challenge.len(), 16);
+            assert_ne!(challenge, higher.check);
+            let proof = hmac::sign(&proof_key(&lower.check, &higher.check), &challenge);
+            low.socket.send(&challenge).await.unwrap();
+            low.socket.send(&[0; 32]).await.unwrap();
+            other.socket.send(proof.as_ref()).await.unwrap();
+            quiet().await;
+
+            // Retry after a lost challenge or proof, then exhaust the reply budget.
+            for _ in 1..PROBES {
+                low.socket.send(&lower.check).await.unwrap();
+                assert_eq!(read().await, challenge);
+            }
+            low.socket.send(&lower.check).await.unwrap();
+            quiet().await;
+            low.socket.send(proof.as_ref()).await.unwrap();
+            for _ in 0..2 {
+                assert_eq!(read().await, higher.check);
+            }
+        };
+        let (result, ()) = timeout(Duration::from_secs(3), async {
+            tokio::join!(high.punch(&lower), probe)
+        })
+        .await
+        .unwrap();
+        result.unwrap();
     }
 
     // Each device sends to the other NAT's public socket. Forward from the sender's
