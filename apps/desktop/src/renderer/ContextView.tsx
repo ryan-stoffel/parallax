@@ -388,7 +388,7 @@ function Files({
     setAsking({ files: next, clashes });
     replaceDialog.current?.showModal();
   };
-  const { over, drop } = useFileDrop(add, !!caps && !busy);
+  const { over, reading, drop } = useFileDrop(add, !!caps && !busy);
 
   const remove = async (file: ContextFile) => {
     setRemoval({ busy: true });
@@ -423,7 +423,7 @@ function Files({
             {files.length > 0 && (
               <span className="text-meta text-faint-foreground tabular-nums">{files.length}</span>
             )}
-            {caps && <AddContext ref={addButton} disabled={busy} onAdd={add} />}
+            {caps && <AddContext ref={addButton} disabled={busy || reading} onAdd={add} />}
           </>
         }
       >

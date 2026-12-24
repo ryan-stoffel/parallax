@@ -201,7 +201,7 @@ test("a file edited since it was added says so, and can be removed or added agai
     { project: "o1", upload: "/up/notes.md", path: "notes.md" },
   ]);
   expect(create).toHaveBeenCalledOnce();
-  expect(onCreated).toHaveBeenCalledWith("local", made, true);
+  expect(onCreated).toHaveBeenCalledWith("local", made, { goal: false, files: 1 }, true);
 });
 
 test("with every file that failed removed, nothing is left to retry", async () => {
@@ -215,7 +215,7 @@ test("with every file that failed removed, nothing is left to retry", async () =
   await render([]);
   act(() => button("Open thread")!.click());
   await settle();
-  expect(onCreated).toHaveBeenCalledWith("local", made, true);
+  expect(onCreated).toHaveBeenCalledWith("local", made, { goal: false, files: 0 }, true);
 });
 
 test("Create waits for a dropped folder to be read, so its files go too", async () => {
