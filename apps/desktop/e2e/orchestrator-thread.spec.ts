@@ -175,3 +175,97 @@ test("instructions survive Escape in both of an orchestrator's settings", async 
   // The request helper fails on an error, so this also shows plxd still answers.
   await request("orchestrator/list", {});
 });
+
+test("an orchestrator's settings keep what changed elsewhere, and Escape closes the top dialog", async () => {
+  launched = await launch("agent.json");
+  const { page } = launched;
+  const { request, id } = await startEmber(page);
+  const saved = async () => {
+    const { orchestrators } = await request<{
+      orchestrators: { id: string; name: string; checks?: string }[];
+    }>("orchestrator/list", {});
+    const { name, checks } = orchestrators.find((o) => o.id === id)!;
+    return { name, checks };
+  };
+  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
+  await working.locator("summary").click();
+  await page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" }).click();
+  await page.getByRole("button", { name: "Orchestrator settings" }).click();
+  const gear = page.getByRole("dialog", { name: "Orchestrator settings" });
+  await gear.getByRole("tab", { name: "Landing" }).click();
+  await expect(gear.getByLabel("Checks command")).toHaveValue("");
+  // As another computer would.
+  const elsewhere = { name: "renamed on my phone", checks: "cargo test" };
+  await request("orchestrator/update", { orchestrator: id, ...elsewhere });
+  await expect(gear.getByLabel("Checks command")).toHaveValue("cargo test");
+
+  // Settings opens over it, and each Escape closes the one on top.
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const app = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect(app).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(app).toBeHidden();
+  await expect(gear).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(gear).toBeHidden();
+  expect(await saved()).toEqual(elsewhere);
+
+  // So it does over a dialog with no Escape of its own.
+  await page.keyboard.press("ControlOrMeta+Shift+KeyO");
+  const picker = page.getByRole("dialog", { name: "New orchestrator thread" });
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(app).toBeVisible();
+  const search = app.getByRole("combobox", { name: "Search settings" });
+  await search.fill("thread");
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(app).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(app).toBeHidden();
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+});
+
+test("only an orchestrator's part of Settings saves or asks as it's left", async () => {
+  launched = await launch("agent.json");
+  const { page } = launched;
+  await startEmber(page);
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const app = page.getByRole("dialog", { name: "Settings", exact: true });
+
+  // Enter opens a result and leaves the search box the keys.
+  const search = app.getByRole("combobox", { name: "Search settings" });
+  await search.fill("thread");
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+  await search.fill("");
+
+  await app.getByRole("button", { name: "Worktrees", exact: true }).click();
+  const prefix = app.getByLabel("Branch prefix");
+  const before = await prefix.inputValue();
+  await prefix.fill("half/");
+  await page.keyboard.press("Escape");
+  await expect(app).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await app.getByRole("button", { name: "Worktrees", exact: true }).click();
+  await expect(prefix).toHaveValue(before);
+
+  // A shortcut to another section asks, as the section's own button does.
+  await app.getByRole("button", { name: "Orchestrators", exact: true }).click();
+  await app.getByRole("tab", { name: /^ember/ }).click();
+  const field = app.getByLabel("Thread instructions");
+  await expect(field).toBeEnabled();
+  const long = "Use pnpm. ".repeat(4000);
+  await field.fill(long);
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const asking = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+  await asking.getByRole("button", { name: "Keep editing" }).click();
+  await expect(field).toHaveValue(long);
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await asking.getByRole("button", { name: "Discard changes" }).click();
+  await expect(asking).toBeHidden();
+  await expect(field).toBeHidden();
+  await expect(app).toBeVisible();
+});

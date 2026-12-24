@@ -127,25 +127,28 @@ async function open({
     root.unmount();
     document.body.innerHTML = "";
   };
-  act(() =>
-    root.render(
-      <>
-        <Notifications />
-        <OrchestratorSettingsDialog
-          ref={ref}
-          hostId="local"
-          orchestrator={{ ...orchestrator, ...change }}
-          view={view}
-          runs={runs}
-          onOpenNotifications={onOpenNotifications}
-        />
-      </>,
-    ),
-  );
+  /** Draws it with what the orchestrator has become. */
+  const become = (now: Partial<Orchestrator>) =>
+    act(() =>
+      root.render(
+        <>
+          <Notifications />
+          <OrchestratorSettingsDialog
+            ref={ref}
+            hostId="local"
+            orchestrator={{ ...orchestrator, ...now }}
+            view={view}
+            runs={runs}
+            onOpenNotifications={onOpenNotifications}
+          />
+        </>,
+      ),
+    );
+  become(change);
   await settle();
   act(() => ref.current!.open());
   await settle();
-  return { ref, view, update, onOpenNotifications };
+  return { ref, view, update, onOpenNotifications, become };
 }
 const dialog = () => document.querySelector<HTMLDialogElement>("dialog[aria-labelledby]")!;
 const tabs = () =>
@@ -244,6 +247,60 @@ test("Escape asks each time while words are unsaved, and closes a dialog over it
     expect(instructions().value).toHaveLength(33_000);
   }
   expect(calls("memory/write")).toEqual([]);
+});
+
+test("a field nobody typed in follows a change from elsewhere, and never puts the old one back", async () => {
+  const { update, become } = await open({ change: { checks: "pnpm test" } });
+  await page("Landing");
+  const name = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+  const checks = () =>
+    dialog().querySelector<HTMLTextAreaElement>('[data-setting="checks"] textarea')!;
+  expect(checks().value).toBe("pnpm test");
+  become({ name: "renamed on my phone", checks: "cargo test" });
+  expect(name().value).toBe("renamed on my phone");
+  expect(checks().value).toBe("cargo test");
+  await click(button("Close"));
+  expect(dialog().open).toBe(false);
+  act(() => unmount());
+  await settle();
+  expect(update).not.toHaveBeenCalled();
+
+  // One that was saved from here follows the next change too.
+  const again = await open({ change: { checks: "pnpm test" } });
+  await page("Landing");
+  await type(checks(), "pnpm check");
+  await act(async () => checks().blur());
+  await settle();
+  expect(again.update).toHaveBeenCalledExactlyOnceWith("o-1", { checks: "pnpm check" });
+  again.become({ checks: "pnpm check" });
+  again.become({ checks: "cargo test" });
+  expect(checks().value).toBe("cargo test");
+  act(() => unmount());
+  await settle();
+  expect(again.update).toHaveBeenCalledTimes(1);
+});
+
+test("Escape closes it over a dialog that was already open, and waits for one opened since", async () => {
+  const add = () => {
+    const other = document.body.appendChild(document.createElement("dialog"));
+    other.showModal();
+    return other;
+  };
+  const under = add();
+  await open();
+  const escape = async () => {
+    const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => void document.body.dispatchEvent(e));
+    await settle();
+    return e.defaultPrevented;
+  };
+  const over = add();
+  expect(await escape()).toBe(false);
+  expect(dialog().open).toBe(true);
+  over.close();
+  expect(await escape()).toBe(true);
+  expect(dialog().open).toBe(false);
+  expect(under.open).toBe(true);
 });
 
 test("words that didn't save stay in their field, to try again or put back", async () => {

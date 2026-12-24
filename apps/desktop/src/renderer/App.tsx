@@ -169,6 +169,7 @@ import { keptRemoteControl, MoveRemoteControl } from "./MoveRemoteControl";
 import { appShortcut, Breadcrumb, IconButton, TopBar, type Crumb } from "./ui";
 import { useUpdateAlarms } from "./Update";
 import { tileCommands } from "./keybindings";
+import type { Leave } from "./settings/leaving";
 import { rectOf } from "./splitLayout";
 import { SplitTiles } from "./SplitTiles";
 import type { TabItem } from "./ThreadTabs";
@@ -354,17 +355,20 @@ export function App() {
   const pins = pinnedProjects.use();
 
   useEffect(() => setMainPage(undefined), [selection]);
-  const openSettings = (section: SettingsSection, hostId?: string) => {
+  // What Settings has to save or ask about first, while it's open (0112).
+  const settingsLeave = useRef<Leave>(null);
+  const leaveSettings: Leave = (next) => (settingsLeave.current ?? ((go) => go()))(next);
+  const showSettings = (section: SettingsSection, hostId?: string, anchor?: string) => {
     setSettings(section);
     setSettingsHost(hostId);
-    setSettingsFocus(undefined);
+    setSettingsFocus(anchor ? { anchor } : undefined);
   };
+  const openSettings: typeof showSettings = (...to) => leaveSettings(() => showSettings(...to));
   // Settings › Browser, from the browser's menus (Browser.tsx).
   const askedSettings = browserSettingsAsked.use();
   useEffect(() => {
     if (!askedSettings) return;
-    openSettings("browser");
-    if (askedSettings.title) setSettingsFocus({ anchor: anchorOf(askedSettings.title) });
+    openSettings("browser", undefined, askedSettings.title && anchorOf(askedSettings.title));
   }, [askedSettings]);
   // All of the sidebar, a rail of icons, or none of it (0111).
   const sidebarShown = sidebarView.use();
@@ -1110,10 +1114,11 @@ export function App() {
     projectsOn && connected && "projects" in connection.capabilities
       ? () => newChatOrchestrator.current?.showModal()
       : undefined;
-  const openMainPage = (next: NonNullable<typeof mainPage>) => {
-    setSettings(null);
-    setMainPage(next);
-  };
+  const openMainPage = (next: NonNullable<typeof mainPage>) =>
+    leaveSettings(() => {
+      setSettings(null);
+      setMainPage(next);
+    });
   // The orchestrator threads New thread's picker offers to continue, on every computer listed, most
   // recently active first (0093): orchestrators start and continue from New thread.
   const pickerOrchestrators: PickerOrchestrator[] = listed
@@ -1962,10 +1967,8 @@ export function App() {
           onSourceControl={(hostId) => openSettings("sourceControl", hostId)}
           openHost={host.id}
           focus={settingsFocus}
-          onSection={(section, anchor) => {
-            openSettings(section);
-            setSettingsFocus(anchor ? { anchor } : undefined);
-          }}
+          leaveRef={settingsLeave}
+          onSection={(section, anchor) => showSettings(section, undefined, anchor)}
           onClose={() => {
             setSettings(null);
             setSettingsFocus(undefined);

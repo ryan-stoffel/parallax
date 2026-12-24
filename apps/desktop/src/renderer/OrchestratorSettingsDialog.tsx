@@ -166,7 +166,7 @@ function Pages({
     field.focus();
   };
   const { leave, asking } = useLeaving(
-    async () =>
+    () => async () =>
       // A memory edit has a Save of its own.
       (await saves.settled()) && !root.current?.querySelector('[data-unsaved="draft"]'),
     keepEditing,

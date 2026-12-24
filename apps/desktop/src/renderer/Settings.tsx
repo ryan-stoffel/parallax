@@ -6,10 +6,12 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type InputHTMLAttributes,
   type ReactNode,
+  type Ref,
 } from "react";
 import { Trans } from "react-i18next";
 
@@ -93,7 +95,7 @@ import {
   providerNames,
 } from "./settings/shared";
 import { AddHubDialog, HubsSection } from "./settings/HubSettings";
-import { Leaving, useEscape, useLeaving } from "./settings/leaving";
+import { Leaving, useEscape, useLeaving, type Leave } from "./settings/leaving";
 import { OrchestratorSettings } from "./settings/OrchestratorSettings";
 import { ProjectSettings } from "./settings/ProjectSettings";
 import { ProviderModels } from "./settings/ProviderModels";
@@ -162,16 +164,19 @@ function useScrollTo(focus?: { anchor: string }) {
 export function SettingsDialog({
   onSection,
   onClose,
+  leaveRef,
   ...props
 }: SettingsProps & {
   /** Opens a section, scrolled to the setting with `anchor` as its `data-setting`. */
   onSection: (section: SettingsSection, anchor?: string) => void;
   onClose: () => void;
+  /** Set to what leaves the page it shows, for the app's own ways to, such as a shortcut. */
+  leaveRef?: Ref<Leave>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const saved = useRef<() => Promise<boolean>>(undefined);
   const { leave, asking } = useLeaving(
-    () => saved.current?.(),
+    () => saved.current,
     () => dialog.current?.querySelector<HTMLElement>("[data-unsaved]")?.focus(),
   );
   const leaving = {
@@ -180,6 +185,7 @@ export function SettingsDialog({
       saved.current = next;
     },
   };
+  useImperativeHandle(leaveRef, () => leave);
   const close = () => leave(onClose);
   const go = (section: SettingsSection, anchor?: string) => leave(() => onSection(section, anchor));
   useEscape(dialog, close);

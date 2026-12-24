@@ -154,16 +154,21 @@ export function GeneralSection({ hostId, orchestrator, saves }: OrchestratorSect
   const connection = useShownConnection(hostId);
   const capabilities = useLastCapabilities(hostId);
   const pickerId = useId();
-  const [name, setName] = useState(orchestrator.name);
+  // What's typed over its name, which may change elsewhere meanwhile.
+  const [typed, setTyped] = useState<string>();
+  const name = typed ?? orchestrator.name;
   const iconable = "orchestratorEdit" in capabilities;
   const revert = () => {
-    setName(orchestrator.name);
+    setTyped(undefined);
     saves.drop("name");
   };
   const renamed = name.trim() !== "" && name.trim() !== orchestrator.name;
-  const commit = useCommit(name, renamed, () => {
-    if (renamed) void saves.save({ name: name.trim() });
-    else revert();
+  const commit = useCommit(typed, renamed, () => {
+    if (!renamed) return revert();
+    void saves.save({ name: name.trim() }).then((ok) => {
+      // Anything typed since stays.
+      if (ok) setTyped((now) => (now === typed ? undefined : now));
+    });
   });
   return (
     <Section title={t("General")}>
@@ -191,7 +196,7 @@ export function GeneralSection({ hostId, orchestrator, saves }: OrchestratorSect
             data-unsaved={saves.failed.name && "failed"}
             value={name}
             maxLength={128}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => setTyped(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
@@ -705,11 +710,19 @@ export function LandingSection({
   const { save } = saves;
   const capabilities = useLastCapabilities(hostId);
   const [refs, setRefs] = useState<RepoRef[]>();
-  const [checks, setChecks] = useState(orchestrator.checks ?? "");
+  // What's typed over its checks, which may change elsewhere meanwhile.
+  const [typed, setTyped] = useState<string>();
+  const checks = typed ?? orchestrator.checks ?? "";
   const changed = checks !== (orchestrator.checks ?? "");
-  const commitChecks = useCommit(checks, changed, () => {
-    if (changed) void save({ checks });
-    else if (saves.failed.checks) saves.drop("checks");
+  const revertChecks = () => {
+    setTyped(undefined);
+    if (saves.failed.checks) saves.drop("checks");
+  };
+  const commitChecks = useCommit(typed, changed, () => {
+    if (!changed) return revertChecks();
+    void save({ checks }).then((ok) => {
+      if (ok) setTyped((now) => (now === typed ? undefined : now));
+    });
   });
   const canRef = "integrationBranch" in capabilities && "repoRefs" in capabilities;
   const connectedNow = useConnectedNow(hostId);
@@ -795,20 +808,13 @@ export function LandingSection({
               maxLength={4096}
               placeholder={orchestrator.proposedChecks ?? "pnpm test"}
               value={checks}
-              onChange={(e) => setChecks(e.target.value)}
+              onChange={(e) => setTyped(e.target.value)}
               onBlur={commitChecks}
               data-unsaved={saves.failed.checks && "failed"}
               className={`${field} font-mono`}
             />
             {saves.failed.checks && (
-              <Unsaved
-                why={saves.failed.checks}
-                onRetry={commitChecks}
-                onRevert={() => {
-                  setChecks(orchestrator.checks ?? "");
-                  saves.drop("checks");
-                }}
-              />
+              <Unsaved why={saves.failed.checks} onRetry={commitChecks} onRevert={revertChecks} />
             )}
           </div>
         </Section>

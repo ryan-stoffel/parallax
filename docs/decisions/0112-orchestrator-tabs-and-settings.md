@@ -36,7 +36,7 @@ Neither has a close button. The panel still hides, and + still opens Browser, De
 
 The pages are General (name, icon, thread instructions, models), Notifications, Memory, Landing, Access and limits, and Archive and delete. Settings › Orchestrators shows the same sections, apart from memory.
 
-Each control saves as it changes, and a text field as it's left. Leaving the dialog, or that part of Settings, saves a field still being typed in. Text that fails to save stays in its field with the reason, Retry, and Revert, and leaving asks before losing it.
+Each control saves as it changes, and a text field as it's left. Leaving the dialog, or that part of Settings, saves a field still being typed in, and never one nobody typed in, since its value may have changed on another computer. Text that fails to save stays in its field with the reason, Retry, and Revert, and leaving asks before losing it. A thread opened from outside Settings, as from a notification, closes it without asking, after saving what it can.
 
 ### An orchestrator has two model settings
 
