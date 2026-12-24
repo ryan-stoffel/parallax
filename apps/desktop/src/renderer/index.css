@@ -599,13 +599,12 @@ svg.lucide[stroke-width="2"] * {
   --default-transition-timing-function: var(--ease-out);
   --animate-fade-in: fade-in var(--transition-duration-fast) var(--ease-out);
   /* The z-index scale: raised over its neighbours (sticky headings), an overlay inside a pane
-     (the find bar, a hover card), a divider over overlays, a popover over the window, and the
-     tooltip over everything. Menus and dialogs are in the top layer and need none. */
+     (the find bar, a hover card), a divider over overlays, and a popover over the window. Menus,
+     dialogs, and tooltips are in the top layer and need none. */
   --z-index-raised: 10;
   --z-index-overlay: 20;
   --z-index-divider: 30;
   --z-index-popover: 50;
-  --z-index-tooltip: 1000;
 
   @keyframes fade-in {
     from {
@@ -1493,20 +1492,25 @@ body {
     box-shadow var(--transition-duration-base) var(--ease-out),
     opacity var(--transition-duration-base) var(--ease-out);
 }
-/* The model picker opens off the box rather than its button, so it covers neither the text nor
-   the line under it: above it, lined up with its left edge, and as tall as there's room for. */
+/* Over the line, as its menus open: from its item's left edge, or where there's no room to the
+   right, as far right as the window goes. No taller than the room there is, past which it scrolls. */
 .composer .model-menu {
-  position-anchor: --composer;
   position-area: top span-right;
-  position-try-fallbacks:
-    flip-block,
-    flip-inline,
-    flip-block flip-inline;
-  height: min(26rem, 100% - 1rem);
-  min-height: 10rem;
+  position-try-fallbacks: --menu-over, flip-block, --menu-under;
+  max-height: calc(100% - 1rem);
+  min-height: 11rem;
   max-width: calc(100vw - 1rem);
-  margin: 0 0 0.5rem;
-  transform-origin: bottom left;
+  margin: 0 0.5rem 0.375rem;
+  transform-origin: bottom;
+}
+@position-try --menu-over {
+  position-area: top span-all;
+  justify-self: anchor-center;
+}
+@position-try --menu-under {
+  position-area: bottom span-all;
+  justify-self: anchor-center;
+  margin: 0.375rem 0.5rem 0;
 }
 /* The `/`, `@`, and `#` menu, as wide as the box: over it, or under it with no room there. */
 .composer-menu {
@@ -1521,13 +1525,13 @@ body {
     margin: 0.5rem 0 0;
   }
 }
-/* The text, and at the end of its last line, its actions. */
+/* The text, with attach before its last line and its other actions after it. */
 .composer-row {
   display: flex;
   align-items: flex-end;
   min-width: 0;
 }
-/* Attach, voice, and send or stop, after the text: round buttons of one size, part
+/* Voice, and send or stop, after the text: round buttons of one size, part
    of the box rather than a box of their own (Composer.tsx). Send is filled, and with nothing to
    send it's a quiet disc, except in a nightly or dev build, which keeps its art. */
 .composer-actions {
@@ -1552,6 +1556,11 @@ body {
     width: 1rem;
     height: 1rem;
   }
+}
+/* Its plus starts where the line under the box does. */
+.composer-attach {
+  flex-shrink: 0;
+  margin: 7px 0 7px 7px;
 }
 .composer-attach > svg,
 .composer-mic > svg {
@@ -1827,41 +1836,42 @@ body {
 :root.translucent:has(dialog:modal) .pill-panel:not(:has(dialog:modal)) {
   visibility: hidden;
 }
-/* The line under the box: where the thread runs, then the model, reasoning, and access, each an icon
-   and a word, plain on the page and lined up with the text in the box. One that can be pressed
-   brightens under the pointer. */
+/* The line under the box: where the thread runs, then its model and reasoning, plain on the page and
+   lined up with what's in the box. What can be pressed dims under the pointer, and the reasoning,
+   quieter to begin with, brightens. */
 .composer-settings {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.5rem;
   min-width: 0;
   height: 1.75rem;
-  margin-top: 0.25rem;
+  margin-top: 0.4375rem;
   padding-inline: calc(1.125rem + 1px);
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: var(--text-body);
   white-space: nowrap;
   transition: opacity var(--transition-duration-base) var(--ease-out);
 }
 .composer-place,
 .composer-pickers {
-  --gap: 1rem;
   display: flex;
   align-items: center;
   gap: var(--gap);
 }
 /* No narrower than its words but the branch's, which gives way first, so a pull request always
-   shows whole. Clipped only past the focus ring. */
+   shows whole. */
 .composer-place {
+  --gap: 1.125rem;
   flex: 1 1 0;
   min-width: min-content;
 }
 .composer-pickers {
+  --gap: 0.5rem;
   min-width: 0;
+  margin-left: 1.75rem;
 }
-/* The branch takes what's left, down to 2.75rem. With less it wraps to a second line, out of sight,
-   rather than show as a letter or half an icon. */
+/* The branch takes what's left, down to 4.5rem. With less it wraps to a second line, out of sight,
+   rather than show as a letter or half an icon. Clipped only past the focus ring. */
 .composer-branch-room {
   display: flex;
   flex: 1 1 0;
@@ -1876,51 +1886,73 @@ body {
     height: 100%;
   }
   > .composer-branch {
-    flex: 1 1 2.75rem;
+    flex: 1 1 4.5rem;
     max-width: max-content;
     margin-left: var(--gap);
   }
 }
 .composer-item,
+.composer-pr,
 .composer-settings button[aria-haspopup]:not([popover] *) {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.4375rem;
   min-width: 0;
   height: 1.75rem;
   padding: 0;
   border-radius: var(--radius-sm);
   background-color: transparent;
+  color: inherit;
+  outline-offset: 0;
   svg,
   img {
     flex-shrink: 0;
-    width: 0.875rem;
-    height: 0.875rem;
+    width: 0.9375rem;
+    height: 0.9375rem;
     translate: none;
   }
-  > svg.lucide-chevron-down {
+  svg.lucide[stroke-width="2"] {
+    stroke-width: 1.3px;
+  }
+  > :is(svg.lucide-chevron-down, .effort-gauge) {
     display: none;
   }
 }
-.composer-pickers button:not(.composer-access, [popover] *) {
-  flex-shrink: 0;
-}
-.composer-place :is(.composer-item, button):not(.composer-branch, [popover] *) {
+.composer-place :is(.composer-item, .composer-pr, button):not(.composer-branch, [popover] *) {
   flex-shrink: 0;
 }
 .composer-settings .composer-host {
   max-width: 10rem;
 }
-.composer-word,
+/* New Thread's workspace, in the computer's button but a pair of its own. */
+.composer-settings .composer-workspace {
+  gap: 0.4375rem;
+  margin-left: calc(var(--gap) - 0.4375rem);
+}
+.composer-settings button[aria-haspopup]:has(> .composer-effort):not([popover] *) {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.composer-pr,
 .composer-settings button[aria-haspopup]:not([popover] *) {
   transition: color var(--transition-duration-fast) var(--ease-out);
-  &:hover:not(:disabled) {
+  &:is(:hover, [aria-expanded="true"], :has(+ :popover-open)):not(:disabled) {
+    color: var(--muted-foreground);
+  }
+  &:has(> .composer-effort):is(:hover, :has(+ :popover-open)):not(:disabled) {
     color: var(--foreground);
   }
 }
-/* As the box narrows, the branch is cut first, then the access label, then words give way to their
-   icons, least needed first. A word that's gone still names its item to a screen reader, and shows as its title. */
-@container composer (width < 40rem) {
+/* The list of a thread's several pull requests, over the line as the model's menu is. */
+.composer-settings .composer-prs {
+  position-area: top span-right;
+  margin: 0 0 0.375rem;
+  transform-origin: bottom left;
+}
+/* As the box narrows, New Thread's workspace gives its word to its icon first, then the branch is
+   cut, then the computer keeps only its icon, and last the model is cut. A word that's gone still
+   names its item to a screen reader, and shows as its title. */
+@container composer (width < 42rem) {
   .composer-settings .composer-detail {
     position: absolute;
     width: 1px;
@@ -1930,33 +1962,13 @@ body {
   }
 }
 @container composer (width < 34rem) {
-  .composer-settings {
-    gap: 0.75rem;
+  .composer-place {
+    --gap: 0.875rem;
   }
-  .composer-place,
   .composer-pickers {
-    --gap: 0.75rem;
+    margin-left: 1rem;
   }
-  .composer-settings :is(.composer-host, .composer-access > span) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-}
-@container composer (width < 24rem) {
-  /* Not even a branch's kept end fits (RefMenu.tsx). */
-  .composer-branch span {
-    min-width: 0;
-    flex-shrink: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    &:not(:last-child) {
-      flex-shrink: 1000;
-    }
-  }
-  .composer-settings .composer-effort {
+  .composer-settings .composer-host {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2325,31 +2337,12 @@ body {
   transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 /* The model picker (ModelMenu.tsx): a panel lifted off the canvas, with a long soft shadow in
-   light and, since no shadow shows on true black, a faint top highlight in dark. Its rail sits a
-   step below the panel, its logos gray until hovered, and the pressed one is raised as a
-   segmented control's thumb is. */
+   light and, since no shadow shows on true black, a faint top highlight in dark. */
 .model-menu {
   box-shadow:
     0 18px 44px -18px light-dark(rgb(30 27 75 / 26%), rgb(0 0 0 / 90%)),
     0 3px 10px -4px light-dark(rgb(30 27 75 / 8%), rgb(0 0 0 / 60%)),
     inset 0 1px 0 light-dark(transparent, rgb(255 255 255 / 5%));
-}
-.model-menu-rail {
-  background: light-dark(
-    color-mix(in oklab, var(--foreground) 2.5%, var(--surface)),
-    color-mix(in oklab, var(--background) 55%, var(--surface))
-  );
-}
-.model-menu-rail button > * {
-  opacity: 0.6;
-  filter: grayscale(1);
-  transition:
-    opacity 150ms ease-out,
-    filter 150ms ease-out;
-}
-.model-menu-rail button:is(:hover, :focus-visible, [aria-pressed="true"]) > * {
-  opacity: 1;
-  filter: none;
 }
 /* The search field's clear button, drawn as a lucide X at 1.5px in the faint color. */
 .model-menu input[type="search"]::-webkit-search-cancel-button {
@@ -2363,12 +2356,6 @@ body {
 }
 .model-menu input[type="search"]::-webkit-search-cancel-button:hover {
   background: var(--foreground);
-}
-.model-menu-rail button[aria-pressed="true"] {
-  background: light-dark(var(--surface), color-mix(in srgb, var(--foreground) 12%, var(--surface)));
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 10%),
-    0 0 0 0.5px var(--border);
 }
 /* What arrives in the sidebar once its first load has settled (data-settled, Sidebar.tsx): a count
    rolls up into place, a status dot pops, and a square or button grows in. */

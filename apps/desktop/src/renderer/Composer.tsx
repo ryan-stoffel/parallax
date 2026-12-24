@@ -11,7 +11,7 @@ import {
   LoaderCircle,
   Mic,
   Minimize2,
-  Paperclip,
+  Plus,
   Pencil,
   Quote,
   Sparkles,
@@ -112,7 +112,7 @@ import { Lightbox } from "./Lightbox";
 import { encodedImage, withFiles } from "./attachments";
 import { IMAGES_REFUSED, MAX_INLINE_BYTES, readTextFile, withInlineFiles } from "./remoteControl";
 import { uploadFiles, type UploadCaps } from "./uploads";
-import { ModelMenu } from "./ModelMenu";
+import { ModelMenu, type AccessChoice } from "./ModelMenu";
 import { ScrollThumb } from "./ScrollThumb";
 import { dismiss, notify } from "./notifications";
 import { behaviorPrefs, chatPrefs, newThreadPrefs, type RepoPrefs } from "./prefs";
@@ -133,7 +133,7 @@ import {
   type RunOptions,
   type SentModels,
 } from "./models";
-import { logoOf } from "./providers";
+import { kindOf, logoOf } from "./providers";
 import { RepoIcon } from "./Sidebar";
 import {
   agentWorkOn,
@@ -150,7 +150,7 @@ import type { ThreadsState } from "./threads";
 import { draggedThread, threadDragType } from "./threadDrag";
 import { stored } from "./stored";
 import { countSentPrompt } from "./supportPrompt";
-import { Picker, type PickerOption } from "./ui";
+import type { PickerOption } from "./ui";
 import { useVoice } from "./useVoice";
 import { VoicePill } from "./VoicePill";
 import { cleanDictation, voiceText } from "./voiceText";
@@ -1245,13 +1245,12 @@ export function Composer({
   const target = run && model && model.provider !== run.id ? model.provider : backend;
   const targetBackend = instanceOf(target);
   // Plan is legacy: listed only when Settings turns it on, or the thread already started in it.
-  const legacyPlan = accessPrefs.use().legacyPlan;
+  const { legacyPlan } = accessPrefs.use();
+  const showsPlan = legacyPlan || started?.permission === "plan";
   // An orchestrator's mode isn't a choice here.
   const permissions = orchestratorMode
     ? []
-    : (targetBackend?.permissions ?? []).filter(
-        (p) => p !== "plan" || legacyPlan || started?.permission === "plan",
-      );
+    : (targetBackend?.permissions ?? []).filter((p) => p !== "plan" || showsPlan);
   // A backend that maps no efforts (Cursor) gets none, and shows no effort menu.
   const efforts = targetBackend?.efforts !== false;
   const startedEffort = started?.effort ?? (fresh ? defaults.effort : "high");
@@ -1347,7 +1346,7 @@ export function Composer({
   // Each list with what it was fetched for, so a list for another backend or folder isn't shown.
   const [commands, setCommands] = useState<{ key: string; list: AgentCommand[] }>();
   const [paths, setPaths] = useState<{ key: string; list: string[] }>();
-  const controls = useRef<HTMLFieldSetElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const pullRequests = useContext(PullRequestsContext);
   const { hostId, repo, runId } = menus ?? {};
@@ -1539,7 +1538,13 @@ export function Composer({
             name: "permissions",
             description: t("Choose what it may do without asking"),
             icon: <LockOpen />,
-            act: () => openControl(".composer-access"),
+            // In the model's menu, on the level it has.
+            act: () => {
+              openControl(".composer-model");
+              controls.current
+                ?.querySelector<HTMLElement>('[data-access][aria-checked="true"]')
+                ?.focus();
+            },
           },
         ].filter((c) => !!c);
   let entries: MenuEntry[] = [];
@@ -2075,7 +2080,7 @@ export function Composer({
           }),
         // One row beside its actions, growing up to seven before it scrolls, never beneath them.
         class:
-          "composer-input markdown block max-h-[min(40vh,calc(11.375em+1.75rem))] min-h-[calc(1.625em+1.75rem)] overflow-y-auto px-4.5 py-3.5 focus-visible:outline-none",
+          "composer-input markdown block max-h-[min(40vh,calc(11.375em+1.75rem))] min-h-[calc(1.625em+1.75rem)] overflow-y-auto py-3.5 pr-4.5 pl-1.5 focus-visible:outline-none",
       },
       // With Settings > Appearance > Chat's Rich text composer off, typed text goes in as it is,
       // ahead of the rules that format its Markdown, and is sent the same (PLX-1519).
@@ -2422,63 +2427,75 @@ export function Composer({
       .run();
   }, [cite, editor]);
 
-  // One permission is no choice, so there's nothing to show.
-  const accessPicker = permissions.length > 1 && (
-    <Picker
-      label={t("Access")}
-      value={permission}
-      onChange={(value) => {
-        const picked = value as AgentPermission;
-        setPermission(picked);
-        if (run && started && target === backend && picked !== permission) onPermission?.(picked);
-      }}
-      options={permissions.map((p) => {
-        const option = accessOptions[p];
-        const description =
-          p === "manual" && manualDenied ? manualDenials[manualDenied] : option.description;
-        return { ...option, label: t(option.label), description: description && t(description) };
-      })}
-      panelClassName="w-[25rem]"
-      className="composer-access"
-    />
-  );
-  // The run's model, effort, and access, each its own menu, at the end of the line under the box.
+  // Every access level, and those `target` lacks can't be picked, so the menu keeps its size as the
+  // model changes. Plan only where it's a choice at all.
+  const access: AccessChoice | undefined =
+    permissions.length > 0
+      ? {
+          value: permission,
+          levels: (Object.keys(accessOptions) as AgentPermission[])
+            .filter((p) => p !== "plan" || showsPlan)
+            .map((p) => {
+              const { label, description, icon } = accessOptions[p];
+              return {
+                value: p,
+                label: t(label),
+                description: description && t(description),
+                icon,
+                disabled: permissions.includes(p)
+                  ? undefined
+                  : t("{{provider}} doesn't have this access level", {
+                      provider:
+                        targetBackend!.kind === "acp"
+                          ? targetBackend!.name
+                          : kindOf(targetBackend!.kind).name,
+                    }),
+                note: p === "manual" && manualDenied ? t(manualDenials[manualDenied]) : undefined,
+              };
+            }),
+          onChange: (picked) => {
+            setPermission(picked);
+            if (run && started && target === backend && picked !== permission)
+              onPermission?.(picked);
+          },
+        }
+      : undefined;
+  // The run's model, with its access, and effort, each its own menu, at the end of the line under
+  // the box.
   const pickers = run && (
-    // A disabled fieldset turns off every control in it, and its title says why.
-    <fieldset
-      ref={controls}
-      disabled={!!optionsDisabled}
-      title={optionsDisabled}
-      className="composer-pickers"
-    >
-      {/* Every provider, and an open run can't pick those it can't move to. */}
-      {model && (
+    <div ref={controls} className="composer-pickers">
+      {/* Every provider, and an open run can't pick those it can't move to. It opens when nothing
+          can change too, to say why and what the access is. */}
+      {(model || access) && (
         <ModelMenu
-          key={backend}
           catalog={catalog}
           unavailable={blocked}
           value={model}
           onChange={setModel}
+          access={access}
+          locked={optionsDisabled}
         />
       )}
       {efforts && (
-        <EffortMenu
-          value={effort}
-          onChange={setEffort}
-          contexts={contexts}
-          context={context}
-          onContext={setContext}
-          fastMode={hasFast ? instanceOf(model!.provider)?.kind : undefined}
-          fast={fast}
-          onFast={setFast}
-        />
+        // A disabled fieldset turns off every control in it, and its title says why.
+        <fieldset disabled={!!optionsDisabled} title={optionsDisabled} className="contents">
+          <EffortMenu
+            value={effort}
+            onChange={setEffort}
+            contexts={contexts}
+            context={context}
+            onContext={setContext}
+            fastMode={hasFast ? instanceOf(model!.provider)?.kind : undefined}
+            fast={fast}
+            onFast={setFast}
+          />
+        </fieldset>
       )}
-      {accessPicker}
-    </fieldset>
+    </div>
   );
 
-  // Files and sidebar threads dropped anywhere on the box or the line under it are added, before the editor
-  // can take them as text. Not while the voice pill holds the box.
+  // Files and sidebar threads dropped anywhere on the box or the line under it are added, before the
+  // editor can take them as text. Not while the voice pill holds the box.
   const dropTarget = {
     onDragOver: (e) => {
       const { types } = e.dataTransfer;
@@ -2704,11 +2721,20 @@ export function Composer({
             />
           )}
           <div className="composer-row">
+            <button
+              type="button"
+              aria-label={t("Attach files")}
+              title={t("Attach files")}
+              onClick={() => filePicker.current?.click()}
+              className="composer-action composer-attach"
+            >
+              <Plus />
+            </button>
             <div ref={textArea} className="composer-text group/scroll relative min-w-0 flex-1">
               {!text && (
                 <p
                   aria-hidden
-                  className="composer-placeholder animate-fade-in pointer-events-none absolute inset-x-4.5 top-3.5 truncate text-reading leading-relaxed text-faint-foreground"
+                  className="composer-placeholder animate-fade-in pointer-events-none absolute top-3.5 right-4.5 left-1.5 truncate text-reading leading-relaxed text-faint-foreground"
                 >
                   {placeholder}
                 </p>
@@ -2738,7 +2764,7 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            {/* Attach, voice, and send or stop, as one group of round buttons after the text. */}
+            {/* Voice, and send or stop, as one group of round buttons after the text. */}
             <div className="composer-actions">
               {usage?.summary && !narrow && (
                 <UsageRing
@@ -2746,15 +2772,6 @@ export function Composer({
                   onCompact={compactable ? () => void compactNow() : undefined}
                 />
               )}
-              <button
-                type="button"
-                aria-label={t("Attach files")}
-                title={t("Attach files")}
-                onClick={() => filePicker.current?.click()}
-                className="composer-action composer-attach"
-              >
-                <Paperclip />
-              </button>
               <button
                 type="button"
                 aria-label={t("Voice input")}

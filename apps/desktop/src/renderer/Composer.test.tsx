@@ -283,25 +283,24 @@ test("the box holds only the text and its actions, and the line under it says wh
   const shell = box.closest<HTMLElement>(".composer-shell")!;
   const line = document.querySelector<HTMLElement>(".composer-settings")!;
   expect(shell.contains(line)).toBe(false);
-  expect(shell.querySelector(".composer-model, .composer-effort, .composer-access")).toBeNull();
+  expect(shell.querySelector(".composer-model, .composer-effort")).toBeNull();
+  // Attach is before the text, and the rest after it.
   expect([...shell.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual([
     "Attach files",
     "Voice input",
     "Send",
   ]);
-  // Where it runs comes first, then the model, reasoning, and access.
+  expect(
+    shell.querySelector(".composer-attach")!.compareDocumentPosition(box) & 4 /* following */,
+  ).toBeTruthy();
+  // Where it runs comes first, then the model and reasoning. The access is in the model's menu, and
+  // its button's tooltip.
   expect(line.firstElementChild!.textContent).toBe("macbook");
-  const order = [".composer-model", ".composer-effort", ".composer-access"].map((picker) =>
-    line.querySelector(picker)!,
+  const buttons = [...line.querySelectorAll<HTMLElement>("button[popovertarget]")].filter(
+    (b) => !b.closest("[popover]"),
   );
-  expect(order.every(Boolean)).toBe(true);
-  // Each has its icon: the provider's logo, the reasoning gauge, and the access level's.
-  expect(
-    order.every((el) => el.closest("button")!.querySelector("svg:not(.lucide-chevron-down)")),
-  ).toBe(true);
-  expect(
-    order.slice(1).every((el, i) => order[i]!.compareDocumentPosition(el) & 4 /* following */),
-  ).toBe(true);
+  expect(buttons.map((b) => b.textContent)).toEqual(["Opus 5.5", "Extra high"]);
+  expect(buttons[0]!.title).toBe("Claude Opus 5.5 · Access: Plan");
   // What floats over the box is outside it.
   expect(shell.contains(document.querySelector('[aria-label="Plan"]'))).toBe(false);
 });

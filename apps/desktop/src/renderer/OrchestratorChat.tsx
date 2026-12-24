@@ -16,7 +16,7 @@ import { accountOptions, defaultBackend } from "./settings/shared";
 import { RefMenu } from "./RefMenu";
 import { Pills } from "./Pill";
 import { ProjectIcon } from "./Sidebar";
-import { Branch, Place } from "./ThreadBar";
+import { Branch, Computer } from "./ThreadBar";
 import type { ThreadsView } from "./threads";
 import type { ThreadLinks } from "./threadContext";
 import { uuidv7 } from "./uuidv7";
@@ -93,7 +93,7 @@ export function OrchestratorChat({
   // The orchestrator runs in the orchestrator's repository, on its checkout (0027).
   const tab = (
     <>
-      <Place host={host} checkout />
+      {host && <Computer host={host} />}
       {pickBase ? (
         <RefMenu
           hostId={hostId}

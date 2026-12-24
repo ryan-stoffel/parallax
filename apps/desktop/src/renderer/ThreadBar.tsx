@@ -1,37 +1,27 @@
 import { t } from "i18next";
-import { Folder, FolderGit2, GitBranch, GitPullRequestArrow, LoaderCircle } from "lucide-react";
-import { useState } from "react";
+import { GitBranch, GitPullRequestArrow, LoaderCircle } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { AgentRun } from "../protocol/generated/protocol";
+import { BranchName } from "./BranchName";
 import { describeError, githubProblem } from "./errors";
 import type { Host } from "./hosts";
 import { numberOf } from "./github";
-import { GitHubLogo } from "./logos";
-import { lookOf } from "./pr/parts";
+import { lookOf, repoOf } from "./pr/parts";
 import { notify } from "./notifications";
 import { majorityLook, type PullRequests } from "./PullRequests";
 import { hostIcon } from "./RunTargetMenu";
 import { titleOf } from "./threads";
+import { Menu, menuItem } from "./ui";
 
-/**
- * Where a thread works, each an icon and a word: its computer, then `Worktree` or `Local
- * checkout`. In a narrow box only the icon shows, and the word stays its name (index.css).
- */
-export function Place({ host, checkout }: { host?: Host; checkout: boolean }) {
-  const place = checkout ? t("Local checkout") : t("Worktree");
+/** The computer a thread runs on. In a narrow box only the icon shows, and the name stays its title
+ * (index.css). */
+export function Computer({ host }: { host: Host }) {
   return (
-    <>
-      {host && (
-        <span className="composer-item" title={host.name}>
-          {hostIcon(host)}
-          <span className="composer-host truncate">{host.name}</span>
-        </span>
-      )}
-      <span className="composer-item shrink-0" title={place}>
-        {checkout ? <Folder aria-hidden /> : <FolderGit2 aria-hidden />}
-        <span className="composer-detail">{place}</span>
-      </span>
-    </>
+    <span className="composer-item" title={host.name}>
+      {hostIcon(host)}
+      <span className="composer-host truncate">{host.name}</span>
+    </span>
   );
 }
 
@@ -41,18 +31,125 @@ export function Branch({ name, title }: { name: string; title: string }) {
     <span className="composer-branch-room">
       <span className="composer-item composer-branch" title={title}>
         <GitBranch aria-hidden />
-        <span className="truncate">{name}</span>
+        <BranchName name={name} />
       </span>
+    </span>
+  );
+}
+
+/** A pull request's or several's place in the line: the state's icon in its color, then `label`. */
+const mark = (look: ReturnType<typeof lookOf>, label: string) => (
+  <>
+    <look.Icon aria-hidden className={look.color} />
+    <span className="tabular-nums">{label}</span>
+  </>
+);
+
+/** How long the pointer rests on `+N` before its list opens, and is off both before it closes. */
+const openDelay = 90;
+const closeDelay = 180;
+
+/**
+ * A thread's several pull requests, as how many: the icon of most of them, and `+N`. Resting on it,
+ * clicking it, or Enter lists each one, newest first, as its state's icon, number, and title, which
+ * opens as the thread's other PR links do. Clicked, the list stays until it's closed.
+ */
+function PullRequestsMenu({ urls, prs }: { urls: readonly string[]; prs?: PullRequests }) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Open only because the pointer rests on it.
+  const peeking = useRef(false);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const after = (ms: number, act: () => void) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(act, ms);
+  };
+  const focusFirst = () => menu.current?.querySelector<HTMLElement>("a")?.focus();
+  return (
+    <span
+      className="flex shrink-0"
+      onPointerEnter={(e) => {
+        clearTimeout(timer.current);
+        // One menu shows at a time, so resting here doesn't close another that's open.
+        if (e.pointerType === "touch" || document.querySelector("[popover='auto']:popover-open"))
+          return;
+        after(openDelay, () => {
+          peeking.current = true;
+          menu.current?.showPopover({ source: button.current ?? undefined });
+        });
+      }}
+      onPointerLeave={() =>
+        after(closeDelay, () => {
+          if (peeking.current) menu.current?.hidePopover();
+        })
+      }
+    >
+      <button
+        ref={button}
+        type="button"
+        popoverTarget={id}
+        aria-haspopup="menu"
+        aria-label={t("{{count}} pull requests", {
+          count: urls.length,
+          defaultValue_one: "{{count}} pull request",
+        })}
+        // The list says more.
+        data-tooltip="off"
+        onClick={(e) => {
+          clearTimeout(timer.current);
+          if (!peeking.current) return;
+          // A click on the open list's button keeps it rather than close it.
+          e.preventDefault();
+          peeking.current = false;
+          focusFirst();
+        }}
+        className="composer-pr"
+      >
+        {mark(prs ? majorityLook(prs) : lookOf(), `+${urls.length}`)}
+      </button>
+      <Menu
+        ref={menu}
+        id={id}
+        label={t("Pull requests")}
+        className="composer-prs max-h-80 w-80 overflow-y-auto p-1"
+        // Resting on it leaves the focus where it is.
+        focus=":not(*)"
+        onOpen={() => !peeking.current && focusFirst()}
+        onClose={() => {
+          peeking.current = false;
+        }}
+      >
+        {[...urls].reverse().map((url) => {
+          const pr = prs?.get(url)?.pr;
+          const { Icon, color, label } = lookOf(pr);
+          return (
+            <a
+              key={url}
+              role="menuitem"
+              href={url}
+              title={label}
+              onClick={() => menu.current?.hidePopover()}
+              className={menuItem}
+            >
+              <Icon aria-hidden className={color} />
+              <span className="font-medium tabular-nums">#{numberOf(url)}</span>
+              <span className="min-w-0 truncate text-muted-foreground">
+                {pr?.title ?? repoOf(url)}
+              </span>
+            </a>
+          );
+        })}
+      </Menu>
     </span>
   );
 }
 
 /**
  * Where a thread runs, under its composer (PLX-1459), as a new thread's pickers say where it will:
- * the computer, its worktree or checkout, its branch, and its pull requests, marked as the sidebar
- * marks them after GitHub's: the state icon of most of them in its color, then the one's number,
- * which opens in the app as the thread's other PR links do, or `+N` more, which opens them all
- * (`onOpenPrs`).
+ * the computer, its branch, and its pull request, as its state's icon and its number, which opens in
+ * the app as the thread's other PR links do, or its several (PullRequestsMenu).
  * With none, Create PR once it has a commit (`canOpenPr`). Create PR runs `agent/openPr` and hands the pull request to `onPrOpened`; one that
  * fails for `gh` offers `onSetUpGithub` (PLX-423). `prs` reads each one's state for its color.
  */
@@ -64,7 +161,6 @@ export function ThreadBar({
   prs,
   canOpenPr,
   onPrOpened,
-  onOpenPrs,
   onSetUpGithub,
 }: {
   hostId: string;
@@ -75,13 +171,10 @@ export function ThreadBar({
   prs?: PullRequests;
   canOpenPr: boolean;
   onPrOpened: (url: string) => void;
-  onOpenPrs: () => void;
   onSetUpGithub?: () => void;
 }) {
   const [opening, setOpening] = useState(false);
   const urls = run.pullRequests ?? [];
-  // Neutral in a pane that isn't focused, which reads no pull requests' state.
-  const most = prs ? majorityLook(prs) : lookOf();
   const openPr = async () => {
     setOpening(true);
     const prTitle = title ?? titleOf(run);
@@ -99,46 +192,27 @@ export function ThreadBar({
       action: short ? { label: t("Set up GitHub"), run: onSetUpGithub } : undefined,
     });
   };
-  // As the sidebar marks them: the state icon of most of them, then the one's number or how many
-  // more.
-  const mark = (
-    <>
-      <GitHubLogo aria-hidden className="text-foreground" />
-      <span className={`flex items-center gap-0.5 tabular-nums ${most.color}`}>
-        <most.Icon aria-hidden />
-        {urls.length > 1 ? `+${urls.length - 1}` : urls[0] && `#${numberOf(urls[0])}`}
-      </span>
-    </>
-  );
-  const link = "composer-item composer-word shrink-0";
   return (
     <>
-      <Place host={host} checkout={!!run.checkout} />
+      <Computer host={host} />
       {run.branch && (
         <Branch name={run.branch} title={t("Branch: {{branch}}", { branch: run.branch })} />
       )}
       {urls.length === 1 && (
-        // The thread's pane opens a linked pull request in the app.
-        <a href={urls[0]} title={prs?.get(urls[0]!)?.pr?.title ?? urls[0]} className={link}>
-          {mark}
+        // The thread's pane opens a linked pull request in the app. Neutral in a pane that isn't
+        // focused, which reads no pull requests' state.
+        <a href={urls[0]} title={prs?.get(urls[0]!)?.pr?.title ?? urls[0]} className="composer-pr">
+          {mark(lookOf(prs?.get(urls[0]!)?.pr), `#${numberOf(urls[0]!)}`)}
         </a>
       )}
-      {urls.length > 1 && (
+      {urls.length > 1 && <PullRequestsMenu urls={urls} prs={prs} />}
+      {urls.length === 0 && canOpenPr && (
         <button
           type="button"
-          aria-label={t("{{count}} pull requests", {
-            count: urls.length,
-            defaultValue_one: "{{count}} pull request",
-          })}
-          title={urls.map((url) => `#${numberOf(url)}`).join(", ")}
-          onClick={onOpenPrs}
-          className={link}
+          disabled={opening}
+          onClick={() => void openPr()}
+          className="composer-pr"
         >
-          {mark}
-        </button>
-      )}
-      {urls.length === 0 && canOpenPr && (
-        <button type="button" disabled={opening} onClick={() => void openPr()} className={link}>
           {opening ? (
             <LoaderCircle aria-hidden className="animate-spin" />
           ) : (

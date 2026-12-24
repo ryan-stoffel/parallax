@@ -532,6 +532,7 @@
   "{{platform}} is ready": "{{platform}} готов",
   "{{provider}} API key · {{key}}": "API-ключ {{provider}} · {{key}}",
   "{{provider}} API keys": "API-ключи {{provider}}",
+  "{{provider}} doesn't have this access level": "В {{provider}} нет этого уровня доступа",
   "{{query}} — Search {{engine}}": "{{query}} — Искать в {{engine}}",
   "{{received}} of {{total}}": "{{received}} из {{total}}",
   "{{repo}} has no origin to move through.": "У {{repo}} нет origin, через который можно перенести.",

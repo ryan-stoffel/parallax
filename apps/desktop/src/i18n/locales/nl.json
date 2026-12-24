@@ -346,6 +346,7 @@
   "{{platform}} is ready": "{{platform}} is klaar",
   "{{provider}} API key · {{key}}": "{{provider}}-API-sleutel · {{key}}",
   "{{provider}} API keys": "{{provider}}-API-sleutels",
+  "{{provider}} doesn't have this access level": "{{provider}} heeft dit toegangsniveau niet",
   "{{query}} — Search {{engine}}": "{{query}} — Zoeken met {{engine}}",
   "{{received}} of {{total}}": "{{received}} van {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} heeft geen origin om via te verplaatsen.",

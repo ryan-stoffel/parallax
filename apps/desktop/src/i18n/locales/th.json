@@ -253,6 +253,7 @@
   "{{platform}} is ready": "{{platform}} พร้อมแล้ว",
   "{{provider}} API key · {{key}}": "คีย์ API ของ {{provider}} · {{key}}",
   "{{provider}} API keys": "คีย์ API ของ {{provider}}",
+  "{{provider}} doesn't have this access level": "{{provider}} ไม่มีระดับการเข้าถึงนี้",
   "{{query}} — Search {{engine}}": "{{query}} — ค้นหาด้วย {{engine}}",
   "{{received}} of {{total}}": "{{received}} จาก {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} ไม่มี origin ให้ใช้ย้าย",

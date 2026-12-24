@@ -346,6 +346,7 @@
   "{{platform}} is ready": "{{platform}} är redo",
   "{{provider}} API key · {{key}}": "{{provider}}-API-nyckel · {{key}}",
   "{{provider}} API keys": "{{provider}}-API-nycklar",
+  "{{provider}} doesn't have this access level": "{{provider}} har inte den här åtkomstnivån",
   "{{query}} — Search {{engine}}": "{{query}} – Sök på {{engine}}",
   "{{received}} of {{total}}": "{{received}} av {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} har ingen origin att flytta via.",

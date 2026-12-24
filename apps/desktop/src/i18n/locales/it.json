@@ -439,6 +439,7 @@
   "{{platform}} is ready": "{{platform}} è pronto",
   "{{provider}} API key · {{key}}": "Chiave API {{provider}} · {{key}}",
   "{{provider}} API keys": "Chiavi API {{provider}}",
+  "{{provider}} doesn't have this access level": "{{provider}} non ha questo livello di accesso",
   "{{query}} — Search {{engine}}": "{{query}} — Cerca con {{engine}}",
   "{{received}} of {{total}}": "{{received}} di {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} non ha un origin attraverso cui spostarsi.",

@@ -346,6 +346,7 @@
   "{{platform}} is ready": "{{platform}} is ready",
   "{{provider}} API key · {{key}}": "{{provider}} API key · {{key}}",
   "{{provider}} API keys": "{{provider}} API keys",
+  "{{provider}} doesn't have this access level": "{{provider}} doesn't have this access level",
   "{{query}} — Search {{engine}}": "{{query}} — Search {{engine}}",
   "{{received}} of {{total}}": "{{received}} of {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} has no origin to move through.",

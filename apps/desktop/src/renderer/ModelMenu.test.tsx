@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { Hub } from "../protocol/generated/protocol";
 import { loadHubs, setHubAccountEnabled } from "./hubs";
-import { ModelMenu } from "./ModelMenu";
+import { ModelMenu, type AccessChoice } from "./ModelMenu";
 import type { Catalog, Instance, Model } from "./models";
 import { planOf } from "./PlanLabel";
 import { loadProviders } from "./providers";
@@ -57,15 +57,20 @@ const button = (name: string) =>
   [...document.querySelectorAll("button")].find((b) => b.textContent === name);
 const listed = () =>
   [...document.querySelectorAll('ul [role="menuitemradio"]')].map(
-    (item) => item.querySelector("span span")?.textContent,
+    (item) => item.querySelector("span")?.textContent,
   );
 const radios = () => [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
 const choice = (name: string) => radios().find((r) => r.parentElement!.textContent === name);
-// Each account line's email and plan.
-const accounts = () =>
-  [...document.querySelectorAll(".model-menu li:not(:has(button))")].map((li) => li.textContent);
+// Each account's email and plan.
+const accounts = () => [...document.querySelectorAll("[data-account]")].map((a) => a.textContent);
+const search = (text: string) =>
+  act(() => {
+    const box = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 
-test("a provider's accounts share one rail button and a control that picks one", () => {
+test("a provider's accounts share one button and a control that picks one", () => {
   const container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   act(() =>
@@ -81,16 +86,16 @@ test("a provider's accounts share one rail button and a control that picks one",
   expect(radios().map((r) => r.parentElement!.textContent)).toEqual(["personal", "Work", "Home"]);
   // It opens on the first account, with who that is and its plan.
   expect(listed()).toEqual(["gpt-a"]);
-  expect(accounts()).toEqual(["personal@example.testPlus"]);
+  expect(accounts()).toEqual(["personal@example.test·Plus"]);
 
   act(() => choice("Work")!.click());
   expect(listed()).toEqual(["gpt-b"]);
-  expect(accounts()).toEqual(["work@example.testPro"]);
+  expect(accounts()).toEqual(["work@example.test·Pro"]);
   // A row names only its model.
   expect(document.querySelector('ul [role="menuitemradio"]')?.textContent).toBe("gpt-b");
 });
 
-test("a lone account shows its email and plan, and favorites say whose a model is", () => {
+test("a lone account shows its email and plan, and its favorites need no account", () => {
   const container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   const lone: Catalog = {
@@ -101,14 +106,13 @@ test("a lone account shows its email and plan, and favorites say whose a model i
   };
   act(() => root!.render(<ModelMenu catalog={lone} value={lone.models[1]!} onChange={() => {}} />));
   expect(radios()).toHaveLength(0);
-  expect(accounts()).toEqual(["personal@example.testPlus"]);
+  expect(accounts()).toEqual(["personal@example.test·Plus"]);
 
   act(() => button("Favorite gpt-a")!.click());
   act(() => button("Favorites")!.click());
-  expect(document.querySelector('ul [role="menuitemradio"]')?.textContent).toBe(
-    "gpt-apersonal@example.test",
-  );
+  expect(document.querySelector('ul [role="menuitemradio"]')?.textContent).toBe("gpt-a");
   act(() => button("Unfavorite gpt-a")!.click());
+  expect(document.body.textContent).toContain("No favorites yet");
 });
 
 test("an account that can't be picked is disabled in the control, saying why", () => {
@@ -161,7 +165,7 @@ test("the button names only the chosen model, not its account", () => {
   expect(button("Model: gpt-b")?.textContent).toBe("gpt-b");
 });
 
-test("a hub has one rail entry and provider-logo choices separate from local providers", () => {
+test("a hub has one button and a choice of its providers, separate from local providers", () => {
   const hub: Catalog = {
     ...catalog,
     instances: [
@@ -191,7 +195,6 @@ test("a hub has one rail entry and provider-logo choices separate from local pro
   act(() => button("CLIProxyAPI")!.click());
   expect(listed()).toEqual(["claude-upstream"]);
   expect(radios().map((r) => r.parentElement!.textContent)).toEqual(["Claude Code", "Codex"]);
-  expect(document.querySelectorAll("fieldset label svg")).toHaveLength(2);
   act(() => choice("Codex")!.click());
   expect(listed()).toEqual(["gpt-upstream"]);
   // Removing the active source must recover to an existing group's models immediately.
@@ -271,10 +274,10 @@ test("a hub's runtimes show their enabled accounts, with plans, and follow the h
     opened();
   });
   expect(hubLists()).toHaveLength(1);
-  expect(accounts()).toEqual(["claude@example.testMax"]);
+  expect(accounts()).toEqual(["claude@example.test·Max"]);
   act(() => choice("Codex")!.click());
   expect(listed()).toEqual(["GPT 6.1 Terra"]);
-  expect(accounts()).toEqual(["personal@example.testPlus", "work@example.test"]);
+  expect(accounts()).toEqual(["personal@example.test·Plus", "work@example.test"]);
 
   // Turning an account off shows at once, and asks for the host's instances again.
   request.mockClear();
@@ -284,7 +287,7 @@ test("a hub's runtimes show their enabled accounts, with plans, and follow the h
   await act(async () => {
     await setHubAccountEnabled("hub-emails-test", "home", "b", false);
   });
-  expect(accounts()).toEqual(["personal@example.testPlus"]);
+  expect(accounts()).toEqual(["personal@example.test·Plus"]);
   await vi.waitFor(() =>
     expect(request).toHaveBeenCalledWith("hub-emails-test", "providers/list", { refresh: true }),
   );
@@ -313,7 +316,7 @@ test("a hub's runtimes show their enabled accounts, with plans, and follow the h
     finishOld({ result: { hubs: [] } });
     await stale;
   });
-  expect(accounts()).toEqual(["personal@example.testPlus", "work@example.test"]);
+  expect(accounts()).toEqual(["personal@example.test·Plus", "work@example.test"]);
 });
 
 test("opening the picker asks a host with listed providers for them again", async () => {
@@ -364,4 +367,159 @@ test("Enter picks a searched model, but with nothing typed it keeps the model an
   });
   expect(enter().defaultPrevented).toBe(true);
   expect(onChange).toHaveBeenCalledExactlyOnceWith(catalog.models[0]);
+});
+
+const level = (value: string) =>
+  document.querySelector<HTMLButtonElement>(`[data-access="${value}"]`)!;
+/** The menu as the composer has it: a pick is kept, and Codex has no Plan. */
+function InComposer({ locked, note }: { locked?: string; note?: string }) {
+  const [value, setValue] = useState(catalog.models[0]!);
+  const [wanted, setWanted] = useState<AccessChoice["value"]>("plan");
+  const lacksPlan = value.provider !== "claude";
+  return (
+    <ModelMenu
+      catalog={catalog}
+      value={value}
+      onChange={setValue}
+      locked={locked}
+      access={{
+        value: lacksPlan && wanted === "plan" ? "edit" : wanted,
+        levels: [
+          { value: "manual", label: "Supervised", description: "Asks first.", note },
+          { value: "edit", label: "Auto-accept edits" },
+          { value: "plan", label: "Plan", disabled: lacksPlan ? "Codex has none" : undefined },
+        ],
+        onChange: setWanted,
+      }}
+    />
+  );
+}
+const render = (props: Parameters<typeof InComposer>[0] = {}) => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  act(() => root!.render(<InComposer {...props} />));
+  const hide = vi.fn();
+  document.querySelector<HTMLElement>(".model-menu")!.hidePopover = hide;
+  return { hide, opener: document.querySelector<HTMLButtonElement>("button[popovertarget]")! };
+};
+
+test("a click on a model or an access level leaves the menu open, so both can be picked", () => {
+  const { hide, opener } = render();
+  expect(opener.title).toBe("opus · Access: Plan");
+  act(() => button("Codex")!.click());
+  act(() => document.querySelector<HTMLElement>('ul [role="menuitemradio"]')!.click());
+  // Codex has no Plan, so the level it falls to is the one checked.
+  expect(opener.title).toBe("gpt-a · Access: Auto-accept edits");
+  expect(level("edit").getAttribute("aria-checked")).toBe("true");
+  expect(level("plan").getAttribute("aria-checked")).toBe("false");
+  act(() => level("manual").click());
+  expect(opener.title).toBe("gpt-a · Access: Supervised");
+  // It stays on the same provider and account too.
+  expect(listed()).toEqual(["gpt-a"]);
+  expect(hide).not.toHaveBeenCalled();
+});
+
+test("Enter in the search picks the first match and closes the menu", () => {
+  const { hide, opener } = render();
+  search("gpt");
+  expect(listed()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
+  act(
+    () =>
+      void document
+        .querySelector('input[type="search"]')!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+  );
+  expect(opener.getAttribute("aria-label")).toBe("Model: gpt-a");
+  expect(hide).toHaveBeenCalledOnce();
+});
+
+test("favorites and search say whose a model is when its provider has several accounts", () => {
+  render();
+  search("o");
+  expect(
+    [...document.querySelectorAll('ul [role="menuitemradio"]')].map((r) => r.textContent),
+  ).toEqual(["opus"]);
+  search("gpt-b");
+  expect(document.querySelector('ul [role="menuitemradio"]')!.textContent).toBe("gpt-bWork");
+  // A provider's button ends the search.
+  act(() => button("Claude")!.click());
+  expect(listed()).toEqual(["opus"]);
+});
+
+test("a level the provider lacks is disabled, not hidden, and its row says why", () => {
+  render({ note: "This host's plxd can't show those requests, so they're denied." });
+  expect(level("plan").disabled).toBe(false);
+  expect(level("manual").parentElement!.title).toBe("Asks first.");
+  // What limits a level that can be picked is there to read.
+  expect(level("manual").textContent).toContain("so they're denied");
+  act(() => button("Codex")!.click());
+  act(() => document.querySelector<HTMLElement>('ul [role="menuitemradio"]')!.click());
+  expect(level("plan").disabled).toBe(true);
+  // On the row, since a disabled button gets no pointer events.
+  expect(level("plan").parentElement!.title).toBe("Codex has none");
+});
+
+test("locked, the menu says why and nothing in it can be picked, but it can be looked through", () => {
+  const { opener } = render({ locked: "It can change once it finishes" });
+  expect(opener.disabled).toBe(false);
+  expect(document.querySelector(".model-menu")!.textContent).toContain(
+    "It can change once it finishes",
+  );
+  const rows = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  expect(rows()).toHaveLength(4);
+  expect(rows().every((r) => r.disabled)).toBe(true);
+  act(() => button("Codex")!.click());
+  expect(listed()).toEqual(["gpt-a"]);
+  search("gpt");
+  act(
+    () =>
+      void document
+        .querySelector('input[type="search"]')!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+  );
+  expect(opener.getAttribute("aria-label")).toBe("Model: opus");
+});
+
+test("with no model to pick, the access can still be", () => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const onChange = vi.fn();
+  act(() =>
+    root!.render(
+      <ModelMenu
+        catalog={{ ...catalog, models: [] }}
+        onChange={() => {}}
+        access={{
+          value: "edit",
+          levels: [
+            { value: "manual", label: "Supervised" },
+            { value: "edit", label: "Auto-accept edits" },
+          ],
+          onChange,
+        }}
+      />,
+    ),
+  );
+  const opener = document.querySelector<HTMLButtonElement>("button[popovertarget]")!;
+  expect(opener.textContent).toBe("No models available");
+  expect(opener.title).toBe("Access: Auto-accept edits");
+  act(() => level("manual").click());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("manual");
+});
+
+test("the arrow keys go through the models, then the access levels", () => {
+  render();
+  const key = (name: string) =>
+    act(
+      () =>
+        void document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: name, bubbles: true }),
+        ),
+    );
+  document.querySelector<HTMLElement>('input[type="search"]')!.focus();
+  key("ArrowDown");
+  expect(document.activeElement!.textContent).toBe("opus");
+  key("ArrowDown");
+  expect(document.activeElement).toBe(level("manual"));
+  key("ArrowUp");
+  key("ArrowUp");
+  expect(document.activeElement).toBe(level("plan"));
 });

@@ -346,6 +346,7 @@
   "{{platform}} is ready": "{{platform}} hazır",
   "{{provider}} API key · {{key}}": "{{provider}} API anahtarı · {{key}}",
   "{{provider}} API keys": "{{provider}} API anahtarları",
+  "{{provider}} doesn't have this access level": "{{provider}} bu erişim düzeyini sunmuyor",
   "{{query}} — Search {{engine}}": "{{query}} — {{engine}} ile ara",
   "{{received}} of {{total}}": "{{received}} / {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} için üzerinden taşınacak bir origin yok.",

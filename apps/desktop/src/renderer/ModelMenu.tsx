@@ -1,7 +1,16 @@
 import { t } from "i18next";
-import { Check, ChevronDown, Network, Search, SearchX, Star } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ToggleEvent } from "react";
+import { Check, ChevronDown, Cpu, Network, Search, Star } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type ToggleEvent,
+} from "react";
 
+import type { AgentPermission } from "../protocol/generated/protocol";
 import { isNew } from "./catalog";
 import {
   prefsKey,
@@ -13,9 +22,9 @@ import {
   type Provider,
 } from "./models";
 import { ensureHubs, useHubs } from "./hubs";
-import { PlanLabel } from "./PlanLabel";
+import { planOf } from "./PlanLabel";
 import { kindOf, listedProviders, loadProviders, logoOf } from "./providers";
-import { menuButton, menuPanel, moveFocus, Segmented } from "./ui";
+import { menuButton, menuHeading, menuPanel, moveFocus, Segmented } from "./ui";
 
 /** Who an instance signs in as: its own account, or a hub's enabled accounts of its kind. */
 interface Account {
@@ -42,40 +51,76 @@ const uniqueChoiceName = (i: Instance, all: (Instance | undefined)[]) =>
 const keyOf = (m: Model) => `${m.provider}/${m.id}`;
 
 /**
- * The rail's group for an instance: its kind, so a provider's accounts share one button, except
+ * The group of an instance: its kind, so a provider's accounts share one button, except
  * an ACP agent, which is its own.
  */
 const groupOf = (i: Pick<Instance, "id" | "kind" | "hub">) =>
   i.hub ? `hub/${i.hub}` : i.kind === "acp" ? i.id : i.kind;
 
-// A rail button's pressed look, a raised tile, is in index.css's `.model-menu-rail`.
-const railButton =
-  "grid size-8 place-items-center rounded-md text-muted-foreground transition-colors duration-150 enabled:hover:bg-hover aria-pressed:text-foreground disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4";
+const tabButton =
+  "grid size-6.5 place-items-center rounded-md text-muted-foreground transition-[opacity,background-color] duration-150 enabled:opacity-60 enabled:hover:opacity-100 aria-pressed:bg-selected aria-pressed:text-foreground aria-pressed:opacity-100! disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-[15px]";
+
+// A model's or an access level's row: a button over the whole row, with what's at its end laid on it.
+const row =
+  "group/row relative flex rounded-md transition-colors duration-100 has-[:enabled]:hover:bg-hover has-[[role=menuitemradio]:focus-visible]:outline-2 has-[[role=menuitemradio]:focus-visible]:-outline-offset-2 has-[[role=menuitemradio]:focus-visible]:outline-ring";
+const rowButton =
+  "flex h-7.5 min-w-0 flex-1 items-center gap-2.5 pl-2 text-left text-body focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 [&>svg]:size-4 [&>svg]:shrink-0";
+
+/** The mark at the end of the row that's chosen. */
+const Chosen = () => (
+  <Check
+    aria-hidden
+    className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-accent"
+  />
+);
+
+/** The access levels to choose from under the models, in the composer. */
+export interface AccessChoice {
+  value: AgentPermission;
+  /** Each level, its words translated. One with `disabled` can't be picked, and says why on hover. */
+  levels: {
+    value: AgentPermission;
+    label: string;
+    description?: string;
+    icon?: ReactNode;
+    disabled?: string;
+    /** What to know before picking it, shown under it. */
+    note?: string;
+  }[];
+  onChange: (value: AgentPermission) => void;
+}
 
 /**
- * The model picker: a button showing the chosen model that opens a searchable list of the
- * `catalog`'s models, with a rail to filter by favorites or provider. A provider with more than
- * one account, and a hub with its Claude Code and Codex, has one rail button and a segmented
- * control over its models that picks which runs the thread. Under it, who that signs in as, with
- * each account's plan. Its rows name only their models; Favorites and search, which mix providers,
- * also say whose each is. A native popover, so Escape and clicking away close it, and it flips
- * above the button when there's no room below. The models of instances in `unavailable` aren't
- * listed, and the rail and the control show those instances disabled, saying why on hover.
- * Opening it asks the host again, so it follows Settings > Providers. Favorites are kept on this
- * device, per host. In the composer, the model's name is heavier and the panel opens off the box
- * (index.css).
+ * The model picker: a button showing the chosen model that opens one column. First, a search of the
+ * `catalog`'s models beside a button for favorites and one per provider, which filter them. Under it,
+ * who the provider signs in as, its email and plan. A provider with more than one account, and a hub
+ * with its Claude Code and Codex, has one button, and which of them runs the thread is picked on this
+ * line. Then the models, in a list of a fixed height, so nothing moves between providers. Where a
+ * provider's models are listed more than once, as for its accounts, Favorites and search also say
+ * whose each is. In the composer, `access` follows below a line, so the menu stays open as one is
+ * picked, to pick the other too. Enter in the search picks the first match and closes it.
+ *
+ * A native popover, so Escape and clicking away close it. The models of instances in `unavailable`
+ * aren't listed, and the buttons show those instances disabled, saying why on hover. With `locked`,
+ * neither the model nor the access can change now, and the menu says why. Opening it asks the host
+ * again, so it follows Settings > Providers. Favorites are kept on this device, per host.
  */
 export function ModelMenu({
   catalog,
   unavailable = {},
   value: chosen,
   onChange,
+  access,
+  locked,
 }: {
   catalog: Catalog;
   /** Instances whose models can't be picked here, by why. */
   unavailable?: Partial<Record<Provider, string>>;
-  value: Model;
+  /** Absent when there's no model to pick, which leaves the menu for `access`. */
+  value?: Model;
   onChange: (model: Model) => void;
+  access?: AccessChoice;
+  locked?: string;
 }) {
   const all = catalog.models.filter((m) =>
     catalog.instances.some((i) => i.id === m.provider && i.enabled),
@@ -109,27 +154,39 @@ export function ModelMenu({
   // The instance a group opens on: the chosen model's, else its first account that can be picked.
   const opening = (key: string) => {
     const ids = groups.get(key) ?? [];
-    return ids.includes(chosen.provider) && !unavailable[chosen.provider]
+    return chosen && ids.includes(chosen.provider) && !unavailable[chosen.provider]
       ? chosen.provider
       : (ids.find((p) => !unavailable[p]) ?? ids[0]!);
   };
   // A group, or null for Favorites, and the instance its models are listed for.
-  const [selectedTab, setTab] = useState<string | null>(group(chosen.provider));
+  const [selectedTab, setTab] = useState<string | null | undefined>(
+    chosen && group(chosen.provider),
+  );
   const tab =
-    selectedTab === null || groups.has(selectedTab)
+    selectedTab === null || (selectedTab !== undefined && groups.has(selectedTab))
       ? selectedTab
       : (groups.keys().next().value ?? null);
-  const [selectedAccount, setAccount] = useState<Provider>(chosen.provider);
+  const [selectedAccount, setAccount] = useState(chosen?.provider);
   const account =
-    tab && groups.get(tab)?.includes(selectedAccount) && !unavailable[selectedAccount]
+    selectedAccount &&
+    tab &&
+    groups.get(tab)?.includes(selectedAccount) &&
+    !unavailable[selectedAccount]
       ? selectedAccount
       : tab
         ? opening(tab)
-        : chosen.provider;
+        : (chosen?.provider ?? "");
   const [query, setQuery] = useState("");
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  // How many times it has opened: each time, the chosen model is scrolled into view.
+  const [opened, setOpened] = useState(0);
+  useLayoutEffect(() => {
+    if (opened)
+      list.current?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [opened]);
   const hasHub = catalog.instances.some((i) => i.hub);
   // Before the first open, so a hub's accounts are there as it opens.
   useEffect(() => {
@@ -140,17 +197,23 @@ export function ModelMenu({
   const shown = models.filter((m) =>
     q ? m.name.toLowerCase().includes(q) : tab === null ? starred(m) : m.provider === account,
   );
-  const Logo = logo(chosen.provider);
-  // Favorites and search results mix providers, so only their rows say whose each model is.
+  const Logo = chosen ? logo(chosen.provider) : Cpu;
   const mixed = tab === null || !!q;
+  // In Favorites and search, a model is one of several with its name and logo when another instance
+  // of its kind lists models too.
+  const kindOfInstance = (id: Provider) => instance(id)?.kind ?? id;
+  const shared = (id: Provider) =>
+    listed.some((other) => other !== id && kindOfInstance(other) === kindOfInstance(id));
   const choices = mixed ? [] : (groups.get(tab) ?? []);
-  const shownAccounts = mixed ? [] : accountsOf(account);
-
-  const pick = (m: Model) => {
-    onChange(m);
-    menu.current?.hidePopover();
-  };
-  const shortName = chosen.name.replace(/^Claude /, "");
+  const accounts = mixed ? [] : accountsOf(account);
+  const accountText = ({ email, plan }: Account) => (
+    <>
+      {email && <span className="min-w-0 truncate">{email}</span>}
+      {email && plan && <span aria-hidden>·</span>}
+      {plan && <span className="shrink-0">{planOf(kindOfInstance(account), plan).label}</span>}
+    </>
+  );
+  const level = access?.levels.find((l) => l.value === access.value);
 
   return (
     <>
@@ -158,11 +221,17 @@ export function ModelMenu({
         type="button"
         popoverTarget={id}
         aria-haspopup="menu"
-        aria-label={t("Model: {{model}}", { model: chosen.name })}
+        aria-label={chosen ? t("Model: {{model}}", { model: chosen.name }) : undefined}
+        title={
+          level &&
+          [chosen?.name, t("Access: {{level}}", { level: level.label })].filter(Boolean).join(" · ")
+        }
         className={`${menuButton} min-w-0 [&>svg]:-translate-y-[0.5px]`}
       >
-        <Logo />
-        <span className="composer-model min-w-0 truncate">{shortName}</span>
+        <Logo aria-hidden />
+        <span className="composer-model min-w-0 truncate">
+          {chosen ? chosen.name.replace(/^Claude /, "") : t("No models available")}
+        </span>
         <ChevronDown aria-hidden className="opacity-70" />
       </button>
       <div
@@ -171,9 +240,11 @@ export function ModelMenu({
         popover="auto"
         onToggle={(e: ToggleEvent<HTMLDivElement>) => {
           if (e.newState === "open") {
-            setTab(group(chosen.provider));
-            setAccount(chosen.provider);
-            search.current?.focus();
+            setTab(chosen && group(chosen.provider));
+            setAccount(chosen?.provider);
+            setOpened((n) => n + 1);
+            // Unless what opened it put the focus on something in it (/permissions).
+            if (!e.currentTarget.contains(document.activeElement)) search.current?.focus();
             if (listedProviders(catalog.hostId)) void loadProviders(catalog.hostId);
             if (hasHub) void ensureHubs(catalog.hostId);
           } else setQuery("");
@@ -183,20 +254,45 @@ export function ModelMenu({
           if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
           moveFocus(e);
         }}
-        className={`${menuPanel()} model-menu pop-in h-[26rem] w-[30rem] flex-col overflow-hidden p-0 [&:popover-open]:flex`}
+        className={`${menuPanel()} model-menu pop-in w-[19.5rem] flex-col overflow-y-auto p-1 [&:popover-open]:flex`}
       >
-        <div className="flex min-h-0 flex-1">
-          <div className="model-menu-rail flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border py-2">
+        {/* More providers than fit beside a usable search take a line of their own. */}
+        <div className="flex shrink-0 flex-wrap items-center gap-x-1.5">
+          {/* It's focused as the menu opens, so focus doesn't change how it looks. */}
+          <label className="flex h-8 min-w-28 flex-1 items-center gap-2.5 pl-2">
+            <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
+            <input
+              ref={search}
+              type="search"
+              aria-label={t("Search models")}
+              placeholder={t("Search models…")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || !q || !shown[0] || locked) return;
+                onChange(shown[0]);
+                menu.current?.hidePopover();
+              }}
+              className="w-full min-w-0 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none"
+            />
+          </label>
+          <div
+            role="group"
+            aria-label={t("Provider")}
+            className="flex max-w-full flex-wrap justify-end gap-0.5 pr-0.5"
+          >
             <button
               type="button"
               aria-label={t("Favorites")}
               aria-pressed={!q && tab === null}
-              onClick={() => setTab(null)}
-              className={`${railButton} aria-pressed:[&_svg]:fill-current aria-pressed:[&_svg]:text-amber-500`}
+              onClick={() => {
+                setTab(null);
+                setQuery("");
+              }}
+              className={`${tabButton} aria-pressed:[&_svg]:fill-current aria-pressed:[&_svg]:text-amber-500`}
             >
               <Star />
             </button>
-            <span aria-hidden className="my-1 h-px w-5 bg-border" />
             {[...groups].map(([key, ids]) => {
               const first = ids[0]!;
               const ProviderLogo = instance(first)?.hub ? Network : logo(first);
@@ -210,185 +306,203 @@ export function ModelMenu({
                   ? kindOf(kind).name
                   : nameOf(first));
               return (
-                // A disabled button gets no pointer events, so its wrapper shows the tooltip.
-                <span key={key} className="group relative flex">
+                // A disabled button gets no pointer events, so its wrapper has the tooltip.
+                <span key={key} title={why ?? label} className="flex">
                   <button
                     type="button"
                     aria-label={label}
-                    title={label}
+                    aria-description={why}
+                    data-tooltip="off"
                     aria-pressed={!q && tab === key}
                     disabled={!!why}
-                    aria-describedby={why ? `${id}-${key}` : undefined}
                     onClick={() => {
                       setTab(key);
                       setAccount(opening(key));
+                      setQuery("");
                     }}
-                    className={railButton}
+                    className={tabButton}
                   >
                     <ProviderLogo />
                   </button>
-                  {why && (
-                    <span
-                      id={`${id}-${key}`}
-                      role="tooltip"
-                      className="pointer-events-none invisible absolute top-1/2 left-full z-10 ml-2 w-56 -translate-y-1/2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-meta text-foreground shadow-composer group-hover:visible"
-                    >
-                      {why}
-                    </span>
-                  )}
                 </span>
               );
             })}
           </div>
-          <div className="flex min-w-0 flex-1 flex-col">
-            {/* It's focused as the menu opens, so focus doesn't change its rule. */}
-            <label className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-4">
-              <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
-              <input
-                ref={search}
-                type="search"
-                aria-label={t("Search models")}
-                placeholder={t("Search models…")}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && q && shown[0]) pick(shown[0]);
-                }}
-                className="min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none"
-              />
-            </label>
-            {!mixed && (choices.length > 1 || shownAccounts.length > 0) && (
-              <div className="flex shrink-0 flex-col gap-1.5 border-b border-border px-4 py-2.5">
-                {choices.length > 1 && (
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                    <span className="min-w-0 truncate text-meta font-medium text-foreground">
-                      {instance(account)?.hubName ?? kindOf(instance(account)?.kind ?? "").name}
-                    </span>
-                    <Segmented
-                      label={instance(account)?.hub ? t("Provider") : t("Account")}
-                      value={account}
-                      onChange={setAccount}
-                      wrap
-                      options={choices.map((p) => {
-                        const ChoiceLogo = logo(p);
-                        const found = instance(p);
-                        return {
-                          value: p,
-                          name: (
-                            <>
-                              <ChoiceLogo aria-hidden />
-                              <span className="max-w-28 truncate">
-                                {found ? uniqueChoiceName(found, choices.map(instance)) : p}
-                              </span>
-                            </>
-                          ),
-                          disabled: !!unavailable[p],
-                          title: unavailable[p] ?? found?.name ?? p,
-                        };
-                      })}
-                    />
-                  </div>
-                )}
-                {shownAccounts.length > 0 && (
-                  <ul className="flex max-h-[4.75rem] flex-col gap-1 overflow-y-auto text-meta text-muted-foreground">
-                    {shownAccounts.map((a, i) => (
-                      <li key={`${a.email}/${i}`} className="flex min-h-5 items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate">
-                          {a.email ?? kindOf(instance(account)?.kind ?? "").name}
-                        </span>
-                        {a.plan && <PlanLabel kind={instance(account)!.kind} plan={a.plan} />}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            <ul className="min-h-0 flex-1 scroll-py-1.5 overflow-y-auto p-1.5">
-              {shown.map((m) => {
-                const ProviderLogo = logo(m.provider);
-                const key = keyOf(m);
-                const favorite = starred(m);
-                const current = key === keyOf(chosen);
-                return (
-                  // Keyboard focus rings the whole row, star included, in the app's focus ring.
-                  <li
-                    key={key}
-                    className={`group/row flex h-8 items-center rounded-md transition-colors duration-100 hover:bg-hover ${current ? "bg-selected" : ""} has-[[role=menuitemradio]:focus-visible]:outline-2 has-[[role=menuitemradio]:focus-visible]:-outline-offset-2 has-[[role=menuitemradio]:focus-visible]:outline-ring`}
-                  >
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={current}
-                      onClick={() => pick(m)}
-                      className="flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-2.5 text-left focus-visible:outline-none"
-                    >
-                      <span
-                        className={`flex min-w-0 flex-1 items-center gap-2 text-body ${current ? "font-medium" : ""}`}
-                      >
-                        <span title={m.id || undefined} className="truncate">
-                          {m.name}
-                        </span>
-                        {isNew(m) && (
-                          <span
-                            title={t("Newly released or first discovered in the past week")}
-                            className="shrink-0 rounded-full bg-accent/12 px-1.5 text-caption leading-4 font-medium text-accent"
-                          >
-                            {t("New", { context: "model badge" })}
-                          </span>
-                        )}
-                        {mixed && (
-                          <span className="ml-auto flex min-w-0 items-center gap-1.5 text-meta font-normal text-faint-foreground">
-                            <ProviderLogo className="size-3 shrink-0" />
-                            <span className="truncate">{nameOf(m.provider)}</span>
-                          </span>
-                        )}
-                      </span>
-                      <Check
-                        aria-hidden
-                        className={`size-3.5 shrink-0 text-accent ${current ? "" : "invisible"}`}
-                      />
-                    </button>
-                    {/* Shown while its row is hovered or focused, or once it's a favorite. */}
-                    <button
-                      type="button"
-                      aria-label={
-                        favorite
-                          ? t("Unfavorite {{model}}", { model: m.name })
-                          : t("Favorite {{model}}", { model: m.name })
-                      }
-                      aria-pressed={favorite}
-                      onClick={() => toggleFavorite(catalog.hostId, m.provider, m.id)}
-                      className="mr-1 grid size-6 shrink-0 place-items-center rounded-sm text-faint-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 hover:text-foreground aria-pressed:text-amber-500 aria-pressed:opacity-100 [&_svg]:size-3.5 aria-pressed:[&_svg]:fill-current"
-                    >
-                      <Star />
-                    </button>
-                  </li>
-                );
-              })}
-              {shown.length === 0 && (
-                <li className="flex h-full flex-col items-center justify-center gap-1 px-6 pb-4 text-center">
-                  <span className="mb-2 grid size-11 place-items-center rounded-full bg-hover text-faint-foreground ring-1 ring-border ring-inset [&_svg]:size-6">
-                    {q ? <SearchX aria-hidden /> : <Star aria-hidden />}
-                  </span>
-                  <span className="text-body font-medium">
-                    {q
-                      ? t("No matching models")
-                      : tab === null
-                        ? t("No favorites yet")
-                        : t("No models available")}
-                  </span>
-                  <span className="text-meta text-faint-foreground">
-                    {q
-                      ? t("Try another name.")
-                      : tab === null
-                        ? t("Star a model to keep it here.")
-                        : t("Check your providers in Settings.")}
-                  </span>
-                </li>
-              )}
-            </ul>
-          </div>
         </div>
+        {locked && <p className="shrink-0 px-2 py-1 text-meta text-faint-foreground">{locked}</p>}
+        {/* One height whoever signs in: what they need more than a line for comes off the list. */}
+        <div className={`flex min-h-24 shrink flex-col ${access ? "h-41" : "h-64"}`}>
+          <div className="flex min-h-7 shrink-0 flex-wrap items-center gap-x-3 px-2 text-meta text-faint-foreground">
+            {choices.length > 1 ? (
+              <Segmented
+                plain
+                label={instance(account)?.hub ? t("Provider") : t("Account")}
+                value={account}
+                onChange={setAccount}
+                options={choices.map((p) => {
+                  const found = instance(p);
+                  return {
+                    value: p,
+                    name: (
+                      <span className="max-w-28 truncate">
+                        {found ? uniqueChoiceName(found, choices.map(instance)) : p}
+                      </span>
+                    ),
+                    disabled: !!unavailable[p],
+                    title: unavailable[p] ?? found?.name ?? p,
+                  };
+                })}
+              />
+            ) : (
+              <span className="min-w-0 truncate font-medium">
+                {q
+                  ? t("Results")
+                  : tab === null
+                    ? t("Favorites")
+                    : (instance(account)?.hubName ?? kindOf(kindOfInstance(account)).name)}
+              </span>
+            )}
+            {accounts.length === 1 && (
+              <span
+                data-account
+                title={accounts[0]!.email}
+                className="ml-auto flex min-w-0 items-center gap-1.5"
+              >
+                {accountText(accounts[0]!)}
+              </span>
+            )}
+            {/* A hub's, which it picks among by itself. */}
+            {accounts.length > 1 && (
+              <ul className="flex max-h-13 w-full flex-col overflow-y-auto pb-1">
+                {accounts.map((a, i) => (
+                  <li
+                    key={`${a.email}/${i}`}
+                    data-account
+                    className="flex h-5 shrink-0 items-center gap-1.5"
+                  >
+                    {accountText(a)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {/* Starts at its top for each provider, account, and search. */}
+          <ul
+            key={q ? `?${q}` : tab === null ? "" : account}
+            ref={list}
+            aria-label={t("Models")}
+            className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none]"
+          >
+            {shown.map((m) => {
+              const ProviderLogo = logo(m.provider);
+              const key = keyOf(m);
+              const favorite = starred(m);
+              const current = !!chosen && key === keyOf(chosen);
+              return (
+                // Keyboard focus rings the whole row, star included, in the app's focus ring.
+                <li key={key} className={row}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={current}
+                    disabled={!!locked}
+                    onClick={() => onChange(m)}
+                    className={`${rowButton} pr-15`}
+                  >
+                    <ProviderLogo aria-hidden />
+                    <span title={m.id || undefined} className="truncate">
+                      {m.name}
+                    </span>
+                    {isNew(m) && (
+                      <span
+                        title={t("Newly released or first discovered in the past week")}
+                        className="shrink-0 rounded-full bg-accent/12 px-1.5 text-caption leading-4 font-medium text-accent"
+                      >
+                        {t("New", { context: "model badge" })}
+                      </span>
+                    )}
+                    {mixed && shared(m.provider) && (
+                      <span className="ml-auto min-w-8 shrink-[4] truncate text-meta text-faint-foreground">
+                        {nameOf(m.provider)}
+                      </span>
+                    )}
+                  </button>
+                  {/* Shown while its row is hovered or focused, or once it's a favorite. */}
+                  <button
+                    type="button"
+                    aria-label={
+                      favorite
+                        ? t("Unfavorite {{model}}", { model: m.name })
+                        : t("Favorite {{model}}", { model: m.name })
+                    }
+                    aria-pressed={favorite}
+                    onClick={() => {
+                      toggleFavorite(catalog.hostId, m.provider, m.id);
+                      // Its row goes with it, and the focus shouldn't.
+                      if (favorite && mixed && !q) search.current?.focus();
+                    }}
+                    className="absolute top-1/2 right-7 grid size-6 -translate-y-1/2 place-items-center rounded-sm text-faint-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 hover:text-foreground aria-pressed:text-amber-500 aria-pressed:opacity-100 [&_svg]:size-3.5 aria-pressed:[&_svg]:fill-current"
+                  >
+                    <Star />
+                  </button>
+                  {current && <Chosen />}
+                </li>
+              );
+            })}
+            {shown.length === 0 && (
+              <li className="flex h-full flex-col items-center justify-center px-6 pb-2 text-center">
+                <span className="text-body font-medium">
+                  {q
+                    ? t("No matching models")
+                    : tab === null
+                      ? t("No favorites yet")
+                      : t("No models available")}
+                </span>
+                <span className="text-meta text-faint-foreground">
+                  {q
+                    ? t("Try another name.")
+                    : tab === null
+                      ? t("Star a model to keep it here.")
+                      : t("Check your providers in Settings.")}
+                </span>
+              </li>
+            )}
+          </ul>
+        </div>
+        {access && (
+          <div role="group" aria-label={t("Access")} className="shrink-0">
+            <div aria-hidden className="mx-2 my-1 h-px bg-border" />
+            <p aria-hidden className={menuHeading}>
+              {t("Access")}
+            </p>
+            {access.levels.map((l) => (
+              // As above, the row has the tooltip, for a level that can't be picked too.
+              <div key={l.value} title={l.disabled ?? l.description} className={row}>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  data-access={l.value}
+                  aria-checked={l === level}
+                  aria-description={l.disabled ?? l.description}
+                  disabled={!!locked || !!l.disabled}
+                  onClick={() => access.onChange(l.value)}
+                  className={`${rowButton} pr-7 [&>svg]:text-muted-foreground ${l.note ? "h-auto! items-start! py-1.5 [&>svg]:mt-0.5" : ""}`}
+                >
+                  {l.icon}
+                  <span className="min-w-0">
+                    <span className="block truncate">{l.label}</span>
+                    {l.note && (
+                      <span className="mt-0.5 block text-meta leading-snug text-faint-foreground">
+                        {l.note}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                {l === level && <Chosen />}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </>
   );

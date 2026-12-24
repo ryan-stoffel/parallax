@@ -346,6 +346,7 @@
   "{{platform}} is ready": "{{platform}} on valmis",
   "{{provider}} API key · {{key}}": "{{provider}}-API-avain · {{key}}",
   "{{provider}} API keys": "{{provider}}-API-avaimet",
+  "{{provider}} doesn't have this access level": "{{provider}} ei tue tätä käyttöoikeustasoa",
   "{{query}} — Search {{engine}}": "{{query}} — Hae palvelusta {{engine}}",
   "{{received}} of {{total}}": "{{received}}/{{total}}",
   "{{repo}} has no origin to move through.": "Repositoriolla {{repo}} ei ole originia, jonka kautta siirtää.",

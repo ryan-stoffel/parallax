@@ -253,6 +253,7 @@
   "{{platform}} is ready": "{{platform}} 已就緒",
   "{{provider}} API key · {{key}}": "{{provider}} API 金鑰 · {{key}}",
   "{{provider}} API keys": "{{provider}} API 金鑰",
+  "{{provider}} doesn't have this access level": "{{provider}} 沒有此存取權層級",
   "{{query}} — Search {{engine}}": "{{query}} — 以 {{engine}} 搜尋",
   "{{received}} of {{total}}": "{{received}} / {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} 沒有可用來移動的 origin。",

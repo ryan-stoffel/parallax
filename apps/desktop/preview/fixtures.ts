@@ -1037,7 +1037,10 @@ export function createFixtures(now = Date.now()): Fixtures {
     updated: 60 * 25,
     seen: 60 * 24,
     diff: { files: 2, insertions: 31, deletions: 44 },
-    pullRequests: ["https://github.com/ryan-stoffel/parallax/pull/591"],
+    // Several, for the list the composer's `+4` opens.
+    pullRequests: [588, 590, 612, 591].map(
+      (n) => `https://github.com/ryan-stoffel/parallax/pull/${n}`,
+    ),
   });
   log(onboarding)
     .out(
@@ -2112,7 +2115,8 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
     path: "/opt/homebrew/bin/claude",
     version: "2.1.286",
     signedIn: true,
-    account: "Claude Max",
+    account: "you@example.test",
+    plan: "max",
     models: [],
     permissions: ["manual", "edit", "auto", "plan", "bypass"],
     efforts: true,
@@ -2136,6 +2140,7 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       version: "0.159.3",
       signedIn: true,
       account: "personal@example.test",
+      plan: "plus",
       // The first is this account's alone, and Work offers the rest too, so `@` says whose (0110).
       models: [
         { id: "gpt-6.3-astra", name: "GPT 6.3 Astra" },
@@ -2177,6 +2182,7 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       home: "/Users/ryan/.codex-work",
     },
     account: "work@example.test",
+    plan: "business",
     models: [],
   });
   const clis: DetectedCli[] = [

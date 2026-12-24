@@ -253,6 +253,7 @@
   "{{platform}} is ready": "{{platform}} 준비됨",
   "{{provider}} API key · {{key}}": "{{provider}} API 키 · {{key}}",
   "{{provider}} API keys": "{{provider}} API 키",
+  "{{provider}} doesn't have this access level": "{{provider}}에는 이 접근 수준이 없습니다",
   "{{query}} — Search {{engine}}": "{{query}} — {{engine}}에서 검색",
   "{{received}} of {{total}}": "{{received}}/{{total}}",
   "{{repo}} has no origin to move through.": "{{repo}}에 이동에 사용할 origin이 없습니다.",

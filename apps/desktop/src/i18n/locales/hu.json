@@ -346,6 +346,7 @@
   "{{platform}} is ready": "{{platform}} kész",
   "{{provider}} API key · {{key}}": "{{provider}} API-kulcs · {{key}}",
   "{{provider}} API keys": "{{provider}} API-kulcsok",
+  "{{provider}} doesn't have this access level": "A(z) {{provider}} nem ismeri ezt a hozzáférési szintet",
   "{{query}} — Search {{engine}}": "{{query}} — Keresés: {{engine}}",
   "{{received}} of {{total}}": "{{received}} / {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} nem rendelkezik originnel, amelyen keresztül áthelyezhető lenne.",

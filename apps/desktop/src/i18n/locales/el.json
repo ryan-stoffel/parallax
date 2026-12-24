@@ -346,6 +346,7 @@
   "{{platform}} is ready": "Το {{platform}} είναι έτοιμο",
   "{{provider}} API key · {{key}}": "Κλειδί API {{provider}} · {{key}}",
   "{{provider}} API keys": "Κλειδιά API {{provider}}",
+  "{{provider}} doesn't have this access level": "Το {{provider}} δεν έχει αυτό το επίπεδο πρόσβασης",
   "{{query}} — Search {{engine}}": "{{query}} — Αναζήτηση στο {{engine}}",
   "{{received}} of {{total}}": "{{received}} από {{total}}",
   "{{repo}} has no origin to move through.": "Το {{repo}} δεν έχει origin μέσω του οποίου να μετακινηθεί.",

@@ -2136,11 +2136,6 @@ export function App() {
                                 onPrOpened={(url) =>
                                   linksPrs ? openPr(url) : void window.open(url, "_blank")
                                 }
-                                onOpenPrs={() =>
-                                  linksPrs
-                                    ? openPr()
-                                    : void window.open(paneRun.pullRequests![0], "_blank")
-                                }
                                 onSetUpGithub={setUpGithub}
                               />
                             );
@@ -2176,6 +2171,10 @@ export function App() {
                                   // Never reaching the link's own handler, which opens the browser.
                                   e.preventDefault();
                                   e.stopPropagation();
+                                  // The menu it was in, such as the composer's list of them.
+                                  (e.target as Element)
+                                    .closest<HTMLElement>('[popover="auto"]')
+                                    ?.hidePopover();
                                   openPr(pr);
                                 }}
                                 // Not focus the window or the app gives with nothing focused before, such as a

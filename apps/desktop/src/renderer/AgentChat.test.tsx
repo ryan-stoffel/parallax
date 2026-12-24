@@ -741,21 +741,27 @@ test("an open thread's composer picks within its provider and sends only what ch
   // happy-dom doesn't disable a disabled fieldset's controls, which browsers do.
   const off = (label: string) => control(label).closest("fieldset")!.disabled;
 
-  open("The model, effort, and access can change once it finishes");
-  expect(off("Model: Claude Opus 5.5")).toBe(true);
+  const why = "The model, effort, and access can change once it finishes";
+  open(why);
   expect(off("Reasoning effort: Extra high")).toBe(true);
-  expect(off("Access: Plan")).toBe(true);
+  // The model's menu still opens, to say why and what the access is, but nothing in it can change.
+  const models = () =>
+    document.getElementById(control("Model: Claude Opus 5.5").getAttribute("popovertarget")!)!;
+  expect(control("Model: Claude Opus 5.5").closest("fieldset")).toBeNull();
+  expect(models().textContent).toContain(why);
+  const choices = () => [...models().querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  expect(choices().length).toBeGreaterThan(5);
+  expect(choices().every((c) => c.disabled)).toBe(true);
+  expect(models().querySelector('[data-access="plan"]')!.getAttribute("aria-checked")).toBe("true");
   act(() => unmount());
 
   open();
-  expect(off("Model: Claude Opus 5.5")).toBe(false);
   expect(off("Reasoning effort: Extra high")).toBe(false);
-  expect(off("Access: Plan")).toBe(false);
-  // The model menu lists only Claude's models; Codex is in the rail, disabled, saying why.
-  const menu = document.getElementById(
-    control("Model: Claude Opus 5.5").getAttribute("popovertarget")!,
-  )!;
-  const listed = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(models().textContent).not.toContain(why);
+  expect(choices().every((c) => !c.disabled)).toBe(true);
+  // The model menu lists only Claude's models; Codex has its button, disabled, saying why.
+  const menu = models();
+  const listed = [...menu.querySelectorAll<HTMLElement>('ul [role="menuitemradio"]')];
   expect(listed.every((m) => m.textContent?.includes("Claude"))).toBe(true);
   expect(menu.querySelector<HTMLButtonElement>('button[aria-label="Claude"]')!.disabled).toBe(
     false,
@@ -783,7 +789,7 @@ test("an open thread's composer picks within its provider and sends only what ch
   );
 });
 
-test("/effort and /permissions open their own menus", async () => {
+test("/effort opens its menu, and /permissions the model's, on the access it has", async () => {
   fakeBridge(1);
   render(
     <Composer
@@ -800,19 +806,17 @@ test("/effort and /permissions open their own menus", async () => {
     return click;
   };
   const model = opened("Model:");
-  for (const [command, label] of [
-    ["effort", "Reasoning effort:"],
-    ["permissions", "Access:"],
-  ] as const) {
-    const control = opened(label);
+  const effort = opened("Reasoning effort:");
+  for (const command of ["effort", "permissions"]) {
     act(() => void composer().editor!.chain().focus().insertContent(`/${command}`).run());
     const entry = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) =>
       o.textContent?.startsWith(`/${command}`),
     )!;
     await act(async () => entry.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
-    expect(control).toHaveBeenCalledOnce();
+    expect(effort).toHaveBeenCalledOnce();
+    expect(model).toHaveBeenCalledTimes(command === "effort" ? 0 : 1);
   }
-  expect(model).not.toHaveBeenCalled();
+  expect((document.activeElement as HTMLElement).dataset["access"]).toBe("plan");
 });
 
 test("a stale Claude thread compacts before the next message, unless Keep is picked", async () => {
@@ -885,20 +889,17 @@ test("an open thread's new Access goes to the running run at once", async () => 
       onPermission={onPermission}
     />,
   );
-  const pick = async (label: string, option: string) => {
-    const control = document.querySelector(`[aria-label="${label}"]`)!;
-    const menu = document.getElementById(control.getAttribute("popovertarget")!)!;
-    const item = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((m) =>
-      m.textContent?.startsWith(option),
-    )!;
+  const pick = async (level: string) => {
+    const item = document.querySelector<HTMLElement>(`[data-access="${level}"]`)!;
     await act(async () => item.click());
+    expect(item.getAttribute("aria-checked")).toBe("true");
   };
-  await pick("Access: Supervised", "Supervised");
+  await pick("manual");
   expect(onPermission).not.toHaveBeenCalled();
-  await pick("Access: Supervised", "Full access");
+  await pick("bypass");
   expect(onPermission).toHaveBeenCalledExactlyOnceWith("bypass");
   // Back again before the run reports the switch: the run must hear it too.
-  await pick("Access: Full access", "Supervised");
+  await pick("manual");
   expect(onPermission).toHaveBeenLastCalledWith("manual");
 });
 
@@ -921,8 +922,12 @@ test("another provider's model moves an open thread there, with every option and
     m.textContent?.startsWith("GPT-6 Astra"),
   )!;
   await act(async () => astra.click());
-  // Codex has no Plan, so Plan becomes Auto-accept edits.
-  expect(control("Access: Plan")).toBeNull();
+  // Codex has no Plan, so Plan becomes Auto-accept edits, in the menu that's still open.
+  const access = (level: string) =>
+    menu.querySelector<HTMLButtonElement>(`[data-access="${level}"]`)!;
+  expect(access("edit").getAttribute("aria-checked")).toBe("true");
+  expect(access("plan").disabled).toBe(true);
+  expect(access("plan").parentElement!.title).toBe("Codex doesn't have this access level");
   type("Carry on");
   await act(async () =>
     document.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(),

@@ -532,6 +532,7 @@
   "{{platform}} is ready": "{{platform}} готово",
   "{{provider}} API key · {{key}}": "Ключ API {{provider}} · {{key}}",
   "{{provider}} API keys": "Ключі API {{provider}}",
+  "{{provider}} doesn't have this access level": "У {{provider}} немає цього рівня доступу",
   "{{query}} — Search {{engine}}": "{{query}} — Шукати в {{engine}}",
   "{{received}} of {{total}}": "{{received}} з {{total}}",
   "{{repo}} has no origin to move through.": "{{repo}} не має origin, через який можна перемістити.",
