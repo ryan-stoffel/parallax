@@ -92,7 +92,7 @@ const MAX_CLOCK_OFFSET_MS: i64 = 24 * 60 * 60 * 1000;
 /// costs only a reconnect. Each ping is a twentieth of a billed Durable Object request: 1,080 a day
 /// per host. Cloudflare closes a WebSocket idle for 100 s.
 const PING: Duration = Duration::from_secs(4);
-/// How often plxd's end of a client's stream sends a protocol ping, which Cloudflare's runtime
+/// How often a host or direct-capable client sends a protocol ping, which Cloudflare's runtime
 /// answers without waking the stream's object or charging for it. Slower than [`PING`], since ending
 /// a working stream is what a client would see, and its answer can queue behind a transfer.
 const STREAM_PING: Duration = Duration::from_secs(30);
@@ -174,6 +174,11 @@ fn client() -> Option<(String, String)> {
     }
 }
 
+/// A direct UDP path must not bypass the proxy selected for this relay connection.
+pub(crate) fn unproxied(url: &str) -> bool {
+    Base::parse(url).is_ok_and(|base| matches!(base.proxy(), Ok(None)))
+}
+
 /// The relay's scheme, host, and port.
 struct Base {
     tls: bool,
@@ -246,15 +251,18 @@ impl Base {
         }
     }
 
+    fn proxy(&self) -> io::Result<Option<Proxy>> {
+        if local_host(&self.host) {
+            Ok(None)
+        } else {
+            Proxy::from_env(&self.host, self.port)
+        }
+    }
+
     /// A TCP connection to this host, through `HTTPS_PROXY` unless `NO_PROXY` names it or it's
     /// this computer.
     async fn tcp(&self) -> io::Result<TcpStream> {
-        let through = if local_host(&self.host) {
-            None
-        } else {
-            Proxy::from_env(&self.host, self.port)?
-        };
-        let tcp = match through {
+        let tcp = match self.proxy()? {
             Some(proxy) => proxy.tunnel(&self.host, self.port).await?,
             None => TcpStream::connect(resolve(&self.host, self.port).await?.as_slice()).await?,
         };
@@ -1064,7 +1072,14 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
         match opened {
             Ok(socket) => {
                 *end.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                pipe_into(socket, None, end, ours);
+                // App heartbeats switch to QUIC too. Keep the fallback WebSocket alive
+                // independently, without the host's control-link change notifications.
+                let keepalive = crate::local_dial::current()
+                    .filter(|scope| {
+                        scope.wants_direct(&format!("{}{host_id}", remote::RELAY_ROUTE))
+                    })
+                    .map(|_| Keepalive::new(watch::channel(()).1));
+                pipe_into(socket, keepalive, end, ours);
             }
             // Kept before `ours` drops, so the caller reads why the stream ended.
             Err(error) => {
@@ -3390,7 +3405,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_stream_that_answers_stays_and_one_that_stops_ends_within_two_pings() {
-        let (mut plxd, mut relay, _check) = piped().await;
+        let (mut plxd, mut relay, check) = piped().await;
+        // An upgraded client's relay socket has no control link to trigger a check.
+        drop(check);
         assert_eq!(answer_pings(&mut relay, STREAM_PING * 5 / 2).await, 2);
         plxd.write_all(b"hi").await.unwrap();
         plxd.flush().await.unwrap();

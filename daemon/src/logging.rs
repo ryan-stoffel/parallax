@@ -10,6 +10,7 @@ use std::str::FromStr;
 use std::sync::Mutex;
 
 use parallax_protocol::jsonrpc::RequestId;
+use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt as format;
 use tracing_subscriber::layer::SubscriberExt;
@@ -149,15 +150,55 @@ pub fn init(path: &Path, filter: &LogFilter) -> io::Result<()> {
         .then(|| format::layer().with_writer(io::stderr));
     tracing_subscriber::registry()
         .with(filter.targets.clone())
+        // UDP warnings can include peer addresses and WebSocket traces can
+        // contain entire offers. Keep both out even with explicit overrides.
+        .with(filter_fn(log_metadata))
         .with(format::layer().with_writer(Mutex::new(file)))
         .with(stderr)
         .try_init()
         .map_err(io::Error::other)
 }
 
+fn log_metadata(metadata: &tracing::Metadata<'_>) -> bool {
+    !matches!(
+        metadata.target().split("::").next(),
+        Some(
+            "quinn"
+                | "quinn_udp"
+                | "quinn_proto"
+                | "stun_types"
+                | "tungstenite"
+                | "tokio_tungstenite"
+        )
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::untrusted;
+
+    #[test]
+    fn direct_transport_libraries_do_not_log_peer_addresses() {
+        use tracing::{Level, enabled};
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let filter: super::LogFilter = "trace,tungstenite::protocol=trace,quinn_udp=trace"
+            .parse()
+            .unwrap();
+        let subscriber = tracing_subscriber::registry()
+            .with(filter.targets)
+            .with(super::filter_fn(super::log_metadata));
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(!enabled!(target: "quinn_udp", Level::WARN));
+            assert!(!enabled!(target: "quinn_proto::connection", Level::TRACE));
+            assert!(!enabled!(target: "stun_types::message", Level::TRACE));
+            assert!(!enabled!(target: "tungstenite::protocol", Level::TRACE));
+            assert!(!enabled!(target: "tungstenite::protocol::frame", Level::TRACE));
+            assert!(!enabled!(target: "tokio_tungstenite", Level::TRACE));
+            assert!(enabled!(target: "plxd::direct", Level::TRACE));
+            assert!(enabled!(target: "tokio", Level::TRACE));
+        });
+    }
 
     #[test]
     fn client_text_is_escaped_so_it_cant_forge_a_line() {

@@ -874,8 +874,7 @@ impl Accepted<'_> {
                         return;
                     };
                     if dialing {
-                        let root = daemon.data_dir.root().to_owned();
-                        return crate::local_dial::serve(stream, &root, stop_reading).await;
+                        return crate::local_dial::serve(stream, &daemon, stop_reading).await;
                     }
                     let stream = crate::local_dial::Prefixed::new(read, stream);
                     connection::serve(

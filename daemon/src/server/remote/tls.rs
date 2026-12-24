@@ -53,7 +53,7 @@ impl Handshake {
         }
     }
 
-    pub(super) fn finish(&self) {
+    pub(crate) fn finish(&self) {
         if !self.done.swap(true, Ordering::AcqRel) {
             self.finished.notify_waiters();
         }

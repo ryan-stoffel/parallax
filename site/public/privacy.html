@@ -26,7 +26,7 @@
 
     <main>
       <h1>Privacy policy</h1>
-      <p class="meta">Effective December 9, 2026</p>
+      <p class="meta">Effective December 24, 2026</p>
       <p class="lead">
         Parallax runs coding agents on your own computers and lets you reach them from the desktop app, your phone,
         and a web browser. Your threads, prompts, code, and files stay on your computers. This page says what the
@@ -104,6 +104,16 @@
         Parallax Connect is a relay at <code>relay.parallax.codes</code>, running on Cloudflare. It lets your phone,
         your other computers, and the browser client find and reach a computer that isn't on the same network, and
         lets a guest reach a thread you share.
+      </p>
+
+      <h3>Direct connections between your computers</h3>
+      <p>
+        After approval, your computers may try to send data directly to each other over the internet.
+        Each asks Cloudflare's STUN service (<code>stun.cloudflare.com</code>) for its public IP address
+        and UDP port. Your computers exchange those addresses through their encrypted connection, even
+        if the direct connection fails. Your content stays encrypted end to end on either path.
+        To disable these attempts, create an empty file named <code>disable-direct</code> in the
+        Parallax data folder on either computer and reconnect.
       </p>
 
       <h3>What the relay stores</h3>
