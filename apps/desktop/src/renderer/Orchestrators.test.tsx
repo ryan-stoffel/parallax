@@ -1057,6 +1057,29 @@ test("on the rail, / opens All threads, and picked threads get their bar in it",
   expect(flyout.contains(bars()[0]!)).toBe(true);
 });
 
+test("toasts show in the rail's open list, and on the page again once the rail goes with it open", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  await renderApp();
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  pressKey("/", { code: "Slash" });
+  // happy-dom has no popovers, so this is the event a browser sends once the list is open.
+  await act(async () =>
+    document
+      .querySelector("#sidebar .rail-flyout")!
+      .dispatchEvent(Object.assign(new Event("toggle"), { newState: "open" })),
+  );
+  const toasts = () => [
+    ...document.querySelectorAll('#sidebar [role="status"][aria-live="polite"]'),
+  ];
+  const inFlyout = () => toasts().map((n) => n.closest(".rail-flyout") !== null);
+  expect(inFlyout()).toEqual([true]);
+  act(() => setSidebarView("full"));
+  expect(inFlyout()).toEqual([false]);
+  act(() => setSidebarView("rail"));
+  expect(inFlyout()).toEqual([false]);
+});
+
 test("without orchestratorDelete there's no Delete…, and another client's orchestrator.deleted removes the open orchestrator's row and leaves its page", async () => {
   capabilities = { orchestratorEdit: {} };
   await renderApp();

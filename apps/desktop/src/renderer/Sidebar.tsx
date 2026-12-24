@@ -585,6 +585,8 @@ export function ThreadList({
   const [query, setQuery] = useState("");
   // The rail's list open in its flyout, which keeps its icon once it empties.
   const [openList, setOpenList] = useState<string>();
+  // A rail that goes with its list open never says the list closed.
+  if (!rail && openList) setOpenList(undefined);
   const { workingSection, pageArchived } = sidebarPrefs.use();
   // The rows picked with ⌘-click, ⇧-click, or X, by key, and where a ⇧-click range starts.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
