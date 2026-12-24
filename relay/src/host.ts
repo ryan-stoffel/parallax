@@ -219,6 +219,9 @@ export const registerMessage = (hostId: string, tokenHash: string) =>
  */
 export class HostRelay extends DurableObject<Env> {
   private limits = new Limiter();
+  /** Only a running announce owns its eventual close. After a reset, a pending reservation may
+   *  already have both ends if the publish write was lost (PLX-1551). */
+  private arming = new Set<string>();
   /** Unused tickets, the user each was for, and the mark of the stream each opens. */
   private tickets = new Map<string, { user: string; expires: number; mark?: Mark }>();
   /** Webhooks sent to plxd, waiting for its answer, by delivery id. */
@@ -312,8 +315,8 @@ export class HostRelay extends DurableObject<Env> {
       const stream = standby?.id ?? fresh("stream");
       // Only local storage is gated. Hashing and remote arm must allow reports and reconnects.
       streams[stream] = spare ? { pending: true, spare: true } : { pending: true, ...(mark ? { mark } : {}) };
-      // The next standby and the queue go in the same write, so a stream still costs one
-      // confirmation.
+      // Confirm the slot and the queue together before arm. Rolling back minted could let a
+      // delayed arm overwrite the token of a later stream using the same id.
       await this.ctx.storage.put({ streams, minted, ...(standby ? { standby: standby.next } : {}) });
       return { stream, owner, host, proof };
     });
@@ -329,8 +332,9 @@ export class HostRelay extends DurableObject<Env> {
    */
   private async announce(owner: Owner, stream: string, host: WebSocket, proof: number | undefined,
     spare: boolean, proofRoute = false, mark?: Mark): Promise<Refusal | { stream: string }> {
-    const object = this.streamObject(owner.hostId, stream)!;
+    this.arming.add(stream);
     try {
+      const object = this.streamObject(owner.hostId, stream)!;
       const token = randomToken();
       const guest = mark && "guest" in mark ? { guest: mark.guest } : {};
       const transport = await this.armStream(object, { hostId: owner.hostId, stream, tokenHash: await sha256(token), ...guest }, spare, proofRoute);
@@ -340,7 +344,9 @@ export class HostRelay extends DurableObject<Env> {
         // Reconnect, removal, gone or a report may have canceled the reservation during arm.
         if (!current[stream] || currentProof !== proof || !this.host()) return false;
         current[stream] = spare ? { spare: true } : { at: Date.now(), ...(mark ? { mark } : {}) };
-        await this.ctx.storage.put<Streams>("streams", current);
+        // The slot and arm are durable. A lost publish leaves a counted, pending stream
+        // that settleStreams checks on reconnect. Keep spare refills and marked streams confirmed.
+        await this.ctx.storage.put<Streams>("streams", current, { allowUnconfirmed: !spare && !mark && !proofRoute });
         host.send(JSON.stringify({ t: "open", stream, token, ...(spare ? { spare } : {}), ...transport, ...mark }));
         return true;
       });
@@ -355,6 +361,8 @@ export class HostRelay extends DurableObject<Env> {
       await this.streamObject(owner.hostId, stream)?.close(1000, "admission failed");
       await this.forgetStream(stream);
       throw error;
+    } finally {
+      this.arming.delete(stream);
     }
   }
 
@@ -439,8 +447,7 @@ export class HostRelay extends DurableObject<Env> {
     const armed = await this.ctx.blockConcurrencyWhile(async () => {
       const streams = await this.streams();
       const closing = ids ?? Object.keys(streams);
-      // Pending arms own their eventual close, after arm has finished.
-      const armed = closing.filter((id) => !streams[id]?.pending);
+      const armed = closing.filter((id) => !streams[id]?.pending || !this.arming.has(id));
       // Nothing is written back when the host was removed meanwhile.
       const listed = closing.filter((id) => id in streams);
       for (const id of listed) delete streams[id];
@@ -482,14 +489,17 @@ export class HostRelay extends DurableObject<Env> {
       ids.map(async (id): Promise<"stays" | "again" | "gone"> => {
         const { spare, pending, at } = streams[id]!;
         const unheard = !listed.has(id) && !spare && !pending && at !== undefined && now - at < JOIN_TIMEOUT;
-        if (!listed.has(id) && !unheard) return "gone";
-        const joined = await this.streamObject(hostId, id)
-          ?.hostJoined()
-          .catch((error) => {
-            logError("host.settleStreams", this.context(), error);
-            return false;
-          });
-        if (joined) return listed.has(id) ? "stays" : "gone";
+        // A lost publish has no timestamp. Only announce it again if its client is actually
+        // waiting (bounded by the stream's join alarm). An abandoned arm must close instead.
+        const interrupted = !listed.has(id) && !spare && pending && !this.arming.has(id);
+        if (!listed.has(id) && !unheard && !interrupted) return "gone";
+        const object = this.streamObject(hostId, id);
+        try {
+          if (await object?.hostJoined()) return listed.has(id) ? "stays" : "gone";
+          if (interrupted && (await object?.clientJoined())) return "again";
+        } catch (error) {
+          logError("host.settleStreams", this.context(), error);
+        }
         return unheard ? "again" : "gone";
       }),
     );
@@ -500,7 +510,10 @@ export class HostRelay extends DurableObject<Env> {
       // Each keeps its mark (0108), which `announce` sends again.
       const again = marked.map((id) => ({ id, mark: current[id]!.mark }));
       for (const { id, mark } of again) current[id] = { pending: true, ...(mark ? { mark } : {}) };
-      if (marked.length) await this.ctx.storage.put<Streams>("streams", current);
+      // A held stream with plxd joined is live even if its publish was lost.
+      const recovered = pick("stays").filter((id) => current[id]?.pending && !this.arming.has(id));
+      for (const id of recovered) delete current[id]!.pending;
+      if (marked.length || recovered.length) await this.ctx.storage.put<Streams>("streams", current);
       return again;
     });
     await this.closeStreams(hostId, 1000, "the host reconnected", pick("gone"));
@@ -697,8 +710,7 @@ export class HostRelay extends DurableObject<Env> {
     this.traffic = undefined;
     this.proof = undefined;
     await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
-    // Pending arms own their eventual close, after arm has finished.
-    const armed = Object.keys(streams).filter((id) => !streams[id]!.pending);
+    const armed = Object.keys(streams).filter((id) => !streams[id]!.pending || !this.arming.has(id));
     return { closed: this.closeObjects(owner.hostId, 4410, "removed", armed) };
   }
 
@@ -1143,7 +1155,7 @@ export class HostRelay extends DurableObject<Env> {
       // this host's own record counts, so the message can't reach another host's stream.
       const owner = await this.owner();
       const streams = await this.streams();
-      if (streams[parsed.stream]?.pending) {
+      if (streams[parsed.stream]?.pending && this.arming.has(parsed.stream)) {
         await this.forgetStream(parsed.stream);
       } else if (owner && Object.hasOwn(streams, parsed.stream))
         await this.streamObject(owner.hostId, parsed.stream)
