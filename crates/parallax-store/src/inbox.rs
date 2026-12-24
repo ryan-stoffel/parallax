@@ -84,6 +84,21 @@ impl Store {
         rows.into_iter().map(into_item).collect()
     }
 
+    /// Every orchestrator's unseen items, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// A database error, or an error if a stored id or time is corrupt.
+    pub fn unseen_inbox(&self) -> Result<Vec<InboxItem>, StoreError> {
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM inbox WHERE seen_at IS NULL ORDER BY created_at, id"
+        ))?;
+        let rows = statement
+            .query_map([], |row| Raw::try_from(row))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().map(into_item).collect()
+    }
+
     /// Marks `items` of `orchestrator`'s inbox seen at `at`, keeping the time of any already seen,
     /// and returns them as they stand, oldest first. Ids not in `orchestrator`'s inbox are skipped.
     ///

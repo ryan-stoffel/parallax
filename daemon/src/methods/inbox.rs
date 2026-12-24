@@ -2,6 +2,7 @@
 //! `inbox` capability, and [`add`], which every source of an item calls, with [`settle`] for an
 //! item whose request was answered.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -15,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::Context;
+use crate::agents::wake;
 use crate::server::Daemon;
 use crate::store::Tx;
 use crate::store::store_error;
@@ -113,27 +115,33 @@ pub(crate) fn request_text(task: &str, tool: &str) -> String {
     format!("{task}{WAITING_FOR_PERMISSION}{tool}")
 }
 
-/// Marks the items for `run`'s permission requests seen, as a crash that ended the run ended them.
-pub(crate) fn settle_requests(
-    store: &mut Tx,
-    orchestrator: ScopeId,
-    run: RunId,
-) -> Result<(), ErrorObject> {
-    let requests: Vec<_> = store
-        .inbox(orchestrator.into())
-        .map_err(|error| store_error(&error))?
-        .into_iter()
-        .filter(|row| {
-            row.seen_at.is_none()
-                && RunId::try_from(row.run_id).is_ok_and(|id| id == run)
-                && row.kind == kind_name(InboxKind::NeedsYou)
-                && row.text.contains(WAITING_FOR_PERMISSION)
-        })
-        .map(item)
-        .collect::<Result<_, _>>()?;
-    let ids: Vec<_> = requests.iter().map(|item| item.id).collect();
-    if !ids.is_empty() {
-        mark(store, orchestrator, &ids)?;
+/// Marks every item for a permission request seen, whichever run asked and however it ended. For
+/// startup, when no request waits any more.
+pub(crate) fn settle_requests(store: &mut Tx) -> Result<(), ErrorObject> {
+    let mut requests: HashMap<_, Vec<_>> = HashMap::new();
+    for row in store.unseen_inbox().map_err(|error| store_error(&error))? {
+        let run = store
+            .get_run(row.run_id)
+            .map_err(|error| store_error(&error))?;
+        // By how its text starts, since a question's may say the same words further on.
+        let asked = row.kind == kind_name(InboxKind::NeedsYou)
+            && run.is_some_and(|run| {
+                let task = wake::task(&run.fields.prompt);
+                row.text.starts_with(&request_text(&task, ""))
+            });
+        if asked {
+            let orchestrator = row.orchestrator_id;
+            requests
+                .entry(orchestrator)
+                .or_default()
+                .push(item(row)?.id);
+        }
+    }
+    for (orchestrator, items) in requests {
+        let orchestrator = ScopeId::try_from(orchestrator).map_err(|_| {
+            ErrorObject::internal_error(format!("orchestrator {orchestrator} has an invalid id"))
+        })?;
+        mark(store, orchestrator, &items)?;
     }
     Ok(())
 }

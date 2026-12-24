@@ -2368,7 +2368,6 @@ pub(crate) async fn recover(daemon: &Arc<Daemon>) -> Vec<RunId> {
             ] {
                 db.stage(run.updated_at, Some(run.project), event);
             }
-            crate::methods::inbox::settle_requests(db, run.project, run.id)?;
             Ok(true)
         })
         .await;
@@ -2383,6 +2382,10 @@ pub(crate) async fn recover(daemon: &Arc<Daemon>) -> Vec<RunId> {
                 warn!(run = %id, error = %error.message, "could not recover an interrupted agent run");
             }
         }
+    }
+    // A request can outlive its turn, as a background subagent's does, so not only for `cut`.
+    if let Err(error) = store(daemon, crate::methods::inbox::settle_requests).await {
+        warn!(error = %error.message, "could not settle the permission requests plxd stopped with");
     }
     // Before any actor starts and could send from a queue.
     hold_queues(daemon).await;

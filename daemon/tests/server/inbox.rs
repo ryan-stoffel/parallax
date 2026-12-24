@@ -173,8 +173,9 @@ async fn answering_a_childs_permission_request_marks_its_item_seen() {
     host.server.stop().await;
 }
 
-/// A crash ends the run and its permission request with it, so the request's item is seen once plxd
-/// is back, and other news stays unread (PLX-1765).
+/// No permission request outlives plxd, so after a crash each one's item is seen, whether its run
+/// was going or had ended its turn, as with a background subagent's. Other news stays unread, a
+/// question that says the same words included (PLX-1765).
 #[tokio::test]
 async fn a_crash_while_a_permission_request_waits_marks_its_item_seen() {
     let host = Host::start(temp_dir(), fake(asking(bash())));
@@ -186,34 +187,54 @@ async fn a_crash_while_a_permission_request_waits_marks_its_item_seen() {
     client.call::<AgentStart>(params).await.unwrap();
     let asked = added(&mut client, orchestrator.id).await;
     drop(client);
-    let Host { dir, server } = host;
-    server.stop().await;
-    // What a crash leaves: the run still running, its item unread, and nothing said of its end.
-    let db = rusqlite::Connection::open(DataDir::new(dir.path()).unwrap().store_file()).unwrap();
-    db.execute("UPDATE runs SET status = 'running'", [])
-        .unwrap();
-    db.execute("DELETE FROM inbox WHERE id != ?1", [asked.id.to_string()])
-        .unwrap();
-    db.execute("UPDATE inbox SET seen_at = NULL", []).unwrap();
-    db.execute(
-        "INSERT INTO inbox (id, orchestrator_id, run_id, kind, text, created_at)
-         SELECT ?1, orchestrator_id, run_id, 'learned', 'Memory: a fact', created_at FROM inbox",
-        [InboxItemId::generate().to_string()],
-    )
-    .unwrap();
-    drop(db);
+    let Host {
+        mut dir,
+        mut server,
+    } = host;
+    for status in ["running", "completed"] {
+        server.stop().await;
+        // What a crash leaves: the run as it was, its item unread, and nothing said of its end.
+        let db =
+            rusqlite::Connection::open(DataDir::new(dir.path()).unwrap().store_file()).unwrap();
+        db.execute("UPDATE runs SET status = ?1", [status]).unwrap();
+        db.execute("DELETE FROM inbox WHERE id != ?1", [asked.id.to_string()])
+            .unwrap();
+        db.execute("UPDATE inbox SET seen_at = NULL", []).unwrap();
+        for (kind, text) in [
+            ("learned", "Memory: a fact"),
+            (
+                "needsYou",
+                "Run the tests asks: waiting for permission to use Bash, or not?",
+            ),
+        ] {
+            db.execute(
+                "INSERT INTO inbox (id, orchestrator_id, run_id, kind, text, created_at)
+                 SELECT ?1, orchestrator_id, run_id, ?2, ?3, created_at FROM inbox WHERE id = ?4",
+                [
+                    &InboxItemId::generate().to_string(),
+                    kind,
+                    text,
+                    &asked.id.to_string(),
+                ],
+            )
+            .unwrap();
+        }
+        drop(db);
 
-    let host = Host::start(dir, fake(vec![]));
-    let mut client = host.client().await;
-    let items = list(&mut client, orchestrator.id).await;
-    let unread: Vec<_> = items
-        .iter()
-        .filter(|item| item.seen_at.is_none())
-        .map(|item| item.kind)
-        .collect();
-    assert_eq!(items.len(), 2);
-    assert_eq!(unread, [InboxKind::Learned]);
-    host.server.stop().await;
+        let host = Host::start(dir, fake(vec![]));
+        let mut client = host.client().await;
+        let items = list(&mut client, orchestrator.id).await;
+        let seen: Vec<_> = items
+            .iter()
+            .filter(|item| item.seen_at.is_some())
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(items.len(), 3, "{status}");
+        assert_eq!(seen, [asked.id], "{status}");
+        drop(client);
+        Host { dir, server } = host;
+    }
+    server.stop().await;
 }
 
 /// 0043: an orchestrator takes 100 wake-up turns in a row with no message from the user. The next

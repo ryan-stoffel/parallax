@@ -703,6 +703,7 @@ async function openEmberAsking(
     result: {
       orchestrators: [
         { ...orchestrator("ember", "2026-09-26T12:00:00Z"), run: orchestratorRun?.id },
+        orchestrator("photon", "2026-09-26T11:00:00Z"),
       ],
       seq: 7,
     },
@@ -942,11 +943,19 @@ test("a child's request is pinned in the orchestrator's chat by name, its row sa
   expect(threadRow("Write the docs")).toBeUndefined();
 });
 
-test("a thread open in the side panel is read while it's in front, not with Settings over it", async () => {
+test("a thread open in the side panel is read while it's in front, not with a dialog over it", async () => {
   const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
-  const items: InboxItem[] = [];
-  answers["inbox/list"] = () => ({ result: { items, seq: 7 } });
-  answers["inbox/seen"] = () => ({ result: { items: [] } });
+  const news = (id: string): InboxItem => ({
+    id,
+    run: docs.id,
+    kind: "done",
+    text: "Write the docs: done",
+    createdAt: "",
+  });
+  answers["inbox/list"] = () => ({ result: { items: [], seq: 7 } });
+  answers["inbox/seen"] = (p) => ({
+    result: { items: (p["items"] as string[]).map((id) => ({ ...news(id), seenAt: "now" })) },
+  });
   await openEmberAsking(orchestratorRun(orchestratorRunId, "Plan the release"), [docs], {}, [
     "inbox",
   ]);
@@ -962,7 +971,7 @@ test("a thread open in the side panel is read while it's in front, not with Sett
           project: "p-ember",
           event: {
             kind: "inbox.added",
-            item: { id, run: docs.id, kind: "done", text: "Write the docs: done", createdAt: "" },
+            item: news(id),
           },
         },
       }),
@@ -972,12 +981,48 @@ test("a thread open in the side panel is read while it's in front, not with Sett
   );
   await settle();
   await finish("i-1", 10);
+  // Longer than it takes to read one in front.
+  const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+  await wait();
   expect(calls("inbox/seen")).toEqual([]);
+  const read = (...items: string[]) =>
+    vi.waitFor(
+      () =>
+        expect(calls("inbox/seen")).toEqual(
+          items.map((id) => ({ orchestrator: "p-ember", items: [id] })),
+        ),
+      { timeout: 3000 },
+    );
   await click(document.querySelector('[aria-label="Close settings"]'));
-  await vi.waitFor(
-    () => expect(calls("inbox/seen")).toEqual([{ orchestrator: "p-ember", items: ["i-1"] }]),
-    { timeout: 3000 },
+  await read("i-1");
+
+  // Nor with the orchestrator's own settings over it.
+  await click(document.querySelector('[aria-label="Orchestrator settings"]'));
+  expect(document.querySelector("dialog[open]")).not.toBeNull();
+  await finish("i-2", 11);
+  await wait();
+  expect(calls("inbox/seen")).toHaveLength(1);
+  await click(document.querySelector('dialog[open] [aria-label="Close"]'));
+  await read("i-1", "i-2");
+}, 15_000);
+
+test("the count under the chat moves to its threads once, not again when the orchestrator reopens", async () => {
+  const lead = { ...orchestratorRun(orchestratorRunId, "Plan the release"), status: "completed" };
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  await openEmberAsking(lead as AgentRun, [docs], {});
+  const focused = () => document.activeElement?.closest("[data-thread]") ?? null;
+  expect(focused()).toBeNull();
+  await click(
+    [...document.querySelectorAll('main [role="log"] button')].find(
+      (b) => b.textContent === "1 thread working",
+    ),
   );
+  expect(focused()).toBe(threadRow("Write the docs"));
+  await click(rowButton("photon"));
+  expect(crumbs()).toEqual(["photon"]);
+  await openEmber();
+  expect(threadRow("Write the docs")).toBeDefined();
+  expect(focused()).toBeNull();
 });
 
 test("a permission request whose inbox item gets here first isn't read, while its thread is open", async () => {
