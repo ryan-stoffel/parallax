@@ -1231,23 +1231,28 @@ test("a turn's steps scroll into view when they open above it, and leave the lis
     { kind: "assistant", key: "a2", text: "It's out." },
     { kind: "end", key: "e", outcome: { status: "completed" } } as unknown as Item,
   ];
-  render(<TranscriptView rows={rows} sent={new Map()} live={false} orchestrator />);
+  const root = render(<TranscriptView rows={rows} sent={new Map()} live={false} orchestrator />);
   const log = document.querySelector<HTMLElement>('[role="log"]')!;
   let top = 0;
   Object.defineProperty(log, "scrollTop", { get: () => top, set: () => {} });
+  Object.defineProperty(log, "clientHeight", { get: () => 400 });
   const scrollTo = vi.fn();
   log.scrollTo = scrollTo;
   // The scrolls to a row, apart from the ones the list makes as rows are measured.
   const aimed = () => scrollTo.mock.calls.map(([to]) => to).filter((to) => to.behavior);
-  const toggle = async () => {
+  const toggle = async (meanwhile = () => {}) => {
     const button = [...log.querySelectorAll<HTMLElement>("button[aria-expanded]")].find((b) =>
       /steps?$/.test(b.textContent ?? ""),
     )!;
     scrollTo.mockClear();
-    await act(async () => {
-      button.click();
-      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-    });
+    act(() => button.click());
+    meanwhile();
+    await act(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ),
+    );
   };
   await toggle();
   expect(log.textContent).toContain("Let me look first.");
@@ -1258,5 +1263,14 @@ test("a turn's steps scroll into view when they open above it, and leave the lis
   // The answer's own end is at the top of the view, so the steps open above it.
   top = 500;
   await toggle();
+  expect(aimed().at(-1)?.top).toBeLessThan(500);
+  await toggle();
+
+  // A reply that streams in before the list has moved doesn't stop it.
+  const more: Item[] = [...rows, { kind: "user", key: "p2", text: "And then?", turnId: "t-2" }];
+  await toggle(() =>
+    act(() => root.render(<TranscriptView rows={more} sent={new Map()} live orchestrator />)),
+  );
+  expect(log.textContent).toContain("And then?");
   expect(aimed().at(-1)?.top).toBeLessThan(500);
 });

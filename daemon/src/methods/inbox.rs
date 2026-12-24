@@ -120,15 +120,17 @@ pub(crate) fn request_text(task: &str, tool: &str) -> String {
 pub(crate) fn settle_requests(store: &mut Tx) -> Result<(), ErrorObject> {
     let mut requests: HashMap<_, Vec<_>> = HashMap::new();
     for row in store.unseen_inbox().map_err(|error| store_error(&error))? {
+        if row.kind != kind_name(InboxKind::NeedsYou) {
+            continue;
+        }
         let run = store
             .get_run(row.run_id)
             .map_err(|error| store_error(&error))?;
         // By how its text starts, since a question's may say the same words further on.
-        let asked = row.kind == kind_name(InboxKind::NeedsYou)
-            && run.is_some_and(|run| {
-                let task = wake::task(&run.fields.prompt);
-                row.text.starts_with(&request_text(&task, ""))
-            });
+        let asked = run.is_some_and(|run| {
+            let task = wake::task(&run.fields.prompt);
+            row.text.starts_with(&request_text(&task, ""))
+        });
         if asked {
             let orchestrator = row.orchestrator_id;
             requests

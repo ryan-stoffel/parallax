@@ -1,5 +1,5 @@
 import type { ComposerUsageData } from "./ComposerUsage";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeftRight,
   ArrowUpLeft,
@@ -1489,6 +1489,7 @@ export function TranscriptView({
     return new Map([...byTurn].map(([id, i]) => [i, id]));
   }, [view, going, latest]);
 
+  const focusedRow = useRef<string>(undefined);
   const virtualizer = useVirtualizer({
     count: view.length,
     getScrollElement: () => scrollRef.current,
@@ -1497,6 +1498,12 @@ export function TranscriptView({
     paddingStart: 16,
     paddingEnd: 24,
     getItemKey: (i) => view[i]!.key,
+    // The row with the focus stays, however far it scrolls, or the focus would go with it.
+    rangeExtractor: (range) => {
+      const drawn = defaultRangeExtractor(range);
+      const at = focusedRow.current ? view.findIndex((r) => r.key === focusedRow.current) : -1;
+      return at < 0 || drawn.includes(at) ? drawn : [...drawn, at].toSorted((a, b) => a - b);
+    },
     // An older page put in above leaves the row at the top of the view where it is. The list
     // renders the rows around that row's new place in the same pass, so it never measures rows
     // at the old offset and moves the view by their error (PLX-545).
@@ -1554,28 +1561,36 @@ export function TranscriptView({
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
   // Steps open above the answer that offers them, so an answer at the top of the view hides them
-  // (0112). When none of them shows, the list scrolls up to the first.
-  useEffect(() => {
+  // (0112). When none of them shows, the list scrolls to the first.
+  const showing = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(showing.current), []);
+  // As the rows are drawn, not after: a click between the two would have an older draw's effect take
+  // `opening`, and find nothing opened.
+  useLayoutEffect(() => {
     const before = opening.current;
     opening.current = undefined;
-    const name = (r: ViewRow) => `${r.kind} ${r.key}`;
-    shownKeys.current = view.map(name);
+    shownKeys.current = view.map((r) => `${r.kind} ${r.key}`);
     if (!before) return;
-    const added = (r: ViewRow) => !before.has(name(r));
-    const first = view.findIndex(added);
-    if (first < 0) return;
-    const last = view.findLastIndex(added);
-    // Once they're measured, and the list has settled around them.
-    const frame = requestAnimationFrame(() => {
+    const added = new Set(shownKeys.current.filter((name) => !before.has(name)));
+    if (!added.size) return;
+    // Once they're measured, and the list has settled around them. A reply that streams in before
+    // then may move them, so they're found by name.
+    cancelAnimationFrame(showing.current);
+    showing.current = requestAnimationFrame(() => {
       const el = scrollRef.current;
-      const starts = virtualizer.measurementsCache;
-      if (!el || !starts[first] || starts[last]!.start >= el.scrollTop) return;
+      const at = shownKeys.current.flatMap((name, i) => (added.has(name) ? [i] : []));
+      if (!el || !at.length) return;
+      const [top, bottom] = [el.scrollTop, el.scrollTop + el.clientHeight - docked];
+      const shows = (i: number) => {
+        const place = virtualizer.measurementsCache[i];
+        return !!place && place.start < bottom && place.end > top;
+      };
+      if (at.some(shows)) return;
       ending.current = false;
       scrolled(true);
-      virtualizer.scrollToIndex(first, { align: "start" });
+      virtualizer.scrollToIndex(at[0]!, { align: "start" });
     });
-    return () => cancelAnimationFrame(frame);
-  }, [view, virtualizer]);
+  }, [view, virtualizer, docked]);
   const jump = (prompt: Prompt) => {
     ending.current = false;
     virtualizer.scrollToIndex(prompt.index, { align: "start" });
@@ -1635,6 +1650,11 @@ export function TranscriptView({
             if (e.deltaY > 0 || el.scrollTop > 0) scrolled(e.deltaY < 0);
           }}
           onPointerDown={() => (ending.current = false)}
+          onFocus={(e) => {
+            const at = e.target.closest<HTMLElement>("[data-index]")?.dataset["index"];
+            focusedRow.current = view[Number(at)]?.key;
+          }}
+          onBlur={() => (focusedRow.current = undefined)}
           onKeyDown={(e) => {
             ending.current = false;
             if (editable(e.target)) return;
