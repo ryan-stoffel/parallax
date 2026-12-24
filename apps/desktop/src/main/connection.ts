@@ -791,8 +791,9 @@ export class Connection {
     const answered = (response: RpcResponse<SubscribeShellResult | SubscribeThreadResult>) => {
       if (client !== this.client) return; // The next connection subscribes again.
       // Sent early after a `seq` in another log, or another plxd's: dropped, and sent again for a
-      // snapshot.
-      const stale = afterSeq !== undefined && !same();
+      // snapshot, unless it's one already, as for a gap too long to replay.
+      const fresh = "result" in response && !!response.result.snapshot;
+      const stale = afterSeq !== undefined && !same() && !fresh;
       if (!this.watches.has(watch) || stale) {
         if ("result" in response) {
           const { subscription } = response.result;

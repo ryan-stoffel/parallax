@@ -161,12 +161,12 @@ test("a watch reconnected to an updated plxd starts from a fresh snapshot, as on
     receive({ id: sent[0]!.id, result: handshake });
     receive({ id: sent[1]!.id, result: { subscription: "sub-1", snapshot: { seq: 4 } } });
     // The next connection's watch goes after its last seq, sent before plxd says its version.
-    const after = async (plxd: string) => {
+    const after = async (plxd: string, answer: object = {}) => {
       await reconnect();
       expect(sent.at(-1)!.params).toEqual({ afterSeq: 4 });
       const early = sent.at(-1)!;
       receive({ id: sent[0]!.id, result: { ...handshake, plxd } });
-      receive({ id: early.id, result: { subscription: "sub-2" } });
+      receive({ id: early.id, result: { subscription: "sub-2", ...answer } });
       return sent.slice(sent.indexOf(early) + 1).map(({ method, params }) => ({ method, params }));
     };
     expect(await after(handshake.plxd)).toEqual([]);
@@ -174,8 +174,16 @@ test("a watch reconnected to an updated plxd starts from a fresh snapshot, as on
       { method: "events/unsubscribe", params: { subscription: "sub-2" } },
       { method: "orchestration/subscribeShell", params: {} },
     ]);
-    receive({ id: sent.at(-1)!.id, result: { subscription: "sub-3", snapshot: { seq: 9 } } });
+    receive({ id: sent.at(-1)!.id, result: { subscription: "sub-3", snapshot: { seq: 4 } } });
+    expect(listener).toHaveBeenCalledTimes(2);
+    // One that answers with a snapshot anyway, for a gap too long to replay, isn't asked again.
+    expect(await after("99.0.1", { snapshot: { seq: 9 } })).toEqual([]);
     expect(listener).toHaveBeenLastCalledWith({ type: "snapshot", snapshot: { seq: 9 } });
+    // One closed before its answer ends by its id alone, without the snapshot that came with it.
+    host.watch({ threadId: "t-1" }, listener)();
+    receive({ id: sent.at(-1)!.id, result: { subscription: "sub-4", snapshot: { seq: 9 } } });
+    expect(sent.at(-1)).toMatchObject({ method: "events/unsubscribe" });
+    expect(sent.at(-1)!.params).toEqual({ subscription: "sub-4" });
     host.close();
   } finally {
     vi.unstubAllGlobals();

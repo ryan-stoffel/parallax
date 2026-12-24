@@ -543,13 +543,18 @@ export class WebHost {
     const after = afterSeq === undefined ? {} : { afterSeq };
     watch.id = undefined;
     if (early) this.early.add(watch);
-    const answered = (response: RpcResponse<unknown>) => {
+    const answered = (answer: RpcResponse<unknown>) => {
       if (socket !== this.socket) return;
+      const response = answer as RpcResponse<SubscribeShellResult | SubscribeThreadResult>;
       // Sent early after a `seq` in another log, or another plxd's: dropped, and sent again for a
-      // snapshot.
-      const stale = afterSeq !== undefined && !same();
+      // snapshot, unless it's one already, as for a gap too long to replay.
+      const fresh = "result" in response && !!response.result.snapshot;
+      const stale = afterSeq !== undefined && !same() && !fresh;
       if (!this.watches.has(watch) || stale) {
-        if ("result" in response) this.send("events/unsubscribe", response.result);
+        if ("result" in response) {
+          const { subscription } = response.result;
+          this.send("events/unsubscribe", { subscription });
+        }
         if (stale && this.watches.has(watch)) this.sendWatch(watch);
         return;
       }
@@ -557,11 +562,13 @@ export class WebHost {
         this.watches.delete(watch);
         return watch.listener({ type: "error", error: response.error });
       }
-      const answer = this.legacy
-        ? resultFromLegacy("orchestration/subscribeShell", response.result)
+      watch.id = response.result.subscription;
+      const { snapshot } = this.legacy
+        ? (resultFromLegacy(
+            "orchestration/subscribeShell",
+            response.result,
+          ) as typeof response.result)
         : response.result;
-      const { subscription, snapshot } = answer as SubscribeShellResult | SubscribeThreadResult;
-      watch.id = subscription;
       if (!snapshot) return;
       watch.seq = snapshot.seq;
       watch.logId = this.logId;
