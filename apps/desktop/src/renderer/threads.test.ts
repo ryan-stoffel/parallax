@@ -5,6 +5,7 @@ import type {
   AgentBackgroundTask,
   AgentRun,
   EventsEventParams,
+  InboxItem,
   Repo,
   ThreadStartResult,
   ParallaxEvent,
@@ -442,4 +443,30 @@ test("the thread groups come with the snapshot, and threadGroups.changed replace
 
   // A plxd without `threadGroups` sends none.
   expect(threadsReducer(renamed, snapshot).threadGroups).toEqual([]);
+});
+
+test("unread inbox items come with the snapshot, an event adds or drops them, and an older plxd's stay unknown (0113)", () => {
+  const item = (id: string, run: string, seenAt?: string) =>
+    ({ id, run, kind: "done", text: run, createdAt: "", ...(seenAt && { seenAt }) }) as InboxItem;
+  const snapshot = (unread?: InboxItem[]): ThreadsAction => ({
+    type: "snapshot",
+    orchestrators: [],
+    repos: [],
+    threads: [],
+    runs: [],
+    ...(unread && { unread }),
+  });
+  const added = (i: InboxItem): ParallaxEvent => ({ kind: "inbox.added", item: i });
+  const seen = (...items: InboxItem[]): ParallaxEvent => ({ kind: "inbox.seen", items });
+
+  let state = threadsReducer(emptyThreads, snapshot([item("i-1", "t-1"), item("i-2", "t-2")]));
+  expect(Object.keys(state.unread!)).toEqual(["t-1", "t-2"]);
+  state = apply(state, added(item("i-3", "t-1")), added(item("i-3", "t-1")));
+  expect(state.unread!["t-1"]!.map((i) => i.id)).toEqual(["i-1", "i-3"]);
+  state = apply(state, seen(item("i-1", "t-1", "now"), item("i-2", "t-2", "now")));
+  expect(state.unread).toEqual({ "t-1": [item("i-3", "t-1")] });
+
+  const old = threadsReducer(state, snapshot());
+  expect(old.unread).toBeUndefined();
+  expect(apply(old, added(item("i-4", "t-1"))).unread).toBeUndefined();
 });

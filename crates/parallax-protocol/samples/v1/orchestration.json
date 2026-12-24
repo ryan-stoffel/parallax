@@ -60,6 +60,15 @@
               ]
             }
           }
+        ],
+        "unread": [
+          {
+            "id": "01a0f100-0000-7000-8000-00000000000a",
+            "kind": "done",
+            "run": "01a0d391-2c3d-7e4f-9a0b-1c2d3e4f5a6b",
+            "text": "Add the export button: 3 files, +120 -8",
+            "createdAt": "2026-10-03T11:58:00Z"
+          }
         ]
       }
     }

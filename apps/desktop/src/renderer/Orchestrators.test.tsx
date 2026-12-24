@@ -2008,15 +2008,16 @@ test("a row counts unpushed commits for a repo's thread, and none for a thread w
   expect(unpushed("NFA to DFA help")).toBeNull();
 });
 
-test("an orchestrator thread's row shows its integration branch, else its repo's", async () => {
+test("an orchestrator with nothing going on shows its branch where its name says its repo", async () => {
+  sidebarMode.set("inbox");
   const lead = (name: string, extra: Partial<Orchestrator>): Orchestrator => ({
     ...orchestrator(name, "2026-09-29T10:00:00Z"),
     run: `t-${name}`,
     ...extra,
   });
   const orchestrators = [
-    lead("cut", { integrationBranch: "parallax/cut-1a2b3c4d" }),
-    lead("uncut", {}),
+    lead("Parallax", { integrationBranch: "parallax/cut-1a2b3c4d", repoPath: parallax.path }),
+    lead("uncut", { repoPath: parallax.path }),
     lead("notes", { repoPath: "", branch: undefined }),
   ];
   const threads: Thread[] = orchestrators.map((o) => ({
@@ -2027,35 +2028,48 @@ test("an orchestrator thread's row shows its integration branch, else its repo's
   answers["thread/list"] = () => ({ result: { repos: [parallax], threads, seq: 7 } });
   answers["orchestrator/list"] = () => ({ result: { orchestrators, seq: 7 } });
   answers["agent/list"] = () => ({
-    result: { runs: orchestrators.map((o) => orchestratorRun(o.run!, "Plan")), seq: 7 },
+    result: {
+      runs: orchestrators.map((o): AgentRun => ({
+        ...orchestratorRun(o.run!, "Plan"),
+        status: "completed",
+      })),
+      seq: 7,
+    },
   });
   await renderApp();
-  const branchOf = (name: string) =>
-    rowButton(name).querySelector("svg.lucide-git-branch + span")?.getAttribute("title");
-  expect(branchOf("cut")).toBe("parallax/cut-1a2b3c4d");
-  expect(branchOf("uncut")).toBe("main");
-  expect(branchOf("notes")).toBeUndefined();
+  const line = (name: string) => rowButton(name).querySelector("[data-status]")?.textContent;
+  expect(line("Parallax")).toBe("parallax/cut-1a2b3c4d");
+  expect(line("uncut")).toBe("parallax");
+  expect(line("notes")).toBe("No repo");
 });
 
-test("an orchestrator row reads its git status only when its repo is listed", async () => {
-  const listed = { ...orchestrator("parallax", "2026-09-29T10:00:00Z"), run: "r-listed" };
-  const unlisted = { ...orchestrator("photon", "2026-09-29T09:00:00Z"), run: "r-unlisted" };
-  const run = (id: string, project: string): AgentRun => ({
-    ...orchestratorRun(id, "Plan"),
-    project,
-    status: "completed",
-    branch: "main",
-  });
-  answers["orchestrator/list"] = () => ({ result: { orchestrators: [listed, unlisted], seq: 7 } });
+test("an orchestrator at work stays in the list as a stack of its threads, not in Working (0113)", async () => {
+  sidebarMode.set("inbox");
+  const lead = { ...orchestrator("ember", "2026-09-29T09:00:00Z"), run: orchestratorRunId };
+  const threads: Thread[] = [
+    { id: orchestratorRunId, repo: parallax.id, createdAt: "2026-09-29T09:00:00Z" },
+    { id: "t-flaky", repo: parallax.id, createdAt: "2026-09-29T09:00:00Z" },
+  ];
+  answers["thread/list"] = () => ({ result: { repos: [parallax], threads, seq: 7 } });
+  answers["orchestrator/list"] = () => ({ result: { orchestrators: [lead], seq: 7 } });
+  const { project: _, ...plain } = subagent("t-flaky", "Fix the flaky test");
   answers["agent/list"] = () => ({
-    result: { runs: [run("r-listed", listed.id), run("r-unlisted", unlisted.id)], seq: 7 },
-  });
-  answers["agent/gitStatus"] = () => ({
-    result: { branch: "main", changes: 0, upstream: null, ahead: 0, behind: 0 },
+    result: {
+      runs: [
+        orchestratorRun(orchestratorRunId, "Plan"),
+        subagent("t-1", "Write the notes"),
+        subagent("t-2", "Fix the icon"),
+        { ...plain, orchestratorThread: undefined },
+      ],
+      seq: 7,
+    },
   });
   await renderApp();
-  expect(orchestratorRows()).toEqual(["parallax", "photon"]);
-  expect(calls("agent/gitStatus").map((p) => p["runId"])).toEqual(["r-listed"]);
+  const list = document.querySelector('#sidebar ul[aria-label="Threads"]')!;
+  const [stack, ...others] = list.querySelectorAll("li");
+  expect(others).toEqual([]);
+  expect(stack!.querySelector("[data-status]")!.textContent).toBe("2 threads working");
+  expect(stack!.querySelectorAll("[data-card]")).toHaveLength(2);
 });
 
 test("Inbox has a Projects button beside its search and Pull requests in the Profile menu but no Projects drawer, and Traditional lists each orchestrator as a row in its folder with Projects in its head", async () => {
@@ -2077,13 +2091,13 @@ test("Inbox has a Projects button beside its search and Pull requests in the Pro
       s.textContent?.startsWith("Projects"),
     ),
   ).toBe(false);
-  // An orchestrator thread lists by activity as a thread does, on a thread's card: its repo, then
-  // its name, then its branch, with no count of its threads (0093).
+  // An orchestrator thread lists by activity as a thread does, as a stack (0113): its name and age,
+  // then with nothing going on, its repo.
   const rows = () =>
     [...sidebar.querySelectorAll('ul[aria-label="Threads"] li[data-kind="orchestrator"]')].map(
       (li) => li.querySelector("button[data-row]")!.textContent,
     );
-  expect(rows()).toEqual(["parallax3hphotonmain", "No repo3dembermain"]);
+  expect(rows()).toEqual(["photon3hparallax", "ember3dNo repo"]);
   expect(sidebar.querySelector('button[aria-label="New project or repository"]')).not.toBeNull();
   // Inbox's Pull requests and Usage are in the Profile menu, not the footer.
   const menuPages = () =>
@@ -2099,7 +2113,7 @@ test("Inbox has a Projects button beside its search and Pull requests in the Pro
 
   await act(async () => sidebarMode.set("traditional"));
   expect(menuPages()).toEqual([]);
-  // Under its repo's folder, it's the folder's thread row: no first line.
+  // Under its repo's folder, which names the repo, it says its branch.
   expect(rows()).toEqual(["photon3hmain", "ember3dmain"]);
   expect(sidebarButton("Projects")).toBeDefined();
 });

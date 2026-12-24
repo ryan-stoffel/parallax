@@ -101,7 +101,8 @@ export function duration(seconds: number): string {
   });
 }
 
-function Working({ since }: { since: string }) {
+/** "Working 4m 05s", counting from `since`. */
+export function WorkingFor({ since }: { since: string }) {
   return <>{t("Working {{duration}}", { duration: duration(useSeconds(since)) })}</>;
 }
 
@@ -134,7 +135,7 @@ export function AttentionBadge({
       return (
         <span key={attention} className={`${look} text-working`}>
           <WorkingMark />
-          {since ? <Working since={since} /> : t("Working")}
+          {since ? <WorkingFor since={since} /> : t("Working")}
         </span>
       );
     case "monitoring":

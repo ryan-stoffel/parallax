@@ -18,6 +18,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { msg } from "../i18n";
 import type { AgentRun, InboxItem, Orchestrator, Question } from "../protocol/generated/protocol";
+import { childGroup, isChild, plainTitle, type ChildGroup as Group } from "./childThreads";
 import { answerDrafts } from "./drafts";
 import { askedBy, waitsOnAnswer, type InboxView } from "./Inbox";
 import { dayLabel, locale } from "./locale";
@@ -33,8 +34,6 @@ import { accountLabel, type Approval } from "./transcript";
 import { IconButton, Menu, MenuOption } from "./ui";
 import { Button } from "./ui/controls";
 import { EmptyState, Spinner } from "./ui/marks";
-
-type Group = "waiting" | "working" | "failed" | "ready" | "resolved";
 
 /** The groups in the order the user acts on them, by the name each is listed and filtered under. */
 const groups: { group: Group; label: string }[] = [
@@ -406,15 +405,6 @@ const finished = (at: string, now: number) => {
 const short = (n: number) => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`);
 
 /**
- * A title without a Conventional Commit prefix, which plxd's thread titles often lead with:
- * "fix(GH-27): x" reads "x". Any other title is left as it is.
- */
-export const plainTitle = (title: string) =>
-  /^(?:feat|fix|chore|docs|test|refactor|perf|build|ci|style|revert)(?:\([^)]+\))?!?: +(\S.*)$/.exec(
-    title,
-  )?.[1] ?? title;
-
-/**
  * Each child of `orchestrator` once, newest first, with its group: waiting on the user (a question,
  * an approval, or an unread failure), working, or finished: ready while its news is unread and
  * resolved once read.
@@ -427,29 +417,18 @@ function rowsOf(
   titles: Readonly<Record<string, string>>,
 ): Row[] {
   return agents.runs
-    .filter((r) => r.id !== orchestrator.run && r.policy !== "noWrite")
+    .filter((r) => isChild(orchestrator, r))
     .map((run) => {
       const items = inbox.items.filter((i) => i.run === run.id);
       const unread = items.filter((i) => !i.seenAt);
       const asking = unread.some((i) => i.kind === "needsYou");
       const asks = answerable ? askedBy(run.id, inbox) : undefined;
       const approval = agents.waiting[run.id]?.[0];
-      const failedUnread = unread.some((i) => i.kind === "failed");
       const state = runState(run, (asking ? 1 : 0) + (approval ? 1 : 0));
-      const group: Group =
-        state === "needsYou"
-          ? "waiting"
-          : state === "working"
-            ? "working"
-            : state === "failed" && failedUnread
-              ? "failed"
-              : unread.length > 0
-                ? "ready"
-                : "resolved";
       return {
         run,
         title: titles[run.id] ?? titleOf(run),
-        group,
+        group: childGroup(run, unread, approval ? 1 : 0),
         state,
         latest: items.at(-1),
         unread,

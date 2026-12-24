@@ -2339,6 +2339,83 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
     "docs/decisions/0044-memory.md",
   ];
 
+  // Two more orchestrators with chats, for the sidebar's stacks: one thread working, and five going,
+  // more than the four cards show. Landing-page has a chat and nothing open, docs-site no chat yet.
+  const others: Record<string, InboxItem[]> = {};
+  let extra = 400;
+  const withChat = (
+    orchestrator: string,
+    work: { title: string; status: AgentRun["status"]; updated: number; unread?: boolean }[],
+  ) => {
+    const found = orchestrators.find((o) => o.id === orchestrator)!;
+    const own: AgentRun = {
+      ...orchestratorRun,
+      id: uuid(extra++),
+      project: orchestrator,
+      prompt: `Look after ${found.name}.`,
+      sessionId: `sess_${found.name}`,
+      worktreePath: found.repoPath,
+      createdAt: found.createdAt,
+      updatedAt: found.updatedAt,
+    };
+    found.run = own.id;
+    runs.push(own);
+    threads.push({
+      id: own.id,
+      repo: orchestrator,
+      createdAt: own.createdAt,
+      lastPromptAt: own.updatedAt,
+      seenAt: ago(0),
+    });
+    log(own);
+    others[orchestrator] = work.flatMap(({ title, status, updated, unread }): InboxItem[] => {
+      const { project: _, ...rest } = child({
+        id: uuid(extra++),
+        title,
+        slug: title.toLowerCase().replaceAll(" ", "-"),
+        prompt: title,
+        status,
+        started: updated + 20,
+        updated,
+      });
+      const run = runs.find((r) => r.id === rest.id)!;
+      Object.assign(run, { project: orchestrator, orchestratorThread: own.id });
+      Object.assign(
+        threads.find((t) => t.id === rest.id)!,
+        {
+          repo: orchestrator,
+          parent: own.id,
+        },
+      );
+      log(run);
+      return unread
+        ? [
+            {
+              id: uuid(extra++),
+              kind: "done",
+              run: run.id,
+              text: `${title}: done`,
+              createdAt: ago(updated),
+            },
+          ]
+        : [];
+    });
+  };
+  withChat(ids.orchestratorMobile, [
+    { title: "Offline drafts", status: "running", updated: 4 },
+    { title: "Haptics on send", status: "completed", updated: 900 },
+  ]);
+  withChat(ids.orchestratorInfra, [
+    { title: "Move the queue to Postgres", status: "running", updated: 2 },
+    { title: "Alert on slow deploys", status: "running", updated: 6 },
+    { title: "Rotate the staging certificates", status: "running", updated: 11 },
+    { title: "Cut the CI image to 400 MB", status: "completed", updated: 32, unread: true },
+    { title: "Pin the Terraform providers", status: "completed", updated: 48, unread: true },
+  ]);
+  withChat(ids.orchestratorLanding, [
+    { title: "Compress the hero video", status: "completed", updated: 60 * 26 },
+  ]);
+
   return {
     repos,
     orchestrators,
@@ -2348,9 +2425,7 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
     inbox: {
       [ids.orchestratorParallax]: inbox,
       [ids.orchestratorDocs]: [],
-      [ids.orchestratorMobile]: [],
-      [ids.orchestratorInfra]: [],
-      [ids.orchestratorLanding]: [],
+      ...others,
     },
     questions: {
       [ids.orchestratorParallax]: questions,

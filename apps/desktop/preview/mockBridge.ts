@@ -1819,7 +1819,9 @@ const handlers: { [M in Method]?: Handler<M> } = {
   "inbox/list": (p) => ({ items: db.inbox[p.orchestrator] ?? [], seq }),
   "inbox/seen": (p) => {
     const items = (db.inbox[p.orchestrator] ?? []).filter((i) => p.items.includes(i.id));
-    for (const i of items) i.seenAt ??= now();
+    const unseen = items.filter((i) => !i.seenAt);
+    for (const i of unseen) i.seenAt = now();
+    if (unseen.length) emit({ kind: "inbox.seen", items: unseen }, p.orchestrator);
     return { items };
   },
   "question/list": (p) => ({ questions: db.questions[p.orchestrator] ?? [] }),
@@ -2626,6 +2628,12 @@ export const mockBridge: ParallaxBridge = {
         runs,
         groups: hostId === LOCAL ? threadGroups : [],
         requests: waiting(runs.map((r) => r.id)),
+        unread:
+          hostId === LOCAL
+            ? Object.values(db.inbox)
+                .flat()
+                .filter((i) => !i.seenAt)
+            : [],
         waiting: runs.flatMap((r) =>
           background.get(r.id)?.length || watching.get(r.id)?.length
             ? [{ runId: r.id, background: background.get(r.id), watching: watching.get(r.id) }]

@@ -211,6 +211,16 @@ pub(crate) fn record(
     Ok(id)
 }
 
+/// Every orchestrator's unseen items, oldest first, for the shell's snapshot.
+pub(super) fn unread(store: &Store) -> Result<Vec<InboxItem>, ErrorObject> {
+    store
+        .unseen_inbox()
+        .map_err(|error| store_error(&error))?
+        .into_iter()
+        .map(item)
+        .collect()
+}
+
 /// `orchestratorNotFound` unless `orchestrator` exists.
 fn found(store: &Store, orchestrator: ScopeId) -> Result<(), ErrorObject> {
     match store.get_orchestrator(orchestrator.into()) {

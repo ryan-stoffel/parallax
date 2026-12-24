@@ -18,6 +18,10 @@ test.afterEach(async () => {
   await close(launched);
 });
 
+/** The card of the orchestrator "ember" in the sidebar. */
+const emberRow = (page: Page) =>
+  page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" });
+
 /** Connects, then creates and starts the orchestrator "ember" in a new repository. */
 async function startEmber(page: Page) {
   const request = async <T>(method: string, params: object) => {
@@ -52,7 +56,8 @@ async function startEmber(page: Page) {
   // The requests above went around the app's state, so it reads them anew.
   await page.reload();
   // The load event comes before the app takes keys, and a slow machine shows the gap.
-  await expect(page.locator("#sidebar details").filter({ hasText: /^Working/ })).toBeVisible();
+  // It stays in the list while it works (0113).
+  await expect(emberRow(page)).toBeVisible();
   return { request, id, run };
 }
 
@@ -60,12 +65,9 @@ test("an orchestrator's row pins and archives as a thread's does", async () => {
   launched = await launch("agent.json");
   const { page } = launched;
   const { request, run } = await startEmber(page);
-  // Working's drawer holds it while it works, folded until opened (0075).
-  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
-  await working.locator("summary").click();
-  const row = page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" });
+  const row = emberRow(page);
   await expect(row).toHaveCount(1);
-  await expect(row.locator('span[title^="parallax/ember"]')).toBeVisible();
+  await expect(row.locator("[data-status]")).toContainText("Working");
   await row.hover();
   await row.getByRole("button", { name: "Orchestrator actions" }).click();
   const menu = page.getByRole("menu", { name: "Orchestrator actions" });
@@ -102,9 +104,7 @@ test("an orchestrator's plan shows a board item as plxd adds it", async () => {
   const { page } = launched;
   const { request, id } = await startEmber(page);
 
-  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
-  await working.locator("summary").click();
-  await page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" }).click();
+  await emberRow(page).click();
   const panel = page.locator('aside[aria-label="Side panel"]');
   await panel.getByRole("button", { name: "Context", exact: true }).click();
   const plan = panel.locator('section[aria-label="Plan"]');
@@ -138,9 +138,7 @@ test("instructions survive Escape in both of an orchestrator's settings", async 
     return answer.result?.content;
   };
 
-  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
-  await working.locator("summary").click();
-  await page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" }).click();
+  await emberRow(page).click();
   await page.getByRole("button", { name: "Orchestrator settings" }).click();
   const settings = page.getByRole("dialog", { name: "Orchestrator settings" });
   const instructions = settings.getByLabel("Thread instructions");
@@ -189,9 +187,7 @@ test("an orchestrator's settings keep what changed elsewhere, and Escape closes 
     const { name, checks } = orchestrators.find((o) => o.id === id)!;
     return { name, checks };
   };
-  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
-  await working.locator("summary").click();
-  await page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" }).click();
+  await emberRow(page).click();
   await page.getByRole("button", { name: "Orchestrator settings" }).click();
   const gear = page.getByRole("dialog", { name: "Orchestrator settings" });
   await gear.getByRole("tab", { name: "Landing" }).click();

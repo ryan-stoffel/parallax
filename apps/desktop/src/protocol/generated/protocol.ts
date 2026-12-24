@@ -13510,6 +13510,12 @@ export type ShellSnapshot = {
 	 * `threadGroups.changed` events replace them. Absent means none.
 	 */
 	groups?: Array<ThreadGroup>,
+	/**
+	 * Every orchestrator's unseen inbox items, oldest first (0113), an empty list when there are
+	 * none. Later `inbox.added` and `inbox.seen` events follow. Absent from a plxd that doesn't
+	 * send them, where a client can't know the count.
+	 */
+	unread?: Array<InboxItem>,
 };
 
 /**

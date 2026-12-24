@@ -6,7 +6,7 @@ import { duration, useSeconds, WorkingMark } from "./AttentionMark";
 import type { ConversationRow, NamedThread, TurnSteps } from "./conversation";
 import { RunStateIcon, runState, runStateLabel, type RunState } from "./RunState";
 import { ThreadLinksContext, type ThreadLinks } from "./threadContext";
-import { plainTitle } from "./ThreadsPanel";
+import { plainTitle } from "./childThreads";
 import { asksOf, titleOf } from "./threads";
 import { TraceIcon, TraceLine, TraceTitle } from "./Trace";
 

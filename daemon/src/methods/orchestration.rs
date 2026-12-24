@@ -16,7 +16,7 @@ use parallax_protocol::{
 use parallax_store::Store;
 
 use super::agent::{MAX_EVENTS_PAGE_BYTES, logged};
-use super::{Context, Cursor};
+use super::{Context, Cursor, inbox};
 use crate::agents::{self, orchestrator};
 use crate::event_log::entry;
 use crate::store::{self, store_error};
@@ -62,7 +62,7 @@ pub(super) async fn subscribe_shell(
         };
         return Ok((result, cursor));
     }
-    let ((projects, repos, threads, runs, requests, watches, groups), seq) =
+    let ((projects, repos, threads, runs, requests, watches, groups, unread), seq) =
         at_seq(context, |db, _| {
             let error = |error| store_error(&error);
             let projects = db
@@ -95,7 +95,10 @@ pub(super) async fn subscribe_shell(
             let requests = graph::requests(db, None)?;
             let watches = db.pr_watches().map_err(error)?;
             let groups = crate::thread_groups::groups(db)?;
-            Ok((projects, repos, threads, runs, requests, watches, groups))
+            let unread = inbox::unread(db)?;
+            Ok((
+                projects, repos, threads, runs, requests, watches, groups, unread,
+            ))
         })
         .await?;
     cursor.after = seq;
@@ -134,6 +137,7 @@ pub(super) async fn subscribe_shell(
             requests,
             waiting: waiting.into_values().collect(),
             groups,
+            unread: Some(unread),
         }),
     };
     Ok((result, cursor))

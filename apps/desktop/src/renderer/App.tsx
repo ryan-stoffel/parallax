@@ -110,13 +110,14 @@ import {
   OrchestratorSettingsDialog,
   type OrchestratorSettingsHandle,
 } from "./OrchestratorSettingsDialog";
-import { plainTitle, ThreadQuestion, ThreadsPanel, waitingCount } from "./ThreadsPanel";
+import { ThreadQuestion, ThreadsPanel, waitingCount } from "./ThreadsPanel";
 import { SidePanel } from "./SidePanel";
 import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
 import type { NativeSubagent } from "./Subagents";
 import { attentionOf } from "./attention";
 import { WorkingMark } from "./AttentionMark";
+import { plainTitle } from "./childThreads";
 import {
   useAccountAlarms,
   useAccountMoveNotices,

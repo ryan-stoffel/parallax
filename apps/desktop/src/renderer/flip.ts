@@ -4,7 +4,7 @@ type Place = { top: number; viewTop: number; scroller: Element | null };
 
 /**
  * Slides rows to their new places when a list's rows change (FLIP, PLX-789): before each paint
- * where the `[data-flip]` rows under `root` changed order or came and went, each one that moved
+ * where the `[data-flip]` rows under `root` changed order, came and went, or turned `data-live`, each one that moved
  * animates from where it was, for about 300 ms, and each new one fades in. A row's place is
  * measured within its `[data-flip-scroll]` container, so scrolling between renders doesn't count
  * as moving. Returns `quiet`, which keeps the next render still, for changes that aren't moves,
@@ -22,7 +22,9 @@ export function useFlip(root: string) {
       const base = scroller ? scroller.getBoundingClientRect().top - scroller.scrollTop : 0;
       places.set(el.dataset["flip"]!, { top: rect.top - base, viewTop: rect.top, scroller });
     }
-    const order = [...places.keys()].join("\n");
+    // A row that grew or shrank counts as a change, as an orchestrator's does when its first thread
+    // opens or its last is read (0113), so the rows under it slide rather than jump.
+    const order = rows.map((el) => `${el.dataset["flip"]} ${"live" in el.dataset}`).join("\n");
     const before = last.current;
     last.current = { order, places };
     const still =

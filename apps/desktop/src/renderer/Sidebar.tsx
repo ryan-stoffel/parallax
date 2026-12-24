@@ -125,6 +125,7 @@ import { locale } from "./locale";
 import { SnoozePicker } from "./SnoozePicker";
 import { AutonomyChoice } from "./OrchestratorPermission";
 import { resumeTime } from "./ResumeCard";
+import { plainTitle, type OpenThread } from "./childThreads";
 import { ConnectionStatus } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
 import { hostIcon } from "./RunTargetMenu";
@@ -150,6 +151,7 @@ import {
 import {
   draftItems,
   folderGroups,
+  isOrchestrator,
   placeOf,
   sidebarItems,
   todayGroups,
@@ -157,8 +159,10 @@ import {
   type Group,
   type HostThreads,
   type Item,
+  type Orchestration,
 } from "./sidebarItems";
 import { RowCard, rowTool } from "./RowCard";
+import { GroupMark, StackCard, stackState, type StackState } from "./StackCard";
 import { PinnedSection, SidebarNav, navRow, pinnedFolded } from "./SidebarNav";
 import { ProjectCard } from "./ProjectsPage";
 import { projectChoices, ProjectPicker } from "./ThreadProjectMenu";
@@ -171,6 +175,7 @@ import {
   groupOf,
   repoIconOf,
   setRepoIcons,
+  titleOf,
   type ForkChoice,
   type OrchestratorChange,
   type ThreadsView,
@@ -844,7 +849,10 @@ export function ThreadList({
   // A grouped thread stays in its group while it works, and auto-archive leaves it there.
   const grouped = new Set<Item>(groupSections.flatMap((s) => s.rows));
   const loose = unpinned.filter((i) => !grouped.has(i));
-  const workingTops = workingSection ? loose.filter((i) => working(rowAttention(i))) : [];
+  // An orchestrator stays in the list, where its stack is, not in a drawer that starts folded (0113).
+  const workingTops = workingSection
+    ? loose.filter((i) => working(rowAttention(i)) && !isOrchestrator(i))
+    : [];
   // The rail's All threads lists the working ones too, since its Working is a list apart.
   const topThreads = rail ? loose : loose.filter((i) => !workingTops.includes(i));
   const selectedKey =
@@ -1354,11 +1362,7 @@ export function ThreadList({
               )
             : undefined
         }
-        orchestratorBranch={
-          item.orchestration &&
-          (item.orchestration.orchestrator.integrationBranch ??
-            item.orchestration.orchestrator.branch)
-        }
+        stack={item.orchestration}
         thread={thread}
         hostId={item.host.id}
         device={item.host}
@@ -1479,6 +1483,17 @@ export function ThreadList({
       repo: { name: place?.name ?? t("No repo"), icon: <RepoIcon repo={place} /> },
       host: item.host,
       snoozedUntil: item.thread.snoozedUntil,
+      ...(item.orchestration && {
+        branch:
+          item.orchestration.orchestrator.integrationBranch ??
+          item.orchestration.orchestrator.branch,
+        threads: item.orchestration.open.map(({ run, group }) => ({
+          id: run.id,
+          group,
+          title: plainTitle(item.view.state.titles[run.id] ?? titleOf(run)),
+          at: run.updatedAt,
+        })),
+      }),
     });
   };
 
@@ -2049,13 +2064,9 @@ export function ThreadList({
         rowKey={p.key}
         look={compact ? "compact" : folders ? "dense" : undefined}
         nested={nested}
-        orchestrator={p.orchestrator}
+        stack={p}
         repo={p.repo}
-        runs={p.runs}
-        hostId={p.host.id}
-        device={p.host}
         at={p.at}
-        attention={p.attention}
         selected={p.key === openKey}
         badge={n >= 0 && n < 9 ? <RowBadge index={n} /> : undefined}
         words={words}
@@ -3387,24 +3398,62 @@ export const backendLogos: Partial<Record<string, ComponentType<SVGProps<SVGSVGE
 export const backendLogo = (backend: string) => backendLogos[backend] ?? instanceLogo(backend);
 
 /**
- * An orchestrator thread's card (0093), the same card a thread's is: its repo's icon and name, with
- * its status at the end (what it asks of the user, or how long ago it was last active), then its
- * name, then its branch, computer, its run's provider, and pull requests (`useRowDetails`). Under
- * its repo's folder it leaves out the repo, as a thread does. Hovering or focusing it shows its
- * actions button, whose menu also opens by right-clicking the row, or with A: Rename, Change icon,
- * and the rest its plxd allows.
+ * An orchestrator's icon, line, and count of open threads, as its card shows them (0113). With
+ * nothing going on the line says where it works: its repo, or, where the repo's heading or its own
+ * name says that, its branch.
+ */
+function stackLook(
+  { orchestrator, own, open }: Orchestration,
+  {
+    repo,
+    nested,
+    words,
+    drafted = false,
+    ...more
+  }: {
+    repo?: Repo | undefined;
+    nested: boolean;
+    words: readonly string[];
+    /** Whether it holds an unsent message. */
+    drafted?: boolean;
+    since?: string;
+    later?: Pick<StackState, "mark" | "first"> | undefined;
+  },
+) {
+  const name = repo && !repo.scratch ? repo.name : t("No repo");
+  const branch = orchestrator.integrationBranch ?? orchestrator.branch;
+  const place =
+    branch && (nested || name.toLowerCase() === orchestrator.name.toLowerCase()) ? branch : name;
+  return {
+    icon: <ProjectIcon icon={orchestrator.icon} />,
+    open: open.length,
+    state: stackState({
+      own,
+      open,
+      ...more,
+      idle: drafted
+        ? {
+            mark: <PencilLine aria-hidden className="text-warning" />,
+            first: t("Draft"),
+            tone: "act",
+          }
+        : { first: <Marked text={place} words={words} />, tone: "quiet" },
+    }),
+  };
+}
+
+/**
+ * The card of an orchestrator with no chat yet (0093, 0113), the same stack one with a chat has.
+ * Hovering or focusing it shows its actions button, whose menu also opens by right-clicking the row,
+ * or with A: Rename, Change icon, and the rest its plxd allows.
  */
 function OrchestratorRow({
   rowKey,
   look,
   nested = false,
-  orchestrator,
+  stack,
   repo,
-  runs,
-  hostId,
-  device,
   at,
-  attention,
   selected,
   badge,
   words,
@@ -3419,19 +3468,14 @@ function OrchestratorRow({
   look?: "compact" | "dense";
   /** Under its repo's heading, which names the repo. */
   nested?: boolean;
-  orchestrator: Orchestrator;
-  /** The repo it works in, which its first line names. */
+  /** The orchestrator and its open threads. */
+  stack: Orchestration;
+  /** The repo it works in. */
   repo?: Repo;
-  /** Its own and its children's runs (0042), its own among them for its provider and PRs. */
-  runs: readonly AgentRun[];
-  hostId: string;
-  /** Its computer, whose icon shows beside the provider's while there are several (0056). */
-  device?: Host;
   /** When it was last active, for its age. */
   at: string;
-  attention: Attention;
   selected: boolean;
-  /** Its Mod+number badge, shown in place of its status while Mod is held. */
+  /** Its Mod+number badge, shown in place of its age while Mod is held. */
   badge?: ReactNode;
   /** A search's words, marked where they're found. */
   words: readonly string[];
@@ -3445,40 +3489,22 @@ function OrchestratorRow({
 }) {
   const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const compact = look === "compact";
-  const { aside, line } = useRowDetails({
-    hostId,
-    run: runs.find((r) => r.id === orchestrator.run),
-    // Its integration branch (0045), once cut.
-    branch: orchestrator.integrationBranch ?? orchestrator.branch,
-    device,
-    selected,
-    compact,
-    words,
-    noRepo: !repo || repo.scratch,
-  });
+  const shown = stackLook(stack, { repo, nested, words });
   return (
-    <RowCard
+    <StackCard
+      {...shown}
       rowKey={rowKey}
-      kind="orchestrator"
-      compact={compact}
-      dense={look === "dense"}
-      place={
-        !nested && (compact ? <RepoIcon repo={repo} /> : <RowPlace repo={repo} words={words} />)
-      }
-      status={
-        badge ?? (attention === "settled" ? age(at) : <AttentionBadge attention={attention} />)
-      }
-      title={<Marked text={orchestrator.name} words={words} />}
-      aside={aside}
-      dim={attention === "settled"}
+      look={look}
+      title={<Marked text={stack.orchestrator.name} words={words} />}
+      age={age(at)}
+      badge={badge}
+      dim={shown.state.tone === "quiet"}
       selected={selected}
       main={{
         onClick: onOpen,
         onKeyDown: onKeys,
         onContextMenu: actions.length ? (e) => openOnContextMenu(e, trigger.current) : undefined,
       }}
-      details={line}
       trailing={
         onUnpin && (
           <button
@@ -3536,7 +3562,7 @@ function OrchestratorRow({
           ))}
         </Menu>
       )}
-    </RowCard>
+    </StackCard>
   );
 }
 
@@ -3844,7 +3870,7 @@ function DraftRow({
  */
 function ThreadRow({
   orchestration,
-  orchestratorBranch,
+  stack,
   look,
   at,
   rowKey,
@@ -3891,8 +3917,8 @@ function ThreadRow({
 }: {
   /** Orchestrator-only actions alongside the shared thread menu (0093). */
   orchestration?: FavoriteAction[];
-  /** An orchestrator thread's branch, since its run's detached worktree has none (0045). */
-  orchestratorBranch?: string;
+  /** For an orchestrator's chat: it and its open threads, which its row stacks (0113). */
+  stack?: Orchestration | undefined;
   /** Today's one-line look (pins.ts): where it is, its title, and its status. Dense is a card with
    *  less padding, as every row in the Traditional sidebar is. */
   look?: "compact" | "dense";
@@ -4009,41 +4035,46 @@ function ThreadRow({
   const compact = look === "compact";
   // A thread with no repo leaves out its scratch branch, and a Project's thread the branch plxd made
   // in its repository.
-  const branch =
-    orchestratorBranch ?? (repo && !repo.scratch && !repo.project ? run?.branch : undefined);
+  const branch = repo && !repo.scratch && !repo.project ? run?.branch : undefined;
+  // A stack has no details line, so none of it is read: its hover card says what's left off.
   const { aside, line } = useRowDetails({
     hostId,
-    run,
+    run: stack ? undefined : run,
     branch,
     device,
     selected,
-    compact,
+    compact: compact || !!stack,
     words,
     onOpenPr,
     noRepo: repo?.scratch,
   });
   const snoozedNow = !!thread.snoozedUntil && Date.parse(thread.snoozedUntil) > Date.now();
-  const mainLabel = (
-    <>
-      {thread.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
-      {thread.archived ? t("Unarchive") : t("Archive")}
-    </>
-  );
+  const archiveLabel = thread.archived ? t("Unarchive") : t("Archive");
   // A rule between the actions menu's groups, gone where a group has no rows.
   const menuRule = <hr className={`${toolbarMenuDivider} first:hidden [&+hr]:hidden`} />;
   // An unsent prompt left in its composer (PLX-887): outlined, and Draft in place of its age.
   const drafted = threadDrafts.use(`${hostId}/${thread.id}`);
+  // When it starts again by itself: its snooze ends, or its usage limit resets.
+  const later =
+    !thread.archived && snoozed(thread, attention)
+      ? {
+          mark: <RingingAlarmMark />,
+          first: t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) }),
+        }
+      : run?.status === "waiting" && attention === "settled" && !thread.archived
+        ? {
+            mark: <AlarmClock aria-hidden />,
+            first: run.resumeAt
+              ? t("Resumes {{time}}", { time: resumeTime(run.resumeAt) })
+              : t("Waiting"),
+          }
+        : undefined;
   const status =
     badge ??
-    (!thread.archived && snoozed(thread, attention) ? (
+    (later ? (
       <span className="flex items-center gap-1 text-meta font-medium text-warning [&_svg]:size-3.5">
-        <RingingAlarmMark />
-        {t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) })}
-      </span>
-    ) : run?.status === "waiting" && attention === "settled" && !thread.archived ? (
-      <span className="flex items-center gap-1 text-meta font-medium text-warning [&_svg]:size-3.5">
-        <AlarmClock aria-hidden />
-        {run.resumeAt ? t("Resumes {{time}}", { time: resumeTime(run.resumeAt) }) : t("Waiting")}
+        {later.mark}
+        {later.first}
       </span>
     ) : attention === "settled" ? (
       drafted ? (
@@ -4114,122 +4145,96 @@ function ThreadRow({
         <Pin className="size-3.5" />
       </span>
     ));
-  return (
-    // A card (PLX-1043): where it is and its status, its title, then its branch and details, or one
-    // line of its repo's icon, title, and status. Under its repo's heading, it leaves out the repo.
-    // A draft outlines it in the warning color, as a New Thread draft's row is (PLX-887); an open
-    // thread holds its own draft, so that doesn't show while it's open.
-    <RowCard
-      rowKey={rowKey}
-      kind={orchestration ? "orchestrator" : "thread"}
-      compact={compact}
-      dense={look === "dense"}
-      place={
-        compact
-          ? !nested && <RepoIcon repo={project ?? repo} />
-          : !nested && <RowPlace repo={project ?? repo} words={words} />
+  const li = {
+    onMouseEnter: (e) => onRest(e.currentTarget),
+    onMouseLeave: onLeave,
+    ...(pinDrag && {
+      onDragOver: pinDrag.onDragOver,
+      onDragLeave: pinDrag.onDragLeave,
+      onDrop: pinDrag.onDrop,
+    }),
+  } satisfies ComponentProps<typeof RowCard>["li"];
+  const main = {
+    "aria-description": picked ? t("Selected") : undefined,
+    onClick: renaming ? undefined : onOpen,
+    // A middle click opens it in a new tab, as in a browser.
+    onAuxClick: (e) => {
+      if (e.button !== 1 || !onOpenInTab) return;
+      e.preventDefault();
+      onOpenInTab();
+    },
+    onKeyDown: renaming ? undefined : onKeys,
+    onContextMenu: (e) => {
+      onLeave();
+      openOnContextMenu(e, actions.current);
+    },
+    // Dropped on the composer, it attaches the thread to the message (PLX-378).
+    draggable: !renaming,
+    onDragStart: (e) => {
+      onLeave();
+      dragThread(e.dataTransfer, hostId, thread.id);
+      // The button is what's dragged, which leaves out the cards under a stack's.
+      const whole = stack && e.currentTarget.closest("li");
+      if (whole) {
+        const { left, top } = whole.getBoundingClientRect();
+        e.dataTransfer.setDragImage?.(whole, e.clientX - left, e.clientY - top);
       }
-      status={status}
-      title={titleText}
-      aside={aside}
-      dim={attention === "settled"}
-      selected={selected}
-      picked={picked}
-      outlined={drafted}
-      flash={flash}
-      faded={pinDrag?.dragging}
-      editing={renaming}
-      before={pinDrag?.drop && <DropLine edge={pinDrag.drop} />}
-      li={{
-        onMouseEnter: (e) => onRest(e.currentTarget),
-        onMouseLeave: onLeave,
-        ...(pinDrag && {
-          onDragOver: pinDrag.onDragOver,
-          onDragLeave: pinDrag.onDragLeave,
-          onDrop: pinDrag.onDrop,
-        }),
-      }}
-      main={{
-        "aria-description": picked ? t("Selected") : undefined,
-        onClick: renaming ? undefined : onOpen,
-        // A middle click opens it in a new tab, as in a browser.
-        onAuxClick: (e) => {
-          if (e.button !== 1 || !onOpenInTab) return;
-          e.preventDefault();
-          onOpenInTab();
-        },
-        onKeyDown: renaming ? undefined : onKeys,
-        onContextMenu: (e) => {
+      pinDrag?.onDragStart(e);
+    },
+    onDragEnd: pinDrag?.onDragEnd,
+  } satisfies ComponentProps<typeof RowCard>["main"];
+  const tools = (
+    <>
+      {snoozable && (
+        <button
+          type="button"
+          aria-label={snoozedNow ? t("Snoozed") : t("Snooze")}
+          title={
+            snoozedNow
+              ? t("Snoozed until {{time}}", { time: clock(thread.snoozedUntil!) })
+              : t("Snooze (S)")
+          }
+          popoverTarget={snoozeId}
+          onClick={onLeave}
+          className={rowTool}
+        >
+          <AlarmClock className="size-3.5" />
+        </button>
+      )}
+      <button
+        type="button"
+        title={thread.archived ? t("Unarchive (E)") : t("Archive (E)")}
+        onClick={() => {
           onLeave();
-          openOnContextMenu(e, actions.current);
-        },
-        // Dropped on the composer, it attaches the thread to the message (PLX-378).
-        draggable: !renaming,
-        onDragStart: (e) => {
-          onLeave();
-          dragThread(e.dataTransfer, hostId, thread.id);
-          pinDrag?.onDragStart(e);
-        },
-        onDragEnd: pinDrag?.onDragEnd,
-      }}
-      details={
-        <>
-          {line}
-          {snippet && (
-            <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-faint-foreground">
-              <Search aria-hidden className="size-3 shrink-0" />
-              <span className="min-w-0 truncate">
-                <Marked text={snippet} words={words} />
-              </span>
-            </span>
-          )}
-        </>
-      }
-      actions={
-        <>
-          {snoozable && (
-            <button
-              type="button"
-              aria-label={snoozedNow ? t("Snoozed") : t("Snooze")}
-              title={
-                snoozedNow
-                  ? t("Snoozed until {{time}}", { time: clock(thread.snoozedUntil!) })
-                  : t("Snooze (S)")
-              }
-              popoverTarget={snoozeId}
-              onClick={onLeave}
-              className={rowTool}
-            >
-              <AlarmClock className="size-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            title={thread.archived ? t("Unarchive (E)") : t("Archive (E)")}
-            onClick={() => {
-              onLeave();
-              onArchive();
-            }}
-            className="flex h-5.5 items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground hover:bg-hover hover:text-foreground [&_svg]:size-3.5"
-          >
-            {mainLabel}
-          </button>
-          <button
-            ref={actions}
-            type="button"
-            aria-label={orchestration ? t("Orchestrator actions") : t("Thread actions")}
-            title={t("More (or right-click)")}
-            data-row-actions
-            popoverTarget={menuId}
-            onClick={onLeave}
-            className={rowTool}
-          >
-            <Ellipsis className="size-4" />
-          </button>
-        </>
-      }
-      trailing={pin}
-    >
+          onArchive();
+        }}
+        // A stack's name shares this line, so there it's the icon alone.
+        {...(stack && { "aria-label": archiveLabel })}
+        className={
+          stack
+            ? `${rowTool} [&_svg]:size-3.5`
+            : "flex h-5.5 items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground hover:bg-hover hover:text-foreground [&_svg]:size-3.5"
+        }
+      >
+        {thread.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
+        {!stack && archiveLabel}
+      </button>
+      <button
+        ref={actions}
+        type="button"
+        aria-label={orchestration ? t("Orchestrator actions") : t("Thread actions")}
+        title={t("More (or right-click)")}
+        data-row-actions
+        popoverTarget={menuId}
+        onClick={onLeave}
+        className={rowTool}
+      >
+        <Ellipsis className="size-4" />
+      </button>
+    </>
+  );
+  const menus = (
+    <>
       {snoozable && (
         <Menu
           ref={snoozeMenu}
@@ -4470,6 +4475,79 @@ function ThreadRow({
           projects={projectPicker.projects}
         />
       )}
+    </>
+  );
+  // What a stack and a card take alike.
+  const row = {
+    rowKey,
+    title: titleText,
+    selected,
+    picked,
+    outlined: drafted,
+    flash,
+    faded: pinDrag?.dragging ?? false,
+    editing: renaming,
+    before: pinDrag?.drop && <DropLine edge={pinDrag.drop} />,
+    li,
+    main,
+    actions: tools,
+    trailing: pin,
+  };
+  if (stack) {
+    const shown = stackLook(stack, {
+      repo: project ?? repo,
+      nested: !!nested,
+      words,
+      drafted,
+      since: lastUserPrompt(thread),
+      later,
+    });
+    return (
+      <StackCard
+        {...row}
+        {...shown}
+        look={look}
+        age={age(at)}
+        badge={badge}
+        dim={shown.state.tone === "quiet"}
+      >
+        {menus}
+      </StackCard>
+    );
+  }
+  return (
+    // A card (PLX-1043): where it is and its status, its title, then its branch and details, or one
+    // line of its repo's icon, title, and status. Under its repo's heading, it leaves out the repo.
+    // A draft outlines it in the warning color, as a New Thread draft's row is (PLX-887); an open
+    // thread holds its own draft, so that doesn't show while it's open.
+    <RowCard
+      {...row}
+      kind="thread"
+      compact={compact}
+      dense={look === "dense"}
+      place={
+        compact
+          ? !nested && <RepoIcon repo={project ?? repo} />
+          : !nested && <RowPlace repo={project ?? repo} words={words} />
+      }
+      status={status}
+      aside={aside}
+      dim={attention === "settled"}
+      details={
+        <>
+          {line}
+          {snippet && (
+            <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-faint-foreground">
+              <Search aria-hidden className="size-3 shrink-0" />
+              <span className="min-w-0 truncate">
+                <Marked text={snippet} words={words} />
+              </span>
+            </span>
+          )}
+        </>
+      }
+    >
+      {menus}
     </RowCard>
   );
 }
@@ -4581,10 +4659,9 @@ function RowPeek({ ref }: { ref: RefObject<CardHandle | null> }) {
       const place = () => {
         if (!row.isConnected) return;
         const rect = row.getBoundingClientRect();
-        // A little clear of the sidebar, or of the rail's flyout, and kept on screen: it is at most
-        // about 15rem tall.
+        // A little clear of the sidebar, or of the rail's flyout.
         const edge = (row.closest("[data-flyout], #sidebar") ?? row).getBoundingClientRect().right;
-        setCard({ ...content, top: Math.min(rect.top, window.innerHeight - 248), left: edge + 12 });
+        setCard({ ...content, top: rect.top, left: edge + 12 });
       };
       if (card) place();
       else timer.current = window.setTimeout(place, cardDelay);
@@ -4597,10 +4674,14 @@ function RowPeek({ ref }: { ref: RefObject<CardHandle | null> }) {
   return card && <ThreadCard {...card} />;
 }
 
+/** The most open threads an orchestrator's hover card names; with more, the last line counts them. */
+const cardThreads = 5;
+
 /**
  * What a thread is, shown beside its row: its title, repository, computer, worktree branch or local
  * checkout, account, changes, and status, from its run as last listed (resting on the row lists it
- * again).
+ * again). An orchestrator's names its open threads first (0113), most urgent first, then where it
+ * works, which its stack leaves off.
  */
 function ThreadCard({
   title,
@@ -4608,6 +4689,8 @@ function ThreadCard({
   repo,
   host,
   snoozedUntil,
+  branch = run?.branch,
+  threads,
   top,
   left,
 }: {
@@ -4616,21 +4699,49 @@ function ThreadCard({
   repo: { name: string; icon: ReactNode };
   host: Host;
   snoozedUntil?: string;
+  /** An orchestrator's, since its run's detached worktree has none (0045). */
+  branch?: string;
+  /** An orchestrator's open threads (0113), most urgent first. */
+  threads?: { id: string; group: OpenThread["group"]; title: string; at: string }[];
   top: number;
   left: number;
 }) {
   const Logo = run?.backend ? backendLogo(run.backend) : undefined;
   const look = run && (statusLooks[run.status] ?? statusLooks.completed!);
+  const open = threads ?? [];
+  const named = open.length > cardThreads ? open.slice(0, cardThreads - 1) : open;
+  const more = open.length - named.length;
   return (
     <div
       role="tooltip"
       // In the top layer, so it shows over the rail's flyout, which a manual popover doesn't close.
       popover="manual"
-      ref={(el) => el?.showPopover?.()}
-      style={{ top, left }}
+      ref={(el) => {
+        if (!el) return;
+        el.showPopover?.();
+        // Kept on screen, whatever its height.
+        el.style.top = `${Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8))}px`;
+      }}
+      style={{ left }}
       className="card-in pointer-events-none fixed inset-auto z-50 m-0 w-64 rounded-lg border border-border bg-surface p-3 text-foreground shadow-composer transition-[top] duration-150 ease-out motion-reduce:transition-none"
     >
       <p className="line-clamp-2 text-body font-medium">{title}</p>
+      {named.length > 0 && (
+        <ul className="mt-2 mb-2.5 flex flex-col gap-1.5 border-b border-border pb-2.5 text-body text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
+          {named.map((thread) => (
+            <li key={thread.id} className="flex min-w-0 items-center gap-2">
+              <GroupMark group={thread.group} />
+              <span className="min-w-0 flex-1 truncate text-foreground">{thread.title}</span>
+              <span className="shrink-0 text-meta text-faint-foreground">{age(thread.at)}</span>
+            </li>
+          ))}
+          {more > 0 && (
+            <li className="pl-5.5 text-meta text-faint-foreground">
+              {t("{{count}} more", { count: more })}
+            </li>
+          )}
+        </ul>
+      )}
       <ul className="mt-2 flex flex-col gap-1.5 text-body text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 [&>li]:flex [&>li]:min-w-0 [&>li]:items-center [&>li]:gap-2">
         <li>
           {repo.icon}
@@ -4646,10 +4757,10 @@ function ThreadCard({
             <span className="truncate">{t("Local checkout")}</span>
           </li>
         ) : (
-          run?.branch && (
+          branch && (
             <li>
               <FolderGit2 />
-              <span className="truncate">{run.branch}</span>
+              <span className="truncate">{branch}</span>
             </li>
           )
         )}
@@ -4679,7 +4790,8 @@ function ThreadCard({
             </span>
           </li>
         )}
-        {run && look && (
+        {/* An orchestrator's row says how it stands, and "Done" here would read as all of it. */}
+        {run && look && !threads && (
           <li className={look.color}>
             <look.Icon />
             <span className="line-clamp-2">

@@ -5,12 +5,13 @@
 use std::sync::{Arc, Mutex};
 
 use parallax_protocol::methods::{
-    AgentApprove, AgentStart, InboxList, InboxSeen, OrchestratorList, OrchestratorStart,
+    AgentApprove, AgentStart, InboxList, InboxSeen, OrchestrationSubscribeShell, OrchestratorList,
+    OrchestratorStart,
 };
 use parallax_protocol::{
     AgentApprovalAnswer, AgentStartParams, AgentStatus, ErrorKind, InboxItem, InboxItemId,
     InboxKind, InboxListParams, InboxSeenParams, OrchestratorListParams, OrchestratorThreadId,
-    ParallaxEvent, ScopeId,
+    ParallaxEvent, ScopeId, SubscribeShellParams,
 };
 use parallax_store::WakeState;
 use plxd::backend::fake::Step;
@@ -65,6 +66,17 @@ async fn list(client: &mut Conn, orchestrator: ScopeId) -> Vec<InboxItem> {
         .items
 }
 
+/// The unseen items a shell subscription's snapshot starts from (0113).
+async fn unread(client: &mut Conn) -> Option<Vec<InboxItem>> {
+    client
+        .call::<OrchestrationSubscribeShell>(SubscribeShellParams { after_seq: None })
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap()
+        .unread
+}
+
 /// A child that finishes adds `done` with its diff stats, and `inbox/seen` marks the item once.
 #[tokio::test]
 async fn a_child_finishing_adds_done_with_its_diff_stats_and_seen_marks_it() {
@@ -80,6 +92,11 @@ async fn a_child_finishing_adds_done_with_its_diff_stats_and_seen_marks_it() {
         ]),
     );
     let (mut client, orchestrator) = host.orchestrator_client().await;
+    assert_eq!(
+        unread(&mut client).await,
+        Some(Vec::new()),
+        "a known zero, not an unknown count"
+    );
 
     let run = client
         .call::<AgentStart>(child(
@@ -99,6 +116,7 @@ async fn a_child_finishing_adds_done_with_its_diff_stats_and_seen_marks_it() {
         list(&mut client, orchestrator.id).await,
         std::slice::from_ref(&item)
     );
+    assert_eq!(unread(&mut client).await, Some(vec![item.clone()]));
 
     let seen = client
         .call::<InboxSeen>(InboxSeenParams {
@@ -120,6 +138,7 @@ async fn a_child_finishing_adds_done_with_its_diff_stats_and_seen_marks_it() {
         .items;
     assert_eq!(again[0].seen_at, Some(seen_at), "the first time is kept");
     assert_eq!(list(&mut client, orchestrator.id).await, seen);
+    assert_eq!(unread(&mut client).await, Some(Vec::new()));
 
     let unknown = client
         .call::<InboxList>(InboxListParams {

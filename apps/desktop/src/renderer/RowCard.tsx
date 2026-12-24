@@ -5,7 +5,7 @@ import type { HTMLAttributes, ReactNode } from "react";
 // One observer for every row: it keeps each row's `--row-tools` at its tools' width, so the line
 // they cover on hover leaves exactly their room.
 let toolsObserver: ResizeObserver | undefined;
-function watchTools(el: HTMLElement | null) {
+export function watchTools(el: HTMLElement | null) {
   if (!el || typeof ResizeObserver === "undefined") return;
   toolsObserver ??= new ResizeObserver((entries) => {
     for (const { target } of entries) {

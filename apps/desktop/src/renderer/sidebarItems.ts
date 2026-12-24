@@ -13,6 +13,7 @@ import {
   wokeAt,
   type Attention,
 } from "./attention";
+import { openThreads, type OpenThread } from "./childThreads";
 import type { Draft } from "./drafts";
 import { numberOf } from "./github";
 import type { Host } from "./hosts";
@@ -22,6 +23,7 @@ import {
   orchestratorRuns,
   threadOrchestrators,
   waitingOf,
+  type ThreadsState,
   type ThreadsView,
 } from "./threads";
 import { isRunning } from "./transcript";
@@ -32,15 +34,26 @@ export interface HostThreads {
   view: ThreadsView;
 }
 
+/** An orchestrator as its card shows it (0113). */
+export interface Orchestration {
+  orchestrator: Orchestrator;
+  /** Its own run and its threads'. */
+  runs: AgentRun[];
+  /** Its threads the user isn't done with, most urgent first: the stack under its card. */
+  open: OpenThread[];
+  /** What its own chat asks of the user, apart from its threads. `attention` is both. */
+  own: Attention;
+}
+
 /** One row of the list: a thread, or an orchestrator, with its host and what it asks of the user. */
 export type Item = (
   | {
       kind: "thread";
       thread: Thread;
       run?: AgentRun;
-      orchestration?: { orchestrator: Orchestrator; runs: AgentRun[] };
+      orchestration?: Orchestration;
     }
-  | { kind: "orchestrator"; orchestrator: Orchestrator; runs: AgentRun[] }
+  | ({ kind: "orchestrator" } & Orchestration)
 ) & {
   key: string;
   host: Host;
@@ -54,6 +67,9 @@ export type Item = (
   text: string;
 };
 
+/** Whether a row is an orchestrator's, with a chat yet or not. */
+export const isOrchestrator = (item: Item) => item.kind === "orchestrator" || !!item.orchestration;
+
 /**
  * A thread's attention, Done or Failed again while it's marked unread (pins.ts) and finished, as
  * though never seen.
@@ -64,6 +80,13 @@ export const markedUnread = (attention: Attention, run: AgentRun | undefined, ma
       ? "failed"
       : "done"
     : attention;
+
+/** What an orchestrator's own `run` asks of the user, or is doing. */
+function ownAttention(run: AgentRun | undefined, state: ThreadsState): Attention {
+  if (!run) return "settled";
+  if (asksOf(state, run.id) > 0) return "needsYou";
+  return isRunning(run.status) ? "working" : (waitingOf(state, run.id) ?? "settled");
+}
 
 /**
  * Every host's threads and orchestrators as rows, unsorted. An orchestrator's threads don't list
@@ -111,17 +134,24 @@ export function sidebarItems(hosts: readonly HostThreads[], unread: readonly str
       const run = p.run ? state.runs[p.run] : undefined;
       const key = `${h.id}/${p.id}`;
       const attention = orchestratorAttention(runs, (id) => asksOf(state, id));
+      const marked = unread.includes(key);
+      const orchestration: Orchestration = {
+        orchestrator: p,
+        runs,
+        open: thread?.archived ? [] : openThreads(state, p, runs),
+        own: markedUnread(ownAttention(run, state), run, marked),
+      };
       // As `activeAt`: a row that's working stays put when its snooze ends.
       const woke = thread && !runs.some(holdsPlace) ? wokeAt(thread) : undefined;
       return {
         ...(thread
-          ? { kind: "thread" as const, thread, run, orchestration: { orchestrator: p, runs } }
-          : { kind: "orchestrator" as const, orchestrator: p, runs }),
+          ? { kind: "thread" as const, thread, run, orchestration }
+          : { kind: "orchestrator" as const, ...orchestration }),
         key,
         host: h,
         view,
         repo: state.repos.find((r) => r.path === p.repoPath),
-        attention: markedUnread(attention, run, unread.includes(key)),
+        attention: markedUnread(attention, run, marked),
         // Its last change, when its snooze ended, or when one of its runs last stopped, so finished
         // work raises it too.
         at: runs.reduce(

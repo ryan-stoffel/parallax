@@ -236,3 +236,61 @@ test("a backing orchestrator thread rises when its snooze ends, unless its runs 
   expect(at("running")).toBe(orchestrator.updatedAt);
   expect(at("waiting")).toBe(orchestrator.updatedAt);
 });
+
+test("an orchestrator's open threads are those waiting, working, or with unread news, most urgent first", () => {
+  const orchestrator = {
+    id: "p-ember",
+    name: "ember",
+    run: "t-lead",
+    repoPath: zeta.path,
+    createdAt: "2026-10-01T09:00:00Z",
+    updatedAt: "2026-10-29T11:00:00Z",
+  } as Orchestrator;
+  const child = (id: string, status: string, updatedAt = "2026-10-29T11:00:00Z", more = {}) => ({
+    [id]: { id, status, updatedAt, project: "p-ember", policy: "workspaceWrite", ...more },
+  });
+  const news = (run: string, kind: string) => ({ id: `i-${run}`, run, kind });
+  const runs = {
+    ...child("t-lead", "completed"),
+    ...child("t-read", "completed"),
+    ...child("t-ready", "completed"),
+    ...child("t-failed", "failed"),
+    ...child("t-old", "running", "2026-10-29T10:00:00Z"),
+    ...child("t-new", "running"),
+    ...child("t-asks", "running"),
+    ...child("t-helper", "running", undefined, { policy: "noWrite" }),
+  } as unknown as Record<string, AgentRun>;
+  const unread = {
+    "t-lead": [news("t-lead", "needsYou")],
+    "t-ready": [news("t-ready", "done")],
+    "t-failed": [news("t-failed", "failed")],
+    "t-asks": [news("t-asks", "needsYou")],
+  } as unknown as ThreadsView["state"]["unread"];
+  const row = (more: Partial<ThreadsView["state"]>, lead: Partial<Thread> = {}) => {
+    const one = listed("local", [zeta], [thread("t-lead", zeta.id, 30, lead)], {
+      orchestrators: [orchestrator],
+      runs,
+    });
+    Object.assign(one.view.state, more);
+    const item = sidebarItems([one], [])[0]!;
+    return item.kind === "thread" ? item.orchestration! : item;
+  };
+  const open = (o: ReturnType<typeof row>) => o.open.map((t) => [t.run.id, t.group]);
+  expect(open(row({ unread }))).toEqual([
+    ["t-asks", "waiting"],
+    ["t-failed", "failed"],
+    ["t-new", "working"],
+    ["t-old", "working"],
+    ["t-ready", "ready"],
+  ]);
+  // Its own run's attention is apart from its threads'.
+  expect(row({ unread }).own).toBe("settled");
+  // An older plxd doesn't say what's unread, so a thread that ended doesn't count.
+  expect(open(row({}))).toEqual([
+    ["t-new", "working"],
+    ["t-asks", "working"],
+    ["t-old", "working"],
+  ]);
+  // An archived one has no pile.
+  expect(open(row({ unread }, { archived: true }))).toEqual([]);
+});
