@@ -49,7 +49,6 @@ import { msg } from "../../desktop/src/i18n";
 import type { AgentRun, Orchestrator, ChosenIcon, Repo, Thread } from "../../desktop/src/protocol/generated/protocol";
 import {
   attentionOf,
-  orchestratorAttention,
   snoozeChoices,
   snoozed,
   type Attention,
@@ -62,6 +61,7 @@ import {
   threadOrchestrators,
   waitingOf,
 } from "../../desktop/src/renderer/threads";
+import { isRunning } from "../../desktop/src/renderer/transcript";
 import { uuidv7 } from "../../desktop/src/renderer/uuidv7";
 import { Avatar } from "./Account";
 import { Choices, type Choice } from "./Choices";
@@ -116,6 +116,15 @@ export interface ProjectEntry {
   /** Its child threads, most urgent first. */
   children: OrchestratorChild[];
   at: string;
+}
+
+/** An orchestrator's attention, from its runs: any waiting on the user, else any working. */
+function orchestratorAttention(
+  runs: readonly AgentRun[],
+  asks: (runId: string) => number,
+): Attention {
+  if (runs.some((r) => asks(r.id) > 0)) return "needsYou";
+  return runs.some((r) => isRunning(r.status)) ? "working" : "settled";
 }
 
 /** Every computer's orchestrators, as the list and Search show them. */
