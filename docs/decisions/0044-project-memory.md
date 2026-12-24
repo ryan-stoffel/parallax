@@ -1,6 +1,6 @@
 # 0044: Project memory: what a child starts with, and who writes it
 
-- Status: accepted; supersedes in part [0005](0005-shared-context-folder.md) (every agent writes the folder, last writer wins, and agents get its path); its Board layer amended by [0081](0081-board-items.md); You's per-host scope superseded by [0082](0082-you-memory-across-machines.md), which syncs You between the user's Connect devices
+- Status: accepted; supersedes in part [0005](0005-shared-context-folder.md) (every agent writes the folder, last writer wins, and agents get its path); its Board layer amended by [0081](0081-board-items.md); You's per-host scope superseded by [0082](0082-you-memory-across-machines.md), which syncs You between the user's Connect devices; its memory files amended by [0112](0112-orchestrator-tabs-and-settings.md), which adds `instructions.md`, written only by the user
 - Date: 2026-10-03
 - Issue: PLX-383
 

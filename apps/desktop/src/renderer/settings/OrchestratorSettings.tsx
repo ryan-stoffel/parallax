@@ -1,5 +1,5 @@
 import { t } from "i18next";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 
 import type { Orchestrator } from "../../protocol/generated/protocol";
 import { useHosts, type Host } from "../hosts";
@@ -7,6 +7,7 @@ import { orchestratorPrefs } from "../prefs";
 import { ProjectIcon } from "../Sidebar";
 import type { ThreadsView } from "../threads";
 import { Picker } from "../ui";
+import { Leaving } from "./leaving";
 import {
   AccessSection,
   autonomyDetail,
@@ -51,6 +52,7 @@ export function OrchestratorSettings({
   const hosts = useHosts();
   const [scope, setScope] = useState(allHosts);
   const [chosen, setChosen] = useState(newOnes);
+  const { leave } = use(Leaving);
   const entries = listed
     .filter((l) => scope === allHosts || l.host.id === scope)
     .flatMap(({ host, view }) =>
@@ -66,7 +68,15 @@ export function OrchestratorSettings({
 
   return (
     <ListPane
-      bar={<HostPicker hosts={hosts} value={scope} onChange={setScope} always all />}
+      bar={
+        <HostPicker
+          hosts={hosts}
+          value={scope}
+          onChange={(to) => leave(() => setScope(to))}
+          always
+          all
+        />
+      }
       list={
         <div
           role="tablist"
@@ -77,7 +87,7 @@ export function OrchestratorSettings({
           <div className="pt-2">
             <ListItem
               chosen={!current}
-              onClick={() => setChosen(newOnes)}
+              onClick={() => leave(() => setChosen(newOnes))}
               title={t("New orchestrators")}
               detail={t("What each one starts with")}
             />
@@ -92,7 +102,7 @@ export function OrchestratorSettings({
               <ListItem
                 key={keyOf(e)}
                 chosen={e === current}
-                onClick={() => setChosen(keyOf(e))}
+                onClick={() => leave(() => setChosen(keyOf(e)))}
                 icon={<ProjectIcon icon={o.icon} />}
                 title={o.name}
                 detail={named ? `${e.host.name} · ${place}` : place}
@@ -171,7 +181,13 @@ export function OrchestratorPane({
   orchestrator: Orchestrator;
   view: ThreadsView;
 }) {
-  const section = { hostId, orchestrator, saves: useSaves(orchestrator, view) };
+  const saves = useSaves(orchestrator, view);
+  const section = { hostId, orchestrator, saves };
+  const { watch } = use(Leaving);
+  useEffect(() => {
+    watch(saves.settled);
+    return () => watch(undefined);
+  });
   return (
     <>
       <div className="flex items-start gap-3">

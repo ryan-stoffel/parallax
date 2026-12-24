@@ -1017,6 +1017,11 @@ export interface ComposerProps {
    * account.
    */
   started?: Pick<AgentRun, "model" | "effort" | "permission" | "contextWindow" | "fast">;
+  /**
+   * `backend`, and `started`'s model and effort, are ones the orchestrator hasn't moved to yet
+   * (0112). plxd moves it only with a message that names none, so one that names any names all.
+   */
+  waiting?: boolean;
   /** Whether the host's plxd takes a context window and fast mode (`contextAndFast`). */
   contextAndFast?: boolean;
   /**
@@ -1158,6 +1163,7 @@ export function Composer({
   footer,
   backend,
   started,
+  waiting,
   contextAndFast,
   hostId: host,
   connected = false,
@@ -1327,13 +1333,15 @@ export function Composer({
   );
   let options: RunOptions = {};
   // A started run sends only what changed, unless the message goes to another instance.
+  const all = waiting && (model !== startedModel || (efforts && effort !== startedEffort));
   if (run && started && target === backend)
     options = {
-      ...(model?.id && model !== startedModel && { model: model.id }),
-      ...(efforts && effort !== startedEffort && { effort }),
+      ...(model?.id && (all || model !== startedModel) && { model: model.id }),
+      ...(efforts && (all || effort !== startedEffort) && { effort }),
       ...(permission !== startedPermission && { permission }),
       ...(context !== undefined && context !== startedContext && { contextWindow: context }),
       ...(hasFast && fast !== startedFast && { fast }),
+      ...(all && { account }),
     };
   else if (run)
     options = {
@@ -1342,7 +1350,7 @@ export function Composer({
       permission,
       ...(context !== undefined && { contextWindow: context }),
       ...(hasFast && { fast }),
-      ...(target !== backend && { account }),
+      ...((target !== backend || waiting) && { account }),
     };
   if (orchestratorMode) delete options.permission;
   // A Claude thread back from a break past its prompt cache: the next message compacts its context

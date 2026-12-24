@@ -156,7 +156,9 @@ export function OrchestratorChat({
     };
     let error = await startOrchestrator(orchestrator.id, id, text, images, options);
     const kind = error?.data?.kind;
-    if (kind === "noDefaultAccount" || kind === "accountNotFound") {
+    // Another provider's model would mean nothing to a Claude account.
+    const elsewhere = account?.kind === "subscription" && account.backend !== "claude";
+    if (!elsewhere && (kind === "noDefaultAccount" || kind === "accountNotFound")) {
       const accounts = await accountOptions(hostId);
       if (typeof accounts === "string") return accounts;
       const first = accounts[0];
@@ -272,6 +274,7 @@ export function OrchestratorChat({
           onSend={send}
           // Hidden while it starts, as the orchestrator's chat keeps its run's.
           backend={starting ? undefined : startsOn}
+          waiting={!!chosen}
           repoDefaults={defaults}
           unavailable={unavailable}
           suggest={suggest}

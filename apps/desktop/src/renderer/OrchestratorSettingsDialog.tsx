@@ -27,6 +27,7 @@ import { useLastCapabilities } from "./ConnectionStatus";
 import { MemoryPanel } from "./MemoryPanel";
 import { MiniPrompt } from "./MiniPrompt";
 import { keepsDeletedWorktrees } from "./settings/hostSettings";
+import { useEscape, useLeaving } from "./settings/leaving";
 import {
   AccessSection,
   GeneralSection,
@@ -95,13 +96,16 @@ export function OrchestratorSettingsDialog({
   }));
   const titleId = useId();
   const close = useRef<() => void>(undefined);
+  // Escape and a click outside go through its own Close, which waits for what's being saved.
+  useEscape(dialog, () => close.current?.());
   return (
     <Dialog
       ref={dialog}
       width="xl"
       aria-labelledby={titleId}
       className="h-[37.5rem] max-h-[calc(100vh-2rem)] overflow-hidden"
-      // Escape and a click outside go through its own Close, which waits for what's being saved.
+      closedby="none"
+      // Where a browser doesn't know `closedby`.
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
@@ -153,30 +157,22 @@ function Pages({
   const saves = useSaves(orchestrator, view);
   const section = { hostId, orchestrator, saves };
   const root = useRef<HTMLDivElement>(null);
-  const losing = useRef<HTMLDialogElement>(null);
-  const discarding = useRef(false);
-  /** Closes it, then does `next`, unless text of the user's would be lost: then it asks first. */
-  const requestClose = async (next?: () => void) => {
-    // A field saves as it's left.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    const saved = await saves.settled();
-    // A memory edit has a Save of its own.
-    if (saved && !root.current?.querySelector('[data-unsaved="draft"]')) {
-      onClose();
-      next?.();
-    } else if (!losing.current?.open) losing.current?.showModal();
-  };
   /** Goes back to the text it asked about, on whichever page that is. */
   const keepEditing = () => {
-    if (discarding.current) return void (discarding.current = false);
     const field = root.current?.querySelector<HTMLElement>("[data-unsaved]");
     const at = field?.closest<HTMLElement>("[data-page]")?.dataset["page"];
     if (!field || !at) return;
     flushSync(() => onPage(at as SettingsPage));
     field.focus();
   };
+  const { leave, asking } = useLeaving(
+    async () =>
+      // A memory edit has a Save of its own.
+      (await saves.settled()) && !root.current?.querySelector('[data-unsaved="draft"]'),
+    keepEditing,
+  );
   useLayoutEffect(() => {
-    close.current = () => void requestClose();
+    close.current = () => leave(onClose);
   });
   const shown = pages.filter(
     ({ id }) =>
@@ -214,7 +210,7 @@ function Pages({
             saves.status === "saved" && t("Saved")
           )}
         </span>
-        <IconButton label={t("Close")} onClick={() => void requestClose()}>
+        <IconButton label={t("Close")} onClick={() => leave(onClose)}>
           <X />
         </IconButton>
       </header>
@@ -269,7 +265,12 @@ function Pages({
               ) : id === "notifications" ? (
                 <NotificationsSection
                   {...section}
-                  onOpenSettings={() => void requestClose(onOpenNotifications)}
+                  onOpenSettings={() =>
+                    leave(() => {
+                      onClose();
+                      onOpenNotifications();
+                    })
+                  }
                 />
               ) : id === "memory" ? (
                 <MemoryPanel
@@ -295,27 +296,14 @@ function Pages({
                   orchestrator={orchestrator}
                   view={view}
                   runs={runs}
-                  onArchived={() => void requestClose()}
+                  onArchived={() => leave(onClose)}
                   onDeleted={onClose}
                 />
               )}
             </div>
           ))}
       </div>
-      <ConfirmDialog
-        ref={losing}
-        title={t("Discard unsaved changes?")}
-        action={t("Discard changes")}
-        cancel={t("Keep editing")}
-        onConfirm={() => {
-          discarding.current = true;
-          losing.current?.close();
-          onClose();
-        }}
-        onClose={keepEditing}
-      >
-        {t("Closing loses what you typed and haven’t saved.")}
-      </ConfirmDialog>
+      {asking}
     </div>
   );
 }

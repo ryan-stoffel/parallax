@@ -306,7 +306,7 @@ function Clipped({
   return (
     <div className="px-2">
       <div
-        className={cut ? "overflow-hidden mask-b-from-75%" : undefined}
+        className={cut ? "overflow-hidden mask-b-from-[calc(100%-1.5rem)]" : undefined}
         style={cut ? { maxHeight: planHeight } : undefined}
         onClick={cut ? onMore : undefined}
       >

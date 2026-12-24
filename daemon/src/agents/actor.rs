@@ -403,19 +403,20 @@ struct Chosen {
 }
 
 impl Chosen {
-    /// Fills in what `queued` leaves out, all of it, since a message that names any has none.
+    /// Fills in what `queued` leaves out: all of it, or all but an effort of its own.
     fn onto(&self, queued: &mut Queued) {
         queued.account = Some(AccountChoice::Subscription {
             backend: self.model.backend.clone(),
         });
         queued.options.model.clone_from(&self.model.model);
-        queued.options.effort = self.model.effort;
+        queued.options.effort = queued.options.effort.or(self.model.effort);
     }
 }
 
-/// Whether `queued` says itself what the run goes on with, over the orchestrator's `runModel`.
+/// Whether `queued` says itself what the run goes on with, over the orchestrator's `runModel`. An
+/// effort alone doesn't: it goes with that model, as it does in `orchestrator/start`.
 fn names_model(queued: &Queued) -> bool {
-    queued.account.is_some() || queued.options.model.is_some() || queued.options.effort.is_some()
+    queued.account.is_some() || queued.options.model.is_some()
 }
 
 impl Queued {
@@ -1198,7 +1199,7 @@ impl Actor {
         if answer.is_err() && from.is_some() {
             self.senders.remove(&turn_id);
         }
-        // Its own model, effort, or account is newer than what the orchestrator had waiting (0112).
+        // Its own model or account is newer than what the orchestrator had waiting (0112).
         if chooses && self.has_turn(turn_id) {
             self.clear_run_model(None).await;
         }
@@ -2300,8 +2301,8 @@ impl Actor {
     }
 
     /// The orchestrator's `runModel` (0112), for the turn `queued` starts. `None` for any other
-    /// run, one another run replaced, a message that names a model, effort, or account of its own,
-    /// and a `/compact`, which would have nothing to compact on another backend.
+    /// run, one another run replaced, a message that names a model or account of its own, and a
+    /// `/compact`, which would have nothing to compact on another backend.
     async fn chosen(&self, queued: &Queued) -> Option<Chosen> {
         if !self.is_orchestrator()
             || names_model(queued)

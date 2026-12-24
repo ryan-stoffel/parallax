@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { ParallaxBridge, Profile } from "../preload/bridge";
 import type { ContextFile, Orchestrator } from "../protocol/generated/protocol";
 import {
+  givenOf,
   greetingFor,
   OrchestratorWelcome,
   suggestionsFor,
@@ -56,6 +57,12 @@ async function welcome(given?: ContextFile[] | JustGiven, profile?: Partial<Prof
   );
   return onSuggest;
 }
+
+test("a repository goes by its folder's name, on Windows too", () => {
+  const at = (repoPath: string) => givenOf({ repoPath } as Orchestrator, []).repo;
+  expect(at("/src/ember/")).toBe("ember");
+  expect(at("C:\\src\\ember")).toBe("ember");
+});
 
 test("it greets the user by name, names the orchestrator and what it was given, and a suggestion goes to the composer", async () => {
   const onSuggest = await welcome([file("brief.md"), file("files/a.pdf"), file("files/b.pdf")], {

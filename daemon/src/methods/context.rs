@@ -396,6 +396,19 @@ pub(crate) fn write_context_file(
     Ok(ContextWriteResult { file })
 }
 
+/// Whether some file system Parallax runs on could open `kept`, an ASCII name, by `name`. macOS's
+/// and Windows' ignore case, and macOS's by Unicode's rules, where `ſ` is an `s` and `ﬆ` is `st`:
+/// lowering, raising, and lowering again folds each of those to ASCII. Windows also gives a long
+/// name a short one, such as `INSTRU~1.MD`.
+fn same_file_name(name: &str, kept: &str) -> bool {
+    let folded = name.to_lowercase().to_uppercase().to_lowercase();
+    let short = || {
+        let (start, _) = folded.split_once('~')?;
+        Some(!start.is_empty() && kept.starts_with(start))
+    };
+    folded == kept || (cfg!(windows) && short().unwrap_or(false))
+}
+
 pub(crate) async fn write(
     context: &Context,
     params: ContextWriteParams,
@@ -415,7 +428,7 @@ pub(crate) async fn write(
     if name.contains('/')
         || ["brief.md", context::memory::INSTRUCTIONS]
             .iter()
-            .any(|users| name.eq_ignore_ascii_case(users))
+            .any(|users| same_file_name(&name, users))
     {
         return Err(ErrorObject::invalid_params(
             "context/write takes one file name other than brief.md and instructions.md; the \
@@ -425,11 +438,11 @@ pub(crate) async fn write(
     }
     // plxd renders the board from its items (0081), so a write here would be lost at the next
     // render, and rewriting it whole is what dropped items before. Its legacy copies are plxd's
-    // and skip the size cap. Ignoring case, since macOS's and Windows' file systems do.
+    // and skip the size cap.
     if [crate::board::NOTES, crate::board::ARCHIVED]
         .iter()
         .chain(&crate::board::LEGACY)
-        .any(|board| name.eq_ignore_ascii_case(board))
+        .any(|board| same_file_name(&name, board))
     {
         return Err(ErrorObject::invalid_params(format!(
             "Parallax keeps {name} for the status board, from its items; change the board with \

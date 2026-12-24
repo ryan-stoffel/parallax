@@ -733,6 +733,51 @@ const pinnedButton = (name: string) =>
   [...(pinned()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === name);
 const asking = (run: AgentRun): AgentRun => ({ ...run, approvals: true });
 
+test("a first message names the provider the orchestrator's settings chose, and isn't sent to another (0112)", async () => {
+  capabilities = { orchestrator: {}, orchestratorModels: {}, providers: {} };
+  const provider = (id: string) => ({
+    instance: { id, kind: id, name: id, enabled: true, args: [], env: [], models: [] },
+    installed: true,
+    models: [],
+    permissions: ["edit"],
+    efforts: true,
+    orchestrator: true,
+  });
+  answers["providers/list"] = () => ({
+    result: { providers: [provider("claude"), provider("codex")] },
+  });
+  answers["accounts/defaults/get"] = () => ({
+    result: { orchestrator: { kind: "subscription", backend: "claude" } },
+  });
+  answers["orchestrator/list"] = () => ({
+    result: {
+      orchestrators: [
+        {
+          ...orchestrator("ember", "2026-09-29T12:00:00Z"),
+          runModel: { backend: "codex", model: "gpt-6-astra", effort: "high" },
+        },
+      ],
+      seq: 7,
+    },
+  });
+  answers["orchestrator/start"] = () => ({
+    error: { code: -32000, message: "Codex isn't signed in", data: { kind: "accountNotFound" } },
+  });
+  await renderApp();
+  await openEmber();
+  type("Add a dark mode");
+  await click(button("Send"));
+  // Claude's account isn't tried with Codex's model.
+  expect(calls("orchestrator/start")).toEqual([
+    expect.objectContaining({
+      model: "gpt-6-astra",
+      effort: "high",
+      account: { kind: "subscription", backend: "codex" },
+    }),
+  ]);
+  expect(composer()!.textContent).toBe("Add a dark mode");
+});
+
 test("with approvals, an orchestrator and a subagent started here ask plxd to forward their requests", async () => {
   capabilities = { orchestrator: {}, approvals: {} };
   answers["accounts/defaults/get"] = () => ({

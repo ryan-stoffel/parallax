@@ -121,3 +121,57 @@ test("an orchestrator's plan shows a board item as plxd adds it", async () => {
   const proof = process.env["PLX_PROOF_DIR"];
   if (proof) await page.screenshot({ path: path.join(proof, "orchestrator-plan.png") });
 });
+
+// Chromium closes a modal on a second Escape whatever the page says (0112), so only a real
+// browser shows that text which didn't save outlives it, and that Settings saves what it can.
+test("instructions survive Escape in both of an orchestrator's settings", async () => {
+  launched = await launch("agent.json");
+  const { page } = launched;
+  const { request, id } = await startEmber(page);
+  const read = async () => {
+    const at = { scope: { kind: "orchestrator", id }, path: "instructions.md" };
+    const answer = (await page.evaluate(
+      `window.parallax.request("local", "memory/read", ${JSON.stringify(at)})`,
+    )) as { result?: { content: string } };
+    return answer.result?.content;
+  };
+
+  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
+  await working.locator("summary").click();
+  await page.locator('#sidebar li[data-kind="orchestrator"]').filter({ hasText: "ember" }).click();
+  await page.getByRole("button", { name: "Orchestrator settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Orchestrator settings" });
+  const instructions = settings.getByLabel("Thread instructions");
+  await expect(instructions).toBeEnabled();
+  // Over the 32 KiB plxd keeps, so it can't save.
+  const long = "Use pnpm. ".repeat(4000);
+  await instructions.fill(long);
+  const asking = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("Escape");
+    await expect(asking).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(asking).toBeHidden();
+    await expect(settings).toBeVisible();
+    await expect(instructions).toHaveValue(long);
+  }
+  await page.keyboard.press("Escape");
+  await asking.getByRole("button", { name: "Discard changes" }).click();
+  await expect(settings).toBeHidden();
+  expect(await read()).toBeUndefined();
+
+  // Settings has the same field, and Escape there saves it.
+  await page.evaluate(`document.activeElement?.blur()`);
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const app = page.getByRole("dialog", { name: "Settings", exact: true });
+  await app.getByRole("button", { name: "Orchestrators", exact: true }).click();
+  await app.getByRole("tab", { name: /^ember/ }).click();
+  const field = app.getByLabel("Thread instructions");
+  await expect(field).toBeEnabled();
+  await field.fill("Use pnpm.");
+  await page.keyboard.press("Escape");
+  await expect(app).toBeHidden();
+  await expect.poll(read).toBe("Use pnpm.");
+  // The request helper fails on an error, so this also shows plxd still answers.
+  await request("orchestrator/list", {});
+});

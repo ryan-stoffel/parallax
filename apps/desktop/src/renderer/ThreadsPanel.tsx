@@ -685,10 +685,10 @@ function QuestionBox({
             type="button"
             disabled={busy}
             onClick={() => void send(assumption)}
-            className="flex w-full items-baseline gap-3 border-b border-border px-3 py-2 text-left text-body hover:bg-hover disabled:opacity-50"
+            className="flex w-full items-center gap-3 border-b border-border px-3 py-2 text-left text-body hover:bg-hover disabled:opacity-50"
           >
             <span className="min-w-0 flex-1">{assumption}</span>
-            <span className="shrink-0 text-meta text-muted-foreground">{t("Keep its pick")}</span>
+            <span className="shrink-0 text-meta text-muted-foreground">{t("Use this answer")}</span>
           </button>
         )}
         <form

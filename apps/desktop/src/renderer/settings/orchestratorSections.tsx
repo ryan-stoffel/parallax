@@ -34,6 +34,7 @@ import {
   Section,
   Switch,
 } from "./parts";
+import { useCommit } from "./leaving";
 import { defaultBackend } from "./shared";
 
 // One orchestrator's settings, which its own dialog (0112) and Settings > Orchestrators both show.
@@ -159,11 +160,11 @@ export function GeneralSection({ hostId, orchestrator, saves }: OrchestratorSect
     setName(orchestrator.name);
     saves.drop("name");
   };
-  const commit = () => {
-    const next = name.trim();
-    if (next && next !== orchestrator.name) void saves.save({ name: next });
+  const renamed = name.trim() !== "" && name.trim() !== orchestrator.name;
+  const commit = useCommit(name, renamed, () => {
+    if (renamed) void saves.save({ name: name.trim() });
     else revert();
-  };
+  });
   return (
     <Section title={t("General")}>
       <Row title={iconable ? t("Name and icon") : t("Name")}>
@@ -254,8 +255,11 @@ function Instructions({
   const size = new TextEncoder().encode(shown).length;
   const over = size > maxInstructions;
   const failed = saves.failed.instructions;
-  const commit = () => {
-    if (text === undefined || text === kept) return failed && saves.drop("instructions");
+  const commit = useCommit(text, text !== undefined && text !== kept, () => {
+    if (text === undefined || text === kept) {
+      if (failed) saves.drop("instructions");
+      return;
+    }
     void saves.run(async () => {
       if (over) return t("The instructions are too long. Shorten them to save them.");
       const at = {
@@ -273,7 +277,7 @@ function Instructions({
       setText((now) => (now === text ? undefined : now));
       return undefined;
     }, "instructions");
-  };
+  });
   const count = new Intl.NumberFormat();
   return (
     <div data-setting="thread-instructions" className="px-4 py-3">
@@ -455,8 +459,15 @@ function ModelRow({
     contexts: [],
   };
   const level = effort ?? shown.effort;
+  // A level the slider still rests on goes with what replaces it, not over it.
+  const replace = (next: RoleModel) => {
+    window.clearTimeout(rest.current?.timer);
+    rest.current = undefined;
+    setEffort(undefined);
+    void onChange(next);
+  };
   const pick = (m: Model) =>
-    void onChange({
+    replace({
       backend: m.provider,
       model: m.id,
       ...(instance(m.provider)?.efforts !== false && {
@@ -484,7 +495,7 @@ function ModelRow({
       description={value ? (several ? `${account} · ${picked}` : picked) : description}
     >
       {value && (
-        <IconButton label={reset} onClick={() => void onChange({ backend: "" })}>
+        <IconButton label={reset} onClick={() => replace({ backend: "" })}>
           <RotateCcw />
         </IconButton>
       )}
@@ -695,10 +706,11 @@ export function LandingSection({
   const capabilities = useLastCapabilities(hostId);
   const [refs, setRefs] = useState<RepoRef[]>();
   const [checks, setChecks] = useState(orchestrator.checks ?? "");
-  const commitChecks = () => {
-    if (checks !== (orchestrator.checks ?? "")) void save({ checks });
+  const changed = checks !== (orchestrator.checks ?? "");
+  const commitChecks = useCommit(checks, changed, () => {
+    if (changed) void save({ checks });
     else if (saves.failed.checks) saves.drop("checks");
-  };
+  });
   const canRef = "integrationBranch" in capabilities && "repoRefs" in capabilities;
   const connectedNow = useConnectedNow(hostId);
   useEffect(() => {

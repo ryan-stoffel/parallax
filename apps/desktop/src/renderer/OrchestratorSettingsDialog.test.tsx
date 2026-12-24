@@ -224,6 +224,28 @@ test("Close asks before losing words that couldn't be saved, and Keep editing go
   expect(dialog().open).toBe(false);
 });
 
+test("Escape asks each time while words are unsaved, and closes a dialog over it first", async () => {
+  await open();
+  await type(instructions(), "x".repeat(33_000));
+  const escape = async (from: Element = document.activeElement!) => {
+    const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => void from.dispatchEvent(e));
+    await settle();
+    return e.defaultPrevented;
+  };
+  expect(dialog().getAttribute("closedby")).toBe("none");
+  for (let i = 0; i < 3; i++) {
+    expect(await escape()).toBe(true);
+    expect(dialog().open).toBe(true);
+    // The one that asks has the next Escape, which the browser closes it on.
+    expect(await escape(losing())).toBe(false);
+    await click(button("Keep editing", losing()));
+    expect(document.activeElement).toBe(instructions());
+    expect(instructions().value).toHaveLength(33_000);
+  }
+  expect(calls("memory/write")).toEqual([]);
+});
+
 test("words that didn't save stay in their field, to try again or put back", async () => {
   answers["memory/read"] = () => ({ content: "Use pnpm.", revision: "r" });
   const { update } = await open({ update: vi.fn(async () => "The host is out of space.") });
@@ -300,7 +322,9 @@ test("cleared instructions are deleted, and ones past plxd's size aren't sent", 
 });
 
 test("a role's model can be any provider that runs it, and its reset goes back to the default", async () => {
-  const { update } = await open({
+  const update = vi.fn(async () => undefined);
+  await open({
+    update,
     change: { childModel: { backend: "claude", model: "claude-opus-5-5", effort: "high" } },
   });
   const models = dialog().querySelector<HTMLElement>('section[aria-label="Models"]') ?? dialog();
@@ -311,8 +335,16 @@ test("a role's model can be any provider that runs it, and its reset goes back t
     ),
   );
   expect(resets).toHaveLength(1);
-  await click(resets[0]!);
-  expect(update).toHaveBeenCalledWith("o-1", { childModel: { backend: "" } });
+  // A level the slider still rests on doesn't put the pick back.
+  vi.useFakeTimers();
+  const slider = [...models.querySelectorAll<HTMLInputElement>('input[type="range"]')].at(-1)!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "0");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => resets[0]!.click());
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(update.mock.calls).toEqual([["o-1", { childModel: { backend: "" } }]]);
 });
 
 test("turning a notification off is kept for this orchestrator on this computer", async () => {

@@ -38,7 +38,7 @@ export function givenOf(
   orchestrator: Orchestrator,
   from: readonly ContextFile[] | JustGiven,
 ): Given {
-  const repo = orchestrator.repoPath?.split("/").filter(Boolean).at(-1);
+  const repo = orchestrator.repoPath?.split(/[\\/]/).filter(Boolean).at(-1);
   return {
     ...("goal" in from
       ? from
@@ -205,7 +205,7 @@ export function OrchestratorWelcome({
             </time>
           </p>
         )}
-        <p className="mt-5.5 text-reading wrap-anywhere select-text">
+        <p className="mt-5.5 text-reading text-balance wrap-anywhere select-text">
           {before}
           <span className="font-medium">{name}</span>
           {after}

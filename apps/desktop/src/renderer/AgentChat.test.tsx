@@ -783,6 +783,49 @@ test("an open thread's composer picks within its provider and sends only what ch
   );
 });
 
+test("a model the orchestrator is waiting to move to goes whole with any change to it, and unsaid without one (0112)", async () => {
+  const send = async (change?: () => void, started = true) => {
+    const onSend = vi.fn(async () => undefined);
+    render(
+      <Composer
+        backend="codex"
+        {...(started
+          ? { started: { model: "gpt-6-astra", effort: "high", permission: "auto" } }
+          : { newThread: true, repoDefaults: { model: { provider: "codex", id: "gpt-6-astra" } } })}
+        waiting
+        orchestratorMode="auto"
+        onSend={onSend}
+      />,
+    );
+    if (change) await act(async () => change());
+    type("Go on");
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(),
+    );
+    act(() => unmount());
+    return (onSend.mock.calls as unknown[][])[0]![1];
+  };
+  const account = { kind: "subscription", backend: "codex" };
+  expect(await send()).toEqual({});
+  const lower = () => {
+    const slider = document.querySelector<HTMLInputElement>('input[type="range"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "0");
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  expect(await send(lower)).toEqual({ model: "gpt-6-astra", effort: "low", account });
+  const other = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      .find((m) => /^GPT-6(?!.*Astra)/.test(m.textContent ?? ""))!
+      .click();
+  expect(await send(other)).toEqual({
+    model: expect.not.stringContaining("astra"),
+    effort: "high",
+    account,
+  });
+  // An orchestrator's first message is on the host's default without the account.
+  expect(await send(undefined, false)).toMatchObject({ model: "gpt-6-astra", account });
+});
+
 test("/effort and /permissions open their own menus", async () => {
   fakeBridge(1);
   render(

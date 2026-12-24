@@ -190,7 +190,7 @@ export function ModelMenu({
           if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
           moveFocus(e);
         }}
-        className={`${menuPanel(align)} model-menu pop-in h-[26rem] w-[30rem] flex-col overflow-hidden p-0 [&:popover-open]:flex`}
+        className={`${menuPanel(align)} model-menu pop-in h-[25.5rem] w-[30rem] flex-col overflow-hidden p-0 [&:popover-open]:flex`}
       >
         <div className="flex min-h-0 flex-1">
           <div className="model-menu-rail flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border py-2">

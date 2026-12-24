@@ -93,6 +93,7 @@ import {
   providerNames,
 } from "./settings/shared";
 import { AddHubDialog, HubsSection } from "./settings/HubSettings";
+import { Leaving, useEscape, useLeaving } from "./settings/leaving";
 import { OrchestratorSettings } from "./settings/OrchestratorSettings";
 import { ProjectSettings } from "./settings/ProjectSettings";
 import { ProviderModels } from "./settings/ProviderModels";
@@ -168,6 +169,20 @@ export function SettingsDialog({
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const saved = useRef<() => Promise<boolean>>(undefined);
+  const { leave, asking } = useLeaving(
+    () => saved.current?.(),
+    () => dialog.current?.querySelector<HTMLElement>("[data-unsaved]")?.focus(),
+  );
+  const leaving = {
+    leave,
+    watch: (next: typeof saved.current) => {
+      saved.current = next;
+    },
+  };
+  const close = () => leave(onClose);
+  const go = (section: SettingsSection, anchor?: string) => leave(() => onSection(section, anchor));
+  useEscape(dialog, close);
   useEffect(() => {
     const d = dialog.current;
     if (!d || d.open) return;
@@ -180,12 +195,14 @@ export function SettingsDialog({
       ref={dialog}
       aria-label={t("Settings")}
       tabIndex={-1}
+      closedby="none"
+      // Where a browser doesn't know `closedby`.
       onCancel={(e) => {
         // React passes a dialog's cancel up to the dialogs around it: Escape in one opened from
         // Settings closes only that one.
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        onClose();
+        close();
       }}
       // Clipped, not hidden, so it can't scroll: a focused control positioned against it, such as
       // a segmented control's sr-only radio, would scroll it and slide its contents out of view.
@@ -195,7 +212,7 @@ export function SettingsDialog({
         aria-label={t("Settings sections")}
         className="flex w-64 shrink-0 flex-col border-r border-border/50 bg-surface pt-3"
       >
-        <SettingsNav section={props.section} onSection={onSection} />
+        <SettingsNav section={props.section} onSection={go} />
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-13 shrink-0 items-center gap-2 border-b border-border/50 pr-3 pl-6">
@@ -203,13 +220,16 @@ export function SettingsDialog({
             items={[{ label: t("Settings") }, { label: t(settingsNames[props.section]) }]}
           />
           <div className="ml-auto">
-            <IconButton label={t("Close settings")} onClick={onClose}>
+            <IconButton label={t("Close settings")} onClick={close}>
               <X aria-hidden />
             </IconButton>
           </div>
         </div>
-        <Settings {...props} onSection={onSection} />
+        <Leaving value={leaving}>
+          <Settings {...props} onSection={go} />
+        </Leaving>
       </div>
+      {asking}
     </dialog>
   );
 }

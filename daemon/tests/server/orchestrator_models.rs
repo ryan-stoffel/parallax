@@ -495,6 +495,30 @@ async fn a_message_that_names_its_own_model_wins_and_clears_the_choice() {
     host.server.stop().await;
 }
 
+/// An effort with no model goes with the choice, which it doesn't replace.
+#[tokio::test]
+async fn a_message_with_only_an_effort_takes_the_choice_with_that_effort() {
+    let providers = Providers::new();
+    let host = Host::start(temp_dir(), providers.registry());
+    let (mut client, orchestrator) = host.orchestrator_client().await;
+    let run = planned(&mut client, orchestrator.id).await;
+    set_run_model(&mut client, orchestrator.id, big()).await;
+    let sent = client
+        .call::<AgentSend>(AgentSendParams {
+            effort: Some(AgentEffort::Low),
+            ..send_params(run.id, TurnId::generate(), "Go on.")
+        })
+        .await
+        .unwrap()
+        .run;
+    assert_eq!(
+        (sent.backend.as_str(), sent.model.as_deref(), sent.effort),
+        ("other", Some("big"), Some(AgentEffort::Low))
+    );
+    assert_eq!(listed(&mut client).await.run_model, None);
+    host.server.stop().await;
+}
+
 /// A wake-up takes the choice as the user's message does, and one that can't start on it goes on
 /// the model the run had, saying so.
 #[tokio::test]

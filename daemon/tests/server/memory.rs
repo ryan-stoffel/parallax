@@ -518,8 +518,20 @@ async fn the_users_instructions_reach_every_thread_and_only_the_user_writes_them
     let mine = json!({"path": "instructions.md", "content": "Mine."});
     let refused = curator.refused("memory_write", mine.clone()).await;
     assert!(refused.contains("only the user writes"), "{refused}");
-    let refused = curator.refused("write_context", mine).await;
-    assert!(refused.contains("other than brief.md"), "{refused}");
+    // Each of these opens `instructions.md` on macOS, whose file system folds case by Unicode's rules.
+    for path in [
+        "instructions.md",
+        "INSTRUCTIONS.md",
+        "inſtructions.md",
+        "inﬆructions.md",
+    ] {
+        let mine = json!({"path": path, "content": "Mine."});
+        let refused = curator.refused("write_context", mine).await;
+        assert!(refused.contains("other than brief.md"), "{refused}");
+    }
+    let board = json!({"path": "noteſ.md", "content": "Mine."});
+    let refused = curator.refused("write_context", board).await;
+    assert!(refused.contains("status board"), "{refused}");
 
     let too_long = "x".repeat(32 * 1024 + 1);
     let (repo, _dir) = repo(&mut client).await;

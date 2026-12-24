@@ -36,20 +36,20 @@ Neither has a close button. The panel still hides, and + still opens Browser, De
 
 The pages are General (name, icon, thread instructions, models), Notifications, Memory, Landing, Access and limits, and Archive and delete. Settings › Orchestrators shows the same sections, apart from memory.
 
-Each control saves as it changes, and a text field as it's left. Text that fails to save stays in its field with the reason, Retry, and Revert, and closing asks before losing it.
+Each control saves as it changes, and a text field as it's left. Leaving the dialog, or that part of Settings, saves a field still being typed in. Text that fails to save stays in its field with the reason, Retry, and Revert, and leaving asks before losing it.
 
 ### An orchestrator has two model settings
 
 Behind `orchestratorModels`, an orchestrator has `runModel` and `childModel`, each a provider instance with an optional model and effort:
 
-- **`runModel`** is what its own run takes on its next message. The run has it from then on, so plxd clears the setting once a turn takes it. A model the user picks in the composer replaces it. If a turn nobody is watching can't start on it, plxd goes on with the model the run had and says so in the transcript.
+- **`runModel`** is what its own run takes on its next message. The run has it from then on, so plxd clears the setting once a turn takes it. A model the user picks in the composer replaces it, and an effort picked alone goes with it. If a turn nobody is watching can't start on it, plxd goes on with the model the run had and says so in the transcript.
 - **`childModel`** is what a new thread starts on when neither the user nor the orchestrator names an account or a model. Unset, the worker default decides, as before.
 
 `orchestrator/update` refuses an instance that isn't there, or for `runModel` one that can't run an orchestrator. An empty `backend` clears either.
 
 ### Thread instructions are a memory file only the user writes
 
-Behind `orchestratorInstructions`, `instructions.md` in an orchestrator's memory says how to work, as the brief says what to do. It's at most 32 KiB, and agents can read it but not write it.
+Behind `orchestratorInstructions`, `instructions.md` in an orchestrator's memory says how to work, as the brief says what to do. It's at most 32 KiB, and agents can read it but not write it, under any spelling the disk takes for the same name.
 
 - Each new thread has all of it in its first message.
 - The orchestrator has it in its system prompt, where it and the brief share 8 KiB, and up to 4 KiB of it in the first message of each new session ([0079](0079-coordinator-continuity.md)). What doesn't fit is cut, with a note of where to read the rest.

@@ -1034,6 +1034,7 @@ export function AgentChat({
               ? { ...box, backend: next.backend, model: next.model, effort: next.effort }
               : box
           }
+          waiting={!!next}
           accountId={next ? undefined : box?.accountId}
           requestUsage={transcript.requestUsage}
           threadUsage={transcript.threadUsage}
