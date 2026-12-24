@@ -51,6 +51,8 @@ async function startEmber(page: Page) {
 
   // The requests above went around the app's state, so it reads them anew.
   await page.reload();
+  // The load event comes before the app takes keys, and a slow machine shows the gap.
+  await expect(page.locator("#sidebar details").filter({ hasText: /^Working/ })).toBeVisible();
   return { request, id, run };
 }
 
