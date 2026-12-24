@@ -127,6 +127,7 @@ import {
   typingModel,
   useCatalog,
   type Catalog,
+  type Instance,
   type Model,
   type NamedModel,
   type Provider,
@@ -795,6 +796,8 @@ const maxFiles = 50;
 const maxThreadRows = 6;
 // The notification of why something wasn't attached, which the next one replaces.
 const attachKey = "composer/attach";
+/** The notice that picking a model changed the access level. */
+const accessKey = "composer/access";
 
 /**
  * `paths` matching `query`: those whose file name starts with it, then those that contain it,
@@ -1248,9 +1251,9 @@ export function Composer({
   const { legacyPlan } = accessPrefs.use();
   const showsPlan = legacyPlan || started?.permission === "plan";
   // An orchestrator's mode isn't a choice here.
-  const permissions = orchestratorMode
-    ? []
-    : (targetBackend?.permissions ?? []).filter((p) => p !== "plan" || showsPlan);
+  const levelsOf = (i: Instance | undefined) =>
+    orchestratorMode ? [] : (i?.permissions ?? []).filter((p) => p !== "plan" || showsPlan);
+  const permissions = levelsOf(targetBackend);
   // A backend that maps no efforts (Cursor) gets none, and shows no effort menu.
   const efforts = targetBackend?.efforts !== false;
   const startedEffort = started?.effort ?? (fresh ? defaults.effort : "high");
@@ -1258,6 +1261,29 @@ export function Composer({
   const effort = pickedEffort ?? startedEffort;
   const wanted = pickedPermission ?? startedPermission;
   const permission = permissions.includes(wanted) ? wanted : "edit";
+  const providerName = (i: Instance) => (i.kind === "acp" ? i.name : kindOf(i.kind).name);
+  // Picks a model. Its provider may lack the access level that's wanted, or have it again, so what
+  // runs without asking changes too, maybe as the menu closes: a notice says so.
+  const pickModel = (picked: Model) => {
+    setModel(picked);
+    const to = instanceOf(picked.provider);
+    const has = levelsOf(to).includes(wanted);
+    const level = has ? wanted : "edit";
+    if (!to || orchestratorMode || level === permission) return;
+    const provider = providerName(to);
+    notify({
+      key: accessKey,
+      tone: has ? "info" : "attention",
+      sticky: false,
+      title: t("Access is now {{level}}", { level: t(accessOptions[level].label) }),
+      body: has
+        ? t("{{provider}} has the level you had before.", { provider })
+        : t("{{provider}} doesn't have {{level}}.", {
+            provider,
+            level: t(accessOptions[wanted].label),
+          }),
+    });
+  };
   // The model's context windows and fast mode, on a plxd that takes them. One the model doesn't
   // offer falls back to its default, and fast mode to off.
   const contexts = (contextAndFast && model?.contexts) || [];
@@ -2445,16 +2471,14 @@ export function Composer({
                 disabled: permissions.includes(p)
                   ? undefined
                   : t("{{provider}} doesn't have this access level", {
-                      provider:
-                        targetBackend!.kind === "acp"
-                          ? targetBackend!.name
-                          : kindOf(targetBackend!.kind).name,
+                      provider: providerName(targetBackend!),
                     }),
                 note: p === "manual" && manualDenied ? t(manualDenials[manualDenied]) : undefined,
               };
             }),
           onChange: (picked) => {
             setPermission(picked);
+            dismiss(accessKey);
             if (run && started && target === backend && picked !== permission)
               onPermission?.(picked);
           },
@@ -2471,7 +2495,7 @@ export function Composer({
           catalog={catalog}
           unavailable={blocked}
           value={model}
-          onChange={setModel}
+          onChange={pickModel}
           access={access}
           locked={optionsDisabled}
         />

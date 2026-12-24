@@ -41,7 +41,21 @@ const seen = (el: HTMLElement) =>
 /** How often a request that couldn't open looks again, in ms. */
 const retryMs = 150;
 /** How long a request that just opened ignores a pointer's clicks, in ms. */
-const freshMs = 300;
+const freshMs = 500;
+/** How far a pointer that's held still drifts, in pixels. */
+const drift = 2;
+
+/** Where the pointer last was, anywhere on the page, for a panel that opens under it. */
+let pointer: { x: number; y: number } | undefined;
+if (typeof window !== "undefined")
+  for (const type of ["pointermove", "pointerdown"] as const)
+    window.addEventListener(
+      type,
+      (e) => {
+        pointer = { x: e.clientX, y: e.clientY };
+      },
+      { capture: true, passive: true },
+    );
 
 /** One that needs an answer and hasn't opened yet. */
 interface Waiting {
@@ -104,11 +118,14 @@ export function Pills({
  * Esc, or its pill: a manual popover, so each tile can have one open, under any menu or dialog. It
  * opens as it arrives, or once what's in its way is gone: a dialog, a menu, another pill's panel, or
  * whatever hides its thread. It opens under a pointer that may be pressing what was there before,
- * so each time it does, it ignores a pointer's clicks for `freshMs`, about the time it takes to see
- * it, and until the pointer moves over it with no button down, or a finger touches it. A panel under
- * a still mouse or a hovering pen gets no pointermove, and a move during a press (a click's drift, a
- * pen's pressure) doesn't count, since the press began on what was there. A key's click (`detail` 0)
- * always goes, since a panel's focus starts on its frame, never on a button.
+ * so each time it does, it ignores a pointer's clicks until all three are so:
+ * - `freshMs` has passed, about the time it takes to see it.
+ * - The pointer came to it: it moved further than `drift` from where it was as the panel opened, with
+ *   no button down, and over the panel. Or a finger touched it.
+ * - The click's run of clicks began on it. The second of a double-click has a `detail` of 2, however
+ *   slow the system lets it be, and its first went to what was there before.
+ * A key's click (`detail` 0) goes at once, since a panel's focus starts on its frame, never on a
+ * button, so a key that's held down presses nothing in it.
  */
 export function Pill({
   name,
@@ -145,9 +162,13 @@ export function Pill({
   const popover = useRef<HTMLDivElement>(null);
   const [onGone] = useState(() => returnFocus);
   const [shown] = useState(() => onShown);
-  // The pointer moved over the panel since it opened, and when that was.
-  const moved = useRef(false);
+  // When the panel opened and where the pointer was, and since then: whether the pointer left that
+  // spot, whether it came over the panel after that, and whether a run of clicks began on the panel.
   const openedAt = useRef(0);
+  const openedFrom = useRef<{ x: number; y: number }>(undefined);
+  const left = useRef(false);
+  const came = useRef(false);
+  const began = useRef(false);
   // What had focus as the panel opened, which gets it back: a manual popover doesn't return it.
   const before = useRef<Element>(null);
   // Before it leaves the page, so focus doesn't fall to the body.
@@ -159,17 +180,15 @@ export function Pill({
   }, [onGone]);
   useLayoutEffect(() => {
     if (!needsAnswer) return;
-    const el = popover.current!;
     const entry = {
       el: section.current!,
       show: () => {
-        el.showPopover();
+        popover.current!.showPopover();
         shown?.();
       },
     };
     row.waiting.add(entry);
     row.held = false;
-    openedAt.current = performance.now();
     openNext(row);
     // Looked at rather than listened for: a dialog that unmounts, a tile that comes to the front,
     // and a menu that closes have no event in common.
@@ -181,19 +200,32 @@ export function Pill({
       clearInterval(timer);
       row.waiting.delete(entry);
       row.held = false;
-      if (row.open === el) row.open = undefined;
       // Once this one is off the page, the next that waits takes its place.
       queueMicrotask(() => openNext(row));
     };
   }, [needsAnswer, row, shown]);
+  // A panel that leaves the page while it's open says nothing of closing, so whatever pill it is, it
+  // stops holding the row, and what waits behind it opens.
+  const hasPanel = !!panel;
+  useLayoutEffect(() => {
+    const el = popover.current;
+    if (!hasPanel || !el) return;
+    return () => {
+      if (row.open !== el) return;
+      row.open = undefined;
+      setOpen(false);
+      queueMicrotask(() => openNext(row));
+    };
+  }, [hasPanel, row]);
   const toggled = (opens: boolean) => {
     const el = popover.current!;
     if (opens) {
       if (row.open !== el) row.open?.hidePopover();
       row.open = el;
       for (const entry of row.waiting) if (entry.el === section.current) row.waiting.delete(entry);
-      moved.current = false;
       openedAt.current = performance.now();
+      openedFrom.current = pointer;
+      left.current = came.current = began.current = false;
       before.current = document.activeElement;
     } else {
       if (row.open === el) row.open = undefined;
@@ -229,6 +261,17 @@ export function Pill({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
+  useEffect(() => {
+    if (!open || !needsAnswer) return;
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons !== 0) return;
+      const from = openedFrom.current;
+      if (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > drift) left.current = true;
+      if (left.current && popover.current?.contains(e.target as Node)) came.current = true;
+    };
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
+    return () => window.removeEventListener("pointermove", onMove, true);
+  }, [open, needsAnswer]);
   useLayoutEffect(() => {
     if (!open || !needsAnswer || !onRoom) return;
     const el = popover.current!;
@@ -283,16 +326,17 @@ export function Pill({
             // Not a menu's own toggle, from inside it.
             if (e.target === e.currentTarget) toggled(e.newState === "open");
           }}
-          onPointerMove={(e) => {
-            if (e.buttons === 0) moved.current = true;
-          }}
-          // A touch is a fresh contact, which can't have been meant for what was there before.
+          // A finger has to come to it.
           onPointerDown={(e) => {
-            if (e.pointerType === "touch") moved.current = true;
+            if (e.pointerType === "touch") came.current = true;
+          }}
+          onMouseDownCapture={(e) => {
+            if (e.detail <= 1) began.current = true;
           }}
           onClickCapture={(e) => {
             if (!needsAnswer || e.detail === 0) return;
-            if (moved.current && e.timeStamp - openedAt.current >= freshMs) return;
+            const seenFor = e.timeStamp - openedAt.current;
+            if (came.current && began.current && seenFor >= freshMs) return;
             e.preventDefault();
             e.stopPropagation();
           }}

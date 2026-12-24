@@ -40,8 +40,8 @@ test("answers an agent's questions from the pill over the composer, and keeps th
   const panel = page.getByRole("group", { name: "Question from the agent" });
   const transcript = page.getByRole("log", { name: "Transcript" });
   const shot = (name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`) });
-  // A new panel ignores a pointer's clicks for 300 ms after it shows (PLX-259).
-  const settle = () => page.waitForTimeout(400);
+  // A new panel ignores a pointer's clicks for 500 ms after it shows (PLX-259).
+  const settle = () => page.waitForTimeout(600);
 
   // It opens by itself, with the first question, and its pill says what it waits on.
   await expect(panel.getByText("Which database should the app use?")).toBeVisible();

@@ -751,22 +751,21 @@ test("an open thread's composer picks within its provider and sends only what ch
   expect(models().textContent).toContain(why);
   const choices = () => [...models().querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
   expect(choices().length).toBeGreaterThan(5);
-  expect(choices().every((c) => c.disabled)).toBe(true);
+  const isOff = (c: HTMLButtonElement) => c.disabled || c.getAttribute("aria-disabled") === "true";
+  expect(choices().every(isOff)).toBe(true);
   expect(models().querySelector('[data-access="plan"]')!.getAttribute("aria-checked")).toBe("true");
   act(() => unmount());
 
   open();
   expect(off("Reasoning effort: Extra high")).toBe(false);
   expect(models().textContent).not.toContain(why);
-  expect(choices().every((c) => !c.disabled)).toBe(true);
+  expect(choices().some(isOff)).toBe(false);
   // The model menu lists only Claude's models; Codex has its button, disabled, saying why.
   const menu = models();
   const listed = [...menu.querySelectorAll<HTMLElement>('ul [role="menuitemradio"]')];
   expect(listed.every((m) => m.textContent?.includes("Claude"))).toBe(true);
-  expect(menu.querySelector<HTMLButtonElement>('button[aria-label="Claude"]')!.disabled).toBe(
-    false,
-  );
-  expect(menu.querySelector<HTMLButtonElement>('button[aria-label="Codex"]')!.disabled).toBe(true);
+  expect(isOff(menu.querySelector('button[aria-label="Claude"]')!)).toBe(false);
+  expect(isOff(menu.querySelector('button[aria-label="Codex"]')!)).toBe(true);
 
   await act(async () =>
     listed.find((m) => m.textContent?.startsWith("Claude Sonnet 5.5"))!.click(),
@@ -916,7 +915,9 @@ test("another provider's model moves an open thread there, with every option and
   const menu = document.getElementById(
     control("Model: Claude Opus 5.5")!.getAttribute("popovertarget")!,
   )!;
-  expect(menu.querySelector<HTMLButtonElement>('button[aria-label="Codex"]')!.disabled).toBe(false);
+  expect(menu.querySelector('button[aria-label="Codex"]')!.hasAttribute("aria-disabled")).toBe(
+    false,
+  );
   act(() => menu.querySelector<HTMLButtonElement>('button[aria-label="Codex"]')!.click());
   const astra = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((m) =>
     m.textContent?.startsWith("GPT-6 Astra"),
@@ -926,7 +927,7 @@ test("another provider's model moves an open thread there, with every option and
   const access = (level: string) =>
     menu.querySelector<HTMLButtonElement>(`[data-access="${level}"]`)!;
   expect(access("edit").getAttribute("aria-checked")).toBe("true");
-  expect(access("plan").disabled).toBe(true);
+  expect(access("plan").getAttribute("aria-disabled")).toBe("true");
   expect(access("plan").parentElement!.title).toBe("Codex doesn't have this access level");
   type("Carry on");
   await act(async () =>

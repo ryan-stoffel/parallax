@@ -20,7 +20,9 @@ import { SKIPPED } from "./Question";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // happy-dom has no popovers.
-HTMLElement.prototype.showPopover = () => {};
+HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+  this.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: "open" }));
+};
 // happy-dom lays nothing out: a tall transcript and short rows, so the virtualized list renders all.
 // The list reads the transcript's height from clientHeight and each row's from offsetHeight.
 Object.defineProperties(HTMLElement.prototype, {
@@ -325,16 +327,23 @@ const done = (...ids: string[]) =>
  * A pointer's click, which has a click count where a key's has none. It comes `at` on the clock of
  * `performance.now`, by default a second from now, well past the time a new card ignores clicks.
  */
-const pointerClick = (el: Element, at = performance.now() + 1000) =>
+const pointerClick = (el: Element, at = performance.now() + 1000, detail = 1) =>
   act(() => {
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail }));
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, detail });
     Object.defineProperty(click, "timeStamp", { value: at });
     el.dispatchEvent(click);
   });
-/** A pointer event on the card's Approve: a mouse's with no button down, unless `init` says. */
+/**
+ * A pointer event on the card's Approve: a mouse's with no button down, some way from the last one,
+ * unless `init` says.
+ */
+let pointerX = 0;
 const pointer = (type: string, init: PointerEventInit = {}) =>
   act(() => {
-    inCard("Approve")!.dispatchEvent(new PointerEvent(type, { bubbles: true, ...init }));
+    inCard("Approve")!.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, clientX: (pointerX += 50), ...init }),
+    );
   });
 
 test("a new card ignores a pointer's click until the pointer hovers over it; a key's click goes at once", () => {
@@ -351,6 +360,7 @@ test("a new card ignores a pointer's click until the pointer hovers over it; a k
   // Nothing looks turned off meanwhile.
   expect(buttons().some((b) => b.disabled)).toBe(false);
   pointer("pointermove");
+  const rest = pointerX;
   pointerClick(inCard("Approve")!);
   expect(answered).toHaveBeenLastCalledWith("a1", "allow");
 
@@ -362,17 +372,29 @@ test("a new card ignores a pointer's click until the pointer hovers over it; a k
   expect(answered).toHaveBeenCalledOnce();
   expect(pinned()!.querySelector("input")).toBeNull();
   // So does one that drifts a pixel while pressed: the press began on the first.
-  pointer("pointerdown", { buttons: 1 });
-  pointer("pointermove", { buttons: 1 });
+  pointer("pointerdown", { buttons: 1, clientX: rest });
+  pointer("pointermove", { buttons: 1, clientX: rest + 1 });
+  pointerClick(inCard("Approve")!);
+  expect(answered).toHaveBeenCalledOnce();
+  // Nor does a hand's drift of a pixel count as coming to it.
+  pointer("pointermove", { clientX: rest + 1 });
   pointerClick(inCard("Approve")!);
   expect(answered).toHaveBeenCalledOnce();
   // A key's click goes at once.
   act(() => inCard("Approve")!.click());
   expect(answered).toHaveBeenLastCalledWith("a2", "allow");
   expect(answered).toHaveBeenCalledTimes(2);
+
+  // The second of a slow double-click whose first was the last card's, even after a move.
+  rerender(show([three], done("a1", "a2")));
+  pointer("pointermove");
+  pointerClick(inCard("Approve")!, undefined, 2);
+  expect(answered).toHaveBeenCalledTimes(2);
+  pointerClick(inCard("Approve")!);
+  expect(answered).toHaveBeenLastCalledWith("a3", "allow");
 });
 
-test("a new card ignores a pointer's click for 300 ms after it shows, even after a hover or a touch; a key's goes at once", () => {
+test("a new card ignores a pointer's click for 500 ms after it shows, even after a hover or a touch; a key's goes at once", () => {
   const answered = vi.fn();
   const show = answeringTo(answered);
   const one = { runId, approval: approval("a1") };
@@ -383,9 +405,9 @@ test("a new card ignores a pointer's click for 300 ms after it shows, even after
   try {
     const rerender = render(show([one, two, three]));
     pointer("pointermove");
-    pointerClick(inCard("Approve")!, 5_299);
+    pointerClick(inCard("Approve")!, 5_499);
     expect(answered).not.toHaveBeenCalled();
-    pointerClick(inCard("Approve")!, 5_300);
+    pointerClick(inCard("Approve")!, 5_500);
     expect(answered).toHaveBeenLastCalledWith("a1", "allow");
 
     // The next, shown at 9 s: a pointer already moving, or a finger, is still too soon for it.
@@ -403,7 +425,7 @@ test("a new card ignores a pointer's click for 300 ms after it shows, even after
     // And a touch goes once the time is up.
     rerender(show([three], done("a1", "a2")));
     pointer("pointerdown", { pointerType: "touch", buttons: 1 });
-    pointerClick(inCard("Approve")!, 9_300);
+    pointerClick(inCard("Approve")!, 9_500);
     expect(answered).toHaveBeenLastCalledWith("a3", "allow");
   } finally {
     clock.mockRestore();
@@ -501,16 +523,18 @@ const pick = async (label: string) => {
   );
   await act(async () => {
     const input = option!.querySelector("input")!;
-    input.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 0 }));
+    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
     input.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
   });
   await settle();
 };
-// A new panel ignores a pointer's clicks until the pointer moves and 300 ms pass, as a card does.
+// A new panel ignores a pointer's clicks until the pointer moves and 500 ms pass, as a card does.
 const seen = async () => {
   await act(async () => {
-    questionPanel()!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 0 }));
-    await new Promise((resolve) => setTimeout(resolve, 320));
+    questionPanel()!.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, buttons: 0, clientX: (pointerX += 50) }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 520));
   });
 };
 

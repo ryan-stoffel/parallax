@@ -1,0 +1,99 @@
+[
+  {
+    "init": {
+      "sessionId": "e2e-approvals-queue",
+      "model": "fake-model"
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 1"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 2"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 3"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 4"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 5"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 6"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 7"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 8"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 9"
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "check 10"
+      }
+    }
+  },
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "awaitApproval",
+  "hang"
+]

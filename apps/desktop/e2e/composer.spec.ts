@@ -159,7 +159,12 @@ test("the pull request under the box is never cut, in any language or width", as
 });
 
 test("several pull requests list on hover, and stay listed on a click or Enter", async () => {
-  const { page } = await thread();
+  const { app, page } = await thread();
+  // Over the transcript, where nothing opens.
+  const away = async () => {
+    const box = (await page.getByRole("log", { name: "Transcript" }).boundingBox())!;
+    await page.mouse.move(box.x + 5, box.y + 5);
+  };
   await page.getByRole("textbox", { name: "Message" }).fill("And the docs");
   await page.keyboard.press("Enter");
   const button = page.getByRole("button", { name: "2 pull requests" });
@@ -169,22 +174,57 @@ test("several pull requests list on hover, and stay listed on a click or Enter",
 
   await button.hover();
   await expect(rows).toHaveText([/^#4568/, /^#4567/]);
-  // Over the line, from the button's left edge.
-  const [at, over] = [(await button.boundingBox())!, (await list.boundingBox())!];
-  expect(over.y + over.height).toBeLessThanOrEqual(at.y);
-  expect(Math.abs(over.x - at.x)).toBeLessThan(2);
   // The pointer can cross to it, and it closes once off both.
   await rows.first().hover();
   await page.waitForTimeout(400);
   await expect(list).toBeVisible();
-  await page.mouse.move(10, 300);
+  await away();
   await expect(list).toBeHidden();
+
+  // Over the line, from the button's left edge where it fits, else to its right edge. This window
+  // fits any display: the list fits beside the button without the sidebar, and not with it.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]!.setContentSize(900, 600),
+  );
+  await expect.poll(() => page.evaluate("innerWidth")).toBe(900);
+  for (const sidebar of [true, false]) {
+    if (!sidebar) await page.getByRole("button", { name: "Hide sidebar" }).click();
+    await expect(page.locator("#sidebar")).toBeVisible({ visible: sidebar });
+    // Once the page has settled around it.
+    await expect(async () => {
+      const x = (await button.boundingBox())!.x;
+      await page.waitForTimeout(100);
+      expect((await button.boundingBox())!.x).toBe(x);
+    }).toPass();
+    await button.hover();
+    await expect(list).toBeVisible();
+    await list.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const [at, over] = [(await button.boundingBox())!, (await list.boundingBox())!];
+    expect(at.x + over.width > 900).toBe(sidebar);
+    expect(over.x).toBeGreaterThanOrEqual(0);
+    expect(over.y).toBeGreaterThanOrEqual(0);
+    expect(over.x + over.width).toBeLessThanOrEqual(900);
+    expect(over.y + over.height).toBeLessThanOrEqual(at.y);
+    const off = sidebar ? over.x + over.width - (at.x + at.width) : over.x - at.x;
+    expect(Math.abs(off)).toBeLessThan(2);
+    await away();
+    await expect(list).toBeHidden();
+  }
+
+  // Esc closes it from the composer, with the pointer still on it.
+  await page.getByRole("textbox", { name: "Message" }).click();
+  await button.hover();
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await away();
 
   // A click keeps it, and Escape closes it.
   await button.hover();
   await expect(list).toBeVisible();
   await button.click();
-  await page.mouse.move(10, 300);
+  await away();
   await page.waitForTimeout(400);
   await expect(list).toBeVisible();
   await page.keyboard.press("Escape");
@@ -279,4 +319,31 @@ test("the model's menu fits a short window, keeps every provider in reach, and s
   await expect(menu).toBeHidden();
   await expect(model(page)).toBeFocused();
   await expect(model(page)).toHaveAttribute("title", /Access: Full access$/);
+
+  // Enter on a model whose provider lacks the level closes the menu, and what it says as the focus
+  // comes back is what the thread now has, as does a notice.
+  await model(page).click();
+  await menu.getByRole("menuitemradio", { name: "Auto", exact: true }).click();
+  await menu.getByRole("searchbox").focus();
+  await page.keyboard.type("Model 0.0");
+  // Off the menu, so nothing else comes under it as the menu closes.
+  await page.mouse.move(box.x - 20, box.y + 20);
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
+  const tooltip = page.locator("[role=tooltip]:popover-open");
+  await expect(tooltip).toHaveText("Model 0.0 · Access: Auto-accept edits");
+  const notices = page.getByRole("region", { name: "Notifications" });
+  await expect(notices).toContainText("Access is now Auto-accept edits");
+  await expect(notices).toContainText("Agent 0 doesn't have Auto.");
+  // The arrows reach the level it lacks, which says why and does nothing.
+  await page.keyboard.press("Enter");
+  await expect(menu.getByRole("searchbox")).toBeFocused();
+  const auto = menu.getByRole("menuitemradio", { name: "Auto", exact: true });
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(auto).toBeFocused();
+  await expect(tooltip).toHaveText("Agent 0 doesn't have this access level");
+  await page.keyboard.press("Enter");
+  await expect(auto).toHaveAttribute("aria-checked", "false");
+  await expect(menu).toBeVisible();
 });
