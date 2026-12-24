@@ -24,17 +24,15 @@ import { flushSync } from "react-dom";
 
 import { msg } from "../i18n";
 import { githubSlug, isFolderName, type FolderListing } from "../preload/bridge";
-import type { Orchestrator, Repo } from "../protocol/generated/protocol";
+import type { Repo } from "../protocol/generated/protocol";
 import { cloneOn, type CloneAsk } from "./clone";
 import { CloneProgress } from "./CloneProgress";
 import { describeError } from "./errors";
 import { localId, type Host } from "./hosts";
 
 import { GitHubLogo } from "./logos";
-import { NewOrchestratorForm } from "./NewOrchestratorForm";
 import { connection, hostIcon } from "./RunTargetMenu";
 
-import type { ThreadsView } from "./threads";
 import { uuidv7 } from "./uuidv7";
 import type { Workspace, WorkspaceSource } from "./WorkspaceMenu";
 
@@ -42,7 +40,7 @@ import type { Workspace, WorkspaceSource } from "./WorkspaceMenu";
 const kbd = "rounded-md bg-selected px-1.5 py-0.5 font-sans text-meta text-foreground";
 
 type Step =
-  | { kind: "menu" | "create" | "clone" | "computer" | "orchestrator" }
+  | { kind: "menu" | "create" | "clone" | "computer" }
   | { kind: "browse"; hostId?: string }
   | { kind: "cloneTo"; slug: string };
 
@@ -52,39 +50,32 @@ type Step =
  */
 type Cloning = { url: string; name: string; slug?: string };
 
-/** Opens the palette, at its menu or straight at Create orchestrator, in `workspace` if given. */
-export type AddDialogHandle = { open: (start?: "orchestrator", workspace?: Workspace) => void };
+/**
+ * Opens the palette at its menu, or straight at `start`, a way to add a repository, and gives
+ * `onAdded` the one it adds.
+ */
+export type AddDialogHandle = {
+  open: (start?: WorkspaceSource, onAdded?: (workspace: Workspace) => void) => void;
+};
 
 /**
- * The sidebar's add palette, a native modal <dialog> laid out like a command palette. Its menu
- * offers New Project (0090), New repository, Local folder, and Clone from GitHub; `open("orchestrator")`
- * starts on Create orchestrator, which New thread's picker opens (0093). New Project hands off to `onNewProject`'s dialog; the rest open a step of their own in the same dialog,
- * and Back returns to the step before. With more than one computer,
- * Local folder first asks which (PLX-769). The first three make or find a repository and
- * register it with its computer's plxd (`repo/add`), then close, or, when Create orchestrator's
- * Workspace menu asked for it, return there with it chosen.
+ * The app's add palette, a native modal <dialog> laid out like a command palette. Its menu
+ * offers New Project (0090), New repository, Local folder, and Clone from GitHub. New Project hands
+ * off to `onNewProject`'s dialog; the rest open a step of their own in the same dialog, and Back
+ * returns to the step before. With more than one computer, Local folder first asks which
+ * (PLX-769). They make or find a repository, register it with its computer's plxd (`repo/add`),
+ * then close. New orchestrator thread's Workspace menu opens it on top of its own dialog (0111).
  */
 export function AddDialog({
   ref,
   hosts,
   unbrowsable,
-  hostId,
-  repos,
-  create,
-  onCreated,
   onNewProject,
 }: {
   ref: Ref<AddDialogHandle>;
   hosts: Host[];
   /** Why Local folder can't browse a computer, by id: offline, or a plxd without `hostFolders`. */
   unbrowsable: ReadonlyMap<string, string>;
-  /** The open host, whose first repository is Create orchestrator's default. */
-  hostId: string;
-  /** The open host's repo entries. */
-  repos: Repo[];
-  /** Creates an orchestrator on the open host. */
-  create: ThreadsView["createOrchestrator"];
-  onCreated: (hostId: string, orchestrator: Orchestrator) => void;
   /** Opens Create Project, or undefined where the open host's plxd makes no Projects. */
   onNewProject?: () => void;
 }) {
@@ -92,36 +83,24 @@ export function AddDialog({
   const [stack, setStack] = useState<Step[]>([{ kind: "menu" }]);
   // A new one each time it closes, so every step opens empty again.
   const [session, setSession] = useState(0);
-  const [workspace, setWorkspace] = useState<Workspace>();
+  const onAdded = useRef<(workspace: Workspace) => void>(undefined);
   const step = stack.at(-1)!;
 
   useImperativeHandle(ref, () => ({
-    open: (start, chosen) => {
+    open: (start, then) => {
+      onAdded.current = then;
       // Rendered before showModal, which focuses the step's autofocus field.
-      flushSync(() => {
-        setStack([{ kind: start ?? "menu" }]);
-        setWorkspace(chosen);
-      });
+      flushSync(() => setStack([{ kind: start ?? "menu" }]));
       dialog.current?.showModal();
     },
   }));
-
-  // Back on Create orchestrator, from its own Workspace's step or on opening there: its name.
-  useEffect(() => {
-    if (step.kind === "orchestrator")
-      dialog.current
-        ?.querySelector<HTMLInputElement>(`input[aria-label=${JSON.stringify(t("Name"))}]`)
-        ?.focus();
-  }, [step.kind]);
 
   const push = (next: Step) => setStack((all) => [...all, next]);
   const back = () =>
     stack.length > 1 ? setStack((all) => all.slice(0, -1)) : dialog.current?.close();
   const added = (hostId: string, repo: Repo) => {
-    const orchestrator = stack.findIndex((s) => s.kind === "orchestrator");
-    if (orchestrator < 0) return dialog.current?.close();
-    setWorkspace({ hostId, repo });
-    setStack((all) => all.slice(0, orchestrator + 1));
+    onAdded.current?.({ hostId, repo });
+    dialog.current?.close();
   };
   const steps = { onBack: back, onAdded: added };
 
@@ -131,7 +110,6 @@ export function AddDialog({
       aria-label={t("New project")}
       onClose={() => {
         setStack([{ kind: "menu" }]);
-        setWorkspace(undefined);
         setSession((n) => n + 1);
       }}
       onMouseDown={closeOnBackdrop}
@@ -182,23 +160,6 @@ export function AddDialog({
             slug: step.slug,
           }}
         />
-      )}
-      {/* Kept while its Workspace's step is open, so what's typed in it stays. */}
-      {stack.some((s) => s.kind === "orchestrator") && (
-        <div hidden={step.kind !== "orchestrator"}>
-          <NewOrchestratorForm
-            key={session}
-            hosts={hosts}
-            hostId={hostId}
-            repos={repos}
-            create={create}
-            chosen={workspace}
-            onChoose={setWorkspace}
-            onAdd={(kind) => push({ kind })}
-            onBack={back}
-            onCreated={onCreated}
-          />
-        </div>
       )}
     </dialog>
   );
@@ -260,9 +221,7 @@ export function CloneDialog({
 
 type StepProps = { onBack: () => void; onAdded: (hostId: string, repo: Repo) => void };
 
-/**
- * What the menu step picks: New Project or a way to add a repository. An orchestrator thread starts from New thread's picker, which opens this palette on its step.
- */
+/** What the menu step picks: New Project or a way to add a repository. */
 type MenuKind = WorkspaceSource | "project";
 
 const menu: {
@@ -344,7 +303,7 @@ function MenuStep({
             list.onKeyDown(e);
             const picked = shown[list.active];
             if (e.key !== "Enter" || !picked) return;
-            // Else the Enter would go on to submit Create orchestrator's form, which it focuses.
+            // Else the Enter would go on to the step it opens.
             e.preventDefault();
             onPick(picked.kind);
           }}

@@ -12,8 +12,10 @@ import type {
   ParallaxBridge,
 } from "../preload/bridge";
 import type {
+  ParallaxEvent,
   AgentOutputItem,
   AgentRun,
+  InboxItem,
   LoggedEvent,
   Orchestrator,
   Repo,
@@ -21,16 +23,20 @@ import type {
 } from "../protocol/generated/protocol";
 import { App } from "./App";
 import { threadTabs } from "./tabState";
+import { pinLayout } from "./pins";
 import { scopeStore } from "./scope";
 import { sectionsStore } from "./Sidebar";
 import { moreShown } from "./SidebarNav";
 import {
   navDefaults,
   pinnedProjects,
+  setSidebarView,
+  sidebarCollapsed,
   sidebarDefaults,
   sidebarMode,
   sidebarNav,
   sidebarPrefs,
+  sidebarView,
 } from "./sidebarPrefs";
 import { fakeWatch } from "./fakeWatch";
 import { projectsBeta } from "./projectList";
@@ -104,6 +110,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now, toFake: ["Date"] });
   request.mockClear();
   localStorage.clear();
+  sidebarView.set("full");
+  sidebarCollapsed.set("hidden");
   sidebarPrefs.set(sidebarDefaults);
   sidebarNav.set(navDefaults);
   // These tests are Traditional's head (0090); one below covers Inbox and Traditional's list (0094).
@@ -140,6 +148,7 @@ beforeEach(() => {
     onConnectNotice: () => () => {},
     onRelayUsage: () => () => {},
     platform: "darwin",
+    command: async () => ({ state: "unavailable", path: "", onPath: true }),
     setThemeSource: vi.fn(),
     connectionState: async (hostId) =>
       states[hostId] ?? { status: "connected", plxd: "0.1.0", protocol: 1, capabilities },
@@ -224,11 +233,6 @@ const crumbs = () =>
     ),
   ];
 const dialog = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="New project"]')!;
-const inDialog = (name: string) =>
-  [...dialog().querySelectorAll("button")].find(
-    (b) => b.textContent === name || b.getAttribute("aria-label") === name,
-  );
-const nameBox = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
 // The main pane's composer, whose editor Tiptap keeps on its element for tests.
 const composer = () =>
   document.querySelector<TiptapEditorHTMLElement>('main [role="textbox"][aria-label="Message"]');
@@ -274,10 +278,14 @@ const openNewOrchestrator = async () => {
   );
   const picker = document.querySelector('dialog[aria-label="New thread in"]')!;
   await click(picker.querySelector('input[type="radio"][value="orchestrator"]'));
-  await click(picker.querySelector('[role="option"]'));
 };
-const workspaceButton = () =>
-  dialog().querySelector('button[aria-haspopup="menu"]')!.getAttribute("aria-label");
+/** New thread's dialog, on its Orchestrator side. */
+const creation = () =>
+  document.querySelector<HTMLDialogElement>('dialog[aria-label="New orchestrator thread"]');
+const nameBox = () =>
+  creation()!.querySelector<HTMLInputElement>('input[placeholder="Orchestrator name"]')!;
+const createButton = () =>
+  creation()!.querySelector<HTMLButtonElement>('button[type="submit"]:not([name])')!;
 
 test("lists plxd's orchestrators as rows, most recently active first, and adds one from orchestrator.created", async () => {
   await renderApp();
@@ -310,28 +318,28 @@ test("Create orchestrator names it after its repository, shows plxd's error, ret
   });
   await renderApp();
   await openNewOrchestrator();
-  expect(dialog().open).toBe(true);
-  // A large name under the orchestrator's icon, then the Workspace: the open host's first
-  // repository.
+  expect(creation()!.open).toBe(true);
+  // Filled in for the repository last used, so Enter alone would create it.
   expect(nameBox().value).toBe("parallax");
-  expect(nameBox().placeholder).toBe("New orchestrator");
-  expect(workspaceButton()).toBe("Workspace: parallax on This Mac");
-  // The orchestrator's model is picked per message (PLX-46), not here.
-  expect(dialog().querySelector('[aria-label^="Model"]')).toBeNull();
+  expect(document.activeElement).toBe(nameBox());
+  expect(creation()!.querySelector('[aria-label="Workspace: parallax on This Mac"]')).toBeTruthy();
+  // This plxd keeps no brief or files for an orchestrator, so neither is asked for.
+  expect(creation()!.querySelector("textarea")).toBeNull();
+  expect(creation()!.textContent).not.toContain("Context");
   typeInto(nameBox(), "");
-  expect(inDialog("Create orchestrator")!.disabled).toBe(true);
+  expect(createButton().disabled).toBe(true);
   typeInto(nameBox(), "parallax");
 
-  await click(inDialog("Create orchestrator"));
-  expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+  await click(createButton());
+  expect(creation()!.querySelector('[role="alert"]')?.textContent).toBe(
     "/src/parallax is not the top folder of a git repository: it has no .git.",
   );
-  expect(dialog().open).toBe(true);
+  expect(creation()!.open).toBe(true);
 
   answers["orchestrator/create"] = (p) => ({
     result: { orchestrator: { ...orchestrator("parallax", "2026-09-29T12:00:00Z"), id: p["id"] } },
   });
-  await click(inDialog("Create orchestrator"));
+  await click(createButton());
   const [first, retry] = calls("orchestrator/create");
   expect(first).toEqual({
     id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7/),
@@ -340,7 +348,7 @@ test("Create orchestrator names it after its repository, shows plxd's error, ret
   });
   expect(retry).toEqual(first);
   expect(hostsOf("orchestrator/create")).toEqual(["local", "local"]);
-  expect(dialog().open).toBe(false);
+  expect([...document.querySelectorAll("dialog")].some((d) => d.open)).toBe(false);
   expect(crumbs()).toEqual(["parallax"]);
   expect(orchestratorRows()).toContain("parallax");
 });
@@ -441,22 +449,21 @@ test("with orchestratorPermission and orchestratorAutonomy, Create orchestrator 
         };
   await renderApp();
   await openNewOrchestrator();
-  expect(modeChoice(dialog())).toEqual([]);
-  expect(dialog().textContent).toContain(
-    "Agents in this orchestrator run commands and edit files without asking.",
-  );
-  const fullAccess = dialog().querySelector<HTMLInputElement>('input[role="switch"]')!;
-  expect(fullAccess.checked).toBe(true);
-  const autonomy = (value: string) =>
-    dialog().querySelector<HTMLInputElement>(
-      `fieldset[aria-label="Autonomy"] input[value="${value}"]`,
-    )!;
-  expect(autonomy("routine").checked).toBe(true);
+  expect(modeChoice(creation()!)).toEqual([]);
+  const fullAccess = creation()!.querySelector<HTMLButtonElement>(
+    '[role="switch"][aria-label="Full access"]',
+  )!;
+  expect(fullAccess.getAttribute("aria-checked")).toBe("true");
+  expect(creation()!.querySelector('[aria-label="Autonomy: Routine"]')).toBeTruthy();
 
-  await click(inDialog("Create orchestrator"));
+  await click(createButton());
   await click(fullAccess);
-  await click(autonomy("ask"));
-  await click(inDialog("Create orchestrator"));
+  await click(
+    [...creation()!.querySelectorAll('[role="menuitemradio"]')].find((b) =>
+      b.textContent?.startsWith("Ask me"),
+    ),
+  );
+  await click(createButton());
   const [first, second] = calls("orchestrator/create");
   expect(first).toEqual({
     id: expect.any(String),
@@ -467,7 +474,7 @@ test("with orchestratorPermission and orchestratorAutonomy, Create orchestrator 
   });
   expect(second).toEqual({ ...first, id: expect.any(String), permission: "auto", autonomy: "ask" });
   expect(second!["id"]).not.toBe(first!["id"]);
-  expect(dialog().open).toBe(false);
+  expect([...document.querySelectorAll("dialog")].some((d) => d.open)).toBe(false);
 });
 
 test("with orchestratorPermission, an orchestrator not in Bypass offers Full access…, a one-way move to Bypass, and one in Bypass offers no mode", async () => {
@@ -660,17 +667,9 @@ const subagent = (id: string, prompt: string, more: Partial<AgentRun> = {}): Age
   orchestratorThread: orchestratorRunId,
   ...more,
 });
-/** Opens a side panel view from its list, as + does. An orchestrator opens the panel on its own tab. */
-async function openView(name: string) {
-  await click(document.querySelector('#side-panel button[aria-label="Open a view"]'));
-  await click(
-    [...document.querySelectorAll("#side-panel nav button")].find((b) =>
-      b.textContent?.startsWith(name),
-    ),
-  );
-}
-const agentRow = (title: string) =>
-  [...document.querySelectorAll('#side-panel [aria-label="Agents"] button')].find((b) =>
+/** A thread's row in the side panel's Threads tab, which an orchestrator opens on. */
+const threadRow = (title: string) =>
+  [...document.querySelectorAll("#side-panel [data-thread]")].find((b) =>
     b.textContent?.startsWith(title),
   );
 
@@ -692,13 +691,19 @@ async function openEmberAsking(
   orchestratorRun: AgentRun | undefined,
   runs: AgentRun[],
   items: Record<string, AgentOutputItem[]>,
+  more: string[] = [],
 ) {
-  capabilities = { orchestrator: {}, approvals: {} };
+  capabilities = {
+    orchestrator: {},
+    approvals: {},
+    ...Object.fromEntries(more.map((name) => [name, {}])),
+  };
   const all = [...(orchestratorRun ? [orchestratorRun] : []), ...runs];
   answers["orchestrator/list"] = () => ({
     result: {
       orchestrators: [
         { ...orchestrator("ember", "2026-09-26T12:00:00Z"), run: orchestratorRun?.id },
+        orchestrator("photon", "2026-09-26T11:00:00Z"),
       ],
       seq: 7,
     },
@@ -730,6 +735,13 @@ async function openEmberAsking(
   };
   answers["agent/approve"] = () => ({ result: { decision: "allowed", by: "user" } });
   await renderApp();
+  // One with a thread at work is in the folded Working section.
+  if (!rowButton("ember"))
+    await click(
+      [...document.querySelectorAll("#sidebar summary")].find((el) =>
+        el.textContent?.startsWith("Working"),
+      ),
+    );
   await openEmber();
 }
 const pinned = () => document.querySelector('main section[aria-label="Approval requests"]');
@@ -737,7 +749,52 @@ const pinnedButton = (name: string) =>
   [...(pinned()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === name);
 const asking = (run: AgentRun): AgentRun => ({ ...run, approvals: true });
 
-test("with approvals, an orchestrator and a subagent started here ask plxd to forward their requests", async () => {
+test("a first message names the provider the orchestrator's settings chose, and isn't sent to another (0112)", async () => {
+  capabilities = { orchestrator: {}, orchestratorModels: {}, providers: {} };
+  const provider = (id: string) => ({
+    instance: { id, kind: id, name: id, enabled: true, args: [], env: [], models: [] },
+    installed: true,
+    models: [],
+    permissions: ["edit"],
+    efforts: true,
+    orchestrator: true,
+  });
+  answers["providers/list"] = () => ({
+    result: { providers: [provider("claude"), provider("codex")] },
+  });
+  answers["accounts/defaults/get"] = () => ({
+    result: { orchestrator: { kind: "subscription", backend: "claude" } },
+  });
+  answers["orchestrator/list"] = () => ({
+    result: {
+      orchestrators: [
+        {
+          ...orchestrator("ember", "2026-09-29T12:00:00Z"),
+          runModel: { backend: "codex", model: "gpt-6-astra", effort: "high" },
+        },
+      ],
+      seq: 7,
+    },
+  });
+  answers["orchestrator/start"] = () => ({
+    error: { code: -32000, message: "Codex isn't signed in", data: { kind: "accountNotFound" } },
+  });
+  await renderApp();
+  await openEmber();
+  type("Add a dark mode");
+  await click(button("Send"));
+  // Claude's account isn't tried with Codex's model.
+  expect(calls("orchestrator/start")).toEqual([
+    expect.objectContaining({
+      model: "gpt-6-astra",
+      effort: "high",
+      account: { kind: "subscription", backend: "codex" },
+    }),
+  ]);
+  expect(composer()!.textContent).toBe("Add a dark mode");
+});
+
+test("with approvals, an orchestrator started here asks plxd to forward its requests", async () => {
   capabilities = { orchestrator: {}, approvals: {} };
   answers["accounts/defaults/get"] = () => ({
     result: { orchestrator: { kind: "subscription", backend: "claude" } },
@@ -747,48 +804,104 @@ test("with approvals, an orchestrator and a subagent started here ask plxd to fo
     started = orchestratorRun(p["runId"] as string, p["prompt"] as string);
     return { result: { run: started } };
   };
-  answers["agent/start"] = (p) => ({
-    result: { run: subagent(p["runId"] as string, p["prompt"] as string) },
-  });
   answers["agent/events"] = serveEvents(() => [started]);
   await renderApp();
   await openEmber();
   type("Add a dark mode");
   await click(button("Send"));
   expect(calls("orchestrator/start")).toEqual([expect.objectContaining({ approvals: true })]);
-
-  await openView("Agents");
-  const box = document.querySelector<HTMLTextAreaElement>(
-    '#side-panel textarea[aria-label="New subagent\'s task"]',
-  )!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-      box,
-      "Bump the version",
-    );
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await click(document.querySelector('#side-panel button[aria-label="Start subagent"]'));
-  expect(calls("agent/start")).toEqual([
-    expect.objectContaining({ prompt: "Bump the version", approvals: true }),
-  ]);
 });
 
-test("a subagent's request is pinned in the orchestrator's chat by name, its row says it waits, and Open its chat goes there", async () => {
+test("an orchestrator's chat is the conversation, with its threads' states and each turn's steps a click away", async () => {
+  capabilities = { orchestrator: {} };
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  const tag = subagent("01a0d391-0000-7000-8000-000000000003", "Tag it", { status: "completed" });
+  const lead = orchestratorRun(orchestratorRunId, "Plan the release");
+  const tool = (callId: string, name: string, output: string): AgentOutputItem[] => [
+    { kind: "toolCall", callId, name, input: {} },
+    { kind: "toolResult", callId, status: "ok", output },
+  ];
+  const launch = (callId: string, run: AgentRun) =>
+    tool(callId, "mcp__plxd__thread_launch", JSON.stringify({ runId: run.id, title: run.prompt }));
+  await openEmberAsking({ ...lead, status: "completed" }, [docs, tag], {
+    [lead.id]: [
+      { kind: "text", text: "Let me look around first." },
+      ...tool("c1", "Bash", "ok"),
+      ...launch("c2", docs),
+      ...launch("c3", tag),
+      { kind: "text", text: "Both are under way." },
+      { kind: "turnFinished" },
+      {
+        kind: "turnStarted",
+        turnId: "w1",
+        wake: true,
+        text: `Parallax, not the user: these threads ended.\n\n- Run ${tag.id} (Tag it): completed. It has committed no changes.`,
+      },
+      { kind: "text", text: "The tag is ready." },
+      { kind: "turnFinished" },
+    ] as AgentOutputItem[],
+  });
+  const log = () => document.querySelector('main [role="log"]')!;
+  const part = (label: string) => log().querySelector(`section[aria-label="${label}"]`)!;
+  expect(log().textContent).toContain("Both are under way.");
+  expect(log().textContent).not.toContain("Let me look around first.");
+  expect(log().textContent).not.toContain("Parallax, not the user");
+  expect(part("Threads started").textContent).toBe("Write the docsWorkingTag itDone");
+  expect(part("Thread updates").textContent).toBe("Tag itFinished");
+  expect(log().textContent).toContain("1 thread working");
+
+  // A turn's steps open in place, and fold away again.
+  const steps = () =>
+    [...log().querySelectorAll<HTMLElement>("button[aria-expanded]")].find((b) =>
+      /steps?$/.test(b.textContent ?? ""),
+    )!;
+  await click(steps());
+  expect(log().textContent).toContain("Let me look around first.");
+  await click(steps());
+  expect(log().textContent).not.toContain("Let me look around first.");
+
+  // One of its threads opens beside the chat.
+  await click(part("Threads started").querySelector("button"));
+  expect(panelThread("Write the docs")).not.toBeNull();
+  expect(log().textContent).toContain("The tag is ready.");
+});
+
+/** The child open in the side panel, by its title. */
+const panelThread = (title: string) =>
+  document.querySelector(`#side-panel section[aria-label="${title}"]`);
+
+test("a child's request is pinned in the orchestrator's chat by name, its row says it waits, and Open its chat opens it in the side panel", async () => {
   const docs = asking(subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs"));
   await openEmberAsking(asking(orchestratorRun(orchestratorRunId, "Plan the release")), [docs], {
     [docs.id]: [bashAsk("s1")],
   });
-  expect(pinned()!.textContent).toContain("Subagent: Write the docs");
+  expect(pinned()!.textContent).toContain("Thread: Write the docs");
   expect(pinned()!.textContent).toContain("git tag v1.2.0");
-  await openView("Agents");
-  expect(agentRow("Write the docs")!.textContent).toContain("Needs approval");
+  expect(threadRow("Write the docs")!.textContent).toContain("Wants to run Bash: git tag v1.2.0");
 
+  // The orchestrator's chat stays in the main pane, and the request is pinned once, in the child's.
   await click(pinnedButton("Open its chat"));
-  expect(crumbs()).toEqual(["ember", "Write the docs"]);
-  // Its own chat pins it as its own.
-  expect(pinned()!.textContent).not.toContain("Subagent:");
-  await click(document.querySelector('[aria-label="Breadcrumb"] button'));
+  expect(crumbs()[0]).toBe("ember");
+  expect(composer()).not.toBeNull();
+  expect(pinned()).toBeNull();
+  const open = panelThread("Write the docs")!;
+  const own = open.querySelector('section[aria-label="Approval requests"]')!;
+  expect(own.textContent).toContain("git tag v1.2.0");
+  expect(own.textContent).not.toContain("Thread:");
+  // Find and the focus after a request go to the chat used last, while it's on screen.
+  const focused = () => document.querySelector("[data-focused]")?.closest("#side-panel");
+  await act(async () =>
+    open.querySelector('[role="log"]')!.dispatchEvent(new Event("pointerdown", { bubbles: true })),
+  );
+  expect(focused()).not.toBeNull();
+  // Behind another tab, its request is pinned in the orchestrator's chat again.
+  await click(document.querySelector("#side-panel-tab-K"));
+  expect(focused()).toBeNull();
+  expect(pinned()!.textContent).toContain("Thread: Write the docs");
+  await click(document.querySelector("#side-panel-tab-O"));
+  expect(pinned()).toBeNull();
+  await click(open.querySelector('[aria-label="Breadcrumb"] button'));
+  expect(panelThread("Write the docs")).toBeNull();
 
   // Answered from the orchestrator's chat, for the subagent's run.
   await click(pinnedButton("Approve"));
@@ -809,7 +922,222 @@ test("a subagent's request is pinned in the orchestrator's chat by name, its row
       },
     }),
   );
-  expect(agentRow("Write the docs")!.textContent).not.toContain("Needs approval");
+  expect(threadRow("Write the docs")!.textContent).not.toContain("Wants to run");
+
+  // Deleted while it's open, as from another window, it gives way to the list, without its row.
+  await click(threadRow("Write the docs"));
+  expect(panelThread("Write the docs")).not.toBeNull();
+  await act(async () =>
+    deliver({
+      type: "event",
+      event: {
+        subscription: "s",
+        seq: 11,
+        time: "",
+        event: { kind: "thread.deleted", runId: docs.id, repo: parallax.id },
+      },
+    }),
+  );
+  expect(panelThread("Write the docs")).toBeNull();
+  expect(document.querySelector('#side-panel [role="searchbox"]')).not.toBeNull();
+  expect(threadRow("Write the docs")).toBeUndefined();
+});
+
+test("the sidebar's stack counts what its threads left unread before the app opened (0113)", async () => {
+  const docs = {
+    ...subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs"),
+    status: "completed",
+  } as AgentRun;
+  const news = (id: string, seenAt?: string) =>
+    ({ id, run: docs.id, kind: "done", text: "done", createdAt: "", seenAt }) as InboxItem;
+  answers["inbox/list"] = (p) => ({
+    result: { items: p["orchestrator"] === "p-ember" ? [news("i-1", "now"), news("i-2")] : [] },
+  });
+  await openEmberAsking(orchestratorRun(orchestratorRunId, "Plan the release"), [docs], {});
+  expect(rowButton("ember").textContent).toContain("1 thread to review");
+  expect(rowButton("photon").textContent).not.toContain("to review");
+
+  // One with no chat yet names its computer on the card that shows on hover.
+  await act(async () => {
+    rowButton("photon")
+      .closest("li")!
+      .dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("This Mac");
+});
+
+test("a paused orchestrator says when it resumes, whatever its threads are doing (0113)", async () => {
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  const lead: AgentRun = {
+    ...orchestratorRun(orchestratorRunId, "Plan the release"),
+    status: "waiting",
+    resumeAt: "2026-09-29T15:00:00Z",
+  };
+  const threads: Thread[] = [{ id: lead.id, repo: parallax.id, createdAt: "2026-09-29T09:00:00Z" }];
+  answers["thread/list"] = () => ({ result: { repos: [parallax], threads, seq: 7 } });
+  for (const [status, kind, says] of [
+    ["completed", "done", "1 thread to review"],
+    ["failed", "failed", "1 thread failed"],
+    ["running", undefined, "1 thread working"],
+  ] as const) {
+    answers["inbox/list"] = (p) => ({
+      result: {
+        items:
+          kind && p["orchestrator"] === "p-ember"
+            ? [{ id: `i-${status}`, run: docs.id, kind, text: "", createdAt: "" }]
+            : [],
+      },
+    });
+    await openEmberAsking(lead, [{ ...docs, status }], {});
+    expect(rowButton("ember").textContent).toMatch(new RegExp(`Resumes .*${says}`));
+    act(() => unmount());
+  }
+});
+
+test("the icon rail's Working has an orchestrator at work, though a thread of its failed (0113)", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  answers["inbox/list"] = (p) => ({
+    result: {
+      items:
+        p["orchestrator"] === "p-ember"
+          ? [{ id: "i-1", run: docs.id, kind: "failed", text: "", createdAt: "" }]
+          : [],
+    },
+  });
+  answers["orchestrator/list"] = () => ({
+    result: {
+      orchestrators: [{ ...orchestrator("ember", "2026-09-29T09:00:00Z"), run: orchestratorRunId }],
+      seq: 7,
+    },
+  });
+  answers["agent/list"] = () => ({
+    result: {
+      runs: [orchestratorRun(orchestratorRunId, "Plan"), { ...docs, status: "failed" }],
+      seq: 7,
+    },
+  });
+  await renderApp();
+  expect(inSidebar("All threads").dataset["detail"]).toContain("Failed");
+  expect(inSidebar("Working").dataset["detail"]).toBe("1 thread");
+});
+
+test("a thread open in the side panel is read while it's in front, not with a dialog over it", async () => {
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  const news = (id: string): InboxItem => ({
+    id,
+    run: docs.id,
+    kind: "done",
+    text: "Write the docs: done",
+    createdAt: "",
+  });
+  answers["inbox/list"] = () => ({ result: { items: [], seq: 7 } });
+  answers["inbox/seen"] = (p) => ({
+    result: { items: (p["items"] as string[]).map((id) => ({ ...news(id), seenAt: "now" })) },
+  });
+  await openEmberAsking(orchestratorRun(orchestratorRunId, "Plan the release"), [docs], {}, [
+    "inbox",
+  ]);
+  await click(threadRow("Write the docs"));
+  const finish = (id: string, seq: number) =>
+    act(async () =>
+      deliver({
+        type: "event",
+        event: {
+          subscription: "s",
+          seq,
+          time: "",
+          project: "p-ember",
+          event: {
+            kind: "inbox.added",
+            item: news(id),
+          },
+        },
+      }),
+    );
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", code: "Comma", metaKey: true })),
+  );
+  await settle();
+  await finish("i-1", 10);
+  // Longer than it takes to read one in front.
+  const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+  await wait();
+  expect(calls("inbox/seen")).toEqual([]);
+  const read = (...items: string[]) =>
+    vi.waitFor(
+      () =>
+        expect(calls("inbox/seen")).toEqual(
+          items.map((id) => ({ orchestrator: "p-ember", items: [id] })),
+        ),
+      { timeout: 3000 },
+    );
+  await click(document.querySelector('[aria-label="Close settings"]'));
+  await read("i-1");
+
+  // Nor with the orchestrator's own settings over it.
+  await click(document.querySelector('[aria-label="Orchestrator settings"]'));
+  expect(document.querySelector("dialog[open]")).not.toBeNull();
+  await finish("i-2", 11);
+  await wait();
+  expect(calls("inbox/seen")).toHaveLength(1);
+  await click(document.querySelector('dialog[open] [aria-label="Close"]'));
+  await read("i-1", "i-2");
+}, 15_000);
+
+test("the count under the chat moves to its threads once, not again when the orchestrator reopens", async () => {
+  const lead = { ...orchestratorRun(orchestratorRunId, "Plan the release"), status: "completed" };
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  await openEmberAsking(lead as AgentRun, [docs], {});
+  const focused = () => document.activeElement?.closest("[data-thread]") ?? null;
+  expect(focused()).toBeNull();
+  await click(
+    [...document.querySelectorAll('main [role="log"] button')].find(
+      (b) => b.textContent === "1 thread working",
+    ),
+  );
+  expect(focused()).toBe(threadRow("Write the docs"));
+  await click(rowButton("photon"));
+  expect(crumbs()).toEqual(["photon"]);
+  await openEmber();
+  expect(threadRow("Write the docs")).toBeDefined();
+  expect(focused()).toBeNull();
+});
+
+test("a permission request whose inbox item gets here first isn't read, while its thread is open", async () => {
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  answers["inbox/list"] = () => ({ result: { items: [], seq: 7 } });
+  answers["inbox/seen"] = () => ({ result: { items: [] } });
+  await openEmberAsking(orchestratorRun(orchestratorRunId, "Plan the release"), [docs], {}, [
+    "inbox",
+  ]);
+  await click(threadRow("Write the docs"));
+  const event = (seq: number, event: ParallaxEvent) =>
+    act(async () =>
+      deliver({
+        type: "event",
+        event: { subscription: "s", seq, time: "", project: "p-ember", event },
+      }),
+    );
+  await event(10, {
+    kind: "inbox.added",
+    item: {
+      id: "i-1",
+      run: docs.id,
+      kind: "needsYou",
+      text: "Write the docs: waiting for permission to use Bash",
+      createdAt: "",
+    },
+  });
+  await event(11, {
+    kind: "agent.output",
+    runId: docs.id,
+    items: [bashAsk("a-1")],
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+  expect(calls("inbox/seen")).toEqual([]);
 });
 
 // The sidebar's orchestrators section (PLX-340).
@@ -850,6 +1178,7 @@ test("Delete… asks first, shows plxd's error in the dialog, then deletes the o
   await click(rowButton("ember"));
   expect(crumbs()).toEqual(["ember"]);
   expect(menuItems("ember").map((b) => b.textContent)).toEqual([
+    "Pin to top",
     "Rename…",
     "Change icon…",
     "Delete…",
@@ -936,6 +1265,143 @@ test("a hidden sidebar peeks from the window's left edge until the pointer leave
   expect(sidebar.dataset["peek"]).toBeUndefined();
   expect(workspace.getAttribute("data-sidebar-open")).toBe("true");
   expect(document.querySelector(".sidebar-peek-edge")).toBeNull();
+});
+
+/** The rail's pinned icons, by name, and its lists. */
+const railPins = () =>
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '#sidebar ul[aria-label="Pinned orchestrator threads"] button[data-row]',
+    ),
+  ].map((b) => b.getAttribute("aria-label"));
+const inSidebar = (label: string) =>
+  document.querySelector<HTMLButtonElement>(`#sidebar button[aria-label="${label}"]`)!;
+
+test("the icon rail shows New thread, the pinned orchestrators, and every other thread in a flyout", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember"]);
+  sidebarView.set("rail");
+  await renderApp();
+  expect(railPins()).toEqual(["ember"]);
+  // Nothing is working, snoozed, or archived, so only All threads has an icon.
+  expect(
+    [...document.querySelectorAll('#sidebar [role="group"][aria-label="Threads"] > button')].map(
+      (b) => b.getAttribute("aria-label"),
+    ),
+  ).toEqual(["All threads"]);
+  await click(inSidebar("ember"));
+  expect(crumbs()).toEqual(["ember"]);
+  expect(inSidebar("ember").getAttribute("aria-current")).toBe("page");
+
+  const flyout = document.querySelector<HTMLElement>("#sidebar .rail-flyout")!;
+  await act(async () => flyout.showPopover());
+  await settle();
+  const titles = () => [...flyout.querySelectorAll("[data-title]")].map((n) => n.textContent);
+  expect(titles()).toEqual(expect.arrayContaining(["ember", "photon"]));
+  typeInto(flyout.querySelector<HTMLInputElement>('input[type="search"]')!, "phot");
+  expect(titles()).toEqual(["photon"]);
+  const count = Number(/^\d+/.exec(inSidebar("All threads").dataset["detail"]!)![0]);
+  expect(flyout.querySelector("h2")!.nextElementSibling!.textContent).toBe(`1 of ${count}`);
+
+  act(() => inSidebar("New thread").click());
+  expect(
+    document.querySelector<HTMLDialogElement>('dialog[aria-label="New thread in"]')?.open,
+  ).toBe(true);
+});
+
+test("Mod+S goes between the full sidebar and the collapsed view last chosen, and Alt+Down moves a rail icon", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember", "local/p-photon"]);
+  await renderApp();
+  const modS = () => pressKey("s", { code: "KeyS", metaKey: true });
+  modS();
+  expect(sidebarView.get()).toBe("hidden");
+  modS();
+  expect(sidebarView.get()).toBe("full");
+  act(() => setSidebarView("rail"));
+  modS();
+  expect(sidebarView.get()).toBe("full");
+  modS();
+  expect(sidebarView.get()).toBe("rail");
+
+  const [first, second] = railPins();
+  act(() => {
+    inSidebar(first!).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }),
+    );
+  });
+  expect(railPins()).toEqual([second, first]);
+});
+
+test("a move on the rail leaves the full sidebar's other pins where they are", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember", "local/p-photon"]);
+  // Another pin between them, which the rail doesn't show.
+  pinLayout.set({ order: ["local/p-ember", "local/other", "local/p-photon", "local/last"] });
+  sidebarView.set("rail");
+  await renderApp();
+  expect(railPins()).toEqual(["ember", "photon"]);
+  act(() => {
+    inSidebar("photon").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }),
+    );
+  });
+  expect(railPins()).toEqual(["photon", "ember"]);
+  expect(pinLayout.get().order).toEqual([
+    "local/p-photon",
+    "local/p-ember",
+    "local/other",
+    "local/last",
+  ]);
+  pinLayout.set({ order: [] });
+});
+
+test("on the rail, / opens All threads, and picked threads get their bar in it", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  withThread();
+  await renderApp();
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  pressKey("/", { code: "Slash" });
+  await settle();
+  const flyout = document.querySelector<HTMLElement>("#sidebar .rail-flyout")!;
+  expect(flyout.getAttribute("aria-label")).toBe("All threads");
+  expect(flyout.querySelector('input[type="search"]')).toBeTruthy();
+  const row = flyout.querySelector<HTMLElement>('[data-kind="thread"] [data-row]')!;
+  await act(async () =>
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true, ctrlKey: true })),
+  );
+  const bars = () => [
+    ...document.querySelectorAll('#sidebar [role="toolbar"][aria-label="Selected threads"]'),
+  ];
+  expect(bars()).toHaveLength(1);
+  expect(flyout.contains(bars()[0]!)).toBe(true);
+});
+
+test("toasts show in the rail's open list, and on the page again once the rail goes with it open", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  await renderApp();
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  pressKey("/", { code: "Slash" });
+  // happy-dom has no popovers, so this is the event a browser sends once the list is open.
+  await act(async () =>
+    document
+      .querySelector("#sidebar .rail-flyout")!
+      .dispatchEvent(Object.assign(new Event("toggle"), { newState: "open" })),
+  );
+  const toasts = () => [
+    ...document.querySelectorAll('#sidebar [role="status"][aria-live="polite"]'),
+  ];
+  const inFlyout = () => toasts().map((n) => n.closest(".rail-flyout") !== null);
+  expect(inFlyout()).toEqual([true]);
+  act(() => setSidebarView("full"));
+  expect(inFlyout()).toEqual([false]);
+  act(() => setSidebarView("rail"));
+  expect(inFlyout()).toEqual([false]);
 });
 
 test("without orchestratorDelete there's no Delete…, and another client's orchestrator.deleted removes the open orchestrator's row and leaves its page", async () => {
@@ -1623,15 +2089,16 @@ test("a row counts unpushed commits for a repo's thread, and none for a thread w
   expect(unpushed("NFA to DFA help")).toBeNull();
 });
 
-test("an orchestrator thread's row shows its integration branch, else its repo's", async () => {
+test("an orchestrator with nothing going on shows its branch where its name says its repo", async () => {
+  sidebarMode.set("inbox");
   const lead = (name: string, extra: Partial<Orchestrator>): Orchestrator => ({
     ...orchestrator(name, "2026-09-29T10:00:00Z"),
     run: `t-${name}`,
     ...extra,
   });
   const orchestrators = [
-    lead("cut", { integrationBranch: "parallax/cut-1a2b3c4d" }),
-    lead("uncut", {}),
+    lead("Parallax", { integrationBranch: "parallax/cut-1a2b3c4d", repoPath: parallax.path }),
+    lead("uncut", { repoPath: parallax.path }),
     lead("notes", { repoPath: "", branch: undefined }),
   ];
   const threads: Thread[] = orchestrators.map((o) => ({
@@ -1642,35 +2109,48 @@ test("an orchestrator thread's row shows its integration branch, else its repo's
   answers["thread/list"] = () => ({ result: { repos: [parallax], threads, seq: 7 } });
   answers["orchestrator/list"] = () => ({ result: { orchestrators, seq: 7 } });
   answers["agent/list"] = () => ({
-    result: { runs: orchestrators.map((o) => orchestratorRun(o.run!, "Plan")), seq: 7 },
+    result: {
+      runs: orchestrators.map((o): AgentRun => ({
+        ...orchestratorRun(o.run!, "Plan"),
+        status: "completed",
+      })),
+      seq: 7,
+    },
   });
   await renderApp();
-  const branchOf = (name: string) =>
-    rowButton(name).querySelector("svg.lucide-git-branch + span")?.getAttribute("title");
-  expect(branchOf("cut")).toBe("parallax/cut-1a2b3c4d");
-  expect(branchOf("uncut")).toBe("main");
-  expect(branchOf("notes")).toBeUndefined();
+  const line = (name: string) => rowButton(name).querySelector("[data-status]")?.textContent;
+  expect(line("Parallax")).toBe("parallax/cut-1a2b3c4d");
+  expect(line("uncut")).toBe("parallax");
+  expect(line("notes")).toBe("No repo");
 });
 
-test("an orchestrator row reads its git status only when its repo is listed", async () => {
-  const listed = { ...orchestrator("parallax", "2026-09-29T10:00:00Z"), run: "r-listed" };
-  const unlisted = { ...orchestrator("photon", "2026-09-29T09:00:00Z"), run: "r-unlisted" };
-  const run = (id: string, project: string): AgentRun => ({
-    ...orchestratorRun(id, "Plan"),
-    project,
-    status: "completed",
-    branch: "main",
-  });
-  answers["orchestrator/list"] = () => ({ result: { orchestrators: [listed, unlisted], seq: 7 } });
+test("an orchestrator at work stays in the list as a stack of its threads, not in Working (0113)", async () => {
+  sidebarMode.set("inbox");
+  const lead = { ...orchestrator("ember", "2026-09-29T09:00:00Z"), run: orchestratorRunId };
+  const threads: Thread[] = [
+    { id: orchestratorRunId, repo: parallax.id, createdAt: "2026-09-29T09:00:00Z" },
+    { id: "t-flaky", repo: parallax.id, createdAt: "2026-09-29T09:00:00Z" },
+  ];
+  answers["thread/list"] = () => ({ result: { repos: [parallax], threads, seq: 7 } });
+  answers["orchestrator/list"] = () => ({ result: { orchestrators: [lead], seq: 7 } });
+  const { project: _, ...plain } = subagent("t-flaky", "Fix the flaky test");
   answers["agent/list"] = () => ({
-    result: { runs: [run("r-listed", listed.id), run("r-unlisted", unlisted.id)], seq: 7 },
-  });
-  answers["agent/gitStatus"] = () => ({
-    result: { branch: "main", changes: 0, upstream: null, ahead: 0, behind: 0 },
+    result: {
+      runs: [
+        orchestratorRun(orchestratorRunId, "Plan"),
+        subagent("t-1", "Write the notes"),
+        subagent("t-2", "Fix the icon"),
+        { ...plain, orchestratorThread: undefined },
+      ],
+      seq: 7,
+    },
   });
   await renderApp();
-  expect(orchestratorRows()).toEqual(["parallax", "photon"]);
-  expect(calls("agent/gitStatus").map((p) => p["runId"])).toEqual(["r-listed"]);
+  const list = document.querySelector('#sidebar ul[aria-label="Threads"]')!;
+  const [stack, ...others] = list.querySelectorAll("li");
+  expect(others).toEqual([]);
+  expect(stack!.querySelector("[data-status]")!.textContent).toBe("2 threads working");
+  expect(stack!.querySelectorAll("[data-card]")).toHaveLength(2);
 });
 
 test("Inbox has a Projects button beside its search and Pull requests in the Profile menu but no Projects drawer, and Traditional lists each orchestrator as a row in its folder with Projects in its head", async () => {
@@ -1692,13 +2172,13 @@ test("Inbox has a Projects button beside its search and Pull requests in the Pro
       s.textContent?.startsWith("Projects"),
     ),
   ).toBe(false);
-  // An orchestrator thread lists by activity as a thread does, on a thread's card: its repo, then
-  // its name, then its branch, with no count of its threads (0093).
+  // An orchestrator thread lists by activity as a thread does, as a stack (0113): its name and age,
+  // then with nothing going on, its repo.
   const rows = () =>
     [...sidebar.querySelectorAll('ul[aria-label="Threads"] li[data-kind="orchestrator"]')].map(
       (li) => li.querySelector("button[data-row]")!.textContent,
     );
-  expect(rows()).toEqual(["parallax3hphotonmain", "No repo3dembermain"]);
+  expect(rows()).toEqual(["photon3hparallax", "ember3dNo repo"]);
   expect(sidebar.querySelector('button[aria-label="New project or repository"]')).not.toBeNull();
   // Inbox's Pull requests and Usage are in the Profile menu, not the footer.
   const menuPages = () =>
@@ -1714,7 +2194,7 @@ test("Inbox has a Projects button beside its search and Pull requests in the Pro
 
   await act(async () => sidebarMode.set("traditional"));
   expect(menuPages()).toEqual([]);
-  // Under its repo's folder, it's the folder's thread row: no first line.
+  // Under its repo's folder, which names the repo, it says its branch.
   expect(rows()).toEqual(["photon3hmain", "ember3dmain"]);
   expect(sidebarButton("Projects")).toBeDefined();
 });

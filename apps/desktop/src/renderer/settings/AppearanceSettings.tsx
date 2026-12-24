@@ -439,6 +439,18 @@ function ChatSettings() {
           panelClassName="min-w-48"
         />
       </Row>
+      <Row
+        title={t("Quiet orchestrator chats")}
+        description={t(
+          "An orchestrator's chat shows only messages, answers, and what its threads are doing. Steps open from each answer.",
+        )}
+      >
+        <Switch
+          label={t("Quiet orchestrator chats")}
+          checked={prefs.quietOrchestrators}
+          onChange={(quietOrchestrators) => setChatPrefs({ quietOrchestrators })}
+        />
+      </Row>
     </Section>
   );
 }
@@ -503,7 +515,7 @@ function SidebarSettings() {
       <Row
         title={t("Working section")}
         description={t(
-          "While a thread is working, list it under Working, above Archived. Off keeps it in the list.",
+          "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.",
         )}
       >
         <Switch

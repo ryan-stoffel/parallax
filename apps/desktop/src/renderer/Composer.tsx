@@ -1017,6 +1017,11 @@ export interface ComposerProps {
    * account.
    */
   started?: Pick<AgentRun, "model" | "effort" | "permission" | "contextWindow" | "fast">;
+  /**
+   * `backend`, and `started`'s model and effort, are ones the orchestrator hasn't moved to yet
+   * (0112). plxd moves it only with a message that names none, so one that names any names all.
+   */
+  waiting?: boolean;
   /** Whether the host's plxd takes a context window and fast mode (`contextAndFast`). */
   contextAndFast?: boolean;
   /**
@@ -1062,6 +1067,8 @@ export interface ComposerProps {
   manualDenied?: keyof typeof manualDenials;
   /** What the empty box says, in place of New thread's or a reply's hint. */
   placeholder?: string;
+  /** Names the box, where more than one is on screen. */
+  label?: string;
   /**
    * The orchestrator's permission mode, where plxd keeps one (0042): every run in the orchestrator
    * runs in it, so it shows in place of Access, and no permission is sent.
@@ -1072,6 +1079,12 @@ export interface ComposerProps {
    * value is added once.
    */
   insert?: string;
+  /**
+   * A message to start from, such as one of an orchestrator's suggestions. Each new object goes in
+   * the box, which takes focus: in place of the last one while the user hasn't changed it, or else
+   * after a blank line under what they typed.
+   */
+  suggest?: { text: string };
   /** Agent text to cite, added at the end of the box as a chip, which takes focus. Each new value is added once. */
   cite?: Citation;
   /** The thread's earlier prompts, oldest first, which Up and Down recall into an empty box. */
@@ -1092,6 +1105,8 @@ export interface ComposerProps {
   attach?: AttachThreads;
   /** What the box starts with, such as a reopened draft (PLX-788). Read once, as it mounts. */
   initial?: ComposerContents;
+  /** Takes focus as it opens, once. */
+  autoFocus?: boolean;
   /** Kept up to date with what the box holds, for its screen to save as a draft as it closes. */
   contents?: RefObject<ComposerContents | undefined>;
   /**
@@ -1150,6 +1165,7 @@ export function Composer({
   footer,
   backend,
   started,
+  waiting,
   contextAndFast,
   hostId: host,
   connected = false,
@@ -1164,13 +1180,16 @@ export function Composer({
   inlineFiles = false,
   manualDenied,
   placeholder: hint,
+  label,
   orchestratorMode,
   insert,
+  suggest,
   cite,
   history = [],
   menus,
   attach,
   initial,
+  autoFocus,
   contents,
   away = false,
   onBack,
@@ -1317,13 +1336,15 @@ export function Composer({
   );
   let options: RunOptions = {};
   // A started run sends only what changed, unless the message goes to another instance.
+  const all = waiting && (model !== startedModel || (efforts && effort !== startedEffort));
   if (run && started && target === backend)
     options = {
-      ...(model?.id && model !== startedModel && { model: model.id }),
-      ...(efforts && effort !== startedEffort && { effort }),
+      ...(model?.id && (all || model !== startedModel) && { model: model.id }),
+      ...(efforts && (all || effort !== startedEffort) && { effort }),
       ...(permission !== startedPermission && { permission }),
       ...(context !== undefined && context !== startedContext && { contextWindow: context }),
       ...(hasFast && fast !== startedFast && { fast }),
+      ...(all && { account }),
     };
   else if (run)
     options = {
@@ -1332,7 +1353,7 @@ export function Composer({
       permission,
       ...(context !== undefined && { contextWindow: context }),
       ...(hasFast && { fast }),
-      ...(target !== backend && { account }),
+      ...((target !== backend || waiting) && { account }),
     };
   if (orchestratorMode) delete options.permission;
   // A Claude thread back from a break past its prompt cache: the next message compacts its context
@@ -2097,7 +2118,7 @@ export function Composer({
       attributes: {
         id: "composer-input",
         role: "textbox",
-        "aria-label": t("Message"),
+        "aria-label": label ?? t("Message"),
         "aria-multiline": "true",
         "aria-placeholder": placeholder,
         "aria-autocomplete": "list",
@@ -2350,9 +2371,9 @@ export function Composer({
   useEffect(() => setNamed(mentionsIn(editor.state.doc)), [editor]);
 
   // A draft New Thread reopens or seeds goes on where its text ends.
-  const startsWithDraft = useRef(newThread && !!initial);
+  const startsFocused = useRef(autoFocus || (newThread && !!initial));
   useEffect(() => {
-    if (startsWithDraft.current) editor.commands.focus("end");
+    if (startsFocused.current) editor.commands.focus("end");
   }, [editor]);
 
   // Run ids are the host's own, so attached threads don't follow a New Thread draft to another
@@ -2444,6 +2465,18 @@ export function Composer({
       .insertContent(project + insert)
       .run();
   }, [insert, editor]);
+
+  const suggested = useRef<string>(undefined);
+  useEffect(() => {
+    if (!suggest) return;
+    const line = { type: "paragraph", content: [{ type: "text", text: suggest.text }] };
+    if (editor.isEmpty || editor.getText() === suggested.current)
+      editor.commands.setContent({ type: "doc", content: [line] });
+    else
+      editor.commands.insertContentAt(editor.state.doc.content.size, [{ type: "paragraph" }, line]);
+    editor.commands.focus("end");
+    suggested.current = suggest.text;
+  }, [suggest, editor]);
 
   useEffect(() => {
     if (!cite) return;

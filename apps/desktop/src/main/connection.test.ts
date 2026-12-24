@@ -427,7 +427,41 @@ test("a watch starts from its snapshot, and resumes after its last seq on a reco
   );
   expect(messages).toHaveLength(heard);
   expect(child().request("events/unsubscribe").params).toEqual({ subscription: "sub-4" });
-  expect(child().request("orchestration/subscribeThread").params).toEqual({ threadId: "t-1" });
+  const fresh = child().request("orchestration/subscribeThread");
+  expect(fresh.params).toEqual({ threadId: "t-1" });
+  child().reply({ id: fresh.id, result: { subscription: "sub-5", snapshot } });
+
+  // So does a plxd updated in the same log, whose snapshots may hold more.
+  child().emit("close", 0, null);
+  vi.advanceTimersByTime(1000);
+  const old = child().request("orchestration/subscribeThread");
+  expect(old.params).toEqual({ threadId: "t-1", afterSeq: 4 });
+  child().reply({
+    id: child().request("initialize").id,
+    result: { ...initialized, logId: "log-2", plxd: "99.0.0" },
+  });
+  child().reply({ id: old.id, result: { subscription: "sub-6" } });
+  expect(child().request("events/unsubscribe").params).toEqual({ subscription: "sub-6" });
+  const updated = child().request("orchestration/subscribeThread");
+  expect(updated.params).toEqual({ threadId: "t-1" });
+  child().reply({ id: updated.id, result: { subscription: "sub-7", snapshot } });
+
+  // One that answers with a snapshot anyway, for a gap too long to replay, isn't asked again.
+  child().emit("close", 0, null);
+  vi.advanceTimersByTime(1000);
+  const far = child().request("orchestration/subscribeThread");
+  expect(far.params).toEqual({ threadId: "t-1", afterSeq: 4 });
+  child().reply({
+    id: child().request("initialize").id,
+    result: { ...initialized, logId: "log-2", plxd: "99.0.1" },
+  });
+  child().reply({
+    id: far.id,
+    result: { subscription: "sub-8", snapshot: { ...snapshot, seq: 200 } },
+  });
+  expect(messages.at(-1)).toMatchObject({ type: "snapshot", snapshot: { seq: 200 } });
+  expect(child().request("orchestration/subscribeThread")).toBe(far);
+  expect(child().request("events/unsubscribe")).toBeUndefined();
 });
 
 test("a disposed connection ends each watch with an error, so its owner opens it again", () => {

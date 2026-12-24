@@ -17,6 +17,36 @@ export function questionOf(item: InboxItem, questions: readonly Question[]): Que
   );
 }
 
+/** The question `run` waits on the user to answer, with the unread item that asks it. */
+export function askedBy(
+  run: string,
+  { items, questions }: Pick<InboxView, "items" | "questions">,
+): { item: InboxItem; question: Question } | undefined {
+  for (const item of items) {
+    if (item.run !== run || item.seenAt || item.kind !== "needsYou") continue;
+    const question = questionOf(item, questions);
+    if (question && question.status !== "answered") return { item, question };
+  }
+  return undefined;
+}
+
+/**
+ * Whether unread `item` still waits on the user, so opening its thread doesn't read it: a question
+ * nobody has answered, or while the run has `asks` permission requests waiting. Anything else that
+ * needed the user, such as a landing, is theirs to look at, and is read once they do.
+ */
+export const waitsOnAnswer = (item: InboxItem, questions: readonly Question[], asks: number) =>
+  item.kind === "needsYou" &&
+  (asks > 0 ||
+    // In the words of plxd's `question.rs`, since its question may not have loaded yet.
+    (/: asks "/.test(item.text) && questionOf(item, questions)?.status !== "answered"));
+
+/** `items` with those plxd marked seen as they now stand. */
+function marked(items: InboxItem[], seen: readonly InboxItem[]): InboxItem[] {
+  const now = new Map(seen.map((i) => [i.id, i]));
+  return items.map((i) => now.get(i.id) ?? i);
+}
+
 export interface InboxView {
   /** Every item, oldest first, read and unread. */
   items: InboxItem[];
@@ -30,7 +60,7 @@ export interface InboxView {
 
 /**
  * An orchestrator's inbox (0043), kept live: `inbox/list`, then the orchestrator's events after its
- * `seq` for `inbox.added`, starting over on `resync`. With `answerable` (the `questions`
+ * `seq` for `inbox.added` and `inbox.seen`, starting over on `resync`. With `answerable` (the `questions`
  * capability), also `question/list`, read again when a Needs you or Decided item arrives. Loads
  * only while `enabled`: connected to a plxd with `inbox`. Key its caller by host and orchestrator.
  */
@@ -72,6 +102,7 @@ export function useInbox(
         if (message.type === "resync") return void load();
         if (message.type !== "event") return;
         const { event } = message.event;
+        if (event.kind === "inbox.seen") return setItems((prev) => marked(prev, event.items));
         if (event.kind !== "inbox.added") return;
         const { item } = event;
         setItems((prev) => (prev.some((i) => i.id === item.id) ? prev : [...prev, item]));
@@ -92,8 +123,7 @@ export function useInbox(
         items: ids,
       });
       if ("error" in answer) return;
-      const marked = new Map(answer.result.items.map((i) => [i.id, i]));
-      setItems((prev) => prev.map((i) => marked.get(i.id) ?? i));
+      setItems((prev) => marked(prev, answer.result.items));
     },
     [hostId, orchestrator],
   );

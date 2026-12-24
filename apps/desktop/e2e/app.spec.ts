@@ -268,15 +268,23 @@ test("creates an orchestrator on a repository it adds, and opens it (PLX-166)", 
   await page.locator("#sidebar").getByRole("button", { name: "New thread", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "New thread in" });
   await picker.locator("fieldset label", { hasText: "Orchestrator" }).click();
-  await picker.getByRole("option", { name: /^New orchestrator thread/ }).click();
-  const dialog = page.getByRole("dialog", { name: "New project" });
+  const dialog = page.getByRole("dialog", { name: "New orchestrator thread" });
+  await dialog.getByLabel("What do you want to work on?").fill("Keep the ember lit");
   await dialog.getByRole("button", { name: /^Workspace/ }).click();
   await page.getByRole("menuitem", { name: "Choose folder…" }).click();
-  // The palette's folder step, opened on the repository itself, adds it.
-  await dialog.getByRole("combobox", { name: "Folder" }).fill(repo + path.sep);
-  await dialog.getByRole("button", { name: /^Add/ }).click();
+  // The add palette opens over it, at its folder step. Opened on the repository itself, it adds it.
+  const palette = page.getByRole("dialog", { name: "New project" });
+  await palette.getByRole("combobox", { name: "Folder" }).fill(repo + path.sep);
+  await palette.getByRole("button", { name: /^Add/ }).click();
+  await expect(palette).toBeHidden();
   await expect(dialog.getByRole("button", { name: /^Workspace: ember on / })).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("ember");
+  const chooser = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "Add context" }).click();
+  await page.getByRole("menuitem", { name: "Add files…" }).click();
+  await (
+    await chooser
+  ).setFiles({ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("Tinder first") });
   await dialog.getByRole("button", { name: "Create orchestrator" }).click();
 
   await expect(dialog).toBeHidden();
@@ -346,9 +354,9 @@ test("chats with the orchestrator, whose transcript outlives a reload and a plxd
 
 test("shows the orchestrator's tasks in its side panel, opens their chats, and marks the orchestrator's wake-up (PLX-47)", async () => {
   // The last test left ember's orchestrator open, interrupted by the restart, with its side panel
-  // on the orchestrator tab.
+  // on Threads.
   const panel = page.getByRole("complementary", { name: "Side panel" });
-  await expect(panel.getByRole("button", { name: /^Orchestrator/ })).toHaveAttribute(
+  await expect(panel.getByRole("button", { name: /^Threads/ })).toHaveAttribute(
     "aria-current",
     "true",
   );
@@ -386,26 +394,26 @@ test("shows the orchestrator's tasks in its side panel, opens their chats, and m
   const tag = working.getByRole("button", { name: /^Tag the release/ });
   await expect(tag).toBeVisible();
 
-  // Its chat, with the orchestrator still open. Stopping it wakes the orchestrator (0025).
+  // It opens in the panel, and the orchestrator's chat stays put. Stopping it wakes the
+  // orchestrator (0025).
   await tag.click();
-  const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
-  await expect(crumbs).toContainText("Tag the release");
-  const transcript = page.getByRole("log", { name: "Transcript" });
-  await expect(transcript.getByText("The fake agent is on it.")).toBeVisible();
-  await page.getByRole("button", { name: "Stop" }).click();
-  await expect(transcript.getByText("Stopped")).toBeVisible();
-  await expect(tag).toBeHidden();
-
-  // The child's strip goes back to the orchestrator.
-  await page
-    .getByRole("region", { name: "Child thread" })
-    .getByRole("button", { name: /^Open parent/ })
-    .click();
-  await expect(crumbs).not.toContainText("Tag the release");
-  await expect(working.getByRole("button", { name: /^Write the changelog/ })).toBeVisible();
+  const thread = panel.getByRole("region", { name: "Tag the release", exact: true });
+  const own = thread.getByRole("log", { name: "Transcript" });
+  const transcript = page.getByRole("main").getByRole("log", { name: "Transcript" });
+  await expect(own.getByText("The fake agent is on it.")).toBeVisible();
   await expect(transcript.getByText("Plan the ember release")).toBeVisible();
-  // Two wake-ups: one for the task's start (0043), and one for the stop.
-  await expect(transcript.getByText("From Parallax: subagents finished").first()).toBeVisible();
+  await thread.getByRole("button", { name: "Stop" }).click();
+  await expect(own.getByText("Stopped")).toBeVisible();
+
+  // Its breadcrumb goes back to the list.
+  await thread.getByRole("button", { name: "Threads", exact: true }).click();
+  await expect(thread).toBeHidden();
+  await expect(tag).toBeHidden();
+  await expect(working.getByRole("button", { name: /^Write the changelog/ })).toBeVisible();
+  // plxd told the orchestrator of the task's start (0043), which its chat says in a line.
+  const updates = transcript.getByRole("region", { name: "Thread updates" });
+  await expect(updates.first()).toContainText("Write the changelog");
+  await expect(updates.first()).toContainText("Started");
 });
 
 test("starts a thread in the repository's current checkout, on its branch, with no worktree", async () => {

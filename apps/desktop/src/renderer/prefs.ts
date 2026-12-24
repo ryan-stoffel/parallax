@@ -131,14 +131,49 @@ export type ChatPrefs = {
   math: boolean;
   /** Which of the agent's tool calls a transcript shows (`shownRows`). */
   toolCalls: ToolCallVisibility;
+  /**
+   * Whether an orchestrator's chat shows only the conversation and what it's doing (0112). Off, it
+   * shows its work as `toolCalls` has it.
+   */
+  quietOrchestrators: boolean;
 };
 
-export const chatDefaults: ChatPrefs = { richComposer: true, math: true, toolCalls: "showAll" };
+export const chatDefaults: ChatPrefs = {
+  richComposer: true,
+  math: true,
+  toolCalls: "showAll",
+  quietOrchestrators: true,
+};
 
 export const chatPrefs = stored("parallax.chat", chatDefaults, merged);
 
 export const setChatPrefs = (change: Partial<ChatPrefs>) =>
   chatPrefs.set({ ...chatPrefs.get(), ...change });
+
+/** What an orchestrator and its threads can notify the user of (0112). */
+export type OrchestratorAlert = "needsYou" | "done" | "failed";
+
+/**
+ * The notifications the user turned off for one orchestrator and its threads, on this computer, by
+ * `hostId/orchestratorId`. The rest follow Settings > General, as every thread's do.
+ */
+export const quietOrchestrators = stored<Record<string, OrchestratorAlert[]>>(
+  "parallax.quietOrchestrators",
+  {},
+  merged,
+);
+
+/** Whether `orchestrator`, `hostId/orchestratorId`, notifies the user of `alert`. */
+export const alertsOf = (orchestrator: string | undefined, alert: OrchestratorAlert) =>
+  !orchestrator || !quietOrchestrators.get()[orchestrator]?.includes(alert);
+
+export function setAlert(orchestrator: string, alert: OrchestratorAlert, on: boolean) {
+  const all = quietOrchestrators.get();
+  const off = (all[orchestrator] ?? []).filter((a) => a !== alert);
+  const { [orchestrator]: _, ...others } = all;
+  const next = on ? off : [...off, alert];
+  quietOrchestrators.set(next.length ? { ...others, [orchestrator]: next } : others);
+}
 
 /** What a new orchestrator's form starts with, kept on this computer. */
 export type OrchestratorPrefs = {

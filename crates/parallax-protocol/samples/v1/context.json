@@ -197,6 +197,43 @@
   },
   {
     "jsonrpc": "2.0",
+    "id": 31,
+    "method": "context/addFile",
+    "params": {
+      "project": "01a0d349-6e00-7c9e-80e2-0426486a8cae",
+      "upload": "/home/ryan/.parallax/uploads/01a0d34b-0000-7000-8000-000000000002/spec.pdf",
+      "path": "design/spec.pdf"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 31,
+    "result": {
+      "file": {
+        "path": "files/design/spec.pdf",
+        "size": 4096,
+        "modifiedAt": "2026-09-24T12:00:00Z"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "method": "context/removeFile",
+    "params": {
+      "project": "01a0d349-6e00-7c9e-80e2-0426486a8cae",
+      "path": "files/design/spec.pdf"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "result": {
+      "files": []
+    }
+  },
+  {
+    "jsonrpc": "2.0",
     "method": "events/event",
     "params": {
       "subscription": "01a0d34a-5860-7ee2-a66a-aef2367abe02",

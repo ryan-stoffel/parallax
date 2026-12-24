@@ -57,8 +57,8 @@ use parallax_protocol::{
     AccountChoice, AccountId, AgentApprovalAnswer, AgentApprovalBy, AgentApprovalDecision,
     AgentApproveParams, AgentApproveResult, AgentBackgroundTask, AgentFailureKind, AgentOutcome,
     AgentOutputItem, AgentPermission, AgentRun, ApprovalId, DiffSummary, ErrorKind, GitStatus,
-    ImageId, InboxKind, OrchestratorSessionEnd, ParallaxEvent, PromptImage, QueueResult,
-    QueuedMessage, Role, RunId, ScopeId, TurnId, WakeReason,
+    ImageId, InboxItemId, InboxKind, OrchestratorSessionEnd, ParallaxEvent, PromptImage,
+    QueueResult, QueuedMessage, Role, RoleModel, RunId, ScopeId, TurnId, WakeReason,
 };
 use parallax_store::{
     QueuedRow, Run as RunRow, RunAccept, SessionModelUsage, StoredImage, Worktree,
@@ -84,7 +84,7 @@ use super::{Place, Prepared, RunOptions, prepare, store, store_error};
 use crate::backend::{
     AccountRef, Answer, AnswerError, ApprovalRequest, Backend, Credential, Decision, Event,
     EventStream, Failure, FailureKind, FollowUp, ModelUsage, Outcome, Resume, Run, RunRequest,
-    SendError, ThreadTools, Usage, WorkerSandbox, is_compact,
+    SendError, ThreadTools, Usage, WorkerSandbox, is_command, is_compact,
     run_temp::{self, RunTemp},
 };
 use crate::routing;
@@ -395,6 +395,30 @@ struct QueuedExtra {
     held: bool,
 }
 
+/// An orchestrator's `runModel` (0112) that a turn is about to take: as stored, to clear just
+/// that, and as it reads.
+struct Chosen {
+    stored: String,
+    model: RoleModel,
+}
+
+impl Chosen {
+    /// Fills in what `queued` leaves out: all of it, or all but an effort of its own.
+    fn onto(&self, queued: &mut Queued) {
+        queued.account = Some(AccountChoice::Subscription {
+            backend: self.model.backend.clone(),
+        });
+        queued.options.model.clone_from(&self.model.model);
+        queued.options.effort = queued.options.effort.or(self.model.effort);
+    }
+}
+
+/// Whether `queued` says itself what the run goes on with, over the orchestrator's `runModel`. An
+/// effort alone doesn't: it goes with that model, as it does in `orchestrator/start`.
+fn names_model(queued: &Queued) -> bool {
+    queued.account.is_some() || queued.options.model.is_some()
+}
+
 impl Queued {
     fn row(&self, held: bool) -> QueuedRow {
         let extra = QueuedExtra {
@@ -542,6 +566,8 @@ struct Setup {
     thread_tools: Option<ThreadTools>,
     thread: bool,
     instructions: Option<String>,
+    /// What the user gave the orchestrator, as `instructions` says it (0111).
+    given: Option<String>,
 }
 
 #[derive(Default)]
@@ -608,6 +634,8 @@ pub(super) struct Actor {
     resumes: Resumes,
     /// The permission requests its CLIs asked (PLX-222).
     approvals: Approvals,
+    /// The inbox item each waiting request added, for a child, which is seen once it's answered.
+    approval_items: HashMap<ApprovalId, InboxItemId>,
     /// The permission requests plxd asked for computer use (PLX-897), which `agent/approve`
     /// answers here rather than in the CLI: each one's app and the `computer/ask`s waiting on it.
     computer_asks: HashMap<ApprovalId, ComputerAsk>,
@@ -634,6 +662,8 @@ pub(super) struct Actor {
     /// Whether an orchestrator's provider compacted its session since its last turn began, so the
     /// next one carries the orchestrator's state again (PLX-937). Lost on a restart.
     compacted: bool,
+    /// What the user gave the orchestrator (0111), as its live CLI last heard it.
+    given: Option<String>,
 }
 
 impl Actor {
@@ -679,6 +709,7 @@ impl Actor {
             wakes: Wakes::default(),
             resumes: Resumes::default(),
             approvals: Approvals::default(),
+            approval_items: HashMap::new(),
             computer_asks: HashMap::new(),
             computer_answers: HashMap::new(),
             pr_calls: HashSet::new(),
@@ -687,6 +718,7 @@ impl Actor {
             parallax_turns: HashSet::new(),
             hidden_turns: HashSet::new(),
             compacted: false,
+            given: None,
         }
     }
 
@@ -914,14 +946,15 @@ impl Actor {
     }
 
     /// Adds an item about this run to its project's inbox (PLX-401, 0043).
-    async fn inbox(&self, kind: InboxKind, text: String) {
-        crate::methods::inbox::add(&self.daemon, self.project, self.id, kind, text).await;
+    async fn inbox(&self, kind: InboxKind, text: String) -> Option<InboxItemId> {
+        crate::methods::inbox::add(&self.daemon, self.project, self.id, kind, text).await
     }
 
-    /// Adds a child's permission request for `tool` to its project's inbox as `needsYou` (0031).
-    /// An orchestrator asks in its own transcript, so its request only brings its archived thread
-    /// back into the list (0093).
-    async fn inbox_approval(&self, tool: &str) {
+    /// Adds a child's permission request `approval_id` for `tool` to its project's inbox as
+    /// `needsYou` (0031), until [`Self::resolve_approval`] marks it seen. An orchestrator asks in
+    /// its own transcript, so its request only brings its archived thread back into the list
+    /// (0093).
+    async fn inbox_approval(&mut self, approval_id: ApprovalId, tool: &str) {
         if self.is_orchestrator() {
             let (id, reason) = (self.id, WakeReason::NeedsYou { run: self.id });
             let woken = store(&self.daemon, move |db| {
@@ -932,9 +965,13 @@ impl Actor {
                 warn!(run = %self.id, %error.message, "could not wake the orchestrator's thread");
             }
         } else if self.is_child().await {
+            // The request first, so no client sees the item with nothing waiting and reads it.
+            self.flush().await;
             let task = wake::task(&self.row.fields.prompt);
-            let text = format!("{task}: waiting for permission to use {tool}");
-            self.inbox(InboxKind::NeedsYou, text).await;
+            let text = crate::methods::inbox::request_text(&task, tool);
+            if let Some(item) = self.inbox(InboxKind::NeedsYou, text).await {
+                self.approval_items.insert(approval_id, item);
+            }
         }
     }
 
@@ -1156,6 +1193,7 @@ impl Actor {
         delivery: Delivery,
     ) -> Result<AgentRun, ErrorObject> {
         let (turn_id, from) = (message.turn_id, message.from);
+        let chooses = self.is_orchestrator() && names_model(&message) && !self.has_turn(turn_id);
         if let Some(from) = from {
             self.senders.insert(turn_id, from);
         }
@@ -1168,6 +1206,10 @@ impl Actor {
         let answer = self.send(message, delivery).await;
         if answer.is_err() && from.is_some() {
             self.senders.remove(&turn_id);
+        }
+        // Its own model or account is newer than what the orchestrator had waiting (0112).
+        if chooses && self.has_turn(turn_id) {
+            self.clear_run_model(None).await;
         }
         // Only the user's own message resets the count and ends a pause (0025): a child's
         // `thread_send` (with `from`) leaves them, so a loop still reaches the cap.
@@ -2035,7 +2077,8 @@ impl Actor {
         self.approvals
             .add(request.approval_id, true, &request.input);
         self.push(convert::approval_requested(&request)).await;
-        self.inbox_approval("computer use").await;
+        self.inbox_approval(request.approval_id, "computer use")
+            .await;
         self.flush().await;
         resolution
     }
@@ -2089,6 +2132,9 @@ impl Actor {
         let item = convert::approval_resolved(approval_id, &resolution);
         if self.approvals.resolve(approval_id, resolution) {
             self.push(item).await;
+        }
+        if let Some(item) = self.approval_items.remove(&approval_id) {
+            crate::methods::inbox::settle(&self.daemon, self.project, item).await;
         }
     }
 
@@ -2157,6 +2203,14 @@ impl Actor {
         if delivery != Delivery::Queue {
             return self.steer(queued, delivery == Delivery::Restart).await;
         }
+        // The turn it starts takes the orchestrator's `runModel` (0112). One that waits goes as it
+        // was sent, and takes what is chosen once it starts its turn.
+        let chosen = self.chosen(&queued).await;
+        let sent = chosen.as_ref().map(|chosen| {
+            let sent = queued.clone();
+            chosen.onto(&mut queued);
+            sent
+        });
         let restarting = self.live.is_some() && self.restarting(&queued).await;
         // An idle session that can't take it ends now, and it starts the next process at once,
         // as it would if the session had already gone.
@@ -2173,21 +2227,32 @@ impl Actor {
         if self.live.is_some()
             && (!self.live_open() || restarting || self.in_flight > 0 || !self.queued.is_empty())
         {
-            return self.queue(queued).await;
+            return self.queue(sent.unwrap_or(queued)).await;
         }
         if self.live.is_some() {
             match self.hand_over(&queued).await? {
                 Ok(seen) => {
                     self.handed_over(queued, seen).await;
+                    self.took(chosen).await;
                     return self.snapshot();
                 }
                 Err(SendError::IdConflict) => return Err(id_conflict(turn_id)),
                 // A backend that takes no messages while it runs gets this one once it's done.
-                Err(SendError::Unsupported) => return self.queue(queued).await,
+                Err(SendError::Unsupported) => return self.queue(sent.unwrap_or(queued)).await,
                 // The CLI is exiting: let the run finish, then resume it with the message.
                 Err(SendError::Finished) => self.drain().await,
             }
         }
+        let answer = self.resume_with(queued).await;
+        // One that didn't start leaves it for a retry.
+        if self.turns.contains_key(&turn_id) {
+            self.took(chosen).await;
+        }
+        answer
+    }
+
+    /// [`Self::resume`] with `queued`.
+    async fn resume_with(&mut self, queued: Queued) -> Result<AgentRun, ErrorObject> {
         let Queued {
             turn_id,
             text,
@@ -2202,6 +2267,99 @@ impl Actor {
         let changes = self.changes(options);
         self.resume(turn_id, text, images, attachments, changes, account)
             .await
+    }
+
+    /// [`Self::resume_with`] for a message nobody is there to send again: a waiting one, or
+    /// plxd's own. It takes the orchestrator's `runModel` (0112), and when no CLI starts on that,
+    /// goes without it, which the transcript says.
+    async fn resume_unattended(&mut self, queued: Queued) -> Result<AgentRun, ErrorObject> {
+        let Some(chosen) = self.chosen(&queued).await else {
+            return self.resume_with(queued).await;
+        };
+        let turn_id = queued.turn_id;
+        let mut filled = queued.clone();
+        chosen.onto(&mut filled);
+        let answer = self.resume_with(filled).await;
+        if self.turns.contains_key(&turn_id) {
+            self.took(Some(chosen)).await;
+            return answer;
+        }
+        let why = match answer {
+            Err(error) => error.message,
+            Ok(_) => self.row.state.error.clone().unwrap_or_default(),
+        };
+        let backend = chosen.model.backend.clone();
+        warn!(run = %self.id, %backend, %why, "an orchestrator couldn't move to the model chosen for it");
+        let answer = self.resume_with(queued).await;
+        // It starts without it, so the choice is what failed: cleared, or every later turn would
+        // try it first. Otherwise something else did, and it waits for the next message.
+        if self.turns.contains_key(&turn_id) {
+            self.took(Some(chosen)).await;
+            self.push(AgentOutputItem::Warning {
+                detail: format!(
+                    "This orchestrator couldn't move to the model chosen in its settings, so it \
+                     goes on with the one it had: {why}"
+                ),
+            })
+            .await;
+        }
+        answer
+    }
+
+    /// Whether message `turn_id` was sent to a CLI, or waits for one.
+    fn has_turn(&self, turn_id: TurnId) -> bool {
+        self.turns.contains_key(&turn_id)
+            || self.queued.iter().any(|queued| queued.turn_id == turn_id)
+    }
+
+    /// The orchestrator's `runModel` (0112), for the turn `queued` starts. `None` for any other
+    /// run, one another run replaced, a message that names a model or account of its own, and a
+    /// `/compact`, which would have nothing to compact on another backend.
+    async fn chosen(&self, queued: &Queued) -> Option<Chosen> {
+        if !self.is_orchestrator()
+            || names_model(queued)
+            || is_compact(&queued.text, &queued.images)
+        {
+            return None;
+        }
+        let (id, project) = (self.id, self.project.into());
+        let stored = store(&self.daemon, move |db| {
+            let row = db
+                .get_orchestrator(project)
+                .map_err(|error| store_error(&error))?;
+            let Some(stored) = row.and_then(|row| row.run_model) else {
+                return Ok(None);
+            };
+            let current = super::orchestrator::orchestrator_of(db, project)?;
+            Ok((current == Some(id)).then_some(stored))
+        })
+        .await;
+        let stored = stored.unwrap_or_else(|error| {
+            warn!(run = %self.id, error = %error.message, "could not read the model chosen for an orchestrator");
+            None
+        })?;
+        let model = crate::store::role_model(Some(&stored))?;
+        Some(Chosen { stored, model })
+    }
+
+    /// Clears the `runModel` a turn took: the run has it now (0112).
+    async fn took(&self, chosen: Option<Chosen>) {
+        if let Some(chosen) = chosen {
+            self.clear_run_model(Some(chosen.stored)).await;
+        }
+    }
+
+    /// [`super::orchestrator::clear_run_model`]. A failure leaves it for the next message, which
+    /// moves the run to what it already has.
+    async fn clear_run_model(&self, taken: Option<String>) {
+        let project = self.project.into();
+        let cleared = store(&self.daemon, move |db| {
+            super::orchestrator::clear_run_model(db, project, taken.as_deref())
+        })
+        .await;
+        if let Err(error) = cleared {
+            warn!(run = %self.id, error = %error.message, "could not clear the model an orchestrator took");
+        }
     }
 
     /// `agent/send` with `delivery: steer`, and `queue/steer`: `queued` goes into the turn running
@@ -2313,19 +2471,31 @@ impl Actor {
         // A turn a shared thread can't start takes no checkpoint (0063).
         self.admit_shared().await?;
         self.checkpoint_before_turn().await;
+        let mut given = None;
         if self.is_orchestrator() && !self.busy() {
             let project = super::integration(&self.daemon, self.project).await?;
             if let Some(project) = project {
-                self.orchestrator_setup(project.repo_path.as_deref().map(Path::new))
+                let setup = self
+                    .orchestrator_setup(project.repo_path.as_deref().map(Path::new))
                     .await
                     .map_err(|why| ErrorObject::parallax(ErrorKind::WorktreeFailed, why))?;
+                given = Some(setup.given);
             }
         }
+        // A command has to come first in its message, so the next one carries the notes instead.
+        let command = is_command(&queued.text);
+        let given = given.filter(|now| *now != self.given && !command);
         let (mut follow_up, seen) = queued
             .follow_up(&self.daemon, self.id, self.project)
             .await?;
         let compacted = self.compacted;
-        follow_up.text = self.after_compaction(follow_up.text).await;
+        if !command {
+            follow_up.text = self.after_compaction(follow_up.text).await;
+        }
+        if let Some(now) = &given {
+            let note = super::orchestrator::given_again(now.as_deref());
+            follow_up.text = format!("{note}\n\n{}", follow_up.text);
+        }
         // A new model or mode the session takes on this turn ([`Actor::restarting`]), which the
         // run keeps once the CLI has the message.
         let mut changes = self.changes(queued.options.clone());
@@ -2340,6 +2510,11 @@ impl Actor {
         };
         // The next turn carries the note instead.
         self.compacted |= compacted && sent.is_err();
+        if let Some(now) = given
+            && sent.is_ok()
+        {
+            self.given = now;
+        }
         if sent.is_ok()
             && changes != RunOptions::default()
             && let Some((_, backend)) = self
@@ -2487,9 +2662,13 @@ impl Actor {
             self.send_queued().await;
         }
         while self.in_flight == 0 && self.live_open() {
-            let Some(next) = self.queued.front().cloned() else {
+            let Some(mut next) = self.queued.front().cloned() else {
                 break;
             };
+            let chosen = self.chosen(&next).await;
+            if let Some(chosen) = &chosen {
+                chosen.onto(&mut next);
+            }
             if self.restarting(&next).await {
                 // It needs a new process: the idle session goes, then it starts one.
                 if !self.busy() {
@@ -2507,6 +2686,7 @@ impl Actor {
                 Ok(Ok(seen)) => {
                     self.queued.pop_front();
                     self.handed_over(next, seen).await;
+                    self.took(chosen).await;
                     self.save_queue().await;
                     continue;
                 }
@@ -2532,22 +2712,8 @@ impl Actor {
             let Some(next) = self.queued.pop_front() else {
                 return;
             };
-            let Queued {
-                turn_id,
-                text,
-                images,
-                attachments,
-                options,
-                account,
-                from: _,
-                parallax: _,
-                hidden: _,
-            } = next;
-            let changes = self.changes(options);
-            let why = match self
-                .resume(turn_id, text, images, attachments, changes, account)
-                .await
-            {
+            let turn_id = next.turn_id;
+            let why = match self.resume_unattended(next).await {
                 Ok(_) if self.live.is_some() => None,
                 Ok(_) => Some(
                     self.row
@@ -2867,11 +3033,11 @@ impl Actor {
         if let Some(reason) = epoch_end {
             self.end_epoch(reason).await;
         }
-        if session_id.is_some() {
-            sent = self.after_compaction(sent).await;
-        } else {
+        if session_id.is_none() {
             // A new session starts from the packet, which has it all.
             self.compacted = false;
+        } else if !is_command(&text) {
+            sent = self.after_compaction(sent).await;
         }
         let message = text;
         let opening = self.opening(session_id, from, sent, &prepared).await;
@@ -2986,22 +3152,25 @@ impl Actor {
         Ok((prepared, repo_path, epoch_end))
     }
 
-    /// [`Self::resume`] with plxd's own `text` alone, as a wake-up's or a resume's turn: no images,
-    /// threads, or changes, on the account the run's session is on.
+    /// [`Self::resume`] with plxd's own `text` alone, as a wake-up's or a resume's turn: no images
+    /// or threads, on the account the run's session is on, or for an orchestrator, what was chosen
+    /// for it since (0112).
     pub(super) async fn resume_text(
         &mut self,
         turn_id: TurnId,
         text: String,
     ) -> Result<AgentRun, ErrorObject> {
-        let changes = RunOptions::default();
-        self.resume(
+        self.resume_unattended(Queued {
             turn_id,
             text,
-            Vec::new(),
-            Attachments::default(),
-            changes,
-            None,
-        )
+            images: Vec::new(),
+            attachments: Attachments::default(),
+            options: RunOptions::default(),
+            account: None,
+            from: None,
+            parallax: true,
+            hidden: false,
+        })
         .await
     }
 
@@ -3513,6 +3682,7 @@ impl Actor {
             thread_tools,
             thread,
             instructions,
+            given,
         } = match setup {
             Ok(setup) => setup,
             Err(message) => {
@@ -3550,6 +3720,7 @@ impl Actor {
                 // The session outlives its turns until it is released (0060).
                 started.run.hold(true);
                 self.live = Some(Live::new(started.run, started.events, temp));
+                self.given = given;
                 self.daemon.agents.running.fetch_add(1, Ordering::Relaxed);
                 // The prompt's turn.
                 self.in_flight = 1;
@@ -3602,6 +3773,7 @@ impl Actor {
             thread_tools: Some(self.thread_tools()?),
             thread: true,
             instructions,
+            given: None,
         })
     }
 
@@ -3672,6 +3844,9 @@ impl Actor {
                 .map_err(|error| format!("could not make the orchestrator's folder: {error}"))?;
             path
         };
+        let start = crate::context::memory::start(&self.daemon, self.project)
+            .await
+            .map_err(|error| error.message)?;
         Ok(Setup {
             cwd,
             sandbox: None,
@@ -3682,8 +3857,10 @@ impl Actor {
             instructions: Some(super::orchestrator::instructions(
                 repo.map(|repo| repo.to_string_lossy()).as_deref(),
                 autonomy,
+                &start,
                 self.standing_instructions().await?.as_deref(),
             )),
+            given: super::orchestrator::given(&start),
         })
     }
 
@@ -3919,7 +4096,8 @@ impl Actor {
                 self.approvals
                     .add(request.approval_id, offers_always, &request.input);
                 self.push(convert::approval_requested(request)).await;
-                self.inbox_approval(&request.tool_name).await;
+                self.inbox_approval(request.approval_id, &request.tool_name)
+                    .await;
             }
             Event::ApprovalWithdrawn { approval_id } => {
                 let withdrawn = ended(AgentApprovalDecision::Withdrawn, AgentApprovalBy::Agent);

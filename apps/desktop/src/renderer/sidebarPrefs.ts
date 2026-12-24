@@ -50,6 +50,36 @@ export function togglePinnedProject(key: string) {
 }
 
 /**
+ * How much of the sidebar shows (0111): all of it, a rail of icons (the pinned orchestrator
+ * threads, and the lists of the rest), or none of it.
+ */
+export type SidebarView = "full" | "rail" | "hidden";
+
+const collapsedViews = ["rail", "hidden"] as const;
+
+/** The sidebar's view, kept on this computer. */
+export const sidebarView = stored<SidebarView>("parallax.sidebarView", "full", (raw, fallback) =>
+  raw === "full" || collapsedViews.some((v) => v === raw) ? (raw as SidebarView) : fallback,
+);
+
+/** What the full sidebar collapses to with its button or Mod+S: the collapsed view last chosen. */
+export const sidebarCollapsed = stored<Exclude<SidebarView, "full">>(
+  "parallax.sidebarCollapsed",
+  "hidden",
+  (raw, fallback) => collapsedViews.find((v) => v === raw) ?? fallback,
+);
+
+/** Shows the sidebar as `view`, remembering a collapsed one for the next collapse. */
+export function setSidebarView(view: SidebarView) {
+  if (view !== "full") sidebarCollapsed.set(view);
+  sidebarView.set(view);
+}
+
+/** Collapses the full sidebar, or shows a collapsed one in full. */
+export const toggleSidebar = () =>
+  setSidebarView(sidebarView.get() === "full" ? sidebarCollapsed.get() : "full");
+
+/**
  * Which sidebar shows (0094). Inbox, the default, is 0087's: the search box and its buttons in its
  * head and the threads as one list, most recently active first. Traditional has 0090's head (New
  * thread, Search, and Projects as rows, and Pinned projects) and lists the threads in a folder per

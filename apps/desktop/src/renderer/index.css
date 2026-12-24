@@ -127,6 +127,10 @@
   --border: rgb(30 27 75 / 10%);
   --hover: rgb(30 27 75 / 4.5%);
   --selected: rgb(30 27 75 / 7%);
+  /* How much text color an orchestrator's card mixes in, to lift it off its stack (0113). */
+  --stack-lift: 0%;
+  /* What hovering one tints it with. */
+  --stack-hover: transparent;
   /* The logo's blue; its indigo overlap is the text, and its coral, darkened to read, is
      --danger. */
   --accent: #2b5cff;
@@ -245,6 +249,8 @@
   --border: rgb(255 255 255 / 10%);
   --hover: rgb(255 255 255 / 6%);
   --selected: rgb(255 255 255 / 10%);
+  --stack-lift: 2.5%;
+  --stack-hover: var(--hover);
   /* The logo's blue, lifted to read on the dark, as --danger lifts its coral. */
   --accent: #5b80ff;
   /* The accent, darkened a little: mixed toward a black with no chroma or hue, so it keeps the
@@ -522,6 +528,8 @@
 /* Tailwind's motion-safe and motion-reduce follow .reduce-motion, which also covers the OS's
    setting (appearance.ts). */
 @custom-variant motion-safe (&:where(:root:not(.reduce-motion) *));
+/* A window too short for a dialog at its full size. */
+@custom-variant short (@media (max-height: 620px));
 @custom-variant motion-reduce (&:where(:root.reduce-motion *));
 
 /* Long lines in code blocks, diffs, and file previews (.code-lines) wrap under .word-wrap, from
@@ -811,6 +819,159 @@ body {
   }
 }
 
+/* The sidebar as a rail of icons (0111). It's narrower than the traffic lights, so the page's top
+   row spans the window over it: the workspace starts at the window's left edge and sets what's under
+   that row in by the rail, which shows through where the workspace draws nothing. */
+#sidebar[data-rail] {
+  --rail: 52px;
+  margin-right: calc(-1 * var(--rail));
+  padding-top: 52px;
+}
+[data-sidebar-open][data-rail] {
+  --rail: 52px;
+  padding-left: var(--rail);
+  /* The rail takes the presses on it. */
+  pointer-events: none;
+}
+[data-sidebar-open][data-rail] > :not([hidden]) {
+  pointer-events: auto;
+}
+[data-rail] .over-rail {
+  margin-left: calc(-1 * var(--rail));
+}
+.workspace-shell[data-rail] .titlebar {
+  background: linear-gradient(to right, transparent var(--rail), var(--pane-sidebar) var(--rail));
+}
+.workspace-shell[data-rail] .titlebar:not(.over-rail) {
+  background: var(--pane-sidebar);
+}
+/* The workspace's round corners, which its top row being its own part keeps it from clipping, and
+   its line. */
+.workspace-shell[data-rail]::before {
+  content: "";
+  position: absolute;
+  inset: 52px auto 0 var(--rail);
+  z-index: 39;
+  width: 17px;
+  pointer-events: none;
+  background: var(--pane-sidebar);
+  mask:
+    radial-gradient(circle at 16px 16px, transparent 15px, #000 16px) top left / 17px 17px no-repeat,
+    radial-gradient(circle at 16px 1px, transparent 15px, #000 16px) bottom left / 17px 17px
+      no-repeat;
+}
+.workspace-shell[data-rail]::after {
+  content: "";
+  position: absolute;
+  inset: 52px 0 0 var(--rail);
+  z-index: 40;
+  pointer-events: none;
+  border: 1px solid var(--border);
+  border-right: 0;
+  border-radius: 16px 0 0 16px;
+}
+:root:is([data-platform="linux"], .square-corners) .workspace-shell[data-rail]::before {
+  content: none;
+}
+:root:is([data-platform="linux"], .square-corners) .workspace-shell[data-rail]::after {
+  border-bottom: 0;
+  border-radius: 0;
+}
+:root #sidebar[data-rail]::before {
+  content: none;
+}
+/* With Tabs on, a card that rises to the window's top starts under its top row instead, which spans
+   the rail. The row and the card are one element, clipped to the row over the card's round corners. */
+.pane-card.under-top-row {
+  --row: 52px;
+  margin-top: 0;
+  overflow: visible;
+  border-color: transparent;
+  /* The card's color under the row, up to its round top right corner. */
+  background:
+    radial-gradient(circle at 0 100%, var(--pane) 15px, transparent 16px) 100% var(--row) / 16px
+      16px no-repeat,
+    linear-gradient(var(--pane) 0 0) 0 var(--row) / calc(100% - 16px) 100% no-repeat,
+    linear-gradient(var(--pane) 0 0) 100% calc(var(--row) + 16px) / 16px 100% no-repeat;
+  clip-path: shape(
+    from calc(-1 * var(--rail)) 0,
+    hline to 100%,
+    vline to calc(100% - 16px),
+    arc to calc(100% - 16px) 100% of 16px cw,
+    hline to 16px,
+    arc to 0 calc(100% - 16px) of 16px cw,
+    vline to calc(var(--row) + 16px),
+    arc to 16px var(--row) of 16px cw,
+    hline to calc(-1 * var(--rail)),
+    close
+  );
+}
+.under-top-row::after {
+  content: "";
+  position: absolute;
+  inset: var(--row) -1px -1px;
+  z-index: 40;
+  pointer-events: none;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+}
+/* Its icons fade in as the full sidebar gives way to them. */
+.rail-in {
+  animation: rail-in 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+@keyframes rail-in {
+  from {
+    opacity: 0;
+    translate: -6px 0;
+  }
+}
+/* More pins than fit scroll without a scrollbar, fading out at each end that has more. */
+.rail-pins {
+  scrollbar-width: none;
+  animation: rail-fade linear both;
+  animation-timeline: scroll(self);
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent
+  );
+}
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes rail-fade {
+  0% {
+    --fade-top: 0px;
+    --fade-bottom: 16px;
+  }
+  10%,
+  90% {
+    --fade-top: 16px;
+    --fade-bottom: 16px;
+  }
+  100% {
+    --fade-top: 16px;
+    --fade-bottom: 0px;
+  }
+}
+/* A dot stands clear of the icon it's on. */
+.rail-dot {
+  box-shadow: 0 0 0 2px var(--sidebar);
+}
+/* The rail's flyout is a panel over the workspace, so the list's sticky headings take its color. */
+.rail-flyout {
+  --sidebar: var(--surface);
+}
+
 /* The side panel slides in from the right and the terminal drawer up from the bottom, as the
    sidebar does. Only the margin moves, so dragging either to resize stays instant. An expanded
    side panel takes the main pane's place without a slide. */
@@ -959,6 +1120,13 @@ body {
    its curves, as on glass. */
 /* :root matches the flush tab's .tab-shown[data-flush] .tab-cap, so this wins by coming after it. */
 :root[data-platform="linux"] :is(.pane-card, .tab-shown, .tab-cap) {
+  border-radius: 0;
+}
+:root[data-platform="linux"] .pane-card.under-top-row {
+  background: linear-gradient(var(--pane) 0 0) 0 var(--row) / 100% 100% no-repeat;
+  clip-path: none;
+}
+:root[data-platform="linux"] .under-top-row::after {
   border-radius: 0;
 }
 [data-platform="linux"] .tab-shown::before,
@@ -1508,7 +1676,7 @@ body {
     flip-block,
     flip-inline,
     flip-block flip-inline;
-  height: min(26rem, 100% - 1rem);
+  height: min(25.5rem, 100% - 1rem);
   min-height: 10rem;
   max-width: calc(100vw - 1rem);
   margin: 0 0 0.5rem;
@@ -2306,6 +2474,259 @@ body {
     0 1px 2px rgb(0 0 0 / 10%),
     0 0 0 0.5px var(--border);
 }
+/* An orchestrator's card in the sidebar (0113), with one card's edge under it for each open thread.
+   Each card behind starts where the one before it stops curving, steps a little less, and fades into
+   the sidebar. --pile, the room they show in, is the same for one as for four, and fewer spread
+   over more of it. */
+.stack {
+  --pile: 0px;
+  --clear: 2px;
+  --edge: 16%;
+  --pad: 8px;
+  position: relative;
+  isolation: isolate;
+  padding-block: var(--clear) calc(var(--pile) + var(--clear));
+}
+.stack[data-live] {
+  --pile: 14px;
+}
+.stack-face {
+  position: relative;
+  z-index: 9;
+  padding-block: var(--pad);
+  background-color: color-mix(in srgb, var(--foreground) var(--stack-lift), var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) var(--edge), transparent);
+  transition: translate var(--transition-duration-fast) var(--ease-out);
+}
+.stack-back {
+  position: absolute;
+  inset-inline: var(--in);
+  bottom: calc(var(--clear) + var(--pile));
+  height: 24px;
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--surface) var(--fill), var(--sidebar));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) var(--edge), transparent);
+  translate: 0 var(--y);
+  transition: translate var(--transition-duration-fast) var(--ease-out);
+}
+.stack-1 {
+  --in: 8px;
+  --y: 4px;
+  --step: 4px;
+  --fill: 100%;
+  --edge: 16%;
+  --fan: 1px;
+  z-index: 8;
+}
+.stack-2 {
+  --in: 16px;
+  --y: 8px;
+  --step: 4px;
+  --fill: 85%;
+  --edge: 14.5%;
+  --fan: 2px;
+  z-index: 7;
+}
+.stack-3 {
+  --in: 23px;
+  --y: 11px;
+  --step: 3px;
+  --fill: 70%;
+  --edge: 13%;
+  --fan: 2px;
+  z-index: 6;
+}
+.stack-4 {
+  --in: 30px;
+  --y: 14px;
+  --step: 3px;
+  --fill: 55%;
+  --edge: 12%;
+  --fan: 3px;
+  z-index: 5;
+}
+/* On black the last edges would be lost at the taper that suits light. */
+:root.dark:not(.contrast-more) :is(.stack-2, .stack-3) {
+  --edge: 16%;
+}
+:root.dark:not(.contrast-more) .stack-4 {
+  --edge: 15%;
+}
+.stack[data-cards="1"] .stack-1 {
+  --y: 6px;
+}
+.stack[data-cards="2"] .stack-1 {
+  --y: 5px;
+}
+.stack[data-cards="2"] .stack-2 {
+  --y: 10px;
+}
+.stack[data-cards="3"] .stack-3 {
+  --y: 12px;
+}
+/* The face takes clicks and drags on its pile too. */
+.stack[data-live] .stack-face::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 calc(-1 * var(--pile));
+}
+/* Open and picked tint every card, and hover does in dark, so the ones behind never outshine the
+   face. In light a hovered card stays white, since the tint would match the sidebar. */
+.stack-face::before,
+.stack-back::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 8px;
+  transition: background-color var(--transition-duration-fast) var(--ease-out);
+}
+.stack:hover {
+  --edge: 24%;
+}
+.stack-selected,
+.stack-selected:hover {
+  --edge: 28%;
+}
+.stack:hover :is(.stack-face, .stack-back)::before {
+  background-color: var(--stack-hover);
+}
+.stack-selected :is(.stack-face, .stack-back)::before,
+.stack-selected:hover :is(.stack-face, .stack-back)::before {
+  background-color: var(--selected);
+}
+.stack-picked :is(.stack-face, .stack-back)::before,
+.stack-picked:hover :is(.stack-face, .stack-back)::before {
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.stack-picked .stack-face {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+.stack-picked .stack-back {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) var(--edge), transparent);
+}
+.stack-outlined .stack-face {
+  box-shadow: inset 0 0 0 1px var(--warning);
+}
+.stack-flash .stack-face::before {
+  animation: row-flash 1.8s ease-out;
+}
+/* Its age, or its repo with nothing going on: faint, and a step stronger on the open card. */
+.stack-quiet {
+  color: var(--faint-foreground);
+}
+:is(.stack-selected, .stack-picked) .stack-quiet {
+  color: var(--muted-foreground);
+}
+/* The pile opens a little under the pointer, and closes as the card is pressed. */
+.stack:hover .stack-back {
+  translate: 0 calc(var(--y) + var(--fan));
+}
+.stack .stack-face:active {
+  translate: 0 1px;
+}
+.stack:has(.stack-face:active) .stack-back {
+  translate: 0 var(--y);
+}
+/* Its actions take clicks only once they show, or a quick click on the end of the name would hit one
+   nobody saw. Until then the click is the card's. */
+.stack-tools {
+  top: calc(var(--clear) + var(--pad) - 1px);
+  pointer-events: none;
+}
+.stack-tools > * {
+  pointer-events: auto;
+}
+.stack-tools > .stack-actions {
+  pointer-events: none;
+}
+.stack-actions [popover] {
+  pointer-events: auto;
+}
+.stack:is(:hover, :has(:focus-visible)) .stack-actions {
+  pointer-events: auto;
+  transition:
+    opacity 150ms ease-out,
+    pointer-events 0s linear 80ms allow-discrete;
+}
+/* A press the card took is its to the end, or its release would hit an action and be no click. */
+.stack:is(:hover, :has(:focus-visible)):has(.stack-face:active) .stack-actions {
+  pointer-events: none;
+}
+.stack-dense {
+  --pad: 6px;
+}
+.stack-compact {
+  --clear: 0px;
+  --pad: 5px;
+}
+.stack-compact[data-live] {
+  --pile: 6px;
+}
+.stack-compact .stack-back {
+  --fan: 1px;
+  height: 16px;
+}
+.stack-compact[data-cards] .stack-1 {
+  --y: 3px;
+  --step: 3px;
+}
+.stack-compact[data-cards] .stack-2 {
+  --y: 6px;
+  --step: 3px;
+}
+/* A card slides out from under the one before it, or back in and away. */
+.stack-back[data-card="in"] {
+  animation: card-out-from 240ms var(--ease-out);
+}
+.stack-back[data-card="out"] {
+  animation: card-out-from 120ms var(--ease-in) reverse forwards;
+}
+@keyframes card-out-from {
+  from {
+    opacity: 0;
+    translate: 0 calc(var(--y) - var(--step));
+  }
+}
+:root.reduce-motion .stack :is(.stack-face, .stack-back) {
+  transition: none;
+  animation: none;
+}
+:root.reduce-motion .stack .stack-face {
+  translate: none;
+}
+:root.reduce-motion .stack .stack-back {
+  translate: 0 var(--y);
+}
+:root.reduce-motion .stack .stack-face::before {
+  animation: none;
+}
+:root.reduce-motion .stack-back[data-card="out"] {
+  display: none;
+}
+:root.reduce-motion #sidebar .stack:is(:hover, :has(:focus-visible)) .stack-actions {
+  transition: pointer-events 0s linear 80ms allow-discrete;
+  transition-delay: 80ms !important;
+}
+:root.contrast-more .stack {
+  --edge: 36%;
+}
+:root.contrast-more .stack:is(:hover, .stack-selected) {
+  --edge: 50%;
+}
+:root.contrast-more .stack-1 {
+  --edge: 36%;
+}
+:root.contrast-more .stack-2 {
+  --edge: 32%;
+}
+:root.contrast-more .stack-3 {
+  --edge: 28%;
+}
+:root.contrast-more .stack-4 {
+  --edge: 24%;
+}
+
 /* What arrives in the sidebar once its first load has settled (data-settled, Sidebar.tsx): a count
    rolls up into place, a status dot pops, and a square or button grows in. */
 .tick {

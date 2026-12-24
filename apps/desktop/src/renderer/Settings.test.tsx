@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 
 import type { ConnectionState, SshHost, ParallaxBridge } from "../preload/bridge";
 import type { Host } from "./hosts";
@@ -25,7 +25,7 @@ import {
   newThreadPrefs,
   setBehaviorPrefs,
 } from "./prefs";
-import { Settings } from "./Settings";
+import { Settings, SettingsDialog } from "./Settings";
 import { searchSettings } from "./settings/search";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -294,11 +294,150 @@ test("search opens an orchestrator's pane for what only it has", async () => {
     );
   show();
   expect(document.body.textContent).toContain("New orchestrators");
-  expect(document.querySelector('[aria-label="Name"]')).toBeNull();
+  const named = () => [...document.querySelectorAll("label")].some((l) => l.textContent === "Name");
+  expect(named()).toBe(false);
   show({ anchor: "base-branch" });
   await settle();
-  expect(document.querySelector('[aria-label="Name"]')).not.toBeNull();
+  expect(named()).toBe(true);
   act(() => root.unmount());
+});
+
+test("an orchestrator's number out of range is asked about before its page goes", async () => {
+  const before = states["local"]!;
+  onTestFinished(() => void (states["local"] = before));
+  states["local"] = { ...before, capabilities: { orchestratorPlacement: {} } } as ConnectionState;
+  const view = {
+    state: { orchestrators: [{ id: "o1", name: "Ember", maxChildren: 5 }], repos: [], runs: {} },
+    updateOrchestrator: vi.fn(async () => undefined),
+  } as unknown as ThreadsView;
+  const onClose = vi.fn();
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  unmount = () => {
+    root.unmount();
+    document.body.innerHTML = "";
+  };
+  await act(async () =>
+    root.render(
+      <SettingsDialog
+        section="orchestrators"
+        listed={[{ host: { id: "local", name: "This Mac" } as Host, view }]}
+        theme="system"
+        onThemeChange={() => {}}
+        onSourceControl={() => {}}
+        openHost="local"
+        onSection={() => {}}
+        onClose={onClose}
+      />,
+    ),
+  );
+  await settle();
+  await click(tab("Ember"));
+  const limit = document.querySelector<HTMLInputElement>('[aria-label="Threads at once"]')!;
+  const enter = (value: string) =>
+    act(async () => {
+      limit.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(limit, value);
+      limit.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const closeSettings = async () => {
+    await click(document.querySelector<HTMLElement>('[aria-label="Close settings"]')!);
+    await settle();
+  };
+  await enter("500");
+  await closeSettings();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Discard unsaved changes?");
+  await enter("8");
+  await closeSettings();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("an orchestrator's instructions save as Settings closes or goes, and ones that can't are asked about", async () => {
+  const before = states["local"]!;
+  onTestFinished(() => void (states["local"] = before));
+  states["local"] = {
+    ...before,
+    capabilities: { orchestratorInstructions: {} },
+  } as ConnectionState;
+  answers["memory/read"] = () => ({
+    error: { code: -32000, message: "none", data: { kind: "contextNotFound" } },
+  });
+  answers["memory/write"] = () => ({ result: {} });
+  const view = {
+    state: { orchestrators: [{ id: "o1", name: "Ember" }], repos: [], runs: {} },
+    updateOrchestrator: vi.fn(),
+  } as unknown as ThreadsView;
+  const onClose = vi.fn();
+  const onSection = vi.fn();
+  const open = async () => {
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    unmount = () => {
+      root.unmount();
+      document.body.innerHTML = "";
+    };
+    await act(async () =>
+      root.render(
+        <SettingsDialog
+          section="orchestrators"
+          listed={[{ host: { id: "local", name: "This Mac" } as Host, view }]}
+          theme="system"
+          onThemeChange={() => {}}
+          onSourceControl={() => {}}
+          openHost="local"
+          onSection={onSection}
+          onClose={onClose}
+        />,
+      ),
+    );
+    await settle();
+    await click(tab("Ember"));
+  };
+  const write = (text: string) =>
+    act(async () => {
+      const box = document.querySelector<HTMLTextAreaElement>("textarea")!;
+      box.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const escape = async () => {
+    const init = { key: "Escape", bubbles: true, cancelable: true };
+    await act(
+      async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", init)),
+    );
+    await settle();
+  };
+  const written = () => calls("memory/write").map(({ params }) => params["content"]);
+  await open();
+  await write("Use pnpm.");
+  await escape();
+  expect(written()).toEqual(["Use pnpm."]);
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  // Whatever else takes Settings away saves it too.
+  await write("Use pnpm. Test first.");
+  act(() => unmount());
+  await settle();
+  expect(written()).toEqual(["Use pnpm.", "Use pnpm. Test first."]);
+
+  onClose.mockClear();
+  await open();
+  await write("x".repeat(33_000));
+  const asking = () =>
+    [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].find((d) =>
+      d.textContent?.startsWith("Discard unsaved changes?"),
+    );
+  await click(document.querySelector<HTMLElement>('nav [aria-label="Appearance"]') ?? tab("New"));
+  expect(asking()).toBeDefined();
+  await click(button(asking()!, "Keep editing"));
+  expect(document.querySelector("textarea")!.value).toHaveLength(33_000);
+  await escape();
+  // A browser says a dialog closed a moment later, which can be after it asks again.
+  act(() => void asking()!.dispatchEvent(new Event("close")));
+  await click(button(asking()!, "Discard changes"));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  act(() => unmount());
+  await settle();
+  expect(written()).toHaveLength(2);
 });
 
 test("Threads' Text generation holds the naming model, title instructions, and response streaming, where search finds them (PLX-1523)", async () => {
@@ -388,7 +527,12 @@ test("Worktrees starts on All computers, says where they differ, and sets them a
 test("Appearance's Chat keeps its settings on this computer, and search finds each of its rows (PLX-1519)", async () => {
   await renderSettings("appearance");
   const chat = section("Chat");
-  for (const title of ["Rich text composer", "Render math", "Tool calls"]) {
+  for (const title of [
+    "Rich text composer",
+    "Render math",
+    "Tool calls",
+    "Quiet orchestrator chats",
+  ]) {
     const found = searchSettings(title)[0]!;
     expect(found).toMatchObject({ section: "appearance", title, place: "Appearance › Chat" });
     expect(chat.querySelector(`[data-setting="${found.anchor}"]`)).not.toBeNull();
@@ -400,7 +544,15 @@ test("Appearance's Chat keeps its settings on this computer, and search finds ea
       (o) => o.textContent === "Zen",
     )!,
   );
-  expect(chatPrefs.get()).toEqual({ richComposer: true, math: false, toolCalls: "zen" });
+  await click(
+    chat.querySelector<HTMLElement>('[role="switch"][aria-label="Quiet orchestrator chats"]')!,
+  );
+  expect(chatPrefs.get()).toEqual({
+    richComposer: true,
+    math: false,
+    toolCalls: "zen",
+    quietOrchestrators: false,
+  });
   expect(JSON.parse(localStorage.getItem("parallax.chat")!)).toEqual(chatPrefs.get());
   chatPrefs.set(chatDefaults);
 });

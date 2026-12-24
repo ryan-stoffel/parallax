@@ -95,15 +95,23 @@ async function phoneHost() {
     close: () => {},
   } as unknown as WebSocket;
   const host = new WebHost(async () => socket);
-  await host.connect();
-  socket.onopen!({} as Event);
+  const connect = async () => {
+    await host.connect();
+    socket.onopen!({} as Event);
+  };
+  await connect();
+  const reconnect = () => {
+    socket.onclose!({} as CloseEvent);
+    sent.length = 0;
+    return connect();
+  };
   const receive = (...messages: unknown[]) => {
     for (const message of messages)
       socket.onmessage!({
         data: JSON.stringify({ jsonrpc: "2.0", ...(message as object) }),
       } as MessageEvent);
   };
-  return { host, sent, receive };
+  return { host, sent, receive, reconnect };
 }
 
 test("on a cold connect, the phone sends a watch opened before initialize answers right behind it (PLX-1480)", async () => {
@@ -130,6 +138,52 @@ test("on a cold connect, the phone sends a watch opened before initialize answer
     expect(listener).toHaveBeenCalledWith(
       expect.objectContaining({ type: "snapshot", snapshot: { seq: 4 } }),
     );
+    host.close();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+test("a watch reconnected to an updated plxd starts from a fresh snapshot, as on the desktop (0113)", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  try {
+    const { host, sent, receive, reconnect } = await phoneHost();
+    const listener = vi.fn();
+    host.watch({ shell: true }, listener);
+    const handshake = JSON.parse(
+      readFileSync(
+        new URL("../../../../crates/parallax-protocol/samples/v1/handshake.json", import.meta.url),
+        "utf8",
+      ),
+    )[1].result;
+    receive({ id: sent[0]!.id, result: handshake });
+    receive({ id: sent[1]!.id, result: { subscription: "sub-1", snapshot: { seq: 4 } } });
+    // The next connection's watch goes after its last seq, sent before plxd says its version.
+    const after = async (plxd: string, answer: object = {}) => {
+      await reconnect();
+      expect(sent.at(-1)!.params).toEqual({ afterSeq: 4 });
+      const early = sent.at(-1)!;
+      receive({ id: sent[0]!.id, result: { ...handshake, plxd } });
+      receive({ id: early.id, result: { subscription: "sub-2", ...answer } });
+      return sent.slice(sent.indexOf(early) + 1).map(({ method, params }) => ({ method, params }));
+    };
+    expect(await after(handshake.plxd)).toEqual([]);
+    expect(await after("99.0.0")).toEqual([
+      { method: "events/unsubscribe", params: { subscription: "sub-2" } },
+      { method: "orchestration/subscribeShell", params: {} },
+    ]);
+    receive({ id: sent.at(-1)!.id, result: { subscription: "sub-3", snapshot: { seq: 4 } } });
+    expect(listener).toHaveBeenCalledTimes(2);
+    // One that answers with a snapshot anyway, for a gap too long to replay, isn't asked again.
+    expect(await after("99.0.1", { snapshot: { seq: 9 } })).toEqual([]);
+    expect(listener).toHaveBeenLastCalledWith({ type: "snapshot", snapshot: { seq: 9 } });
+    // One closed before its answer ends by its id alone, without the snapshot that came with it.
+    host.watch({ threadId: "t-1" }, listener)();
+    receive({ id: sent.at(-1)!.id, result: { subscription: "sub-4", snapshot: { seq: 9 } } });
+    expect(sent.at(-1)).toMatchObject({ method: "events/unsubscribe" });
+    expect(sent.at(-1)!.params).toEqual({ subscription: "sub-4" });
     host.close();
   } finally {
     vi.unstubAllGlobals();

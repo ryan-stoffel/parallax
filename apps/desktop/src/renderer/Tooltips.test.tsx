@@ -32,6 +32,19 @@ test("an icon-only button shows its label", () => {
   expect(tipOver({ "aria-label": "Close" })).toBe("Close");
 });
 
+test('a button with data-tooltip="cut" shows its title only while that doesn\'t fit', () => {
+  const width = vi.spyOn(Element.prototype, "scrollWidth", "get");
+  width.mockReturnValue(0);
+  expect(tipOver({ title: "A long name", "data-tooltip": "cut" })).toBeNull();
+  // The system's own tooltip doesn't show in its place.
+  expect(document.querySelector("button")!.title).toBe("");
+  act(() => root!.unmount());
+  document.body.innerHTML = "";
+  width.mockReturnValue(200);
+  expect(tipOver({ title: "A long name", "data-tooltip": "cut" })).toBe("A long name");
+  width.mockRestore();
+});
+
 test('a button with data-tooltip="off" shows none', () => {
   expect(tipOver({ "aria-label": "Go to prompt 1", "data-tooltip": "off" })).toBeNull();
 });

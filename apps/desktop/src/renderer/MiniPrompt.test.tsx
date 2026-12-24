@@ -5,8 +5,8 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { ParallaxBridge } from "../preload/bridge";
 import type { AgentRun, ProviderInfo } from "../protocol/generated/protocol";
-import { KnowledgePanel } from "./Knowledge";
 import { changeMessage } from "./MemoryPanel";
+import { MiniPrompt } from "./MiniPrompt";
 import { Notifications } from "./notifications";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -95,14 +95,7 @@ test("the mini prompt sends a change to the orchestrator, and a model on another
     root.render(
       <>
         <Notifications />
-        <KnowledgePanel
-          hostId="h-prompt"
-          orchestrator="p-1"
-          repo="r-1"
-          orchestratorRun={orchestratorRun}
-          memory
-          expanded={false}
-        />
+        <MiniPrompt hostId="h-prompt" orchestratorRun={orchestratorRun} />
       </>,
     ),
   );

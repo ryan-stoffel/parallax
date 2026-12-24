@@ -595,8 +595,8 @@ export function ThreadStrips({
 }) {
   const c = useColors();
   const live = running && !stalled;
-  // Only while the thread is in front: `inbox/seen` sends no event, so coming back from the inbox
-  // sheet, which marks items seen, lists them again for the count.
+  // Only while the thread is in front: an older plxd sends no event for `inbox/seen`, so coming back
+  // from the inbox sheet, which marks items seen, lists them again for the count.
   const focused = useIsFocused();
   const { items: inboxItems } = useInbox(hostId, inbox?.orchestrator ?? "", connected && !!inbox && focused, false);
   const secret = waitingSecrets(items)[0];

@@ -81,6 +81,27 @@ export interface ThreadsState {
    * `updatedAt`, a change after it stops, such as a linked pull request, doesn't move it.
    */
   stoppedAt: Readonly<Record<string, string>>;
+  /**
+   * By run id: its orchestrator's inbox items about it that the user hasn't read (0043), for the
+   * sidebar's cards (0113). Undefined on a plxd that doesn't send them, where none is known.
+   */
+  unread?: Readonly<Record<string, readonly InboxItem[]>> | undefined;
+}
+
+/** `unread` with `items` as they now stand: those seen since dropped, and new ones added. */
+function withUnread(
+  unread: ThreadsState["unread"],
+  items: readonly InboxItem[],
+): ThreadsState["unread"] {
+  if (!unread) return unread;
+  const next = { ...unread };
+  for (const item of items) {
+    const others = (next[item.run] ?? []).filter((i) => i.id !== item.id);
+    if (!item.seenAt) others.push(item);
+    if (others.length) next[item.run] = others;
+    else delete next[item.run];
+  }
+  return next;
 }
 
 /**
@@ -184,7 +205,7 @@ export const emptyThreads: ThreadsState = {
   stoppedAt: {},
 };
 
-/** How many permission requests run `runId` waits on. */
+/** How many permissions and secrets run `runId` waits for. */
 export const asksOf = (state: ThreadsState, runId: string) =>
   state.approvals[runId]?.items.length ?? 0;
 
@@ -215,6 +236,7 @@ export type ThreadsAction =
       runs: AgentRun[];
       waiting?: RunWaiting[];
       groups?: UserGroup[];
+      unread?: InboxItem[];
     }
   | { type: "runs"; runs: AgentRun[] }
   /** An orchestrator's new orchestrator, which no host-level event announces (0024). */
@@ -245,6 +267,7 @@ export function threadsReducer(state: ThreadsState, action: ThreadsAction): Thre
           ]),
         ),
         stoppedAt: stops(state.stoppedAt, state.runs, action.runs),
+        unread: action.unread && withUnread({}, action.unread),
       };
     case "runs":
       return {
@@ -325,10 +348,17 @@ export function threadsReducer(state: ThreadsState, action: ThreadsAction): Thre
             titles: title ? { ...state.titles, [e.thread.id]: title } : state.titles,
           };
         }
-        case "thread.deleted":
-          return { ...state, threads: state.threads.filter((t) => t.id !== e.runId) };
+        case "thread.deleted": {
+          // Its run goes with it, which an orchestrator lists its threads from.
+          const { [e.runId]: _, ...runs } = state.runs;
+          return { ...state, threads: state.threads.filter((t) => t.id !== e.runId), runs };
+        }
         case "threadGroups.changed":
           return { ...state, threadGroups: e.groups };
+        case "inbox.added":
+          return state.unread ? { ...state, unread: withUnread(state.unread, [e.item]) } : state;
+        case "inbox.seen":
+          return state.unread ? { ...state, unread: withUnread(state.unread, e.items) } : state;
         case "agent.background":
           return {
             ...state,
@@ -967,9 +997,19 @@ export function useThreads(
         return setError(old ? undefined : message.error.message);
       }
       if (message.type === "snapshot") {
-        const { orchestrators, repos, threads, runs, requests, waiting, groups } = message.snapshot;
+        const { orchestrators, repos, threads, runs, requests, waiting, groups, unread } =
+          message.snapshot;
         quiet.clear();
-        dispatch({ type: "snapshot", orchestrators, repos, threads, runs, waiting, groups });
+        dispatch({
+          type: "snapshot",
+          orchestrators,
+          repos,
+          threads,
+          runs,
+          waiting,
+          groups,
+          unread,
+        });
         dispatch({ type: "approvals", events: requests });
         setError(undefined);
         setOutdated(false);

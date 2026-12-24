@@ -24,7 +24,7 @@ fn host(steps: Vec<Step>) -> Host {
 }
 
 /// A request to run the tests, which offers to always allow them.
-fn bash() -> AskedApproval {
+pub(crate) fn bash() -> AskedApproval {
     AskedApproval {
         tool_name: "Bash".to_owned(),
         input: json!({"command": "pnpm test"}),
@@ -48,7 +48,7 @@ fn edit() -> AskedApproval {
 }
 
 /// A script that asks `asked`, prints the answer it gets, and ends its turn.
-fn asking(asked: AskedApproval) -> Vec<Step> {
+pub(crate) fn asking(asked: AskedApproval) -> Vec<Step> {
     vec![
         init("approval-1"),
         Step::RequestApproval(asked),
@@ -84,7 +84,7 @@ async fn start(host: &Host) -> (Conn, RunId, ApprovalId) {
 }
 
 /// The permission requests an event logs.
-fn requested(event: &EventsEventParams) -> Vec<ApprovalId> {
+pub(crate) fn requested(event: &EventsEventParams) -> Vec<ApprovalId> {
     let ParallaxEvent::AgentOutput { items, .. } = &event.event else {
         return Vec::new();
     };
@@ -130,7 +130,7 @@ fn result(decision: AgentApprovalDecision, by: AgentApprovalBy) -> AgentApproveR
     }
 }
 
-fn answer(
+pub(crate) fn answer(
     run_id: RunId,
     approval_id: ApprovalId,
     decision: AgentApprovalAnswer,

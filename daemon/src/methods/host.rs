@@ -209,7 +209,8 @@ pub(crate) fn initialize(
 /// plxd never fills.
 /// `threadTools` (PLX-373, 0041): `agent/send`'s and `agent/cancel`'s `from`, `turnStarted`'s
 /// `from` and the `interrupted` item, and `pr/link` and `pr/unlink`, which a thread's Parallax
-/// tools use. `inbox` (PLX-401, 0043): `inbox/list`, `inbox/seen`, and `inbox.added`. `landing`
+/// tools use. `inbox` (PLX-401, 0043): `inbox/list`, `inbox/seen`, `inbox.added`, and `inbox.seen`.
+/// `landing`
 /// (PLX-410, 0045): `land/queue`, `land/approve`, `land/sendBack`, and `autoLand` on `Orchestrator`
 /// and `orchestrator/update`, which an older plxd would silently ignore. `checks` (PLX-411, 0045):
 /// `checks` and `proposedChecks` on `Orchestrator` and `orchestrator/update`, which an older plxd
@@ -260,7 +261,12 @@ pub(crate) fn initialize(
 /// file or refusing it. Its options are `chunkBytes`, the most file bytes a piece or slice carries,
 /// and `maxBytes`, the largest file pieces make. `orchestratorArtifacts` (PLX-941):
 /// `context/readBytes` and `context/saveArtifact`, and files of any type in an orchestrator's
-/// `artifacts/<thread>/`, which `context/list` lists. `hostUpdate` (PLX-700, 0066): `host/update`,
+/// `artifacts/<thread>/`, which `context/list` lists. `orchestratorFiles` (0111):
+/// `context/addFile` and `context/removeFile`, and the files the user added in an orchestrator's
+/// `files/`, which `context/list` lists and its agents are told of. `orchestratorModels` (0112):
+/// `runModel` and `childModel` on `Orchestrator` and `orchestrator/update`.
+/// `orchestratorInstructions` (0112): `instructions.md` in an orchestrator's memory, which every
+/// thread in it starts with. `hostUpdate` (PLX-700, 0066): `host/update`,
 /// which installs a newer plxd and restarts into it. `hubs` (0089): `hubs/list`, `hubs/save`, and
 /// `hubs/remove`, the two provider instances each enabled hub adds, and `hub` on `ProviderInfo`,
 /// which an older plxd never fills. `hubAccounts` (PLX-1070): `hubs/accounts/*`, which signs a
@@ -401,7 +407,10 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "orchestratorDelete",
     "orchestratorEdit",
     "orchestratorEpochs",
+    "orchestratorFiles",
     "orchestratorFromThreads",
+    "orchestratorInstructions",
+    "orchestratorModels",
     "orchestratorPermission",
     "orchestratorPlacement",
     "orchestratorTasks",

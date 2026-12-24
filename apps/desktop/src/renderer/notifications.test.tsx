@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AgentRun, Thread } from "../protocol/generated/protocol";
 import { useThreadAlarms } from "./alarms";
 import { Notifications, notify } from "./notifications";
+import { setAlert } from "./prefs";
 import type { HostThreads } from "./Sidebar";
 import { emptyThreads, idleThreads, type ThreadsState } from "./threads";
 
@@ -81,6 +82,44 @@ test("any host's thread notifies with Open thread, except the one open in the fo
   rerender(<Alarms list={hosts("running")} openKey="dev/t-1" />);
   rerender(<Alarms list={hosts("failed")} openKey="dev/t-1" />);
   expect(titles()).toEqual(["Thread failed"]);
+});
+
+test("an orchestrator's threads leave out what its settings turned off", () => {
+  const hosts = (status: AgentRun["status"]): HostThreads[] => [
+    {
+      host: { id: "dev", name: "dev box" },
+      view: {
+        ...idleThreads,
+        state: {
+          ...emptyThreads,
+          orchestrators: [{ id: "o-1", name: "ember", run: "t-1" }],
+          threads: [{ id: "t-1", createdAt: "2026-10-04T12:00:00Z" }],
+          titles: { "t-1": "ember" },
+          runs: {
+            "t-1": {
+              id: "t-1",
+              project: "o-1",
+              policy: "noWrite",
+              status,
+              updatedAt: "2026-10-04T12:05:00Z",
+            },
+          },
+        } as unknown as ThreadsState,
+      },
+    },
+  ];
+  function Alarms({ list }: { list: HostThreads[] }) {
+    useThreadAlarms(list, () => {}, []);
+    return <Notifications />;
+  }
+  setAlert("dev/o-1", "done", false);
+  const rerender = render(<Alarms list={hosts("running")} />);
+  rerender(<Alarms list={hosts("completed")} />);
+  expect(titles()).toEqual([]);
+  rerender(<Alarms list={hosts("running")} />);
+  rerender(<Alarms list={hosts("failed")} />);
+  expect(titles()).toEqual(["Thread failed"]);
+  setAlert("dev/o-1", "done", true);
 });
 
 test("a thread waiting on the user as its host's list loads, or reloads, is not news", () => {

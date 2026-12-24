@@ -89,7 +89,7 @@ function useListings(hosts: Host[], open: boolean): Readonly<Record<string, List
 }
 
 /**
- * Create orchestrator's Workspace picker. Its button shows the chosen repository and its host's
+ * New orchestrator thread's Workspace picker. Its button shows the chosen repository and its host's
  * icon. Its menu searches the repositories of every host at once, and groups them by host: this
  * computer, then the SSH hosts, then GitHub. A host that is connecting or can't be reached says so
  * in its own group. This computer's group ends with "New repository…" and "Choose folder…", and
@@ -99,11 +99,13 @@ function useListings(hosts: Host[], open: boolean): Readonly<Record<string, List
 export function WorkspaceMenu({
   hosts,
   value,
+  disabled,
   onChange,
   onAdd,
 }: {
   hosts: Host[];
   value?: Workspace;
+  disabled?: boolean;
   onChange: (workspace: Workspace) => void;
   onAdd: (source: WorkspaceSource) => void;
 }) {
@@ -148,6 +150,7 @@ export function WorkspaceMenu({
       <button
         type="button"
         popoverTarget={id}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-label={
           value && host
@@ -172,9 +175,9 @@ export function WorkspaceMenu({
           else setQuery("");
         }}
         onKeyDown={moveFocus}
-        // At most the room under its button, which is 100% of its position area, less its gap
-        // above and the same below. So it drops down under the row rather than over the dialog.
-        className={`${menuPanel("end")} max-h-[calc(100%-1rem)] w-80 flex-col overflow-hidden p-0 [&:popover-open]:flex`}
+        // On whichever side of its button has more room, and at most that room, which is 100% of
+        // its position area, less its gap and the same past its far end.
+        className={`${menuPanel("end")} max-h-[calc(100%-1rem)] w-80 [position-try-order:most-height] flex-col overflow-hidden p-0 [&:popover-open]:flex`}
       >
         <label className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:border-ring">
           <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />

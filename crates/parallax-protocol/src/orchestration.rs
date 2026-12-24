@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    AccountChoice, AgentBackgroundTask, AgentEffort, AgentPermission, AgentRun, LoggedEvent,
-    Orchestrator, PromptImage, Repo, RunId, SubscriptionId, Thread, ThreadGroup, TurnId,
+    AccountChoice, AgentBackgroundTask, AgentEffort, AgentPermission, AgentRun, InboxItem,
+    LoggedEvent, Orchestrator, PromptImage, Repo, RunId, SubscriptionId, Thread, ThreadGroup,
+    TurnId,
 };
 
 /// The most events a resume replays before it sends a snapshot instead.
@@ -399,6 +400,12 @@ pub struct ShellSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<ThreadGroup>>", optional)]
     pub groups: Vec<ThreadGroup>,
+    /// Every orchestrator's unseen inbox items, oldest first (0113), an empty list when there are
+    /// none. Later `inbox.added` and `inbox.seen` events follow. Absent from a plxd that doesn't
+    /// send them, where a client can't know the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unread: Option<Vec<InboxItem>>,
 }
 
 /// What one run's agent waits on (PLX-777): background tasks, pull request watches, or both.

@@ -176,6 +176,7 @@ pub(crate) fn run_of(event: &ParallaxEvent) -> Option<RunId> {
         | ParallaxEvent::OrchestratorDeleted { .. }
         | ParallaxEvent::ContextChanged { .. }
         | ParallaxEvent::InboxAdded { .. }
+        | ParallaxEvent::InboxSeen { .. }
         | ParallaxEvent::RepoAdded { .. }
         | ParallaxEvent::RepoUpdated { .. }
         | ParallaxEvent::RepoRemoved { .. }

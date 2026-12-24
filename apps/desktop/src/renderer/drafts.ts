@@ -33,6 +33,8 @@ export const isEmpty = (c: ComposerContents) =>
 let list: readonly Draft[] = [];
 // Existing threads' unsent prompts (PLX-887), by `hostId/runId`.
 let byThread: Readonly<Record<string, ComposerContents>> = {};
+// Answers to threads' questions being typed, by question (0112).
+let answers: Readonly<Record<string, string>> = {};
 const listeners = new Set<() => void>();
 const changed = () => {
   for (const listener of listeners) listener();
@@ -57,6 +59,16 @@ export const drafts = {
   put: (draft: Draft) => set([draft, ...list.filter((d) => d.id !== draft.id)]),
   remove: (id: string) => {
     if (list.some((d) => d.id === id)) set(list.filter((d) => d.id !== id));
+  },
+};
+
+/** What's typed as the answer to a question, the same wherever the question is drawn. */
+export const answerDrafts = {
+  use: (question: string) => useSyncExternalStore(subscribe, () => answers[question] ?? ""),
+  set: (question: string, text: string) => {
+    const { [question]: _, ...rest } = answers;
+    answers = text ? { ...rest, [question]: text } : rest;
+    changed();
   },
 };
 

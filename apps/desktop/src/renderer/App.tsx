@@ -20,8 +20,8 @@ import {
   MessageCircleQuestion,
   Minimize2,
   PanelBottom,
-  PanelLeftOpen,
   PanelRight,
+  Settings,
 } from "lucide-react";
 import {
   useCallback,
@@ -37,8 +37,7 @@ import { flushSync } from "react-dom";
 
 import type { InboxItem, PreviewTab, Repo, RepoId, Thread } from "../protocol/generated/protocol";
 import { type RepoAction } from "./Actions";
-import type { AddDialogHandle } from "./AddDialog";
-import type { Workspace } from "./WorkspaceMenu";
+import { AddDialog, type AddDialogHandle } from "./AddDialog";
 import { CrashScreen } from "./Crash";
 import { CommandMenu, type CommandMenuHandle, type MenuItem } from "./CommandMenu";
 import { AgentChat } from "./AgentChat";
@@ -56,15 +55,15 @@ import {
 import { FileTabs } from "./FileEditor";
 import { FilesPanel } from "./FilesPanel";
 import { openFilesOf } from "./openFiles";
-import { useInbox } from "./Inbox";
-import { KnowledgePanel } from "./Knowledge";
+import { useInbox, waitsOnAnswer } from "./Inbox";
+import { PanelThread, ThreadStatus } from "./PanelThread";
 import { NewThread } from "./NewThread";
 import { DevicePanel } from "./DevicePanel";
 import { DocumentView } from "./DocumentView";
 import type { DocRef } from "./documents";
 import { doctorDraft, drafts, freshDraftId } from "./drafts";
 import { OpenDocumentContext } from "./FileCards";
-import { panelMax, panelSizes, panelWidths, SIDEBAR_MIN } from "./PanelResize";
+import { panelMax, panelSizes, panelWidths, RAIL_WIDTH, SIDEBAR_MIN } from "./PanelResize";
 import {
   NewThreadPicker,
   type NewThreadPickerHandle,
@@ -74,16 +73,17 @@ import { Notifications } from "./notifications";
 import { Onboarding } from "./Onboarding";
 import { Splash } from "./Splash";
 import { useOnboarding } from "./firstRun";
-import { localId, useHosts } from "./hosts";
+import { localId, useHosts, type Host } from "./hosts";
 import { useProviderLink } from "./linkedProviders";
 import { iconImageBytes } from "./images";
 import { useRepoLogos } from "./repoLogos";
 import type { ComposerUsageData } from "./ComposerUsage";
 import { ThreadDetails, ThreadDetailsButton, useThreadDetails } from "./ThreadDetails";
-import { AgentsPanel, useOrchestratorAgents } from "./OrchestratorAgents";
+import { useOrchestratorAgents } from "./OrchestratorAgents";
 import { useOrchestratorContext } from "./ContextPanel";
+import { ContextView } from "./ContextView";
 import { OrchestratorChat } from "./OrchestratorChat";
-import { OrchestratorHome, waitingCount } from "./OrchestratorHome";
+import type { JustGiven } from "./OrchestratorWelcome";
 import { linkedPr, PullRequestList, PullRequestView, usePullRequests } from "./PullRequests";
 import { icons } from "./icons";
 import { switchIssuesView } from "./issuePrefs";
@@ -92,19 +92,32 @@ import { IssuesPage } from "./IssuesPage";
 import { PullRequestsPage } from "./PullRequestsPage";
 import { NewChatProject, ProjectsPage } from "./ProjectsPage";
 import { projectEntries, projectsBeta, useProjectsOn, type ProjectEntry } from "./projectList";
-import { pinnedProjects, togglePinnedProject } from "./sidebarPrefs";
+import {
+  pinnedProjects,
+  setSidebarView,
+  sidebarView,
+  togglePinnedProject,
+  toggleSidebar,
+} from "./sidebarPrefs";
+import { SidebarToggle } from "./SidebarToggle";
 import { RunTargetMenu } from "./RunTargetMenu";
 import { ThreadBar } from "./ThreadBar";
 import { ProjectContext, ProjectHeader, ProjectThreads } from "./ProjectHome";
 import { UsagePage } from "./UsagePage";
 import type { PrEntry } from "./pullRequestSearch";
 import { SettingsDialog } from "./Settings";
+import {
+  OrchestratorSettingsDialog,
+  type OrchestratorSettingsHandle,
+} from "./OrchestratorSettingsDialog";
+import { ThreadQuestion, ThreadsPanel, waitingCount } from "./ThreadsPanel";
 import { SidePanel } from "./SidePanel";
 import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
 import type { NativeSubagent } from "./Subagents";
 import { attentionOf } from "./attention";
 import { WorkingMark } from "./AttentionMark";
+import { plainTitle } from "./childThreads";
 import {
   useAccountAlarms,
   useAccountMoveNotices,
@@ -140,6 +153,7 @@ import {
   isRepository,
   lineageOf,
   noRepo,
+  orchestratorRuns,
   otherRepos,
   repoless,
   sharedRepoIcons,
@@ -157,6 +171,7 @@ import { keptRemoteControl, MoveRemoteControl } from "./MoveRemoteControl";
 import { appShortcut, Breadcrumb, IconButton, TopBar, type Crumb } from "./ui";
 import { useUpdateAlarms } from "./Update";
 import { tileCommands } from "./keybindings";
+import type { Leave } from "./settings/leaving";
 import { rectOf } from "./splitLayout";
 import { SplitTiles } from "./SplitTiles";
 import type { TabItem } from "./ThreadTabs";
@@ -186,8 +201,8 @@ import {
 import { draggedThread, tabDragType, threadDragType } from "./threadDrag";
 
 /**
- * The main pane: an orchestrator chat, or with `agentId` one of its subagents' chats, a
- * thread (its id is its run's; `started` when New Thread just started it, until anything else is
+ * The main pane: an orchestrator's chat, with `agentId` the thread of its that its side panel has
+ * open (0112), a thread (its id is its run's; `started` when New Thread just started it, until anything else is
  * selected; `subagent` when one of its agent's own subagents is open, by its call's id; `pr` when
  * its sidebar row's PR chip opened it, which shows that pull request in the side panel, or without
  * a `url` the thread's Pull requests list), a new
@@ -312,6 +327,11 @@ export function App() {
   // An orchestrator just created on another host, opened once that host is open and lists it: the
   // check below drops an orchestrator selection the open host's list doesn't have.
   const [opening, setOpening] = useState<{ hostId: string; orchestratorId: string }>();
+  // The orchestrator the user just made, until they leave it: its greeting names what the form put
+  // in before its files are listed, and its composer takes focus.
+  const [justMade, setJustMade] = useState<
+    JustGiven & { hostId: string; orchestratorId: string }
+  >();
   const [settings, setSettings] = useState<SettingsSection | null>(null);
   // The host Set up GitHub opened Source control on (PLX-423).
   const [settingsHost, setSettingsHost] = useState<string>();
@@ -337,31 +357,37 @@ export function App() {
   const pins = pinnedProjects.use();
 
   useEffect(() => setMainPage(undefined), [selection]);
-  const openSettings = (section: SettingsSection, hostId?: string) => {
+  // What Settings has to save or ask about first, while it's open (0112).
+  const settingsLeave = useRef<Leave>(null);
+  const leaveSettings: Leave = (next) => (settingsLeave.current ?? ((go) => go()))(next);
+  const showSettings = (section: SettingsSection, hostId?: string, anchor?: string) => {
     setSettings(section);
     setSettingsHost(hostId);
-    setSettingsFocus(undefined);
+    setSettingsFocus(anchor ? { anchor } : undefined);
   };
+  const openSettings: typeof showSettings = (...to) => leaveSettings(() => showSettings(...to));
   // Settings › Browser, from the browser's menus (Browser.tsx).
   const askedSettings = browserSettingsAsked.use();
   useEffect(() => {
     if (!askedSettings) return;
-    openSettings("browser");
-    if (askedSettings.title) setSettingsFocus({ anchor: anchorOf(askedSettings.title) });
+    openSettings("browser", undefined, askedSettings.title && anchorOf(askedSettings.title));
   }, [askedSettings]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // All of the sidebar, a rail of icons, or none of it (0111).
+  const sidebarShown = sidebarView.use();
+  const sidebarOpen = sidebarShown === "full";
+  const rail = sidebarShown === "rail";
   // A hidden sidebar peeks over the workspace while the pointer is at the window's left edge or on
   // it. Undefined until the first peek, so hiding a docked sidebar still slides the workspace with
   // it, then false between peeks, so a peek slides away floating. Docking ends it.
   const [peek, setPeek] = useState<boolean>();
-  if (sidebarOpen && peek !== undefined) setPeek(undefined);
+  if (sidebarShown !== "hidden" && peek !== undefined) setPeek(undefined);
   // An orchestrator's menu items, from the sidebar, which holds their dialogs and icon picker. Each
   // shows the sidebar first, since a modal in a hidden sidebar would leave the window inert.
   const orchestratorActions = (entry: ProjectEntry) =>
     (orchestratorMenu.current?.actionsFor(entry) ?? []).map((action) => ({
       ...action,
       run: (square: HTMLElement) => {
-        if (!sidebarOpen) flushSync(() => setSidebarOpen(true));
+        if (sidebarShown === "hidden") flushSync(() => setSidebarView("full"));
         action.run(square);
       },
     }));
@@ -377,6 +403,7 @@ export function App() {
         : selection.groupId,
   ]);
   const panelOpen = openPanels[panelKey] ?? false;
+  const sidePanelOpen = panelsAllowed && panelOpen;
   const setPanelOpen = (open: boolean) =>
     setOpenPanels((panels) => ({ ...panels, [panelKey]: open }));
   // Full screen is per panel too.
@@ -459,8 +486,6 @@ export function App() {
 
   const connection = useShownConnection(host.id);
   const connected = connection?.status === "connected";
-  // Runs started here forward their permission requests, only to a plxd that takes the flag.
-  const approvals = connected && "approvals" in connection.capabilities;
   // Every host's threads and orchestrators, loaded side by side for the sidebar's one list (0033).
   const [views, setViews] = useState<Readonly<Record<string, ThreadsView>>>({});
   const report = useCallback(
@@ -607,7 +632,16 @@ export function App() {
   ) {
     setOpening(undefined);
     setSelection({ kind: "orchestrator", orchestratorId: opening.orchestratorId });
-  }
+  } else if (
+    justMade &&
+    !opening &&
+    !(
+      host.id === justMade.hostId &&
+      selection.kind === "orchestrator" &&
+      selection.orchestratorId === justMade.orchestratorId
+    )
+  )
+    setJustMade(undefined);
   // The open orchestrator. Once its host is removed, the next host's list doesn't have it.
   const orchestrator =
     selection.kind === "orchestrator"
@@ -621,16 +655,14 @@ export function App() {
     setWorkspace(closeTab(workspace, activeTab(workspace).id));
   // With the threads in the orchestrator, as its sidebar row counts them.
   const inOrchestrator = useMemo(() => threadOrchestrators(threads.state), [threads.state]);
-  const agents = useOrchestratorAgents(
-    host.id,
-    orchestrator?.id,
-    threads.state,
-    inOrchestrator,
-    approvals,
-  );
-  // The open subagent, whose chat takes the orchestrator's place while the orchestrator stays
-  // selected.
-  const agentId = selection.kind === "orchestrator" ? selection.agentId : undefined;
+  const agents = useOrchestratorAgents(orchestrator?.id, threads.state, inOrchestrator);
+  // The thread its side panel has open, beside its own chat (0112), until it's deleted.
+  const agentId =
+    selection.kind === "orchestrator" &&
+    selection.agentId &&
+    (threads.loading || threads.state.runs[selection.agentId])
+      ? selection.agentId
+      : undefined;
   // Entering an orchestrator shows its inbox in the side panel.
   const orchestratorPanelKey = orchestrator ? panelKey : undefined;
   const [panelOrchestrator, setPanelOrchestrator] = useState(orchestratorPanelKey);
@@ -647,7 +679,7 @@ export function App() {
     connected && !!orchestrator && "inbox" in connection.capabilities,
     answerable,
   );
-  // The orchestrator's context files, which its orchestrator tab reads.
+  // The orchestrator's context files, which its Context tab lists and its greeting counts.
   const context = useOrchestratorContext(
     host.id,
     orchestrator?.id ?? "",
@@ -658,21 +690,30 @@ export function App() {
   const agentTitle = agentId
     ? (threads.state.titles[agentId] ?? (agent ? titleOf(agent) : t("Subagent")))
     : undefined;
-  // Whose memory the side panel's Knowledge view shows, on a plxd with `memory` (0044): the open
-  // orchestrator's, with its repository's, or the open thread's repository's. ponytail: a repo
+  // The repository whose memory the open orchestrator's agents read too (0044). ponytail: a repo
   // entry's path is canonical and an orchestrator's is as created, so an orchestrator made through
   // a symlink finds no Repo scope; match canonical paths if that shows up.
-  const memoryRepo = orchestrator
-    ? threads.state.repos.find((r) => isRepository(r) && r.path === orchestrator.repoPath)?.id
-    : selection.kind === "thread" && group.id !== noRepo
-      ? group.id
-      : undefined;
-  const memory = connected && "memory" in connection.capabilities && (orchestrator || memoryRepo);
-  // The run whose folder the side panel's Files view browses: the open thread or subagent.
-  const filesRunId = selection.kind === "thread" ? selection.threadId : agentId;
-  // The open thread's linked pull requests, on a plxd that links them (PLX-318).
+  const memoryRepo =
+    orchestrator &&
+    threads.state.repos.find((r) => isRepository(r) && r.path === orchestrator.repoPath)?.id;
   const threadRun =
     selection.kind === "thread" ? threads.state.runs[selection.threadId] : undefined;
+  // The run whose files, changes, and pull requests the side panel shows: the open thread's, or in
+  // an orchestrator, its open subagent's or its own.
+  const filesRunId =
+    selection.kind === "thread" ? selection.threadId : (agentId ?? orchestrator?.run);
+  const panelRun =
+    threadRun ??
+    (agentId ? agent : orchestrator?.run ? threads.state.runs[orchestrator.run] : undefined);
+  // The orchestrator's settings, which the gear opens over its chat (0112).
+  const orchestratorSettings = useRef<OrchestratorSettingsHandle>(null);
+  // A message put in the orchestrator's composer for the user to send, by its greeting or its
+  // Context tab. The composer takes it once.
+  const [suggest, setSuggest] = useState<{ text: string }>();
+  useEffect(() => {
+    if (suggest) setSuggest(undefined);
+  }, [suggest]);
+  // The open run's linked pull requests, on a plxd that links them (PLX-318).
   const linksPrs = connected && "pullRequests" in connection.capabilities;
   // A Claude Remote Control thread's session, for Thread details (PLX-1140).
   const remoteThread = isRemoteControl(threadRun);
@@ -709,8 +750,8 @@ export function App() {
   }, [firstOpen, moveKey]);
   const prs = usePullRequests(
     host.id,
-    threadRun?.id,
-    (linksPrs && threadRun?.pullRequests) || [],
+    panelRun?.id,
+    (linksPrs && panelRun?.pullRequests) || [],
     connected && "prDiff" in connection.capabilities,
   );
   // A PR action that fails for a missing or signed-out gh offers this, on a plxd that sets it up.
@@ -739,26 +780,78 @@ export function App() {
     if (selectedPr) openPr(selectedPr.url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection]);
-  // Shrinks an expanded side panel, which hides the main pane the chat opens in.
+  // Opens one of the orchestrator's threads in its side panel, or with none, their list there.
   const openAgent = (id?: string) => {
     if (!orchestrator) return;
     setSelection({ kind: "orchestrator", orchestratorId: orchestrator.id, agentId: id });
-    setPanelExpanded(false);
+    setPanelOpen(true);
+    setShowHome({});
   };
-  // The permission requests the orchestrator's other runs wait on, pinned in whichever of its chats
-  // is open, each named and with a way to its own chat (PLX-196).
-  const othersAsked = (open: string | undefined): Asked[] =>
-    agents.runs.flatMap((run) => {
-      if (run.id === open || !orchestrator) return [];
-      const orchestratorRun = run.id === orchestrator.run;
-      const from = {
-        label: orchestratorRun
-          ? t("Orchestrator")
-          : t("Subagent: {{title}}", { title: titleOf(run) }),
-        open: () => openAgent(orchestratorRun ? undefined : run.id),
-      };
-      return (agents.waiting[run.id] ?? []).map((approval) => ({ runId: run.id, approval, from }));
-    });
+  // A message from the side panel for the open chat: a thread's in the panel comes to the front of
+  // it, and any other is under an expanded panel.
+  const composeFor = (message: { text: string; send: boolean }) => {
+    if (agentId) openAgent(agentId);
+    else setPanelExpanded(false);
+    setCompose(message);
+  };
+  // Its threads in its own chat, such as a card or a mention, open in the panel too.
+  const openLinked = useRef<(threadId: string) => void>(() => {});
+  useEffect(() => {
+    openLinked.current = (threadId) =>
+      agents.runs.some((r) => r.id === threadId && r.id !== orchestrator?.run)
+        ? openAgent(threadId)
+        : threadLinks.open(threadId);
+  });
+  // The count of its threads under its chat shows those it counts.
+  const [revealThreads, setRevealThreads] = useState<object>();
+  const showThreads = useRef<() => void>(() => {});
+  useEffect(() => {
+    showThreads.current = () => {
+      openAgent();
+      setRevealThreads({});
+    };
+  });
+  // Named in one string, so the links change only when the threads they're about do.
+  const asking = agents.runs
+    .filter(
+      (r) =>
+        agents.asks[r.id]?.length ||
+        inbox.items.some((i) => i.run === r.id && i.kind === "needsYou" && !i.seenAt),
+    )
+    .map((r) => r.id)
+    .join(" ");
+  const asked = useMemo(() => new Set(asking ? asking.split(" ") : []), [asking]);
+  const working = agents.runs.filter(
+    (r) => r.id !== orchestrator?.run && isRunning(r.status) && !asked.has(r.id),
+  ).length;
+  const openInPanel = sidePanelOpen ? agentId : undefined;
+  const agentLinks = useMemo<ThreadLinks>(
+    () => ({
+      ...threadLinks,
+      open: (threadId) => openLinked.current(threadId),
+      own: {
+        working,
+        asking: asked,
+        open: openInPanel,
+        showAll: () => showThreads.current(),
+      },
+    }),
+    [threadLinks, working, asked, openInPanel],
+  );
+  // Whether the thread open in the side panel is on screen: its tab in front, and no Settings.
+  const [threadInFront, setThreadInFront] = useState(false);
+  const agentShown = !!agentId && sidePanelOpen && threadInFront && !settings;
+  // The permission requests its threads wait on, pinned in its chat, each named and with a way to
+  // its thread (PLX-196). The one on screen in the side panel has its own there.
+  const childrenAsked: Asked[] = agents.runs.flatMap((run) => {
+    if (!orchestrator || run.id === orchestrator.run) return [];
+    if (run.id === agentId && agentShown) return [];
+    const from = {
+      label: t("Thread: {{title}}", { title: threads.state.titles[run.id] ?? titleOf(run) }),
+      open: () => openAgent(run.id),
+    };
+    return (agents.waiting[run.id] ?? []).map((approval) => ({ runId: run.id, approval, from }));
+  });
 
   const openThread =
     selection.kind === "thread"
@@ -854,6 +947,12 @@ export function App() {
       : panelKey,
     workspace.maximized ? 1 : rectOf(focusedPane(workspace).cells, workspace.cuts).width,
   );
+  // The same for the thread open in an orchestrator's side panel, which shows its details there.
+  const agentDetails = useThreadDetails(JSON.stringify([host.id, "thread", agentId]));
+  // Of an orchestrator's chat and the thread's beside it, whether the thread's was used last, so
+  // Find, dictation, and focus that comes back after a request go to that one.
+  const [panelChat, setPanelChat] = useState(false);
+  if (panelChat && !agentShown) setPanelChat(false);
   // Each open thread's agent's own subagents, as its chat reports them (PLX-382).
   const [native, setNative] = useState<Readonly<Record<string, NativeSubagent[]>>>({});
   const reportNative = useCallback(
@@ -891,17 +990,15 @@ export function App() {
   // With tabs, the top right names only what leads elsewhere or isn't plain: the tab and sidebar say
   // which thread and repository this is. The classic top bar leads with the repository or
   // orchestrator, whose crumb wears its sidebar icon; in a thread, the repository's opens New thread
-  // on it. Under a subagent, the orchestrator's crumb goes back to the orchestrator.
+  // on it.
   let crumbs: Crumb[];
   if (orchestrator) {
     crumbs = [
       {
         label: orchestrator.name,
         icon: <ProjectIcon icon={orchestrator.icon} />,
-        onClick: agentId ? () => openAgent() : undefined,
       },
     ];
-    if (agentTitle) crumbs.push({ label: agentTitle });
   } else {
     const page =
       selection.kind === "thread"
@@ -974,7 +1071,8 @@ export function App() {
 
   // An orchestrator created on the open host is in its list already. Another host's list loads once
   // that host is open.
-  const openOrchestrator = (hostId: string, orchestratorId: string) => {
+  const openOrchestrator = (hostId: string, orchestratorId: string, given?: JustGiven) => {
+    setJustMade(given && { ...given, hostId, orchestratorId });
     if (hostId === host.id) return setSelection({ kind: "orchestrator", orchestratorId });
     setWorkspace((state) => navigate(state, hostId, { kind: "new", stay: true }));
     setOpening({ hostId, orchestratorId });
@@ -1062,29 +1160,20 @@ export function App() {
     start.id === host.id ? newThread(groupId) : openOnHost(start.id, { kind: "new", groupId });
   // Mod+N's picker of the repository a new thread goes in.
   const picker = useRef<NewThreadPickerHandle>(null);
-  // Mod+K's command menu (PLX-993), and the sidebar's add palette, which its New orchestrator and
-  // Add repository open. The palette shows with the thread list, so Settings closes first.
+  // Mod+K's command menu (PLX-993), and the add palette, which its Add repository opens too.
   const commandMenu = useRef<CommandMenuHandle>(null);
   const addDialog = useRef<AddDialogHandle>(null);
-  const openAdd = (start?: "orchestrator", workspace?: Workspace) => {
-    // Inside a hidden sidebar, the palette would open with no size.
-    flushSync(() => {
-      setSettings(null);
-      setMainPage(undefined);
-      setSidebarOpen(true);
-    });
-    addDialog.current?.open(start, workspace);
-  };
   // Create Project (0090), from the orchestrators page or the add palette, where the open host makes
   // them.
   const newProject =
     projectsOn && connected && "projects" in connection.capabilities
       ? () => newChatOrchestrator.current?.showModal()
       : undefined;
-  const openMainPage = (next: NonNullable<typeof mainPage>) => {
-    setSettings(null);
-    setMainPage(next);
-  };
+  const openMainPage = (next: NonNullable<typeof mainPage>) =>
+    leaveSettings(() => {
+      setSettings(null);
+      setMainPage(next);
+    });
   // The orchestrator threads New thread's picker offers to continue, on every computer listed, most
   // recently active first (0093): orchestrators start and continue from New thread.
   const pickerOrchestrators: PickerOrchestrator[] = listed
@@ -1209,7 +1298,7 @@ export function App() {
       text: t("Add repository"),
       keywords: "folder clone github new",
       icon: <FolderGit2 />,
-      run: () => openAdd(),
+      run: () => addDialog.current?.open(),
     },
     {
       id: "theme",
@@ -1308,6 +1397,12 @@ export function App() {
           threads.state,
           selection.kind === "thread" ? { threadId: selection.threadId } : { repoId: group.id },
         );
+  // An orchestrator has no drawer, so its terminal is the side panel's.
+  const panelFolder =
+    folder ??
+    ((filesRunId && folderOf(host.id, threads.state, { threadId: filesRunId })) ||
+      (memoryRepo && folderOf(host.id, threads.state, { repoId: memoryRepo })) ||
+      undefined);
   const deleted = useDeleted(views);
   const drawerOpen = panelsAllowed && !!folder && drawers.has(folder.key);
   const toggleDrawer = () => {
@@ -1332,8 +1427,9 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const command = appShortcut(e);
-      // A new thread waits for an open dialog, the picker included, to close.
+      // A new thread waits for an open dialog to close, but its own, which switches to what was asked.
       const dialog = !!document.querySelector("dialog[open]");
+      const picking = !dialog || !!picker.current?.isOnTop();
       // The command menu's shortcuts work in it too: its own toggles it, the others go to a page.
       const menuOpen = [...document.querySelectorAll("dialog[open]")].some(
         (d) => d.getAttribute("aria-label") === t("Command menu"),
@@ -1350,13 +1446,13 @@ export function App() {
           setPanelOpen(true);
           setBrowse({});
         }
-      } else if (command === "sidebar") setSidebarOpen((open) => !open);
+      } else if (command === "sidebar") toggleSidebar();
       else if (command === "terminal") {
         if (panelsAllowed && folder) toggleDrawer();
       } else if (command === "newThread") {
-        if (!dialog) picker.current?.open();
+        if (picking) picker.current?.open();
       } else if (command === "newOrchestrator") {
-        if (!dialog) picker.current?.open("orchestrator");
+        if (picking) picker.current?.open("orchestrator");
       } else if (command === "newTab") {
         if (!tabsOn || dialog || settings) return;
         setMainPage(undefined);
@@ -1400,8 +1496,8 @@ export function App() {
         !dialog &&
         (command === "parentThread" || command === "nextThread" || command === "previousThread")
       ) {
-        // In an orchestrator, Go to parent goes from a child back to the orchestrator, and from an
-        // agent's own subagent, back to its thread.
+        // In an orchestrator, Go to parent goes from the thread its side panel has open back to
+        // their list, and from an agent's own subagent, back to its thread.
         if (command === "parentThread" && agentId && !settings) openAgent();
         else if (
           command === "parentThread" &&
@@ -1433,18 +1529,6 @@ export function App() {
     return () => window.removeEventListener("mouseup", onMouseUp);
   });
 
-  // Shown in the main pane's top row only while the sidebar is hidden.
-  const showSidebar = !sidebarOpen && (
-    <IconButton
-      label={t("Show sidebar")}
-      command="sidebar"
-      aria-expanded={false}
-      aria-controls="sidebar"
-      onClick={() => setSidebarOpen(true)}
-    >
-      <PanelLeftOpen />
-    </IconButton>
-  );
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const requestedWidths = panelSizes.use();
   useEffect(() => {
@@ -1452,10 +1536,9 @@ export function App() {
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
-  const sidePanelOpen = panelsAllowed && panelOpen;
   const expanded = sidePanelOpen && panelExpanded;
   const [leftWidth, rightWidth] = panelWidths(
-    viewportWidth,
+    viewportWidth - (rail ? RAIL_WIDTH : 0),
     sidebarOpen ? requestedWidths[0] : 0,
     sidePanelOpen && !expanded ? requestedWidths[1] : 0,
   );
@@ -1464,7 +1547,8 @@ export function App() {
   const resizePanel = (side: 0 | 1, value: number) => {
     const other =
       side === 0 ? (sidePanelOpen && !expanded ? rightWidth : 0) : sidebarOpen ? leftWidth : 0;
-    const maximum = Math.max(0, viewportWidth - Math.min(400, viewportWidth / 2) - other);
+    const room = viewportWidth - (rail && side === 1 ? RAIL_WIDTH : 0);
+    const maximum = Math.max(0, room - Math.min(400, viewportWidth / 2) - other);
     const next: [number, number] = [...panelSizes.get()];
     next[side] = Math.max(
       Math.min(side === 0 ? SIDEBAR_MIN : 200, maximum),
@@ -1475,24 +1559,24 @@ export function App() {
   };
   // A page's top row meets the traffic lights without the sidebar, and Windows' window buttons
   // without the side panel.
-  const topBarInset = [
-    sidebarOpen ? "" : "traffic-light-inset",
-    sidePanelOpen ? "" : "window-controls-inset",
-  ].join(" ");
+  const leadingInset = sidebarOpen ? "" : `traffic-light-inset ${rail ? "over-rail" : ""}`;
+  const topBarInset = [leadingInset, sidePanelOpen ? "" : "window-controls-inset"].join(" ");
 
   // The PR view takes over from Thread details when it opens a pull request.
   const openPrFromDetails = (url?: string) => {
     openPr(url);
-    details.close();
+    (agentId ? agentDetails : details).close();
   };
-  // A Project's page, which New thread in a Project opens, has no Thread details.
+  // A Project's page, which New thread in a Project opens, has no Thread details, and neither does
+  // an orchestrator, whose settings take its place (0112).
   const projectPage = selection.kind === "new" && !!group.project;
+  const ownSettings = !!orchestrator;
   // Thread details for the open thread, inside its tile's card in every mode, so it's part of the
   // thread and changing mode keeps its dialogs and work under way. A thread with no repository of
   // the user's, in No repo or a Project, has no Git: its scratch branch means nothing to the user.
   const threadDetails = (mode: ComponentProps<typeof ThreadDetails>["mode"]) => (
     <ThreadDetails
-      key={panelKey}
+      key={agentId ? `${panelKey}/${agentId}` : panelKey}
       mode={mode}
       host={host}
       folder={folder?.path === "~" ? undefined : folder?.path}
@@ -1515,14 +1599,13 @@ export function App() {
         agent || ((selection.kind === "thread" || selection.kind === "new") && !repoless(group))
           ? {
               hostId: host.id,
-              // An orchestrator's child thread has one too, as its composer's tab had.
+              // An orchestrator's thread, open in the side panel, has one too.
               run: threadRun ?? agent,
               repo: selection.kind === "new" ? (group.id as RepoId) : undefined,
               title:
                 selection.kind === "thread" ? threads.state.titles[selection.threadId] : agentTitle,
-              // The PR view shows a thread's own, in place of this card; a child's opens in the
-              // browser.
-              onPrOpened: linksPrs && threadRun ? openPrFromDetails : undefined,
+              // The PR view shows them, in place of this card.
+              onPrOpened: linksPrs && (threadRun ?? agent) ? openPrFromDetails : undefined,
               onSetUpGithub: setUpGithub,
               onChanges: () => {
                 setPanelOpen(true);
@@ -1593,6 +1676,14 @@ export function App() {
       </IconButton>
     </div>
   );
+  // In the page's top row only while the sidebar, collapsed, has none of its own. Over a rail it
+  // brings Back and Forward, which the full sidebar's row holds, and leads the whole window.
+  const showSidebar = !sidebarOpen && (
+    <>
+      <SidebarToggle at="main" />
+      {rail && historyButtons}
+    </>
+  );
   // The top bar's buttons: in the top right card's row of tabs, or the classic top bar's right end.
   const panelButtons = (
     <>
@@ -1604,7 +1695,17 @@ export function App() {
           {workspace.maximized ? <Minimize2 /> : <Maximize2 />}
         </IconButton>
       )}
-      {!projectPage && (
+      {/* An orchestrator has its settings where a thread has its details. */}
+      {ownSettings && (
+        <IconButton
+          label={t("Orchestrator settings")}
+          aria-haspopup="dialog"
+          onClick={() => orchestratorSettings.current?.open()}
+        >
+          <Settings />
+        </IconButton>
+      )}
+      {!projectPage && !ownSettings && (
         <ThreadDetailsButton open={details.mode !== "hidden"} onToggle={() => details.toggle()} />
       )}
       {folder && (
@@ -1724,40 +1825,13 @@ export function App() {
           )
         }
       />
-    ) : agentId ? (
-      <AgentChat
-        key={`${host.id}/${agentId}`}
-        hostId={host.id}
-        runId={agentId}
-        prompt={agent?.prompt}
-        // An orchestrator's subagents are kept current.
-        going={isRunning(agent?.status)}
-        others={othersAsked(agentId)}
-        orchestratorMode={orchestrator?.permission}
-        threadLinks={threadLinks}
-        strip={
-          orchestrator && {
-            key: "parent",
-            node: (
-              <ChildStrip
-                name={orchestrator.name}
-                icon={<ProjectIcon icon={orchestrator.icon} className="size-3.5 shrink-0" />}
-                onOpenName={() =>
-                  setSelection({
-                    kind: "orchestrator",
-                    orchestratorId: orchestrator.id,
-                  })
-                }
-                onBack={() => openAgent()}
-              />
-            ),
-          }
-        }
-      />
     ) : (
       orchestrator && (
         <OrchestratorChat
           key={`${host.id}/${orchestrator.id}`}
+          focused={!panelChat}
+          compose={agentId ? undefined : compose}
+          onComposed={composed}
           hostId={host.id}
           orchestrator={orchestrator}
           prompt={orchestrator.run && threads.state.runs[orchestrator.run]?.prompt}
@@ -1765,16 +1839,24 @@ export function App() {
           updateOrchestrator={threads.updateOrchestrator}
           host={host}
           repo={threads.state.repos.find((r) => r.path === orchestrator.repoPath)?.id}
-          others={othersAsked(orchestrator.run)}
-          threadLinks={threadLinks}
+          others={childrenAsked}
+          threadLinks={agentLinks}
           settingsClosed={settingsClosed.count}
+          given={
+            context.loaded
+              ? context.files
+              : (justMade ?? (context.error || offline ? context.files : undefined))
+          }
+          justMade={!!justMade}
+          suggest={suggest}
+          onSuggest={(text) => setSuggest({ text })}
         />
       )
     );
 
   // A full page, as one card on the window's background, or with tabs off, the main pane itself.
-  const pageCard =
-    "pane-edge pane-card m-1.5 flex min-h-0 flex-1 flex-col overflow-clip rounded-prompt bg-pane";
+  // Beside a rail its top row spans the rail too, so the card starts under that row.
+  const pageCard = `relative pane-edge pane-card m-1.5 flex min-h-0 flex-1 flex-col overflow-clip rounded-prompt bg-pane ${rail ? "under-top-row" : ""}`;
   const pagePlain = "flex min-h-0 flex-1 flex-col";
 
   const page = (
@@ -1784,6 +1866,18 @@ export function App() {
       ))}
       <Notifications />
       {!onboarding && <AccountPrompts />}
+      {orchestrator && (
+        <OrchestratorSettingsDialog
+          key={`${host.id}/${orchestrator.id}`}
+          ref={orchestratorSettings}
+          hostId={host.id}
+          orchestrator={orchestrator}
+          view={threads}
+          repo={memoryRepo}
+          runs={orchestratorRuns(threads.state, orchestrator.id, inOrchestrator).length}
+          onOpenNotifications={() => openSettings("general")}
+        />
+      )}
       {onboarding && <Onboarding onStart={() => picker.current?.open()} />}
       {moveDialog && (
         <MoveRemoteControl
@@ -1867,6 +1961,7 @@ export function App() {
       />
       <NewThreadPicker
         ref={picker}
+        hosts={hosts}
         groups={startGroups.filter((g) => !g.project)}
         repos={startState.repos}
         hostId={start.id}
@@ -1875,7 +1970,18 @@ export function App() {
         onPick={pickStartRepo}
         onPickElsewhere={pickRepoOn}
         orchestrators={pickerOrchestrators}
-        onNewOrchestrator={(workspace) => openAdd("orchestrator", workspace)}
+        openHost={host.id}
+        createOrchestrator={threads.createOrchestrator}
+        onOrchestrator={(hostId, orchestrator, given) =>
+          openOrchestrator(hostId, orchestrator.id, given)
+        }
+        onAddWorkspace={(source, onAdded) => addDialog.current?.open(source, onAdded)}
+      />
+      <AddDialog
+        ref={addDialog}
+        hosts={hosts}
+        unbrowsable={unbrowsable(listed)}
+        onNewProject={newProject}
       />
       {settings && (
         <SettingsDialog
@@ -1887,31 +1993,30 @@ export function App() {
           onSourceControl={(hostId) => openSettings("sourceControl", hostId)}
           openHost={host.id}
           focus={settingsFocus}
-          onSection={(section, anchor) => {
-            openSettings(section);
-            setSettingsFocus(anchor ? { anchor } : undefined);
-          }}
+          leaveRef={settingsLeave}
+          onSection={(section, anchor) => showSettings(section, undefined, anchor)}
           onClose={() => {
             setSettings(null);
             setSettingsFocus(undefined);
           }}
         />
       )}
-      {!sidebarOpen && (
+      {sidebarShown === "hidden" && (
         <div aria-hidden className="sidebar-peek-edge" onMouseEnter={() => setPeek(true)} />
       )}
       <Sidebar
         history={sidebarOpen && historyButtons}
         width={sidebarOpen ? leftWidth : peekWidth}
-        onResize={sidebarOpen ? (width) => resizePanel(0, width) : undefined}
-        open={sidebarOpen || peek === true}
-        peek={!sidebarOpen && peek !== undefined}
+        onResize={sidebarShown === "hidden" ? undefined : (width) => resizePanel(0, width)}
+        onRail={(on) => setSidebarView(on ? "rail" : "full")}
+        open={sidebarShown !== "hidden" || peek === true}
+        rail={rail}
+        peek={sidebarShown === "hidden" && peek !== undefined}
         onPeekLeave={() => setPeek(false)}
-        onClose={() => setSidebarOpen(false)}
-        onDock={() => setSidebarOpen(true)}
         onNewThread={() => newThread()}
       >
         <ThreadList
+          rail={rail}
           hosts={listed}
           host={host}
           selection={selection}
@@ -1922,7 +2027,6 @@ export function App() {
             // An orchestrator opens on its orchestrator's chat and the orchestrator tab (0083).
             if (next.kind === "orchestrator") setShowHome({});
           }}
-          onOpenOrchestrator={openOrchestrator}
           onOpenSettings={openSettings}
           page={mainPage}
           onOpenPage={openMainPage}
@@ -1932,9 +2036,8 @@ export function App() {
               : undefined
           }
           orchestratorMenu={orchestratorMenu}
-          onNewProject={newProject}
           onDelete={deleteThread}
-          addDialog={addDialog}
+          onAdd={() => addDialog.current?.open()}
           onNewThread={() => picker.current?.open()}
           onOpenBeside={(threadId) => setWorkspace((state) => openBeside(state, host.id, threadId))}
           onOpenInTab={
@@ -1950,8 +2053,9 @@ export function App() {
       </Sidebar>
 
       <div
-        className={`relative flex min-w-0 flex-1 overflow-clip ${tabsOn ? "bg-pane-sidebar" : "workspace-shell"}`}
+        className={`relative flex min-w-0 flex-1 overflow-clip ${tabsOn ? "bg-pane-sidebar bg-clip-content" : "workspace-shell"}`}
         data-sidebar-open={sidebarOpen}
+        data-rail={rail || undefined}
       >
         {/* An expanded side panel takes the main pane's place. */}
         <OpenDocumentContext value={openDoc}>
@@ -2052,11 +2156,12 @@ export function App() {
                         onResize={(cuts) => setWorkspace((state) => ({ ...state, cuts }))}
                         maximized={!!workspace.maximized}
                         leading={showSidebar}
-                        leadingClass={sidebarOpen ? "" : "traffic-light-inset"}
+                        leadingClass={leadingInset}
                         controls={topControls}
                         controlsClass={sidePanelOpen ? "" : "window-controls-inset"}
                         closable={closableTab}
                         hideTabs={!closableTab && !group.project}
+                        underRow={rail}
                         onSelectTab={(tabId) => setWorkspace((state) => selectTab(state, tabId))}
                         onCloseTab={(tabId) => setWorkspace((state) => closeTab(state, tabId))}
                         onNewTab={(paneId) => {
@@ -2084,7 +2189,11 @@ export function App() {
                             placeView(state, drop.hostId, view, paneId, before),
                           );
                         }}
-                        details={threadDetails(projectPage ? "hidden" : details.mode)}
+                        // A thread open in an orchestrator's side panel has its details there.
+                        details={
+                          !agentId &&
+                          threadDetails(projectPage || ownSettings ? "hidden" : details.mode)
+                        }
                         // A tab anywhere, or a sidebar thread not over a composer, which takes it to
                         // attach (PLX-378).
                         drop={{
@@ -2255,7 +2364,14 @@ export function App() {
                                 />
                               </section>
                             ) : focused ? (
-                              <div className="flex min-h-0 min-w-0 flex-1 flex-col">{mainView}</div>
+                              <div
+                                data-focused={orchestrator && !panelChat ? "" : undefined}
+                                onFocusCapture={() => setPanelChat(false)}
+                                onPointerDownCapture={() => setPanelChat(false)}
+                                className="flex min-h-0 min-w-0 flex-1 flex-col"
+                              >
+                                {mainView}
+                              </div>
                             ) : (
                               // New thread and an orchestrator's chat read the open selection, so
                               // only the focused pane shows one.
@@ -2295,7 +2411,8 @@ export function App() {
           expanded={expanded}
           onExpandedChange={setPanelExpanded}
           leading={expanded && showSidebar}
-          topBarClassName={expanded && !sidebarOpen ? "traffic-light-inset" : ""}
+          topBarClassName={expanded ? leadingInset : ""}
+          underTopRow={expanded && rail}
           remoteHost={host.id === localId ? undefined : host.name}
           browse={browse}
           changes={showChanges}
@@ -2311,7 +2428,7 @@ export function App() {
           }
           pullRequest={showPr}
           showDevice={showDevice}
-          showOrchestrator={showHome}
+          showThreads={showHome}
           showFiles={showFiles}
           filesTabs={
             filesRunId
@@ -2319,12 +2436,7 @@ export function App() {
               : undefined
           }
           device={(shown) => (
-            <DevicePanel
-              hostId={host.id}
-              runId={threadRun?.id}
-              shown={shown}
-              request={showDevice}
-            />
+            <DevicePanel hostId={host.id} runId={panelRun?.id} shown={shown} request={showDevice} />
           )}
           documents={{
             runId: filesRunId,
@@ -2340,30 +2452,114 @@ export function App() {
           orchestrator={
             orchestrator && {
               waiting: waitingCount(orchestrator, agents, inbox),
-              home: (
-                <OrchestratorHome
+              threads: (shown) => (
+                <>
+                  <ThreadsPanel
+                    key={`${host.id}/${orchestrator.id}`}
+                    orchestrator={orchestrator}
+                    agents={agents}
+                    titles={threads.state.titles}
+                    inbox={inbox}
+                    answerable={answerable}
+                    loading={!offline && threads.loading}
+                    openId={agentId}
+                    reveal={revealThreads}
+                    onRevealed={() => setRevealThreads(undefined)}
+                    onOpen={openAgent}
+                  />
+                  {agentId && (
+                    <PanelThread
+                      key={`${host.id}/${agentId}`}
+                      title={plainTitle(agentTitle ?? "")}
+                      status={
+                        agent && <ThreadStatus run={agent} asks={asked.has(agentId) ? 1 : 0} />
+                      }
+                      shown={shown}
+                      onShown={setThreadInFront}
+                      news={inbox.items.flatMap((i) =>
+                        i.run === agentId &&
+                        !i.seenAt &&
+                        !waitsOnAnswer(i, inbox.questions, asksOf(threads.state, agentId))
+                          ? [i.id]
+                          : [],
+                      )}
+                      onRead={(ids) => void inbox.seen(ids)}
+                      onBack={() => openAgent()}
+                      onOpenMain={() => openThreadId(agentId)}
+                      buttons={
+                        <ThreadDetailsButton
+                          open={agentDetails.mode !== "hidden"}
+                          onToggle={() => agentDetails.toggle()}
+                        />
+                      }
+                      bodyRef={agentDetails.ref}
+                    >
+                      <div
+                        data-focused={panelChat ? "" : undefined}
+                        onFocusCapture={() => setPanelChat(true)}
+                        onPointerDownCapture={() => setPanelChat(true)}
+                        className="flex min-h-0 min-w-0 flex-1 flex-col"
+                      >
+                        <AgentChat
+                          hostId={host.id}
+                          runId={agentId}
+                          prompt={agent?.prompt}
+                          // An orchestrator's threads are kept current.
+                          going={isRunning(agent?.status)}
+                          listed={agent}
+                          orchestratorMode={orchestrator.permission}
+                          threadLinks={agentLinks}
+                          compose={compose}
+                          onComposed={composed}
+                          voiceFocused={panelChat}
+                          placeholder={t("Reply to this thread…")}
+                          label={t("Reply to this thread")}
+                          asks={(focusComposer) =>
+                            answerable && (
+                              <ThreadQuestion
+                                runId={agentId}
+                                inbox={inbox}
+                                onAnswered={focusComposer}
+                              />
+                            )
+                          }
+                        />
+                      </div>
+                      {threadDetails(agentDetails.mode)}
+                    </PanelThread>
+                  )}
+                </>
+              ),
+              context: (
+                <ContextView
                   key={`${host.id}/${orchestrator.id}`}
                   hostId={host.id}
+                  orchestrator={orchestrator.id}
+                  repo={memoryRepo}
                   context={context}
-                  orchestrator={orchestrator}
-                  agents={agents}
-                  titles={threads.state.titles}
-                  inbox={inbox}
-                  answerable={answerable}
-                  onOpen={openAgent}
+                  onAskPlan={() => {
+                    // The chat is under an expanded panel.
+                    setPanelExpanded(false);
+                    setSuggest({
+                      text: t(
+                        "Break this work into steps, say what depends on what, and wait for my go-ahead before you start any threads.",
+                      ),
+                    });
+                  }}
+                  onManage={() => orchestratorSettings.current?.open("memory")}
                 />
               ),
             }
           }
           pullRequests={
-            linksPrs && threadRun
+            linksPrs && panelRun
               ? {
                   urls: prs.urls,
                   get: prs.get,
                   list: <PullRequestList prs={prs} onOpen={openPr} />,
                   view: (url) => (
                     <PullRequestView
-                      key={`${host.id}/${threadRun.id}`}
+                      key={`${host.id}/${panelRun.id}`}
                       url={url}
                       prs={prs}
                       onSetUpGithub={setUpGithub}
@@ -2371,40 +2567,23 @@ export function App() {
                         setPanelOpen(true);
                         setBrowse({ url: page });
                       }}
-                      onCompose={(text, send) => {
-                        // The chat is under an expanded panel.
-                        setPanelExpanded(false);
-                        setCompose({ text, send });
-                      }}
+                      onCompose={(text, send) => composeFor({ text, send })}
                     />
                   ),
                 }
               : undefined
           }
-          agents={
-            orchestrator && (
-              <AgentsPanel
-                // Another orchestrator's start box starts empty, with its own retry id.
-                key={`${host.id}/${orchestrator.id}`}
-                agents={agents}
-                titles={threads.state.titles}
-                openId={agentId}
-                onOpen={openAgent}
-                disabledReason={offline}
-              />
-            )
-          }
           changesView={
-            threadRun && (
+            panelRun && (
               <ChangesPanel
-                key={`${host.id}/${threadRun.id}`}
+                key={`${host.id}/${panelRun.id}`}
                 hostId={host.id}
-                runId={threadRun.id}
-                prompt={threadRun.prompt}
-                backend={threadRun.backend}
-                sessionId={threadRun.sessionId}
-                running={isRunning(threadRun.status)}
-                version={threads.state.checkpoints[threadRun.id]}
+                runId={panelRun.id}
+                prompt={panelRun.prompt}
+                backend={panelRun.backend}
+                sessionId={panelRun.sessionId}
+                running={isRunning(panelRun.status)}
+                version={threads.state.checkpoints[panelRun.id]}
                 request={showChanges}
                 onRequestShown={() => setShowChanges(undefined)}
                 unavailable={
@@ -2414,11 +2593,7 @@ export function App() {
                     : t("Update Parallax on this host to see a thread's changes."))
                 }
                 reviewScopes={connected && "reviewScopes" in connection.capabilities}
-                onCompose={(text) => {
-                  // The chat is under an expanded panel.
-                  setPanelExpanded(false);
-                  setCompose({ text, send: false });
-                }}
+                onCompose={(text) => composeFor({ text, send: false })}
               />
             )
           }
@@ -2444,27 +2619,11 @@ export function App() {
               />
             )
           }
-          knowledge={
-            (orchestrator || memory) && (
-              <KnowledgePanel
-                key={`${host.id}/${orchestrator?.id ?? memoryRepo}`}
-                hostId={host.id}
-                orchestrator={orchestrator?.id}
-                repo={memoryRepo}
-                orchestratorRun={
-                  orchestrator?.run ? agents.runs.find((r) => r.id === orchestrator.run) : undefined
-                }
-                titles={threads.state.titles}
-                memory={!!memory}
-                expanded={panelExpanded}
-              />
-            )
-          }
           terminal={(shown, empty) => (
             <TerminalPool
               prefix="panel"
               label={t("Side panel terminal")}
-              active={shown ? folder : undefined}
+              active={shown ? panelFolder : undefined}
               deleted={deleted}
               empty={empty}
             />
@@ -2475,6 +2634,24 @@ export function App() {
   );
   return <SharedRepoIcons value={repoIcons}>{page}</SharedRepoIcons>;
 }
+
+/**
+ * Why Local folder can't browse a computer, by id. This computer's folders are read by main, so it
+ * always can; another needs a connected plxd with `hostFolders`.
+ */
+const unbrowsable = (listed: { host: Host; view: ThreadsView }[]) =>
+  new Map(
+    listed.flatMap(({ host, view }): [string, string][] =>
+      host.id === localId || "hostFolders" in view.capabilities
+        ? []
+        : [
+            [
+              host.id,
+              Object.keys(view.capabilities).length ? t("Update plxd to browse") : t("Offline"),
+            ],
+          ],
+    ),
+  );
 
 const stepButton =
   "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground enabled:hover:bg-hover enabled:hover:text-foreground disabled:opacity-35 [&_svg]:size-4";

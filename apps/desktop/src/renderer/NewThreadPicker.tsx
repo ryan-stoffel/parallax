@@ -1,5 +1,5 @@
 import { t } from "i18next";
-import { Plus, Search, SlidersHorizontal } from "lucide-react";
+import { Search, SlidersHorizontal, X } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -12,11 +12,14 @@ import {
 import { flushSync } from "react-dom";
 
 import { msg } from "../i18n";
-import type { Repo } from "../protocol/generated/protocol";
+import type { Orchestrator, Repo } from "../protocol/generated/protocol";
 import { close, Footer, navigate } from "./AddDialog";
+import type { Host } from "./hosts";
+import { NewOrchestratorForm, type NewOrchestratorHandle } from "./NewOrchestratorForm";
+import type { JustGiven } from "./OrchestratorWelcome";
 import { pickerPrefs, setPickerPrefs, type PickerPrefs } from "./prefs";
 import { RepoIcon } from "./Sidebar";
-import { noRepo, type OtherRepo, type ThreadGroup } from "./threads";
+import { noRepo, type OtherRepo, type ThreadGroup, type ThreadsView } from "./threads";
 import {
   IconButton,
   Menu,
@@ -24,11 +27,13 @@ import {
   MenuOption,
   RowBadge,
   rowShortcut,
+  searchField,
   Segmented,
   ToolbarMenuRow,
   useModHeld,
 } from "./ui";
-import type { Workspace } from "./WorkspaceMenu";
+import { Dialog } from "./ui/Dialog";
+import type { Workspace, WorkspaceSource } from "./WorkspaceMenu";
 
 /** An orchestrator thread New thread's picker offers to continue. */
 export interface PickerOrchestrator {
@@ -41,11 +46,15 @@ export interface PickerOrchestrator {
   open: () => void;
 }
 
-/** What the picker starts: a thread, or an orchestrator thread. */
+/** What the dialog starts: a thread, or an orchestrator thread. */
 export type PickerKind = "thread" | "orchestrator";
 
-/** Opens the picker, on Thread unless told otherwise. */
-export type NewThreadPickerHandle = { open: (kind?: PickerKind) => void };
+export type NewThreadPickerHandle = {
+  /** Opens the dialog, on Thread unless told otherwise, or switches the open one. */
+  open: (kind?: PickerKind) => void;
+  /** Whether it's the one dialog open, with none over it. */
+  isOnTop: () => boolean;
+};
 
 const kinds: { value: PickerKind; name: string }[] = [
   { value: "thread", name: msg("Thread") },
@@ -62,19 +71,25 @@ const orders: { value: PickerPrefs["order"]; label: string }[] = [
 const page = 5;
 
 /**
- * Mod+N's picker, laid out as Add Repository is. Thread lists which repository, or Chat, a new
- * thread goes in, then the orchestrator threads to continue (0093). Orchestrator lists the
- * repositories to start one in, then the same orchestrators. Tab switches between them, and
- * Shift+Tab moves focus as usual.
- * Up and Down move and wrap, Home, End, Page Up, and Page Down jump, Enter picks, Mod+1 to Mod+9
- * pick that row, Escape closes. The footer's menu sets the order, row size, and whether Thread
- * lists orchestrators (`pickerPrefs`). Each repository shows its path but not its computer, since
- * the computer is chosen after it (PLX-1498). Picking closes it and calls `onPick` with the
- * group's id, for one of the other computers' repositories `onPickElsewhere` with its computer and
- * entry, an orchestrator's `open`, or `onNewOrchestrator` with the repository to start it in.
+ * New thread's dialog, which Mod+N opens on Thread and Mod+Shift+O on Orchestrator (0111). One size
+ * for both, so switching moves nothing.
+ *
+ * Thread lists which repository, or Chat, a new thread goes in, then the orchestrator threads to
+ * continue (0093). Up and Down move and wrap, Home, End, Page Up, and Page Down jump, Enter picks,
+ * Mod+1 to Mod+9 pick that row, Escape closes, and Tab in the search goes to Orchestrator. The
+ * footer's menu sets the order, row size, and whether it lists orchestrators (`pickerPrefs`). Each
+ * repository shows its path but not its computer, since the computer is chosen after it
+ * (PLX-1498). Picking closes it and calls `onPick` with the group's id, for one of the other
+ * computers' repositories `onPickElsewhere` with its computer and entry, or an orchestrator's
+ * `open`.
+ *
+ * Orchestrator is the form that makes one (NewOrchestratorForm), already filled in for the
+ * repository last used, so Enter alone creates it. What's typed there stays through a switch to
+ * Thread and back, and when the dialog closes, until it's created or cancelled.
  */
 export function NewThreadPicker({
   ref,
+  hosts,
   groups,
   repos,
   hostId,
@@ -83,13 +98,19 @@ export function NewThreadPicker({
   onPick,
   onPickElsewhere,
   orchestrators = [],
-  onNewOrchestrator,
+  openHost,
+  createOrchestrator,
+  onOrchestrator,
+  onAddWorkspace,
 }: {
   ref: Ref<NewThreadPickerHandle>;
+  /** Every computer, any of which an orchestrator can be made on. */
+  hosts: Host[];
   /** Repositories and Chat, as the sidebar groups them. */
   groups: ThreadGroup[];
   /** The host's repo entries, for each group's icon and path. */
   repos: Repo[];
+  /** The computer new threads start on. */
   hostId: string;
   /** The other computers' repositories, listed among the host's own. */
   elsewhere: OtherRepo[];
@@ -99,8 +120,13 @@ export function NewThreadPicker({
   onPickElsewhere: (hostId: string, groupId: string) => void;
   /** The orchestrator threads to continue, most recently active first. */
   orchestrators?: PickerOrchestrator[];
-  /** Starts a new orchestrator thread; with none, the Orchestrator switch doesn't show. */
-  onNewOrchestrator?: (workspace?: Workspace) => void;
+  /** The open computer, which `createOrchestrator` makes one on. */
+  openHost: string;
+  createOrchestrator: ThreadsView["createOrchestrator"];
+  /** Opens an orchestrator thread the form made with `given`. */
+  onOrchestrator: (hostId: string, orchestrator: Orchestrator, given: JustGiven) => void;
+  /** Adds a repository for an orchestrator thread, over this dialog, and gives `onAdded` it. */
+  onAddWorkspace: (source: WorkspaceSource, onAdded: (workspace: Workspace) => void) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -114,22 +140,56 @@ export function NewThreadPicker({
   const menuId = useId();
   // As of opening, so another thread's prompt never moves a row under the active one.
   const [usedAtOpen, setUsedAtOpen] = useState(lastUsed);
+  // The form, there from the first look at it until it's created, cancelled, or closed untouched.
+  const form = useRef<NewOrchestratorHandle>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [workspace, setWorkspace] = useState<Workspace>();
+  const shownKind = useRef(kind);
+  shownKind.current = kind;
 
+  // Bumped for a new form, once the last one's draft is done with. That waits until the dialog is
+  // next asked for, so it fades out as it was.
+  const [draft, setDraft] = useState(0);
+  const spent = useRef(false);
+  const change = (next: PickerKind) => {
+    setKind(next);
+    if (spent.current) {
+      spent.current = false;
+      setDraft((n) => n + 1);
+      setWorkspace(undefined);
+      setDrafting(next === "orchestrator");
+    } else if (next === "orchestrator") setDrafting(true);
+  };
+  const show = (next: PickerKind) => {
+    // Rendered before showModal, so it never shows the other kind first, and before its focus.
+    flushSync(() => {
+      change(next);
+      if (dialog.current?.open) return;
+      setUsedAtOpen(lastUsed);
+      setQuery("");
+      setActive(0);
+    });
+    if (!dialog.current?.open) dialog.current?.showModal();
+    if (next === "orchestrator") form.current?.focus();
+    else search.current?.focus();
+  };
+  const forget = () => {
+    spent.current = true;
+  };
   useImperativeHandle(ref, () => ({
-    open: (start = "thread") => {
-      // Rendered before showModal, so it never shows the other kind's rows first.
-      flushSync(() => {
-        setKind(start);
-        setUsedAtOpen(lastUsed);
-      });
-      dialog.current?.showModal();
+    open: (start = "thread") => show(start),
+    isOnTop: () => {
+      const open = document.querySelectorAll("dialog[open]");
+      return open.length === 1 && open[0] === dialog.current;
     },
   }));
 
+  // The arrow keys move between the two as radios do, and keep the focus there; a click goes on to
+  // what it showed.
+  const arrowed = useRef(false);
   const switchKind = (next: PickerKind) => {
-    setKind(next);
-    setActive(0);
-    search.current?.focus();
+    if (!arrowed.current) return show(next);
+    change(next);
   };
 
   // Each row's value is its group id, or for another computer's repository, `host/entry`, since
@@ -161,62 +221,46 @@ export function NewThreadPicker({
     })),
   ];
   const used = (p: (typeof places)[number]) => usedAtOpen.get(`${p.hostId}/${p.repo.id}`) ?? 0;
+  // Where an orchestrator thread starts unless another is chosen: the repository used last.
+  const latest = places.reduce<(typeof places)[number] | undefined>(
+    (last, p) => (!last || used(p) > used(last) ? p : last),
+    undefined,
+  );
   if (prefs.order === "name") places.sort((a, b) => a.name.localeCompare(b.name));
   if (prefs.order === "recent") places.sort((a, b) => used(b) - used(a));
   if (prefs.order === "added")
     places.sort((a, b) => Date.parse(a.repo.createdAt) - Date.parse(b.repo.createdAt));
   const noRepoGroup = groups.find((g) => g.id === noRepo);
 
-  const placeRow = (p: (typeof places)[number], pick: () => void): Row => ({
-    value: p.hostId === hostId ? p.repo.id : `${p.hostId}/${p.repo.id}`,
-    name: p.name,
-    icon: <RepoIcon repo={p.repo} />,
-    hint: p.repo.path,
-    path: true,
-    pick,
-  });
-  const repoRows: Row[] =
-    kind === "thread"
+  const repoRows: Row[] = [
+    ...places.map((p) => ({
+      value: p.hostId === hostId ? p.repo.id : `${p.hostId}/${p.repo.id}`,
+      name: p.name,
+      icon: <RepoIcon repo={p.repo} />,
+      hint: p.repo.path,
+      path: true,
+      pick: p.pick,
+    })),
+    ...(noRepoGroup
       ? [
-          ...places.map((p) => placeRow(p, p.pick)),
-          ...(noRepoGroup
-            ? [
-                {
-                  value: noRepo,
-                  name: t("No repo"),
-                  icon: <RepoIcon repo={undefined} />,
-                  pick: () => onPick(noRepo),
-                },
-              ]
-            : []),
+          {
+            value: noRepo,
+            name: t("No repo"),
+            icon: <RepoIcon repo={undefined} />,
+            pick: () => onPick(noRepo),
+          },
         ]
-      : places.length > 0
-        ? places.map((p) =>
-            placeRow(p, () => onNewOrchestrator?.({ hostId: p.hostId, repo: p.repo })),
-          )
-        : [
-            {
-              value: "orchestrator:new",
-              name: t("New orchestrator thread"),
-              icon: (
-                <span className="grid size-4 place-items-center text-muted-foreground">
-                  <Plus className="size-4" />
-                </span>
-              ),
-              hint: t("A thread that plans the work and hands it to other threads"),
-              pick: () => onNewOrchestrator?.(),
-            },
-          ];
-  const orchestratorRows: Row[] =
-    kind === "orchestrator" || prefs.orchestrators
-      ? orchestrators.map((o) => ({
-          value: `orchestrator:${o.key}`,
-          name: o.name,
-          icon: o.icon,
-          hint: o.hint,
-          pick: o.open,
-        }))
-      : [];
+      : []),
+  ];
+  const orchestratorRows: Row[] = prefs.orchestrators
+    ? orchestrators.map((o) => ({
+        value: `orchestrator:${o.key}`,
+        name: o.name,
+        icon: o.icon,
+        hint: o.hint,
+        pick: o.open,
+      }))
+    : [];
   const rows = [...repoRows, ...orchestratorRows];
 
   // Every word has to match its name or second line, and matches in the name come first.
@@ -242,7 +286,7 @@ export function NewThreadPicker({
       list.current
         ?.querySelector<HTMLElement>("[data-active]")
         ?.scrollIntoView?.({ block: "nearest" });
-  }, [current?.value, kind, query, prefs.compact]);
+  }, [current?.value, query, prefs.compact]);
 
   const option = (row: Row) => {
     const i = shown.indexOf(row);
@@ -261,12 +305,12 @@ export function NewThreadPicker({
         onMouseMove={(e) => {
           if (e.movementX !== 0 || e.movementY !== 0) setActive(i);
         }}
-        className={`flex w-full items-center gap-3 rounded-lg px-2.5 text-left data-active:bg-hover ${prefs.compact ? "py-1.5" : "py-2"}`}
+        className={`flex w-full items-center gap-3 rounded-lg px-2.5 text-left data-active:bg-hover ${prefs.compact ? "py-1.5" : "min-h-12 py-1.5"}`}
       >
         {row.icon}
         <span className={`min-w-0 flex-1 ${prefs.compact ? "flex items-baseline gap-2.5" : ""}`}>
           <span
-            className={`truncate text-reading ${prefs.compact ? "max-w-[60%] shrink-0" : "block"}`}
+            className={`truncate text-body font-medium ${prefs.compact ? "max-w-[60%] shrink-0" : "block leading-[18px]"}`}
           >
             {row.name}
           </span>
@@ -278,22 +322,77 @@ export function NewThreadPicker({
   };
 
   return (
-    <dialog
+    <Dialog
       ref={dialog}
-      aria-label={t("New thread in")}
-      onClose={() => {
-        setQuery("");
-        setActive(0);
-        setKind("thread");
+      width="lg"
+      aria-label={kind === "thread" ? t("New thread in") : t("New orchestrator thread")}
+      onClose={(e) => {
+        // A popover's or a file chooser's own close comes up here too.
+        if (e.target !== e.currentTarget) return;
+        // A workspace chosen is kept too, even with nothing else changed.
+        if (!workspace && !form.current?.dirty()) forget();
       }}
       // A click on the backdrop, outside the panel, closes it.
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) e.currentTarget.close();
       }}
-      className="mx-auto mt-[14vh] w-[36rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-surface p-0 text-foreground shadow-composer backdrop:bg-black/50"
+      className="h-[min(37rem,calc(100vh-2rem))] flex-col overflow-hidden open:flex"
     >
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3">
+        <div
+          onKeyDown={(e) => {
+            arrowed.current = e.key.startsWith("Arrow");
+          }}
+          onPointerDown={() => {
+            arrowed.current = false;
+          }}
+        >
+          <Segmented
+            label={t("Start")}
+            options={kinds.map((k) => ({ ...k, name: t(k.name) }))}
+            value={kind}
+            onChange={switchKind}
+          />
+        </div>
+        <IconButton label={t("Close")} onClick={() => dialog.current?.close()}>
+          <X />
+        </IconButton>
+      </div>
+      {drafting && (
+        <div hidden={kind !== "orchestrator"} className="flex min-h-0 flex-1 flex-col">
+          <NewOrchestratorForm
+            key={draft}
+            ref={form}
+            hosts={hosts}
+            hostId={openHost}
+            create={createOrchestrator}
+            workspace={workspace}
+            suggested={latest && { hostId: latest.hostId, repo: latest.repo }}
+            onWorkspace={setWorkspace}
+            onAdd={(source) => onAddWorkspace(source, setWorkspace)}
+            isShown={() => !!dialog.current?.open && shownKind.current === "orchestrator"}
+            onReview={() => show("orchestrator")}
+            onCancel={() => {
+              forget();
+              dialog.current?.close();
+            }}
+            onCreated={(hostId, orchestrator, given, open) => {
+              forget();
+              if (!open) return;
+              dialog.current?.close();
+              onOrchestrator(hostId, orchestrator, given);
+            }}
+            onOpen={(hostId, orchestrator, given) => {
+              dialog.current?.close();
+              onOrchestrator(hostId, orchestrator, given);
+            }}
+          />
+        </div>
+      )}
       <form
         method="dialog"
+        hidden={kind !== "thread"}
+        className="flex min-h-0 flex-1 flex-col"
         // The dialog closes itself on submit; the button that submitted says what was picked.
         onSubmit={(e) => {
           const value = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
@@ -322,9 +421,9 @@ export function NewThreadPicker({
             e.preventDefault();
             setActive(to);
             // Shift+Tab stays the browser's, which is how the keyboard reaches the options button.
-          } else if (e.key === "Tab" && !e.shiftKey && onNewOrchestrator) {
+          } else if (e.key === "Tab" && !e.shiftKey && e.target === search.current) {
             e.preventDefault();
-            switchKind(kind === "thread" ? "orchestrator" : "thread");
+            show("orchestrator");
           } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
             e.preventDefault();
             if (current)
@@ -332,7 +431,7 @@ export function NewThreadPicker({
           }
         }}
       >
-        <div className="flex items-center gap-3 border-b border-border px-4 py-2.5">
+        <label className={`mx-5 mt-4 mb-1 shrink-0 ${searchField}`}>
           <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
           <input
             // The native attribute, so showModal focuses the search box.
@@ -345,42 +444,28 @@ export function NewThreadPicker({
             aria-controls={listId}
             aria-activedescendant={current && `${listId}-${current.value}`}
             aria-label={t("Search repositories and orchestrator threads")}
-            placeholder={t("Search…")}
+            placeholder={
+              prefs.orchestrators ? t("Search repositories and orchestrator threads") : t("Search…")
+            }
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setActive(0);
             }}
-            className="min-w-0 flex-1 bg-transparent text-reading placeholder:text-faint-foreground focus-visible:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none"
           />
-          {onNewOrchestrator && (
-            <Segmented
-              label={t("Start")}
-              options={kinds.map((k) => ({ ...k, name: t(k.name) }))}
-              value={kind}
-              onChange={switchKind}
-            />
-          )}
-        </div>
+        </label>
         <div
           ref={list}
           // Clears the sticky label above a row and the padding below it.
-          className="max-h-[50vh] scroll-pt-8 scroll-pb-2 overflow-y-auto px-2 pb-2"
+          className="min-h-0 flex-1 scroll-pt-8 scroll-pb-2 overflow-y-auto px-2.5 pb-2"
         >
           <div id={listId} role="listbox" aria-label={t("Where it starts")}>
             {shownRepos.length > 0 && (
-              <Section label={kind === "thread" ? t("Repositories") : t("New orchestrator in")}>
-                {shownRepos.map((row) => option(row))}
-              </Section>
+              <Section label={t("Repositories")}>{shownRepos.map((row) => option(row))}</Section>
             )}
             {shownOrchestrators.length > 0 && (
-              <Section
-                label={
-                  kind === "thread"
-                    ? t("Orchestrator threads")
-                    : t("Continue", { context: "orchestrator threads to resume" })
-                }
-              >
+              <Section label={t("Orchestrator threads")}>
                 {shownOrchestrators.map((row) => option(row))}
               </Section>
             )}
@@ -392,17 +477,7 @@ export function NewThreadPicker({
           )}
         </div>
         <Footer
-          keys={[
-            [navigate[0], t("Move")],
-            ["Enter", t("Pick")],
-            ...(onNewOrchestrator
-              ? ([["Tab", kind === "thread" ? t("Orchestrator") : t("Thread")]] as [
-                  ReactNode,
-                  string,
-                ][])
-              : []),
-            close,
-          ]}
+          keys={[[navigate[0], t("Move")], ["Enter", t("Pick")], ["Tab", t("Orchestrator")], close]}
         >
           <IconButton label={t("Picker options")} popoverTarget={menuId} className="ml-auto">
             <SlidersHorizontal />
@@ -443,7 +518,7 @@ export function NewThreadPicker({
           onClick={() => setPickerPrefs({ orchestrators: !prefs.orchestrators })}
         />
       </Menu>
-    </dialog>
+    </Dialog>
   );
 }
 
@@ -451,7 +526,7 @@ export function NewThreadPicker({
 function RowHint({ row }: { row: { hint?: string; path?: boolean } }) {
   if (!row.hint) return null;
   return (
-    <span className="flex min-w-0 flex-1 text-body text-muted-foreground">
+    <span className="flex min-w-0 flex-1 text-meta text-faint-foreground">
       {/* Right to left, so a path too long for the row loses its start and keeps its folder. */}
       <span className={`min-w-0 truncate ${row.path ? "[direction:rtl]" : ""}`}>
         <bdi>{row.hint}</bdi>

@@ -134,9 +134,10 @@ pub use connect::{
     TailnetDevice, TailscaleState,
 };
 pub use context::{
-    ContextFile, ContextListParams, ContextListResult, ContextReadBytesParams,
-    ContextReadBytesResult, ContextReadParams, ContextReadResult, ContextSaveArtifactParams,
-    ContextWriteId, ContextWriteParams, ContextWriteResult,
+    ContextAddFileParams, ContextFile, ContextListParams, ContextListResult,
+    ContextReadBytesParams, ContextReadBytesResult, ContextReadParams, ContextReadResult,
+    ContextRemoveFileParams, ContextSaveArtifactParams, ContextWriteId, ContextWriteParams,
+    ContextWriteResult,
 };
 pub use defaults::{
     AccountChoice, AccountsDefaultsGetParams, AccountsDefaultsGetResult, AccountsDefaultsSetParams,
@@ -224,7 +225,8 @@ pub use orchestrator::{
     OrchestratorCreateResult, OrchestratorDeleteParams, OrchestratorDeleteResult,
     OrchestratorFreshParams, OrchestratorFromThreadsParams, OrchestratorFromThreadsResult,
     OrchestratorListParams, OrchestratorListResult, OrchestratorPermission,
-    OrchestratorStartParams, OrchestratorUpdateParams, OrchestratorUpdateResult, ScopeId,
+    OrchestratorStartParams, OrchestratorUpdateParams, OrchestratorUpdateResult, RoleModel,
+    ScopeId,
 };
 pub use peer::{
     LinkedComputer, PeerCallParams, PeerCallResult, PeerComputersParams, PeerComputersResult,

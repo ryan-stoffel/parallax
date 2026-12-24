@@ -1036,6 +1036,14 @@ const MIGRATIONS: &[Migration] = &[
         );
         CREATE INDEX thread_group_members_group ON thread_group_members (group_id, position);",
     },
+    // An orchestrator's models (0112, PLX-1765), as the protocol's `RoleModel` in JSON: what its
+    // run takes on its next message, NULL once one took it, and what a new child starts on when
+    // nothing names an account or a model.
+    Migration {
+        version: 67,
+        sql: "ALTER TABLE orchestrators ADD COLUMN run_model TEXT;
+        ALTER TABLE orchestrators ADD COLUMN child_model TEXT;",
+    },
 ];
 
 /// Migrations that an existing store backs itself up before, with `VACUUM INTO`, which copies a

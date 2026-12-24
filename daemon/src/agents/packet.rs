@@ -9,6 +9,7 @@ use parallax_protocol::{QuestionId, RunId, ScopeId};
 use parallax_store::Store;
 
 use super::convert::{ACCEPTED, NO_WRITE};
+use super::orchestrator::push_cut;
 use super::wake::{one_line, question, task};
 use super::{store, store_error};
 use crate::context::memory;
@@ -21,6 +22,10 @@ pub(super) const PACKET_BYTES: usize = 24 * 1024;
 /// The most the note after a compaction takes.
 const NOTE_BYTES: usize = 8 * 1024;
 
+/// The most of the user's instructions a packet takes (0112): the system prompt has them too, and
+/// whole they could take the whole packet.
+const INSTRUCTIONS_BYTES: usize = 4 * 1024;
+
 /// How many of the user's last messages a packet quotes (decision 9).
 const MESSAGES: usize = 10;
 
@@ -30,6 +35,8 @@ const REPORT_BYTES: usize = 300;
 /// The orchestrator's state for a packet or a note, one field per section.
 #[derive(Debug, Default)]
 pub(super) struct State {
+    /// The user's instructions, cut to [`INSTRUCTIONS_BYTES`].
+    pub instructions: String,
     pub brief: String,
     pub memory: String,
     pub board: String,
@@ -71,6 +78,7 @@ pub(super) async fn after_compaction(daemon: &Daemon, project: ScopeId, run: Run
 /// user's last messages take their room first, so the other sections never crowd them out.
 pub(super) fn render(state: &State, run: RunId) -> String {
     let sections = [
+        ("The user's instructions", state.instructions.as_str()),
         ("Brief", state.brief.as_str()),
         ("Memory", state.memory.as_str()),
         ("Board (notes.md)", state.board.as_str()),
@@ -158,6 +166,14 @@ async fn gather(daemon: &Daemon, project: ScopeId, run: RunId) -> State {
         tracing::warn!(%run, error = %error.message, "could not read an orchestrator's state for its orchestrator");
         (State::default(), Vec::new())
     });
+    if let Some(instructions) = &start.instructions {
+        push_cut(
+            &mut state.instructions,
+            instructions,
+            INSTRUCTIONS_BYTES,
+            memory::INSTRUCTIONS,
+        );
+    }
     state.brief = start.brief.unwrap_or_default();
     state.memory = start.index;
     let read = tokio::task::spawn_blocking(move || {
@@ -284,6 +300,7 @@ mod tests {
 
     fn state() -> State {
         State {
+            instructions: "Write tests first.".to_owned(),
             brief: "Ship v2.".to_owned(),
             memory: "Memory:\n- you/preference/tabs.md: Tabs".to_owned(),
             board: "## Now\n- [ ] **Search**: one child".to_owned(),

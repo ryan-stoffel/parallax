@@ -228,6 +228,14 @@ pub enum ParallaxEvent {
         /// The new item.
         item: InboxItem,
     },
+    /// Items of an orchestrator's inbox were marked seen (PLX-1765): by `inbox/seen` from any
+    /// client, or by plxd once what a `needsYou` item waited for was answered. Project-scoped, and
+    /// never in a run's `agent/events`.
+    #[serde(rename = "inbox.seen")]
+    InboxSeen {
+        /// The items as they now stand, oldest first.
+        items: Vec<InboxItem>,
+    },
     /// A run's agent's background tasks still running changed (PLX-777): every one, replacing
     /// the last such event's. Empty once none runs, and when the CLI exits, which ends them all.
     #[serde(rename = "agent.background")]

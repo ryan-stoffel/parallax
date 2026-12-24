@@ -405,6 +405,8 @@ pub fn orchestrator_update(project: ScopeId) -> OrchestratorUpdateParams {
         max_children: None,
         checks: None,
         proposed_checks: None,
+        run_model: None,
+        child_model: None,
         computer: None,
     }
 }

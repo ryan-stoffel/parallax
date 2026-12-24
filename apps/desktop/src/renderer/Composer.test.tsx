@@ -1088,3 +1088,15 @@ test("scrolled up from the end, an empty box steps back until it's focused or ho
   rerender({ away: false });
   expect(form().dataset["back"]).toBeUndefined();
 });
+
+test("a suggestion takes the last one's place until the user edits it, then goes under what they typed", () => {
+  const { box, type, rerender } = render(async () => undefined);
+  const text = () => box.editor!.getText({ blockSeparator: "\n" });
+  rerender({ suggest: { text: "Make a plan." } });
+  expect(text()).toBe("Make a plan.");
+  rerender({ suggest: { text: "Map the repo." } });
+  expect(text()).toBe("Map the repo.");
+  type(" Skip the docs.");
+  rerender({ suggest: { text: "Make a plan." } });
+  expect(text()).toBe("Map the repo. Skip the docs.\n\nMake a plan.");
+});

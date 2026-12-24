@@ -1,6 +1,6 @@
 # 0083: A Project's surfaces read as one place
 
-- Status: accepted; supersedes PLX-494's Project layout where they differ, amends [0044](0044-project-memory.md)'s Memory tab and [0075](0075-arc-sidebar.md)'s Project favorite
+- Status: accepted; supersedes PLX-494's Project layout where they differ, amends [0044](0044-project-memory.md)'s Memory tab and [0075](0075-arc-sidebar.md)'s Project favorite; its Project and Knowledge tabs amended by [0112](0112-orchestrator-tabs-and-settings.md), which makes them Threads and Context and moves memory to the orchestrator's settings
 - Date: 2026-10-23
 - Issue: PLX-948
 

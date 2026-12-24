@@ -1,5 +1,6 @@
 import { t } from "i18next";
 import {
+  Activity,
   AlarmClock,
   Archive,
   ArchiveRestore,
@@ -41,12 +42,12 @@ import {
   MousePointerClick,
   Network,
   Palette,
-  PanelLeftClose,
   PanelLeftOpen,
   PanelTop,
   PencilLine,
   PersonStanding,
   Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Search,
@@ -83,6 +84,7 @@ import {
   type SVGProps,
   type ToggleEvent,
 } from "react";
+import { flushSync } from "react-dom";
 
 import type {
   AgentRun,
@@ -100,7 +102,6 @@ import type { RpcError } from "../preload/bridge";
 import type { Selection, SettingsSection } from "./App";
 import { clock } from "./Approval";
 import { drafts, threadDrafts, type Draft } from "./drafts";
-import { AddDialog, type AddDialogHandle } from "./AddDialog";
 import {
   highlight,
   jumpTarget,
@@ -117,6 +118,7 @@ import {
   mostUrgent,
   snoozeChoices,
   snoozed,
+  working,
   type Attention,
 } from "./attention";
 import { AttentionBadge, RingingAlarmMark } from "./AttentionMark";
@@ -124,11 +126,12 @@ import { locale } from "./locale";
 import { SnoozePicker } from "./SnoozePicker";
 import { AutonomyChoice } from "./OrchestratorPermission";
 import { resumeTime } from "./ResumeCard";
+import { plainTitle, type OpenThread } from "./childThreads";
 import { ConnectionStatus } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
 import { hostIcon } from "./RunTargetMenu";
 import { ProfileButton } from "./ProfileMenu";
-import { localId, type Host } from "./hosts";
+import { type Host } from "./hosts";
 import { IconPicker } from "./IconPicker";
 import { icons } from "./icons";
 import { imageUrl } from "./images";
@@ -143,11 +146,14 @@ import {
   togglePinnedProject,
   sidebarMode,
   sidebarPrefs,
+  setSidebarView,
   type NavRow,
 } from "./sidebarPrefs";
 import {
   draftItems,
   folderGroups,
+  isOrchestrator,
+  orchestrationOf,
   placeOf,
   sidebarItems,
   todayGroups,
@@ -155,8 +161,10 @@ import {
   type Group,
   type HostThreads,
   type Item,
+  type Orchestration,
 } from "./sidebarItems";
 import { RowCard, rowTool } from "./RowCard";
+import { GroupMark, StackCard, stackState, type StackState } from "./StackCard";
 import { PinnedSection, SidebarNav, navRow, pinnedFolded } from "./SidebarNav";
 import { ProjectCard } from "./ProjectsPage";
 import { projectChoices, ProjectPicker } from "./ThreadProjectMenu";
@@ -169,6 +177,7 @@ import {
   groupOf,
   repoIconOf,
   setRepoIcons,
+  titleOf,
   type ForkChoice,
   type OrchestratorChange,
   type ThreadsView,
@@ -191,7 +200,11 @@ import {
   TopBar,
   useModHeld,
 } from "./ui";
-import { PanelResize } from "./PanelResize";
+import { Button } from "./ui/controls";
+import { EmptyState } from "./ui/marks";
+import { PanelResize, RAIL_WIDTH } from "./PanelResize";
+import { SidebarRail, type RailList, type RailPin } from "./SidebarRail";
+import { SidebarToggle } from "./SidebarToggle";
 import { numberOf } from "./github";
 import { majorityLook, usePullRequests } from "./PullRequests";
 import { instanceLogo, instanceName } from "./providers";
@@ -218,6 +231,7 @@ import {
   orderOf,
   pinFavorites,
   pinLayout,
+  placeAt,
   pinUnread,
   todayGroup,
   todayFolded,
@@ -243,14 +257,15 @@ const emptyNote = "px-2 py-1 text-body text-faint-foreground";
 interface SidebarProps {
   width?: number;
   onResize?: (width: number) => void;
+  /** Makes the sidebar a rail, or full again, as a drag of its edge does (0111). */
+  onRail?: (rail: boolean) => void;
   open: boolean;
+  /** Shows as a rail of icons, under the page's top row (0111). */
+  rail?: boolean;
   /** Floats over the workspace, shown while the pointer is on it, as a hidden sidebar's peek. */
   peek?: boolean;
   /** The pointer left a peek. */
   onPeekLeave?: () => void;
-  onClose: () => void;
-  /** Keeps a peek shown, docked beside the workspace. */
-  onDock?: () => void;
   onNewThread: () => void;
   /** Back and Forward, beside the app's name. */
   history?: ReactNode;
@@ -262,14 +277,15 @@ interface SidebarProps {
  * spot the main pane shows it while this column is hidden, then the app's mark and name, which
  * open a new thread, and Back and Forward beside them. A nightly build paints a sky behind that row and the Search row under it, as
  * the column's own background (index.css), with stars and clouds (NightSky.tsx), and a dev build
- * blueprint paper with a grid and drafting marks.
+ * blueprint paper with a grid and drafting marks. A rail has no top row or sky: the page's top row
+ * spans the window over it, since it's narrower than the traffic lights.
  */
 export function Sidebar({
   open,
+  rail,
   peek,
   onPeekLeave,
-  onClose,
-  onDock,
+  onRail,
   onNewThread,
   history,
   children,
@@ -279,53 +295,48 @@ export function Sidebar({
   // The layout releases its sidebar width on close; keep it while the exit transition runs.
   const lastWidth = useRef(width);
   useLayoutEffect(() => {
-    if (open) lastWidth.current = width;
-  }, [open, width]);
+    if (open && !rail) lastWidth.current = width;
+  }, [open, rail, width]);
   return (
     <nav
       id="sidebar"
       aria-label={t("Sidebar")}
       hidden={!open}
       data-peek={peek || undefined}
+      data-rail={rail || undefined}
       onMouseLeave={peek ? onPeekLeave : undefined}
-      style={{ "--sidebar-width": `${open ? width : lastWidth.current}px` } as CSSProperties}
+      style={
+        {
+          "--sidebar-width": `${rail ? RAIL_WIDTH : open ? width : lastWidth.current}px`,
+        } as CSSProperties
+      }
       className="night-sky-host relative flex min-w-0 shrink-0 flex-col bg-pane-sidebar"
     >
-      <NightSky />
-      {onResize && <PanelResize side="left" width={width} onResize={onResize} />}
+      {!rail && <NightSky />}
+      {onResize && (
+        <PanelResize
+          side="left"
+          width={rail ? RAIL_WIDTH : width}
+          onResize={onResize}
+          rail={rail}
+          onRail={onRail}
+        />
+      )}
       {/* Positioned, so it paints over the sky. */}
-      <TopBar className="traffic-light-inset night-sky-text relative">
-        {peek ? (
-          <IconButton
-            label={t("Show sidebar")}
-            command="sidebar"
-            aria-expanded={false}
-            aria-controls="sidebar"
-            onClick={onDock}
+      {!rail && (
+        <TopBar className="traffic-light-inset night-sky-text relative">
+          <SidebarToggle at={peek ? "peek" : "sidebar"} />
+          <button
+            type="button"
+            onClick={onNewThread}
+            className="flex items-center gap-1.5 rounded-md px-1 py-0.5 font-brand text-reading font-semibold tracking-tight text-foreground hover:bg-hover"
           >
-            <PanelLeftOpen />
-          </IconButton>
-        ) : (
-          <IconButton
-            label={t("Hide sidebar")}
-            command="sidebar"
-            aria-expanded
-            aria-controls="sidebar"
-            onClick={onClose}
-          >
-            <PanelLeftClose />
-          </IconButton>
-        )}
-        <button
-          type="button"
-          onClick={onNewThread}
-          className="flex items-center gap-1.5 rounded-md px-1 py-0.5 font-brand text-reading font-semibold tracking-tight text-foreground hover:bg-hover"
-        >
-          <ParallaxMark className="size-5" />
-          Parallax
-        </button>
-        {history}
-      </TopBar>
+            <ParallaxMark className="size-5" />
+            Parallax
+          </button>
+          {history}
+        </TopBar>
+      )}
       {children}
     </nav>
   );
@@ -334,6 +345,8 @@ export function Sidebar({
 export type { HostThreads } from "./sidebarItems";
 
 interface ThreadListProps {
+  /** Shows as a rail of icons, whose lists open in flyouts (0111). */
+  rail?: boolean;
   /** Every host's list, this computer first. */
   hosts: HostThreads[];
   /** The open host: where a new orchestrator goes by default, and whose connection the footer shows. */
@@ -341,8 +354,6 @@ interface ThreadListProps {
   selection: Selection;
   /** Opens something on `hostId`, which becomes the open host. */
   onSelect: (hostId: string, selection: Selection) => void;
-  /** Opens an orchestrator, on another host by opening that host first. */
-  onOpenOrchestrator: (hostId: string, orchestratorId: string) => void;
   onOpenSettings: (section: SettingsSection) => void;
   /** The page open in place of the main pane, whose nav row reads as selected (0090). */
   page?: NavRow;
@@ -352,12 +363,10 @@ interface ThreadListProps {
   openProject?: string;
   /** An orchestrator's menu, for the orchestrators page's cards (0090). */
   orchestratorMenu?: Ref<ProjectMenuHandle>;
-  /** Opens Create Project, from the add palette's New Project, where the open host makes Projects. */
-  onNewProject?: () => void;
   /** Deletes a thread. Resolves to an error message, or undefined. */
   onDelete: (hostId: string, thread: Thread) => Promise<string | undefined>;
-  /** The add palette, for the command menu's New orchestrator and Add repository (PLX-993). */
-  addDialog?: Ref<AddDialogHandle>;
+  /** Opens the add palette (AddDialog): New Project, or a way to add a repository. */
+  onAdd: () => void;
   /** New thread, which opens Mod+N's picker of the repository it goes in. */
   onNewThread: () => void;
   /** Tiles a thread beside the open one. */
@@ -471,24 +480,6 @@ export const sectionsStore = stored<Record<string, Partial<Sections>>>(
 /** Each scope's last open row, by key, so switching back reopens it. */
 const lastOpenStore = stored<Record<string, string>>("parallax:lastOpen", {}, record);
 
-/**
- * Why Local folder can't browse a computer, by id. This computer's folders are read by main, so it
- * always can; another needs a connected plxd with `hostFolders`.
- */
-const unbrowsable = (hosts: HostThreads[]) =>
-  new Map(
-    hosts.flatMap(({ host, view }): [string, string][] =>
-      host.id === localId || "hostFolders" in view.capabilities
-        ? []
-        : [
-            [
-              host.id,
-              Object.keys(view.capabilities).length ? t("Update plxd to browse") : t("Offline"),
-            ],
-          ],
-    ),
-  );
-
 const mac = () => window.parallax.platform === "darwin";
 /** Whether a press is Mod (Cmd on macOS, Ctrl elsewhere) and nothing else, as with Mod+Z. */
 const modOnly = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) =>
@@ -498,7 +489,6 @@ const autoArchived = new Set<string>();
 
 /** Text cut to fit a toast. */
 const short = (text: string) => (text.length > 30 ? `${text.slice(0, 28).trimEnd()}…` : text);
-const working = (a: Attention) => a === "working" || a === "monitoring" || a === "waiting";
 /** Whether a host keeps thread pins: `pins`, or `areas` on a plxd from before areas were removed. */
 const pinsOn = (view: ThreadsView) => "pins" in view.capabilities || "areas" in view.capabilities;
 
@@ -550,30 +540,26 @@ function sweepOut(keys: string[], to: string, stagger = 0) {
  * search also matches. Threads another thread started don't list (0041); an orchestrator's show
  * only inside it (0042). While a thread is working it sits in a Working drawer above Snoozed and
  * Archived, until it finishes. Rows that move slide to their place. Changes the user makes show a
- * toast with Undo, which ⌘Z also runs. Resting on a thread shows a card.
+ * toast with Undo, which ⌘Z also runs. Resting on a thread shows a card. As a `rail`, it shows the
+ * pinned orchestrator threads' icons, and the same lists in flyouts (SidebarRail.tsx).
  */
 export function ThreadList({
+  rail = false,
   hosts,
   host,
   selection,
   onSelect,
-  onOpenOrchestrator,
   onOpenSettings,
   page,
   onOpenPage,
   openProject,
   orchestratorMenu,
-  onNewProject,
   onDelete,
-  addDialog: addDialogRef,
+  onAdd,
   onNewThread,
   onOpenBeside,
   onOpenInTab,
 }: ThreadListProps) {
-  const addDialog = useRef<AddDialogHandle>(null);
-  useImperativeHandle(addDialogRef, () => ({
-    open: (start, workspace) => addDialog.current?.open(start, workspace),
-  }));
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const entryDialogs = useRef<EntryDialogsHandle>(null);
@@ -603,6 +589,10 @@ export function ThreadList({
   // Threads sliding out to be archived, so a second E, click, or Clear meanwhile does nothing.
   const leaving = useRef(new Set<string>());
   const [query, setQuery] = useState("");
+  // The rail's list open in its flyout, which keeps its icon once it empties.
+  const [openList, setOpenList] = useState<string>();
+  // A rail that goes with its list open never says the list closed.
+  if (!rail && openList) setOpenList(undefined);
   const { workingSection, pageArchived } = sidebarPrefs.use();
   // The rows picked with ⌘-click, ⇧-click, or X, by key, and where a ⇧-click range starts.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -627,7 +617,6 @@ export function ThreadList({
   // Changes that aren't moves, such as switching repos or typing a search, don't slide rows.
   const quiet = useFlip("#sidebar");
 
-  const open = hosts.find((h) => h.host.id === host.id)?.view;
   const many = hosts.length > 1;
   // Threads marked unread (pins.ts) read as Done or Failed again until opened.
   const unread = pinUnread.use();
@@ -699,7 +688,8 @@ export function ThreadList({
   for (const i of items) {
     const top = byKey.get(topOf(i.key));
     if (i.kind !== "thread" || top === i || top?.kind !== "thread") continue;
-    if (working(i.attention) || i.run?.status === "waiting") busyFamilies.add(top.key);
+    if (working(i.attention) || orchestrationOf(i)?.atWork || i.run?.status === "waiting")
+      busyFamilies.add(top.key);
     const read = top.thread.seenAt ? Date.parse(top.thread.seenAt) : 0;
     const failedSince = i.attention === "failed" && !!i.run && Date.parse(i.run.updatedAt) > read;
     if (i.attention === "needsYou" || failedSince)
@@ -784,18 +774,26 @@ export function ThreadList({
     matched.get(i.key)?.length ? hits?.snippets.get(i.key) : undefined;
 
   // Threads another thread started, subagents among them, don't list (0075).
-  const shown = items
-    .filter((i) => inScope(i, scope) && matched.has(i.key) && !doomed.has(i.key))
-    .filter((i) => !(i.kind === "thread" && i.thread.parent))
+  const tops = items
+    .filter((i) => !doomed.has(i.key) && !(i.kind === "thread" && i.thread.parent))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  // Traditional's pinned orchestrator threads, as cards with its pinned threads, in the order pinned,
-  // and so out of their folders. Otherwise an orchestrator lists as a thread does (0093): in Today
-  // by activity, in Working while it works, and in its repo's folder.
-  const pinnedOrchestrators = folders
-    ? pins.flatMap((key) =>
-        shown.flatMap((p) => (p.kind === "orchestrator" && p.key === key ? [p] : [])),
-      )
-    : [];
+  const scoped = tops.filter((i) => inScope(i, scope));
+  const shown = scoped.filter((i) => matched.has(i.key));
+  // The orchestrators pinned before their first message, which have no thread to pin, as cards with
+  // the pinned threads, in the order pinned. Otherwise an orchestrator lists as a thread does
+  // (0093): in Today by activity, in Working while it works, and in its repo's folder.
+  const pinnedOrchestrators = pins.flatMap((key) =>
+    shown.flatMap((p) => (p.kind === "orchestrator" && p.key === key ? [p] : [])),
+  );
+  // Its first message gives an orchestrator a thread, which the pin moves to, in its place.
+  const started = tops.find(
+    (i) => i.kind === "thread" && !!i.orchestration && pins.includes(i.key) && pinsOn(i.view),
+  );
+  useEffect(() => {
+    if (started?.kind !== "thread") return;
+    pinnedProjects.set(pinnedProjects.get().filter((k) => k !== started.key));
+    if (!started.thread.pinned) void started.view.update(started.thread.id, { pinned: true });
+  }, [started?.key]);
   // The favorite threads stay in the order they're moved into (pins.ts).
   const favOrder = favoriteOrder.use();
   const favRank = (key: string) => {
@@ -853,8 +851,12 @@ export function ThreadList({
   // A grouped thread stays in its group while it works, and auto-archive leaves it there.
   const grouped = new Set<Item>(groupSections.flatMap((s) => s.rows));
   const loose = unpinned.filter((i) => !grouped.has(i));
-  const workingTops = workingSection ? loose.filter((i) => working(rowAttention(i))) : [];
-  const topThreads = loose.filter((i) => !workingTops.includes(i));
+  // An orchestrator stays in the list, where its stack is, not in a drawer that starts folded (0113).
+  const workingTops = workingSection
+    ? loose.filter((i) => working(rowAttention(i)) && !isOrchestrator(i))
+    : [];
+  // The rail's All threads lists the working ones too, since its Working is a list apart.
+  const topThreads = rail ? loose : loose.filter((i) => !workingTops.includes(i));
   const selectedKey =
     selection.kind === "thread"
       ? `${host.id}/${selection.threadId}`
@@ -892,14 +894,32 @@ export function ThreadList({
   const pinsShut = pinnedFolded.use() && folders;
   // A search shows what it finds in Working, as it does in a folded group.
   const workingOpen = sections.working || words.length > 0;
-  const listed = [
+  // Every active pin, whatever the filter and search show, in the pins' order.
+  const everyPin = orderOf(
+    pinOrder,
+    tops.flatMap((i) =>
+      (pins.includes(i.key) || (i.kind === "thread" && i.thread.pinned)) &&
+      !isArchived(i) &&
+      !isSnoozed(i)
+        ? [i.key]
+        : [],
+    ),
+  );
+  // The rail's pins (0111): the orchestrator threads among them.
+  const railPinned = rail
+    ? everyPin
+        .map((k) => byKey.get(k)!)
+        .filter((i) => i.kind === "orchestrator" || !!i.orchestration)
+    : [];
+  const rows = [
     ...(pinsShut ? [] : [...pinnedOrchestrators, ...pinnedRows]),
     ...groupSections.flatMap((s) =>
       words.length > 0 || !groupsShut.includes(s.key) ? s.rows : [],
     ),
     ...todayRows,
-    ...(workingOpen ? workingTops : []),
+    ...(workingOpen && !rail ? workingTops : []),
   ];
+  const listed = rail ? [...railPinned, ...rows.filter((i) => !railPinned.includes(i))] : rows;
   const modHeld = useModHeld();
   // Opening a row hides its card, which would cover what it opens.
   const openItem = (item: Item) => {
@@ -1006,7 +1026,9 @@ export function ThreadList({
         setPicked(new Set());
       } else if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        search.current?.focus();
+        if (search.current) return search.current.focus();
+        // The rail has no search until a list is open, whose box then takes the focus.
+        document.querySelector<HTMLElement>('.rail-flyout[data-list="all"]')?.showPopover();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1342,11 +1364,7 @@ export function ThreadList({
               )
             : undefined
         }
-        orchestratorBranch={
-          item.orchestration &&
-          (item.orchestration.orchestrator.integrationBranch ??
-            item.orchestration.orchestrator.branch)
-        }
+        stack={item.orchestration}
         thread={thread}
         hostId={item.host.id}
         device={item.host}
@@ -1458,15 +1476,26 @@ export function ThreadList({
   // The open thread's card would only repeat what the thread shows. Another's watch opens, so a
   // click shows it at once.
   const restCard = (item: Item) => (el: HTMLElement) => {
-    if (item.kind !== "thread" || item.key === selectedKey) return;
-    prefetchThread(item.host.id, item.thread.id);
+    if (item.key === selectedKey) return;
+    const thread = item.kind === "thread" ? item : undefined;
+    if (thread) prefetchThread(item.host.id, thread.thread.id);
+    const orchestration = orchestrationOf(item);
     const place = placeOf(item);
     card.current?.show(el, {
       title: item.title,
-      run: item.run,
+      run: thread?.run,
       repo: { name: place?.name ?? t("No repo"), icon: <RepoIcon repo={place} /> },
       host: item.host,
-      snoozedUntil: item.thread.snoozedUntil,
+      snoozedUntil: thread?.thread.snoozedUntil,
+      ...(orchestration && {
+        branch: orchestration.orchestrator.integrationBranch ?? orchestration.orchestrator.branch,
+        threads: orchestration.open.map(({ run, group }) => ({
+          id: run.id,
+          group,
+          title: plainTitle(item.view.state.titles[run.id] ?? titleOf(run)),
+          at: run.updatedAt,
+        })),
+      }),
     });
   };
 
@@ -1826,7 +1855,10 @@ export function ThreadList({
         <ul aria-label={t("Threads")} className={cardGap}>
           {groups ? groupList(groups) : topThreads.map((i) => rowOf(i))}
         </ul>
-        {empty && words.length > 0 && <p className={emptyNote}>{t("Nothing matches")}</p>}
+        {/* Not while Working has some, which show in its drawer, or the rail's own list. */}
+        {empty && words.length > 0 && (rail || !workingTops.length) && (
+          <p className={emptyNote}>{t("Nothing matches")}</p>
+        )}
       </div>
     );
   };
@@ -1918,7 +1950,18 @@ export function ThreadList({
     const open = (what: EntryDialog) => (square: HTMLElement) =>
       entryDialogs.current?.open(what, orchestrator, view, square);
     const can = (capability: string) => capability in view.capabilities;
+    const pinnedHere = pins.includes(item.key);
     return [
+      // Before its first message there's no thread to pin, so the pin is this computer's.
+      ...(orchestrator.run
+        ? []
+        : [
+            {
+              label: pinnedHere ? t("Unpin") : t("Pin to top"),
+              icon: pinnedHere ? <PinOff aria-hidden /> : <Pin aria-hidden />,
+              run: () => togglePinnedProject(item.key),
+            },
+          ]),
       ...(can("orchestratorEdit")
         ? [
             { label: t("Rename…"), icon: <PencilLine aria-hidden />, run: open("rename") },
@@ -2023,13 +2066,9 @@ export function ThreadList({
         rowKey={p.key}
         look={compact ? "compact" : folders ? "dense" : undefined}
         nested={nested}
-        orchestrator={p.orchestrator}
+        stack={p}
         repo={p.repo}
-        runs={p.runs}
-        hostId={p.host.id}
-        device={p.host}
         at={p.at}
-        attention={p.attention}
         selected={p.key === openKey}
         badge={n >= 0 && n < 9 ? <RowBadge index={n} /> : undefined}
         words={words}
@@ -2039,6 +2078,8 @@ export function ThreadList({
           openItem(p);
         }}
         onKeys={(e) => rowKeys(e, p)}
+        onRest={restCard(p)}
+        onLeave={hideCard}
         onUnpin={pinnedOrchestrators.includes(p) ? () => togglePinnedProject(p.key) : undefined}
       />
     );
@@ -2065,7 +2106,8 @@ export function ThreadList({
       {pinnedOrchestrators.map((p) => orchestratorCard(p))}
     </ul>
   );
-  const anyPinned = pinnedEntries.length + pinnedOrchestrators.length + pinnedRows.length > 0;
+  const anyPinnedRow = pinnedOrchestrators.length + pinnedRows.length > 0;
+  const anyPinned = pinnedEntries.length > 0 || anyPinnedRow;
   // In every mode (0094): the drafts, then the favorites and pinned rows, each under a line, then
   // the rest. Traditional's pinned rows are one section under one folding heading: its pinned
   // Projects, then orchestrator threads, then threads. View lives in the filter menu.
@@ -2105,22 +2147,35 @@ export function ThreadList({
           {pinList}
         </PinnedSection>
       ) : (
-        pinList
+        <>
+          {pinnedOrchestratorList}
+          {pinList}
+        </>
       )}
-      {(favorites.length > 0 || (folders ? anyPinned : pinnedRows.length > 0)) && <Rule />}
+      {(favorites.length > 0 || (folders ? anyPinned : anyPinnedRow)) && <Rule />}
       {threadGroupList}
       {groupSections.some((s) => !words.length || s.rows.length > 0) && <Rule />}
       {threadList()}
     </>
   );
 
+  // A search that finds threads only in the drawers, which then follow the search box.
+  const onlyDrawers =
+    words.length > 0 && !draftRows.length && rows.every((i) => workingTops.includes(i));
   const nothingShown =
     !pool.length && !snoozedItems.length && !archived.length && !draftRows.length;
 
   // The search box and the filter, which Inbox's head and Traditional's Search row each lay out.
   const searchInput = (className: string) => (
     <input
-      ref={search}
+      // Two of the rail's lists are here at once as one takes the other's place, and the one that
+      // goes leaves the ref to the other.
+      ref={(box) => {
+        search.current = box;
+        return () => {
+          if (search.current === box) search.current = null;
+        };
+      }}
       type="search"
       aria-label={
         scopeLabel
@@ -2135,8 +2190,11 @@ export function ThreadList({
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          if (query) setQuery("");
-          else e.currentTarget.blur();
+          if (query) {
+            setQuery("");
+            // The rail's flyout stays open for another search.
+            if (rail) e.preventDefault();
+          } else if (!rail) e.currentTarget.blur();
         } else if (e.key === "Enter" || e.key === "ArrowDown") {
           // Into the list: Enter opens the first row, Down focuses it.
           const first = shownRows()[0];
@@ -2172,15 +2230,178 @@ export function ThreadList({
     />
   );
 
-  return (
+  // The rail's icons (0111). Unpinning one clears both ways it can be pinned.
+  const railPins = railPinned.map((i): RailPin => {
+    const orchestration = i.kind === "orchestrator" ? i : i.orchestration!;
+    const n = modHeld ? listed.indexOf(i) : -1;
+    const backed = i.kind === "thread" ? i : undefined;
+    return {
+      key: i.key,
+      title: i.title,
+      place: [
+        i.repo && !i.repo.scratch ? i.repo.name : t("No repo"),
+        ...(many ? [i.host.name] : []),
+      ]
+        .filter((name) => name !== i.title)
+        .join(" · "),
+      icon: <ProjectIcon icon={orchestration.orchestrator.icon} />,
+      attention: rowAttention(i),
+      selected: i.key === openKey && !page,
+      badge: n >= 0 && n < 9 ? <RowBadge index={n} /> : undefined,
+      onOpen: () => openItem(i),
+      onKeys: (e) => {
+        if (/^(e|s|p|backspace|delete)$/i.test(e.key)) rowKeys(e, i);
+      },
+      actions: [
+        ...orchestratorActions({ ...i, ...orchestration, kind: "orchestrator" }).filter(
+          (a) => a.label === t("Rename…") || a.label === t("Change icon…"),
+        ),
+        ...(backed ? threadActions(backed).filter((a) => !a.danger) : []),
+      ],
+    };
+  });
+  const railUnpin = (key: string) => {
+    if (pins.includes(key)) togglePinnedProject(key);
+    unpinKey(key);
+  };
+  // A list's count is of everything in the filter, whatever a search leaves of it.
+  const inRail = (test: (i: Item) => boolean) => scoped.filter(test).length;
+  const active = (i: Item) => !isArchived(i) && !isSnoozed(i);
+  const atWork = (i: Item) =>
+    active(i) && (working(rowAttention(i)) || !!orchestrationOf(i)?.atWork);
+  const news = mostUrgent(
+    tops
+      .filter((i) => active(i) && !railPinned.includes(i))
+      .map(rowAttention)
+      .filter((a) => !working(a)),
+  );
+  // `found` is how many of them a search leaves.
+  const railHead = (label: string, count: number, found: number, filter = false) => (
+    <div className="flex shrink-0 flex-col gap-1.5 p-2">
+      <div className="flex h-7 items-center gap-2 pl-2">
+        <h2 className="text-reading font-semibold">{label}</h2>
+        <span className="text-meta text-faint-foreground tabular-nums">
+          {words.length ? t("{{active}} of {{total}}", { active: found, total: count }) : count}
+        </span>
+        <IconButton
+          size="sm"
+          label={t("Show full sidebar")}
+          onClick={() => {
+            // Its search goes along, still being typed.
+            flushSync(() => setSidebarView("full"));
+            const box = search.current;
+            box?.focus();
+            box?.setSelectionRange(box.value.length, box.value.length);
+          }}
+          className="ml-auto"
+        >
+          <PanelLeftOpen />
+        </IconButton>
+      </div>
+      <div className="flex items-center gap-1">
+        <label className={`min-w-0 flex-1 ${searchField}`}>
+          <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
+          {searchInput(searchInputLook)}
+        </label>
+        {filter && scopeMenu}
+      </div>
+    </div>
+  );
+  const nothing = <p className={emptyNote}>{t("Nothing matches")}</p>;
+  const railRows = (among: Item[], look = "", pageSize?: number) =>
+    among.length ? (
+      <PagedRows
+        items={among}
+        row={(i) => rowOf(i)}
+        className={look}
+        {...(pageSize && { pageSize })}
+      />
+    ) : (
+      nothing
+    );
+  const railDetail = (count: number, ...more: (string | false)[]) =>
+    [t("{{count}} threads", { count, defaultValue_one: "{{count}} thread" }), ...more]
+      .filter(Boolean)
+      .join(" · ");
+  const needing = tops.filter(
+    (i) => active(i) && !railPinned.includes(i) && rowAttention(i) === "needsYou",
+  ).length;
+  const railLists: RailList[] = (
+    [
+      {
+        id: "all",
+        label: t("All threads"),
+        icon: <MessagesSquare />,
+        count: inRail(active),
+        attention: news,
+        detail: railDetail(
+          inRail(active),
+          needing > 0
+            ? t("{{count}} need you", { count: needing, defaultValue_one: "{{count}} needs you" })
+            : news === "failed"
+              ? t("Failed")
+              : news === "done" && t("Done"),
+        ),
+        head: railHead(t("All threads"), inRail(active), pool.length, true),
+        body: () =>
+          pool.length || draftRows.length ? (
+            list
+          ) : words.length ? (
+            nothing
+          ) : (
+            <EmptyState
+              icon={<MessagesSquare aria-hidden />}
+              title={t("No threads yet")}
+              action={
+                <Button variant="outline" size="sm" onClick={onNewThread}>
+                  {t("New thread")}
+                </Button>
+              }
+            />
+          ),
+      },
+      {
+        id: "working",
+        label: t("Working"),
+        icon: <Activity />,
+        count: workingSection ? inRail(atWork) : 0,
+        detail: railDetail(inRail(atWork)),
+        head: railHead(t("Working"), inRail(atWork), pool.filter(atWork).length),
+        body: () => railRows(pool.filter(atWork)),
+      },
+      {
+        id: "snoozed",
+        label: t("Snoozed"),
+        icon: <AlarmClock />,
+        count: inRail((i) => !isArchived(i) && isSnoozed(i)),
+        detail: railDetail(inRail((i) => !isArchived(i) && isSnoozed(i))),
+        head: railHead(
+          t("Snoozed"),
+          inRail((i) => !isArchived(i) && isSnoozed(i)),
+          snoozedItems.length,
+        ),
+        body: () => railRows(snoozedItems),
+      },
+      {
+        id: "archived",
+        label: t("Archived"),
+        icon: <Archive />,
+        count: inRail(isArchived),
+        detail: railDetail(inRail(isArchived)),
+        head: railHead(t("Archived"), inRail(isArchived), archived.length),
+        body: () => railRows(archived, "", pageArchived ? archivePageSize : undefined),
+      },
+    ] satisfies (RailList & { count: number })[]
+  ).filter((l) => l.id === "all" || l.count > 0 || l.id === openList);
+
+  // The full sidebar's content over its footer.
+  const full = (
     <>
       {inbox ? (
         <div className="flex items-center gap-1 px-2">
           <label className={`sky-search min-w-0 flex-1 ${searchField}`}>
             <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
-            {searchInput(
-              "min-w-0 flex-1 truncate bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none",
-            )}
+            {searchInput(searchInputLook)}
           </label>
           {scopeMenu}
           {/* The Projects page, which Inbox has instead of a Projects drawer; pressed while open. */}
@@ -2195,7 +2416,7 @@ export function ThreadList({
           )}
           <IconButton
             label={projectsOn ? t("New project or repository") : t("Add repository")}
-            onClick={() => addDialog.current?.open()}
+            onClick={onAdd}
           >
             <FolderPlus />
           </IconButton>
@@ -2208,7 +2429,7 @@ export function ThreadList({
           current={page}
           onNewThread={onNewThread}
           onOpen={onOpenPage}
-          onAdd={() => addDialog.current?.open()}
+          onAdd={onAdd}
           search={
             <label className={`sky-search ${navRow} focus-within:bg-hover`}>
               <Search aria-hidden />
@@ -2223,7 +2444,7 @@ export function ThreadList({
       <div
         onScroll={hideCard}
         data-flip-scroll
-        className={`mt-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 *:shrink-0 ${fadeBottom}`}
+        className={`mt-2 flex min-h-0 flex-col overflow-y-auto px-2 *:shrink-0 ${onlyDrawers && !nothingShown ? "" : `flex-1 ${fadeBottom}`}`}
       >
         {words.length > 0 && nothingShown && !searching ? (
           <EmptyCard
@@ -2244,7 +2465,8 @@ export function ThreadList({
       </div>
       <Drawer
         label={t("Working")}
-        quiet
+        // What a search finds there is as much its result as the rest.
+        quiet={!words.length}
         items={workingTops}
         row={(item) => rowOf(item)}
         open={workingOpen}
@@ -2267,29 +2489,69 @@ export function ThreadList({
         onDrop={dropOn("archived")}
         pageSize={pageArchived ? archivePageSize : undefined}
       />
-      {pickedItems.length > 0 && (
-        <BulkBar
-          count={pickedItems.length}
-          can={{
-            snooze: pickedItems.some((i) => "threadAttention" in i.view.capabilities),
-            pin: pickedItems.some((i) => !i.thread.parent && pinsOn(i.view)),
+      {onlyDrawers && !nothingShown && <div className="flex-1" />}
+    </>
+  );
+
+  const bulkBar = pickedItems.length > 0 && (
+    <BulkBar
+      count={pickedItems.length}
+      can={{
+        snooze: pickedItems.some((i) => "threadAttention" in i.view.capabilities),
+        pin: pickedItems.some((i) => !i.thread.parent && pinsOn(i.view)),
+      }}
+      onAction={(a) => void bulk(a)}
+      onClear={() => setPicked(new Set())}
+    />
+  );
+
+  return (
+    <>
+      {rail ? (
+        <SidebarRail
+          hostId={host.id}
+          pins={railPins}
+          lists={railLists}
+          onNewThread={onNewThread}
+          onUnpin={railUnpin}
+          // Among every pin, so the full sidebar's others stay where they are.
+          onMove={(key, target, after) => placeAt(everyPin, key, target, after)}
+          onOpenList={(id) => {
+            hideCard();
+            setOpenList(id);
+            search.current?.focus();
           }}
-          onAction={(a) => void bulk(a)}
-          onClear={() => setPicked(new Set())}
+          onCloseList={() => {
+            hideCard();
+            setOpenList(undefined);
+            setQuery("");
+            setPicked(new Set());
+          }}
+          foot={
+            <>
+              {bulkBar}
+              {openList && <Toasts inline />}
+            </>
+          }
+          account={
+            <>
+              {window.parallax.updatable && <UpdateButton />}
+              <ProfileButton
+                rail
+                listed={hosts}
+                onOpenSettings={onOpenSettings}
+                onOpenPage={onOpenPage}
+              />
+            </>
+          }
         />
+      ) : (
+        full
       )}
+      {!rail && bulkBar}
       <RowPeek ref={card} />
-      <Toasts />
-      <AddDialog
-        ref={addDialog}
-        hosts={hosts.map((h) => h.host)}
-        unbrowsable={unbrowsable(hosts)}
-        hostId={host.id}
-        repos={open?.state.repos ?? []}
-        create={open?.createOrchestrator ?? (async () => t("Not connected"))}
-        onCreated={(hostId, orchestrator) => onOpenOrchestrator(hostId, orchestrator.id)}
-        onNewProject={onNewProject}
-      />
+      {/* An open list would cover them, so it has them instead. */}
+      {!(rail && openList) && <Toasts />}
       <EntryDialogs
         ref={entryDialogs}
         onError={(error) => actionFailed(error, t("Couldn't change the orchestrator"))}
@@ -2342,17 +2604,22 @@ export function ThreadList({
           defaultValue_one: "“{{name}}” goes for good, with its thread, instructions, and files.",
         })}
       </ConfirmDialog>
-      <div className="p-2">
-        <ConnectionStatus hostId={host.id} />
-        <Footer
-          listed={hosts}
-          onOpenSettings={onOpenSettings}
-          onOpenPage={inbox ? onOpenPage : undefined}
-        />
-      </div>
+      {!rail && (
+        <div className="p-2">
+          <ConnectionStatus hostId={host.id} />
+          <Footer
+            listed={hosts}
+            onOpenSettings={onOpenSettings}
+            onOpenPage={inbox ? onOpenPage : undefined}
+          />
+        </div>
+      )}
     </>
   );
 }
+
+const searchInputLook =
+  "min-w-0 flex-1 truncate bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none";
 
 /** A section a dragged row is over and would drop into. */
 const dropLook = "bg-hover outline-1 outline-border outline-dashed";
@@ -2450,21 +2717,28 @@ function BulkBar({
   );
 }
 
-/** The undo toasts (undo.ts), at the bottom left of the main pane, newest last. */
-function Toasts() {
+/**
+ * The undo toasts (undo.ts), newest last: at the bottom left of the main pane, or `inline`, at the
+ * end of the rail's open list.
+ */
+function Toasts({ inline }: { inline?: boolean }) {
   const list = useToasts();
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none absolute bottom-3.5 left-[calc(100%+1rem)] z-50 flex w-max flex-col items-start gap-1.5"
+      className={
+        inline
+          ? "flex shrink-0 flex-col"
+          : "pointer-events-none absolute bottom-3.5 left-[calc(100%+1rem)] z-50 flex w-max flex-col items-start gap-1.5"
+      }
     >
       {list.map((item) => (
         <div
           key={item.id}
-          className={`pointer-events-auto flex h-10 max-w-85 items-center gap-3 rounded-xl border border-border bg-surface pl-3.5 text-body text-foreground shadow-composer motion-safe:animate-[sidebar-rise_160ms_ease-out] ${item.undo ? "pr-1.5" : "pr-3.5"}`}
+          className={`pointer-events-auto flex h-10 max-w-85 items-center gap-3 rounded-xl border border-border bg-surface pl-3.5 text-body text-foreground shadow-composer motion-safe:animate-[sidebar-rise_160ms_ease-out] ${item.undo ? "pr-1.5" : "pr-3.5"} ${inline ? "mx-2 mb-2" : ""}`}
         >
-          <span className="min-w-0 truncate">{item.text}</span>
+          <span className={`min-w-0 truncate ${inline ? "flex-1" : ""}`}>{item.text}</span>
           {item.undo && (
             <button
               type="button"
@@ -2553,15 +2827,11 @@ function Drawer<T>({
   onOpenChange: (open: boolean) => void;
   onDrop?: () => void;
 }) {
-  const [pages, setPages] = useState(1);
   // Its rows rise in as the user opens it, but not when it mounts open.
   const [opened, setOpened] = useState(false);
   const [over, setOver] = useState(false);
   if (over && !onDrop) setOver(false);
   if (items.length === 0 && !onDrop) return null;
-  const visible = pageSize ? items.slice(0, pageSize * pages) : items;
-  const remaining = items.length - visible.length;
-  const more = pageSize && remaining > 0 ? Math.min(pageSize, remaining) : 0;
   return (
     <details
       open={open}
@@ -2609,22 +2879,47 @@ function Drawer<T>({
       {/* Only the rows scroll, so none pass under the heading, which has no fill of its own. */}
       <div data-flip-scroll className={`min-h-0 overflow-y-auto ${open ? fadeBottom : ""}`}>
         {open && (
-          <ul className={`${cardGap} ${opened ? "rise-in" : ""} ${quiet ? quietRows : ""}`}>
-            {visible.map(row)}
-          </ul>
-        )}
-        {open && more > 0 && (
-          <button
-            type="button"
-            onClick={() => setPages((n) => n + 1)}
-            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground"
-          >
-            <Plus aria-hidden className="size-3.5 shrink-0" />
-            {t("Show {{count}} more", { count: more })}
-          </button>
+          <PagedRows
+            items={items}
+            row={row}
+            pageSize={pageSize}
+            className={`${opened ? "rise-in" : ""} ${quiet ? quietRows : ""}`}
+          />
         )}
       </div>
     </details>
+  );
+}
+
+/** A list's rows, the first `pageSize` of them, then a button that shows that many more. */
+function PagedRows<T>({
+  items,
+  row,
+  pageSize,
+  className = "",
+}: {
+  items: T[];
+  row: (item: T) => ReactNode;
+  pageSize?: number;
+  className?: string;
+}) {
+  const [pages, setPages] = useState(1);
+  const visible = pageSize ? items.slice(0, pageSize * pages) : items;
+  const more = pageSize ? Math.min(pageSize, items.length - visible.length) : 0;
+  return (
+    <>
+      <ul className={`${cardGap} ${className}`}>{visible.map(row)}</ul>
+      {more > 0 && (
+        <button
+          type="button"
+          onClick={() => setPages((n) => n + 1)}
+          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground"
+        >
+          <Plus aria-hidden className="size-3.5 shrink-0" />
+          {t("Show {{count}} more", { count: more })}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -3111,30 +3406,70 @@ export const backendLogos: Partial<Record<string, ComponentType<SVGProps<SVGSVGE
 export const backendLogo = (backend: string) => backendLogos[backend] ?? instanceLogo(backend);
 
 /**
- * An orchestrator thread's card (0093), the same card a thread's is: its repo's icon and name, with
- * its status at the end (what it asks of the user, or how long ago it was last active), then its
- * name, then its branch, computer, its run's provider, and pull requests (`useRowDetails`). Under
- * its repo's folder it leaves out the repo, as a thread does. Hovering or focusing it shows its
- * actions button, whose menu also opens by right-clicking the row, or with A: Rename, Change icon,
- * and the rest its plxd allows.
+ * An orchestrator's icon, line, and count of open threads, as its card shows them (0113). With
+ * nothing going on the line says where it works: its repo, or, where the repo's heading or its own
+ * name says that, its branch.
+ */
+function stackLook(
+  { orchestrator, own, open }: Orchestration,
+  {
+    repo,
+    nested,
+    words,
+    drafted = false,
+    ...more
+  }: {
+    repo?: Repo | undefined;
+    nested: boolean;
+    words: readonly string[];
+    /** Whether it holds an unsent message. */
+    drafted?: boolean;
+    since?: string;
+    later?: Pick<StackState, "mark" | "first" | "brief"> | undefined;
+  },
+) {
+  const name = repo && !repo.scratch ? repo.name : t("No repo");
+  const branch = orchestrator.integrationBranch ?? orchestrator.branch;
+  const place =
+    branch && (nested || name.toLowerCase() === orchestrator.name.toLowerCase()) ? branch : name;
+  return {
+    icon: <ProjectIcon icon={orchestrator.icon} />,
+    open: open.length,
+    state: stackState({
+      own,
+      open,
+      ...more,
+      idle: drafted
+        ? {
+            mark: <PencilLine aria-hidden className="text-warning" />,
+            first: t("Draft"),
+            tone: "act",
+          }
+        : { first: <Marked text={place} words={words} />, tone: "quiet" },
+    }),
+  };
+}
+
+/**
+ * The card of an orchestrator with no chat yet (0093, 0113), the same stack one with a chat has.
+ * Hovering or focusing it shows its actions button, whose menu also opens by right-clicking the row,
+ * or with A: Rename, Change icon, and the rest its plxd allows.
  */
 function OrchestratorRow({
   rowKey,
   look,
   nested = false,
-  orchestrator,
+  stack,
   repo,
-  runs,
-  hostId,
-  device,
   at,
-  attention,
   selected,
   badge,
   words,
   actions,
   onOpen,
   onKeys,
+  onRest,
+  onLeave,
   onUnpin,
 }: {
   /** Its key in the list, for keyboard moves and sliding when the list moves. */
@@ -3143,19 +3478,14 @@ function OrchestratorRow({
   look?: "compact" | "dense";
   /** Under its repo's heading, which names the repo. */
   nested?: boolean;
-  orchestrator: Orchestrator;
-  /** The repo it works in, which its first line names. */
+  /** The orchestrator and its open threads. */
+  stack: Orchestration;
+  /** The repo it works in. */
   repo?: Repo;
-  /** Its own and its children's runs (0042), its own among them for its provider and PRs. */
-  runs: readonly AgentRun[];
-  hostId: string;
-  /** Its computer, whose icon shows beside the provider's while there are several (0056). */
-  device?: Host;
   /** When it was last active, for its age. */
   at: string;
-  attention: Attention;
   selected: boolean;
-  /** Its Mod+number badge, shown in place of its status while Mod is held. */
+  /** Its Mod+number badge, shown in place of its age while Mod is held. */
   badge?: ReactNode;
   /** A search's words, marked where they're found. */
   words: readonly string[];
@@ -3164,52 +3494,46 @@ function OrchestratorRow({
   onOpen: () => void;
   /** Keyboard moves on the focused row. */
   onKeys: (e: ReactKeyboardEvent<HTMLElement>) => void;
+  /** The pointer rests on the row, which shows its card, or leaves it. */
+  onRest: (row: HTMLElement) => void;
+  onLeave: () => void;
   /** For a pinned one: its pin, in its top-right as a pinned thread's is, unpins it. */
   onUnpin?: () => void;
 }) {
   const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const compact = look === "compact";
-  const { aside, line } = useRowDetails({
-    hostId,
-    run: runs.find((r) => r.id === orchestrator.run),
-    // Its integration branch (0045), once cut.
-    branch: orchestrator.integrationBranch ?? orchestrator.branch,
-    device,
-    selected,
-    compact,
-    words,
-    noRepo: !repo || repo.scratch,
-  });
+  const shown = stackLook(stack, { repo, nested, words });
   return (
-    <RowCard
+    <StackCard
+      {...shown}
       rowKey={rowKey}
-      kind="orchestrator"
-      compact={compact}
-      dense={look === "dense"}
-      place={
-        !nested && (compact ? <RepoIcon repo={repo} /> : <RowPlace repo={repo} words={words} />)
-      }
-      status={
-        badge ?? (attention === "settled" ? age(at) : <AttentionBadge attention={attention} />)
-      }
-      title={<Marked text={orchestrator.name} words={words} />}
-      aside={aside}
-      dim={attention === "settled"}
+      look={look}
+      title={<Marked text={stack.orchestrator.name} words={words} />}
+      age={age(at)}
+      badge={badge}
+      dim={shown.state.tone === "quiet"}
       selected={selected}
+      li={{ onMouseEnter: (e) => onRest(e.currentTarget), onMouseLeave: onLeave }}
       main={{
         onClick: onOpen,
         onKeyDown: onKeys,
-        onContextMenu: actions.length ? (e) => openOnContextMenu(e, trigger.current) : undefined,
+        onContextMenu: actions.length
+          ? (e) => {
+              onLeave();
+              openOnContextMenu(e, trigger.current);
+            }
+          : undefined,
       }}
-      details={line}
       trailing={
         onUnpin && (
           <button
             type="button"
             aria-label={t("Unpin")}
             title={t("Unpin")}
-            onClick={onUnpin}
+            onClick={() => {
+              onLeave();
+              onUnpin();
+            }}
             className={rowTool}
           >
             <Pin aria-hidden className="size-3.5" />
@@ -3225,6 +3549,7 @@ function OrchestratorRow({
             title={t("More (or right-click)")}
             data-row-actions
             popoverTarget={menuId}
+            onClick={onLeave}
             className={rowTool}
           >
             <Ellipsis className="size-4" />
@@ -3260,7 +3585,7 @@ function OrchestratorRow({
           ))}
         </Menu>
       )}
-    </RowCard>
+    </StackCard>
   );
 }
 
@@ -3568,7 +3893,7 @@ function DraftRow({
  */
 function ThreadRow({
   orchestration,
-  orchestratorBranch,
+  stack,
   look,
   at,
   rowKey,
@@ -3615,8 +3940,8 @@ function ThreadRow({
 }: {
   /** Orchestrator-only actions alongside the shared thread menu (0093). */
   orchestration?: FavoriteAction[];
-  /** An orchestrator thread's branch, since its run's detached worktree has none (0045). */
-  orchestratorBranch?: string;
+  /** For an orchestrator's chat: it and its open threads, which its row stacks (0113). */
+  stack?: Orchestration | undefined;
   /** Today's one-line look (pins.ts): where it is, its title, and its status. Dense is a card with
    *  less padding, as every row in the Traditional sidebar is. */
   look?: "compact" | "dense";
@@ -3733,41 +4058,51 @@ function ThreadRow({
   const compact = look === "compact";
   // A thread with no repo leaves out its scratch branch, and a Project's thread the branch plxd made
   // in its repository.
-  const branch =
-    orchestratorBranch ?? (repo && !repo.scratch && !repo.project ? run?.branch : undefined);
+  const branch = repo && !repo.scratch && !repo.project ? run?.branch : undefined;
+  // A stack has no details line, so none of it is read: its hover card says what's left off.
   const { aside, line } = useRowDetails({
     hostId,
-    run,
+    run: stack ? undefined : run,
     branch,
     device,
     selected,
-    compact,
+    compact: compact || !!stack,
     words,
     onOpenPr,
     noRepo: repo?.scratch,
   });
   const snoozedNow = !!thread.snoozedUntil && Date.parse(thread.snoozedUntil) > Date.now();
-  const mainLabel = (
-    <>
-      {thread.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
-      {thread.archived ? t("Unarchive") : t("Archive")}
-    </>
-  );
+  const archiveLabel = thread.archived ? t("Unarchive") : t("Archive");
   // A rule between the actions menu's groups, gone where a group has no rows.
   const menuRule = <hr className={`${toolbarMenuDivider} first:hidden [&+hr]:hidden`} />;
   // An unsent prompt left in its composer (PLX-887): outlined, and Draft in place of its age.
   const drafted = threadDrafts.use(`${hostId}/${thread.id}`);
+  // When it starts again by itself: its snooze ends, or its usage limit resets, which a stack says
+  // whatever its threads are doing (0113).
+  const later =
+    !thread.archived && snoozed(thread, attention)
+      ? {
+          mark: <RingingAlarmMark />,
+          first: t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) }),
+          brief: resumeTime(thread.snoozedUntil!),
+        }
+      : run?.status === "waiting" &&
+          (stack ? stack.own : attention) === "settled" &&
+          !thread.archived
+        ? {
+            mark: <AlarmClock aria-hidden />,
+            first: run.resumeAt
+              ? t("Resumes {{time}}", { time: resumeTime(run.resumeAt) })
+              : t("Waiting"),
+            brief: run.resumeAt && resumeTime(run.resumeAt),
+          }
+        : undefined;
   const status =
     badge ??
-    (!thread.archived && snoozed(thread, attention) ? (
+    (later ? (
       <span className="flex items-center gap-1 text-meta font-medium text-warning [&_svg]:size-3.5">
-        <RingingAlarmMark />
-        {t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) })}
-      </span>
-    ) : run?.status === "waiting" && attention === "settled" && !thread.archived ? (
-      <span className="flex items-center gap-1 text-meta font-medium text-warning [&_svg]:size-3.5">
-        <AlarmClock aria-hidden />
-        {run.resumeAt ? t("Resumes {{time}}", { time: resumeTime(run.resumeAt) }) : t("Waiting")}
+        {later.mark}
+        {later.first}
       </span>
     ) : attention === "settled" ? (
       drafted ? (
@@ -3838,122 +4173,96 @@ function ThreadRow({
         <Pin className="size-3.5" />
       </span>
     ));
-  return (
-    // A card (PLX-1043): where it is and its status, its title, then its branch and details, or one
-    // line of its repo's icon, title, and status. Under its repo's heading, it leaves out the repo.
-    // A draft outlines it in the warning color, as a New Thread draft's row is (PLX-887); an open
-    // thread holds its own draft, so that doesn't show while it's open.
-    <RowCard
-      rowKey={rowKey}
-      kind={orchestration ? "orchestrator" : "thread"}
-      compact={compact}
-      dense={look === "dense"}
-      place={
-        compact
-          ? !nested && <RepoIcon repo={project ?? repo} />
-          : !nested && <RowPlace repo={project ?? repo} words={words} />
+  const li = {
+    onMouseEnter: (e) => onRest(e.currentTarget),
+    onMouseLeave: onLeave,
+    ...(pinDrag && {
+      onDragOver: pinDrag.onDragOver,
+      onDragLeave: pinDrag.onDragLeave,
+      onDrop: pinDrag.onDrop,
+    }),
+  } satisfies ComponentProps<typeof RowCard>["li"];
+  const main = {
+    "aria-description": picked ? t("Selected") : undefined,
+    onClick: renaming ? undefined : onOpen,
+    // A middle click opens it in a new tab, as in a browser.
+    onAuxClick: (e) => {
+      if (e.button !== 1 || !onOpenInTab) return;
+      e.preventDefault();
+      onOpenInTab();
+    },
+    onKeyDown: renaming ? undefined : onKeys,
+    onContextMenu: (e) => {
+      onLeave();
+      openOnContextMenu(e, actions.current);
+    },
+    // Dropped on the composer, it attaches the thread to the message (PLX-378).
+    draggable: !renaming,
+    onDragStart: (e) => {
+      onLeave();
+      dragThread(e.dataTransfer, hostId, thread.id);
+      // The button is what's dragged, which leaves out the cards under a stack's.
+      const whole = stack && e.currentTarget.closest("li");
+      if (whole) {
+        const { left, top } = whole.getBoundingClientRect();
+        e.dataTransfer.setDragImage?.(whole, e.clientX - left, e.clientY - top);
       }
-      status={status}
-      title={titleText}
-      aside={aside}
-      dim={attention === "settled"}
-      selected={selected}
-      picked={picked}
-      outlined={drafted}
-      flash={flash}
-      faded={pinDrag?.dragging}
-      editing={renaming}
-      before={pinDrag?.drop && <DropLine edge={pinDrag.drop} />}
-      li={{
-        onMouseEnter: (e) => onRest(e.currentTarget),
-        onMouseLeave: onLeave,
-        ...(pinDrag && {
-          onDragOver: pinDrag.onDragOver,
-          onDragLeave: pinDrag.onDragLeave,
-          onDrop: pinDrag.onDrop,
-        }),
-      }}
-      main={{
-        "aria-description": picked ? t("Selected") : undefined,
-        onClick: renaming ? undefined : onOpen,
-        // A middle click opens it in a new tab, as in a browser.
-        onAuxClick: (e) => {
-          if (e.button !== 1 || !onOpenInTab) return;
-          e.preventDefault();
-          onOpenInTab();
-        },
-        onKeyDown: renaming ? undefined : onKeys,
-        onContextMenu: (e) => {
+      pinDrag?.onDragStart(e);
+    },
+    onDragEnd: pinDrag?.onDragEnd,
+  } satisfies ComponentProps<typeof RowCard>["main"];
+  const tools = (
+    <>
+      {snoozable && (
+        <button
+          type="button"
+          aria-label={snoozedNow ? t("Snoozed") : t("Snooze")}
+          title={
+            snoozedNow
+              ? t("Snoozed until {{time}}", { time: clock(thread.snoozedUntil!) })
+              : t("Snooze (S)")
+          }
+          popoverTarget={snoozeId}
+          onClick={onLeave}
+          className={rowTool}
+        >
+          <AlarmClock className="size-3.5" />
+        </button>
+      )}
+      <button
+        type="button"
+        title={thread.archived ? t("Unarchive (E)") : t("Archive (E)")}
+        onClick={() => {
           onLeave();
-          openOnContextMenu(e, actions.current);
-        },
-        // Dropped on the composer, it attaches the thread to the message (PLX-378).
-        draggable: !renaming,
-        onDragStart: (e) => {
-          onLeave();
-          dragThread(e.dataTransfer, hostId, thread.id);
-          pinDrag?.onDragStart(e);
-        },
-        onDragEnd: pinDrag?.onDragEnd,
-      }}
-      details={
-        <>
-          {line}
-          {snippet && (
-            <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-faint-foreground">
-              <Search aria-hidden className="size-3 shrink-0" />
-              <span className="min-w-0 truncate">
-                <Marked text={snippet} words={words} />
-              </span>
-            </span>
-          )}
-        </>
-      }
-      actions={
-        <>
-          {snoozable && (
-            <button
-              type="button"
-              aria-label={snoozedNow ? t("Snoozed") : t("Snooze")}
-              title={
-                snoozedNow
-                  ? t("Snoozed until {{time}}", { time: clock(thread.snoozedUntil!) })
-                  : t("Snooze (S)")
-              }
-              popoverTarget={snoozeId}
-              onClick={onLeave}
-              className={rowTool}
-            >
-              <AlarmClock className="size-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            title={thread.archived ? t("Unarchive (E)") : t("Archive (E)")}
-            onClick={() => {
-              onLeave();
-              onArchive();
-            }}
-            className="flex h-5.5 items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground hover:bg-hover hover:text-foreground [&_svg]:size-3.5"
-          >
-            {mainLabel}
-          </button>
-          <button
-            ref={actions}
-            type="button"
-            aria-label={orchestration ? t("Orchestrator actions") : t("Thread actions")}
-            title={t("More (or right-click)")}
-            data-row-actions
-            popoverTarget={menuId}
-            onClick={onLeave}
-            className={rowTool}
-          >
-            <Ellipsis className="size-4" />
-          </button>
-        </>
-      }
-      trailing={pin}
-    >
+          onArchive();
+        }}
+        // A stack's name shares this line, so there it's the icon alone.
+        {...(stack && { "aria-label": archiveLabel })}
+        className={
+          stack
+            ? `${rowTool} [&_svg]:size-3.5`
+            : "flex h-5.5 items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground hover:bg-hover hover:text-foreground [&_svg]:size-3.5"
+        }
+      >
+        {thread.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
+        {!stack && archiveLabel}
+      </button>
+      <button
+        ref={actions}
+        type="button"
+        aria-label={orchestration ? t("Orchestrator actions") : t("Thread actions")}
+        title={t("More (or right-click)")}
+        data-row-actions
+        popoverTarget={menuId}
+        onClick={onLeave}
+        className={rowTool}
+      >
+        <Ellipsis className="size-4" />
+      </button>
+    </>
+  );
+  const menus = (
+    <>
       {snoozable && (
         <Menu
           ref={snoozeMenu}
@@ -4194,6 +4503,79 @@ function ThreadRow({
           projects={projectPicker.projects}
         />
       )}
+    </>
+  );
+  // What a stack and a card take alike.
+  const row = {
+    rowKey,
+    title: titleText,
+    selected,
+    picked,
+    outlined: drafted,
+    flash,
+    faded: pinDrag?.dragging ?? false,
+    editing: renaming,
+    before: pinDrag?.drop && <DropLine edge={pinDrag.drop} />,
+    li,
+    main,
+    actions: tools,
+    trailing: pin,
+  };
+  if (stack) {
+    const shown = stackLook(stack, {
+      repo: project ?? repo,
+      nested: !!nested,
+      words,
+      drafted,
+      since: lastUserPrompt(thread),
+      later,
+    });
+    return (
+      <StackCard
+        {...row}
+        {...shown}
+        look={look}
+        age={age(at)}
+        badge={badge}
+        dim={shown.state.tone === "quiet"}
+      >
+        {menus}
+      </StackCard>
+    );
+  }
+  return (
+    // A card (PLX-1043): where it is and its status, its title, then its branch and details, or one
+    // line of its repo's icon, title, and status. Under its repo's heading, it leaves out the repo.
+    // A draft outlines it in the warning color, as a New Thread draft's row is (PLX-887); an open
+    // thread holds its own draft, so that doesn't show while it's open.
+    <RowCard
+      {...row}
+      kind="thread"
+      compact={compact}
+      dense={look === "dense"}
+      place={
+        compact
+          ? !nested && <RepoIcon repo={project ?? repo} />
+          : !nested && <RowPlace repo={project ?? repo} words={words} />
+      }
+      status={status}
+      aside={aside}
+      dim={attention === "settled"}
+      details={
+        <>
+          {line}
+          {snippet && (
+            <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-faint-foreground">
+              <Search aria-hidden className="size-3 shrink-0" />
+              <span className="min-w-0 truncate">
+                <Marked text={snippet} words={words} />
+              </span>
+            </span>
+          )}
+        </>
+      }
+    >
+      {menus}
     </RowCard>
   );
 }
@@ -4305,9 +4687,9 @@ function RowPeek({ ref }: { ref: RefObject<CardHandle | null> }) {
       const place = () => {
         if (!row.isConnected) return;
         const rect = row.getBoundingClientRect();
-        // A little clear of the sidebar, and kept on screen: it is at most about 15rem tall.
-        const edge = (row.closest("#sidebar") ?? row).getBoundingClientRect().right;
-        setCard({ ...content, top: Math.min(rect.top, window.innerHeight - 248), left: edge + 12 });
+        // A little clear of the sidebar, or of the rail's flyout.
+        const edge = (row.closest("[data-flyout], #sidebar") ?? row).getBoundingClientRect().right;
+        setCard({ ...content, top: rect.top, left: edge + 12 });
       };
       if (card) place();
       else timer.current = window.setTimeout(place, cardDelay);
@@ -4320,10 +4702,14 @@ function RowPeek({ ref }: { ref: RefObject<CardHandle | null> }) {
   return card && <ThreadCard {...card} />;
 }
 
+/** The most open threads an orchestrator's hover card names; with more, the last line counts them. */
+const cardThreads = 5;
+
 /**
  * What a thread is, shown beside its row: its title, repository, computer, worktree branch or local
  * checkout, account, changes, and status, from its run as last listed (resting on the row lists it
- * again).
+ * again). An orchestrator's names its open threads first (0113), most urgent first, then where it
+ * works, which its stack leaves off.
  */
 function ThreadCard({
   title,
@@ -4331,6 +4717,8 @@ function ThreadCard({
   repo,
   host,
   snoozedUntil,
+  branch = run?.branch,
+  threads,
   top,
   left,
 }: {
@@ -4339,18 +4727,49 @@ function ThreadCard({
   repo: { name: string; icon: ReactNode };
   host: Host;
   snoozedUntil?: string;
+  /** An orchestrator's, since its run's detached worktree has none (0045). */
+  branch?: string;
+  /** An orchestrator's open threads (0113), most urgent first. */
+  threads?: { id: string; group: OpenThread["group"]; title: string; at: string }[];
   top: number;
   left: number;
 }) {
   const Logo = run?.backend ? backendLogo(run.backend) : undefined;
   const look = run && (statusLooks[run.status] ?? statusLooks.completed!);
+  const open = threads ?? [];
+  const named = open.length > cardThreads ? open.slice(0, cardThreads - 1) : open;
+  const more = open.length - named.length;
   return (
     <div
       role="tooltip"
-      style={{ top, left }}
-      className="card-in pointer-events-none fixed z-50 w-64 rounded-lg border border-border bg-surface p-3 text-foreground shadow-composer transition-[top] duration-150 ease-out motion-reduce:transition-none"
+      // In the top layer, so it shows over the rail's flyout, which a manual popover doesn't close.
+      popover="manual"
+      ref={(el) => {
+        if (!el) return;
+        el.showPopover?.();
+        // Kept on screen, whatever its height.
+        el.style.top = `${Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8))}px`;
+      }}
+      style={{ left }}
+      className="card-in pointer-events-none fixed inset-auto z-50 m-0 w-64 rounded-lg border border-border bg-surface p-3 text-foreground shadow-composer transition-[top] duration-150 ease-out motion-reduce:transition-none"
     >
       <p className="line-clamp-2 text-body font-medium">{title}</p>
+      {named.length > 0 && (
+        <ul className="mt-2 mb-2.5 flex flex-col gap-1.5 border-b border-border pb-2.5 text-body text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
+          {named.map((thread) => (
+            <li key={thread.id} className="flex min-w-0 items-center gap-2">
+              <GroupMark group={thread.group} />
+              <span className="min-w-0 flex-1 truncate text-foreground">{thread.title}</span>
+              <span className="shrink-0 text-meta text-faint-foreground">{age(thread.at)}</span>
+            </li>
+          ))}
+          {more > 0 && (
+            <li className="pl-5.5 text-meta text-faint-foreground">
+              {t("{{count}} more", { count: more })}
+            </li>
+          )}
+        </ul>
+      )}
       <ul className="mt-2 flex flex-col gap-1.5 text-body text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 [&>li]:flex [&>li]:min-w-0 [&>li]:items-center [&>li]:gap-2">
         <li>
           {repo.icon}
@@ -4366,10 +4785,10 @@ function ThreadCard({
             <span className="truncate">{t("Local checkout")}</span>
           </li>
         ) : (
-          run?.branch && (
+          branch && (
             <li>
               <FolderGit2 />
-              <span className="truncate">{run.branch}</span>
+              <span className="truncate">{branch}</span>
             </li>
           )
         )}
@@ -4399,7 +4818,8 @@ function ThreadCard({
             </span>
           </li>
         )}
-        {run && look && (
+        {/* An orchestrator's row says how it stands, and "Done" here would read as all of it. */}
+        {run && look && !threads && (
           <li className={look.color}>
             <look.Icon />
             <span className="line-clamp-2">

@@ -75,7 +75,7 @@ use parallax_protocol::{
     AgentPermission, AgentRun, AgentSendParams, AgentStartParams, ApprovalId, CliKind, ErrorKind,
     GitStatus, ImageId, ImageMediaType, OrchestratorPermission, OrchestratorThreadId,
     ParallaxEvent, PrActParams, PrDiffResult, PrState, PrViewParams, PromptImage, PullRequest,
-    QueueResult, Role, RunId, ScopeId, TurnId,
+    QueueResult, Role, RoleModel, RunId, ScopeId, TurnId,
 };
 use parallax_store::{RunFields, RunState, StoreError, ThreadFields, WorktreeFields};
 use tokio::sync::{mpsc, oneshot};
@@ -926,6 +926,61 @@ pub(super) fn in_mode(
     Err(ErrorObject::parallax(ErrorKind::UnsupportedOption, detail))
 }
 
+/// Refuses `model` as what an orchestrator's run, or as a [`Role::Worker`] its children, start on
+/// in `mode` (0112): an instance this host doesn't have or that can't run there, and a model or
+/// effort it doesn't take, as a start on it would.
+pub(crate) fn check_role_model(
+    daemon: &Daemon,
+    model: &RoleModel,
+    mode: OrchestratorPermission,
+    role: Role,
+) -> Result<(), ErrorObject> {
+    let Some((_, backend)) = daemon.agents.backends.by_backend_name(&model.backend) else {
+        return Err(ErrorObject::parallax(
+            ErrorKind::AccountNotFound,
+            format!("this computer has no provider {:?}", model.backend),
+        ));
+    };
+    let backend = backend.as_ref();
+    in_mode(backend, mode)?;
+    // As `prepare_run` checks a child's: in an orchestrator, Claude Code's has no sandbox.
+    if role == Role::Worker && backend.cli() != Some(CliKind::Claude) && !backend.full_thread() {
+        worker::check_backend(backend)?;
+    }
+    RunOptions {
+        model: model.model.clone(),
+        effort: model.effort,
+        ..RunOptions::default()
+    }
+    .check(backend)
+}
+
+/// What a new child of orchestrator `scope`, in `mode`, starts on when nothing named an account or
+/// a model for it (0112). `None` leaves it to the worker default: with none chosen, and with one
+/// that no longer fits, such as an instance since removed, so it never stops every child.
+async fn child_model(
+    daemon: &Arc<Daemon>,
+    scope: ScopeId,
+    mode: OrchestratorPermission,
+) -> Result<Option<RoleModel>, ErrorObject> {
+    let model = store(daemon, move |db| {
+        let row = db
+            .get_orchestrator(scope.into())
+            .map_err(|e| store_error(&e))?;
+        Ok(row.and_then(|row| crate::store::role_model(row.child_model.as_deref())))
+    })
+    .await?;
+    Ok(model.filter(
+        |model| match check_role_model(daemon, model, mode, Role::Worker) {
+            Ok(()) => true,
+            Err(error) => {
+                warn!(orchestrator = %scope, error = %error.message, "an orchestrator's model for its threads no longer fits; using the default");
+                false
+            }
+        },
+    ))
+}
+
 /// `orchestrator/fromThreads`' check that a run on backend `name` can run in Orchestrator mode
 /// `mode`. A backend this host no longer has passes, since its run can't start anywhere.
 pub(crate) fn fits_mode(
@@ -1157,6 +1212,20 @@ pub(crate) async fn create_started(
     if let Some(mode) = mode {
         options.permission = mode.agent();
         approvals = true;
+    }
+    // Named neither an account nor a model, a child starts on the orchestrator's choice (0112). The
+    // run keeps it as if the request had named it, so a retry matches, with the mode's limit above.
+    if let Some(mode) = mode
+        && fork.is_none()
+        && account.is_none()
+        && options.model.is_none()
+        && let Some(child) = child_model(&daemon, project, mode).await?
+    {
+        account = Some(AccountChoice::Subscription {
+            backend: child.backend,
+        });
+        options.model = child.model;
+        options.effort = options.effort.or(child.effort);
     }
     // What the request asks for, as the runs table stores it. Routing fills in the backend below.
     let parent = parent(thread.as_ref(), orchestrator_thread);
@@ -1391,8 +1460,9 @@ pub(super) fn first_prompt(prompt: &str, place: &Place) -> Result<String, ErrorO
 }
 
 /// The start of an orchestrator child's first message (0042): the orchestrator's name, the plxd
-/// tools every kind gives a child, which always runs with `approvals` (0041), and then the brief
-/// and memory index when there are any (0044). The task follows it.
+/// tools every kind gives a child, which always runs with `approvals` (0041), and then the user's
+/// instructions (0112), the brief, the user's files (0111), and memory index when there are any
+/// (0044). The task follows it.
 fn child_header(project: &str, start: &memory::Start) -> String {
     let tools = [
         crate::mcp::thread::TOOLS,
@@ -1406,8 +1476,19 @@ fn child_header(project: &str, start: &memory::Start) -> String {
         "You are working on a task in the Parallax Orchestrator \"{project}\".\n\
          Your Parallax tools are on the plxd MCP server: {tools}.\n\n"
     );
+    if let Some(instructions) = &start.instructions {
+        let _ = write!(
+            header,
+            "The user's instructions, which every thread in the orchestrator follows:\n\
+             {instructions}\n\n"
+        );
+    }
     if let Some(brief) = &start.brief {
         let _ = write!(header, "The orchestrator's brief:\n{brief}\n\n");
+    }
+    if !start.files.is_empty() {
+        header.push_str(&start.files);
+        header.push('\n');
     }
     if !start.index.is_empty() {
         header.push_str(&start.index);
@@ -2301,6 +2382,10 @@ pub(crate) async fn recover(daemon: &Arc<Daemon>) -> Vec<RunId> {
                 warn!(run = %id, error = %error.message, "could not recover an interrupted agent run");
             }
         }
+    }
+    // A request can outlive its turn, as a background subagent's does, so not only for `cut`.
+    if let Err(error) = store(daemon, crate::methods::inbox::settle_requests).await {
+        warn!(error = %error.message, "could not settle the permission requests plxd stopped with");
     }
     // Before any actor starts and could send from a queue.
     hold_queues(daemon).await;

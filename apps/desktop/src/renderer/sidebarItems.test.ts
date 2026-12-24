@@ -7,9 +7,11 @@ import {
   dayOf,
   draftItems,
   folderGroups,
+  orchestrationOf,
   sidebarItems,
   todayGroups,
   type HostThreads,
+  type Item,
 } from "./sidebarItems";
 import { emptyThreads, type ThreadsView } from "./threads";
 
@@ -235,4 +237,104 @@ test("a backing orchestrator thread rises when its snooze ends, unless its runs 
   expect(at("completed")).toBe(woke);
   expect(at("running")).toBe(orchestrator.updatedAt);
   expect(at("waiting")).toBe(orchestrator.updatedAt);
+});
+
+test("an orchestrator's open threads are those waiting, working, or with unread news, most urgent first", () => {
+  const orchestrator = {
+    id: "p-ember",
+    name: "ember",
+    run: "t-lead",
+    repoPath: zeta.path,
+    createdAt: "2026-10-01T09:00:00Z",
+    updatedAt: "2026-10-29T11:00:00Z",
+  } as Orchestrator;
+  const child = (id: string, status: string, updatedAt = "2026-10-29T11:00:00Z", more = {}) => ({
+    [id]: { id, status, updatedAt, project: "p-ember", policy: "workspaceWrite", ...more },
+  });
+  const news = (run: string, kind: string) => ({ id: `i-${run}`, run, kind });
+  const runs = {
+    ...child("t-lead", "completed"),
+    ...child("t-read", "completed"),
+    ...child("t-ready", "completed"),
+    ...child("t-failed", "failed"),
+    ...child("t-old", "running", "2026-10-29T10:00:00Z"),
+    ...child("t-new", "running"),
+    ...child("t-asks", "running"),
+    ...child("t-helper", "running", undefined, { policy: "noWrite" }),
+  } as unknown as Record<string, AgentRun>;
+  const unread = {
+    "t-lead": [news("t-lead", "needsYou")],
+    "t-ready": [news("t-ready", "done")],
+    "t-failed": [news("t-failed", "failed")],
+    "t-asks": [news("t-asks", "needsYou")],
+  } as unknown as ThreadsView["state"]["unread"];
+  const row = (more: Partial<ThreadsView["state"]>, lead: Partial<Thread> = {}) => {
+    const one = listed("local", [zeta], [thread("t-lead", zeta.id, 30, lead)], {
+      orchestrators: [orchestrator],
+      runs,
+    });
+    Object.assign(one.view.state, more);
+    const item = sidebarItems([one], [])[0]!;
+    return item.kind === "thread" ? item.orchestration! : item;
+  };
+  const open = (o: ReturnType<typeof row>) => o.open.map((t) => [t.run.id, t.group]);
+  expect(open(row({ unread }))).toEqual([
+    ["t-asks", "waiting"],
+    ["t-failed", "failed"],
+    ["t-new", "working"],
+    ["t-old", "working"],
+    ["t-ready", "ready"],
+  ]);
+  // Its own run's attention is apart from its threads'.
+  expect(row({ unread }).own).toBe("settled");
+  // An older plxd doesn't say what's unread, so a thread that ended doesn't count.
+  expect(open(row({}))).toEqual([
+    ["t-new", "working"],
+    ["t-asks", "working"],
+    ["t-old", "working"],
+  ]);
+  // An archived one has no pile.
+  expect(open(row({ unread }, { archived: true }))).toEqual([]);
+});
+
+test("an orchestrator's row asks for what its card says, for counts, jumps, and dots", () => {
+  const ember = {
+    id: "p-ember",
+    name: "ember",
+    run: "t-lead",
+    repoPath: zeta.path,
+    createdAt: "2026-10-01T09:00:00Z",
+    updatedAt: "2026-10-29T11:00:00Z",
+  } as Orchestrator;
+  const item = (children: Record<string, [status: string, news?: string]>, lead = "completed") => {
+    const one = listed("local", [zeta], [thread("t-lead", zeta.id, 30)], {
+      orchestrators: [ember],
+      runs: Object.fromEntries(
+        Object.entries({ ...children, "t-lead": [lead] }).map(([id, [status]]) => [
+          id,
+          { id, status, updatedAt: "", project: "p-ember", policy: "workspaceWrite" },
+        ]),
+      ) as unknown as Record<string, AgentRun>,
+    });
+    one.view.state.unread = Object.fromEntries(
+      Object.entries(children).flatMap(([run, [, kind]]) =>
+        kind ? [[run, [{ id: `i-${run}`, run, kind }]]] : [],
+      ),
+    ) as unknown as ThreadsView["state"]["unread"];
+    return sidebarItems([one], [])[0]!;
+  };
+  expect(item({ a: ["completed"] }).attention).toBe("settled");
+  // A question isn't a permission request, but it waits on the user all the same.
+  expect(item({ a: ["running", "needsYou"], b: ["failed", "failed"] }).attention).toBe("needsYou");
+  expect(item({ a: ["completed", "done"] }).attention).toBe("done");
+  expect(item({ a: ["completed", "done"], b: ["running"] }).attention).toBe("working");
+  expect(item({ a: ["completed", "done"] }, "running").attention).toBe("working");
+  // A failure or a question comes before work, a thread's or its own, which still counts as work.
+  const shows = (row: Item) => [row.attention, orchestrationOf(row)?.atWork];
+  expect(shows(item({ a: ["failed", "failed"], b: ["running"] }))).toEqual(["failed", true]);
+  expect(shows(item({ a: ["failed", "failed"] }, "running"))).toEqual(["failed", true]);
+  expect(shows(item({ a: ["running", "needsYou"] }, "running"))).toEqual(["needsYou", true]);
+  expect(shows(item({ a: ["failed", "failed"] }))).toEqual(["failed", false]);
+  // A thread that waits on the user isn't at work, though its run goes on.
+  expect(shows(item({ a: ["running", "needsYou"] }))).toEqual(["needsYou", false]);
 });

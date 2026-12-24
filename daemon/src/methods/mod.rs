@@ -394,6 +394,8 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         ContextWrite => |p| context::write(context, p),
         ContextReadBytes => |p| context::read_bytes(context, p),
         ContextSaveArtifact => |p| context::save_artifact(context, p),
+        ContextAddFile => |p| context::add_file(context, p),
+        ContextRemoveFile => |p| context::remove_file(context, p),
         OrchestratorList => |p| orchestrator::list(context, p),
         OrchestratorCreate => |p| orchestrator::create(context, p),
         OrchestratorStart => |p| orchestrator::start(context, p),
