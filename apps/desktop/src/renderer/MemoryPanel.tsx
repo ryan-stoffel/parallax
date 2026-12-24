@@ -203,7 +203,11 @@ function memoryCalls(hostId: string) {
  * `context.changed` event in the Repo or orchestrator folder (You's isn't watched), and on
  * `reload`.
  */
-function useMemory(hostId: string, orchestrator: string | undefined, repo: string | undefined) {
+export function useMemory(
+  hostId: string,
+  orchestrator: string | undefined,
+  repo: string | undefined,
+) {
   const [files, setFiles] = useState<Memory[]>();
   const [error, setError] = useState<string>();
   // Bumped to list and subscribe again: after a change here, or a `resync`.
@@ -262,9 +266,10 @@ function useMemory(hostId: string, orchestrator: string | undefined, repo: strin
   return { files, error, reload: () => setGeneration((g) => g + 1) };
 }
 
-// A section's heading, and its rows grouped in one rounded list with hairlines between them, as
-// the orchestrator tab's are.
-const group = "divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface";
+// A section under a rule, and its rows with hairlines between them, as the settings pages beside it
+// are (0112).
+const section = "border-border not-first:mt-6 not-first:border-t not-first:pt-6";
+const group = "divide-y divide-border/60";
 
 /**
  * A section's heading: its label and how many rows it has, then at its end a fact and `children`,
@@ -282,11 +287,11 @@ function Heading({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex items-baseline gap-2 px-1 pt-6 pb-2">
-      <h3 className="text-caption font-medium tracking-[0.08em] text-faint-foreground uppercase">
+    <div className="mb-2 flex items-baseline gap-2">
+      <h3 className="text-body font-semibold">
         {label}
         {count !== undefined && (
-          <span className="ml-1.5 tracking-normal tabular-nums">{count}</span>
+          <span className="ml-1.5 font-normal text-faint-foreground tabular-nums">{count}</span>
         )}
       </h3>
       {(end || children) && (
@@ -320,21 +325,18 @@ function useEditing() {
 }
 
 /**
- * The side panel's Memory view (0044, 0083) for an orchestrator, or for a thread's repository, from
+ * Memory (0044, 0083) for an orchestrator, in its settings, or for a thread's repository, from
  * the You, Repo, and orchestrator scopes: the proposals waiting for the user first, then the
  * orchestrator's brief in place, the entries by kind, the ones to review (unused for 60 days, or
  * stale), and knowledge documents. Every row is a mark, a title, one muted line, and one thing at
  * its end, and opens to its text and actions. Show it only on a plxd with `memory`, and key it by
- * host and folder. `titles` names the threads a source's run id points at. `start` and `footer` are
- * the Knowledge view's: what it shows before the list, given the listed files, and the box under
- * it.
+ * host and folder. `titles` names the threads a source's run id points at.
  */
 export function MemoryPanel({
   hostId,
   orchestrator,
   repo,
   titles,
-  start,
   footer,
 }: {
   hostId: string;
@@ -344,8 +346,6 @@ export function MemoryPanel({
   repo?: string;
   /** Threads' titles by run id. */
   titles?: Readonly<Record<string, string>>;
-  /** Before everything, scrolling with it, given the listed files (none until they load). */
-  start?: (files: readonly Memory[]) => ReactNode;
   /** Under the list, such as a box that sends a change to the orchestrator. */
   footer?: ReactNode;
 }) {
@@ -370,7 +370,7 @@ export function MemoryPanel({
   // A section of rows under its heading and count, while it has any.
   const list = (label: string, files: Memory[] | undefined, kind: RowKind) =>
     !!files?.length && (
-      <section aria-label={label}>
+      <section key={label} aria-label={label} className={section}>
         <Heading label={label} count={files.length} />
         <ul className={group}>{files.map((f) => row(f, kind))}</ul>
       </section>
@@ -386,8 +386,7 @@ export function MemoryPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
-        {start?.(files ?? [])}
+      <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-2 pb-8 max-sm:px-5">
         {list(t("To review"), sections?.proposals, "proposal")}
         {orchestrator && sections && (
           <Brief
@@ -397,31 +396,16 @@ export function MemoryPanel({
             onChanged={reload}
           />
         )}
-        {entries.length > 0 && (
-          <section aria-label={t("Memory")}>
-            <Heading label={t("Memory")} />
-            {entries.map((g, i) => (
-              <section key={g.kind} aria-label={t(g.label)} className={i > 0 ? "pt-4" : undefined}>
-                <h4 className="flex items-baseline px-1 pb-2 text-meta text-muted-foreground">
-                  {t(g.label)}
-                  <span className="ml-1.5 text-faint-foreground tabular-nums">
-                    {g.files.length}
-                  </span>
-                </h4>
-                <ul className={group}>{g.files.map((f) => row(f, "entry"))}</ul>
-              </section>
-            ))}
-          </section>
-        )}
+        {entries.map((g) => list(t(g.label), g.files, "entry"))}
         {list(t("Unused or stale"), sections?.review, "review")}
         {list(t("Documents"), sections?.knowledge, "document")}
         {empty && (
-          <p className="px-1 pt-6 text-body text-muted-foreground">
+          <p className="mt-6 text-body text-muted-foreground">
             {t("No memory yet. Agents propose lasting facts as they work.")}
           </p>
         )}
         {error && (
-          <p role="alert" className="px-1 pt-6 text-body text-danger">
+          <p role="alert" className="mt-6 text-body text-danger first:mt-0">
             {error}
           </p>
         )}
@@ -471,7 +455,7 @@ function Brief({
   const edited = file && t("Edited {{day}}", { day: dayWords(Date.parse(file.modifiedAt)) });
 
   return (
-    <section aria-label={t("Brief")}>
+    <section aria-label={t("Brief")} className={section}>
       <Heading label={t("Brief")} end={edited}>
         {file && !editing && (
           <button
@@ -480,7 +464,7 @@ function Brief({
             aria-label={t("Edit the brief")}
             disabled={content === undefined}
             onClick={open}
-            className="rounded-sm px-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
+            className="rounded-sm pl-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
           >
             {t("Edit")}
           </button>
@@ -501,7 +485,7 @@ function Brief({
           }}
         />
       ) : file ? (
-        <div className="context-doc px-1 text-body">
+        <div className="context-doc text-body">
           {content !== undefined && <MarkdownText text={content} />}
         </div>
       ) : (
@@ -512,13 +496,13 @@ function Brief({
             setContent("");
             open();
           }}
-          className="px-1 text-body text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          className="text-body text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
         >
           {t("Write the orchestrator's goal, scope, and constraints")}
         </button>
       )}
       {error && (
-        <p role="alert" className="px-1 pt-1 text-meta text-danger">
+        <p role="alert" className="pt-1 text-meta text-danger">
           {error}
         </p>
       )}
@@ -771,7 +755,7 @@ function MemoryRow({
   );
 
   return (
-    <li className="flex items-start gap-3 px-3 py-2.5">
+    <li className="flex items-start gap-3 py-3 first:pt-1.5 last:pb-0">
       {mark && (
         <span aria-hidden className="mt-0.5 shrink-0 [&_svg]:size-4">
           {mark}
@@ -898,6 +882,8 @@ function Editor({
     >
       <textarea
         aria-label={t("Edit {{name}}", { name: label })}
+        // An orchestrator's settings ask before closing over it.
+        data-unsaved={text === initial ? undefined : "draft"}
         autoFocus
         rows={6}
         value={text}

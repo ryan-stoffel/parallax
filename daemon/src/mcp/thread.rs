@@ -343,7 +343,7 @@ fn definitions(project: bool) -> Value {
                     "prompt": {"type": "string", "description": "The first message, at most 64 KiB. Make it self-contained."},
                     "threads": threads,
                     "title": {"type": "string", "description": "Its title in the sidebar, at most 256 bytes."},
-                    "backend": {"type": "string", "description": "The CLI to run it on with the user's own login, such as claude, codex, or cursor. Omit it for the user's default."},
+                    "backend": {"type": "string", "description": "The CLI to run it on with the user's own login, such as claude, codex, or cursor. Omit it for the user's default. As an orchestrator, leave out both backend and model to use your orchestrator's default for threads, unless the user or the task calls for another."},
                     "account": {"type": "string", "description": "A key account's id to run it on instead of a backend's login."},
                     "model": {"type": "string", "description": "The model, such as claude-sonnet-4-6. Omit it for the CLI's default."},
                     "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
@@ -468,7 +468,7 @@ fn definitions(project: bool) -> Value {
             ),
             tool(
                 "write_context",
-                "Write a top-level file in your orchestrator's shared context, such as plan.md, replacing it. Only .md, .markdown, and .txt names, and not brief.md. The folders are written another way: memory/, knowledge/, and proposals/ with the memory tools, and history/ and artifacts/ by Parallax.",
+                "Write a top-level file in your orchestrator's shared context, such as plan.md, replacing it. Only .md, .markdown, and .txt names, and not brief.md or instructions.md, which are the user's. The folders are written another way: memory/, knowledge/, and proposals/ with the memory tools, and history/ and artifacts/ by Parallax.",
                 object(
                     json!({
                         "path": {"type": "string", "description": "A file name such as plan.md."},
@@ -796,9 +796,24 @@ async fn context_tool(
                 "{path} is an artifact, a file shown to the reader, which read_context can't read"
             ));
         }
+        // plxd refuses a large one and one that isn't text, naming a method the agent doesn't have.
+        let added = path.starts_with(crate::context::FILES);
         let read = plxd
-            .call::<ContextRead>(ContextReadParams { project, path })
-            .await?;
+            .call::<ContextRead>(ContextReadParams {
+                project,
+                path: path.clone(),
+            })
+            .await
+            .map_err(|error| {
+                if added {
+                    format!(
+                        "read_context can't read {path}: open it in the folder your instructions \
+                         name for the user's files"
+                    )
+                } else {
+                    error
+                }
+            })?;
         return Ok(read.content);
     }
     let WriteContextArgs { path, content } = parse(arguments)?;

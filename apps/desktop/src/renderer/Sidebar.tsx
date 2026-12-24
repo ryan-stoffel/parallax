@@ -1,5 +1,6 @@
 import { t } from "i18next";
 import {
+  Activity,
   AlarmClock,
   Archive,
   ArchiveRestore,
@@ -41,12 +42,12 @@ import {
   MousePointerClick,
   Network,
   Palette,
-  PanelLeftClose,
   PanelLeftOpen,
   PanelTop,
   PencilLine,
   PersonStanding,
   Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Search,
@@ -83,6 +84,7 @@ import {
   type SVGProps,
   type ToggleEvent,
 } from "react";
+import { flushSync } from "react-dom";
 
 import type {
   AgentRun,
@@ -100,7 +102,6 @@ import type { RpcError } from "../preload/bridge";
 import type { Selection, SettingsSection } from "./App";
 import { clock } from "./Approval";
 import { drafts, threadDrafts, type Draft } from "./drafts";
-import { AddDialog, type AddDialogHandle } from "./AddDialog";
 import {
   highlight,
   jumpTarget,
@@ -128,7 +129,7 @@ import { ConnectionStatus } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
 import { hostIcon } from "./RunTargetMenu";
 import { ProfileButton } from "./ProfileMenu";
-import { localId, type Host } from "./hosts";
+import { type Host } from "./hosts";
 import { IconPicker } from "./IconPicker";
 import { icons } from "./icons";
 import { imageUrl } from "./images";
@@ -143,6 +144,7 @@ import {
   togglePinnedProject,
   sidebarMode,
   sidebarPrefs,
+  setSidebarView,
   type NavRow,
 } from "./sidebarPrefs";
 import {
@@ -191,7 +193,11 @@ import {
   TopBar,
   useModHeld,
 } from "./ui";
-import { PanelResize } from "./PanelResize";
+import { Button } from "./ui/controls";
+import { EmptyState } from "./ui/marks";
+import { PanelResize, RAIL_WIDTH } from "./PanelResize";
+import { SidebarRail, type RailList, type RailPin } from "./SidebarRail";
+import { SidebarToggle } from "./SidebarToggle";
 import { numberOf } from "./github";
 import { majorityLook, usePullRequests } from "./PullRequests";
 import { instanceLogo, instanceName } from "./providers";
@@ -218,6 +224,7 @@ import {
   orderOf,
   pinFavorites,
   pinLayout,
+  placeAt,
   pinUnread,
   todayGroup,
   todayFolded,
@@ -243,14 +250,15 @@ const emptyNote = "px-2 py-1 text-body text-faint-foreground";
 interface SidebarProps {
   width?: number;
   onResize?: (width: number) => void;
+  /** Makes the sidebar a rail, or full again, as a drag of its edge does (0111). */
+  onRail?: (rail: boolean) => void;
   open: boolean;
+  /** Shows as a rail of icons, under the page's top row (0111). */
+  rail?: boolean;
   /** Floats over the workspace, shown while the pointer is on it, as a hidden sidebar's peek. */
   peek?: boolean;
   /** The pointer left a peek. */
   onPeekLeave?: () => void;
-  onClose: () => void;
-  /** Keeps a peek shown, docked beside the workspace. */
-  onDock?: () => void;
   onNewThread: () => void;
   /** Back and Forward, beside the app's name. */
   history?: ReactNode;
@@ -262,14 +270,15 @@ interface SidebarProps {
  * spot the main pane shows it while this column is hidden, then the app's mark and name, which
  * open a new thread, and Back and Forward beside them. A nightly build paints a sky behind that row and the Search row under it, as
  * the column's own background (index.css), with stars and clouds (NightSky.tsx), and a dev build
- * blueprint paper with a grid and drafting marks.
+ * blueprint paper with a grid and drafting marks. A rail has no top row or sky: the page's top row
+ * spans the window over it, since it's narrower than the traffic lights.
  */
 export function Sidebar({
   open,
+  rail,
   peek,
   onPeekLeave,
-  onClose,
-  onDock,
+  onRail,
   onNewThread,
   history,
   children,
@@ -279,53 +288,48 @@ export function Sidebar({
   // The layout releases its sidebar width on close; keep it while the exit transition runs.
   const lastWidth = useRef(width);
   useLayoutEffect(() => {
-    if (open) lastWidth.current = width;
-  }, [open, width]);
+    if (open && !rail) lastWidth.current = width;
+  }, [open, rail, width]);
   return (
     <nav
       id="sidebar"
       aria-label={t("Sidebar")}
       hidden={!open}
       data-peek={peek || undefined}
+      data-rail={rail || undefined}
       onMouseLeave={peek ? onPeekLeave : undefined}
-      style={{ "--sidebar-width": `${open ? width : lastWidth.current}px` } as CSSProperties}
+      style={
+        {
+          "--sidebar-width": `${rail ? RAIL_WIDTH : open ? width : lastWidth.current}px`,
+        } as CSSProperties
+      }
       className="night-sky-host relative flex min-w-0 shrink-0 flex-col bg-pane-sidebar"
     >
-      <NightSky />
-      {onResize && <PanelResize side="left" width={width} onResize={onResize} />}
+      {!rail && <NightSky />}
+      {onResize && (
+        <PanelResize
+          side="left"
+          width={rail ? RAIL_WIDTH : width}
+          onResize={onResize}
+          rail={rail}
+          onRail={onRail}
+        />
+      )}
       {/* Positioned, so it paints over the sky. */}
-      <TopBar className="traffic-light-inset night-sky-text relative">
-        {peek ? (
-          <IconButton
-            label={t("Show sidebar")}
-            command="sidebar"
-            aria-expanded={false}
-            aria-controls="sidebar"
-            onClick={onDock}
+      {!rail && (
+        <TopBar className="traffic-light-inset night-sky-text relative">
+          <SidebarToggle at={peek ? "peek" : "sidebar"} />
+          <button
+            type="button"
+            onClick={onNewThread}
+            className="flex items-center gap-1.5 rounded-md px-1 py-0.5 font-brand text-reading font-semibold tracking-tight text-foreground hover:bg-hover"
           >
-            <PanelLeftOpen />
-          </IconButton>
-        ) : (
-          <IconButton
-            label={t("Hide sidebar")}
-            command="sidebar"
-            aria-expanded
-            aria-controls="sidebar"
-            onClick={onClose}
-          >
-            <PanelLeftClose />
-          </IconButton>
-        )}
-        <button
-          type="button"
-          onClick={onNewThread}
-          className="flex items-center gap-1.5 rounded-md px-1 py-0.5 font-brand text-reading font-semibold tracking-tight text-foreground hover:bg-hover"
-        >
-          <ParallaxMark className="size-5" />
-          Parallax
-        </button>
-        {history}
-      </TopBar>
+            <ParallaxMark className="size-5" />
+            Parallax
+          </button>
+          {history}
+        </TopBar>
+      )}
       {children}
     </nav>
   );
@@ -334,6 +338,8 @@ export function Sidebar({
 export type { HostThreads } from "./sidebarItems";
 
 interface ThreadListProps {
+  /** Shows as a rail of icons, whose lists open in flyouts (0111). */
+  rail?: boolean;
   /** Every host's list, this computer first. */
   hosts: HostThreads[];
   /** The open host: where a new orchestrator goes by default, and whose connection the footer shows. */
@@ -341,8 +347,6 @@ interface ThreadListProps {
   selection: Selection;
   /** Opens something on `hostId`, which becomes the open host. */
   onSelect: (hostId: string, selection: Selection) => void;
-  /** Opens an orchestrator, on another host by opening that host first. */
-  onOpenOrchestrator: (hostId: string, orchestratorId: string) => void;
   onOpenSettings: (section: SettingsSection) => void;
   /** The page open in place of the main pane, whose nav row reads as selected (0090). */
   page?: NavRow;
@@ -352,12 +356,10 @@ interface ThreadListProps {
   openProject?: string;
   /** An orchestrator's menu, for the orchestrators page's cards (0090). */
   orchestratorMenu?: Ref<ProjectMenuHandle>;
-  /** Opens Create Project, from the add palette's New Project, where the open host makes Projects. */
-  onNewProject?: () => void;
   /** Deletes a thread. Resolves to an error message, or undefined. */
   onDelete: (hostId: string, thread: Thread) => Promise<string | undefined>;
-  /** The add palette, for the command menu's New orchestrator and Add repository (PLX-993). */
-  addDialog?: Ref<AddDialogHandle>;
+  /** Opens the add palette (AddDialog): New Project, or a way to add a repository. */
+  onAdd: () => void;
   /** New thread, which opens Mod+N's picker of the repository it goes in. */
   onNewThread: () => void;
   /** Tiles a thread beside the open one. */
@@ -471,24 +473,6 @@ export const sectionsStore = stored<Record<string, Partial<Sections>>>(
 /** Each scope's last open row, by key, so switching back reopens it. */
 const lastOpenStore = stored<Record<string, string>>("parallax:lastOpen", {}, record);
 
-/**
- * Why Local folder can't browse a computer, by id. This computer's folders are read by main, so it
- * always can; another needs a connected plxd with `hostFolders`.
- */
-const unbrowsable = (hosts: HostThreads[]) =>
-  new Map(
-    hosts.flatMap(({ host, view }): [string, string][] =>
-      host.id === localId || "hostFolders" in view.capabilities
-        ? []
-        : [
-            [
-              host.id,
-              Object.keys(view.capabilities).length ? t("Update plxd to browse") : t("Offline"),
-            ],
-          ],
-    ),
-  );
-
 const mac = () => window.parallax.platform === "darwin";
 /** Whether a press is Mod (Cmd on macOS, Ctrl elsewhere) and nothing else, as with Mod+Z. */
 const modOnly = (e: { metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) =>
@@ -550,30 +534,26 @@ function sweepOut(keys: string[], to: string, stagger = 0) {
  * search also matches. Threads another thread started don't list (0041); an orchestrator's show
  * only inside it (0042). While a thread is working it sits in a Working drawer above Snoozed and
  * Archived, until it finishes. Rows that move slide to their place. Changes the user makes show a
- * toast with Undo, which ⌘Z also runs. Resting on a thread shows a card.
+ * toast with Undo, which ⌘Z also runs. Resting on a thread shows a card. As a `rail`, it shows the
+ * pinned orchestrator threads' icons, and the same lists in flyouts (SidebarRail.tsx).
  */
 export function ThreadList({
+  rail = false,
   hosts,
   host,
   selection,
   onSelect,
-  onOpenOrchestrator,
   onOpenSettings,
   page,
   onOpenPage,
   openProject,
   orchestratorMenu,
-  onNewProject,
   onDelete,
-  addDialog: addDialogRef,
+  onAdd,
   onNewThread,
   onOpenBeside,
   onOpenInTab,
 }: ThreadListProps) {
-  const addDialog = useRef<AddDialogHandle>(null);
-  useImperativeHandle(addDialogRef, () => ({
-    open: (start, workspace) => addDialog.current?.open(start, workspace),
-  }));
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const entryDialogs = useRef<EntryDialogsHandle>(null);
@@ -603,6 +583,10 @@ export function ThreadList({
   // Threads sliding out to be archived, so a second E, click, or Clear meanwhile does nothing.
   const leaving = useRef(new Set<string>());
   const [query, setQuery] = useState("");
+  // The rail's list open in its flyout, which keeps its icon once it empties.
+  const [openList, setOpenList] = useState<string>();
+  // A rail that goes with its list open never says the list closed.
+  if (!rail && openList) setOpenList(undefined);
   const { workingSection, pageArchived } = sidebarPrefs.use();
   // The rows picked with ⌘-click, ⇧-click, or X, by key, and where a ⇧-click range starts.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -627,7 +611,6 @@ export function ThreadList({
   // Changes that aren't moves, such as switching repos or typing a search, don't slide rows.
   const quiet = useFlip("#sidebar");
 
-  const open = hosts.find((h) => h.host.id === host.id)?.view;
   const many = hosts.length > 1;
   // Threads marked unread (pins.ts) read as Done or Failed again until opened.
   const unread = pinUnread.use();
@@ -784,18 +767,26 @@ export function ThreadList({
     matched.get(i.key)?.length ? hits?.snippets.get(i.key) : undefined;
 
   // Threads another thread started, subagents among them, don't list (0075).
-  const shown = items
-    .filter((i) => inScope(i, scope) && matched.has(i.key) && !doomed.has(i.key))
-    .filter((i) => !(i.kind === "thread" && i.thread.parent))
+  const tops = items
+    .filter((i) => !doomed.has(i.key) && !(i.kind === "thread" && i.thread.parent))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  // Traditional's pinned orchestrator threads, as cards with its pinned threads, in the order pinned,
-  // and so out of their folders. Otherwise an orchestrator lists as a thread does (0093): in Today
-  // by activity, in Working while it works, and in its repo's folder.
-  const pinnedOrchestrators = folders
-    ? pins.flatMap((key) =>
-        shown.flatMap((p) => (p.kind === "orchestrator" && p.key === key ? [p] : [])),
-      )
-    : [];
+  const scoped = tops.filter((i) => inScope(i, scope));
+  const shown = scoped.filter((i) => matched.has(i.key));
+  // The orchestrators pinned before their first message, which have no thread to pin, as cards with
+  // the pinned threads, in the order pinned. Otherwise an orchestrator lists as a thread does
+  // (0093): in Today by activity, in Working while it works, and in its repo's folder.
+  const pinnedOrchestrators = pins.flatMap((key) =>
+    shown.flatMap((p) => (p.kind === "orchestrator" && p.key === key ? [p] : [])),
+  );
+  // Its first message gives an orchestrator a thread, which the pin moves to, in its place.
+  const started = tops.find(
+    (i) => i.kind === "thread" && !!i.orchestration && pins.includes(i.key) && pinsOn(i.view),
+  );
+  useEffect(() => {
+    if (started?.kind !== "thread") return;
+    pinnedProjects.set(pinnedProjects.get().filter((k) => k !== started.key));
+    if (!started.thread.pinned) void started.view.update(started.thread.id, { pinned: true });
+  }, [started?.key]);
   // The favorite threads stay in the order they're moved into (pins.ts).
   const favOrder = favoriteOrder.use();
   const favRank = (key: string) => {
@@ -854,7 +845,8 @@ export function ThreadList({
   const grouped = new Set<Item>(groupSections.flatMap((s) => s.rows));
   const loose = unpinned.filter((i) => !grouped.has(i));
   const workingTops = workingSection ? loose.filter((i) => working(rowAttention(i))) : [];
-  const topThreads = loose.filter((i) => !workingTops.includes(i));
+  // The rail's All threads lists the working ones too, since its Working is a list apart.
+  const topThreads = rail ? loose : loose.filter((i) => !workingTops.includes(i));
   const selectedKey =
     selection.kind === "thread"
       ? `${host.id}/${selection.threadId}`
@@ -892,14 +884,32 @@ export function ThreadList({
   const pinsShut = pinnedFolded.use() && folders;
   // A search shows what it finds in Working, as it does in a folded group.
   const workingOpen = sections.working || words.length > 0;
-  const listed = [
+  // Every active pin, whatever the filter and search show, in the pins' order.
+  const everyPin = orderOf(
+    pinOrder,
+    tops.flatMap((i) =>
+      (pins.includes(i.key) || (i.kind === "thread" && i.thread.pinned)) &&
+      !isArchived(i) &&
+      !isSnoozed(i)
+        ? [i.key]
+        : [],
+    ),
+  );
+  // The rail's pins (0111): the orchestrator threads among them.
+  const railPinned = rail
+    ? everyPin
+        .map((k) => byKey.get(k)!)
+        .filter((i) => i.kind === "orchestrator" || !!i.orchestration)
+    : [];
+  const rows = [
     ...(pinsShut ? [] : [...pinnedOrchestrators, ...pinnedRows]),
     ...groupSections.flatMap((s) =>
       words.length > 0 || !groupsShut.includes(s.key) ? s.rows : [],
     ),
     ...todayRows,
-    ...(workingOpen ? workingTops : []),
+    ...(workingOpen && !rail ? workingTops : []),
   ];
+  const listed = rail ? [...railPinned, ...rows.filter((i) => !railPinned.includes(i))] : rows;
   const modHeld = useModHeld();
   // Opening a row hides its card, which would cover what it opens.
   const openItem = (item: Item) => {
@@ -1006,7 +1016,9 @@ export function ThreadList({
         setPicked(new Set());
       } else if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        search.current?.focus();
+        if (search.current) return search.current.focus();
+        // The rail has no search until a list is open, whose box then takes the focus.
+        document.querySelector<HTMLElement>('.rail-flyout[data-list="all"]')?.showPopover();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1826,7 +1838,10 @@ export function ThreadList({
         <ul aria-label={t("Threads")} className={cardGap}>
           {groups ? groupList(groups) : topThreads.map((i) => rowOf(i))}
         </ul>
-        {empty && words.length > 0 && <p className={emptyNote}>{t("Nothing matches")}</p>}
+        {/* Not while Working has some, which show in its drawer, or the rail's own list. */}
+        {empty && words.length > 0 && (rail || !workingTops.length) && (
+          <p className={emptyNote}>{t("Nothing matches")}</p>
+        )}
       </div>
     );
   };
@@ -1918,7 +1933,18 @@ export function ThreadList({
     const open = (what: EntryDialog) => (square: HTMLElement) =>
       entryDialogs.current?.open(what, orchestrator, view, square);
     const can = (capability: string) => capability in view.capabilities;
+    const pinnedHere = pins.includes(item.key);
     return [
+      // Before its first message there's no thread to pin, so the pin is this computer's.
+      ...(orchestrator.run
+        ? []
+        : [
+            {
+              label: pinnedHere ? t("Unpin") : t("Pin to top"),
+              icon: pinnedHere ? <PinOff aria-hidden /> : <Pin aria-hidden />,
+              run: () => togglePinnedProject(item.key),
+            },
+          ]),
       ...(can("orchestratorEdit")
         ? [
             { label: t("Rename…"), icon: <PencilLine aria-hidden />, run: open("rename") },
@@ -2065,7 +2091,8 @@ export function ThreadList({
       {pinnedOrchestrators.map((p) => orchestratorCard(p))}
     </ul>
   );
-  const anyPinned = pinnedEntries.length + pinnedOrchestrators.length + pinnedRows.length > 0;
+  const anyPinnedRow = pinnedOrchestrators.length + pinnedRows.length > 0;
+  const anyPinned = pinnedEntries.length > 0 || anyPinnedRow;
   // In every mode (0094): the drafts, then the favorites and pinned rows, each under a line, then
   // the rest. Traditional's pinned rows are one section under one folding heading: its pinned
   // Projects, then orchestrator threads, then threads. View lives in the filter menu.
@@ -2105,22 +2132,35 @@ export function ThreadList({
           {pinList}
         </PinnedSection>
       ) : (
-        pinList
+        <>
+          {pinnedOrchestratorList}
+          {pinList}
+        </>
       )}
-      {(favorites.length > 0 || (folders ? anyPinned : pinnedRows.length > 0)) && <Rule />}
+      {(favorites.length > 0 || (folders ? anyPinned : anyPinnedRow)) && <Rule />}
       {threadGroupList}
       {groupSections.some((s) => !words.length || s.rows.length > 0) && <Rule />}
       {threadList()}
     </>
   );
 
+  // A search that finds threads only in the drawers, which then follow the search box.
+  const onlyDrawers =
+    words.length > 0 && !draftRows.length && rows.every((i) => workingTops.includes(i));
   const nothingShown =
     !pool.length && !snoozedItems.length && !archived.length && !draftRows.length;
 
   // The search box and the filter, which Inbox's head and Traditional's Search row each lay out.
   const searchInput = (className: string) => (
     <input
-      ref={search}
+      // Two of the rail's lists are here at once as one takes the other's place, and the one that
+      // goes leaves the ref to the other.
+      ref={(box) => {
+        search.current = box;
+        return () => {
+          if (search.current === box) search.current = null;
+        };
+      }}
       type="search"
       aria-label={
         scopeLabel
@@ -2135,8 +2175,11 @@ export function ThreadList({
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          if (query) setQuery("");
-          else e.currentTarget.blur();
+          if (query) {
+            setQuery("");
+            // The rail's flyout stays open for another search.
+            if (rail) e.preventDefault();
+          } else if (!rail) e.currentTarget.blur();
         } else if (e.key === "Enter" || e.key === "ArrowDown") {
           // Into the list: Enter opens the first row, Down focuses it.
           const first = shownRows()[0];
@@ -2172,15 +2215,174 @@ export function ThreadList({
     />
   );
 
-  return (
+  // The rail's icons (0111). Unpinning one clears both ways it can be pinned.
+  const railPins = railPinned.map((i): RailPin => {
+    const orchestration = i.kind === "orchestrator" ? i : i.orchestration!;
+    const n = modHeld ? listed.indexOf(i) : -1;
+    const backed = i.kind === "thread" ? i : undefined;
+    return {
+      key: i.key,
+      title: i.title,
+      place: [
+        i.repo && !i.repo.scratch ? i.repo.name : t("No repo"),
+        ...(many ? [i.host.name] : []),
+      ]
+        .filter((name) => name !== i.title)
+        .join(" · "),
+      icon: <ProjectIcon icon={orchestration.orchestrator.icon} />,
+      attention: rowAttention(i),
+      selected: i.key === openKey && !page,
+      badge: n >= 0 && n < 9 ? <RowBadge index={n} /> : undefined,
+      onOpen: () => openItem(i),
+      onKeys: (e) => {
+        if (/^(e|s|p|backspace|delete)$/i.test(e.key)) rowKeys(e, i);
+      },
+      actions: [
+        ...orchestratorActions({ ...i, ...orchestration, kind: "orchestrator" }).filter(
+          (a) => a.label === t("Rename…") || a.label === t("Change icon…"),
+        ),
+        ...(backed ? threadActions(backed).filter((a) => !a.danger) : []),
+      ],
+    };
+  });
+  const railUnpin = (key: string) => {
+    if (pins.includes(key)) togglePinnedProject(key);
+    unpinKey(key);
+  };
+  // A list's count is of everything in the filter, whatever a search leaves of it.
+  const inRail = (test: (i: Item) => boolean) => scoped.filter(test).length;
+  const active = (i: Item) => !isArchived(i) && !isSnoozed(i);
+  const atWork = (i: Item) => active(i) && working(rowAttention(i));
+  const news = mostUrgent(
+    tops.filter((i) => active(i) && !railPinned.includes(i) && !atWork(i)).map(rowAttention),
+  );
+  // `found` is how many of them a search leaves.
+  const railHead = (label: string, count: number, found: number, filter = false) => (
+    <div className="flex shrink-0 flex-col gap-1.5 p-2">
+      <div className="flex h-7 items-center gap-2 pl-2">
+        <h2 className="text-reading font-semibold">{label}</h2>
+        <span className="text-meta text-faint-foreground tabular-nums">
+          {words.length ? t("{{active}} of {{total}}", { active: found, total: count }) : count}
+        </span>
+        <IconButton
+          size="sm"
+          label={t("Show full sidebar")}
+          onClick={() => {
+            // Its search goes along, still being typed.
+            flushSync(() => setSidebarView("full"));
+            const box = search.current;
+            box?.focus();
+            box?.setSelectionRange(box.value.length, box.value.length);
+          }}
+          className="ml-auto"
+        >
+          <PanelLeftOpen />
+        </IconButton>
+      </div>
+      <div className="flex items-center gap-1">
+        <label className={`min-w-0 flex-1 ${searchField}`}>
+          <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
+          {searchInput(searchInputLook)}
+        </label>
+        {filter && scopeMenu}
+      </div>
+    </div>
+  );
+  const nothing = <p className={emptyNote}>{t("Nothing matches")}</p>;
+  const railRows = (among: Item[], look = "", pageSize?: number) =>
+    among.length ? (
+      <PagedRows
+        items={among}
+        row={(i) => rowOf(i)}
+        className={look}
+        {...(pageSize && { pageSize })}
+      />
+    ) : (
+      nothing
+    );
+  const railDetail = (count: number, ...more: (string | false)[]) =>
+    [t("{{count}} threads", { count, defaultValue_one: "{{count}} thread" }), ...more]
+      .filter(Boolean)
+      .join(" · ");
+  const needing = tops.filter(
+    (i) => active(i) && !railPinned.includes(i) && rowAttention(i) === "needsYou",
+  ).length;
+  const railLists: RailList[] = (
+    [
+      {
+        id: "all",
+        label: t("All threads"),
+        icon: <MessagesSquare />,
+        count: inRail(active),
+        attention: news,
+        detail: railDetail(
+          inRail(active),
+          needing > 0
+            ? t("{{count}} need you", { count: needing, defaultValue_one: "{{count}} needs you" })
+            : news === "failed"
+              ? t("Failed")
+              : news === "done" && t("Done"),
+        ),
+        head: railHead(t("All threads"), inRail(active), pool.length, true),
+        body: () =>
+          pool.length || draftRows.length ? (
+            list
+          ) : words.length ? (
+            nothing
+          ) : (
+            <EmptyState
+              icon={<MessagesSquare aria-hidden />}
+              title={t("No threads yet")}
+              action={
+                <Button variant="outline" size="sm" onClick={onNewThread}>
+                  {t("New thread")}
+                </Button>
+              }
+            />
+          ),
+      },
+      {
+        id: "working",
+        label: t("Working"),
+        icon: <Activity />,
+        count: workingSection ? inRail(atWork) : 0,
+        detail: railDetail(inRail(atWork)),
+        head: railHead(t("Working"), inRail(atWork), pool.filter(atWork).length),
+        body: () => railRows(pool.filter(atWork)),
+      },
+      {
+        id: "snoozed",
+        label: t("Snoozed"),
+        icon: <AlarmClock />,
+        count: inRail((i) => !isArchived(i) && isSnoozed(i)),
+        detail: railDetail(inRail((i) => !isArchived(i) && isSnoozed(i))),
+        head: railHead(
+          t("Snoozed"),
+          inRail((i) => !isArchived(i) && isSnoozed(i)),
+          snoozedItems.length,
+        ),
+        body: () => railRows(snoozedItems),
+      },
+      {
+        id: "archived",
+        label: t("Archived"),
+        icon: <Archive />,
+        count: inRail(isArchived),
+        detail: railDetail(inRail(isArchived)),
+        head: railHead(t("Archived"), inRail(isArchived), archived.length),
+        body: () => railRows(archived, "", pageArchived ? archivePageSize : undefined),
+      },
+    ] satisfies (RailList & { count: number })[]
+  ).filter((l) => l.id === "all" || l.count > 0 || l.id === openList);
+
+  // The full sidebar's content over its footer.
+  const full = (
     <>
       {inbox ? (
         <div className="flex items-center gap-1 px-2">
           <label className={`sky-search min-w-0 flex-1 ${searchField}`}>
             <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
-            {searchInput(
-              "min-w-0 flex-1 truncate bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none",
-            )}
+            {searchInput(searchInputLook)}
           </label>
           {scopeMenu}
           {/* The Projects page, which Inbox has instead of a Projects drawer; pressed while open. */}
@@ -2195,7 +2397,7 @@ export function ThreadList({
           )}
           <IconButton
             label={projectsOn ? t("New project or repository") : t("Add repository")}
-            onClick={() => addDialog.current?.open()}
+            onClick={onAdd}
           >
             <FolderPlus />
           </IconButton>
@@ -2208,7 +2410,7 @@ export function ThreadList({
           current={page}
           onNewThread={onNewThread}
           onOpen={onOpenPage}
-          onAdd={() => addDialog.current?.open()}
+          onAdd={onAdd}
           search={
             <label className={`sky-search ${navRow} focus-within:bg-hover`}>
               <Search aria-hidden />
@@ -2223,7 +2425,7 @@ export function ThreadList({
       <div
         onScroll={hideCard}
         data-flip-scroll
-        className={`mt-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 *:shrink-0 ${fadeBottom}`}
+        className={`mt-2 flex min-h-0 flex-col overflow-y-auto px-2 *:shrink-0 ${onlyDrawers && !nothingShown ? "" : `flex-1 ${fadeBottom}`}`}
       >
         {words.length > 0 && nothingShown && !searching ? (
           <EmptyCard
@@ -2244,7 +2446,8 @@ export function ThreadList({
       </div>
       <Drawer
         label={t("Working")}
-        quiet
+        // What a search finds there is as much its result as the rest.
+        quiet={!words.length}
         items={workingTops}
         row={(item) => rowOf(item)}
         open={workingOpen}
@@ -2267,29 +2470,69 @@ export function ThreadList({
         onDrop={dropOn("archived")}
         pageSize={pageArchived ? archivePageSize : undefined}
       />
-      {pickedItems.length > 0 && (
-        <BulkBar
-          count={pickedItems.length}
-          can={{
-            snooze: pickedItems.some((i) => "threadAttention" in i.view.capabilities),
-            pin: pickedItems.some((i) => !i.thread.parent && pinsOn(i.view)),
+      {onlyDrawers && !nothingShown && <div className="flex-1" />}
+    </>
+  );
+
+  const bulkBar = pickedItems.length > 0 && (
+    <BulkBar
+      count={pickedItems.length}
+      can={{
+        snooze: pickedItems.some((i) => "threadAttention" in i.view.capabilities),
+        pin: pickedItems.some((i) => !i.thread.parent && pinsOn(i.view)),
+      }}
+      onAction={(a) => void bulk(a)}
+      onClear={() => setPicked(new Set())}
+    />
+  );
+
+  return (
+    <>
+      {rail ? (
+        <SidebarRail
+          hostId={host.id}
+          pins={railPins}
+          lists={railLists}
+          onNewThread={onNewThread}
+          onUnpin={railUnpin}
+          // Among every pin, so the full sidebar's others stay where they are.
+          onMove={(key, target, after) => placeAt(everyPin, key, target, after)}
+          onOpenList={(id) => {
+            hideCard();
+            setOpenList(id);
+            search.current?.focus();
           }}
-          onAction={(a) => void bulk(a)}
-          onClear={() => setPicked(new Set())}
+          onCloseList={() => {
+            hideCard();
+            setOpenList(undefined);
+            setQuery("");
+            setPicked(new Set());
+          }}
+          foot={
+            <>
+              {bulkBar}
+              {openList && <Toasts inline />}
+            </>
+          }
+          account={
+            <>
+              {window.parallax.updatable && <UpdateButton />}
+              <ProfileButton
+                rail
+                listed={hosts}
+                onOpenSettings={onOpenSettings}
+                onOpenPage={onOpenPage}
+              />
+            </>
+          }
         />
+      ) : (
+        full
       )}
+      {!rail && bulkBar}
       <RowPeek ref={card} />
-      <Toasts />
-      <AddDialog
-        ref={addDialog}
-        hosts={hosts.map((h) => h.host)}
-        unbrowsable={unbrowsable(hosts)}
-        hostId={host.id}
-        repos={open?.state.repos ?? []}
-        create={open?.createOrchestrator ?? (async () => t("Not connected"))}
-        onCreated={(hostId, orchestrator) => onOpenOrchestrator(hostId, orchestrator.id)}
-        onNewProject={onNewProject}
-      />
+      {/* An open list would cover them, so it has them instead. */}
+      {!(rail && openList) && <Toasts />}
       <EntryDialogs
         ref={entryDialogs}
         onError={(error) => actionFailed(error, t("Couldn't change the orchestrator"))}
@@ -2342,17 +2585,22 @@ export function ThreadList({
           defaultValue_one: "“{{name}}” goes for good, with its thread, instructions, and files.",
         })}
       </ConfirmDialog>
-      <div className="p-2">
-        <ConnectionStatus hostId={host.id} />
-        <Footer
-          listed={hosts}
-          onOpenSettings={onOpenSettings}
-          onOpenPage={inbox ? onOpenPage : undefined}
-        />
-      </div>
+      {!rail && (
+        <div className="p-2">
+          <ConnectionStatus hostId={host.id} />
+          <Footer
+            listed={hosts}
+            onOpenSettings={onOpenSettings}
+            onOpenPage={inbox ? onOpenPage : undefined}
+          />
+        </div>
+      )}
     </>
   );
 }
+
+const searchInputLook =
+  "min-w-0 flex-1 truncate bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none";
 
 /** A section a dragged row is over and would drop into. */
 const dropLook = "bg-hover outline-1 outline-border outline-dashed";
@@ -2450,21 +2698,28 @@ function BulkBar({
   );
 }
 
-/** The undo toasts (undo.ts), at the bottom left of the main pane, newest last. */
-function Toasts() {
+/**
+ * The undo toasts (undo.ts), newest last: at the bottom left of the main pane, or `inline`, at the
+ * end of the rail's open list.
+ */
+function Toasts({ inline }: { inline?: boolean }) {
   const list = useToasts();
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none absolute bottom-3.5 left-[calc(100%+1rem)] z-50 flex w-max flex-col items-start gap-1.5"
+      className={
+        inline
+          ? "flex shrink-0 flex-col"
+          : "pointer-events-none absolute bottom-3.5 left-[calc(100%+1rem)] z-50 flex w-max flex-col items-start gap-1.5"
+      }
     >
       {list.map((item) => (
         <div
           key={item.id}
-          className={`pointer-events-auto flex h-10 max-w-85 items-center gap-3 rounded-xl border border-border bg-surface pl-3.5 text-body text-foreground shadow-composer motion-safe:animate-[sidebar-rise_160ms_ease-out] ${item.undo ? "pr-1.5" : "pr-3.5"}`}
+          className={`pointer-events-auto flex h-10 max-w-85 items-center gap-3 rounded-xl border border-border bg-surface pl-3.5 text-body text-foreground shadow-composer motion-safe:animate-[sidebar-rise_160ms_ease-out] ${item.undo ? "pr-1.5" : "pr-3.5"} ${inline ? "mx-2 mb-2" : ""}`}
         >
-          <span className="min-w-0 truncate">{item.text}</span>
+          <span className={`min-w-0 truncate ${inline ? "flex-1" : ""}`}>{item.text}</span>
           {item.undo && (
             <button
               type="button"
@@ -2553,15 +2808,11 @@ function Drawer<T>({
   onOpenChange: (open: boolean) => void;
   onDrop?: () => void;
 }) {
-  const [pages, setPages] = useState(1);
   // Its rows rise in as the user opens it, but not when it mounts open.
   const [opened, setOpened] = useState(false);
   const [over, setOver] = useState(false);
   if (over && !onDrop) setOver(false);
   if (items.length === 0 && !onDrop) return null;
-  const visible = pageSize ? items.slice(0, pageSize * pages) : items;
-  const remaining = items.length - visible.length;
-  const more = pageSize && remaining > 0 ? Math.min(pageSize, remaining) : 0;
   return (
     <details
       open={open}
@@ -2609,22 +2860,47 @@ function Drawer<T>({
       {/* Only the rows scroll, so none pass under the heading, which has no fill of its own. */}
       <div data-flip-scroll className={`min-h-0 overflow-y-auto ${open ? fadeBottom : ""}`}>
         {open && (
-          <ul className={`${cardGap} ${opened ? "rise-in" : ""} ${quiet ? quietRows : ""}`}>
-            {visible.map(row)}
-          </ul>
-        )}
-        {open && more > 0 && (
-          <button
-            type="button"
-            onClick={() => setPages((n) => n + 1)}
-            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground"
-          >
-            <Plus aria-hidden className="size-3.5 shrink-0" />
-            {t("Show {{count}} more", { count: more })}
-          </button>
+          <PagedRows
+            items={items}
+            row={row}
+            pageSize={pageSize}
+            className={`${opened ? "rise-in" : ""} ${quiet ? quietRows : ""}`}
+          />
         )}
       </div>
     </details>
+  );
+}
+
+/** A list's rows, the first `pageSize` of them, then a button that shows that many more. */
+function PagedRows<T>({
+  items,
+  row,
+  pageSize,
+  className = "",
+}: {
+  items: T[];
+  row: (item: T) => ReactNode;
+  pageSize?: number;
+  className?: string;
+}) {
+  const [pages, setPages] = useState(1);
+  const visible = pageSize ? items.slice(0, pageSize * pages) : items;
+  const more = pageSize ? Math.min(pageSize, items.length - visible.length) : 0;
+  return (
+    <>
+      <ul className={`${cardGap} ${className}`}>{visible.map(row)}</ul>
+      {more > 0 && (
+        <button
+          type="button"
+          onClick={() => setPages((n) => n + 1)}
+          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground"
+        >
+          <Plus aria-hidden className="size-3.5 shrink-0" />
+          {t("Show {{count}} more", { count: more })}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -4305,8 +4581,9 @@ function RowPeek({ ref }: { ref: RefObject<CardHandle | null> }) {
       const place = () => {
         if (!row.isConnected) return;
         const rect = row.getBoundingClientRect();
-        // A little clear of the sidebar, and kept on screen: it is at most about 15rem tall.
-        const edge = (row.closest("#sidebar") ?? row).getBoundingClientRect().right;
+        // A little clear of the sidebar, or of the rail's flyout, and kept on screen: it is at most
+        // about 15rem tall.
+        const edge = (row.closest("[data-flyout], #sidebar") ?? row).getBoundingClientRect().right;
         setCard({ ...content, top: Math.min(rect.top, window.innerHeight - 248), left: edge + 12 });
       };
       if (card) place();
@@ -4347,8 +4624,11 @@ function ThreadCard({
   return (
     <div
       role="tooltip"
+      // In the top layer, so it shows over the rail's flyout, which a manual popover doesn't close.
+      popover="manual"
+      ref={(el) => el?.showPopover?.()}
       style={{ top, left }}
-      className="card-in pointer-events-none fixed z-50 w-64 rounded-lg border border-border bg-surface p-3 text-foreground shadow-composer transition-[top] duration-150 ease-out motion-reduce:transition-none"
+      className="card-in pointer-events-none fixed inset-auto z-50 m-0 w-64 rounded-lg border border-border bg-surface p-3 text-foreground shadow-composer transition-[top] duration-150 ease-out motion-reduce:transition-none"
     >
       <p className="line-clamp-2 text-body font-medium">{title}</p>
       <ul className="mt-2 flex flex-col gap-1.5 text-body text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 [&>li]:flex [&>li]:min-w-0 [&>li]:items-center [&>li]:gap-2">

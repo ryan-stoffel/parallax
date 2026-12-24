@@ -93,6 +93,8 @@ pub(super) async fn propose(
             computer: None,
             max_children: None,
             allow_api_keys: None,
+            run_model: None,
+            child_model: None,
         })
         .await?
         .orchestrator;

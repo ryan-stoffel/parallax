@@ -1,6 +1,6 @@
 import { t } from "i18next";
 import {
-  Brain,
+  BookOpen,
   File,
   FileImage,
   FileSpreadsheet,
@@ -9,19 +9,19 @@ import {
   GitCompare,
   GitPullRequest,
   Globe,
-  SquareKanban,
   Maximize2,
+  MessagesSquare,
   Minimize2,
   PanelRight,
   Plus,
   Presentation,
   Smartphone,
   Terminal,
-  Workflow,
   X,
   type LucideIcon,
 } from "lucide-react";
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -29,6 +29,7 @@ import {
   type ReactNode,
   Fragment,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { msg } from "../i18n";
 import type { BrowserAction } from "../preload/bridge";
@@ -90,36 +91,19 @@ const docIcons = {
   file: File,
 };
 
-// An orchestrator's own views, pinned first in its panel.
-const overview: Surface = { name: msg("Orchestrator"), icon: SquareKanban, key: "O" };
+// An orchestrator's own two views, pinned first in its panel: neither closes.
+const threadsSurface: Surface = { name: msg("Threads"), icon: MessagesSquare, key: "O" };
+const contextSurface: Surface = { name: msg("Context"), icon: BookOpen, key: "K" };
 
+/** The views + lists, in order. */
 const surfaces: Surface[] = [
+  // Picking it opens a browser tab, rather than a tab of its own.
+  { name: msg("Browser"), icon: Globe, key: "B" },
   {
-    name: msg("Changes"),
-    icon: GitCompare,
-    key: "D",
-    empty: {
-      title: msg("No changes yet"),
-      hint: msg("Edits from this thread show up here for review."),
-    },
-  },
-  {
-    name: msg("Knowledge"),
-    icon: Brain,
-    key: "K",
-    empty: {
-      title: msg("Nothing known here yet"),
-      hint: msg("An orchestrator, or a thread in a repository, keeps what its agents learn."),
-    },
-  },
-  {
-    name: msg("Agents"),
-    icon: Workflow,
-    key: "A",
-    empty: {
-      title: msg("No agents running"),
-      hint: msg("Subagents this thread starts show up here."),
-    },
+    name: msg("Device"),
+    icon: Smartphone,
+    key: "M",
+    empty: { title: msg("No devices here"), hint: msg("Simulators and emulators show up here.") },
   },
   {
     name: msg("Terminal"),
@@ -133,11 +117,15 @@ const surfaces: Surface[] = [
     key: "F",
     empty: { title: msg("No thread open"), hint: msg("Open a thread to browse its folder.") },
   },
+  // Its name in the code; the user knows it as Diff.
   {
-    name: msg("Device"),
-    icon: Smartphone,
-    key: "M",
-    empty: { title: msg("No devices here"), hint: msg("Simulators and emulators show up here.") },
+    name: "Changes",
+    icon: GitCompare,
+    key: "D",
+    empty: {
+      title: msg("No changes yet"),
+      hint: msg("Edits from this thread show up here for review."),
+    },
   },
   {
     name: msg("Pull requests"),
@@ -148,11 +136,8 @@ const surfaces: Surface[] = [
       hint: msg("Pull requests this thread opens show up here."),
     },
   },
-  // Picking it opens a browser tab, rather than a tab of its own.
-  { name: msg("Browser"), icon: Globe, key: "B" },
 ];
 
-const knowledgeSurface = surfaces.find((s) => s.name === "Knowledge")!;
 const deviceSurface = surfaces.find((s) => s.name === "Device")!;
 const terminalSurface = surfaces.find((s) => s.name === "Terminal")!;
 
@@ -204,7 +189,7 @@ function firstPanel(scope: string, orchestrated: boolean): Scoped {
   const { tabs: pages, current } = restored(scope);
   const tabs = pages.map((page) => pageSurface(page.id));
   const front = tabs.find((s) => s.page === current);
-  // An orchestrator's panel rests on its home.
+  // An orchestrator's panel rests on its threads.
   return { ...unopened, pages, tabs, recent: front && !orchestrated ? [[front, undefined]] : [] };
 }
 
@@ -217,8 +202,9 @@ function firstPanel(scope: string, orchestrated: boolean): Scoped {
  * keeps its state behind another, and closing the last one collapses the panel. The top bar keeps
  * the hide button where the main pane shows it while the panel is closed. Expanded, it fills
  * everything right of the sidebar, and `leading` and `topBarClassName` stand in for the hidden main
- * pane's top-left corner. `agents`, `knowledge`, `files`, and `changesView` are those views, such as
- * an orchestrator's, in place of their empty states. `remoteHost` is the open host's name when it's
+ * pane's top-left corner. An orchestrator's panel has Threads and Context first, then the +, and
+ * neither of the two closes. `files` and `changesView` are those views in place of their empty
+ * states. `remoteHost` is the open host's name when it's
  * an SSH host. `terminal` draws the Terminal view, told whether it's shown and given its empty
  * state. Each new `browse` shows one of `agentTabs`, opens its url in a browser tab, or with neither
  * shows the last browser tab or a new one. `pullRequests` are the open thread's linked pull requests
@@ -227,8 +213,7 @@ function firstPanel(scope: string, orchestrated: boolean): Scoped {
  * tab, or without one the Pull requests view. Each new `documents.open` opens that presented file's
  * tab (PLX-755), shown only while its thread, `documents.runId`, is open, as a pull request's is.
  * `device` draws the Device view (PLX-886), told whether it's shown, and each new `showDevice` opens
- * it. Each new `showOrchestrator` shows an open orchestrator's Orchestrator tab, and each new
- * `showFiles` opens the Files view. `filesTabs` draws the Files view's tab with its open files.
+ * it. Each new `showThreads` shows an open orchestrator's Threads tab, and each new `showFiles` opens the Files view. `filesTabs` draws the Files view's tab with its open files.
  */
 /**
  * A tab in the panel's row, as T3 Code draws its panel's: a small rounded tab, filled in front.
@@ -236,8 +221,8 @@ function firstPanel(scope: string, orchestrated: boolean): Scoped {
  * a `panelTabButton`.
  */
 export const panelTab = (shown: boolean) =>
-  `group/tab flex h-6 max-w-40 shrink-0 items-center rounded-md pl-1 text-meta ${shown ? "bg-[var(--browser-tab,var(--selected))] text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground"}`;
-export const panelTabButton = "flex h-full min-w-0 flex-1 items-center pr-2 pl-1 text-left";
+  `group/tab flex h-8 max-w-[min(12rem,100%)] shrink-0 items-center rounded-md pl-2 text-body font-medium ${shown ? "bg-[var(--browser-tab,var(--selected))] text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground"}`;
+export const panelTabButton = "flex h-full min-w-0 flex-1 items-center pr-2.5 pl-1.5 text-left";
 
 /**
  * A tab's icon, which is its close button too, as in T3 Code: hovering the tab shows its ×.
@@ -252,7 +237,7 @@ export function PanelTabIcon({
   onClose?: () => void;
   children: ReactNode;
 }) {
-  const icon = "relative grid size-4 shrink-0 place-items-center [&_img]:size-3.5 [&_svg]:size-3.5";
+  const icon = "relative grid size-5 shrink-0 place-items-center [&_img]:size-4 [&_svg]:size-4";
   if (!onClose) return <span className={icon}>{children}</span>;
   return (
     <button
@@ -294,8 +279,7 @@ export function SidePanel({
   onExpandedChange,
   leading,
   topBarClassName = "",
-  agents,
-  knowledge,
+  underTopRow,
   remoteHost,
   terminal,
   files,
@@ -309,7 +293,7 @@ export function SidePanel({
   orchestrator,
   device,
   showDevice,
-  showOrchestrator,
+  showThreads,
   showFiles,
   filesTabs,
 }: {
@@ -322,8 +306,8 @@ export function SidePanel({
   onExpandedChange: (expanded: boolean) => void;
   leading?: ReactNode;
   topBarClassName?: string;
-  agents?: ReactNode;
-  knowledge?: ReactNode;
+  /** With Tabs on, starts its card under its top row, which spans the rail beside it (0111). */
+  underTopRow?: boolean;
   remoteHost?: string;
   terminal?: (shown: boolean, empty: ReactNode) => ReactNode;
   files?: ReactNode;
@@ -342,13 +326,15 @@ export function SidePanel({
   };
   pullRequest?: { url?: string };
   documents?: { runId?: string; open?: DocRef; view: (doc: DocRef) => ReactNode };
-  /** An open orchestrator, whose home the panel rests on, with Knowledge beside it, and how many
-   * things wait on the user there. */
-  orchestrator?: { home: ReactNode; waiting: number };
+  /**
+   * An open orchestrator's own two views, its threads told whether they're on screen, and how many
+   * of them wait on the user.
+   */
+  orchestrator?: { threads: (shown: boolean) => ReactNode; context: ReactNode; waiting: number };
   device?: (shown: boolean) => ReactNode;
   showDevice?: object;
-  /** A new request shows an open orchestrator's Orchestrator tab. */
-  showOrchestrator?: object;
+  /** A new request shows an open orchestrator's Threads tab. */
+  showThreads?: object;
   /** A new request opens the Files view, as the command menu's file picks do (PLX-993). */
   showFiles?: object;
 }) {
@@ -359,6 +345,15 @@ export function SidePanel({
   useLayoutEffect(() => {
     if (open) last.current = { width, expanded };
   }, [open, width, expanded]);
+  // Hiding it from inside leaves focus on the button that shows it again.
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const within = panel.current;
+    if (open || !within?.contains(document.activeElement)) return;
+    [...document.querySelectorAll<HTMLElement>('[aria-controls="side-panel"]')]
+      .find((b) => !within.contains(b))
+      ?.focus();
+  }, [open]);
   const shownWidth = open ? width : last.current.width;
   const slides = !(open ? expanded : last.current.expanded);
   // Each scope's panel. A thread shows the last view it showed that's still open, else the last one
@@ -398,23 +393,15 @@ export function SidePanel({
       .filter((s) => !tabs.some((t) => t.key === s.key));
     if (added.length) update((panel) => ({ tabs: [...panel.tabs, ...added] }));
   }
-  const available = orchestrator
-    ? surfaces
-    : ["Browser", "Device", "Terminal", "Files", "Changes", "Pull requests"].map((name) =>
-        surfaces.find((s) => s.name === name)!,
-      );
   // A view's name, translated; a file's or pull request's tab keeps its own.
   const nameOf = (s: Surface) =>
-    s.doc || s.url ? s.name : !orchestrator && s.name === "Changes" ? t("Diff") : t(s.name);
-  // An orchestrator pins its Overview and Knowledge first, without close buttons.
-  const pinned = orchestrator ? [overview, knowledgeSurface] : [];
+    s.doc || s.url ? s.name : s.name === "Changes" ? t("Diff") : t(s.name);
+  const pinned = orchestrator ? [threadsSurface, contextSurface] : [];
   // A pull request tab the thread no longer links stays open, but hidden.
   const shown = [
     ...pinned,
     ...tabs.filter(
       (s) =>
-        !pinned.includes(s) &&
-        (orchestrator || (s.name !== "Knowledge" && s.name !== "Agents")) &&
         (!s.url || pullRequests?.urls.includes(s.url)) &&
         (!s.doc || s.doc.runId === documents?.runId) &&
         (!s.agent || agentTabOf(s)),
@@ -425,13 +412,12 @@ export function SidePanel({
     ? undefined
     : (lastShown(recent.filter(([, at]) => at === thread)) ??
       lastShown(recent) ??
-      (orchestrator ? overview : undefined));
+      (orchestrator ? threadsSurface : undefined));
   const browsing = isBrowserTab(current);
   // The browser mounts the first time one of its tabs shows, and stays.
   if (open && browsing && !scopes[scope]?.browsed) update(() => ({ browsed: true }));
 
-  const openView = (s: Surface) => {
-    if (pinned.includes(s)) return setActive(s);
+  const openView = (s: Surface) =>
     update((panel) => {
       const kept = panel.tabs.find((t) => t.key === s.key);
       return {
@@ -439,7 +425,6 @@ export function SidePanel({
         ...activated(panel, kept ?? s, thread),
       };
     });
-  };
   // A new browser tab in `key`'s panel, after the tab `after` or else last, which comes to the front.
   // An empty one reuses a blank tab, so they don't pile up.
   const openPage = (
@@ -543,10 +528,10 @@ export function SidePanel({
     setFilesShown(showFiles);
     if (showFiles) openView(surfaces.find((surface) => surface.name === "Files")!);
   }
-  const [orchestratorShown, setOrchestratorShown] = useState(showOrchestrator);
-  if (showOrchestrator !== orchestratorShown) {
-    setOrchestratorShown(showOrchestrator);
-    if (showOrchestrator && orchestrator) setActive(overview);
+  const [threadsShown, setThreadsShown] = useState(showThreads);
+  if (showThreads !== threadsShown) {
+    setThreadsShown(showThreads);
+    if (showThreads && orchestrator) setActive(threadsSurface);
   }
   const [prOpened, setPrOpened] = useState(pullRequest);
   if (pullRequest !== prOpened) {
@@ -576,37 +561,156 @@ export function SidePanel({
     </div>
   );
   const viewOf = (s: Surface) =>
-    s === overview && orchestrator
-      ? orchestrator.home
-      : s.name === "Agents" && agents
-        ? agents
-        : s.name === "Knowledge" && knowledge
-          ? knowledge
-          : s.name === "Terminal" && terminal
-            ? terminal(open && s === current, emptyOf(s))
-            : s.name === "Device" && device
-              ? device(open && s === current)
-              : s.name === "Files" && files
-                ? files
-                : s.name === "Changes" && changesView
-                  ? changesView
-                  : s.doc && documents
-                    ? documents.view(s.doc)
-                    : s.url && pullRequests
-                      ? pullRequests.view(s.url)
-                      : s.name === "Pull requests" && pullRequests?.urls.length
-                        ? pullRequests.list
-                        : emptyOf(s);
+    s === threadsSurface && orchestrator
+      ? orchestrator.threads(open && s === current)
+      : s === contextSurface && orchestrator
+        ? orchestrator.context
+        : s.name === "Terminal" && terminal
+          ? terminal(open && s === current, emptyOf(s))
+          : s.name === "Device" && device
+            ? device(open && s === current)
+            : s.name === "Files" && files
+              ? files
+              : s.name === "Changes" && changesView
+                ? changesView
+                : s.doc && documents
+                  ? documents.view(s.doc)
+                  : s.url && pullRequests
+                    ? pullRequests.view(s.url)
+                    : s.name === "Pull requests" && pullRequests?.urls.length
+                      ? pullRequests.list
+                      : emptyOf(s);
+
+  const pins = shown.filter((s) => pinned.includes(s));
+  const extras = shown.filter((s) => !pinned.includes(s));
+  // An orchestrator's tab is its icon alone once the panel is too narrow for its name, sooner
+  // beside other tabs. All of it is one button, as it has no ×.
+  const pinLabel = `truncate ${extras.length ? "@max-[27rem]/strip:sr-only" : "@max-[19rem]/strip:sr-only"}`;
+  const pinOf = (s: Surface) => (
+    <li key={s.key} className={panelTab(s === current)}>
+      <button
+        type="button"
+        id={`side-panel-tab-${s.key}`}
+        aria-current={s === current ? "true" : undefined}
+        title={nameOf(s)}
+        onClick={() => reveal(s)}
+        className={`${panelTabButton} gap-1.75 pl-0.5! [&_svg]:size-4 [&_svg]:shrink-0`}
+      >
+        <s.icon aria-hidden />
+        <span className={pinLabel}>{nameOf(s)}</span>
+        {s === threadsSurface && !!orchestrator?.waiting && (
+          <span
+            title={t("{{count}} threads need you", {
+              count: orchestrator.waiting,
+              defaultValue_one: "{{count}} thread needs you",
+            })}
+            // On the light theme's selected tab, the warning color is too faint to read.
+            className={`text-meta tabular-nums ${s === current ? "text-foreground dark:text-warning" : "text-warning"}`}
+          >
+            {orchestrator.waiting > 99 ? "99+" : orchestrator.waiting}
+          </span>
+        )}
+      </button>
+    </li>
+  );
+  const tabOf = (s: Surface) => {
+    const agentTab = agentTabOf(s);
+    const page = pages.find((p) => p.id === s.page);
+    const face = agentTab ? agentFace(agentTab) : page && pageFace(page);
+    const look = s.url ? lookOf(pullRequests?.get(s.url)?.pr) : undefined;
+    const Icon = look?.Icon ?? s.icon;
+    const name = face?.title ?? nameOf(s);
+    // A browser tab shrinks with the others as more open.
+    const browserTab = !!face;
+    if (s.name === "Files" && filesTabs)
+      return (
+        <Fragment key={s.key}>
+          {filesTabs({
+            id: `side-panel-tab-${s.key}`,
+            current: s === current,
+            show: () => reveal(s),
+            close: () => closeView(s),
+            icon: s.icon,
+          })}
+        </Fragment>
+      );
+    return (
+      <li
+        key={s.key}
+        className={`${panelTab(s === current)} ${browserTab ? "w-40 min-w-16 shrink!" : ""}`}
+      >
+        <PanelTabIcon label={name} onClose={() => closeView(s)}>
+          {face?.icon ? (
+            <img src={face.icon} alt="" />
+          ) : (
+            <Icon aria-hidden className={look?.color ?? ""} />
+          )}
+        </PanelTabIcon>
+        <button
+          type="button"
+          id={`side-panel-tab-${s.key}`}
+          aria-current={s === current ? "true" : undefined}
+          title={face?.url}
+          onClick={() => reveal(s)}
+          // A middle click closes a browser tab, as in Chrome.
+          onAuxClick={(e) => browserTab && e.button === 1 && closeView(s)}
+          className={`${panelTabButton} gap-1.5`}
+        >
+          <span className="truncate">{name}</span>
+        </button>
+      </li>
+    );
+  };
+  // The tab in front stays in sight as it changes and as the strip gets narrower.
+  const strip = useRef<HTMLUListElement>(null);
+  const front = current?.key;
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || !front) return;
+    const show = () =>
+      el
+        .querySelector('[aria-current="true"]')
+        ?.closest("li")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(show);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [front, extras.length]);
+  const views = useRef<HTMLUListElement>(null);
+  const plus = (
+    <IconButton
+      id="side-panel-open-view"
+      label={t("Open a view")}
+      aria-pressed={!current}
+      onClick={() => {
+        flushSync(() => update((panel) => ({ listing: !panel.listing })));
+        // The arrow keys and the views' letters work from there.
+        views.current?.querySelector("button")?.focus();
+      }}
+    >
+      <Plus />
+    </IconButton>
+  );
 
   return (
     <aside
+      ref={panel}
       id="side-panel"
       aria-label={t("Side panel")}
       hidden={!open}
       // From the list, a view's letter opens it while focus is in the panel.
       onKeyDown={(e) => {
         if (current || e.metaKey || e.ctrlKey || e.altKey) return;
-        const next = available.find((s) => s.key === e.key.toUpperCase());
+        // Escape leaves the list for the tab it was opened over.
+        if (e.key === "Escape" && listing) {
+          e.preventDefault();
+          update(() => ({ listing: false }));
+          document.getElementById("side-panel-open-view")?.focus();
+          return;
+        }
+        const next = surfaces.find((s) => s.key === e.key.toUpperCase());
         if (!next) return;
         e.preventDefault();
         pick(next);
@@ -619,7 +723,7 @@ export function SidePanel({
       }
       className={
         tabbed
-          ? `pane-edge pane-card relative m-1.5 ml-0 flex min-w-0 flex-col overflow-clip rounded-prompt bg-pane ${expanded ? "flex-1" : "shrink-0"}`
+          ? `pane-edge pane-card relative m-1.5 ml-0 flex min-w-0 flex-col overflow-clip rounded-prompt bg-pane ${expanded ? "flex-1" : "shrink-0"} ${underTopRow ? "under-top-row" : ""}`
           : `relative flex min-w-0 flex-col bg-pane ${expanded ? "flex-1" : "shrink-0 border-l border-border"}`
       }
     >
@@ -628,74 +732,21 @@ export function SidePanel({
           nothing else, such as the terminals mounted behind it (browserTheme.ts). */}
       <TopBar
         style={browsing ? browserStyle : undefined}
-        className={`window-controls-inset px-2 ${browsing && browserStyle ? "bg-pane" : ""} ${topBarClassName}`}
+        className={`window-controls-inset @container/strip px-2 ${browsing && browserStyle ? "bg-pane" : ""} ${topBarClassName}`}
       >
         {leading}
-        <ul aria-label={t("Open views")} className="flex min-w-0 gap-1 overflow-x-auto">
-          {shown.map((s) => {
-            const agentTab = agentTabOf(s);
-            const page = pages.find((p) => p.id === s.page);
-            const face = agentTab ? agentFace(agentTab) : page && pageFace(page);
-            const look = s.url ? lookOf(pullRequests?.get(s.url)?.pr) : undefined;
-            const Icon = look?.Icon ?? s.icon;
-            const name = face?.title ?? nameOf(s);
-            // A browser tab shrinks with the others as more open.
-            const browserTab = !!face;
-            if (s.name === "Files" && filesTabs)
-              return (
-                <Fragment key={s.key}>
-                  {filesTabs({
-                    id: `side-panel-tab-${s.key}`,
-                    current: s === current,
-                    show: () => reveal(s),
-                    close: () => closeView(s),
-                    icon: s.icon,
-                  })}
-                </Fragment>
-              );
-            return (
-              <li
-                key={s.key}
-                className={`${panelTab(s === current)} ${browserTab ? "w-40 min-w-16 shrink!" : ""}`}
-              >
-                <PanelTabIcon
-                  label={name}
-                  onClose={pinned.includes(s) ? undefined : () => closeView(s)}
-                >
-                  {face?.icon ? (
-                    <img src={face.icon} alt="" />
-                  ) : (
-                    <Icon aria-hidden className={look?.color ?? ""} />
-                  )}
-                </PanelTabIcon>
-                <button
-                  type="button"
-                  id={`side-panel-tab-${s.key}`}
-                  aria-current={s === current ? "true" : undefined}
-                  title={face?.url}
-                  onClick={() => reveal(s)}
-                  // A middle click closes a browser tab, as in Chrome.
-                  onAuxClick={(e) => browserTab && e.button === 1 && closeView(s)}
-                  className={`${panelTabButton} gap-1.5`}
-                >
-                  <span className="truncate">{name}</span>
-                  {s === overview && !!orchestrator?.waiting && (
-                    <span className="font-mono text-caption text-warning tabular-nums">
-                      {orchestrator.waiting}
-                    </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
+        {pins.length > 0 && (
+          <>
+            <ul aria-label={t("Orchestrator")} className="flex shrink-0 gap-1">
+              {pins.map(pinOf)}
+            </ul>
+            {plus}
+          </>
+        )}
+        <ul ref={strip} aria-label={t("Open views")} className="flex min-w-0 gap-1 overflow-x-auto">
+          {extras.map(tabOf)}
         </ul>
-        <IconButton
-          id="side-panel-open-view"
-          label={t("Open a view")}
-          onClick={() => update(() => ({ listing: true }))}
-        >
-          <Plus />
-        </IconButton>
+        {pins.length === 0 && plus}
         <div className="ml-auto flex items-center gap-0.5">
           <IconButton
             label={expanded ? t("Exit full screen") : t("Full screen")}
@@ -763,8 +814,24 @@ export function SidePanel({
           <h2 id="side-panel-views" className="mb-4 text-reading font-medium">
             {t("Open a view")}
           </h2>
-          <ul className="w-full max-w-72">
-            {available.map((s) => (
+          <ul
+            ref={views}
+            className="w-full max-w-72"
+            onKeyDown={(e) => {
+              const all = [...e.currentTarget.querySelectorAll("button")];
+              const at = all.findIndex((b) => b === document.activeElement);
+              const to = {
+                ArrowDown: (at + 1) % all.length,
+                ArrowUp: (at - 1 + all.length) % all.length,
+                Home: 0,
+                End: all.length - 1,
+              }[e.key];
+              if (to === undefined) return;
+              e.preventDefault();
+              all[to]?.focus();
+            }}
+          >
+            {surfaces.map((s) => (
               <li key={s.name}>
                 <button
                   type="button"

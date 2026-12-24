@@ -124,7 +124,7 @@ impl Memory {
         let title = json!({"type": "string", "description": "The entry's title, one line of at most 256 bytes."});
         let read = tool(
             "memory_read",
-            "Read memory: the brief (brief.md), entries (memory/<kind>/<slug>.md, each a preference, convention, decision, or gotcha with its title, source, date, and writer), and knowledge (knowledge/<slug>.md). Without a path, list them.",
+            "Read memory: the brief (brief.md), an orchestrator's instructions from the user (instructions.md), entries (memory/<kind>/<slug>.md, each a preference, convention, decision, or gotcha with its title, source, date, and writer), and knowledge (knowledge/<slug>.md). Without a path, list them.",
             object(
                 json!({
                     "scope": scope,
@@ -168,7 +168,7 @@ impl Memory {
         }
         let write = tool(
             "memory_write",
-            "Write memory, replacing the file: an entry (memory/<preference|convention|decision|gotcha>/<slug>.md, which needs a title) or knowledge (knowledge/<slug>.md). Not the brief: propose it with memory_propose. Check memory_read first, so an entry isn't saved twice. Only lasting facts belong here.",
+            "Write memory, replacing the file: an entry (memory/<preference|convention|decision|gotcha>/<slug>.md, which needs a title) or knowledge (knowledge/<slug>.md). Not the brief: propose it with memory_propose. Not instructions.md, which only the user writes. Check memory_read first, so an entry isn't saved twice. Only lasting facts belong here.",
             object(
                 json!({
                     "scope": scope,

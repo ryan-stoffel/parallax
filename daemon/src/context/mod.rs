@@ -12,8 +12,8 @@
 //! those folders stay a fixed, shallow set.
 //!
 //! Two caps hold: Markdown and text total at most [`MAX_PROJECT_BYTES`], and the bulk folders,
-//! `history/`, `artifacts/`, and `.versions/`, at most [`MAX_BULK_BYTES`] apart from that, the
-//! oldest artifacts pruned to make room ([`make_room`]).
+//! `history/`, `artifacts/`, `files/`, and `.versions/`, at most [`MAX_BULK_BYTES`] apart from
+//! that, the oldest artifacts pruned to make room ([`make_room`]).
 //!
 //! Three more defenses hold even when a path passes that check:
 //!
@@ -77,8 +77,11 @@ pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// ([`is_bulk`]).
 pub(crate) const MAX_PROJECT_BYTES: u64 = 20 * MAX_FILE_BYTES;
 
-/// The largest a project's `history/`, `artifacts/`, and `.versions/` may total: 2 GiB.
+/// The largest a project's `history/`, `artifacts/`, `files/`, and `.versions/` may total: 2 GiB.
 pub(crate) const MAX_BULK_BYTES: u64 = 2048 * MAX_FILE_BYTES;
+
+/// The folder of the files the user added to an orchestrator (0111), of any type.
+pub(crate) const FILES: &str = "files/";
 
 const ALLOWED_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
 
@@ -119,8 +122,8 @@ const FOLDERS: [&[&str]; 7] = [
 ];
 
 /// Rejects `path` unless it is one normal, non-hidden file name ending in `.md`, `.markdown`, or
-/// `.txt`, alone or under one of [`FOLDERS`], or a file of any type under `artifacts/<thread>/`,
-/// separated by `/`. This alone rejects `..`, a leading `/`, and any other folder, since each
+/// `.txt`, alone or under one of [`FOLDERS`], or a file of any type under `artifacts/<thread>/` or
+/// `files/`, separated by `/`. This alone rejects `..`, a leading `/`, and any other folder, since each
 /// component must be a [`Component::Normal`] name.
 ///
 /// Returns the same string back, borrowed, so a caller can use it as the file name without
@@ -130,8 +133,8 @@ pub(crate) fn validate_relative_path(path: &str) -> Result<&str, ErrorObject> {
         ErrorObject::invalid_params(
             "path must be a relative file name ending in .md, .markdown, or .txt, alone or under \
              memory/<preference|convention|decision|gotcha>/, knowledge/, history/, or \
-             proposals/, or any file under artifacts/<thread>/, with no \"..\", no leading \"/\", \
-             and no hidden (dot) name but an artifact's folders",
+             proposals/, or any file under artifacts/<thread>/ or files/, with no \"..\", no \
+             leading \"/\", and no hidden (dot) name but an artifact's folders",
         )
     };
     // Control characters and line separators would let a file name break a line where plxd
@@ -145,7 +148,8 @@ pub(crate) fn validate_relative_path(path: &str) -> Result<&str, ErrorObject> {
         return Err(invalid());
     };
     let artifact = matches!(folders, ["artifacts", _, ..]);
-    if !folders.is_empty() && !artifact && !FOLDERS.contains(&folders) {
+    let any_type = artifact || matches!(folders, ["files", ..]);
+    if !folders.is_empty() && !any_type && !FOLDERS.contains(&folders) {
         return Err(invalid());
     }
     // `Component::Normal` only guarantees no separator survives; comparing back to the original
@@ -163,7 +167,7 @@ pub(crate) fn validate_relative_path(path: &str) -> Result<&str, ErrorObject> {
         return Err(invalid());
     }
     let extension = Path::new(name).extension().and_then(|ext| ext.to_str());
-    if !artifact && !extension.is_some_and(|ext| ALLOWED_EXTENSIONS.contains(&ext)) {
+    if !any_type && !extension.is_some_and(|ext| ALLOWED_EXTENSIONS.contains(&ext)) {
         return Err(invalid());
     }
     Ok(path)
@@ -391,7 +395,7 @@ pub(crate) fn list_files(dir: &Path) -> io::Result<Vec<(String, std::fs::Metadat
 }
 
 /// Adds the files in `dir`'s folder `folder` (`""` for `dir` itself) to `files`, and walks those
-/// of its folders that lead to one of [`FOLDERS`] or are in `artifacts/`.
+/// of its folders that lead to one of [`FOLDERS`] or are in `artifacts/` or `files/`.
 fn walk(dir: &Path, folder: &str, files: &mut Vec<(String, std::fs::Metadata)>) -> io::Result<()> {
     let entries = match std::fs::read_dir(dir.join(folder)) {
         Ok(entries) => entries,
@@ -411,8 +415,8 @@ fn walk(dir: &Path, folder: &str, files: &mut Vec<(String, std::fs::Metadata)>) 
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
             let prefix: Vec<&str> = path.split('/').collect();
-            let artifacts = matches!(prefix[..], ["artifacts", ..]);
-            if artifacts || FOLDERS.iter().any(|allowed| allowed.starts_with(&prefix)) {
+            let any_type = matches!(prefix[..], ["artifacts" | "files", ..]);
+            if any_type || FOLDERS.iter().any(|allowed| allowed.starts_with(&prefix)) {
                 walk(dir, &path, files)?;
             }
         } else if file_type.is_file() && validate_relative_path(&path).is_ok() {
@@ -436,10 +440,12 @@ pub(crate) fn delete_file(dir: &Path, name: &str) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
-/// Whether `path` is in `history/` or `artifacts/`, which count toward [`MAX_BULK_BYTES`] rather
-/// than [`MAX_PROJECT_BYTES`]. `.versions/` does too, but is hidden, so it is never listed.
+/// Whether `path` is in `history/`, `artifacts/`, or `files/`, which count toward
+/// [`MAX_BULK_BYTES`] rather than [`MAX_PROJECT_BYTES`]. `.versions/` does too, but is hidden, so it is never listed.
 pub(crate) fn is_bulk(path: &str) -> bool {
-    path.starts_with("history/") || path.starts_with("artifacts/")
+    ["history/", "artifacts/", FILES]
+        .iter()
+        .any(|folder| path.starts_with(folder))
 }
 
 /// The total size of a project's shared context outside the bulk folders ([`is_bulk`]), in bytes,
@@ -500,17 +506,22 @@ fn make_room_under(
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        // Drops its folders up to the thread's once they're empty; one still holding files stays.
-        let mut folder = path.as_str();
-        while let Some((parent, _)) = folder.rsplit_once('/')
-            && parent.contains('/')
-            && std::fs::remove_dir(dir.join(parent)).is_ok()
-        {
-            folder = parent;
-        }
+        remove_empty_folders(dir, &path);
         total -= size;
     }
     Ok(Some(pruned))
+}
+
+/// Removes the folders that held `path` in `dir`, up to but not with the first, such as
+/// `artifacts/`, once they're empty. One still holding files stays.
+pub(crate) fn remove_empty_folders(dir: &Path, path: &str) {
+    let mut folder = path;
+    while let Some((parent, _)) = folder.rsplit_once('/')
+        && parent.contains('/')
+        && std::fs::remove_dir(dir.join(parent)).is_ok()
+    {
+        folder = parent;
+    }
 }
 
 /// The total size of the files under `path`, never following a symlink. 0 when it's missing or

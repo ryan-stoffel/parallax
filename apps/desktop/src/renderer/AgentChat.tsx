@@ -1,5 +1,5 @@
 import type { ComposerUsageData } from "./ComposerUsage";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeftRight,
   ArrowUpLeft,
@@ -66,6 +66,7 @@ import type {
   ThreadRun,
   ModelRef,
   RemoteThreadRef,
+  RoleModel,
 } from "../protocol/generated/protocol";
 import {
   ApprovalDetails,
@@ -169,6 +170,8 @@ import {
   type Subagent,
   type Work,
 } from "./transcript";
+import { conversation, type ConversationRow, type TurnKeys, type TurnSteps } from "./conversation";
+import { DoingRow, NewsRow, StepsButton, ThreadsRow, ThreadsWorking } from "./ConversationRows";
 import { TurnChanges, TurnChangesContext, type TurnChangesTarget } from "./TurnChanges";
 import {
   activity,
@@ -221,7 +224,9 @@ type ViewRow =
   | PlanRow
   | ProposedPlanRow
   | { kind: "working"; key: string; since?: string }
-  | { kind: "musing"; key: string };
+  | { kind: "musing"; key: string }
+  | ConversationRow
+  | { kind: "threadsWorking"; key: string; working: number; asking: number };
 
 /**
  * What a transcript's rows read: the run's worktree, which a tool row's paths read relative to,
@@ -300,6 +305,8 @@ export function AgentChat({
   orchestratorMode,
   compose,
   onComposed,
+  suggest,
+  next,
   threadLinks,
   subagent,
   onOpenSubagent,
@@ -313,6 +320,10 @@ export function AgentChat({
   pullRequests,
   quiet,
   voiceFocused = true,
+  orchestrator,
+  placeholder,
+  label,
+  asks,
 }: {
   hostId: string;
   runId: string;
@@ -350,6 +361,13 @@ export function AgentChat({
    */
   compose?: { text: string; send: boolean };
   onComposed?: () => void;
+  /** A message to start from, put in the composer (`ComposerProps.suggest`). */
+  suggest?: ComposerProps["suggest"];
+  /**
+   * What the next message runs on, chosen in an orchestrator's settings and not taken yet (0112).
+   * The composer shows it as the run's own, so sending without a pick takes it.
+   */
+  next?: RoleModel;
   /**
    * The host's threads: the composer attaches them where plxd takes them (PLX-378), and the
    * transcript's attached threads open from their chips.
@@ -388,6 +406,16 @@ export function AgentChat({
   quiet?: boolean;
   /** Only the selected split tile owns voice input and the Fn hold gesture. */
   voiceFocused?: boolean;
+  /** Whether the run is an orchestrator's own, whose chat can keep to the conversation (0112). */
+  orchestrator?: boolean;
+  /** What the empty composer says, and what names it, as where two chats are side by side (0112). */
+  placeholder?: string;
+  label?: string;
+  /**
+   * What else waits on the user here, pinned over the composer under its own requests, and given
+   * what focuses the composer once it's answered.
+   */
+  asks?: (focusComposer: () => void) => ReactNode;
 }) {
   const connection = useShownConnection(hostId);
   const connected = connection?.status === "connected";
@@ -981,12 +1009,15 @@ export function AgentChat({
     <div className="pointer-events-none mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5 *:pointer-events-auto @max-lg:px-3 @max-lg:pb-3">
       {/* Requests waiting on the user, pinned so they can't scroll away. */}
       {pinned}
+      {asks?.(focusComposer)}
       {/* Narrows with a composer that steps back, its tabs with it. */}
       <div
         className={`transition-[margin] duration-200 ease-out motion-reduce:transition-none ${back ? "mx-10 @max-lg:mx-2" : ""}`}
       >
         <Composer
           top={<ComposerTabs tabs={tabs} short={back} />}
+          placeholder={placeholder}
+          label={label}
           voiceFocused={voiceFocused}
           // One sent before the transcript loads stays in the box.
           onSend={(text, options, images, threads, mentions) =>
@@ -1018,9 +1049,14 @@ export function AgentChat({
           unanswered={stopBack}
           disabledReason={disabledReason}
           tab={tab}
-          backend={remote ? undefined : box?.backend}
-          started={box}
-          accountId={box?.accountId}
+          backend={remote ? undefined : (next?.backend ?? box?.backend)}
+          started={
+            box && next
+              ? { ...box, backend: next.backend, model: next.model, effort: next.effort }
+              : box
+          }
+          waiting={!!next}
+          accountId={next ? undefined : box?.accountId}
           requestUsage={transcript.requestUsage}
           threadUsage={transcript.threadUsage}
           onUsage={reportUsage}
@@ -1035,6 +1071,7 @@ export function AgentChat({
           manualDenied={manualDenied}
           orchestratorMode={orchestratorMode}
           insert={compose && !compose.send ? compose.text : undefined}
+          suggest={suggest}
           cite={cite}
           menus={
             connected && "composerMenus" in connection.capabilities ? { hostId, runId } : undefined
@@ -1078,6 +1115,8 @@ export function AgentChat({
                     onNearTop={older ? loadOlder : undefined}
                     onScrolledUp={setAway}
                     docked={docked}
+                    focused={voiceFocused}
+                    orchestrator={orchestrator}
                     onEdit={
                       live && !editing && unanswered?.row
                         ? { key: unanswered.row.key, edit: () => void edit() }
@@ -1272,6 +1311,8 @@ export function TranscriptView({
   onCite,
   onScrolledUp,
   docked = 0,
+  focused = true,
+  orchestrator = false,
 }: {
   rows: Row[];
   sent: ReadonlyMap<string, SentMessage>;
@@ -1306,6 +1347,10 @@ export function TranscriptView({
   onScrolledUp?: (up: boolean) => void;
   /** The height of what floats over the list's bottom, such as the composer, left free past its end. */
   docked?: number;
+  /** Whether its chat was used last, of those on screen, so Find opens over it. */
+  focused?: boolean;
+  /** Whether it's an orchestrator's own chat, which Settings can keep to the conversation (0112). */
+  orchestrator?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const links = useContext(ThreadLinksContext);
@@ -1329,16 +1374,29 @@ export function TranscriptView({
   const ending = useRef(false);
   // Which tool calls and thoughts are expanded, kept here since rows unmount off screen.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const toggle = useCallback(
-    (key: string, next: boolean) =>
-      setOpen((prev) => {
-        const set = new Set(prev);
-        if (next) set.add(key);
-        else set.delete(key);
-        return set;
-      }),
-    [],
-  );
+  // The turns whose steps show (0112), each by the rows it had when it was opened.
+  const [openTurns, setOpenTurns] = useState<readonly ReadonlySet<string>[]>([]);
+  // The turns as last drawn, and the steps of one just opened, until they show.
+  const drawnTurns = useRef<ReadonlyMap<string, TurnKeys>>(undefined);
+  const opening = useRef<ReadonlySet<string>>(undefined);
+  const toggle = useCallback((key: string, next: boolean) => {
+    const turn = drawnTurns.current?.get(key);
+    if (turn) {
+      if (next) opening.current = turn.steps;
+      setOpenTurns((prev) =>
+        next
+          ? [...prev, turn.rows]
+          : prev.filter((rows) => !Array.from(turn.rows).some((row) => rows.has(row))),
+      );
+      return;
+    }
+    setOpen((prev) => {
+      const set = new Set(prev);
+      if (next) set.add(key);
+      else set.delete(key);
+      return set;
+    });
+  }, []);
 
   const going = live && !stalled && !turnDone;
   // When a reply's text shows while it arrives (Settings > Threads > Response streaming).
@@ -1346,18 +1404,24 @@ export function TranscriptView({
   // The arriving reply's blocks at the last update, so the next parses only its end again.
   const arriving = useRef<string[]>([]);
   // Settings > Appearance > Chat's Tool calls: which of the agent's work shows (PLX-1519).
-  const { toolCalls } = chatPrefs.use();
+  const { toolCalls, quietOrchestrators } = chatPrefs.use();
+  // An orchestrator's chat is the conversation alone (0112), with its threads still at work under
+  // it between turns.
+  const quiet = orchestrator && quietOrchestrators;
+  const threadsWorking = (quiet && links?.own?.working) || 0;
+  const threadsAsking = (quiet && links?.own?.asking.size) || 0;
   // While a turn goes, as T3 Code shows one (PLX-584): a working line under its prompt with how
   // long it has gone, its work as steps, and a musing row at the end whenever the agent has
   // nothing in flight, as after a message or a call that finished, or while a reply's text is
   // held back. A message on its way to the agent gets both too, even before the run goes again.
   // The musing goes before any notices after the last row, where the work it stands for will be.
-  const view = useMemo(() => {
-    const grouped: ViewRow[] = shownRows(
-      withoutQuestionCalls(withPlanApprovals(withPlans(rows))),
-      toolCalls,
-      going,
-    );
+  const { view, steps, turns } = useMemo(() => {
+    const all = withoutQuestionCalls(withPlanApprovals(withPlans(rows)));
+    const talk = quiet
+      ? conversation(all, !stalled && (going || rows.at(-1)?.kind === "pending"), openTurns)
+      : undefined;
+    const grouped: ViewRow[] = talk?.rows ?? shownRows(all, toolCalls, going);
+    const done = (view: ViewRow[]) => ({ view, steps: talk?.steps, turns: talk?.turns });
     const tail = grouped.findLastIndex((r) => r.kind !== "notice");
     // A compaction under way shows only while it's what the agent is doing.
     const shown = grouped.filter(
@@ -1381,6 +1445,16 @@ export function TranscriptView({
       const text = arriving.current.slice(0, -1).join("");
       shown.splice(where, 1, ...(text.trim() ? [{ ...reply, text }] : []));
     }
+    if (talk) {
+      if ((threadsWorking || threadsAsking) && !stalled && shown.at(-1)?.kind !== "doing")
+        shown.push({
+          kind: "threadsWorking",
+          key: "threadsWorking",
+          working: threadsWorking,
+          asking: threadsAsking,
+        });
+      return done(shown);
+    }
     const at = shown.findLastIndex((r) => r.kind !== "notice");
     const last = shown[at];
     const pending = last?.kind === "pending";
@@ -1390,13 +1464,13 @@ export function TranscriptView({
       (last?.kind === "approval" && !last.resolved) ||
       (last?.kind === "compaction" && !last.done) ||
       last?.kind === "end";
-    if (stalled || !(pending || going)) return shown;
+    if (stalled || !(pending || going)) return done(shown);
     if (pending || !busy) shown.splice(at + 1, 0, { kind: "musing", key: "musing" });
     const prompt = shown.findLastIndex((r) => r.kind === "user" || r.kind === "pending");
     const since = shown[prompt]?.kind === "user" ? (shown[prompt] as Item).at : undefined;
     if (prompt >= 0) shown.splice(prompt + 1, 0, { kind: "working", key: "working", since });
-    return shown;
-  }, [rows, going, stalled, streaming, toolCalls]);
+    return done(shown);
+  }, [rows, going, stalled, streaming, toolCalls, quiet, threadsWorking, threadsAsking, openTurns]);
   // The work the agent is doing now: the last row's, while a call in it runs.
   const tail = view.findLastIndex((r) => r.kind !== "notice" && r.kind !== "musing");
   const tailRow = view[tail];
@@ -1407,14 +1481,16 @@ export function TranscriptView({
     return !!copiedAt && !!at && Date.parse(at) <= Date.parse(copiedAt);
   };
   // A turn forks once it ends (0050), so the latest message offers no Fork while the run goes.
-  const latest = view.findLastIndex((r) => r.kind === "user" || r.kind === "pending");
+  const latest = view.findLastIndex(
+    (r) => r.kind === "user" || r.kind === "pending" || r.kind === "news",
+  );
   // The last reply of each turn, by row index, with the turn's id: where Fork and Copy sit.
   const replies = useMemo(() => {
     const byTurn = new Map<string | undefined, number>();
     let turn: string | undefined;
     view.forEach((row, i) => {
-      if (row.kind === "user" || row.kind === "pending")
-        turn = row.kind === "user" ? row.turnId : undefined;
+      if (row.kind === "user" || row.kind === "pending" || row.kind === "news")
+        turn = row.kind === "pending" ? undefined : row.turnId;
       else if (row.kind === "assistant") byTurn.set(turn, i);
       // In the turn going now, work after it makes it commentary, which has no Fork or Copy, so
       // no gap under it. An ended turn keeps them on its last message, whatever followed it.
@@ -1423,6 +1499,7 @@ export function TranscriptView({
     return new Map([...byTurn].map(([id, i]) => [i, id]));
   }, [view, going, latest]);
 
+  const focusedRow = useRef<string>(undefined);
   const virtualizer = useVirtualizer({
     count: view.length,
     getScrollElement: () => scrollRef.current,
@@ -1431,6 +1508,12 @@ export function TranscriptView({
     paddingStart: 16,
     paddingEnd: 24,
     getItemKey: (i) => view[i]!.key,
+    // The row with the focus stays, however far it scrolls, or the focus would go with it.
+    rangeExtractor: (range) => {
+      const drawn = defaultRangeExtractor(range);
+      const at = focusedRow.current ? view.findIndex((r) => r.key === focusedRow.current) : -1;
+      return at < 0 || drawn.includes(at) ? drawn : [...drawn, at].toSorted((a, b) => a - b);
+    },
     // An older page put in above leaves the row at the top of the view where it is. The list
     // renders the rows around that row's new place in the same pass, so it never measures rows
     // at the old offset and moves the view by their error (PLX-545).
@@ -1487,6 +1570,41 @@ export function TranscriptView({
     setAway(false);
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
+  // Steps open above the answer that offers them, so an answer at the top of the view hides them
+  // (0112). When none of them shows, the list scrolls to the first.
+  const showing = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(showing.current), []);
+  const drawn = useRef<readonly ViewRow[]>(view);
+  // As the rows are drawn, not after: a click between the two would have an older draw's effect take
+  // `opening`, before what it opened shows.
+  useLayoutEffect(() => {
+    const opened = opening.current;
+    opening.current = undefined;
+    drawnTurns.current = turns;
+    drawn.current = view;
+    if (!opened?.size) return;
+    // Once they're measured, and the list has settled around them. A reply that streams in before
+    // then may move them, and isn't one of them.
+    cancelAnimationFrame(showing.current);
+    showing.current = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      const at = drawn.current.flatMap((row, i) =>
+        (row.kind === "work" ? row.items : [row]).some((r) => opened.has(r.key)) ? [i] : [],
+      );
+      if (!el || !at.length) return;
+      const [top, bottom] = [el.scrollTop, el.scrollTop + el.clientHeight - docked];
+      const shows = (i: number) => {
+        const place = virtualizer.measurementsCache[i];
+        if (!place) return false;
+        const seen = Math.min(place.end, bottom) - Math.max(place.start, top);
+        return seen >= Math.min(lineShows, place.size);
+      };
+      if (at.some(shows)) return;
+      ending.current = false;
+      scrolled(true);
+      virtualizer.scrollToIndex(at[0]!, { align: "start" });
+    });
+  }, [view, turns, virtualizer, docked]);
   const jump = (prompt: Prompt) => {
     ending.current = false;
     virtualizer.scrollToIndex(prompt.index, { align: "start" });
@@ -1505,6 +1623,7 @@ export function TranscriptView({
     [view, sent],
   );
   const { bar: findBar } = useFind({
+    enabled: focused,
     texts,
     list: scrollRef,
     scrollToRow: (row) => {
@@ -1545,6 +1664,14 @@ export function TranscriptView({
             if (e.deltaY > 0 || el.scrollTop > 0) scrolled(e.deltaY < 0);
           }}
           onPointerDown={() => (ending.current = false)}
+          onFocus={(e) => {
+            const at = e.target.closest<HTMLElement>("[data-index]")?.dataset["index"];
+            focusedRow.current = view[Number(at)]?.key;
+          }}
+          // Leaving the window blurs the row too, but it still has the focus on coming back.
+          onBlur={(e) => {
+            if (document.activeElement !== e.target) focusedRow.current = undefined;
+          }}
           onKeyDown={(e) => {
             ending.current = false;
             if (editable(e.target)) return;
@@ -1591,6 +1718,7 @@ export function TranscriptView({
                         reply={replies.has(v.index)}
                         replyTurn={replies.get(v.index)}
                         onEdit={onEdit?.key === row.key ? onEdit.edit : undefined}
+                        steps={steps?.get(row.key)}
                       />
                     </div>
                   )}
@@ -1617,9 +1745,24 @@ export function TranscriptView({
 // that shrinks for it gives back, so the shrink can't bring the end into reach.
 const awayGap = 160;
 
+// How much of an opened step must be in view, in pixels, to count as showing: its padding and a line
+// of its text.
+const lineShows = 24;
+
 // Rows of the agent's work, which sit closer to one another and to the messages around them, as
 // T3 Code's work log does (PLX-584, PLX-770).
-const listKinds = new Set(["work", "plan", "todo", "musing", "compaction", "epoch"]);
+const listKinds = new Set([
+  "work",
+  "plan",
+  "todo",
+  "musing",
+  "compaction",
+  "epoch",
+  "steps",
+  "news",
+  "doing",
+  "threadsWorking",
+]);
 
 // The keys that scroll the transcript up, and down.
 const upKeys = new Set(["ArrowUp", "PageUp", "Home"]);
@@ -1665,7 +1808,7 @@ function promptsOf(view: readonly ViewRow[], sent: ReadonlyMap<string, SentMessa
   const prompts: Prompt[] = [];
   let last: Prompt | undefined;
   view.forEach((row, index) => {
-    if (row.kind === "user" && notTheUsers(row)) last = undefined;
+    if (row.kind === "news" || (row.kind === "user" && notTheUsers(row))) last = undefined;
     else if (row.kind === "user" || row.kind === "pending") {
       const said = row.text ?? (row.kind === "user" && row.turnId && sent.get(row.turnId)?.text);
       const text = said ? plainText(said) : "";
@@ -1742,6 +1885,8 @@ interface RowProps {
   replyTurn?: string;
   /** For a user's message the agent hasn't started on: the pencil, which edits it. */
   onEdit?: () => void;
+  /** For an orchestrator's answer: its turn's steps, which it opens in place. */
+  steps?: TurnSteps;
 }
 
 /** An html_render page (PLX-639), from the open host, with Download under it (PLX-834). */
@@ -1888,6 +2033,7 @@ export const RowView = memo(function RowView({
   reply,
   replyTurn,
   onEdit,
+  steps,
 }: RowProps) {
   const { known } = useContext(RowContext);
   switch (row.kind) {
@@ -1932,6 +2078,16 @@ export const RowView = memo(function RowView({
       return <WorkingFor since={row.since} />;
     case "musing":
       return <Musing />;
+    case "threads":
+      return <ThreadsRow threads={row.threads} />;
+    case "news":
+      return <NewsRow threads={row.threads} />;
+    case "steps":
+      return <StepsButton steps={row.steps} onToggle={onToggle} />;
+    case "doing":
+      return <DoingRow row={row} onToggle={onToggle} />;
+    case "threadsWorking":
+      return <OwnThreadsWorking working={row.working} asking={row.asking} />;
     case "epoch":
       // An orchestrator's new session (0079): the conversation before it is no longer the agent's.
       return (
@@ -2062,6 +2218,8 @@ export const RowView = memo(function RowView({
             at={copied ? undefined : row.at}
             text={row.text}
             fork={forkable && <ForkButton turnId={replyTurn} />}
+            steps={steps && <StepsButton steps={steps} onToggle={onToggle} />}
+            shown={steps?.open}
           />
         </div>
       );
@@ -2499,6 +2657,12 @@ function WorkingFor({ since }: { since?: string }) {
       {t("Working for {{duration}}", { duration: duration(useSeconds(since ?? from)) })}
     </p>
   );
+}
+
+/** An orchestrator's threads still at work, which open its list of them. */
+function OwnThreadsWorking(counts: { working: number; asking: number }) {
+  const own = useContext(ThreadLinksContext)?.own;
+  return <ThreadsWorking {...counts} onClick={() => own?.showAll()} />;
 }
 
 /** The working line before the agent does anything. */
@@ -3015,15 +3179,22 @@ function PromptMeta({
   text,
   fork,
   onEdit,
+  steps,
+  shown,
 }: {
   at?: string;
   text?: string;
   fork?: ReactNode;
   onEdit?: () => void;
+  steps?: ReactNode;
+  /** Whether it stays without the pointer over its message. */
+  shown?: boolean;
 }) {
   const [copied, copy] = useCopy();
   return (
-    <div className="flex h-6 items-center gap-1 text-meta text-faint-foreground opacity-0 group-focus-within/prompt:opacity-100 group-hover/prompt:opacity-100">
+    <div
+      className={`flex h-6 items-center gap-1 text-meta text-faint-foreground group-focus-within/prompt:opacity-100 group-hover/prompt:opacity-100 ${shown ? "" : "opacity-0"}`}
+    >
       {at && <time dateTime={at}>{sentAt(at)}</time>}
       {text && (
         <button
@@ -3047,6 +3218,7 @@ function PromptMeta({
         </button>
       )}
       {fork}
+      {steps}
     </div>
   );
 }

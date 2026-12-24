@@ -839,9 +839,9 @@ function ApprovalCard({
       aria-describedby={statusId}
       className="composer-card flex min-h-0 flex-col overflow-y-auto rounded-xl border border-border bg-surface focus-visible:outline-none"
     >
-      <div className="flex items-center gap-2 px-4 pt-3 text-body">
-        <tool.Icon aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
-        <span id={titleId} className="flex min-w-0 items-center gap-2">
+      <div className="flex items-start gap-2 px-4 pt-3 text-body leading-5">
+        <tool.Icon aria-hidden className="mt-0.75 size-3.5 shrink-0 text-faint-foreground" />
+        <span id={titleId} className="flex min-w-0 items-start gap-2">
           <span className="shrink-0 font-medium">{tool.label}</span>
           {detail?.text &&
             (detail.path ? (
@@ -853,7 +853,13 @@ function ApprovalCard({
                 <bdi>{detail.text}</bdi>
               </span>
             ) : (
-              <span className="truncate text-muted-foreground">{detail.text}</span>
+              <span
+                title={detail.text}
+                data-tooltip="cut"
+                className="line-clamp-3 min-w-0 wrap-anywhere text-muted-foreground"
+              >
+                {detail.text}
+              </span>
             ))}
         </span>
         <span
@@ -889,15 +895,18 @@ function ApprovalCard({
             ))}
           </p>
         )}
-        <Answers
-          plan={false}
-          state={state}
-          rules={rules}
-          rulesId={rulesId}
-          onAnswer={onAnswer}
-          onDismiss={onDismiss}
-          disabledReason={disabledReason}
-        />
+        {/* Together, so the choices wrap under the rule as one. */}
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 has-[input]:flex-1 has-[input]:basis-60">
+          <Answers
+            plan={false}
+            state={state}
+            rules={rules}
+            rulesId={rulesId}
+            onAnswer={onAnswer}
+            onDismiss={onDismiss}
+            disabledReason={disabledReason}
+          />
+        </div>
       </div>
     </div>
   );
@@ -1216,9 +1225,11 @@ export function ApprovalQueue({
         <section aria-label={t("Approval requests")} className="mb-3 flex min-h-0 flex-col">
           <Pinned key={key} onLeave={leave}>
             {head.from && (
-              <p className="flex min-w-0 items-center gap-1.5 px-1 text-meta text-muted-foreground">
-                <Workflow aria-hidden className="size-3 shrink-0" />
-                <span className="truncate">{head.from.label}</span>
+              // Tucked over the card, as the composer's bar is under it, so the chat scrolled behind
+              // doesn't show through.
+              <p className="mx-4 mb-0 flex min-w-0 shrink-0 items-start gap-1.5 rounded-t-xl border border-b-0 border-border bg-surface px-3 py-1.5 text-meta text-muted-foreground">
+                <Workflow aria-hidden className="mt-0.75 size-3 shrink-0" />
+                <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{head.from.label}</span>
                 {head.from.open && (
                   <button
                     type="button"

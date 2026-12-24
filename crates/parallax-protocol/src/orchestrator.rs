@@ -95,11 +95,43 @@ pub struct Orchestrator {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub computer: Option<String>,
+    /// What its run takes on its next message, or its first (0112), behind the
+    /// `orchestratorModels` capability: chosen, and not taken yet. Once a message takes it, it is
+    /// absent again and the run has it instead. When no CLI starts on it for a wake-up or a
+    /// waiting message, that goes on the model the run had, and it's absent again too. Absent
+    /// means the run keeps what it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_model: Option<RoleModel>,
+    /// What a new child starts on when nothing names an account or a model for it (0112), behind
+    /// `orchestratorModels`. Absent means the worker role's default account
+    /// (`accounts/defaults/*`), on its CLI's default model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_model: Option<RoleModel>,
     /// When the orchestrator was created, in RFC 3339 UTC.
     pub created_at: Timestamp,
     /// When the orchestrator last changed, in RFC 3339 UTC. `orchestrator/update` leaves it as it
     /// is, since a rename or a new icon is not activity (0032).
     pub updated_at: Timestamp,
+}
+
+/// What an orchestrator's run or its children run on (0112): a provider instance, with its model
+/// and effort.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleModel {
+    /// The provider instance's id, as [`AccountChoice::Subscription`]'s `backend`. Empty in
+    /// `orchestrator/update` clears the choice, and never sent back.
+    pub backend: String,
+    /// The model, as `agent/start`'s. Absent means the instance's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    /// How hard the model thinks, as `agent/start`'s. Absent means the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort: Option<AgentEffort>,
 }
 
 /// An orchestrator's permission mode (0042): the mode its run and every child start
@@ -246,7 +278,8 @@ pub struct OrchestratorCreateResult {
 /// `orchestratorPermission` (0042), its autonomy level, behind `orchestratorAutonomy` (0043), its
 /// base branch, behind `integrationBranch` (0045), automatic landing, behind `landing` (0045), how
 /// its children are placed, behind `orchestratorPlacement` (0046), its checks, behind `checks`
-/// (0045), or the computer its children run on, behind `orchestratorComputer` (0057).
+/// (0045), the computer its children run on, behind `orchestratorComputer` (0057), or the models
+/// its run and its children take, behind `orchestratorModels` (0112).
 ///
 /// A field that is absent stays as it is, and `icon` replaces the whole icon. `name` follows
 /// `orchestrator/create`'s rules, and the repository can't change. A rename, a new icon, a new
@@ -316,6 +349,21 @@ pub struct OrchestratorUpdateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub computer: Option<String>,
+    /// What its run takes on its next message, or its first, behind `orchestratorModels` (0112).
+    /// An empty `backend` clears it, and absent keeps it. An instance that can't run an
+    /// orchestrator in this one's mode, or that lacks the effort, fails with `unsupportedOption`,
+    /// and an unknown one with `accountNotFound`. A message that names its own account, model, or
+    /// effort wins, and clears it too, and one sent into a running turn leaves it for the next.
+    /// On the instance the run is already on, an absent model or effort leaves the run's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_model: Option<RoleModel>,
+    /// What a new child starts on when nothing names an account or a model for it, behind
+    /// `orchestratorModels` (0112), checked as `runModel` is. An empty `backend` clears it, and
+    /// absent keeps it. Children already started keep theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_model: Option<RoleModel>,
 }
 
 /// Result of `orchestrator/update`.
@@ -349,7 +397,8 @@ pub struct OrchestratorStartParams {
     /// The user's first message.
     pub prompt: String,
     /// The account to run on. Absent means the orchestrator role's default
-    /// (`accounts/defaults/*`). Only a backend that can coordinate takes it: Claude Code.
+    /// (`accounts/defaults/*`), or with no `model` either, the orchestrator's `runModel` (0112).
+    /// Only a backend that can coordinate takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub account: Option<AccountChoice>,

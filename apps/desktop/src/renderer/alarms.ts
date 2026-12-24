@@ -10,8 +10,8 @@ import { locale } from "./locale";
 import { dismiss, notify, update, type Notice } from "./notifications";
 import { relayCapNotice } from "./relayCap";
 import type { HostThreads } from "./Sidebar";
-import { asksOf, waitingOf } from "./threads";
-import { clockOptions } from "./prefs";
+import { asksOf, threadOrchestrators, waitingOf } from "./threads";
+import { alertsOf, clockOptions } from "./prefs";
 
 // The app's notifications about things that happen away from the screen the user is on (PLX-507).
 // Each hook watches one source and calls `notify`.
@@ -70,7 +70,7 @@ export function useSnoozeAlarms(
 /**
  * A notification for an orchestrator's new Needs you inbox item (0043). Its action opens the
  * orchestrator, whose orchestrator chat shows the item. Returns what each host's thread list calls
- * with the item (`useThreads`'s `onNeedsYou`).
+ * with the item (`useThreads`'s `onNeedsYou`). None for one whose settings turn them off (0112).
  */
 export function useNeedsYouAlarm(
   hosts: HostThreads[],
@@ -81,6 +81,7 @@ export function useNeedsYouAlarm(
     latest.current = { hosts, onOpen };
   });
   return useCallback((hostId: string, orchestratorId: string, item: InboxItem) => {
+    if (!alertsOf(`${hostId}/${orchestratorId}`, "needsYou")) return;
     const orchestrator = latest.current.hosts
       .find((h) => h.host.id === hostId)
       ?.view.state.orchestrators.find((p) => p.id === orchestratorId);
@@ -158,7 +159,8 @@ export function threadNotice(
  * with Open thread. A thread's state when it's first listed is never news, nor is any change
  * while its host's list loads. The threads `openKeys`
  * names (`hostId/threadId`), the ones on screen, are skipped while the window is focused, as are
- * snoozed and archived threads: the snooze alarm covers those.
+ * snoozed and archived threads: the snooze alarm covers those. An orchestrator and its threads
+ * leave out what its settings turn off (0112).
  */
 export function useThreadAlarms(
   hosts: HostThreads[],
@@ -176,6 +178,7 @@ export function useThreadAlarms(
     for (const { host, view } of hosts) {
       // Mid-load, a thread's requests may not be in yet; its marks wait for the whole answer.
       if (view.loading) continue;
+      const inOrchestrator = threadOrchestrators(view.state);
       for (const thread of view.state.threads) {
         const key = `${host.id}/${thread.id}`;
         const run = view.state.runs[thread.id];
@@ -192,6 +195,13 @@ export function useThreadAlarms(
         if (latest.current.openKeys.includes(key) && document.hasFocus()) continue;
         const notice = threadNotice(before, mark, view.state.titles[thread.id] ?? t("Thread"), run);
         if (!notice) continue;
+        const orchestrator = inOrchestrator.get(thread.id);
+        if (
+          orchestrator &&
+          (mark === "needsYou" || mark === "done" || mark === "failed") &&
+          !alertsOf(`${host.id}/${orchestrator}`, mark)
+        )
+          continue;
         notify({
           ...notice,
           key: `thread/${key}`,

@@ -31,13 +31,16 @@ import { Kbd } from "./ui/marks";
  * opens the Account dialog, and Sign out. Signed out, it offers Sign in and Create an account,
  * which open Clerk's pages in the browser. The hosted browser client (0108) is signed in but reads
  * no profile, so there the menu shows no account and offers Sign out, which deletes what that
- * browser keeps (PLX-1674).
+ * browser keeps (PLX-1674). On the sidebar's `rail` it's the picture alone.
  */
 export function ProfileButton({
+  rail,
   listed,
   onOpenSettings,
   onOpenPage,
 }: {
+  /** On the sidebar's rail (0111): the picture alone, named beside it. */
+  rail?: boolean;
   listed: HostThreads[];
   onOpenSettings: (section: SettingsSection) => void;
   /** Inbox's Pull requests, Issues, and Usage rows, which Traditional lists in its head. */
@@ -68,6 +71,10 @@ export function ProfileButton({
       {label}
     </button>
   );
+  // Beside the rail, its menu opens to the right, up from the window's foot.
+  const menuPlace = rail
+    ? "mt-0! ml-2 [position-area:right_span-top] [position-try-fallbacks:none] origin-bottom-left!"
+    : "";
   const closing = (run: () => void) => () => {
     menu.current?.hidePopover();
     run();
@@ -75,7 +82,19 @@ export function ProfileButton({
 
   return (
     <>
-      {profile ? (
+      {profile && rail ? (
+        <button
+          type="button"
+          popoverTarget={id}
+          aria-haspopup="menu"
+          aria-label={profile.name || profile.email}
+          title={profile.name || profile.email}
+          data-tooltip="right"
+          className="grid size-8 place-items-center rounded-full transition-[background-color,transform] hover:bg-hover active:scale-95"
+        >
+          <Avatar profile={profile} size={24} />
+        </button>
+      ) : profile ? (
         <button
           type="button"
           popoverTarget={id}
@@ -86,11 +105,17 @@ export function ProfileButton({
           <span className="truncate">{profile.name || profile.email}</span>
         </button>
       ) : (
-        <IconButton label={t("Profile")} popoverTarget={id} aria-haspopup="menu">
+        <IconButton
+          label={t("Profile")}
+          size={rail ? "lg" : "md"}
+          data-tooltip={rail ? "right" : undefined}
+          popoverTarget={id}
+          aria-haspopup="menu"
+        >
           <CircleUser />
         </IconButton>
       )}
-      <Menu ref={menu} id={id} label={t("Account")} className="w-64 p-1">
+      <Menu ref={menu} id={id} label={t("Account")} className={`w-64 p-1 ${menuPlace}`}>
         {profile !== undefined && !hosted && (
           <>
             <div className="flex items-center gap-2.5 px-2 py-2">

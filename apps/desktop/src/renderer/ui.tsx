@@ -682,14 +682,30 @@ export function TopBar({
   );
 }
 
-/** What a tooltip shows: its element's text, and a shortcut in `data-keys`. */
-type Tip = { text: string; keys?: string; top: number; left: number; above: boolean };
+/**
+ * What a tooltip shows: its element's text, a shortcut in `data-keys`, and a second line in
+ * `data-detail`.
+ */
+type Tip = {
+  text: string;
+  keys?: string;
+  detail?: string;
+  top: number;
+  left: number;
+  side: "below" | "above" | "right";
+};
+
+/** Whether `el`'s text is longer than it shows. */
+const cut = (el: Element) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
 
 /**
  * The app's one tooltip, mounted once. Hovering or keyboard-focusing an element with a `title`,
  * or an icon-only button or link with an `aria-label`, shows that text in a small panel under it
  * (above it when there's no room). The `title` is held aside while it shows, so the OS tooltip
- * doesn't show too. An element with `data-tooltip="off"` shows its own and gets none. It fades in.
+ * doesn't show too. An element with `data-tooltip="off"` shows its own and gets none. One with
+ * `data-tooltip="right"`, as the sidebar's rail of icons has, shows it sooner and beside it, and one
+ * with `data-tooltip="cut"` only while the `[data-title]` in it doesn't fit. It
+ * fades in.
  */
 export function Tooltips() {
   const [tip, setTip] = useState<Tip>();
@@ -719,6 +735,8 @@ export function Tooltips() {
       target = el;
       title = el.getAttribute("title");
       el.removeAttribute("title");
+      if (el.dataset["tooltip"] === "cut" && !cut(el.querySelector("[data-title]") ?? el)) return;
+      const beside = el.dataset["tooltip"] === "right";
       timer = setTimeout(
         () => {
           if (!el.isConnected) return;
@@ -726,16 +744,24 @@ export function Tooltips() {
           const range = document.createRange();
           range.selectNodeContents(el);
           const r = (el.getClientRects().length ? el : range).getBoundingClientRect();
+          const tip = { text, keys: el.dataset["keys"], detail: el.dataset["detail"] };
+          if (beside)
+            return setTip({
+              ...tip,
+              side: "right",
+              top: r.top + r.height / 2,
+              // Clear of the rail, where its flyouts and menus start too.
+              left: r.right + 18,
+            });
           const above = r.bottom + 40 > window.innerHeight;
           setTip({
-            text,
-            keys: el.dataset["keys"],
+            ...tip,
+            side: above ? "above" : "below",
             top: above ? r.top - 6 : r.bottom + 6,
             left: r.left + r.width / 2,
-            above,
           });
         },
-        e.type === "focusin" ? 0 : 400,
+        e.type === "focusin" ? 0 : beside ? 150 : 400,
       );
     };
     const focus = (e: FocusEvent) => {
@@ -765,14 +791,19 @@ export function Tooltips() {
       role="tooltip"
       // Centered on its element, but kept 8px inside the window.
       ref={(el) => {
-        if (!el) return;
+        if (!el || tip.side === "right") return;
         const half = el.offsetWidth / 2;
         el.style.left = `${Math.min(Math.max(tip.left - half, 8), window.innerWidth - 8 - 2 * half)}px`;
       }}
       style={{ top: tip.top, left: tip.left }}
-      className={`pointer-events-none fixed z-tooltip flex animate-fade-in w-max max-w-80 items-center gap-2 rounded-md border border-border bg-surface px-2 py-1 text-meta text-foreground shadow-composer ${tip.above ? "-translate-y-full" : ""}`}
+      className={`pointer-events-none fixed z-tooltip flex animate-fade-in w-max max-w-80 items-center gap-2 rounded-md border border-border bg-surface px-2 py-1 text-meta text-foreground shadow-composer ${{ below: "", above: "-translate-y-full", right: "-translate-y-1/2" }[tip.side]}`}
     >
-      <span className="line-clamp-3 break-words">{tip.text}</span>
+      <span className="min-w-0">
+        <span className="line-clamp-3 break-words">{tip.text}</span>
+        {tip.detail && (
+          <span className="mt-0.5 block truncate text-muted-foreground">{tip.detail}</span>
+        )}
+      </span>
       {tip.keys && <kbd className="font-sans text-muted-foreground">{tip.keys}</kbd>}
     </div>
   );

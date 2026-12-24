@@ -325,8 +325,11 @@ export function threadsReducer(state: ThreadsState, action: ThreadsAction): Thre
             titles: title ? { ...state.titles, [e.thread.id]: title } : state.titles,
           };
         }
-        case "thread.deleted":
-          return { ...state, threads: state.threads.filter((t) => t.id !== e.runId) };
+        case "thread.deleted": {
+          // Its run goes with it, which an orchestrator lists its threads from.
+          const { [e.runId]: _, ...runs } = state.runs;
+          return { ...state, threads: state.threads.filter((t) => t.id !== e.runId), runs };
+        }
         case "threadGroups.changed":
           return { ...state, threadGroups: e.groups };
         case "agent.background":

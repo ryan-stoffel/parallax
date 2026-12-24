@@ -89,6 +89,11 @@ pub struct OrchestratorEdit {
     /// The Tailscale node ID of the device its children run on (decision record 0057). Empty
     /// clears it.
     pub computer: Option<String>,
+    /// What its run takes on its next message (decision record 0112), as the caller's JSON, which
+    /// the store never reads. Empty clears it.
+    pub run_model: Option<String>,
+    /// What a new child starts on (decision record 0112), likewise. Empty clears it.
+    pub child_model: Option<String>,
 }
 
 /// An orchestrator row.
@@ -117,6 +122,10 @@ pub struct Orchestrator {
     /// The Tailscale node ID of the device its children run on (decision record 0057), or `None`
     /// for this plxd.
     pub computer: Option<String>,
+    /// What its run takes on its next message, until one does (decision record 0112), as JSON.
+    pub run_model: Option<String>,
+    /// What a new child starts on when nothing else says (decision record 0112), as JSON.
+    pub child_model: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -138,6 +147,8 @@ struct RawOrchestrator {
     checks: Option<String>,
     proposed_checks: Option<String>,
     computer: Option<String>,
+    run_model: Option<String>,
+    child_model: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -159,6 +170,8 @@ impl RawOrchestrator {
             checks: row.get(16)?,
             proposed_checks: row.get(17)?,
             computer: row.get(18)?,
+            run_model: row.get(19)?,
+            child_model: row.get(20)?,
             created_at: row.get(3)?,
             updated_at: row.get(4)?,
         })
@@ -189,6 +202,8 @@ impl RawOrchestrator {
             checks: self.checks,
             proposed_checks: self.proposed_checks,
             computer: self.computer,
+            run_model: self.run_model,
+            child_model: self.child_model,
             created_at: timestamp::parse(&self.created_at)?,
             updated_at: timestamp::parse(&self.updated_at)?,
         })
@@ -209,7 +224,7 @@ fn select(rest: &str) -> String {
     format!(
         "SELECT id, name, repo_path, created_at, updated_at, permission, base_branch,
              integration_branch, autonomy, auto_land, {ICON_COLUMNS}, max_children,
-             allow_api_keys, checks, proposed_checks, computer
+             allow_api_keys, checks, proposed_checks, computer, run_model, child_model
          FROM orchestrators {rest}"
     )
 }
@@ -322,8 +337,9 @@ impl Store {
     }
 
     /// Renames orchestrator `id`, or sets its icon, permission mode, autonomy level, base branch,
-    /// automatic landing, placement settings, checks, or computer, as `edit` says, and returns the
-    /// orchestrator with whether anything changed. When nothing would change, it writes nothing.
+    /// automatic landing, placement settings, checks, computer, or models, as `edit` says, and
+    /// returns the orchestrator with whether anything changed. When nothing would change, it writes
+    /// nothing.
     ///
     /// `repo_path` never changes, and `updated_at` stays as it is: a rename,
     /// a new icon, a new mode, or a new level is not activity (decision record 0032).
@@ -381,6 +397,14 @@ impl Store {
             let computer = (!computer.is_empty()).then(|| computer.clone());
             changed |= replace(&mut raw.computer, &computer);
         }
+        if let Some(model) = &edit.run_model {
+            let model = (!model.is_empty()).then(|| model.clone());
+            changed |= replace(&mut raw.run_model, &model);
+        }
+        if let Some(model) = &edit.child_model {
+            let model = (!model.is_empty()).then(|| model.clone());
+            changed |= replace(&mut raw.child_model, &model);
+        }
 
         if changed {
             let (icon_name, icon_color, image_type, image_data) = icon_columns(raw.icon.as_ref());
@@ -388,7 +412,8 @@ impl Store {
                 "UPDATE orchestrators SET name = ?2, icon_name = ?3, icon_color = ?4,
                      icon_image_type = ?5, icon_image_data = ?6, permission = ?7,
                      base_branch = ?8, autonomy = ?9, auto_land = ?10, max_children = ?11,
-                     allow_api_keys = ?12, checks = ?13, proposed_checks = ?14, computer = ?15
+                     allow_api_keys = ?12, checks = ?13, proposed_checks = ?14, computer = ?15,
+                     run_model = ?16, child_model = ?17
                  WHERE id = ?1",
                 params![
                     id_text,
@@ -405,12 +430,29 @@ impl Store {
                     raw.allow_api_keys,
                     raw.checks,
                     raw.proposed_checks,
-                    raw.computer
+                    raw.computer,
+                    raw.run_model,
+                    raw.child_model
                 ],
             )?;
             tx.commit()?;
         }
         Ok((raw.into_orchestrator()?, changed))
+    }
+
+    /// Clears orchestrator `id`'s `run_model` once its run has taken it (decision record 0112):
+    /// only while it is still `taken`, so one chosen meanwhile waits for the next message. Returns
+    /// whether a row changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error.
+    pub fn take_run_model(&self, id: Uuid, taken: &str) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE orchestrators SET run_model = NULL WHERE id = ?1 AND run_model = ?2",
+            params![id.to_string(), taken],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Records orchestrator `id`'s integration branch once plxd has cut it from `base` (decision

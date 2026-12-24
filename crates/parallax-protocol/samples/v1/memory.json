@@ -84,6 +84,23 @@
   },
   {
     "jsonrpc": "2.0",
+    "id": 20,
+    "method": "memory/write",
+    "params": {
+      "scope": { "kind": "orchestrator", "id": "01a0f755-f200-74dd-8cfc-06d0b225c5e0" },
+      "path": "instructions.md",
+      "content": "Write tests first. Never touch the generated files.\n"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 20,
+    "result": {
+      "file": { "path": "instructions.md", "size": 52, "modifiedAt": "2026-12-22T12:00:00Z" }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
     "id": 5,
     "method": "memory/propose",
     "params": {

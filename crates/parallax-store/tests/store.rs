@@ -227,6 +227,51 @@ fn confirming_checks_clears_the_proposal_and_empty_clears_them() {
     assert_eq!(store.get_orchestrator(id).unwrap().unwrap(), cleared);
 }
 
+/// PLX-1765, decision record 0112: an orchestrator keeps its models until they're cleared, and one
+/// its run took goes only while it's still the one chosen.
+#[test]
+fn an_orchestrators_models_are_kept_cleared_and_taken_once() {
+    let (_dir, mut store) = open_temp();
+    let id = Uuid::now_v7();
+    let created = store
+        .create_orchestrator(id, &sample_fields())
+        .expect("create");
+    assert_eq!((created.run_model, created.child_model), (None, None));
+    let edit = |run: Option<&str>, child: Option<&str>| OrchestratorEdit {
+        run_model: run.map(str::to_owned),
+        child_model: child.map(str::to_owned),
+        ..OrchestratorEdit::default()
+    };
+
+    let (both, changed) = store
+        .update_orchestrator(id, &edit(Some("run"), Some("child")))
+        .expect("both");
+    assert!(changed);
+    assert_eq!(both.updated_at, created.updated_at);
+    let (same, changed) = store
+        .update_orchestrator(id, &edit(None, Some("child")))
+        .expect("the same again");
+    assert!(!changed);
+    assert_eq!(same.run_model.as_deref(), Some("run"), "absent keeps it");
+
+    assert!(
+        !store.take_run_model(id, "older").expect("take"),
+        "one chosen since stays for the next message"
+    );
+    assert!(store.take_run_model(id, "run").expect("take"));
+    assert!(!store.take_run_model(id, "run").expect("take again"));
+    let left = store.get_orchestrator(id).unwrap().unwrap();
+    assert_eq!(left.run_model, None);
+    assert_eq!(left.child_model.as_deref(), Some("child"));
+
+    let (cleared, changed) = store
+        .update_orchestrator(id, &edit(None, Some("")))
+        .expect("cleared");
+    assert!(changed);
+    assert_eq!(cleared.child_model, None);
+    assert_eq!(store.get_orchestrator(id).unwrap().unwrap(), cleared);
+}
+
 /// Regression test for a migration-runner race: several connections opening
 /// the same brand-new database at once must all succeed, and every
 /// migration must be applied exactly once even though each connection reads

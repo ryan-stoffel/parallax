@@ -1,6 +1,6 @@
 import { t } from "i18next";
 import { ChevronDown, Zap } from "lucide-react";
-import { useId, useState, type CSSProperties } from "react";
+import { useId, useRef, useState, type CSSProperties, type ToggleEvent } from "react";
 
 import { msg } from "../i18n";
 import type { AgentEffort } from "../protocol/generated/protocol";
@@ -80,6 +80,7 @@ export function EffortMenu({
   fastMode,
   fast = false,
   onFast,
+  align,
 }: {
   value: AgentEffort;
   onChange: (value: AgentEffort) => void;
@@ -92,8 +93,11 @@ export function EffortMenu({
   fastMode?: string;
   fast?: boolean;
   onFast?: (fast: boolean) => void;
+  /** Which of its button's edges the panel lines up with: `end` at the end of a settings row. */
+  align?: "start" | "end";
 }) {
   const id = useId();
+  const slider = useRef<HTMLInputElement>(null);
   const level = levels.findIndex((l) => l.value === value);
   const name = t(levels[level]!.name);
   const blurb = t(levels[level]!.blurb);
@@ -122,7 +126,11 @@ export function EffortMenu({
       <div
         id={id}
         popover="auto"
-        className={`${menuPanel()} w-80 p-4 ${full ? "effort-full" : ""}`}
+        // The arrow keys set it at once.
+        onToggle={(e: ToggleEvent<HTMLDivElement>) => {
+          if (e.newState === "open") slider.current?.focus();
+        }}
+        className={`${menuPanel(align)} w-80 p-4 ${full ? "effort-full" : ""}`}
       >
         <div className="mb-4 min-w-0">
           <div className="text-reading">
@@ -151,6 +159,7 @@ export function EffortMenu({
             ))}
           </div>
           <input
+            ref={slider}
             type="range"
             min={0}
             max={last}

@@ -21,7 +21,7 @@ test("closing keeps the last visible width when the parent releases the sidebar'
   const render = (open: boolean, width: number) =>
     act(() =>
       root!.render(
-        <Sidebar open={open} width={width} onClose={() => {}} onNewThread={() => {}}>
+        <Sidebar open={open} width={width} onNewThread={() => {}}>
           Threads
         </Sidebar>,
       ),

@@ -4,9 +4,10 @@
 //! permission mode behind `orchestratorPermission` (0042), its autonomy level behind
 //! `orchestratorAutonomy` (0043), its base branch behind `integrationBranch` (0045), how its
 //! children are placed behind `orchestratorPlacement` (0046), its checks behind `checks` (PLX-411,
-//! 0045), or the computer its children run on behind `orchestratorComputer` (0057),
-//! `orchestrator/delete`, behind `orchestratorDelete` (PLX-338), and `orchestrator/fromThreads`,
-//! behind `orchestratorFromThreads` (0042).
+//! 0045), the computer its children run on behind `orchestratorComputer` (0057), or the models its
+//! run and its children take behind `orchestratorModels` (0112), `orchestrator/delete`, behind
+//! `orchestratorDelete` (PLX-338), and `orchestrator/fromThreads`, behind
+//! `orchestratorFromThreads` (0042).
 
 use std::collections::HashSet;
 use std::path::{Component, Path};
@@ -20,7 +21,7 @@ use parallax_protocol::{
     OrchestratorDeleteResult, OrchestratorFreshParams, OrchestratorFromThreadsParams,
     OrchestratorFromThreadsResult, OrchestratorListParams, OrchestratorListResult,
     OrchestratorPermission, OrchestratorStartParams, OrchestratorUpdateParams,
-    OrchestratorUpdateResult, ParallaxEvent, RunId, ScopeId,
+    OrchestratorUpdateResult, ParallaxEvent, Role, RoleModel, RunId, ScopeId,
 };
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -324,8 +325,8 @@ async fn threads_repo(
 }
 
 /// Renames an orchestrator or sets its icon, permission mode, autonomy level, base branch,
-/// automatic landing, placement settings, checks, or computer, and appends `orchestrator.updated`
-/// when that changed anything. Runs pick up a new mode when they next start a CLI process (0042),
+/// automatic landing, placement settings, checks, computer, or models, and appends
+/// `orchestrator.updated` when that changed anything. Runs pick up a new mode when they next start a CLI process (0042),
 /// questions a new level when they are next asked (0043), and waiting children new placement
 /// settings at once (0046). A new proposal for its checks adds a `needsYou` item for the user to
 /// confirm it (PLX-411). Ask me also sends the questions already open to Needs you (PLX-474).
@@ -366,6 +367,7 @@ pub(crate) async fn update(
     if let Some(computer) = &params.computer {
         check_computer(context, params.orchestrator, computer).await?;
     }
+    check_models(context, &params).await?;
     let proposal = params
         .proposed_checks
         .clone()
@@ -461,15 +463,7 @@ async fn check_computer(
     if computer.is_empty() {
         return Ok(());
     }
-    let id = orchestrator.into();
-    let row = daemon
-        .reader
-        .run(&context.cancel, move |db| {
-            db.get_orchestrator(id)
-                .map_err(|error| store_error(&error))?
-                .ok_or_else(|| store_error(&parallax_store::StoreError::NotFound { id }))
-        })
-        .await?;
+    let row = orchestrator_row(context, orchestrator).await?;
     let status =
         daemon.connect.tailnet.status().await.map_err(|error| {
             ErrorObject::invalid_params(format!("Can't check {computer}: {error}"))
@@ -493,6 +487,54 @@ async fn check_computer(
         ));
     }
     Ok(())
+}
+
+/// `orchestrator/update`'s `runModel` and `childModel` (0112), in the mode it sets or else the one
+/// the orchestrator has: refused here, where the user picks one, rather than when a run or every
+/// child fails to start on it. An empty `backend` clears one, and whether it's signed in isn't
+/// checked, since that comes and goes.
+async fn check_models(
+    context: &Context,
+    params: &OrchestratorUpdateParams,
+) -> Result<(), ErrorObject> {
+    let chosen: Vec<(&RoleModel, Role)> = [
+        (&params.run_model, Role::Orchestrator),
+        (&params.child_model, Role::Worker),
+    ]
+    .into_iter()
+    .filter_map(|(model, role)| Some((model.as_ref()?, role)))
+    .filter(|(model, _)| !model.backend.is_empty())
+    .collect();
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let mode = match params.permission {
+        Some(mode) => mode,
+        None => orchestrator_row(context, params.orchestrator)
+            .await
+            .map(|row| store::orchestrator_permission(&row.permission))?,
+    };
+    for (model, role) in chosen {
+        agents::check_role_model(&context.daemon, model, mode, role)?;
+    }
+    Ok(())
+}
+
+/// `orchestrator`'s row, or `orchestratorNotFound`.
+async fn orchestrator_row(
+    context: &Context,
+    orchestrator: ScopeId,
+) -> Result<parallax_store::Orchestrator, ErrorObject> {
+    let id = orchestrator.into();
+    context
+        .daemon
+        .reader
+        .run(&context.cancel, move |db| {
+            db.get_orchestrator(id)
+                .map_err(|error| store_error(&error))?
+                .ok_or_else(|| store_error(&parallax_store::StoreError::NotFound { id }))
+        })
+        .await
 }
 
 /// Deletes an orchestrator (PLX-338), detached from the request as `thread/delete` is, so a dropped

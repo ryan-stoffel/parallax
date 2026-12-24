@@ -5,13 +5,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parallax_protocol::{
-    InboxKind, RunId, ScopeId, ThreadArchiveParams, ThreadUpdateParams, WakeReason,
+    InboxKind, OrchestratorAutonomy, RunId, ScopeId, ThreadArchiveParams, ThreadUpdateParams,
+    WakeReason,
 };
 use parallax_store::{OrchestratorFields, RunFields, RunState, Thread};
 use uuid::Uuid;
 
 use super::super::tests::run_fields;
+use super::USER_BYTES;
 use crate::agents::{NO_WRITE, store, store_error};
+use crate::context::memory;
 use crate::server::Daemon;
 
 fn daemon(dir: &std::path::Path) -> Arc<Daemon> {
@@ -201,4 +204,42 @@ async fn an_orchestrator_with_no_repo_has_no_integration_branch() {
         .unwrap();
     assert_eq!(row.repo_path, None);
     assert_eq!(row.integration_branch, None);
+}
+
+/// 0112: the user's instructions and the brief share one part of the system prompt, which every
+/// CLI process takes as an argument: a long one never crowds the other out, and a cut one says
+/// where the rest is.
+#[test]
+fn long_instructions_and_a_long_brief_share_the_system_prompt() {
+    let prompt = |instructions: usize, brief: usize| {
+        let start = memory::Start {
+            instructions: Some("i".repeat(instructions)),
+            brief: Some("b".repeat(brief)),
+            ..memory::Start::default()
+        };
+        instructions_of(&start)
+    };
+    let shown = |text: &str, letter: &str| {
+        let longest = text.split(|c: char| !letter.contains(c)).map(str::len);
+        longest.max().unwrap_or_default()
+    };
+    for (instructions, brief, left) in [
+        (100, 100, (100, 100)),
+        (
+            USER_BYTES * 2,
+            USER_BYTES * 2,
+            (USER_BYTES / 2, USER_BYTES / 2),
+        ),
+        (1000, USER_BYTES * 2, (1000, USER_BYTES - 1000)),
+        (USER_BYTES * 2, 1000, (USER_BYTES - 1000, 1000)),
+    ] {
+        let text = prompt(instructions, brief);
+        assert_eq!((shown(&text, "i"), shown(&text, "b")), left);
+        assert_eq!(text.contains("at instructions.md.)"), left.0 < instructions);
+        assert_eq!(text.contains("at brief.md.)"), left.1 < brief);
+    }
+}
+
+fn instructions_of(start: &memory::Start) -> String {
+    super::instructions(None, OrchestratorAutonomy::Routine, start, None)
 }

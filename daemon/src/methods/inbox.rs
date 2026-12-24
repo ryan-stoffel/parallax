@@ -1,6 +1,8 @@
 //! An orchestrator's inbox (PLX-401, decision 0043): `inbox/list` and `inbox/seen`, behind the
-//! `inbox` capability, and [`add`], which every source of an item calls.
+//! `inbox` capability, and [`add`], which every source of an item calls, with [`settle`] for an
+//! item whose request was answered.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -14,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::Context;
+use crate::agents::wake;
 use crate::server::Daemon;
 use crate::store::Tx;
 use crate::store::store_error;
@@ -50,35 +53,122 @@ pub(crate) async fn seen(
         .store
         .run(&context.cancel, move |store| {
             found(store, params.orchestrator)?;
-            let ids: Vec<_> = params.items.into_iter().map(Into::into).collect();
-            let rows = store
-                .mark_inbox_seen(params.orchestrator.into(), &ids, Timestamp::now())
-                .map_err(|error| store_error(&error))?;
-            let items = rows.into_iter().map(item).collect::<Result<_, _>>()?;
+            let items = mark(store, params.orchestrator, &params.items)?;
             Ok(InboxSeenResult { items })
         })
         .await
 }
 
+/// Marks `ids` of `orchestrator`'s inbox seen, and stages `inbox.seen` for those that weren't, so
+/// every client's list follows. Returns them all as they stand.
+fn mark(
+    store: &mut Tx,
+    orchestrator: ScopeId,
+    ids: &[InboxItemId],
+) -> Result<Vec<InboxItem>, ErrorObject> {
+    let now = Timestamp::now();
+    let unseen: Vec<_> = store
+        .inbox(orchestrator.into())
+        .map_err(|error| store_error(&error))?
+        .into_iter()
+        .filter(|row| row.seen_at.is_none())
+        .map(|row| row.id)
+        .collect();
+    let ids: Vec<_> = ids.iter().map(|&id| id.into()).collect();
+    let items = store
+        .mark_inbox_seen(orchestrator.into(), &ids, now)
+        .map_err(|error| store_error(&error))?
+        .into_iter()
+        .map(item)
+        .collect::<Result<Vec<_>, _>>()?;
+    let marked: Vec<_> = items
+        .iter()
+        .filter(|item| unseen.contains(&item.id.into()))
+        .cloned()
+        .collect();
+    if !marked.is_empty() {
+        let event = ParallaxEvent::InboxSeen { items: marked };
+        store.stage(now, Some(orchestrator), event);
+    }
+    Ok(items)
+}
+
+/// Marks `item` of `orchestrator`'s inbox seen, as what it waited for was answered. Never fails its
+/// caller: a store error is logged.
+pub(crate) async fn settle(daemon: &Arc<Daemon>, orchestrator: ScopeId, item: InboxItemId) {
+    let settled = daemon
+        .store
+        .run(&CancellationToken::new(), move |store| {
+            mark(store, orchestrator, &[item])
+        })
+        .await;
+    if let Err(error) = settled {
+        warn!(%orchestrator, %item, error = %error.message, "could not mark an inbox item seen");
+    }
+}
+
+/// What a permission request's item says between the task and the tool.
+const WAITING_FOR_PERMISSION: &str = ": waiting for permission to use ";
+
+/// The text of the item for a permission request to use `tool`, from the child given `task`.
+pub(crate) fn request_text(task: &str, tool: &str) -> String {
+    format!("{task}{WAITING_FOR_PERMISSION}{tool}")
+}
+
+/// Marks every item for a permission request seen, whichever run asked and however it ended. For
+/// startup, when no request waits any more.
+pub(crate) fn settle_requests(store: &mut Tx) -> Result<(), ErrorObject> {
+    let mut requests: HashMap<_, Vec<_>> = HashMap::new();
+    for row in store.unseen_inbox().map_err(|error| store_error(&error))? {
+        if row.kind != kind_name(InboxKind::NeedsYou) {
+            continue;
+        }
+        let run = store
+            .get_run(row.run_id)
+            .map_err(|error| store_error(&error))?;
+        // By how its text starts, since a question's may say the same words further on.
+        let asked = run.is_some_and(|run| {
+            let task = wake::task(&run.fields.prompt);
+            row.text.starts_with(&request_text(&task, ""))
+        });
+        if asked {
+            let orchestrator = row.orchestrator_id;
+            requests
+                .entry(orchestrator)
+                .or_default()
+                .push(item(row)?.id);
+        }
+    }
+    for (orchestrator, items) in requests {
+        let orchestrator = ScopeId::try_from(orchestrator).map_err(|_| {
+            ErrorObject::internal_error(format!("orchestrator {orchestrator} has an invalid id"))
+        })?;
+        mark(store, orchestrator, &items)?;
+    }
+    Ok(())
+}
+
 /// Adds an item about `run` to `orchestrator`'s inbox and stages `inbox.added` in the row's
 /// transaction (0052), so a subscriber after `inbox/list`'s `seq` never misses it. Never fails
-/// its caller: a store error is logged.
+/// its caller: a store error is logged, and there is no item to return.
 pub(crate) async fn add(
     daemon: &Arc<Daemon>,
     orchestrator: ScopeId,
     run: RunId,
     kind: InboxKind,
     text: String,
-) {
+) -> Option<InboxItemId> {
     let added = daemon
         .store
         .run(&CancellationToken::new(), move |store| {
             record(store, orchestrator, run, kind, text)
         })
         .await;
-    if let Err(error) = added {
-        warn!(%orchestrator, %run, error = %error.message, "could not add an inbox item");
-    }
+    added
+        .inspect_err(|error| {
+            warn!(%orchestrator, %run, error = %error.message, "could not add an inbox item");
+        })
+        .ok()
 }
 
 /// [`add`]'s work, for a caller already in a store job.
@@ -88,7 +178,7 @@ pub(crate) fn record(
     run: RunId,
     kind: InboxKind,
     text: String,
-) -> Result<(), ErrorObject> {
+) -> Result<InboxItemId, ErrorObject> {
     let row = parallax_store::InboxItem {
         id: InboxItemId::generate().into(),
         orchestrator_id: orchestrator.into(),
@@ -102,6 +192,7 @@ pub(crate) fn record(
         .add_inbox_item(&row)
         .map_err(|error| store_error(&error))?;
     let item = item(row)?;
+    let id = item.id;
     let seq = store.stage(
         item.created_at,
         Some(orchestrator),
@@ -117,7 +208,7 @@ pub(crate) fn record(
     if let Some(reason) = reason {
         crate::threads::wake_orchestrator(store, orchestrator.into(), &reason)?;
     }
-    Ok(())
+    Ok(id)
 }
 
 /// `orchestratorNotFound` unless `orchestrator` exists.

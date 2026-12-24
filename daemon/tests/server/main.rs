@@ -34,6 +34,7 @@ mod open_pr;
 mod orchestration;
 mod orchestrator;
 mod orchestrator_computer;
+mod orchestrator_models;
 mod orchestrator_threads;
 mod orchestrators;
 mod pairing;

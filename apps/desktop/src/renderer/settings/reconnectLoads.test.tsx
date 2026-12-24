@@ -24,12 +24,16 @@ const script = { name: "Install", command: "pnpm i", phase: "setup" };
 const task = { id: "t", title: "Nightly report", enabled: true, schedule: {} };
 
 let root: Root | undefined;
-let hear: (hostId: string, state: ConnectionState) => void;
+let heard: Set<(hostId: string, state: ConnectionState) => void>;
+const hear = (hostId: string, state: ConnectionState) => {
+  for (const listener of heard) listener(hostId, state);
+};
 let down: boolean;
 let request: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   down = false;
+  heard = new Set();
   request = vi.fn(async (_host: string, method: string) => {
     if (down) return { error: { code: -32603, message: "not connected" } };
     if (method === "schedule/list") return { result: { tasks: [task] } };
@@ -40,7 +44,10 @@ beforeEach(() => {
   const parallax: Partial<ParallaxBridge> = {
     request: request as never,
     connectionState: async () => up,
-    onConnectionState: (listener) => ((hear = listener), () => {}),
+    onConnectionState: (listener) => {
+      heard.add(listener);
+      return () => heard.delete(listener);
+    },
   };
   Object.assign(window, { parallax });
   root = createRoot(document.body.appendChild(document.createElement("div")));
