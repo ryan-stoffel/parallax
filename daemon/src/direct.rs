@@ -65,7 +65,7 @@ impl Setup {
             let gather = || async {
                 let (attempt, offer) = transport::gather().await.map_err(|_| "discovery")?;
                 send.send(offer).map_err(|_| "cancelled")?;
-                Ok(attempt)
+                Ok::<_, &'static str>(attempt)
             };
             let peer = async { receive.await.map_err(|_| "cancelled") };
             let (attempt, offer, side) = match role {
