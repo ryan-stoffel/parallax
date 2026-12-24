@@ -291,9 +291,9 @@ export class HostRelay extends DurableObject<Env> {
 
   /**
    * A new stream for plxd to join, armed with the hash of the one-time token plxd is sent with
-   * it, and counted as open. A spare waits for the next client. Its id, and a spare's next
-   * standby, come from `minted` (PLX-1623). A marked stream (0108) is never a spare, and a guest's
-   * counts against the guests' streams too.
+   * it, and counted as open. A spare waits for the next client. The spare and an ordinary
+   * client each have their own standby id from `minted`. A marked stream (0108) uses neither,
+   * and a guest's counts against the guests' streams too.
    */
   protected async newStream(user: string, wantSpare: boolean, proofRoute = false, mark?: Mark): Promise<Refusal | { stream: string }> {
     const spare = wantSpare && !mark;
@@ -309,12 +309,20 @@ export class HostRelay extends DurableObject<Env> {
       const minted = (await this.ctx.storage.get<string[]>("minted")) ?? [];
       const fresh = (purpose: string) => minted.shift() ?? this.mintHere(purpose);
       const standby = spare ? await this.nextSpare(fresh) : undefined;
-      const stream = standby?.id ?? fresh("stream");
+      // Keep the spare refill's standby independent of a concurrent client. Consume the
+      // client's standby in the same confirmed write as its slot, even if arm later fails.
+      const clientStandby = !spare && !mark && !proofRoute
+        ? await this.ctx.storage.get<string | null>("clientStandby")
+        : undefined;
+      const stream = standby?.id ?? clientStandby ?? fresh("stream");
       // Only local storage is gated. Hashing and remote arm must allow reports and reconnects.
       streams[stream] = spare ? { pending: true, spare: true } : { pending: true, ...(mark ? { mark } : {}) };
-      // The next standby and the queue go in the same write, so a stream still costs one
-      // confirmation.
-      await this.ctx.storage.put({ streams, minted, ...(standby ? { standby: standby.next } : {}) });
+      await this.ctx.storage.put({
+        streams,
+        minted,
+        ...(standby ? { standby: standby.next } : {}),
+        ...(clientStandby ? { clientStandby: null } : {}),
+      });
       return { stream, owner, host, proof };
     });
     if ("error" in reserved) return reserved;
@@ -401,13 +409,25 @@ export class HostRelay extends DurableObject<Env> {
 
   /**
    * Ids the Worker minted at plxd's edge after plxd joined one of this host's streams, for later
-   * streams (PLX-1623): [`JOIN_MINTED`] each time, while a stream uses one, so the queue stays full
-   * up to [`MAX_MINTED`]. Only the Worker calls this.
+   * streams (PLX-1623). One of the [`JOIN_MINTED`] ids replenishes a missing client standby
+   * (PLX-1551). Only the Worker calls this.
    */
   async supply(ids: string[]) {
     await this.ctx.blockConcurrencyWhile(async () => {
       if (!(await this.owner())) return;
-      await this.ctx.storage.put("minted", await this.queueMinted(ids));
+      const minted = await this.queueMinted(ids);
+      // A read creates the object without arming it. If it fails, arm can still create it.
+      if (minted.length && !(await this.ctx.storage.get("clientStandby"))) {
+        const clientStandby = minted.pop()!;
+        await this.ctx.storage.put({ minted, clientStandby });
+        this.ctx.waitUntil(
+          this.env.STREAMS.get(this.env.STREAMS.idFromString(clientStandby))
+            .clientJoined()
+            .catch((error) => logError("host.clientStandby", this.context(), error)),
+        );
+      } else {
+        await this.ctx.storage.put("minted", minted);
+      }
     });
   }
 
@@ -989,7 +1009,8 @@ export class HostRelay extends DurableObject<Env> {
     if (this.removals !== removals) return json(404, { error: "not_registered" });
     // No await between them, so Cloudflare writes them at once.
     await Promise.all([
-      this.ctx.storage.put({ lastProof: time, minted: queued }),
+      // plxd may have moved. Let its next successful join warm an id from its new edge.
+      this.ctx.storage.put({ lastProof: time, minted: queued, clientStandby: null }),
       before ? this.ctx.storage.delete("standby") : undefined,
       guests ? this.ctx.storage.delete("guests") : undefined,
     ]);
