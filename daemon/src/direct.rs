@@ -30,7 +30,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Error, Message, protocol::Role as WsRole};
 
 use crate::server::remote::tls::Handshake;
-use transport::{Direct, Offer};
+use transport::{Direct, Offer, Progress};
 
 pub(crate) enum Role {
     Client,
@@ -49,6 +49,7 @@ enum Control {
 }
 
 struct Setup {
+    progress: Arc<Progress>,
     host: bool,
     local: Option<oneshot::Receiver<Offer>>,
     remote: Option<oneshot::Sender<Offer>>,
@@ -60,16 +61,24 @@ impl Setup {
         let host = matches!(role, Role::Host(_));
         let (send, local) = oneshot::channel();
         let (remote, receive) = oneshot::channel();
+        let progress = Arc::new(Progress::default());
+        let current = Arc::clone(&progress);
         let opening = Box::pin(async move {
             // Only the host speaks first, after checking the client's TLS Finished.
             let gather = || async {
-                let (attempt, offer) = transport::gather().await.map_err(|_| "discovery")?;
+                let (attempt, offer) = transport::gather(Arc::clone(&current))
+                    .await
+                    .map_err(|_| "discovery")?;
                 send.send(offer).map_err(|_| "cancelled")?;
                 Ok::<_, &'static str>(attempt)
             };
-            let peer = async { receive.await.map_err(|_| "cancelled") };
+            let peer = async {
+                current.mark("wait_offer");
+                receive.await.map_err(|_| "cancelled")
+            };
             let (attempt, offer, side) = match role {
                 Role::Host(handshake) => {
+                    current.mark("tls_finished");
                     handshake.wait().await;
                     (gather().await?, peer.await?, WsRole::Server)
                 }
@@ -88,6 +97,7 @@ impl Setup {
             )
         });
         Self {
+            progress,
             host,
             local: Some(local),
             remote: Some(remote),
@@ -221,6 +231,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         if matches!(self.path, Path::Returning | Path::Relay) {
             return;
         }
+        // A peer Return can cancel our attempt before our own timeout.
+        let transport::Snapshot {
+            stage,
+            check_from_other_port,
+        } = match &self.path {
+            Path::Opening(setup) => setup.progress.snapshot(),
+            _ => transport::Snapshot::default(),
+        };
         self.path = Path::Returning;
         // Deferred frames were never acknowledged. They will arrive on the relay.
         self.deferred.clear();
@@ -237,7 +255,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         if reason == "closing" {
             tracing::debug!("draining direct writes on close");
         } else {
-            tracing::info!(reason, "direct_fallback");
+            tracing::info!(reason, stage, check_from_other_port, "direct_fallback");
         }
     }
 

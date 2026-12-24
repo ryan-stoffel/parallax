@@ -4,7 +4,7 @@
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use data_encoding::BASE64URL_NOPAD;
@@ -21,6 +21,7 @@ use tokio::time::timeout;
 
 const NAME: &str = "direct.parallax.invalid";
 const ALPN: &[u8] = b"plxd-direct-v1";
+const MIN_MAPPED_PORT: u16 = 1024;
 const MIN_PROBE_PORT: u16 = 10_240;
 const PROBES: u32 = 5;
 const INTERVAL: Duration = Duration::from_millis(250);
@@ -35,7 +36,41 @@ pub(super) struct Offer {
     check: [u8; 16],
 }
 
+// Only fixed stage labels and a flag survive cancellation or a timeout.
+// Never retain packet data, endpoints or errors for logging.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Snapshot {
+    pub(super) stage: Option<&'static str>,
+    pub(super) check_from_other_port: Option<bool>,
+}
+
+#[derive(Default)]
+pub(super) struct Progress(Mutex<Snapshot>);
+
+impl Progress {
+    pub(super) fn mark(&self, stage: &'static str) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).stage = Some(stage);
+    }
+
+    pub(super) fn snapshot(&self) -> Snapshot {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ignored(&self, peer: &Offer, source: SocketAddr, packet: &[u8]) {
+        if source.ip() == *peer.address.ip()
+            && source.port() != peer.address.port()
+            && packet == peer.check
+        {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .check_from_other_port = Some(true);
+        }
+    }
+}
+
 pub(super) struct Attempt {
+    progress: Arc<Progress>,
     socket: UdpSocket,
     low_port: bool,
     certificate: CertificateDer<'static>,
@@ -57,7 +92,7 @@ fn public(ip: Ipv4Addr) -> bool {
 }
 
 fn candidate(address: SocketAddrV4) -> io::Result<SocketAddrV4> {
-    if address.port() < 1024 {
+    if address.port() < MIN_MAPPED_PORT {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     #[cfg(any(test, feature = "fake-backend"))]
@@ -70,7 +105,12 @@ fn candidate(address: SocketAddrV4) -> io::Result<SocketAddrV4> {
     Ok(address)
 }
 
-async fn binding(socket: &UdpSocket, server: SocketAddr) -> io::Result<SocketAddrV4> {
+async fn binding(
+    socket: &UdpSocket,
+    server: SocketAddr,
+    progress: &Progress,
+) -> io::Result<SocketAddrV4> {
+    progress.mark("stun");
     let request = Message::builder_request(BINDING, MessageWriteVec::new()).finish();
     let id = Message::from_bytes(&request)
         .map_err(io::Error::other)?
@@ -93,11 +133,17 @@ async fn binding(socket: &UdpSocket, server: SocketAddr) -> io::Result<SocketAdd
                 {
                     continue;
                 }
+                progress.mark("mapping");
                 let mapped = msg
                     .attribute::<XorMappedAddress>()
                     .map_err(io::Error::other)?;
                 return match mapped.addr(id) {
-                    SocketAddr::V4(address) => candidate(address),
+                    SocketAddr::V4(address) => {
+                        if address.port() < MIN_MAPPED_PORT {
+                            progress.mark("mapping_port");
+                        }
+                        candidate(address)
+                    }
                     SocketAddr::V6(_) => Err(io::ErrorKind::InvalidData.into()),
                 };
             }
@@ -106,29 +152,44 @@ async fn binding(socket: &UdpSocket, server: SocketAddr) -> io::Result<SocketAdd
             return result;
         }
     }
+    progress.mark("stun_timeout");
     Err(io::ErrorKind::TimedOut.into())
 }
 
-async fn discover() -> io::Result<(UdpSocket, SocketAddrV4)> {
+async fn discover(progress: &Progress) -> io::Result<(UdpSocket, SocketAddrV4)> {
     #[cfg(any(test, feature = "fake-backend"))]
     if loopback() {
-        return local_binding().await;
+        progress.mark("socket");
+        return local_binding(progress).await;
     }
+    progress.mark("dns");
     let server = tokio::net::lookup_host(("stun.cloudflare.com", 3478))
         .await?
         .find(|s| matches!(s.ip(), std::net::IpAddr::V4(ip) if public(ip)))
         .ok_or(io::ErrorKind::AddrNotAvailable)?;
+    progress.mark("socket");
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
-    let address = binding(&socket, server).await?;
+    let address = binding(&socket, server, progress).await?;
     Ok((socket, address))
 }
 
-pub(super) async fn gather() -> io::Result<(Attempt, Offer)> {
-    let (socket, address) = timeout(Duration::from_secs(3), discover()).await??;
-    offer(socket, address)
+pub(super) async fn gather(progress: Arc<Progress>) -> io::Result<(Attempt, Offer)> {
+    let (socket, address) = timeout(Duration::from_secs(3), discover(&progress))
+        .await
+        .inspect_err(|_| {
+            if progress.snapshot().stage == Some("stun") {
+                progress.mark("stun_timeout");
+            }
+        })??;
+    progress.mark("local_setup");
+    offer(socket, address, progress)
 }
 
-fn offer(socket: UdpSocket, address: SocketAddrV4) -> io::Result<(Attempt, Offer)> {
+fn offer(
+    socket: UdpSocket,
+    address: SocketAddrV4,
+    progress: Arc<Progress>,
+) -> io::Result<(Attempt, Offer)> {
     let cert = rcgen::generate_simple_self_signed(vec![NAME.into()]).map_err(io::Error::other)?;
     let certificate = CertificateDer::from(cert.cert);
     let key = PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
@@ -141,6 +202,7 @@ fn offer(socket: UdpSocket, address: SocketAddrV4) -> io::Result<(Attempt, Offer
     };
     Ok((
         Attempt {
+            progress,
             socket,
             low_port: address.port() < MIN_PROBE_PORT,
             certificate,
@@ -161,6 +223,7 @@ impl Attempt {
     // A lower port can only receive replies. Even the sender of a valid offer
     // must receive our fresh challenge on that socket before we start QUIC.
     async fn answer_low(&self, peer: &Offer) -> io::Result<()> {
+        self.progress.mark("wait_probe");
         let key = proof_key(&peer.check, &self.check);
         let mut challenge = [0; 16];
         getrandom::fill(&mut challenge).map_err(io::Error::other)?;
@@ -169,11 +232,13 @@ impl Attempt {
         loop {
             let (n, source) = self.socket.recv_from(&mut buf).await?;
             if source != SocketAddr::V4(peer.address) {
+                self.progress.ignored(peer, source, &buf[..n]);
                 continue;
             }
             if buf[..n] == peer.check && replies < PROBES {
                 self.socket.send_to(&challenge, source).await?;
                 replies += 1;
+                self.progress.mark("wait_proof");
             } else if replies > 0 && n == 32 && hmac::verify(&key, &challenge, &buf[..n]).is_ok() {
                 // Two copies tolerate one lost reply and fit the 32-byte proof.
                 for _ in 0..2 {
@@ -187,6 +252,7 @@ impl Attempt {
     async fn punch(&self, peer: &Offer) -> io::Result<()> {
         if peer.address.port() < MIN_PROBE_PORT {
             if self.low_port {
+                self.progress.mark("both_low");
                 return Err(io::ErrorKind::InvalidInput.into());
             }
             // Our offer may still be in transit. Let connect's deadline bound the wait.
@@ -195,6 +261,11 @@ impl Attempt {
         // The lower port initiates. Only answer one challenge per probe, and
         // require the high side's original check after we send a proof.
         let mut buf = [0; 1500];
+        self.progress.mark(if self.low_port {
+            "wait_challenge"
+        } else {
+            "probe"
+        });
         let mut proof_sent = false;
         for _ in 0..PROBES {
             self.socket.send_to(&self.check, peer.address).await?;
@@ -203,6 +274,7 @@ impl Attempt {
                 loop {
                     let (n, source) = self.socket.recv_from(&mut buf).await?;
                     if source != SocketAddr::V4(peer.address) || n != 16 {
+                        self.progress.ignored(peer, source, &buf[..n]);
                         continue;
                     }
                     if buf[..n] == peer.check {
@@ -215,6 +287,7 @@ impl Attempt {
                         self.socket.send_to(proof.as_ref(), source).await?;
                         answered = true;
                         proof_sent = true;
+                        self.progress.mark("wait_proof_reply");
                     }
                 }
             };
@@ -239,6 +312,7 @@ impl Attempt {
     }
 
     async fn open(self, peer: Offer, host: bool) -> io::Result<Direct> {
+        self.progress.mark("offer");
         let address = SocketAddr::V4(candidate(peer.address)?);
         let expected = CertificateDer::from(
             BASE64URL_NOPAD
@@ -249,6 +323,7 @@ impl Attempt {
         roots.add(expected.clone()).map_err(io::Error::other)?;
         self.punch(&peer).await?;
 
+        self.progress.mark("quic_setup");
         let mut transport = TransportConfig::default();
         transport
             .max_concurrent_uni_streams(0u8.into())
@@ -279,12 +354,14 @@ impl Attempt {
                 .max_incoming(1)
                 .transport_config(Arc::new(transport));
             endpoint.set_server_config(Some(server));
+            self.progress.mark("quic_incoming");
             loop {
                 let incoming = endpoint
                     .accept()
                     .await
                     .ok_or(io::ErrorKind::ConnectionAborted)?;
                 if incoming.remote_address() == address {
+                    self.progress.mark("quic_handshake");
                     let accepted = incoming.accept()?;
                     endpoint.set_server_config(None);
                     break accepted.await?;
@@ -300,6 +377,7 @@ impl Attempt {
             let crypto = QuicClientConfig::try_from(tls).map_err(io::Error::other)?;
             let mut client = quinn::ClientConfig::new(Arc::new(crypto));
             client.transport_config(Arc::new(transport));
+            self.progress.mark("quic_handshake");
             endpoint
                 .connect_with(client, address, NAME)
                 .map_err(io::Error::other)?
@@ -307,6 +385,7 @@ impl Attempt {
         };
 
         // Even a chain signed by the advertised key must not replace the exact leaf.
+        self.progress.mark("quic_identity");
         let identity = connection
             .peer_identity()
             .and_then(|id| id.downcast::<Vec<CertificateDer<'static>>>().ok())
@@ -314,6 +393,7 @@ impl Attempt {
         if identity.as_slice() != [expected] || connection.remote_address() != address {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        self.progress.mark("quic_confirmation");
         let (send, recv) = if host {
             connection.accept_bi().await?
         } else {
@@ -336,7 +416,7 @@ fn loopback() -> bool {
 }
 
 #[cfg(any(test, feature = "fake-backend"))]
-async fn local_binding() -> io::Result<(UdpSocket, SocketAddrV4)> {
+async fn local_binding(progress: &Progress) -> io::Result<(UdpSocket, SocketAddrV4)> {
     use stun_types::message::MessageWriteExt;
     let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -354,7 +434,7 @@ async fn local_binding() -> io::Result<(UdpSocket, SocketAddrV4)> {
         server.send_to(&reply.finish(), source).await?;
         Ok(())
     };
-    let ((), address) = tokio::try_join!(serve, binding(&socket, server.local_addr()?))?;
+    let ((), address) = tokio::try_join!(serve, binding(&socket, server.local_addr()?, progress))?;
     Ok((socket, address))
 }
 
@@ -404,7 +484,22 @@ mod tests {
         let SocketAddr::V4(address) = socket.local_addr().unwrap() else {
             unreachable!()
         };
-        offer(socket, candidate(address).unwrap()).unwrap()
+        offer(socket, candidate(address).unwrap(), Arc::default()).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn distinguishes_silent_stun_from_unanswered_direct_checks() {
+        let (low, _) = mapping(9000..MIN_PROBE_PORT).await;
+        let (high, higher) = mapping(MIN_PROBE_PORT..12_000).await;
+        let server = high.socket.local_addr().unwrap();
+        let progress = Arc::clone(&low.progress);
+        let err = binding(&low.socket, server, &progress).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(progress.snapshot().stage, Some("stun_timeout"));
+
+        assert!(low.connect(higher, true).await.is_err());
+        assert_eq!(progress.snapshot().stage, Some("wait_challenge"));
+        assert_eq!(progress.snapshot().check_from_other_port, None);
     }
 
     #[tokio::test]
@@ -429,6 +524,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rejected.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(other.progress.snapshot().stage, Some("both_low"));
         let probe = async {
             low.socket.connect(higher.address).await.unwrap();
             other.socket.connect(higher.address).await.unwrap();
@@ -476,6 +572,7 @@ mod tests {
         .await
         .unwrap();
         result.unwrap();
+        assert_eq!(high.progress.snapshot().check_from_other_port, Some(true));
     }
 
     // Each device sends to the other NAT's public socket. Forward from the sender's
@@ -512,8 +609,8 @@ mod tests {
 
     #[tokio::test]
     async fn punches_two_nat_filters_then_recovers_a_heartbeat_after_one_way_loss() {
-        let (host, mut host_offer) = gather().await.unwrap();
-        let (client, mut client_offer) = gather().await.unwrap();
+        let (host, mut host_offer) = gather(Arc::default()).await.unwrap();
+        let (client, mut client_offer) = gather(Arc::default()).await.unwrap();
         let inside = [host_offer.address, client_offer.address];
         let bind = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
         let outside = [bind().await.unwrap(), bind().await.unwrap()];
@@ -585,20 +682,23 @@ mod tests {
     #[tokio::test]
     async fn either_mismatched_identity_prevents_the_switch() {
         for replace_host in [true, false] {
-            let (host, mut host_offer) = gather().await.unwrap();
-            let (client, mut client_offer) = gather().await.unwrap();
-            let (_, other) = gather().await.unwrap();
+            let (host, mut host_offer) = gather(Arc::default()).await.unwrap();
+            let (client, mut client_offer) = gather(Arc::default()).await.unwrap();
+            let (_, other) = gather(Arc::default()).await.unwrap();
             let forged = if replace_host {
                 &mut host_offer
             } else {
                 &mut client_offer
             };
             forged.certificate = other.certificate;
+            let verifier = if replace_host { &client } else { &host };
+            let progress = Arc::clone(&verifier.progress);
             let (host, client) = tokio::join!(
                 host.connect(client_offer, true),
                 client.connect(host_offer, false)
             );
             assert!(host.is_err() && client.is_err());
+            assert_eq!(progress.snapshot().stage, Some("quic_handshake"));
         }
     }
 }
