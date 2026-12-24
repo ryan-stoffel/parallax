@@ -204,6 +204,14 @@ export function ModelMenu({
   const kindOfInstance = (id: Provider) => instance(id)?.kind ?? id;
   const shared = (id: Provider) =>
     listed.some((other) => other !== id && kindOfInstance(other) === kindOfInstance(id));
+  // Whose that is, as short as its account choice, so the model's name keeps its room. A hub's says
+  // which hub.
+  const whose = (id: Provider) => {
+    const found = instance(id);
+    return found && !found.hub
+      ? uniqueChoiceName(found, (groups.get(groupOf(found)) ?? []).map(instance))
+      : nameOf(id);
+  };
   const choices = mixed ? [] : (groups.get(tab) ?? []);
   const accounts = mixed ? [] : accountsOf(account);
   const accountText = ({ email, plan }: Account) => (
@@ -422,8 +430,11 @@ export function ModelMenu({
                       </span>
                     )}
                     {mixed && shared(m.provider) && (
-                      <span className="ml-auto min-w-8 shrink-[4] truncate text-meta text-faint-foreground">
-                        {nameOf(m.provider)}
+                      <span
+                        title={nameOf(m.provider)}
+                        className="ml-auto min-w-8 shrink-[4] truncate text-meta text-faint-foreground"
+                      >
+                        {whose(m.provider)}
                       </span>
                     )}
                   </button>

@@ -440,6 +440,11 @@ test("favorites and search say whose a model is when its provider has several ac
   ).toEqual(["opus"]);
   search("gpt-b");
   expect(document.querySelector('ul [role="menuitemradio"]')!.textContent).toBe("gpt-bWork");
+  // One named by its email goes by what's before the @, as its choice does, with the rest on hover.
+  search("gpt-a");
+  const whose = document.querySelector('ul [role="menuitemradio"] > span:last-of-type')!;
+  expect(whose.textContent).toBe("personal");
+  expect(whose.getAttribute("title")).toBe("personal@example.test");
   // A provider's button ends the search.
   act(() => button("Claude")!.click());
   expect(listed()).toEqual(["opus"]);
