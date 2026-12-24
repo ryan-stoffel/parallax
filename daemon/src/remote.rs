@@ -40,7 +40,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use data_encoding::BASE64URL_NOPAD;
-use futures_util::{SinkExt as _, StreamExt as _};
+use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
 use parallax_pin::thumbprint;
 // The pin check, shared with the browser's TLS (0108).
 pub use parallax_pin::{Pin, fingerprint, key_id};
@@ -59,8 +59,8 @@ use tokio::io::{
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{self, Message};
 
 mod tickets;
 
@@ -2269,10 +2269,27 @@ pub async fn probe(routes: &[String], in_order: bool, pin: &Pin) -> Result<Strin
     race(routes, in_order, pin).await.map(|(route, ..)| route)
 }
 
+/// Negotiated only on the pinned WebSocket, never on the outer relay connection.
+pub(crate) const DIRECT_HEADER: &str = "x-parallax-direct";
+
+/// Both the calling dial and plxd can opt out. An unreadable setting is a refusal.
+pub(crate) fn direct_enabled(data_dir: &Path) -> bool {
+    std::env::var_os("PLXD_DISABLE_DIRECT").is_none()
+        && matches!(fs::symlink_metadata(data_dir.join("disable-direct")), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
+fn wants_direct(route: &str) -> bool {
+    crate::local_dial::current().is_some_and(|scope| scope.wants_direct(route))
+}
+
+type Socket = WebSocketStream<TlsStream<crate::relay::Stream>>;
+
 /// A host's `/ws`, opened, and the route it went over.
 pub struct Dialed {
     /// The WebSocket.
-    pub socket: WebSocketStream<TlsStream<crate::relay::Stream>>,
+    pub socket: Socket,
+    /// Both endpoints agreed to try a direct path inside this pinned session.
+    pub(crate) direct: bool,
     /// The route that answered first.
     pub route: String,
 }
@@ -2556,7 +2573,7 @@ async fn dial_pinned<I: AsyncRead + Unpin>(
         crate::connect_timing::mark("ws_upgrade_start");
         Ok((upgrade(&route, tls, token, &key, &early).await?, lines))
     };
-    let socket = match tokio::time::timeout(REQUEST_TIMEOUT, answered)
+    let (socket, accepted) = match tokio::time::timeout(REQUEST_TIMEOUT, answered)
         .await
         .map_err(|_| timed_out(&route))?
     {
@@ -2564,7 +2581,7 @@ async fn dial_pinned<I: AsyncRead + Unpin>(
         // A refused upgrade's frames were dropped unread, so their lines stay in `input`.
         Err(Error::Refused) => {
             let ticketed = tokio::time::timeout(REQUEST_TIMEOUT, dial_at(&route, pin, token, &key));
-            ticketed.await.map_err(|_| timed_out(&route))??
+            (ticketed.await.map_err(|_| timed_out(&route))??, false)
         }
         other => {
             let (socket, lines) = other?;
@@ -2573,7 +2590,12 @@ async fn dial_pinned<I: AsyncRead + Unpin>(
         }
     };
     crate::connect_timing::mark("ws_upgrade_ready");
-    Ok(Dialed { socket, route })
+    let direct = accepted && matches!(pin, Pin::HostId(_)) && wants_direct(&route);
+    Ok(Dialed {
+        socket,
+        direct,
+        route,
+    })
 }
 
 /// Opens `/ws` over `tls` with the session `token` and a `DPoP` proof on the upgrade (0091).
@@ -2586,7 +2608,7 @@ async fn upgrade(
     token: &str,
     key: &DpopKey,
     early: &[u8],
-) -> Result<WebSocketStream<TlsStream<crate::relay::Stream>>, Error> {
+) -> Result<(Socket, bool), Error> {
     let (flight, accept) = upgrade_request(route, token, key, early)?;
     tls.write_all(&flight).await?;
     tls.flush().await?;
@@ -2613,6 +2635,9 @@ fn upgrade_request(
     for (name, value) in [("authorization", format!("DPoP {token}")), ("dpop", proof)] {
         headers.insert(name, value.parse().map_err(|_| bad(&"a bad header"))?);
     }
+    if wants_direct(route) {
+        headers.insert(DIRECT_HEADER, "1".parse().expect("static header"));
+    }
     let (mut flight, nonce) = generate_request(request).map_err(|e| bad(&e))?;
     flight.extend_from_slice(early);
     Ok((flight, derive_accept_key(nonce.as_bytes())))
@@ -2623,12 +2648,12 @@ fn upgrade_request(
 async fn read_upgrade(
     mut tls: TlsStream<crate::relay::Stream>,
     accept: &str,
-) -> Result<WebSocketStream<TlsStream<crate::relay::Stream>>, Error> {
+) -> Result<(Socket, bool), Error> {
     use tokio_tungstenite::tungstenite::protocol::Role;
     let bad = |e: &dyn std::fmt::Display| Error::Protocol(format!("the WebSocket failed: {e}"));
     let mut answer = Vec::new();
     let mut chunk = [0; 1024];
-    let length = loop {
+    let (length, direct) = loop {
         let read = tls.read(&mut chunk).await?;
         if read == 0 {
             return Err(bad(&"the host closed the connection"));
@@ -2643,7 +2668,12 @@ async fn read_upgrade(
                         && header.value == accept.as_bytes()
                 });
                 match response.code {
-                    Some(101) if accepted => break length,
+                    Some(101) if accepted => {
+                        let direct = response.headers.iter().any(|header| {
+                            header.name.eq_ignore_ascii_case(DIRECT_HEADER) && header.value == b"1"
+                        });
+                        break (length, direct);
+                    }
                     Some(401) => return Err(Error::Refused),
                     Some(101) => return Err(bad(&"a wrong Sec-WebSocket-Accept")),
                     status => return Err(bad(&format!("HTTP error: {}", status.unwrap_or(0)))),
@@ -2656,7 +2686,10 @@ async fn read_upgrade(
     // What came behind the answer is the socket's first frames.
     let rest = answer.split_off(length);
     let config = Some(websocket_config());
-    Ok(WebSocketStream::from_partially_read(tls, rest, Role::Client, config).await)
+    Ok((
+        WebSocketStream::from_partially_read(tls, rest, Role::Client, config).await,
+        direct,
+    ))
 }
 
 async fn dial_at(
@@ -2759,7 +2792,9 @@ pub async fn peer_socket(
 ) -> Result<WebSocketStream<TlsStream<crate::relay::Stream>>, Error> {
     let route = format!("{RELAY_ROUTE}{host_id}");
     let (tls, _) = tls_over(stream, &Pin::HostId(host_id.to_owned())).await?;
-    upgrade(&route, tls, token, key, &[]).await
+    upgrade(&route, tls, token, key, &[])
+        .await
+        .map(|(socket, _)| socket)
 }
 
 /// Joins `socket` to `plxd dial`'s stdio: each line of `input` goes as a text frame, and each
@@ -2769,13 +2804,11 @@ pub async fn peer_socket(
 /// # Errors
 ///
 /// The streams' errors.
-pub async fn bridge<S, I, O>(
-    socket: WebSocketStream<S>,
-    mut input: Input<I>,
-    mut output: O,
-) -> io::Result<()>
+pub async fn bridge<S, I, O>(socket: S, mut input: Input<I>, mut output: O) -> io::Result<()>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: Stream<Item = Result<Message, tungstenite::Error>>
+        + Sink<Message, Error = tungstenite::Error>
+        + Unpin,
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
 {

@@ -43,6 +43,7 @@ use tracing::debug;
 
 use crate::paths::DataDir;
 use crate::remote::{self, Input};
+use crate::server::{Daemon, remote::access};
 
 /// What `plxd dial` sends first on plxd's socket. A JSON-RPC client's first byte is `{`.
 pub(crate) const PREFACE: &[u8] = b"PLXD-DIAL/1\n";
@@ -77,6 +78,9 @@ struct Request {
     remote: Option<String>,
     #[serde(default)]
     in_order: bool,
+    /// Opt in from the calling process. An older dial never requests address exchange.
+    #[serde(default)]
+    direct: bool,
     /// The relay's URL and the Clerk session `dial` got from the app, for `relay:` routes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<(String, String)>,
@@ -132,6 +136,8 @@ const PROXY_VARIABLES: [&str; 4] = ["https_proxy", "HTTPS_PROXY", "no_proxy", "N
 /// One dial's state inside plxd, for the task that runs it and the tasks it starts. It holds the
 /// relay's token and the proxy's settings, so it has no `Debug`.
 pub(crate) struct Scope {
+    /// The one locally approved host this dial may ask to try a direct path.
+    direct_host: Option<String>,
     relay: Option<(String, String)>,
     proxy: Vec<(String, String)>,
     timings: Option<(Instant, Mutex<Vec<Timing>>)>,
@@ -151,6 +157,7 @@ impl Scope {
         timings: bool,
     ) -> Self {
         Scope {
+            direct_host: None,
             relay,
             proxy,
             timings: timings.then(|| (Instant::now(), Mutex::default())),
@@ -169,6 +176,17 @@ impl Scope {
     /// `dial`'s proxy settings.
     pub(crate) fn proxy(&self) -> &[(String, String)] {
         &self.proxy
+    }
+
+    /// Only the approved host's relay route, never a competing LAN route or a proxy.
+    pub(crate) fn wants_direct(&self, route: &str) -> bool {
+        self.direct_host.as_deref().is_some_and(|id| {
+            route.strip_prefix(remote::RELAY_ROUTE) == Some(id)
+                && self
+                    .relay
+                    .as_ref()
+                    .is_some_and(|(url, _)| crate::relay::unproxied(url))
+        })
     }
 
     /// The relay and Clerk session this dial's `relay:` routes use.
@@ -213,6 +231,15 @@ impl Scope {
                 marks.push((server, name.to_owned(), ms));
             }
         }
+    }
+
+    fn relay_end(&self, route: &str) -> Option<String> {
+        route.strip_prefix(remote::RELAY_ROUTE)?;
+        self.end
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(ToString::to_string)
     }
 
     fn take_timings(&self) -> Vec<Timing> {
@@ -405,31 +432,55 @@ async fn read_line<R: AsyncRead + Unpin>(read: &mut BufReader<R>) -> io::Result<
     Ok(line)
 }
 
-/// plxd's side: runs the dial `plxd dial` asks for on `stream`, which sent [`PREFACE`], and
-/// carries its connection until either end closes or `stop`.
-pub(crate) async fn serve<S>(stream: S, data_dir: &Path, stop: CancellationToken)
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let (read, mut write) = tokio::io::split(stream);
-    let mut read = BufReader::new(read);
+async fn receive_request(
+    data_dir: &Path,
+    read: &mut BufReader<impl AsyncRead + Unpin>,
+    write: &mut (impl AsyncWrite + Unpin),
+) -> Option<Request> {
     let hello = Hello {
         dial: 1,
         data_dir: data_dir.to_owned(),
     };
-    if let Err(error) = write_line(&mut write, &hello).await {
-        return debug!(%error, "a dial left before plxd's hello");
+    if let Err(error) = write_line(write, &hello).await {
+        debug!(%error, "a dial left before plxd's hello");
+        return None;
     }
-    let request = match read_line(&mut read).await {
-        Ok(line) => serde_json::from_slice::<Request>(&line),
-        // `dial` found another data folder, and dials itself.
-        Err(_) => return,
-    };
-    let Ok(request) = request else {
-        return debug!("a dial sent a request plxd can't read");
+    // If `dial` found another data folder, it leaves and dials itself.
+    let line = read_line(read).await.ok()?;
+    serde_json::from_slice(&line)
+        .inspect_err(|_| debug!("a dial sent a request plxd can't read"))
+        .ok()
+}
+
+/// plxd's side: runs the dial `plxd dial` asks for on `stream`, which sent [`PREFACE`], and
+/// carries its connection until either end closes or `stop`.
+pub(crate) async fn serve<S>(stream: S, daemon: &Daemon, stop: CancellationToken)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let data_dir = daemon.data_dir.root();
+    let (read, mut write) = tokio::io::split(stream);
+    let mut read = BufReader::new(read);
+    let Some(request) = receive_request(data_dir, &mut read, &mut write).await else {
+        return;
     };
     remote::keep_tickets();
-    let scope = Arc::new(Scope::new(request.relay, request.proxy, request.timings));
+    let mut scope = Scope::new(request.relay, request.proxy, request.timings);
+    let mut watching = None;
+    if request.direct
+        && !request.in_order
+        && let Some(host) = &request.account
+        && request
+            .routes
+            .iter()
+            .any(|route| route.strip_prefix(remote::RELAY_ROUTE) == Some(host))
+        && remote::direct_enabled(data_dir)
+        && let Some(changes) = access::direct_host(daemon, host).await
+    {
+        scope.direct_host = Some(host.clone());
+        watching = Some(access::lost_approval(daemon, host, changes));
+    }
+    let scope = Arc::new(scope);
     let mut input = Input::with_waiting(read, request.lines);
     let (routes, in_order) = (&request.routes, request.in_order);
     let dialed = within(Some(Arc::clone(&scope)), async {
@@ -476,25 +527,23 @@ where
     if write_line(&mut write, &connected).await.is_err() {
         return;
     }
-    let bridged = tokio::select! {
-        bridged = within(Some(Arc::clone(&scope)), remote::bridge(dialed.socket, input, Guarded::new(&mut write))) => bridged,
-        () = stop.cancelled() => Err(io::Error::other("this computer's plxd is stopping")),
+    let direct = dialed.direct.then_some(crate::direct::Role::Client);
+    let socket = crate::direct::adapt(dialed.socket, direct);
+    let revoked = async {
+        if let Some(revoked) = watching {
+            revoked.await;
+        }
     };
-    let relay_end = dialed
-        .route
-        .starts_with(remote::RELAY_ROUTE)
-        .then(|| {
-            scope
-                .end
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        })
-        .flatten();
+    let bridged = tokio::select! {
+        biased;
+        () = stop.cancelled() => Err(io::Error::other("this computer's plxd is stopping")),
+        () = revoked, if dialed.direct => Err(io::Error::other("this computer no longer trusts the host")),
+        bridged = within(Some(Arc::clone(&scope)), remote::bridge(socket, input, Guarded::new(&mut write))) => bridged,
+    };
     let ended = Ended {
         exit: i32::from(bridged.is_err()),
         error: bridged.err().map(|error| error.to_string()),
-        relay_end: relay_end.map(|end| end.to_string()),
+        relay_end: scope.relay_end(&dialed.route),
     };
     let mut last = vec![END];
     last.extend(serde_json::to_vec(&ended).unwrap_or_default());
@@ -550,6 +599,7 @@ pub async fn hand_off<I: AsyncRead + Unpin>(
         account: dial.account.map(str::to_owned),
         remote: dial.remote.map(str::to_owned),
         in_order: dial.in_order,
+        direct: remote::direct_enabled(data_dir.root()),
         relay: std::env::var("PLXD_RELAY_TOKEN")
             .ok()
             .map(|token| (crate::relay::url(), token)),
@@ -695,6 +745,26 @@ mod tests {
     use tokio::io::duplex;
 
     use super::*;
+
+    #[tokio::test]
+    async fn direct_upgrade_is_limited_to_the_approved_route_without_a_proxy() {
+        let check = |proxy, expected| {
+            let relay = ("https://relay.example".to_owned(), String::new());
+            let mut scope = Scope::new(Some(relay), proxy, false);
+            assert!(!scope.wants_direct("relay:verified"));
+            scope.direct_host = Some("verified".to_owned());
+            let scope = Arc::new(scope);
+            within(Some(Arc::clone(&scope)), async move {
+                assert!(!scope.wants_direct("127.0.0.1"));
+                assert!(!scope.wants_direct("relay:listed"));
+                assert_eq!(scope.wants_direct("relay:verified"), expected);
+            })
+        };
+        let proxy = ("HTTPS_PROXY".to_owned(), "http://proxy".to_owned());
+        check(vec![], true).await;
+        check(vec![proxy.clone()], false).await;
+        check(vec![proxy, ("NO_PROXY".to_owned(), "*".to_owned())], true).await;
+    }
 
     #[tokio::test]
     async fn a_hosts_message_cant_end_the_dials_output() {

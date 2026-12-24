@@ -67,6 +67,7 @@ mod context;
 mod delegation;
 mod detect;
 mod devices;
+mod direct;
 mod dispatcher;
 mod event_log;
 pub mod gh_shim;

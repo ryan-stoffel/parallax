@@ -53,6 +53,9 @@ ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "early-data"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# After device approval, STUN finds the UDP address and QUIC authenticates the direct path (0091).
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+stun-types = "2.0.6"
 # Its HTTP requests and base64url. tungstenite already builds both.
 httparse = "1"
 data-encoding = "2"
