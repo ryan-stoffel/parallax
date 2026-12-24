@@ -475,9 +475,13 @@ fn list_folders(input: &str, home: Option<&Path>) -> Result<HostFoldersResult, E
         .map_err(cant)?
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            // `metadata` follows a symbolic link, so a linked folder counts too.
             let path = entry.path();
-            fs::metadata(&path).ok()?.is_dir().then(|| HostFolder {
+            let is_dir = match entry.file_type() {
+                Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+                // Follow links and fall back when the directory entry can't tell us its type.
+                _ => fs::metadata(&path).ok()?.is_dir(),
+            };
+            is_dir.then(|| HostFolder {
                 name: entry.file_name().to_string_lossy().into_owned(),
                 path: path.to_string_lossy().into_owned(),
             })
@@ -1139,8 +1143,31 @@ mod tests {
 
     use parallax_protocol::HostUploadParams;
 
-    use super::{CHUNK_BYTES, MAX_UPLOAD_BYTES, read_upload_at, save_upload};
+    use super::{CHUNK_BYTES, MAX_UPLOAD_BYTES, list_folders, read_upload_at, save_upload};
     use crate::images;
+
+    #[test]
+    fn lists_only_folders_including_links_to_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("Folder")).unwrap();
+        std::fs::write(root.join("file"), b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            symlink("Folder", root.join("alias")).unwrap();
+            symlink("file", root.join("linked-file")).unwrap();
+            symlink("missing", root.join("broken")).unwrap();
+        }
+
+        let listing = list_folders("~", Some(root)).unwrap();
+        let names: Vec<_> = listing.folders.iter().map(|f| f.name.as_str()).collect();
+        #[cfg(unix)]
+        assert_eq!(names, ["alias", "Folder"]);
+        #[cfg(not(unix))]
+        assert_eq!(names, ["Folder"]);
+    }
 
     #[test]
     fn saves_an_upload_under_its_own_name_and_refuses_paths() {
