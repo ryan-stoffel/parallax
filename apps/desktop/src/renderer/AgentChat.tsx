@@ -170,7 +170,7 @@ import {
   type Subagent,
   type Work,
 } from "./transcript";
-import { conversation, type ConversationRow, type TurnSteps } from "./conversation";
+import { conversation, type ConversationRow, type TurnKeys, type TurnSteps } from "./conversation";
 import { DoingRow, NewsRow, StepsButton, ThreadsRow, ThreadsWorking } from "./ConversationRows";
 import { TurnChanges, TurnChangesContext, type TurnChangesTarget } from "./TurnChanges";
 import {
@@ -1374,11 +1374,22 @@ export function TranscriptView({
   const ending = useRef(false);
   // Which tool calls and thoughts are expanded, kept here since rows unmount off screen.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  // Each turn's steps as last drawn (0112), and those of a turn just opened, until they show.
-  const turnSteps = useRef<ReadonlyMap<string, ReadonlySet<string>>>(undefined);
+  // The turns whose steps show (0112), each by the rows it had when it was opened.
+  const [openTurns, setOpenTurns] = useState<readonly ReadonlySet<string>[]>([]);
+  // The turns as last drawn, and the steps of one just opened, until they show.
+  const drawnTurns = useRef<ReadonlyMap<string, TurnKeys>>(undefined);
   const opening = useRef<ReadonlySet<string>>(undefined);
   const toggle = useCallback((key: string, next: boolean) => {
-    if (next) opening.current = turnSteps.current?.get(key);
+    const turn = drawnTurns.current?.get(key);
+    if (turn) {
+      if (next) opening.current = turn.steps;
+      setOpenTurns((prev) =>
+        next
+          ? [...prev, turn.rows]
+          : prev.filter((rows) => !Array.from(turn.rows).some((row) => rows.has(row))),
+      );
+      return;
+    }
     setOpen((prev) => {
       const set = new Set(prev);
       if (next) set.add(key);
@@ -1404,13 +1415,13 @@ export function TranscriptView({
   // nothing in flight, as after a message or a call that finished, or while a reply's text is
   // held back. A message on its way to the agent gets both too, even before the run goes again.
   // The musing goes before any notices after the last row, where the work it stands for will be.
-  const { view, steps, hidden } = useMemo(() => {
+  const { view, steps, turns } = useMemo(() => {
     const all = withoutQuestionCalls(withPlanApprovals(withPlans(rows)));
     const talk = quiet
-      ? conversation(all, !stalled && (going || rows.at(-1)?.kind === "pending"), open)
+      ? conversation(all, !stalled && (going || rows.at(-1)?.kind === "pending"), openTurns)
       : undefined;
     const grouped: ViewRow[] = talk?.rows ?? shownRows(all, toolCalls, going);
-    const done = (view: ViewRow[]) => ({ view, steps: talk?.steps, hidden: talk?.hidden });
+    const done = (view: ViewRow[]) => ({ view, steps: talk?.steps, turns: talk?.turns });
     const tail = grouped.findLastIndex((r) => r.kind !== "notice");
     // A compaction under way shows only while it's what the agent is doing.
     const shown = grouped.filter(
@@ -1459,7 +1470,7 @@ export function TranscriptView({
     const since = shown[prompt]?.kind === "user" ? (shown[prompt] as Item).at : undefined;
     if (prompt >= 0) shown.splice(prompt + 1, 0, { kind: "working", key: "working", since });
     return done(shown);
-  }, [rows, going, stalled, streaming, toolCalls, quiet, threadsWorking, threadsAsking, open]);
+  }, [rows, going, stalled, streaming, toolCalls, quiet, threadsWorking, threadsAsking, openTurns]);
   // The work the agent is doing now: the last row's, while a call in it runs.
   const tail = view.findLastIndex((r) => r.kind !== "notice" && r.kind !== "musing");
   const tailRow = view[tail];
@@ -1569,7 +1580,7 @@ export function TranscriptView({
   useLayoutEffect(() => {
     const opened = opening.current;
     opening.current = undefined;
-    turnSteps.current = hidden;
+    drawnTurns.current = turns;
     drawn.current = view;
     if (!opened?.size) return;
     // Once they're measured, and the list has settled around them. A reply that streams in before
@@ -1593,7 +1604,7 @@ export function TranscriptView({
       scrolled(true);
       virtualizer.scrollToIndex(at[0]!, { align: "start" });
     });
-  }, [view, hidden, virtualizer, docked]);
+  }, [view, turns, virtualizer, docked]);
   const jump = (prompt: Prompt) => {
     ending.current = false;
     virtualizer.scrollToIndex(prompt.index, { align: "start" });

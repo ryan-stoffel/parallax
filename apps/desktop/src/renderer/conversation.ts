@@ -34,6 +34,12 @@ export interface TurnSteps {
   open: boolean;
 }
 
+/** The keys of a turn's rows, and of those that are its steps. */
+export interface TurnKeys {
+  rows: ReadonlySet<string>;
+  steps: ReadonlySet<string>;
+}
+
 type Row = { kind: string; key: string; at?: string };
 
 // What an agent does on its way to an answer. Its earlier messages in the turn are steps too.
@@ -104,18 +110,20 @@ export function newsOf(message: string | null): NamedThread[] {
  * An orchestrator's transcript as its conversation. Each turn keeps its prompt, what the agent
  * presented, what went wrong, and its answer, its last message. A turn still `going` shows its
  * latest message, as that's the answer so far. The threads it started show as one `threads` row,
- * and while it goes, a `doing` row ends it. A turn whose key is in `opened` shows whole. With the
- * rows come the steps left out, by the key of the answer that offers them, and the keys of each
- * turn's steps, by the turn's.
+ * and while it goes, a `doing` row ends it. A turn in `opened` shows whole. With the rows come the
+ * steps left out, by the key of the answer that offers them, and each turn's keys, by its own.
+ *
+ * `opened` has the keys of the rows each opened turn had then, and any one of them finds it: an
+ * older page may put rows before the first, or change its key where the page before cut it in two.
  */
 export function conversation<R extends Row>(
   rows: readonly (Item | R)[],
   going: boolean,
-  opened: ReadonlySet<string> = new Set(),
+  opened: readonly ReadonlySet<string>[] = [],
 ): {
   rows: (Item | R | Work | ConversationRow)[];
   steps: ReadonlyMap<string, TurnSteps>;
-  hidden: ReadonlyMap<string, ReadonlySet<string>>;
+  turns: ReadonlyMap<string, TurnKeys>;
 } {
   const turns: (Item | R)[][] = [];
   for (const row of rows) {
@@ -123,19 +131,19 @@ export function conversation<R extends Row>(
     else turns.at(-1)!.push(row);
   }
   const left = new Map<string, TurnSteps>();
-  const hidden = new Map<string, ReadonlySet<string>>();
+  const keys = new Map<string, TurnKeys>();
   const out = turns.flatMap((turn, i) =>
-    turnRows(turn, going && i === turns.length - 1, opened, left, hidden),
+    turnRows(turn, going && i === turns.length - 1, opened, left, keys),
   );
-  return { rows: out, steps: left, hidden };
+  return { rows: out, steps: left, turns: keys };
 }
 
 function turnRows<R extends Row>(
   turn: (Item | R)[],
   going: boolean,
-  opened: ReadonlySet<string>,
+  opened: readonly ReadonlySet<string>[],
   left: Map<string, TurnSteps>,
-  hiddenBy: Map<string, ReadonlySet<string>>,
+  keys: Map<string, TurnKeys>,
 ): (Item | R | Work | ConversationRow)[] {
   const first = turn[0]!;
   const prompted = first.kind === "user" || first.kind === "pending";
@@ -151,15 +159,15 @@ function turnRows<R extends Row>(
       (is(row, "approval") && !!row.resolved) ||
       (row === first && news.length > 0),
   );
-  // An older page may give a turn cut off at the top a new first row, so it stays open by the one it
-  // was opened by.
-  const opener = opened.size ? turn.find((row) => opened.has(`turn:${row.key}`)) : undefined;
   const own: TurnSteps = {
-    turn: `turn:${(opener ?? first).key}`,
+    turn: `turn:${first.key}`,
     count: hidden.length,
-    open: !!opener,
+    open: opened.some((rows) => turn.some((row) => rows.has(row.key))),
   };
-  hiddenBy.set(own.turn, new Set(hidden.map((row) => row.key)));
+  keys.set(own.turn, {
+    rows: new Set(turn.map((row) => row.key)),
+    steps: new Set(hidden.map((row) => row.key)),
+  });
   const out: (Item | R | Work | ConversationRow)[] = [];
   if (prompted) {
     if (is(first, "user") && news.length && !own.open)
@@ -192,7 +200,11 @@ function turnRows<R extends Row>(
   } else if (hidden.length) {
     // An answer cut off by a stop has no line to offer them on.
     if (answer && !(is(answer, "assistant") && answer.partial)) left.set(answer.key, own);
-    else out.push({ kind: "steps", key: `${own.turn}:steps`, steps: own, at: turn.at(-1)!.at });
+    else {
+      // By its last row, as an older page may change its first.
+      const last = turn.at(-1)!;
+      out.push({ kind: "steps", key: `${last.key}:steps`, steps: own, at: last.at });
+    }
   }
   return out;
 }

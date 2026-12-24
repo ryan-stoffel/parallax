@@ -14,6 +14,7 @@ import type {
   WatchParams,
 } from "../preload/bridge";
 import type {
+  AgentOutputItem,
   AgentRun,
   AgentToolStatus,
   LoggedEvent,
@@ -28,7 +29,7 @@ import { Notifications } from "./notifications";
 import { chatDefaults, setBehaviorPrefs, setChatPrefs, type BehaviorPrefs } from "./prefs";
 import { ThreadLinksContext } from "./threadContext";
 import { emptyThreads, type ThreadsState } from "./threads";
-import type { Item } from "./transcript";
+import { emptyTranscript, rebuild, type Item } from "./transcript";
 import { fakeWatch } from "./fakeWatch";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -1389,6 +1390,84 @@ test("a going turn's steps scroll into view though its next one arrives with the
     expect(scrollTo.mock.calls.map(([to]) => to).findLast((to) => to.behavior)?.top).toBe(at);
     act(() => unmount());
   }
+});
+
+test("a turn stays open or closed as history around it loads, wherever a page cuts it (PLX-1765)", () => {
+  window.parallax = connecting;
+  const outputs: AgentOutputItem[] = [
+    { kind: "turnStarted", turnId: "t-1", text: "Ship it" },
+    { kind: "toolCall", callId: "c1", name: "Bash", input: { command: "ls" } },
+    { kind: "toolResult", callId: "c1", status: "ok", output: "src" },
+    { kind: "textDelta", text: "Let me " },
+    { kind: "textDelta", text: "look." },
+    { kind: "text", text: "Let me look." },
+    { kind: "toolCall", callId: "c2", name: "Bash", input: { command: "pwd" } },
+    { kind: "toolResult", callId: "c2", status: "ok", output: "/src" },
+    { kind: "text", text: "It's out." },
+  ];
+  const events = outputs.map((item, seq) => ({
+    seq,
+    time: "",
+    event: { kind: "agent.output", runId, items: [item] },
+  })) as LoggedEvent[];
+  // The page that starts at `from`, built as the app builds one.
+  const page = (from: number) => (
+    <TranscriptView
+      rows={rebuild(emptyTranscript, events.slice(from), runId).items}
+      sent={new Map()}
+      live={false}
+      orchestrator
+    />
+  );
+  const button = () =>
+    [...document.querySelectorAll<HTMLElement>("[role='log'] button[aria-expanded]")].find((b) =>
+      /steps?$/.test(b.textContent ?? ""),
+    )!;
+  const open = () => button().getAttribute("aria-expanded") === "true";
+  // Every cut that leaves the turn a step, down to the last result.
+  for (let from = 1; from < events.length - 1; from++) {
+    const root = render(page(from));
+    act(() => button().click());
+    expect(open(), `opened, cut at ${from}`).toBe(true);
+    act(() => root.render(page(0)));
+    expect(open(), `with the page before ${from}`).toBe(true);
+    // A reconnect may load only its end again.
+    act(() => root.render(page(from)));
+    expect(open(), `cut at ${from} again`).toBe(true);
+    // One click closes it, for good.
+    act(() => button().click());
+    expect(open(), `closed, cut at ${from}`).toBe(false);
+    act(() => root.render(page(0)));
+    expect(open(), `closed, with the page before ${from}`).toBe(false);
+    // So does one opened with all of it loaded, and closed with only its end.
+    act(() => button().click());
+    act(() => root.render(page(from)));
+    expect(open(), `opened whole, cut at ${from}`).toBe(true);
+    act(() => button().click());
+    act(() => root.render(page(0)));
+    expect(open(), `opened whole, closed at ${from}`).toBe(false);
+    act(() => unmount());
+  }
+});
+
+test("closing a stopped turn's steps keeps the focus, though an older page loaded since (PLX-1765)", () => {
+  window.parallax = connecting;
+  const loaded = [
+    { kind: "tool", key: "c", callId: "c", name: "Bash", input: {}, status: "ok" },
+    { kind: "end", key: "e", outcome: { status: "cancelled" } },
+  ] as unknown as Item[];
+  const show = (rows: Item[]) => (
+    <TranscriptView rows={rows} sent={new Map()} live={false} orchestrator />
+  );
+  const root = render(show(loaded));
+  const button = document.querySelector<HTMLElement>("[role='log'] button[aria-expanded]")!;
+  act(() => button.focus());
+  act(() => button.click());
+  act(() => root.render(show([{ kind: "user", key: "p", text: "Ship it" }, ...loaded])));
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  act(() => button.click());
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(button);
 });
 
 test("opening a line of work leaves the list where it is as a row streams in (PLX-1765)", async () => {

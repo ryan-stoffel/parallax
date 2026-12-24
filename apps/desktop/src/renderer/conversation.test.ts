@@ -70,7 +70,7 @@ test("an opened turn shows its steps in order, and the others stay folded", () =
     call("grep", "Grep"),
     said("second"),
   ];
-  const { rows, steps } = conversation(turns, false, new Set(["turn:two"]));
+  const { rows, steps } = conversation(turns, false, [new Set(["two", "grep", "second"])]);
   expect(shape(rows)).toEqual([
     "user one",
     "assistant first",
@@ -82,19 +82,28 @@ test("an opened turn shows its steps in order, and the others stay folded", () =
   expect(steps.get("second")?.open).toBe(true);
 });
 
-test("a turn opened where the loaded history cut it off stays open once an older page loads", () => {
-  const loaded = [call("grep", "Grep"), said("answer")];
-  const opened = new Set(["turn:grep"]);
+test("an opened turn is found by any of the rows it had, as an older page changes its first", () => {
+  const loaded = [call("result", "Grep"), said("answer")];
+  const { turns } = conversation(loaded, false);
+  expect(turns).toEqual(
+    new Map([["turn:result", { rows: new Set(["result", "answer"]), steps: new Set(["result"]) }]]),
+  );
+  const opened = [turns.get("turn:result")!.rows];
   expect(conversation(loaded, false, opened).steps.get("answer")?.open).toBe(true);
-  const { rows, steps, hidden } = conversation(
-    [user("ask"), call("read", "Read"), ...loaded],
+  // With its call loaded, the result is part of the call's row.
+  const { rows, steps } = conversation(
+    [user("before"), said("done"), user("ask"), call("grep", "Grep"), said("answer")],
     false,
     opened,
   );
-  // It closes by the key it was opened by.
-  expect(steps.get("answer")).toEqual({ turn: "turn:grep", count: 2, open: true });
-  expect(hidden).toEqual(new Map([["turn:grep", new Set(["read", "grep"])]]));
-  expect(shape(rows)).toEqual(["user ask", "work work:read", "assistant answer"]);
+  expect(steps.get("answer")).toEqual({ turn: "turn:ask", count: 1, open: true });
+  expect(shape(rows)).toEqual([
+    "user before",
+    "assistant done",
+    "user ask",
+    "work work:grep",
+    "assistant answer",
+  ]);
 });
 
 test("a going turn shows its newest message and ends with what it's doing", () => {
@@ -141,7 +150,7 @@ test("what the user allowed, denied, or answered is a step of its turn", () => {
   const folded = conversation(rows, false);
   expect(shape(folded.rows)).toEqual(["user ask", "assistant answer"]);
   expect(folded.steps.get("answer")).toMatchObject({ count: 2 });
-  expect(shape(conversation(rows, false, new Set(["turn:ask"])).rows)).toEqual([
+  expect(shape(conversation(rows, false, [new Set(["ask"])]).rows)).toEqual([
     "user ask",
     "approval deny",
     "approval which",
@@ -158,7 +167,7 @@ test("a turn that failed or stopped says so, and keeps its steps within reach", 
     ],
     false,
   );
-  expect(shape(rows)).toEqual(["user ask", "end end", "steps turn:ask:steps"]);
+  expect(shape(rows)).toEqual(["user ask", "end end", "steps end:steps"]);
   // An answer the stop cut off has no line of its own to offer them on.
   const cut = conversation(
     [
@@ -169,12 +178,7 @@ test("a turn that failed or stopped says so, and keeps its steps within reach", 
     ],
     false,
   );
-  expect(shape(cut.rows)).toEqual([
-    "user ask",
-    "assistant half",
-    "end end",
-    "steps turn:ask:steps",
-  ]);
+  expect(shape(cut.rows)).toEqual(["user ask", "assistant half", "end end", "steps end:steps"]);
   expect(cut.steps.size).toBe(0);
 });
 
@@ -197,7 +201,7 @@ test("a wake-up reads as its threads' news, in the words plxd sends", () => {
   expect(shape(woken.rows)).toEqual(["news wake", "assistant Merged."]);
   // All plxd said, such as why one failed, is a step away.
   expect(woken.steps.get("Merged.")).toMatchObject({ count: 1 });
-  expect(shape(conversation([wake, said("Merged.")], false, new Set(["turn:wake"])).rows)).toEqual([
+  expect(shape(conversation([wake, said("Merged.")], false, [new Set(["wake"])]).rows)).toEqual([
     "user wake",
     "assistant Merged.",
   ]);
