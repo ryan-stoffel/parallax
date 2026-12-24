@@ -219,9 +219,6 @@ export const registerMessage = (hostId: string, tokenHash: string) =>
  */
 export class HostRelay extends DurableObject<Env> {
   private limits = new Limiter();
-  /** Only a running announce owns its eventual close. After a reset, a pending reservation may
-   *  already have both ends if the publish write was lost (PLX-1551). */
-  private arming = new Set<string>();
   /** Unused tickets, the user each was for, and the mark of the stream each opens. */
   private tickets = new Map<string, { user: string; expires: number; mark?: Mark }>();
   /** Webhooks sent to plxd, waiting for its answer, by delivery id. */
@@ -294,9 +291,9 @@ export class HostRelay extends DurableObject<Env> {
 
   /**
    * A new stream for plxd to join, armed with the hash of the one-time token plxd is sent with
-   * it, and counted as open. A spare waits for the next client. Its id, and a spare's next
-   * standby, come from `minted` (PLX-1623). A marked stream (0108) is never a spare, and a guest's
-   * counts against the guests' streams too.
+   * it, and counted as open. A spare waits for the next client. The spare and an ordinary
+   * client each have their own standby id from `minted`. A marked stream (0108) uses neither,
+   * and a guest's counts against the guests' streams too.
    */
   protected async newStream(user: string, wantSpare: boolean, proofRoute = false, mark?: Mark): Promise<Refusal | { stream: string }> {
     const spare = wantSpare && !mark;
@@ -312,12 +309,20 @@ export class HostRelay extends DurableObject<Env> {
       const minted = (await this.ctx.storage.get<string[]>("minted")) ?? [];
       const fresh = (purpose: string) => minted.shift() ?? this.mintHere(purpose);
       const standby = spare ? await this.nextSpare(fresh) : undefined;
-      const stream = standby?.id ?? fresh("stream");
+      // Keep the spare refill's standby independent of a concurrent client. Consume the
+      // client's standby in the same confirmed write as its slot, even if arm later fails.
+      const clientStandby = !spare && !mark && !proofRoute
+        ? await this.ctx.storage.get<string | null>("clientStandby")
+        : undefined;
+      const stream = standby?.id ?? clientStandby ?? fresh("stream");
       // Only local storage is gated. Hashing and remote arm must allow reports and reconnects.
       streams[stream] = spare ? { pending: true, spare: true } : { pending: true, ...(mark ? { mark } : {}) };
-      // Confirm the slot and the queue together before arm. Rolling back minted could let a
-      // delayed arm overwrite the token of a later stream using the same id.
-      await this.ctx.storage.put({ streams, minted, ...(standby ? { standby: standby.next } : {}) });
+      await this.ctx.storage.put({
+        streams,
+        minted,
+        ...(standby ? { standby: standby.next } : {}),
+        ...(clientStandby ? { clientStandby: null } : {}),
+      });
       return { stream, owner, host, proof };
     });
     if ("error" in reserved) return reserved;
@@ -332,9 +337,8 @@ export class HostRelay extends DurableObject<Env> {
    */
   private async announce(owner: Owner, stream: string, host: WebSocket, proof: number | undefined,
     spare: boolean, proofRoute = false, mark?: Mark): Promise<Refusal | { stream: string }> {
-    this.arming.add(stream);
+    const object = this.streamObject(owner.hostId, stream)!;
     try {
-      const object = this.streamObject(owner.hostId, stream)!;
       const token = randomToken();
       const guest = mark && "guest" in mark ? { guest: mark.guest } : {};
       const transport = await this.armStream(object, { hostId: owner.hostId, stream, tokenHash: await sha256(token), ...guest }, spare, proofRoute);
@@ -344,9 +348,7 @@ export class HostRelay extends DurableObject<Env> {
         // Reconnect, removal, gone or a report may have canceled the reservation during arm.
         if (!current[stream] || currentProof !== proof || !this.host()) return false;
         current[stream] = spare ? { spare: true } : { at: Date.now(), ...(mark ? { mark } : {}) };
-        // The slot and arm are durable. A lost publish leaves a counted, pending stream
-        // that settleStreams checks on reconnect. Keep spare refills and marked streams confirmed.
-        await this.ctx.storage.put<Streams>("streams", current, { allowUnconfirmed: !spare && !mark && !proofRoute });
+        await this.ctx.storage.put<Streams>("streams", current);
         host.send(JSON.stringify({ t: "open", stream, token, ...(spare ? { spare } : {}), ...transport, ...mark }));
         return true;
       });
@@ -361,8 +363,6 @@ export class HostRelay extends DurableObject<Env> {
       await this.streamObject(owner.hostId, stream)?.close(1000, "admission failed");
       await this.forgetStream(stream);
       throw error;
-    } finally {
-      this.arming.delete(stream);
     }
   }
 
@@ -409,13 +409,25 @@ export class HostRelay extends DurableObject<Env> {
 
   /**
    * Ids the Worker minted at plxd's edge after plxd joined one of this host's streams, for later
-   * streams (PLX-1623): [`JOIN_MINTED`] each time, while a stream uses one, so the queue stays full
-   * up to [`MAX_MINTED`]. Only the Worker calls this.
+   * streams (PLX-1623). One of the [`JOIN_MINTED`] ids replenishes a missing client standby
+   * (PLX-1551). Only the Worker calls this.
    */
   async supply(ids: string[]) {
     await this.ctx.blockConcurrencyWhile(async () => {
       if (!(await this.owner())) return;
-      await this.ctx.storage.put("minted", await this.queueMinted(ids));
+      const minted = await this.queueMinted(ids);
+      // A read creates the object without arming it. If it fails, arm can still create it.
+      if (minted.length && !(await this.ctx.storage.get("clientStandby"))) {
+        const clientStandby = minted.pop()!;
+        await this.ctx.storage.put({ minted, clientStandby });
+        this.ctx.waitUntil(
+          this.env.STREAMS.get(this.env.STREAMS.idFromString(clientStandby))
+            .clientJoined()
+            .catch((error) => logError("host.clientStandby", this.context(), error)),
+        );
+      } else {
+        await this.ctx.storage.put("minted", minted);
+      }
     });
   }
 
@@ -447,7 +459,8 @@ export class HostRelay extends DurableObject<Env> {
     const armed = await this.ctx.blockConcurrencyWhile(async () => {
       const streams = await this.streams();
       const closing = ids ?? Object.keys(streams);
-      const armed = closing.filter((id) => !streams[id]?.pending || !this.arming.has(id));
+      // Pending arms own their eventual close, after arm has finished.
+      const armed = closing.filter((id) => !streams[id]?.pending);
       // Nothing is written back when the host was removed meanwhile.
       const listed = closing.filter((id) => id in streams);
       for (const id of listed) delete streams[id];
@@ -489,17 +502,14 @@ export class HostRelay extends DurableObject<Env> {
       ids.map(async (id): Promise<"stays" | "again" | "gone"> => {
         const { spare, pending, at } = streams[id]!;
         const unheard = !listed.has(id) && !spare && !pending && at !== undefined && now - at < JOIN_TIMEOUT;
-        // A lost publish has no timestamp. Only announce it again if its client is actually
-        // waiting (bounded by the stream's join alarm). An abandoned arm must close instead.
-        const interrupted = !listed.has(id) && !spare && pending && !this.arming.has(id);
-        if (!listed.has(id) && !unheard && !interrupted) return "gone";
-        const object = this.streamObject(hostId, id);
-        try {
-          if (await object?.hostJoined()) return listed.has(id) ? "stays" : "gone";
-          if (interrupted && (await object?.clientJoined())) return "again";
-        } catch (error) {
-          logError("host.settleStreams", this.context(), error);
-        }
+        if (!listed.has(id) && !unheard) return "gone";
+        const joined = await this.streamObject(hostId, id)
+          ?.hostJoined()
+          .catch((error) => {
+            logError("host.settleStreams", this.context(), error);
+            return false;
+          });
+        if (joined) return listed.has(id) ? "stays" : "gone";
         return unheard ? "again" : "gone";
       }),
     );
@@ -510,10 +520,7 @@ export class HostRelay extends DurableObject<Env> {
       // Each keeps its mark (0108), which `announce` sends again.
       const again = marked.map((id) => ({ id, mark: current[id]!.mark }));
       for (const { id, mark } of again) current[id] = { pending: true, ...(mark ? { mark } : {}) };
-      // A held stream with plxd joined is live even if its publish was lost.
-      const recovered = pick("stays").filter((id) => current[id]?.pending && !this.arming.has(id));
-      for (const id of recovered) delete current[id]!.pending;
-      if (marked.length || recovered.length) await this.ctx.storage.put<Streams>("streams", current);
+      if (marked.length) await this.ctx.storage.put<Streams>("streams", current);
       return again;
     });
     await this.closeStreams(hostId, 1000, "the host reconnected", pick("gone"));
@@ -710,7 +717,8 @@ export class HostRelay extends DurableObject<Env> {
     this.traffic = undefined;
     this.proof = undefined;
     await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
-    const armed = Object.keys(streams).filter((id) => !streams[id]!.pending || !this.arming.has(id));
+    // Pending arms own their eventual close, after arm has finished.
+    const armed = Object.keys(streams).filter((id) => !streams[id]!.pending);
     return { closed: this.closeObjects(owner.hostId, 4410, "removed", armed) };
   }
 
@@ -1000,7 +1008,8 @@ export class HostRelay extends DurableObject<Env> {
     if (this.removals !== removals) return json(404, { error: "not_registered" });
     // No await between them, so Cloudflare writes them at once.
     await Promise.all([
-      this.ctx.storage.put({ lastProof: time, minted: queued }),
+      // plxd may have moved. Let its next successful join warm an id from its new edge.
+      this.ctx.storage.put({ lastProof: time, minted: queued, clientStandby: null }),
       before ? this.ctx.storage.delete("standby") : undefined,
       guests ? this.ctx.storage.delete("guests") : undefined,
     ]);
@@ -1155,7 +1164,7 @@ export class HostRelay extends DurableObject<Env> {
       // this host's own record counts, so the message can't reach another host's stream.
       const owner = await this.owner();
       const streams = await this.streams();
-      if (streams[parsed.stream]?.pending && this.arming.has(parsed.stream)) {
+      if (streams[parsed.stream]?.pending) {
         await this.forgetStream(parsed.stream);
       } else if (owner && Object.hasOwn(streams, parsed.stream))
         await this.streamObject(owner.hostId, parsed.stream)

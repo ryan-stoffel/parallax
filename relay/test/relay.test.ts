@@ -515,7 +515,7 @@ describe("streams", () => {
       keys: [...(await state.storage.list()).keys()],
       held: state.storage.sql.exec("SELECT count(*) AS n FROM held").one().n,
     }));
-    expect(stored).toEqual({ keys: ["lastProof", "minted", "owner", "streams"], held: 0 });
+    expect(stored).toEqual({ keys: ["clientStandby", "lastProof", "minted", "owner", "streams"], held: 0 });
     expect(Object.keys(await openStreams(host))).toEqual([open.stream]);
 
     client.ws.close(1000);
@@ -1545,6 +1545,77 @@ describe("stream ids minted at plxd's edge (PLX-1623)", () => {
   const queued = (host: Host) =>
     runInDurableObject(object(host), (_: HostRelay, state) => state.storage.get<string[]>("minted"));
 
+  const standby = (host: Host) =>
+    runInDurableObject(object(host), (_, state) => state.storage.get<string | null>("clientStandby"));
+
+  it("warms one empty object after a join and replaces it only after a no-spare client takes it", async () => {
+    const { host, token, control } = await online();
+    const warm = vi.spyOn(StreamRelay.prototype, "clientJoined");
+    try {
+      control.ws.send(JSON.stringify({ t: "spare" }));
+      const spare = JSON.parse((await control.next()) as string) as Open;
+      opened(await join(host, spare));
+      await expect.poll(() => warm.mock.settledResults.length).toBe(1);
+      const id = (await standby(host))!;
+      expect(await queued(host)).not.toContain(id);
+      expect(await runInDurableObject(streamObject(id), async (_, state) => [
+        (await state.storage.list()).size, state.getWebSockets().length, await state.storage.getAlarm(),
+      ])).toEqual([0, 0, null]);
+      const refused = await join(host, { ...spare, stream: id });
+      expect(refused instanceof Response && refused.status).toBe(404);
+
+      await evictDurableObject(object(host));
+      expect(await opened(await connect(host, token)).next()).toBe("ready");
+      expect(await standby(host)).toBe(id);
+      const client = opened(await connect(host, token));
+      const next = JSON.parse((await control.next()) as string) as Open;
+      expect(next.stream).toBe(id);
+      expect(await standby(host)).toBeNull();
+      opened(await join(host, next));
+      expect(await client.next()).toBe("ready");
+      await expect.poll(() => warm.mock.settledResults.length).toBe(2);
+      const replacement = await standby(host);
+      expect(replacement).toBeTruthy();
+      expect(replacement).not.toBe(id);
+    } finally {
+      warm.mockRestore();
+    }
+  });
+
+  it("expires the client standby only on an authenticated reconnect and replenishes from the new edge", async () => {
+    const user = crypto.randomUUID();
+    const { host } = await online(user);
+    const id = streams.newUniqueId().toString();
+    await object(host).supply([id]);
+    const forged = await hostSocket(host, await hostProof(host, await newHost()));
+    expect(forged instanceof Response && forged.status).toBe(401);
+    expect(await standby(host)).toBe(id);
+    await connectHost(host);
+    expect(await standby(host)).toBeNull();
+    const fresh = streams.newUniqueId().toString();
+    await object(host).supply([fresh]);
+    expect(await object(host).open(account(user))).toEqual({ stream: fresh });
+  });
+
+  it("still arms after a failed warmup and keeps the standby away from other users and marked tickets", async () => {
+    const user = crypto.randomUUID();
+    const { host } = await online(user);
+    const id = streams.newUniqueId().toString();
+    const warm = vi.spyOn(StreamRelay.prototype, "clientJoined").mockRejectedValueOnce(new Error("warmup failed"));
+    try {
+      await object(host).supply([id]);
+      await expect.poll(() => warm.mock.settledResults.length).toBe(1);
+      expect(await object(host).open(account("other"))).toEqual({ status: 404, error: "not_found" });
+      const ticket = await object(host).ticket(account(user), true);
+      if ("error" in ticket) throw new Error(ticket.error);
+      const hosted = await object(host).redeem(ticket.ticket);
+      expect(hosted).toMatchObject({ marked: true, stream: expect.not.stringMatching(id) });
+      expect(await object(host).open(account(user))).toEqual({ stream: id });
+    } finally {
+      warm.mockRestore();
+    }
+  });
+
   it("makes spares and standbys from ids minted on plxd's requests, never a client's", async () => {
     const mints = hostMints();
     try {
@@ -1555,9 +1626,9 @@ describe("stream ids minted at plxd's edge (PLX-1623)", () => {
       const spare = JSON.parse((await control.next()) as string) as Open;
       expect(spare).toMatchObject({ spare: true, stream: first });
       expect(await queued(host)).toEqual(rest);
-      // plxd joining it adds more, minted by the Worker plxd joined through.
+      // One id from this join goes to the client standby, the rest to the queue.
       opened(await join(host, spare));
-      await expect.poll(async () => (await queued(host))?.length).toBe(rest.length + JOIN_MINTED);
+      await expect.poll(async () => (await queued(host))?.length).toBe(rest.length + JOIN_MINTED - 1);
       const after = await queued(host);
       // A client taking it adds none.
       opened(await connect(host, token));
@@ -1601,7 +1672,8 @@ describe("stream ids minted at plxd's edge (PLX-1623)", () => {
         const open = await refresh();
         const left = (await queued(host))!.length;
         opened(await join(host, open));
-        await expect.poll(async () => (await queued(host))?.length).toBe(Math.min(left + JOIN_MINTED, MAX_MINTED));
+        const added = refreshes === 0 ? JOIN_MINTED - 1 : JOIN_MINTED;
+        await expect.poll(async () => (await queued(host))?.length).toBe(Math.min(left + added, MAX_MINTED));
       }
       expect(mints.seen).toEqual([]);
       // Unjoined, each refresh spends one and adds none, until the host object mints its own.
@@ -1621,9 +1693,10 @@ describe("stream ids minted at plxd's edge (PLX-1623)", () => {
     const before = (await queued(host))!;
     const refused = await join(host, { ...spare, token: "not-the-token" });
     expect(refused instanceof Response && refused.status).toBe(404);
-    // plxd's own join then adds its ids, and only those: the refused one added none before it.
+    expect(await standby(host)).toBeNull();
+    // Only the successful join supplies ids.
     opened(await join(host, spare));
-    await expect.poll(async () => (await queued(host))?.length).toBe(before.length + JOIN_MINTED);
+    await expect.poll(async () => (await queued(host))?.length).toBe(before.length + JOIN_MINTED - 1);
     expect((await queued(host))!.slice(0, before.length)).toEqual(before);
   });
 
