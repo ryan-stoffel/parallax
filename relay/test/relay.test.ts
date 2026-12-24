@@ -1329,8 +1329,28 @@ describe("streams", () => {
     expect(await openStreams(host)).toEqual({});
   });
 
-  it("keeps through a reconnect only the streams plxd lists whose objects still have its end", async () => {
+  it("lets a listed join finish on its original token across repeated control drops", async () => {
     const { host, token, control } = await online();
+    const client = opened(await connect(host, token));
+    const open = JSON.parse((await control.next()) as string) as Open;
+    const alarm = () => runInDurableObject(streamObject(open.stream), (_, state) => state.storage.getAlarm());
+    const deadline = await alarm();
+    expect(deadline).not.toBeNull();
+    for (let i = 0; i < 2; i++) {
+      const { control: again } = await connectHost(host, [open.stream]);
+      expect(JSON.parse((await again.next()) as string).t).toBe("ready");
+      expect(Object.keys(await openStreams(host))).toEqual([open.stream]);
+      expect(await alarm()).toBe(deadline);
+    }
+    const side = opened(await join(host, open));
+    expect(await client.next()).toBe("ready");
+    expect(await side.next()).toBe("ready");
+    expect(await alarm()).toBeNull();
+  });
+
+  it("drops unlisted streams, empty streams and expired joins on reconnect", async () => {
+    const user = crypto.randomUUID();
+    const { host, token, control } = await online(user);
     const joined = async () => {
       const client = opened(await connect(host, token));
       const open = JSON.parse((await control.next()) as string) as Open;
@@ -1340,10 +1360,18 @@ describe("streams", () => {
       return { client, open, side };
     };
     const [kept, unlisted] = [await joined(), await joined()];
-    // Listed, but its object has no end of plxd's, as after a deploy.
+    // A recent open with neither end left, as after a deploy.
+    const stub = hosts.get(hosts.idFromName(host.id));
+    await stub.open(account(user));
+    const empty = JSON.parse((await control.next()) as string) as Open;
+    // Listed, but plxd's end is absent past the join deadline.
     const lost = opened(await connect(host, token));
     const { stream: lostId } = JSON.parse((await control.next()) as string) as Open;
-    const { control: again } = await connectHost(host, [kept.open.stream, lostId]);
+    const listed = await openStreams(host);
+    await runInDurableObject(stub, (_, state) =>
+      state.storage.put("streams", { ...listed, [lostId]: { at: Date.now() - 31_000 } }),
+    );
+    const { control: again } = await connectHost(host, [kept.open.stream, empty.stream, lostId]);
     expect(JSON.parse((await again.next()) as string)).toEqual({ t: "ready", check: true });
     expect(await unlisted.client.closed).toBe(1000);
     expect(await lost.closed).toBe(1000);
