@@ -7,10 +7,11 @@ import {
   dayOf,
   draftItems,
   folderGroups,
+  orchestrationOf,
   sidebarItems,
-  threadsAtWork,
   todayGroups,
   type HostThreads,
+  type Item,
 } from "./sidebarItems";
 import { emptyThreads, type ThreadsView } from "./threads";
 
@@ -328,9 +329,12 @@ test("an orchestrator's row asks for what its card says, for counts, jumps, and 
   expect(item({ a: ["completed", "done"] }).attention).toBe("done");
   expect(item({ a: ["completed", "done"], b: ["running"] }).attention).toBe("working");
   expect(item({ a: ["completed", "done"] }, "running").attention).toBe("working");
-  // A failure comes before work, which still counts as work.
-  const both = item({ a: ["failed", "failed"], b: ["running"] });
-  expect(both.attention).toBe("failed");
-  expect(threadsAtWork(both)).toBe(true);
-  expect(threadsAtWork(item({ a: ["failed", "failed"] }))).toBe(false);
+  // A failure or a question comes before work, a thread's or its own, which still counts as work.
+  const shows = (row: Item) => [row.attention, orchestrationOf(row)?.atWork];
+  expect(shows(item({ a: ["failed", "failed"], b: ["running"] }))).toEqual(["failed", true]);
+  expect(shows(item({ a: ["failed", "failed"] }, "running"))).toEqual(["failed", true]);
+  expect(shows(item({ a: ["running", "needsYou"] }, "running"))).toEqual(["needsYou", true]);
+  expect(shows(item({ a: ["failed", "failed"] }))).toEqual(["failed", false]);
+  // A thread that waits on the user isn't at work, though its run goes on.
+  expect(shows(item({ a: ["running", "needsYou"] }))).toEqual(["needsYou", false]);
 });

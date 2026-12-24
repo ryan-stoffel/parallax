@@ -967,6 +967,63 @@ test("the sidebar's stack counts what its threads left unread before the app ope
   expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("This Mac");
 });
 
+test("a paused orchestrator says when it resumes, whatever its threads are doing (0113)", async () => {
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  const lead: AgentRun = {
+    ...orchestratorRun(orchestratorRunId, "Plan the release"),
+    status: "waiting",
+    resumeAt: "2026-09-29T15:00:00Z",
+  };
+  const threads: Thread[] = [{ id: lead.id, repo: parallax.id, createdAt: "2026-09-29T09:00:00Z" }];
+  answers["thread/list"] = () => ({ result: { repos: [parallax], threads, seq: 7 } });
+  for (const [status, kind, says] of [
+    ["completed", "done", "1 thread to review"],
+    ["failed", "failed", "1 thread failed"],
+    ["running", undefined, "1 thread working"],
+  ] as const) {
+    answers["inbox/list"] = (p) => ({
+      result: {
+        items:
+          kind && p["orchestrator"] === "p-ember"
+            ? [{ id: `i-${status}`, run: docs.id, kind, text: "", createdAt: "" }]
+            : [],
+      },
+    });
+    await openEmberAsking(lead, [{ ...docs, status }], {});
+    expect(rowButton("ember").textContent).toMatch(new RegExp(`Resumes .*${says}`));
+    act(() => unmount());
+  }
+});
+
+test("the icon rail's Working has an orchestrator at work, though a thread of its failed (0113)", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  answers["inbox/list"] = (p) => ({
+    result: {
+      items:
+        p["orchestrator"] === "p-ember"
+          ? [{ id: "i-1", run: docs.id, kind: "failed", text: "", createdAt: "" }]
+          : [],
+    },
+  });
+  answers["orchestrator/list"] = () => ({
+    result: {
+      orchestrators: [{ ...orchestrator("ember", "2026-09-29T09:00:00Z"), run: orchestratorRunId }],
+      seq: 7,
+    },
+  });
+  answers["agent/list"] = () => ({
+    result: {
+      runs: [orchestratorRun(orchestratorRunId, "Plan"), { ...docs, status: "failed" }],
+      seq: 7,
+    },
+  });
+  await renderApp();
+  expect(inSidebar("All threads").dataset["detail"]).toContain("Failed");
+  expect(inSidebar("Working").dataset["detail"]).toBe("1 thread");
+});
+
 test("a thread open in the side panel is read while it's in front, not with a dialog over it", async () => {
   const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
   const news = (id: string): InboxItem => ({

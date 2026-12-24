@@ -156,7 +156,6 @@ import {
   orchestrationOf,
   placeOf,
   sidebarItems,
-  threadsAtWork,
   todayGroups,
   type DraftItem,
   type Group,
@@ -689,7 +688,7 @@ export function ThreadList({
   for (const i of items) {
     const top = byKey.get(topOf(i.key));
     if (i.kind !== "thread" || top === i || top?.kind !== "thread") continue;
-    if (working(i.attention) || threadsAtWork(i) || i.run?.status === "waiting")
+    if (working(i.attention) || orchestrationOf(i)?.atWork || i.run?.status === "waiting")
       busyFamilies.add(top.key);
     const read = top.thread.seenAt ? Date.parse(top.thread.seenAt) : 0;
     const failedSince = i.attention === "failed" && !!i.run && Date.parse(i.run.updatedAt) > read;
@@ -2268,7 +2267,8 @@ export function ThreadList({
   // A list's count is of everything in the filter, whatever a search leaves of it.
   const inRail = (test: (i: Item) => boolean) => scoped.filter(test).length;
   const active = (i: Item) => !isArchived(i) && !isSnoozed(i);
-  const atWork = (i: Item) => active(i) && (working(rowAttention(i)) || threadsAtWork(i));
+  const atWork = (i: Item) =>
+    active(i) && (working(rowAttention(i)) || !!orchestrationOf(i)?.atWork);
   const news = mostUrgent(
     tops
       .filter((i) => active(i) && !railPinned.includes(i))
@@ -4077,7 +4077,8 @@ function ThreadRow({
   const menuRule = <hr className={`${toolbarMenuDivider} first:hidden [&+hr]:hidden`} />;
   // An unsent prompt left in its composer (PLX-887): outlined, and Draft in place of its age.
   const drafted = threadDrafts.use(`${hostId}/${thread.id}`);
-  // When it starts again by itself: its snooze ends, or its usage limit resets.
+  // When it starts again by itself: its snooze ends, or its usage limit resets, which a stack says
+  // whatever its threads are doing (0113).
   const later =
     !thread.archived && snoozed(thread, attention)
       ? {
@@ -4085,7 +4086,9 @@ function ThreadRow({
           first: t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) }),
           brief: resumeTime(thread.snoozedUntil!),
         }
-      : run?.status === "waiting" && attention === "settled" && !thread.archived
+      : run?.status === "waiting" &&
+          (stack ? stack.own : attention) === "settled" &&
+          !thread.archived
         ? {
             mark: <AlarmClock aria-hidden />,
             first: run.resumeAt

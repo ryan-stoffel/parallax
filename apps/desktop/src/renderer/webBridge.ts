@@ -199,8 +199,10 @@ type Subscription = {
 type Watch = {
   params: WatchParams;
   listener: (message: WatchMessage) => void;
+  /** The last `seq` delivered, in log `logId`, by a plxd of version `plxd`. */
   seq?: number;
   logId?: LogId;
+  plxd?: string;
   id?: SubscriptionId;
 };
 
@@ -230,6 +232,8 @@ export class WebHost {
   readonly stateListeners = new Set<(hostId: string, state: ConnectionState) => void>();
   private socket?: WebSocket;
   private logId?: LogId;
+  /** The version of the plxd it's connected to, or was last. */
+  private plxd?: string;
   /** plxd is from before 0093, so requests and answers go through `legacyNames`. */
   private legacy = false;
   private nextId = 1;
@@ -474,6 +478,7 @@ export class WebHost {
   private initialized(result: InitializeResult): void {
     this.pipelining = false;
     this.logId = result.logId;
+    this.plxd = result.plxd;
     this.failures = 0;
     clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = window.setInterval(() => this.heartbeat(), HEARTBEAT_MS);
@@ -530,16 +535,19 @@ export class WebHost {
    *  watch's log, and the answer checks it. */
   private sendWatch(watch: Watch, early = false): void {
     const socket = this.socket;
-    // A `seq` from another log is meaningless, so a new log starts from a snapshot.
-    const log = watch.logId;
-    const afterSeq = log !== undefined && (early || log === this.logId) ? watch.seq : undefined;
+    // A `seq` from another log is meaningless, so a new log starts from a snapshot. So does a plxd
+    // updated meanwhile, whose snapshots may hold what the last one's didn't, as in connection.ts.
+    const { logId, plxd } = watch;
+    const same = () => logId === this.logId && plxd === this.plxd;
+    const afterSeq = logId !== undefined && (early || same()) ? watch.seq : undefined;
     const after = afterSeq === undefined ? {} : { afterSeq };
     watch.id = undefined;
     if (early) this.early.add(watch);
     const answered = (response: RpcResponse<unknown>) => {
       if (socket !== this.socket) return;
-      // Sent early after a `seq` in another log: dropped, and sent again for a snapshot.
-      const stale = afterSeq !== undefined && log !== this.logId;
+      // Sent early after a `seq` in another log, or another plxd's: dropped, and sent again for a
+      // snapshot.
+      const stale = afterSeq !== undefined && !same();
       if (!this.watches.has(watch) || stale) {
         if ("result" in response) this.send("events/unsubscribe", response.result);
         if (stale && this.watches.has(watch)) this.sendWatch(watch);
@@ -557,6 +565,7 @@ export class WebHost {
       if (!snapshot) return;
       watch.seq = snapshot.seq;
       watch.logId = this.logId;
+      watch.plxd = this.plxd;
       watch.listener({ type: "snapshot", snapshot });
     };
     if ("threadId" in watch.params) {
