@@ -189,7 +189,8 @@ impl Attempt {
             if self.low_port {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
-            return timeout(INTERVAL * PROBES, self.answer_low(peer)).await?;
+            // Our offer may still be in transit. Let connect's deadline bound the wait.
+            return self.answer_low(peer).await;
         }
         // The lower port initiates. Only answer one challenge per probe, and
         // require the high side's original check after we send a proof.
@@ -394,8 +395,8 @@ mod tests {
         }
     }
 
-    async fn low_mapping() -> (Attempt, Offer) {
-        let addrs: Vec<_> = (9000..MIN_PROBE_PORT)
+    async fn mapping(ports: std::ops::Range<u16>) -> (Attempt, Offer) {
+        let addrs: Vec<_> = ports
             .rev()
             .map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
             .collect();
@@ -409,8 +410,8 @@ mod tests {
     #[tokio::test]
     async fn a_lower_port_can_initiate_in_either_role() {
         for host_is_low in [true, false] {
-            let (low, lower) = low_mapping().await;
-            let (high, higher) = gather().await.unwrap();
+            let (low, lower) = mapping(9000..MIN_PROBE_PORT).await;
+            let (high, higher) = mapping(MIN_PROBE_PORT..12_000).await;
             if host_is_low {
                 exchange(low, lower, high, higher).await;
             } else {
@@ -421,13 +422,13 @@ mod tests {
 
     #[tokio::test]
     async fn lower_ports_require_an_inbound_check_and_return_proof() {
-        let (low, lower) = low_mapping().await;
-        let (high, higher) = gather().await.unwrap();
-        let (other, _) = low_mapping().await;
-        assert_eq!(
-            other.punch(&lower).await.unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
+        let (low, lower) = mapping(9000..MIN_PROBE_PORT).await;
+        let (high, higher) = mapping(MIN_PROBE_PORT..12_000).await;
+        let (other, _) = mapping(9000..MIN_PROBE_PORT).await;
+        let rejected = timeout(Duration::from_secs(1), other.punch(&lower))
+            .await
+            .unwrap();
+        assert_eq!(rejected.unwrap_err().kind(), io::ErrorKind::InvalidInput);
         let probe = async {
             low.socket.connect(higher.address).await.unwrap();
             other.socket.connect(higher.address).await.unwrap();
