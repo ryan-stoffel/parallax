@@ -105,23 +105,29 @@ export function newsOf(message: string | null): NamedThread[] {
  * presented, what went wrong, and its answer, its last message. A turn still `going` shows its
  * latest message, as that's the answer so far. The threads it started show as one `threads` row,
  * and while it goes, a `doing` row ends it. A turn whose key is in `opened` shows whole. With the
- * rows come the steps left out, by the key of the answer that offers them.
+ * rows come the steps left out, by the key of the answer that offers them, and the keys of each
+ * turn's steps, by the turn's.
  */
 export function conversation<R extends Row>(
   rows: readonly (Item | R)[],
   going: boolean,
   opened: ReadonlySet<string> = new Set(),
-): { rows: (Item | R | Work | ConversationRow)[]; steps: ReadonlyMap<string, TurnSteps> } {
+): {
+  rows: (Item | R | Work | ConversationRow)[];
+  steps: ReadonlyMap<string, TurnSteps>;
+  hidden: ReadonlyMap<string, ReadonlySet<string>>;
+} {
   const turns: (Item | R)[][] = [];
   for (const row of rows) {
     if (row.kind === "user" || row.kind === "pending" || !turns.length) turns.push([row]);
     else turns.at(-1)!.push(row);
   }
   const left = new Map<string, TurnSteps>();
+  const hidden = new Map<string, ReadonlySet<string>>();
   const out = turns.flatMap((turn, i) =>
-    turnRows(turn, going && i === turns.length - 1, opened, left),
+    turnRows(turn, going && i === turns.length - 1, opened, left, hidden),
   );
-  return { rows: out, steps: left };
+  return { rows: out, steps: left, hidden };
 }
 
 function turnRows<R extends Row>(
@@ -129,6 +135,7 @@ function turnRows<R extends Row>(
   going: boolean,
   opened: ReadonlySet<string>,
   left: Map<string, TurnSteps>,
+  hiddenBy: Map<string, ReadonlySet<string>>,
 ): (Item | R | Work | ConversationRow)[] {
   const first = turn[0]!;
   const prompted = first.kind === "user" || first.kind === "pending";
@@ -144,11 +151,15 @@ function turnRows<R extends Row>(
       (is(row, "approval") && !!row.resolved) ||
       (row === first && news.length > 0),
   );
+  // An older page may give a turn cut off at the top a new first row, so it stays open by the one it
+  // was opened by.
+  const opener = opened.size ? turn.find((row) => opened.has(`turn:${row.key}`)) : undefined;
   const own: TurnSteps = {
-    turn: `turn:${first.key}`,
+    turn: `turn:${(opener ?? first).key}`,
     count: hidden.length,
-    open: opened.has(`turn:${first.key}`),
+    open: !!opener,
   };
+  hiddenBy.set(own.turn, new Set(hidden.map((row) => row.key)));
   const out: (Item | R | Work | ConversationRow)[] = [];
   if (prompted) {
     if (is(first, "user") && news.length && !own.open)

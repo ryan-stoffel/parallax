@@ -82,6 +82,21 @@ test("an opened turn shows its steps in order, and the others stay folded", () =
   expect(steps.get("second")?.open).toBe(true);
 });
 
+test("a turn opened where the loaded history cut it off stays open once an older page loads", () => {
+  const loaded = [call("grep", "Grep"), said("answer")];
+  const opened = new Set(["turn:grep"]);
+  expect(conversation(loaded, false, opened).steps.get("answer")?.open).toBe(true);
+  const { rows, steps, hidden } = conversation(
+    [user("ask"), call("read", "Read"), ...loaded],
+    false,
+    opened,
+  );
+  // It closes by the key it was opened by.
+  expect(steps.get("answer")).toEqual({ turn: "turn:grep", count: 2, open: true });
+  expect(hidden).toEqual(new Map([["turn:grep", new Set(["read", "grep"])]]));
+  expect(shape(rows)).toEqual(["user ask", "work work:read", "assistant answer"]);
+});
+
 test("a going turn shows its newest message and ends with what it's doing", () => {
   const doing = (rows: Item[]) => conversation(rows, true).rows.at(-1);
   const at = "2026-12-23T10:00:00Z";

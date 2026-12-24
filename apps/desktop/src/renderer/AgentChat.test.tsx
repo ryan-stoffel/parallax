@@ -1241,6 +1241,8 @@ test("a turn's steps scroll into view when they open above it, and leave the lis
   let top = 0;
   Object.defineProperty(log, "scrollTop", { get: () => top, set: () => {} });
   Object.defineProperty(log, "clientHeight", { get: () => 400 });
+  // Room to scroll to any row.
+  Object.defineProperty(log, "scrollHeight", { get: () => 10_000 });
   const scrollTo = vi.fn();
   log.scrollTo = scrollTo;
   // The scrolls to a row, apart from the ones the list makes as rows are measured.
@@ -1276,20 +1278,37 @@ test("a turn's steps scroll into view when they open above it, and leave the lis
   expect(aimed().at(-1)?.top).toBeLessThan(500);
   await toggle();
 
+  // To the first of them, which is the row after the prompt.
+  const first = 16 + 20;
+  await toggle();
+  expect(aimed().at(-1)?.top).toBe(first);
+  await toggle();
+
   // A row that streams in before the list has moved doesn't stop it.
   const more: Item[] = [...rows, { kind: "user", key: "p2", text: "And then?", turnId: "t-2" }];
   await toggle({ after: () => root.render(show(more, { live: true })) });
   expect(log.textContent).toContain("And then?");
-  expect(aimed().at(-1)?.top).toBeLessThan(500);
+  expect(aimed().at(-1)?.top).toBe(first);
   await toggle();
 
-  // Nor does one in the same draw, which isn't a step, even in view.
-  const prompt = [...log.querySelectorAll<HTMLElement>("[data-index]")].length;
+  // Nor does one in the same draw, which isn't one of them, even in view.
   const last: Item[] = [...more, { kind: "assistant", key: "a3", text: "On it." }];
-  top = 16 + 20 * (prompt - 1);
+  top = 16 + 20 * log.querySelectorAll("[data-index]").length - 20;
   await toggle({ along: () => root.render(show(last, { live: true })) });
   expect(log.textContent).toContain("On it.");
-  expect(aimed().at(-1)?.top).toBeLessThan(top);
+  expect(aimed().at(-1)?.top).toBe(first);
+  await toggle();
+
+  // Older history that loads in then moves them down.
+  top = 500;
+  const older: Item[] = [
+    { kind: "user", key: "p0", text: "Is it ready?", turnId: "t-0" },
+    { kind: "assistant", key: "a0", text: "It is." },
+  ];
+  await toggle({ after: () => root.render(show([...older, ...last], { live: true })) });
+  expect(log.textContent).toContain("Is it ready?");
+  expect(aimed().at(-1)?.top).toBe(first + 2 * 20);
+  act(() => root.render(show(last, { live: true })));
   await toggle();
 
   // Steps under the composer don't show, nor does a sliver of one.
@@ -1330,6 +1349,47 @@ const connecting = {
   connectionState: async () => ({ status: "connecting" as const }),
   onConnectionState: () => () => {},
 } as Partial<ParallaxBridge> as ParallaxBridge;
+
+test("a going turn's steps scroll into view though its next one arrives with the click, cut off from its prompt or not (PLX-1765)", async () => {
+  window.parallax = connecting;
+  viewHeight = 100;
+  const call = (key: string) =>
+    ({
+      kind: "tool",
+      key,
+      name: "Bash",
+      input: { command: "ls" },
+      status: "ok",
+    }) as unknown as Item;
+  const said = (key: string): Item => ({ kind: "assistant", key, text: `Said ${key}.` });
+  const work = [call("c1"), said("a1"), call("c2"), said("a2")];
+  const prompt: Item = { kind: "user", key: "p", text: "Ship it", turnId: "t-1" };
+  for (const [rows, at] of [
+    [[prompt, ...work], 16 + 20],
+    [work, 16],
+  ] as const) {
+    const show = (rows: readonly Item[]) => (
+      <TranscriptView rows={[...rows]} sent={new Map()} live orchestrator />
+    );
+    // Its steps came in one by one.
+    const root = render(show(rows.slice(0, 1)));
+    act(() => root.render(show(rows)));
+    const { log, scrollTo, to } = placedLog();
+    Object.defineProperty(log, "scrollHeight", { get: () => 10_000 });
+    // At the end, where the next step lands in view and those before it don't show.
+    to(16 + 20 * rows.length);
+    // The list measures rows as they're drawn only once a scroll is over.
+    await act(() => new Promise<void>((done) => setTimeout(done, 200)));
+    act(() => {
+      log.querySelector<HTMLElement>("button[aria-expanded='false']")!.click();
+      root.render(show([...rows, call("c3")]));
+    });
+    await frames();
+    expect(log.textContent).toContain("Said a1.");
+    expect(scrollTo.mock.calls.map(([to]) => to).findLast((to) => to.behavior)?.top).toBe(at);
+    act(() => unmount());
+  }
+});
 
 test("opening a line of work leaves the list where it is as a row streams in (PLX-1765)", async () => {
   window.parallax = connecting;

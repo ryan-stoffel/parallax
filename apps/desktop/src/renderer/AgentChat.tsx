@@ -1374,14 +1374,11 @@ export function TranscriptView({
   const ending = useRef(false);
   // Which tool calls and thoughts are expanded, kept here since rows unmount off screen.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  // The rows shown now, and the turn whose steps were just opened, with the rows shown then, until
-  // the steps show. Each row is named by its kind too, since the message behind a line of news takes
-  // that line's key.
-  const shownKeys = useRef<readonly string[]>([]);
-  const opening = useRef<{ turn: string; before: ReadonlySet<string> }>(undefined);
+  // Each turn's steps as last drawn (0112), and those of a turn just opened, until they show.
+  const turnSteps = useRef<ReadonlyMap<string, ReadonlySet<string>>>(undefined);
+  const opening = useRef<ReadonlySet<string>>(undefined);
   const toggle = useCallback((key: string, next: boolean) => {
-    if (next && key.startsWith("turn:"))
-      opening.current = { turn: key, before: new Set(shownKeys.current) };
+    if (next) opening.current = turnSteps.current?.get(key);
     setOpen((prev) => {
       const set = new Set(prev);
       if (next) set.add(key);
@@ -1407,13 +1404,13 @@ export function TranscriptView({
   // nothing in flight, as after a message or a call that finished, or while a reply's text is
   // held back. A message on its way to the agent gets both too, even before the run goes again.
   // The musing goes before any notices after the last row, where the work it stands for will be.
-  const { view, steps } = useMemo(() => {
+  const { view, steps, hidden } = useMemo(() => {
     const all = withoutQuestionCalls(withPlanApprovals(withPlans(rows)));
     const talk = quiet
       ? conversation(all, !stalled && (going || rows.at(-1)?.kind === "pending"), open)
       : undefined;
     const grouped: ViewRow[] = talk?.rows ?? shownRows(all, toolCalls, going);
-    const done = (view: ViewRow[]) => ({ view, steps: talk?.steps });
+    const done = (view: ViewRow[]) => ({ view, steps: talk?.steps, hidden: talk?.hidden });
     const tail = grouped.findLastIndex((r) => r.kind !== "notice");
     // A compaction under way shows only while it's what the agent is doing.
     const shown = grouped.filter(
@@ -1473,7 +1470,9 @@ export function TranscriptView({
     return !!copiedAt && !!at && Date.parse(at) <= Date.parse(copiedAt);
   };
   // A turn forks once it ends (0050), so the latest message offers no Fork while the run goes.
-  const latest = view.findLastIndex((r) => turnStarts.has(r.kind));
+  const latest = view.findLastIndex(
+    (r) => r.kind === "user" || r.kind === "pending" || r.kind === "news",
+  );
   // The last reply of each turn, by row index, with the turn's id: where Fork and Copy sit.
   const replies = useMemo(() => {
     const byTurn = new Map<string | undefined, number>();
@@ -1564,32 +1563,23 @@ export function TranscriptView({
   // (0112). When none of them shows, the list scrolls to the first.
   const showing = useRef(0);
   useEffect(() => () => cancelAnimationFrame(showing.current), []);
+  const drawn = useRef<readonly ViewRow[]>(view);
   // As the rows are drawn, not after: a click between the two would have an older draw's effect take
-  // `opening`, and find nothing opened.
+  // `opening`, before what it opened shows.
   useLayoutEffect(() => {
     const opened = opening.current;
     opening.current = undefined;
-    shownKeys.current = view.map((r) => `${r.kind} ${r.key}`);
-    if (!opened) return;
-    // Only that turn's rows: a reply streaming in with the same draw wasn't opened. The rows before
-    // the first prompt are a turn too, named by a row that may be grouped with others.
-    const from = Math.max(
-      0,
-      view.findIndex((r) => `turn:${r.key}` === opened.turn),
-    );
-    const to = view.findIndex((r, i) => i > from && turnStarts.has(r.kind));
-    const added = new Set(
-      shownKeys.current
-        .slice(from, to < 0 ? undefined : to)
-        .filter((name) => !opened.before.has(name)),
-    );
-    if (!added.size) return;
+    turnSteps.current = hidden;
+    drawn.current = view;
+    if (!opened?.size) return;
     // Once they're measured, and the list has settled around them. A reply that streams in before
-    // then may move them, so they're found by name.
+    // then may move them, and isn't one of them.
     cancelAnimationFrame(showing.current);
     showing.current = requestAnimationFrame(() => {
       const el = scrollRef.current;
-      const at = shownKeys.current.flatMap((name, i) => (added.has(name) ? [i] : []));
+      const at = drawn.current.flatMap((row, i) =>
+        (row.kind === "work" ? row.items : [row]).some((r) => opened.has(r.key)) ? [i] : [],
+      );
       if (!el || !at.length) return;
       const [top, bottom] = [el.scrollTop, el.scrollTop + el.clientHeight - docked];
       const shows = (i: number) => {
@@ -1603,7 +1593,7 @@ export function TranscriptView({
       scrolled(true);
       virtualizer.scrollToIndex(at[0]!, { align: "start" });
     });
-  }, [view, virtualizer, docked]);
+  }, [view, hidden, virtualizer, docked]);
   const jump = (prompt: Prompt) => {
     ending.current = false;
     virtualizer.scrollToIndex(prompt.index, { align: "start" });
@@ -1747,9 +1737,6 @@ const awayGap = 160;
 // How much of an opened step must be in view, in pixels, to count as showing: its padding and a line
 // of its text.
 const lineShows = 24;
-
-// The rows a turn starts with.
-const turnStarts = new Set(["user", "pending", "news"]);
 
 // Rows of the agent's work, which sit closer to one another and to the messages around them, as
 // T3 Code's work log does (PLX-584, PLX-770).
