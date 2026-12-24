@@ -1374,12 +1374,14 @@ export function TranscriptView({
   const ending = useRef(false);
   // Which tool calls and thoughts are expanded, kept here since rows unmount off screen.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  // The rows shown now, and those shown when something was opened, until what it opened shows. Each
-  // is named by its kind too, since the message behind a line of news takes that line's key.
+  // The rows shown now, and the turn whose steps were just opened, with the rows shown then, until
+  // the steps show. Each row is named by its kind too, since the message behind a line of news takes
+  // that line's key.
   const shownKeys = useRef<readonly string[]>([]);
-  const opening = useRef<ReadonlySet<string>>(undefined);
+  const opening = useRef<{ turn: string; before: ReadonlySet<string> }>(undefined);
   const toggle = useCallback((key: string, next: boolean) => {
-    if (next) opening.current = new Set(shownKeys.current);
+    if (next && key.startsWith("turn:"))
+      opening.current = { turn: key, before: new Set(shownKeys.current) };
     setOpen((prev) => {
       const set = new Set(prev);
       if (next) set.add(key);
@@ -1471,9 +1473,7 @@ export function TranscriptView({
     return !!copiedAt && !!at && Date.parse(at) <= Date.parse(copiedAt);
   };
   // A turn forks once it ends (0050), so the latest message offers no Fork while the run goes.
-  const latest = view.findLastIndex(
-    (r) => r.kind === "user" || r.kind === "pending" || r.kind === "news",
-  );
+  const latest = view.findLastIndex((r) => turnStarts.has(r.kind));
   // The last reply of each turn, by row index, with the turn's id: where Fork and Copy sit.
   const replies = useMemo(() => {
     const byTurn = new Map<string | undefined, number>();
@@ -1567,11 +1567,22 @@ export function TranscriptView({
   // As the rows are drawn, not after: a click between the two would have an older draw's effect take
   // `opening`, and find nothing opened.
   useLayoutEffect(() => {
-    const before = opening.current;
+    const opened = opening.current;
     opening.current = undefined;
     shownKeys.current = view.map((r) => `${r.kind} ${r.key}`);
-    if (!before) return;
-    const added = new Set(shownKeys.current.filter((name) => !before.has(name)));
+    if (!opened) return;
+    // Only that turn's rows: a reply streaming in with the same draw wasn't opened. The rows before
+    // the first prompt are a turn too, named by a row that may be grouped with others.
+    const from = Math.max(
+      0,
+      view.findIndex((r) => `turn:${r.key}` === opened.turn),
+    );
+    const to = view.findIndex((r, i) => i > from && turnStarts.has(r.kind));
+    const added = new Set(
+      shownKeys.current
+        .slice(from, to < 0 ? undefined : to)
+        .filter((name) => !opened.before.has(name)),
+    );
     if (!added.size) return;
     // Once they're measured, and the list has settled around them. A reply that streams in before
     // then may move them, so they're found by name.
@@ -1583,7 +1594,9 @@ export function TranscriptView({
       const [top, bottom] = [el.scrollTop, el.scrollTop + el.clientHeight - docked];
       const shows = (i: number) => {
         const place = virtualizer.measurementsCache[i];
-        return !!place && place.start < bottom && place.end > top;
+        if (!place) return false;
+        const seen = Math.min(place.end, bottom) - Math.max(place.start, top);
+        return seen >= Math.min(lineShows, place.size);
       };
       if (at.some(shows)) return;
       ending.current = false;
@@ -1654,7 +1667,10 @@ export function TranscriptView({
             const at = e.target.closest<HTMLElement>("[data-index]")?.dataset["index"];
             focusedRow.current = view[Number(at)]?.key;
           }}
-          onBlur={() => (focusedRow.current = undefined)}
+          // Leaving the window blurs the row too, but it still has the focus on coming back.
+          onBlur={(e) => {
+            if (document.activeElement !== e.target) focusedRow.current = undefined;
+          }}
           onKeyDown={(e) => {
             ending.current = false;
             if (editable(e.target)) return;
@@ -1727,6 +1743,13 @@ export function TranscriptView({
 // How far up from the end, in pixels, the transcript tells `onScrolledUp`: past what a composer
 // that shrinks for it gives back, so the shrink can't bring the end into reach.
 const awayGap = 160;
+
+// How much of an opened step must be in view, in pixels, to count as showing: its padding and a line
+// of its text.
+const lineShows = 24;
+
+// The rows a turn starts with.
+const turnStarts = new Set(["user", "pending", "news"]);
 
 // Rows of the agent's work, which sit closer to one another and to the messages around them, as
 // T3 Code's work log does (PLX-584, PLX-770).

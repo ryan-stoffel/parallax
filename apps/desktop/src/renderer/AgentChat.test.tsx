@@ -48,15 +48,16 @@ createRoot(notices).render(<Notifications />);
 // happy-dom lays nothing out. Give the transcript a tall viewport and each row a
 // small height, so the virtualized list renders every row.
 // The list reads the transcript's height from clientHeight and each row's from offsetHeight.
+let viewHeight = 10_000;
 Object.defineProperties(HTMLElement.prototype, {
   clientHeight: {
     get(this: HTMLElement) {
-      return this.getAttribute("role") === "log" ? 10_000 : 0;
+      return this.getAttribute("role") === "log" ? viewHeight : 0;
     },
   },
   offsetHeight: {
     get(this: HTMLElement) {
-      return this.getAttribute("role") === "log" ? 10_000 : 20;
+      return this.getAttribute("role") === "log" ? viewHeight : 20;
     },
   },
 });
@@ -68,6 +69,7 @@ const logged = (samples as { method?: string; params?: unknown }[])
 
 let unmount = () => {};
 afterEach(() => {
+  viewHeight = 10_000;
   // Notifications outlive a render, so close this test's.
   for (const close of notices.querySelectorAll<HTMLButtonElement>('button[aria-label="Close"]'))
     act(() => close.click());
@@ -1231,7 +1233,10 @@ test("a turn's steps scroll into view when they open above it, and leave the lis
     { kind: "assistant", key: "a2", text: "It's out." },
     { kind: "end", key: "e", outcome: { status: "completed" } } as unknown as Item,
   ];
-  const root = render(<TranscriptView rows={rows} sent={new Map()} live={false} orchestrator />);
+  const show = (rows: Item[], { live = false, docked = 0 } = {}) => (
+    <TranscriptView rows={rows} sent={new Map()} live={live} docked={docked} orchestrator />
+  );
+  const root = render(show(rows));
   const log = document.querySelector<HTMLElement>('[role="log"]')!;
   let top = 0;
   Object.defineProperty(log, "scrollTop", { get: () => top, set: () => {} });
@@ -1240,13 +1245,18 @@ test("a turn's steps scroll into view when they open above it, and leave the lis
   log.scrollTo = scrollTo;
   // The scrolls to a row, apart from the ones the list makes as rows are measured.
   const aimed = () => scrollTo.mock.calls.map(([to]) => to).filter((to) => to.behavior);
-  const toggle = async (meanwhile = () => {}) => {
-    const button = [...log.querySelectorAll<HTMLElement>("button[aria-expanded]")].find((b) =>
-      /steps?$/.test(b.textContent ?? ""),
-    )!;
+  const press = (label: RegExp) =>
+    [...log.querySelectorAll<HTMLElement>("button[aria-expanded]")]
+      .find((b) => label.test(b.textContent ?? ""))!
+      .click();
+  // Opens or closes something, with an update in the same draw or right after it.
+  const toggle = async ({ label = /steps?$/, along = () => {}, after = () => {} } = {}) => {
     scrollTo.mockClear();
-    act(() => button.click());
-    meanwhile();
+    act(() => {
+      press(label);
+      along();
+    });
+    act(after);
     await act(
       () =>
         new Promise<void>((done) =>
@@ -1266,11 +1276,130 @@ test("a turn's steps scroll into view when they open above it, and leave the lis
   expect(aimed().at(-1)?.top).toBeLessThan(500);
   await toggle();
 
-  // A reply that streams in before the list has moved doesn't stop it.
+  // A row that streams in before the list has moved doesn't stop it.
   const more: Item[] = [...rows, { kind: "user", key: "p2", text: "And then?", turnId: "t-2" }];
-  await toggle(() =>
-    act(() => root.render(<TranscriptView rows={more} sent={new Map()} live orchestrator />)),
-  );
+  await toggle({ after: () => root.render(show(more, { live: true })) });
   expect(log.textContent).toContain("And then?");
   expect(aimed().at(-1)?.top).toBeLessThan(500);
+  await toggle();
+
+  // Nor does one in the same draw, which isn't a step, even in view.
+  const prompt = [...log.querySelectorAll<HTMLElement>("[data-index]")].length;
+  const last: Item[] = [...more, { kind: "assistant", key: "a3", text: "On it." }];
+  top = 16 + 20 * (prompt - 1);
+  await toggle({ along: () => root.render(show(last, { live: true })) });
+  expect(log.textContent).toContain("On it.");
+  expect(aimed().at(-1)?.top).toBeLessThan(top);
+  await toggle();
+
+  // Steps under the composer don't show, nor does a sliver of one.
+  top = 0;
+  await toggle();
+  expect(aimed()).toEqual([]);
+  await toggle();
+  act(() => root.render(show(last, { live: true, docked: 390 })));
+  await toggle();
+  expect(aimed()).not.toEqual([]);
+  await toggle();
+  act(() => root.render(show(last, { live: true })));
+  const step = 16 + 20;
+  top = step + 2 * 20 - 5;
+  await toggle();
+  expect(aimed()).not.toEqual([]);
+});
+
+/** The transcript, whose place `to` sets, and the scrolls it's asked for. */
+function placedLog() {
+  const log = document.querySelector<HTMLElement>('[role="log"]')!;
+  let top = 0;
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: () => {} });
+  const scrollTo = vi.fn();
+  log.scrollTo = scrollTo;
+  const to = (next: number) => {
+    top = next;
+    act(() => void log.dispatchEvent(new Event("scroll")));
+  };
+  return { log, scrollTo, to };
+}
+const frames = () =>
+  act(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+const connecting = {
+  connectionState: async () => ({ status: "connecting" as const }),
+  onConnectionState: () => () => {},
+} as Partial<ParallaxBridge> as ParallaxBridge;
+
+test("opening a line of work leaves the list where it is as a row streams in (PLX-1765)", async () => {
+  window.parallax = connecting;
+  viewHeight = 100;
+  const call = (key: string) =>
+    ({
+      kind: "tool",
+      key,
+      name: "Bash",
+      input: { command: "ls" },
+      status: "ok",
+    }) as unknown as Item;
+  const rows: Item[] = [
+    { kind: "user", key: "p", text: "Ship it", turnId: "t-1" },
+    call("c1"),
+    call("c2"),
+    ...Array.from({ length: 20 }, (_, i): Item => ({
+      kind: "assistant",
+      key: `a${i}`,
+      text: "On.",
+    })),
+  ];
+  const show = (rows: Item[]) => <TranscriptView rows={rows} sent={new Map()} live />;
+  const root = render(show(rows));
+  const { log, scrollTo, to } = placedLog();
+  to(0);
+  const fold = log.querySelector("details")!;
+  act(() => {
+    fold.querySelector("summary")!.click();
+    root.render(show([...rows, { kind: "assistant", key: "new", text: "Streamed in." }]));
+  });
+  await frames();
+  expect(fold.open).toBe(true);
+  expect(scrollTo.mock.calls.filter(([to]) => to.behavior)).toEqual([]);
+});
+
+test("the row with the focus stays as the list scrolls away, and as the window loses focus (PLX-1765)", async () => {
+  window.parallax = connecting;
+  viewHeight = 100;
+  const rows: Item[] = [
+    {
+      kind: "tool",
+      key: "c",
+      name: "Bash",
+      input: { command: "ls" },
+      status: "ok",
+    } as unknown as Item,
+    ...Array.from({ length: 60 }, (_, i): Item => ({
+      kind: "assistant",
+      key: `a${i}`,
+      text: "On.",
+    })),
+  ];
+  render(<TranscriptView rows={rows} sent={new Map()} live={false} />);
+  const { log, to } = placedLog();
+  to(0);
+  const line = log.querySelector("summary")!;
+  act(() => line.focus());
+  to(1000);
+  await frames();
+  expect(log.contains(line)).toBe(true);
+  expect(document.activeElement).toBe(line);
+  // The window losing the focus blurs it too, though it's still the page's active element.
+  act(() => void line.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  to(1020);
+  await frames();
+  expect(log.contains(line)).toBe(true);
+  // Once the focus moves on, the row goes as any other.
+  act(() => line.blur());
+  to(1000);
+  await frames();
+  expect(log.contains(line)).toBe(false);
 });
