@@ -1374,16 +1374,19 @@ export function TranscriptView({
   const ending = useRef(false);
   // Which tool calls and thoughts are expanded, kept here since rows unmount off screen.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const toggle = useCallback(
-    (key: string, next: boolean) =>
-      setOpen((prev) => {
-        const set = new Set(prev);
-        if (next) set.add(key);
-        else set.delete(key);
-        return set;
-      }),
-    [],
-  );
+  // The rows shown now, and those shown when something was opened, until what it opened shows. Each
+  // is named by its kind too, since the message behind a line of news takes that line's key.
+  const shownKeys = useRef<readonly string[]>([]);
+  const opening = useRef<ReadonlySet<string>>(undefined);
+  const toggle = useCallback((key: string, next: boolean) => {
+    if (next) opening.current = new Set(shownKeys.current);
+    setOpen((prev) => {
+      const set = new Set(prev);
+      if (next) set.add(key);
+      else set.delete(key);
+      return set;
+    });
+  }, []);
 
   const going = live && !stalled && !turnDone;
   // When a reply's text shows while it arrives (Settings > Threads > Response streaming).
@@ -1550,6 +1553,29 @@ export function TranscriptView({
     setAway(false);
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
+  // Steps open above the answer that offers them, so an answer at the top of the view hides them
+  // (0112). When none of them shows, the list scrolls up to the first.
+  useEffect(() => {
+    const before = opening.current;
+    opening.current = undefined;
+    const name = (r: ViewRow) => `${r.kind} ${r.key}`;
+    shownKeys.current = view.map(name);
+    if (!before) return;
+    const added = (r: ViewRow) => !before.has(name(r));
+    const first = view.findIndex(added);
+    if (first < 0) return;
+    const last = view.findLastIndex(added);
+    // Once they're measured, and the list has settled around them.
+    const frame = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      const starts = virtualizer.measurementsCache;
+      if (!el || !starts[first] || starts[last]!.start >= el.scrollTop) return;
+      ending.current = false;
+      scrolled(true);
+      virtualizer.scrollToIndex(first, { align: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [view, virtualizer]);
   const jump = (prompt: Prompt) => {
     ending.current = false;
     virtualizer.scrollToIndex(prompt.index, { align: "start" });
