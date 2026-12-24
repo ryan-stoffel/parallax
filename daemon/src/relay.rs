@@ -1888,8 +1888,7 @@ impl Link {
         }
     }
 
-    /// Starts from how things are now, for a new connection: it's on whatever link there is, and
-    /// nothing looked while `relay` was off or the handshake ran.
+    /// Take the route the handshake starts on, since nothing looked while `relay` was off.
     fn start_over(&mut self) {
         self.wall = SystemTime::now();
         self.outward = (self.look)();
@@ -2170,8 +2169,9 @@ fn backoff(failures: u32) -> Duration {
 /// `tcp_eof` (TCP ended with no WebSocket close), `ping_timeout` (nothing heard for a ping's
 /// round), `io_error`, or `websocket_error`. `relay link closed` is plxd ending it, for a
 /// `shutdown`, the setting going `off`, or a wake or network change (`moved`). Clients' streams
-/// outlive the link (PLX-1419), so neither line means a client dropped. An attempt that never linked logs `could not connect to
-/// the relay` instead.
+/// outlive the link (PLX-1419), so neither line means a client dropped. A failed handshake logs
+/// `could not connect to the relay` unless the host is unregistered. An interrupted handshake
+/// logs no connection failure.
 async fn connected(
     daemon: &Arc<Daemon>,
     stop: &CancellationToken,
@@ -2185,12 +2185,12 @@ async fn connected(
     // The time in milliseconds, signed: the relay takes each proof once, from 5 minutes behind its
     // clock to 30 s ahead, so there's no challenge to wait on and no pending socket a stranger can
     // push out. Signed by the relay's clock once it said this one is off.
-    let held = &streams.held;
+    let held = Arc::clone(&streams.held);
     let handshake = |at: i64| {
         let signature = key.sign(host_message(&host_id, at).as_bytes());
         let proof = format!("{at}.{}", remote::base64url(&signature));
         let path = format!("/v1/hosts/{host_id}/host");
-        let listed = listed(held);
+        let listed = listed(&held);
         async move {
             let headers = [(PROOF_HEADER, proof.as_str()), (STREAMS_HEADER, &listed)];
             let mut socket = websocket(url, &path, &headers).await?;
@@ -2209,10 +2209,43 @@ async fn connected(
             .map_err(|_| Error::Protocol("the relay didn't answer in time".to_owned()))?
     };
     let relay = &daemon.relay;
-    let (socket, checks) = match timed(now_ms() + relay.clock_offset.load(Ordering::Relaxed)).await
-    {
-        Err(Error::Clock(relay_ms)) => timed(now_ms() + adopt_clock(relay, relay_ms)?).await?,
-        other => other?,
+    // A route change can strand the upgrade until its timeout. Watch the same signals as
+    // an established link, including while waiting for ready or retrying a clock correction.
+    link.start_over();
+    let (socket, checks) = {
+        let opening = async {
+            match timed(now_ms() + relay.clock_offset.load(Ordering::Relaxed)).await {
+                Err(Error::Clock(relay_ms)) => {
+                    timed(now_ms() + adopt_clock(relay, relay_ms)?).await
+                }
+                other => other,
+            }
+        };
+        tokio::pin!(opening);
+        let mut changed = false;
+        loop {
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => return Ok(Ended::Stopped),
+                () = link.changed() => {
+                    streams.doubt_link();
+                    return Ok(Ended::Moved);
+                }
+                () = relay.changed.notified() => {
+                    if !wanted(daemon).await {
+                        return Ok(Ended::Off);
+                    }
+                    changed = true;
+                }
+                result = &mut opening => {
+                    // A registration during a failed attempt still wakes the retry in run.
+                    if changed && result.is_err() {
+                        relay.changed.notify_one();
+                    }
+                    break result?;
+                }
+            }
+        }
     };
     info!(%host_id, "connected to the relay");
     daemon.relay.set(Status {
@@ -2365,7 +2398,6 @@ async fn serve(
     let local = local_listener(daemon);
     let mut events = daemon.log.watch();
     pushes.catch_up(&daemon.log, Instant::now());
-    link.start_over();
     // A spare asked for on the last connection that the relay didn't announce never will be.
     if streams.spare.as_ref().is_some_and(|spare| !spare.opened) {
         streams.spare = None;
@@ -3428,6 +3460,78 @@ mod tests {
         ));
         assert!(slept(before, before + LINK_CHECK + LINK_JUMP));
         assert!(!slept(before, before - Duration::from_hours(1)), "set back");
+    }
+
+    /// Take the host's upgrade but never answer it. Only the route lookup is simulated.
+    async fn stalled_upgrade(interrupt: Ended) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        Arc::get_mut(&mut daemon).unwrap().relay.url =
+            format!("http://{}", listener.local_addr().unwrap());
+        let stop = CancellationToken::new();
+        let mut pushes = Pushes::new(daemon.log.head());
+        let mut streams = Streams::new(&stop);
+        let check = streams.check.subscribe();
+        let moved = Arc::new(AtomicBool::new(false));
+        let route = Arc::clone(&moved);
+        let mut link = Link::new(Box::new(move || {
+            let ip = route
+                .load(Ordering::Relaxed)
+                .then_some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            (ip, None)
+        }));
+        let attempt = connected(&daemon, &stop, &mut pushes, &mut streams, &mut link);
+        tokio::pin!(attempt);
+        let _socket = tokio::select! {
+            _ = &mut attempt => panic!("ended before the upgrade"),
+            socket = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut byte = [0];
+                socket.read_exact(&mut byte).await.unwrap();
+                socket
+            } => socket,
+        };
+        match interrupt {
+            Ended::Stopped => stop.cancel(),
+            Ended::Off => daemon.relay.changed.notify_one(), // Off in the test store.
+            Ended::Moved => {
+                moved.store(true, Ordering::Relaxed);
+                time::pause();
+                time::advance(LINK_CHECK).await;
+            }
+            Ended::Lost(_) => unreachable!(),
+        }
+        let ended = time::timeout(Duration::from_secs(1), attempt)
+            .await
+            .expect("still waiting for the stale upgrade")
+            .unwrap();
+        assert!(matches!(
+            (&interrupt, ended),
+            (Ended::Stopped, Ended::Stopped)
+                | (Ended::Off, Ended::Off)
+                | (Ended::Moved, Ended::Moved)
+        ));
+        assert_eq!(
+            check.has_changed().unwrap(),
+            matches!(interrupt, Ended::Moved)
+        );
+        assert!(!daemon.relay.status().connected);
+    }
+
+    #[tokio::test]
+    async fn a_route_change_interrupts_a_stalled_upgrade() {
+        stalled_upgrade(Ended::Moved).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_interrupts_a_stalled_upgrade() {
+        stalled_upgrade(Ended::Stopped).await;
+    }
+
+    #[tokio::test]
+    async fn unlink_interrupts_a_stalled_upgrade() {
+        stalled_upgrade(Ended::Off).await;
     }
 
     #[tokio::test(start_paused = true)]
