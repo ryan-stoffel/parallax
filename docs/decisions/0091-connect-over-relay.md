@@ -376,4 +376,17 @@ On staging, the same Mac mini on Wi-Fi ran the candidate (`df4d2d16`) first, the
 
 At 2.2 s spacing, round-trip p95 and both first-event times were higher on the candidate. With 18 s gaps on the same Mac mini, each build took a spare on all six connects and completed 300/300 calls. In base and candidate order, 1/6 and 4/6 objects ran in LAX. Round trips were 85.34/104.34 and 55.89/99.71 ms (socket medians 52.05–98.15 and 49.05–85.23 ms), connect 239.32/279.21 and 188.80/238.43 ms, and first event 242.79/285.60 and 207.77/240.22 ms.
 
-The lower round-trip medians coincided with more LAX objects. These small samples cannot establish causality, a general speedup or what to expect in other regions. In an earlier ABBA comparison against `f5cc4ba19`, the in-memory prototype showed no benefit. Both builds had 9/24 objects in LAX, with round trips of 69.29/96.63 ms on the base and 74.46/115.56 ms on the prototype. PLX-1783 tracks a separate interrupted baseline run. PLX-1780 covers separate hardware and wired tests.
+The final 2.2 s repeat ran in ABBA order (A = base, B = candidate). Each build took a spare on 24/24 connects and completed 960/960 calls. Times are median/p95 in ms.
+
+| Run | LAX objects | Round trip | Connect | First event |
+| --- | ---: | ---: | ---: | ---: |
+| A1 | 3/12 | 85.29/114.44 | 204.62/247.20 | 220.92/247.48 |
+| B1 | 6/12 | 62.30/110.88 | 196.24/449.10 | 201.72/474.11 |
+| B2 | 8/12 | 58.99/114.84 | 165.68/217.56 | 183.70/240.99 |
+| A2 | 7/12 | 61.64/112.63 | 156.44/323.08 | 170.13/350.63 |
+| A pooled | 10/24 | 75.16/114.08 | 192.46/285.71 | 193.36/320.65 |
+| B pooled | 14/24 | 60.37/111.63 | 178.93/274.33 | 186.31/278.21 |
+
+The median round-trip gap narrowed from 22.99 ms in the first half to 2.65 ms in the second. The candidate had more LAX objects, but within each location its median was slightly higher (base and candidate respectively, LAX 52.90 and 53.38 ms, SJC 90.39 and 96.09 ms). These small samples on one Mac cannot establish causality, consistent tail or first-event gains, or performance in other regions.
+
+In an earlier ABBA comparison against `f5cc4ba19`, the in-memory prototype showed no benefit. Both builds had 9/24 objects in LAX, with round trips of 69.29/96.63 ms on the base and 74.46/115.56 ms on the prototype. At 2.2 s spacing the host object should usually stay awake, so both approaches should pick the same still-queued winner for the next standby. Persistence protects the choice across hibernation and does not explain the difference between trials. PLX-1783 tracks a separate interrupted baseline run. PLX-1780 covers separate hardware and wired tests.
