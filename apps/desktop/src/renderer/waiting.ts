@@ -27,6 +27,8 @@ interface Item {
 export interface WaitingPresentation {
   /** "Waiting on subagent Review src/math.ts", "Waiting on 1 command and 1 monitor", "Monitoring pull request #750", or "Running: npm run dev". */
   title: string;
+  /** The labels of the items the title counts, leaving out subagents the tab over it lists. */
+  labels?: string;
   /** Each item, by kind in English ("command"), for the details popover. */
   items: { kind: string; label: string }[];
 }
@@ -68,13 +70,16 @@ function kindWord(kind: Kind) {
 /**
  * What a settled thread still waits on, as T3 Code's `presentPendingBackgroundWork` names it
  * (PLX-777): its agent's background tasks and the pull requests plxd watches, which read as
- * Monitoring. The details name every item. Undefined for nothing.
+ * Monitoring. With `agentsShown`, as the mobile app passes, a subagents tab beside it already lists
+ * its subagents, so the title leaves them out, or only counts them when they're all it waits on.
+ * The details name every item. Undefined for nothing.
  */
 export function presentWaiting(
   background: AgentBackgroundTask[],
   watching: string[],
+  agentsShown = false,
 ): WaitingPresentation | undefined {
-  const items: Item[] = [
+  const all: Item[] = [
     ...background.map((task) => {
       const kind = task.kind in kinds ? task.kind : "command";
       const description = task.description.trim();
@@ -86,12 +91,14 @@ export function presentWaiting(
       described: true,
     })),
   ].sort((a, b) => kinds[a.kind].order - kinds[b.kind].order);
-  if (items.length === 0) return undefined;
-  const details = items.map((item) => ({ kind: kinds[item.kind].singular, label: item.label }));
+  if (all.length === 0) return undefined;
+  const details = all.map((item) => ({ kind: kinds[item.kind].singular, label: item.label }));
+  const unnamed = (item: Item) => agentsShown && item.kind === "agent";
+  const items = all.every(unnamed) ? all : all.filter((item) => !unnamed(item));
   const waiting = items.some((item) => item.kind !== "command");
   const [only] = items;
   if (items.length === 1 && only) {
-    const named = only.described;
+    const named = only.described && !unnamed(only);
     const label = only.label;
     const title =
       only.kind === "pullRequest"
@@ -117,5 +124,12 @@ export function presentWaiting(
     : waiting
       ? t("Waiting on {{items}}", { items: groups })
       : t("Running {{items}}", { items: groups });
-  return { title, items: details };
+  return {
+    title,
+    labels: items
+      .filter((item) => !unnamed(item))
+      .map((item) => item.label)
+      .join(", "),
+    items: details,
+  };
 }
