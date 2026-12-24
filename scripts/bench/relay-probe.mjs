@@ -3,7 +3,11 @@
 // relay-probe.yml runs it on a schedule and on each nightly, whose notes get the result.
 //
 //     node scripts/bench/relay-probe.mjs [--relay <url>] [--tag <release tag>] [--plxd <path>] [--out <dir>]
-//         [--connects 5] [--trips 6] [--gap-ms 2200] [--timings]
+//         [--connects 5] [--trips 6] [--gap-ms 2200] [--timings] [--client-daemon]
+//
+// --client-daemon keeps a local plxd across dials, like the desktop app. For a split run use
+// --role host or --role client --host-id <id> with separate enrollments (connect-timings.md).
+// Split runs only exercise the signed-in stream. Neither role sweeps the account.
 //
 // With no secret it checks the relay's TLS, routes, and refusals, a release's published assets, and
 // times the Worker and its stream objects (relay-objects.mjs). It stores nothing on the relay.
@@ -44,7 +48,8 @@
 // relay-probe.json, relay-probe.md, and relay-probe-notes.md.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, getRandomValues, randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { createServer } from "node:net";
@@ -63,17 +68,26 @@ import { plxdTrusts, probeClerk } from "./probe-clerk.mjs";
 
 const { values: options } = parseArgs({
   options: {
-    relay: { type: "string", default: "https://relay.parallax.codes" },
+    relay: { type: "string" },
     connects: { type: "string", default: "5" },
     trips: { type: "string", default: "6" },
     "gap-ms": { type: "string", default: "2200" },
     timings: { type: "boolean", default: false },
+    "client-daemon": { type: "boolean" },
+    role: { type: "string" },
+    "host-id": { type: "string" },
+    "token-file": { type: "string" },
+    network: { type: "string" },
     tag: { type: "string" },
     plxd: { type: "string" },
     out: { type: "string", default: "." },
   },
 });
-const relay = options.relay.replace(/\/+$/, "");
+const production = "https://relay.parallax.codes";
+const staging = "https://parallax-relay-staging.stoffel-thomas-ryan.workers.dev";
+const relay = (options.relay ?? production).replace(/\/+$/, "");
+const { role, network } = options;
+const clientDaemon = role === "client" || Boolean(options["client-daemon"]);
 const REPO = "ryan-stoffel/parallax";
 const SETUP_ISSUE = "PLX-1385";
 /** What this test names the hosts it makes, which it alone may remove. */
@@ -110,11 +124,31 @@ const withoutToken = skipReason ?? "PROBE_CLERK_REFRESH_TOKEN isn't set";
 // Out of the environment plxd and relay-objects inherit.
 let refreshToken = skipReason ? undefined : process.env.PROBE_CLERK_REFRESH_TOKEN;
 const github = process.env.GITHUB_TOKEN;
-const rotatedFile = process.env.PROBE_ROTATED_FILE;
+const rotatedFile = role ? options["token-file"] : process.env.PROBE_ROTATED_FILE;
 const expectedUser = process.env.PROBE_CLERK_USER_ID;
 delete process.env.PROBE_CLERK_REFRESH_TOKEN;
 delete process.env.GITHUB_TOKEN;
 
+const clerk = probeClerk(process.env);
+if (role !== undefined || options["host-id"] !== undefined || options["token-file"] !== undefined) {
+  if (!["host", "client"].includes(role) || !options.plxd || !rotatedFile || !expectedUser || skipReason || refreshToken)
+    throw new Error("Use --role host|client with --plxd, --token-file and PROBE_CLERK_USER_ID in a separate test session.");
+  const local = (url) => /^http:\/\/127\.0\.0\.1:\d+$/.test(url);
+  const deployed = options.relay && [production, staging].includes(relay) && [probeClerk({}).api, "https://clerk.parallax.codes"].includes(clerk.api);
+  if (!deployed && !(local(relay) && local(clerk.api)))
+    throw new Error("Split runs require an explicit trusted --relay and matching test issuer.");
+  if (role === "client" && !/^[\w-]{43}$/.test(options["host-id"] ?? "")) throw new Error("Give the client --host-id=<id> from the probe host.");
+  if (role === "host" && (options["host-id"] !== undefined || clientDaemon)) throw new Error("The host takes no client options.");
+  if (!process.stderr.isTTY || (role === "host" && !process.stdin.isTTY)) throw new Error("Use a private terminal for approval.");
+  const file = lstatSync(rotatedFile);
+  if (!file.isFile() || (file.mode & 0o077) || file.uid !== process.getuid()) throw new Error("Use your own private enrollment file (0600).");
+  refreshToken = readFileSync(rotatedFile, "utf8").trim();
+  if (!refreshToken) throw new Error("Empty test enrollment.");
+}
+if (network !== undefined && !["loopback", "wifi", "ethernet", "hotspot", "cellular", "simulated"].includes(network))
+  throw new Error("Use --network loopback|wifi|ethernet|hotspot|cellular|simulated.");
+
+const plxdSha256 = options.plxd && createHash("sha256").update(readFileSync(options.plxd)).digest("hex");
 const secrets = new Set(refreshToken ? [refreshToken] : []);
 /** `text` with every token this run has seen, and anything shaped like a JWT, taken out. */
 function clean(text) {
@@ -296,8 +330,6 @@ function checkObjects(token) {
   );
 }
 
-// The test account's instance, development's until PLX-1457 (probe-clerk.mjs).
-const clerk = probeClerk(process.env);
 let rotated = false;
 
 /** A new Clerk token for the test account, and the next refresh token if Clerk rotated it. */
@@ -442,11 +474,13 @@ async function openStream(dial, token, stages = [], kind = "relay") {
   );
   // plxd says so on the line before `connected over` when the relay's connection opened early.
   let early = false;
+  let kept = false;
   const connected = new Promise((resolve) => {
     let text = "";
     child.stderr.on("data", (chunk) => {
       text += chunk;
       early ||= text.includes("opened the relay's connection during the head start");
+      kept ||= text.includes("took the relay connection this computer's plxd kept open");
       if (text.includes("connected over relay:")) resolve(performance.now() - started);
     });
   });
@@ -467,11 +501,38 @@ async function openStream(dial, token, stages = [], kind = "relay") {
     const connectMs = await within(30_000, "connecting", Promise.race([connected, exited]));
     await app.subscribed;
     const firstEventMs = await within(30_000, "the first event", Promise.race([firstEvent, exited]));
-    return { app, connectMs, firstEventMs, stages, early, started };
+    return { app, connectMs, firstEventMs, stages, early, kept, started };
   } catch (error) {
     if (app) app.close();
     else child.kill();
     throw error;
+  }
+}
+
+async function approve(host, code, signal) {
+  let state = await host.call("access/get");
+  while (!state.pending?.code) {
+    state = await within(30_000, "the request's code", host.call("access/get", { after: state.version }));
+  }
+  if (state.pending.code !== code) throw new Error("the host and the device show different codes");
+  signal?.throwIfAborted();
+  await host.call("access/approve", { request: state.pending.id });
+}
+
+/** Only the operator crosses between machines. Neither side needs the other's session. */
+async function waitForClient(host, hostId, signal) {
+  signal.throwIfAborted();
+  const input = createInterface({ input: process.stdin, terminal: false, signal });
+  const lines = input[Symbol.asyncIterator]();
+  try {
+    console.error(`Start the client with --host-id=${hostId}. Type its six digits here within 5 minutes.`);
+    const { value } = await within(300_000, "waiting for the client", lines.next());
+    if (!/^\d{6}$/.test(value)) throw new Error("approval cancelled");
+    await approve(host, value, signal);
+    console.error("Approved. Press Enter when the client finishes (30 minute limit).");
+    if ((await within(1_800_000, "waiting for the run", lines.next())).done) throw new Error("host interrupted");
+  } finally {
+    input.close();
   }
 }
 
@@ -480,7 +541,7 @@ async function openStream(dial, token, stages = [], kind = "relay") {
  * new device's approval on it, then streams through the relay. Answers whether the account can be
  * used, so relay-objects stays off one that can't.
  */
-async function checkSignedIn(release) {
+async function checkSignedIn(release, signal) {
   let token;
   if (!(await check("Sign-in: Clerk gives a token for the expected test account", async () => {
     if (!expectedUser) throw new Error(`PROBE_CLERK_USER_ID isn't set, so nothing says which account is the test account (${SETUP_ISSUE})`);
@@ -489,13 +550,26 @@ async function checkSignedIn(release) {
     metrics.clerkMs = ms(performance.now() - started);
     if (userOf(token) !== expectedUser) throw new Error("the stored token isn't for the account PROBE_CLERK_USER_ID names, so nothing was registered");
   }))) return false;
-  if (!(await check("Sign-in: only this test's computers, and old ones are gone", () => sweep(token)))) return false;
+  if (!role && !(await check("Sign-in: only this test's computers, and old ones are gone", () => sweep(token)))) return false;
 
-  const scratch = mkdtempSync(join(tmpdir(), "relay-probe-"));
+  if (role && !(await check("Sign-in: isolated test account", async () => {
+    const hosts = await listHosts(token);
+    if (role === "host") {
+      if (hosts.length) throw new Error("the test account must be empty");
+    } else if (hosts.length !== 1 || hosts[0].hostId !== options["host-id"] || hosts[0].name !== PROBE_NAME || !hosts[0].online) {
+      throw new Error("expected only the specified online probe host");
+    }
+  }))) return false;
+
+  // Keep plxd.sock inside the data directory even on macOS (103-byte limit).
+  const unixSocket = process.platform !== "win32";
+  const base = join(tmpdir(), "relay-probe-");
+  const tooLong = unixSocket && Buffer.byteLength(base + "XXXXXX/client/plxd.sock") > 103;
+  const scratch = mkdtempSync(tooLong ? "/tmp/relay-probe-" : base);
   const [hostDir, clientDir, repo] = ["host", "client", "repo"].map((name) => join(scratch, name));
-  let serve;
-  let host;
-  let hostId;
+  const servers = [];
+  let host, client;
+  let hostId = options["host-id"];
   try {
     let plxd = options.plxd;
     if (!plxd && !(await check(`Host: download ${release.tag_name}'s plxd`, async () => {
@@ -505,20 +579,36 @@ async function checkSignedIn(release) {
     const fakes = join(scratch, "bin");
     mkdirSync(fakes);
     writeFileSync(join(fakes, "tailscale"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    const env = { ...process.env, PATH: `${fakes}:${process.env.PATH}`, ...plxdTrusts(clerk), PLXD_RELAY_URL: relay, PLXD_RELAY_TOKEN: undefined };
+    const env = {
+      ...process.env, ...plxdTrusts(clerk), HOME: scratch, PATH: `${fakes}:${process.env.PATH}`,
+      PLXD_RELAY_URL: relay, PLXD_RELAY_TOKEN: undefined, PLXD_REMOTE_ADDRESS: "127.0.0.1", PLXD_EXIT_WITH: String(process.pid),
+    };
 
-    const online = await check("Host: registers and comes online on the relay", async () => {
+    // attach starts another, detached serve if it wins the race to the socket.
+    async function start(dir) {
+      const local = { ...env, PLXD_REMOTE_PORT: String(await freePort()) };
+      // A terminal interrupt must leave the host up long enough to remove its registration.
+      const daemon = { env: local, detached: role === "host" };
+      const serve = spawn(plxd, ["serve", "--data-dir", dir], { ...daemon, stdio: "ignore" });
+      await once(serve, "spawn");
+      servers.push(serve);
+      // Windows attach connects to a named pipe, independent of the length of the data path.
+      for (const deadline = Date.now() + 15_000; unixSocket && !existsSync(join(dir, "plxd.sock")); await sleep(25)) {
+        if (serve.exitCode !== null || serve.signalCode || Date.now() > deadline) throw new Error("plxd didn't open its socket");
+      }
+      return attach(spawn(plxd, ["attach", "--data-dir", dir], daemon));
+    }
+    const online = role === "client" || await check("Host: registers and comes online on the relay", async () => {
       const started = performance.now();
-      serve = spawn(plxd, ["serve", "--data-dir", hostDir], {
-        stdio: "ignore",
-        env: { ...env, PLXD_REMOTE_PORT: String(await freePort()), PLXD_EXIT_WITH: String(process.pid) },
-      });
-      host = await attach(spawn(plxd, ["attach", "--data-dir", hostDir], { stdio: "pipe", env }));
+      signal?.throwIfAborted();
+      host = await start(hostDir);
       ({ hostId } = await host.call("relay/id"));
       await host.call("host/settings/set", { deviceName: PROBE_NAME });
+      signal?.throwIfAborted();
       await host.call("relay/register", { token });
       await host.call("host/settings/set", { relay: true, remote: true });
       for (const deadline = Date.now() + 60_000; ; await sleep(250)) {
+        signal?.throwIfAborted();
         const state = await host.call("remote/sessions");
         if (state.relay?.connected && state.listening) break;
         if (Date.now() > deadline) throw new Error(state.relay?.problem ?? state.problem ?? "it didn't connect in 60 s");
@@ -529,6 +619,23 @@ async function checkSignedIn(release) {
     });
     if (!online) return true;
 
+    async function createEvent() {
+      makeRepo(repo);
+      await host.call("orchestrator/create", { id: uuid7(), name: PROBE_NAME, repoPath: repo });
+    }
+    if (role === "host") {
+      await check("Host: approve the client and wait for the run", async () => {
+        await createEvent();
+        await waitForClient(host, hostId, signal);
+      });
+      return true;
+    }
+    if (clientDaemon && !(await check("Client: local plxd is ready", async () => {
+      client = await start(clientDir);
+      await client.call("relay/id");
+    }))) return true;
+
+    secrets.add(hostId);
     const route = `relay:${hostId}`;
     const dial = (args, relayToken, routes = [route]) =>
       spawn(plxd, ["dial", `--account=${hostId}`, "--data-dir", clientDir, ...args, "--", ...routes], {
@@ -541,34 +648,36 @@ async function checkSignedIn(release) {
       const started = performance.now();
       const child = dial(["--sign-in", "--name", PROBE_NAME], await clerkToken());
       const said = stderrOf(child);
-      child.stdin.end(`${await clerkToken()}\n`);
+      child.stdin.on("error", () => {}); // An early exit is reported by nextLine.
       const out = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
       const nextLine = async (what) => {
         const { value } = await within(60_000, what, out.next());
         if (!value) throw new Error(`plxd dial stopped before ${what}: ${said()}`);
         return JSON.parse(value);
       };
-      const asked = await nextLine("its request");
-      if (asked.status !== "pending") throw new Error(`a new device should wait, but it's ${asked.status}`);
-      let state = await host.call("access/get");
-      while (!state.pending?.code) {
-        state = await within(30_000, "the request's code", host.call("access/get", { after: state.version }));
+      try {
+        child.stdin.end(`${await clerkToken()}\n`);
+        const asked = await nextLine("its request");
+        if (asked.status !== "pending") throw new Error(`a new device should wait, but it's ${asked.status}`);
+        if (role === "client") {
+          if (!/^\d{6}$/.test(asked.code)) throw new Error("missing approval code");
+          console.error(`Type this code on the probe host: ${asked.code}`);
+        } else await approve(host, asked.code);
+        const answered = await nextLine("its approval");
+        if (answered.status !== "approved") throw new Error(`after approval it's ${answered.status}`);
+        metrics.approvalMs = ms(performance.now() - started);
+      } finally {
+        child.kill();
       }
-      if (state.pending.code !== asked.code) throw new Error("the host and the device show different codes");
-      await host.call("access/approve", { request: state.pending.id });
-      const answered = await nextLine("its approval");
-      if (answered.status !== "approved") throw new Error(`after approval it's ${answered.status}`);
-      metrics.approvalMs = ms(performance.now() - started);
     });
     if (!approved) return true;
 
     await check("Stream: connect, first event, and round trip through the relay", async () => {
       // Checked before any dial, so a computer on every stand-in's network says so (PLX-1571).
-      const standIn = offNetwork(networkInterfaces());
-      if (!standIn) throw new Error(`this computer is on the networks of ${STAND_INS.join(", ")}, so no address stands in for a home LAN seen from elsewhere`);
-      const lanRoute = `${standIn}:7341`;
-      makeRepo(repo);
-      await host.call("orchestrator/create", { id: uuid7(), name: PROBE_NAME, repoPath: repo });
+      const standIn = role ? undefined : offNetwork(networkInterfaces());
+      if (!role && !standIn) throw new Error(`this computer is on the networks of ${STAND_INS.join(", ")}, so no address stands in for a home LAN seen from elsewhere`);
+      const lanRoute = standIn && `${standIn}:7341`;
+      if (!role) await createEvent();
       const relayToken = await clerkToken();
       const [connect, firstEvent, appConnect, appFirstEvent, trips] = [[], [], [], [], []];
       let appEarly = 0;
@@ -585,15 +694,17 @@ async function checkSignedIn(release) {
         (await openStream(dialRelay, relayToken)).app.close(); // One uncounted warm-up, as on T3.
 
         for (let run = 0; run < STREAMS; run++) {
-          // Both dials each run, each first in turn, so they share the network and the relay.
-          for (const kind of run % 2 ? ["app", "relay"] : ["relay", "app"]) {
+          // Only the combined baseline races a synthetic LAN address against the relay.
+          const kinds = role ? ["relay"] : run % 2 ? ["app", "relay"] : ["relay", "app"];
+          for (const kind of kinds) {
             // As in the relay's budget test: the app connects long after plxd opened its spare stream.
             await sleep(GAP_MS);
+            if (clientDaemon) await client.call("host/health");
             const stages = [];
             if (options.timings) stageSamples.push(stages);
             const opened = await openStream(kind === "app" ? dialApp : dialRelay, relayToken, stages, kind);
             const { app } = opened;
-            const sample = { dial: kind, atMs: ms(opened.started - zero), connectMs: ms(opened.connectMs), firstEventMs: ms(opened.firstEventMs), ...slowestGap(stages) };
+            const sample = { dial: kind, kept: opened.kept, atMs: ms(opened.started - zero), connectMs: ms(opened.connectMs), firstEventMs: ms(opened.firstEventMs), ...slowestGap(stages) };
             samples.connects.push(sample);
             console.log(`      ${kind} ${run + 1}/${STREAMS} ${connectLine(sample)}`);
             if (kind === "app") {
@@ -644,19 +755,28 @@ async function checkSignedIn(release) {
           metrics.appDial = { early: appEarly, of: appConnect.length, route: lanRoute, ...(options.timings && { marked: appMarked, headStart: appHeadStart }) };
         }
       }
+      if (clientDaemon) {
+        await client.call("host/health");
+        if (!samples.connects.some((sample) => sample.kept)) throw new Error("no counted dial took the connection kept by the client plxd");
+      }
       return `medians of ${STREAMS} streams of each dial and ${ROUND_TRIPS} round trips`;
     });
     return true;
   } finally {
-    await check("Cleanup: the throwaway host leaves the account", async () => {
+    if (role !== "client") await check("Cleanup: the throwaway host leaves the account", async () => {
       if (!host || !hostId) return "there was no host";
       const fresh = await clerkToken();
       await host.call("relay/remove", { token: fresh, hostId });
       const left = (await listHosts(fresh)).filter((listedHost) => listedHost.hostId === hostId);
       if (left.length) throw new Error("the relay still lists it");
     });
+    client?.close();
     host?.close();
-    if (serve) {
+    for (const serve of servers) {
+      if (serve.exitCode !== null || serve.signalCode) {
+        await check("Daemon lifetime", () => { throw new Error("plxd stopped before cleanup"); });
+        continue;
+      }
       const gone = new Promise((resolve) => serve.once("exit", resolve));
       serve.kill();
       await within(15_000, "plxd stopping", gone).catch(() => serve.kill("SIGKILL"));
@@ -711,7 +831,7 @@ function report(release, signedIn) {
   // A run without the signed-in part didn't test sign-in, approval, or streams, so it doesn't say
   // passed, and it says why (PLX-1460).
   const outcome = ok ? (signedIn ? "passed" : "signed-in test skipped") : signedIn ? "FAILED" : "FAILED, signed-in test skipped";
-  const verdict = `Connect check: ${outcome}${signedIn ? "" : ` (${withoutToken})`}`;
+  const verdict = `Connect${role ? ` ${role}` : ""} check: ${outcome}${signedIn ? "" : ` (${withoutToken})`}`;
   const objects = metrics.objects ?? {};
   const relayLine = line(
     number(objects["Worker alone (no object)"], "Worker"),
@@ -764,7 +884,7 @@ function report(release, signedIn) {
   const table = [
     `## ${verdict}`,
     "",
-    `${relay}, ${new Date().toISOString()}${release ? `, ${release.tag_name}` : ""}`,
+    `${relay}, ${new Date().toISOString()}${plxdSha256 ? `, local plxd SHA-256 ${plxdSha256}` : release ? `, ${release.tag_name}` : ""}`,
     "",
     ...(signedIn ? [] : [`**Signed-in test skipped:** ${skipped}. ${skipReason ? "See PLX-1460" : `Setup is on ${SETUP_ISSUE}`}.`, ""]),
     ...(rotated ? ["Clerk rotated the refresh token on this run.", ""] : []),
@@ -782,7 +902,9 @@ function report(release, signedIn) {
     "",
   ];
 
-  const json = { sampling: { connects: STREAMS, trips: ROUND_TRIPS, gapMs: GAP_MS, warmups: 1 }, at: new Date().toISOString(), relay, release: release?.tag_name, ok, signedIn, rotated, checks, metrics };
+  const device = { role: role ?? "combined", os: process.platform, arch: process.arch, network, clientDaemon, plxdSha256 };
+  const sampling = role === "host" ? undefined : { connects: STREAMS, trips: ROUND_TRIPS, gapMs: GAP_MS, warmups: 1 };
+  const json = { device, sampling, at: new Date().toISOString(), relay, release: plxdSha256 ? undefined : release?.tag_name, ok, signedIn, rotated, checks, metrics };
   mkdirSync(options.out, { recursive: true });
   writeFileSync(join(options.out, "relay-probe.json"), clean(`${JSON.stringify(json, null, 2)}\n`));
   writeFileSync(join(options.out, "relay-probe.md"), clean(table.join("\n")));
@@ -795,6 +917,14 @@ function report(release, signedIn) {
 }
 
 let release;
+if (role) {
+  const controller = new AbortController();
+  if (role === "host") {
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => controller.abort());
+  }
+  await checkSignedIn(undefined, controller.signal);
+  process.exit(report(undefined, true) ? 0 : 1);
+}
 if (new URL(relay).protocol === "https:") await check("TLS: the relay's certificate and version", checkTls);
 await checkRoutes();
 await check("Release: found", async () => {
