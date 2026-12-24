@@ -8,6 +8,7 @@ import { EffortMenu } from "../EffortMenu";
 import { describeError } from "../errors";
 import { IconPicker } from "../IconPicker";
 import { iconImageBytes } from "../images";
+import { locale } from "../locale";
 import { ModelMenu } from "../ModelMenu";
 import { useCatalog, type Catalog, type Model, type Provider } from "../models";
 import { dismiss, notify } from "../notifications";
@@ -60,6 +61,8 @@ export interface Saves {
   run: (work: () => Promise<string | undefined>, field?: TextField) => Promise<boolean>;
   /** Why a field's text isn't saved, until it is or is dropped. */
   failed: Readonly<Partial<Record<TextField, string>>>;
+  /** Marks a field's text as one that can't be saved, which the field itself says why of. */
+  refuse: (field: TextField, why: string) => void;
   /** Forgets that a field's text wasn't saved, as when it's put back. */
   drop: (field: TextField) => void;
   /** Whether anything is on its way, or once it's in, "saved". */
@@ -114,6 +117,7 @@ export function useSaves(orchestrator: Orchestrator, view: ThreadsView): Saves {
         "name" in change ? "name" : "checks" in change ? "checks" : undefined,
       ),
     failed,
+    refuse: mark,
     drop: (field) => mark(field),
     status:
       pending > 0 ? "saving" : saved && !Object.values(failed).some(Boolean) ? "saved" : undefined,
@@ -131,7 +135,8 @@ function Unsaved({
   onRevert,
 }: {
   why: string;
-  onRetry: () => void;
+  /** Absent when the same text would only fail again. */
+  onRetry?: () => void;
   onRevert: () => void;
 }) {
   return (
@@ -140,9 +145,11 @@ function Unsaved({
       <p role="alert" className="min-w-0 flex-1 py-1 text-meta wrap-anywhere text-danger">
         {t("Not saved. {{reason}}", { reason: why })}
       </p>
-      <Button size="sm" onClick={onRetry}>
-        {t("Retry")}
-      </Button>
+      {onRetry && (
+        <Button size="sm" onClick={onRetry}>
+          {t("Retry")}
+        </Button>
+      )}
       <Button size="sm" onClick={onRevert}>
         {t("Revert")}
       </Button>
@@ -260,13 +267,19 @@ function Instructions({
   const size = new TextEncoder().encode(shown).length;
   const over = size > maxInstructions;
   const failed = saves.failed.instructions;
+  const count = new Intl.NumberFormat(locale());
+  const tooLong = t("Too long: {{size}} of {{limit}} bytes. Shorten them to save them.", {
+    size: count.format(size),
+    limit: count.format(maxInstructions),
+  });
   const commit = useCommit(text, text !== undefined && text !== kept, () => {
     if (text === undefined || text === kept) {
       if (failed) saves.drop("instructions");
       return;
     }
+    // The field says so already, so no notice does.
+    if (over) return saves.refuse("instructions", tooLong);
     void saves.run(async () => {
-      if (over) return t("The instructions are too long. Shorten them to save them.");
       const at = {
         scope: { kind: "orchestrator", id: orchestrator } as const,
         path: "instructions.md",
@@ -283,18 +296,20 @@ function Instructions({
       return undefined;
     }, "instructions");
   });
-  const count = new Intl.NumberFormat();
+  const revert = () => {
+    setText(undefined);
+    saves.drop("instructions");
+  };
   return (
     <WideRow
       title={t("Thread instructions")}
       anchor="thread-instructions"
       labelFor={id}
-      // The limit is far off, so it shows only near it.
+      // The limit is far off, so it shows only near it, and past it the line under the box does.
       aside={
+        !over &&
         size > maxInstructions * 0.8 && (
-          <span
-            className={`text-meta tabular-nums ${over ? "text-danger" : "text-faint-foreground"}`}
-          >
+          <span className="text-meta text-faint-foreground tabular-nums">
             {count.format(size)} / {count.format(maxInstructions)}
           </span>
         )
@@ -309,19 +324,17 @@ function Instructions({
         disabled={kept === undefined}
         placeholder={t("Use pnpm. Run the tests before opening a pull request.")}
         value={shown}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (over) saves.drop("instructions");
+        }}
         onBlur={commit}
         className={`${field} mt-0! field-sizing-content max-h-72 min-h-22 resize-none disabled:opacity-60 aria-invalid:border-danger`}
       />
-      {failed && (
-        <Unsaved
-          why={failed}
-          onRetry={commit}
-          onRevert={() => {
-            setText(undefined);
-            saves.drop("instructions");
-          }}
-        />
+      {over ? (
+        <Unsaved why={tooLong} onRevert={revert} />
+      ) : (
+        failed && <Unsaved why={failed} onRetry={commit} onRevert={revert} />
       )}
       <p id={`${id}-about`} className="mt-2 text-meta text-muted-foreground">
         {t("Every new thread here reads these, and so does the orchestrator.")}
@@ -656,31 +669,66 @@ export function AccessSection({ hostId, orchestrator, saves: { save } }: Orchest
   );
 }
 
-/** How many of its threads run at once, and on whose bill. */
-export function LimitsSection({ hostId, orchestrator, saves: { save } }: OrchestratorSection) {
-  if (!("orchestratorPlacement" in useLastCapabilities(hostId))) return null;
+/** How many of its threads run at once: a number it says is wrong rather than change. */
+function ThreadsAtOnce({ orchestrator, saves: { save } }: OrchestratorSection) {
+  const id = useId();
+  const [typed, setTyped] = useState<string>();
+  // Whether it was left with a number that can't be saved.
+  const [refused, setRefused] = useState(false);
+  const value = typed ?? String(orchestrator.maxChildren ?? "");
+  const next = Number(value);
+  const valid = Number.isInteger(next) && next >= 1 && next <= 100;
+  const wrong = refused && typed !== undefined && !valid;
+  const changed = typed !== undefined && valid && next !== orchestrator.maxChildren;
+  const commit = useCommit(typed, changed, () => {
+    setRefused(!valid);
+    if (changed)
+      void save({ maxChildren: next }).then(() =>
+        // Anything typed since stays.
+        setTyped((now) => (now === typed ? undefined : now)),
+      );
+    else if (valid || value === "") setTyped(undefined);
+  });
   return (
-    <Section title={t("Limits")}>
-      <Row title={t("Threads at once")} description={t("Additional threads wait in the queue.")}>
+    <Row title={t("Threads at once")} description={t("Additional threads wait in the queue.")}>
+      <div className="flex flex-col items-end gap-1">
         <input
-          key={orchestrator.maxChildren}
           type="number"
           aria-label={t("Threads at once")}
+          aria-invalid={wrong || undefined}
+          aria-describedby={wrong ? id : undefined}
+          data-unsaved={wrong ? "draft" : undefined}
           min={1}
           max={100}
-          defaultValue={orchestrator.maxChildren}
-          onBlur={(e) => {
-            const next = Math.round(Number(e.target.value));
-            if (next >= 1 && next <= 100 && next !== orchestrator.maxChildren)
-              void save({ maxChildren: next });
-            else e.target.value = String(orchestrator.maxChildren ?? "");
-          }}
+          value={value}
+          onChange={(e) => setTyped(e.target.value)}
+          onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
           }}
-          className={`${rowField} w-24! text-right tabular-nums`}
+          className={`${rowField} w-24! text-right tabular-nums aria-invalid:border-danger`}
         />
-      </Row>
+        {wrong && (
+          <p id={id} role="alert" className="text-meta text-danger">
+            {t("Enter a whole number from 1 to 100.")}
+          </p>
+        )}
+      </div>
+    </Row>
+  );
+}
+
+/** How many of its threads run at once, and on whose bill. */
+export function LimitsSection(section: OrchestratorSection) {
+  const {
+    hostId,
+    orchestrator,
+    saves: { save },
+  } = section;
+  if (!("orchestratorPlacement" in useLastCapabilities(hostId))) return null;
+  return (
+    <Section title={t("Limits")}>
+      <ThreadsAtOnce {...section} />
       <Row
         title={t("Allow API keys")}
         description={t(

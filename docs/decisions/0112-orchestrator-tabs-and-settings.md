@@ -29,7 +29,7 @@ No agent runs for it, so it's there at once, costs nothing, and works offline. I
 
 | Tab | What it holds |
 | --- | --- |
-| Threads | The orchestrator's threads as Needs you, Working, Failed, To review, and Earlier, with search and a filter. A thread's question is answered in its row, and a thread opens in place of the list |
+| Threads | The orchestrator's threads as Needs you, Working, Failed, To review, and Earlier, with search and a filter. A thread's question is answered in its row, or over its composer once it's open, and a thread opens in place of the list |
 | Context | Plan (the board, `notes.md`), Files (what the user added and what agents wrote), and Memory in a few lines, with Manage for the rest |
 
 Neither has a close button. The panel still hides, and + still opens Browser, Device, Terminal, Files, Diff, and Pull requests beside them. The Knowledge tab is gone: its memory is a page of the settings.

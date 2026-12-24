@@ -18,7 +18,8 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { msg } from "../i18n";
 import type { AgentRun, InboxItem, Orchestrator, Question } from "../protocol/generated/protocol";
-import { questionOf, waitsOnAnswer, type InboxView } from "./Inbox";
+import { answerDrafts } from "./drafts";
+import { askedBy, waitsOnAnswer, type InboxView } from "./Inbox";
 import { dayLabel, locale } from "./locale";
 import { notify } from "./notifications";
 import type { OrchestratorAgentsView } from "./OrchestratorAgents";
@@ -52,7 +53,8 @@ interface Row {
   /** Its newest inbox item, unread or not. */
   latest?: InboxItem;
   unread: InboxItem[];
-  question?: Question;
+  /** What it waits on the user to answer. */
+  asks?: { item: InboxItem; question: Question };
   approval?: Approval;
 }
 
@@ -61,7 +63,7 @@ interface Row {
  * the list is never behind. They're grouped by what the user does about each: Needs you (a question
  * answered in place, or a permission request), Working, Failed and To review (the ends not opened
  * yet), and Earlier, folded, the ends already opened. Search and the filter over them narrow the
- * list and open every group. A thread opens in place of the list, which stays as it was left behind
+ * list, with every group open until one is folded there. A thread opens in place of the list, which stays as it was left behind
  * it, and opening an end marks what it reported read (0043).
  */
 export function ThreadsPanel({
@@ -72,6 +74,7 @@ export function ThreadsPanel({
   answerable,
   loading,
   openId,
+  reveal,
   onOpen,
 }: {
   orchestrator: Orchestrator;
@@ -84,14 +87,16 @@ export function ThreadsPanel({
   loading?: boolean;
   /** The child whose chat is open in place of the list. */
   openId?: string;
+  /** New each time the chat's count of threads is clicked: shows those it counts. */
+  reveal?: object;
   onOpen: (runId: string) => void;
 }) {
   const now = useMinute();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Group>();
-  // Answers being typed, by question, so a search or a fold that hides one keeps its text.
-  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [folded, setFolded] = useState<ReadonlySet<Group>>(new Set(["resolved"]));
+  // What's folded while search or the filter narrows the list, which then starts with none.
+  const [foldedHere, setFoldedHere] = useState<ReadonlySet<Group>>(new Set());
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const filterId = useId();
@@ -102,6 +107,14 @@ export function ThreadsPanel({
   const found = words.length ? rows.filter((row) => matches(row, words)) : rows;
   const shown = filter ? found.filter((r) => r.group === filter) : found;
   const narrowed = words.length > 0 || !!filter;
+  if (!narrowed && foldedHere.size > 0) setFoldedHere(new Set());
+  const [revealed, setRevealed] = useState(reveal);
+  if (reveal !== revealed) {
+    setRevealed(reveal);
+    setQuery("");
+    setFilter(undefined);
+    setFolded((all) => new Set([...all].filter((g) => g !== "waiting" && g !== "working")));
+  }
 
   const open = (row: Row) => {
     onOpen(row.run.id);
@@ -111,26 +124,33 @@ export function ThreadsPanel({
       .map((i) => i.id);
     if (read.length) void inbox.seen(read);
   };
-  const answer = (row: Row) => (text: string) =>
-    row.question
-      ? inbox.answer(
-          row.unread.find((i) => i.kind === "needsYou")!,
-          row.question,
-          text,
-        )
-      : Promise.resolve(undefined);
   const pick = (group?: Group) => {
     setFilter(group);
     filterMenu.current?.hidePopover();
   };
-  // Back from a thread, focus is on the row it was opened from.
+  // Focus on a thread's row, or once it's in a folded group, on the group, unless something has it.
+  const focusThread = (id: string) => {
+    if ((document.activeElement ?? document.body) !== document.body) return;
+    const group = rows.find((row) => row.run.id === id)?.group;
+    (
+      list.current?.querySelector<HTMLElement>(`[data-thread="${id}"]`) ??
+      list.current?.querySelector<HTMLElement>(`[data-group="${group}"]`) ??
+      search.current
+    )?.focus();
+  };
+  // Back from a thread, focus is on the row it was opened from, wherever that is by now.
   const opened = useRef(openId);
   useLayoutEffect(() => {
     const from = opened.current;
     opened.current = openId;
-    if (!from || openId || (document.activeElement ?? document.body) !== document.body) return;
-    list.current?.querySelector<HTMLElement>(`[data-thread="${from}"]`)?.focus();
+    if (from && !openId) focusThread(from);
+    // Only as the thread closes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId]);
+  // On the first of the threads the chat's count is about.
+  useLayoutEffect(() => {
+    if (reveal) list.current?.querySelector<HTMLElement>("[data-thread]")?.focus();
+  }, [reveal]);
   const filterLabel = groups.find((g) => g.group === filter)?.label;
 
   return (
@@ -184,10 +204,13 @@ export function ThreadsPanel({
           title={t("Filter threads")}
           popoverTarget={filterId}
           aria-haspopup="menu"
-          className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-body font-medium hover:bg-hover hover:text-foreground [&_svg]:size-4 ${filter ? "text-foreground" : "text-muted-foreground"}`}
+          className={`flex h-9 max-w-36 shrink-0 items-center gap-1.5 rounded-lg px-2 text-body font-medium hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0 ${filter ? "bg-selected text-foreground" : "text-muted-foreground hover:bg-hover"}`}
         >
-          <ListFilter aria-hidden />
-          <span className="@max-[21rem]:sr-only">{filterLabel ? t(filterLabel) : t("All")}</span>
+          {/* Narrow, there's room for the icon or the filter's name, and a filter that's on is named. */}
+          <ListFilter aria-hidden className={filter ? "@max-[21rem]:hidden" : ""} />
+          <span className={`min-w-0 truncate ${filter ? "" : "@max-[21rem]:sr-only"}`}>
+            {filterLabel ? t(filterLabel) : t("All")}
+          </span>
           <ChevronDown aria-hidden className="size-3.5!" />
         </button>
         <Menu
@@ -219,7 +242,7 @@ export function ThreadsPanel({
       </div>
       <div
         ref={list}
-        className="min-h-0 flex-1 overflow-y-auto px-[max(0.625rem,calc((100%-46rem)/2+0.625rem))] pb-6 @max-[21rem]:px-1.5"
+        className="min-h-0 flex-1 scroll-pt-9 overflow-y-auto px-[max(0.625rem,calc((100%-46rem)/2+0.625rem))] pb-6 @max-[21rem]:px-1.5"
         onKeyDown={(e) => {
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
           const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-thread]")];
@@ -269,11 +292,12 @@ export function ThreadsPanel({
             return (
               <ThreadGroup
                 key={group}
+                group={group}
                 label={t(label)}
                 count={inGroup.length}
-                open={narrowed || !folded.has(group)}
+                open={!(narrowed ? foldedHere : folded).has(group)}
                 onToggle={() =>
-                  setFolded((all) => {
+                  (narrowed ? setFoldedHere : setFolded)((all) => {
                     const next = new Set(all);
                     if (!next.delete(group)) next.add(group);
                     return next;
@@ -285,10 +309,9 @@ export function ThreadsPanel({
                     key={row.run.id}
                     row={row}
                     now={now}
+                    inbox={inbox}
                     onOpen={() => open(row)}
-                    onAnswer={answer(row)}
-                    drafts={drafts}
-                    onDraft={(id, text) => setDrafts((all) => ({ ...all, [id]: text }))}
+                    onAnswered={() => requestAnimationFrame(() => focusThread(row.run.id))}
                   />
                 ))}
               </ThreadGroup>
@@ -318,12 +341,14 @@ function matches(row: Row, words: readonly string[]): boolean {
 
 /** The threads in one state, under the state's name, which folds them away. */
 function ThreadGroup({
+  group,
   label,
   count,
   open,
   onToggle,
   children,
 }: {
+  group: Group;
   label: string;
   count: number;
   open: boolean;
@@ -335,9 +360,10 @@ function ThreadGroup({
       <h3 className="sticky top-0 z-10 bg-pane">
         <button
           type="button"
+          data-group={group}
           aria-expanded={open}
           onClick={onToggle}
-          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-body font-semibold text-foreground"
+          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-body font-semibold text-foreground hover:bg-hover active:bg-selected"
         >
           <span className="grid w-4 shrink-0 place-items-center">
             <ChevronRight
@@ -392,8 +418,8 @@ function rowsOf(
     .map((run) => {
       const items = inbox.items.filter((i) => i.run === run.id);
       const unread = items.filter((i) => !i.seenAt);
-      const asking = unread.find((i) => i.kind === "needsYou");
-      const question = asking && answerable ? questionOf(asking, inbox.questions) : undefined;
+      const asking = unread.some((i) => i.kind === "needsYou");
+      const asks = answerable ? askedBy(run.id, inbox) : undefined;
       const approval = agents.waiting[run.id]?.[0];
       const failedUnread = unread.some((i) => i.kind === "failed");
       const state = runState(run, (asking ? 1 : 0) + (approval ? 1 : 0));
@@ -414,26 +440,23 @@ function rowsOf(
         state,
         latest: items.at(-1),
         unread,
-        question,
+        asks,
         approval,
       };
     })
     .toSorted((a, b) => b.run.updatedAt.localeCompare(a.run.updatedAt));
 }
 
-/** How many children wait on the user, with those whose failure they haven't seen: the tab's badge. */
+/** How many children wait on the user: the tab's badge, and what Needs you holds. */
 export const waitingCount = (
   orchestrator: Orchestrator,
   agents: OrchestratorAgentsView,
   inbox: InboxView,
-) =>
-  rowsOf(orchestrator, agents, inbox, false, {}).filter(
-    (r) => r.group === "waiting" || r.group === "failed",
-  ).length;
+) => rowsOf(orchestrator, agents, inbox, false, {}).filter((r) => r.group === "waiting").length;
 
 /** What a child last reported, without its title, which plxd's text leads with. */
 function subjectOf(row: Row): string | undefined {
-  if (row.question && row.question.status !== "answered") return row.question.question;
+  if (row.asks) return row.asks.question.question;
   if (row.approval) {
     const input = row.approval.request.input;
     const command =
@@ -491,27 +514,25 @@ function Facts({ run }: { run: AgentRun }) {
 
 /**
  * A child's row: its state's icon, its title with how long ago at the end of its line, then what it
- * last said (what it asks or wants to run, or why it failed), and what it has to show for it. A question takes its answer under it. One the user has opened since it ended
- * is quieter, without what it said, and screen readers hear the state after the title.
+ * last said (what it asks or wants to run, or why it failed), and what it has to show for it. A
+ * question takes its answer under it. One the user has opened since it ended is quieter, without
+ * what it said, and screen readers hear the state after the title.
  */
 function ThreadRow({
   row,
   now,
+  inbox,
   onOpen,
-  onAnswer,
-  drafts,
-  onDraft,
+  onAnswered,
 }: {
   row: Row;
   now: number;
+  inbox: InboxView;
   onOpen: () => void;
-  onAnswer: (text: string) => Promise<string | undefined>;
-  /** Answers being typed, by question. */
-  drafts: Readonly<Record<string, string>>;
-  onDraft: (questionId: string, text: string) => void;
+  /** Its question's box is gone, with the focus it had. */
+  onAnswered: () => void;
 }) {
-  const { run, group } = row;
-  const asking = row.question && row.question.status !== "answered" ? row.question : undefined;
+  const { run, group, asks } = row;
   const read = group === "resolved";
   const title = plainTitle(row.title);
   const said = read || group === "working" ? undefined : subjectOf(row);
@@ -521,11 +542,12 @@ function ThreadRow({
         type="button"
         data-thread={run.id}
         title={title}
+        data-tooltip="cut"
         onClick={onOpen}
         className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-2.5 text-left hover:bg-hover active:bg-selected @max-[21rem]:px-2"
       >
         <span className="grid h-5.5 w-4 shrink-0 place-items-center [&_svg]:size-4">
-          {row.approval && !asking ? (
+          {row.approval && !asks ? (
             <ShieldQuestion aria-hidden className="text-warning" />
           ) : (
             <RunStateIcon state={row.state} read={read} />
@@ -535,7 +557,7 @@ function ThreadRow({
           <span className="flex items-baseline gap-3">
             <span
               data-title
-              className={`min-w-0 flex-1 truncate text-reading ${read ? "text-muted-foreground" : "font-medium text-foreground"}`}
+              className={`min-w-0 flex-1 text-reading ${group === "waiting" ? "line-clamp-2 leading-5.5 wrap-anywhere" : "truncate"} ${read ? "text-muted-foreground" : "font-medium text-foreground"}`}
             >
               {title}
             </span>
@@ -550,7 +572,7 @@ function ThreadRow({
           </span>
           {said && (
             <span
-              className={`mt-0.75 text-body wrap-anywhere text-muted-foreground ${asking ? "" : "line-clamp-2"}`}
+              className={`mt-0.75 text-body wrap-anywhere text-muted-foreground ${asks ? "" : "line-clamp-2"}`}
             >
               {plainText(said)}
             </span>
@@ -558,48 +580,84 @@ function ThreadRow({
           <Facts run={run} />
         </span>
       </button>
-      {asking && (
-        <QuestionBox
-          key={asking.id}
-          question={asking.question}
-          assumption={asking.assumption || undefined}
-          text={drafts[asking.id] ?? ""}
-          onText={(text) => onDraft(asking.id, text)}
-          onAnswer={onAnswer}
-        />
+      {asks && (
+        <div className="pt-0.5 pr-2.5 pb-3 pl-9 @max-[21rem]:pl-8.5">
+          <QuestionBox
+            key={asks.question.id}
+            question={asks.question}
+            onAnswer={(text) => inbox.answer(asks.item, asks.question, text)}
+            onAnswered={onAnswered}
+          />
+        </div>
       )}
     </li>
   );
 }
 
 /**
- * What answers a child's question in place, under the row that asks it: a button that keeps what
- * the child went with, and a box for any other answer.
+ * The question an open thread waits on the user to answer, pinned over its composer as its other
+ * requests are, since the thread goes on meanwhile and its transcript scrolls away from it.
+ */
+export function ThreadQuestion({
+  runId,
+  inbox,
+  onAnswered,
+}: {
+  runId: string;
+  inbox: InboxView;
+  onAnswered: () => void;
+}) {
+  const asks = askedBy(runId, inbox);
+  if (!asks) return null;
+  const { item, question } = asks;
+  return (
+    <section
+      aria-label={t("Question")}
+      className="composer-card mb-3 flex max-h-80 min-h-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-surface px-4 py-3"
+    >
+      <p className="flex items-start gap-2.5 text-body leading-5 wrap-anywhere">
+        <span className="grid h-5 shrink-0 place-items-center [&_svg]:size-4">
+          <RunStateIcon state="needsYou" />
+        </span>
+        {plainText(question.question)}
+      </p>
+      <QuestionBox
+        key={question.id}
+        question={question}
+        onAnswer={(text) => inbox.answer(item, question, text)}
+        onAnswered={onAnswered}
+      />
+    </section>
+  );
+}
+
+/**
+ * What answers a child's question in place: a button that keeps what the child went with, and a
+ * box for any other answer, whose text stays until it's sent.
  */
 function QuestionBox({
-  question,
-  assumption,
-  text,
-  onText,
+  question: { id, question, assumption },
   onAnswer,
+  onAnswered,
 }: {
-  question: string;
-  assumption?: string;
-  text: string;
-  onText: (text: string) => void;
+  question: Question;
   onAnswer: (text: string) => Promise<string | undefined>;
+  onAnswered: () => void;
 }) {
+  const text = answerDrafts.use(id);
   const [busy, setBusy] = useState(false);
   const send = async (answer: string) => {
     if (!answer.trim() || busy) return;
     setBusy(true);
     const failed = await onAnswer(answer.trim());
     setBusy(false);
-    if (failed) notify({ tone: "error", title: t("Couldn't send your answer"), body: failed });
-    else onText("");
+    if (failed)
+      return notify({ tone: "error", title: t("Couldn't send your answer"), body: failed });
+    answerDrafts.set(id, "");
+    onAnswered();
   };
   return (
-    <div className="flex flex-col gap-2 pt-0.5 pr-2.5 pb-3 pl-9 @max-[21rem]:pl-8.5">
+    <div className="flex flex-col gap-2">
       {assumption && (
         <button
           type="button"
@@ -624,7 +682,7 @@ function QuestionBox({
           placeholder={assumption ? t("Or answer something else") : t("Your answer")}
           value={text}
           disabled={busy}
-          onChange={(e) => onText(e.target.value)}
+          onChange={(e) => answerDrafts.set(id, e.target.value)}
           className="h-7 min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
         />
         <button

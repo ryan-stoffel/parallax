@@ -321,6 +321,9 @@ export function AgentChat({
   quiet,
   voiceFocused = true,
   orchestrator,
+  placeholder,
+  label,
+  asks,
 }: {
   hostId: string;
   runId: string;
@@ -405,6 +408,14 @@ export function AgentChat({
   voiceFocused?: boolean;
   /** Whether the run is an orchestrator's own, whose chat can keep to the conversation (0112). */
   orchestrator?: boolean;
+  /** What the empty composer says, and what names it, as where two chats are side by side (0112). */
+  placeholder?: string;
+  label?: string;
+  /**
+   * What else waits on the user here, pinned over the composer under its own requests, and given
+   * what focuses the composer once it's answered.
+   */
+  asks?: (focusComposer: () => void) => ReactNode;
 }) {
   const connection = useShownConnection(hostId);
   const connected = connection?.status === "connected";
@@ -998,12 +1009,15 @@ export function AgentChat({
     <div className="pointer-events-none mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5 *:pointer-events-auto @max-lg:px-3 @max-lg:pb-3">
       {/* Requests waiting on the user, pinned so they can't scroll away. */}
       {pinned}
+      {asks?.(focusComposer)}
       {/* Narrows with a composer that steps back, its tabs with it. */}
       <div
         className={`transition-[margin] duration-200 ease-out motion-reduce:transition-none ${back ? "mx-10 @max-lg:mx-2" : ""}`}
       >
         <Composer
           top={<ComposerTabs tabs={tabs} short={back} />}
+          placeholder={placeholder}
+          label={label}
           voiceFocused={voiceFocused}
           // One sent before the transcript loads stays in the box.
           onSend={(text, options, images, threads, mentions) =>

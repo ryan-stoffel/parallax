@@ -1067,6 +1067,8 @@ export interface ComposerProps {
   manualDenied?: keyof typeof manualDenials;
   /** What the empty box says, in place of New thread's or a reply's hint. */
   placeholder?: string;
+  /** Names the box, where more than one is on screen. */
+  label?: string;
   /**
    * The orchestrator's permission mode, where plxd keeps one (0042): every run in the orchestrator
    * runs in it, so it shows in place of Access, and no permission is sent.
@@ -1178,6 +1180,7 @@ export function Composer({
   inlineFiles = false,
   manualDenied,
   placeholder: hint,
+  label,
   orchestratorMode,
   insert,
   suggest,
@@ -2115,7 +2118,7 @@ export function Composer({
       attributes: {
         id: "composer-input",
         role: "textbox",
-        "aria-label": t("Message"),
+        "aria-label": label ?? t("Message"),
         "aria-multiline": "true",
         "aria-placeholder": placeholder,
         "aria-autocomplete": "list",

@@ -62,20 +62,21 @@ function ThreadLine({
 }
 
 // How many threads show before the rest fold behind a count.
-const shownThreads = 6;
+const shownThreads = 4;
 
 /**
  * The threads one turn started (0112), each a line with its state as it is now, which opens it in
- * the side panel. More than `shownThreads` fold, those that wait on the user last.
+ * the side panel. Those past `shownThreads` fold unless only one would, the ones that need the user
+ * or failed last, and what shows keeps the order they started in.
  */
 export function ThreadsRow({ threads }: { threads: readonly NamedThread[] }) {
   const links = useContext(ThreadLinksContext);
   const [all, setAll] = useState(false);
-  const waits = (thread: NamedThread) => threadOf(links, thread).state === "needsYou";
-  const first = new Set(
-    threads.toSorted((a, b) => Number(waits(b)) - Number(waits(a))).slice(0, shownThreads),
-  );
-  const shown = all ? threads : threads.filter((thread) => first.has(thread));
+  const urgency = (thread: NamedThread) =>
+    ["working", "failed", "needsYou"].indexOf(threadOf(links, thread).state ?? "");
+  const folds = threads.length > shownThreads + 1;
+  const first = new Set(threads.toSorted((a, b) => urgency(b) - urgency(a)).slice(0, shownThreads));
+  const shown = all || !folds ? threads : threads.filter((thread) => first.has(thread));
   const rest = threads.length - shown.length;
   return (
     <section
@@ -85,13 +86,14 @@ export function ThreadsRow({ threads }: { threads: readonly NamedThread[] }) {
       {shown.map((thread) => (
         <ThreadLine key={thread.run} thread={thread} />
       ))}
-      {rest > 0 && (
+      {folds && (
         <button
           type="button"
-          onClick={() => setAll(true)}
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
           className="h-8 w-fit rounded-lg px-2.5 text-body text-muted-foreground hover:bg-hover hover:text-foreground"
         >
-          {t("Show {{count}} more", { count: rest })}
+          {all ? t("Show less") : t("Show {{count}} more", { count: rest })}
         </button>
       )}
     </section>
@@ -269,7 +271,7 @@ export function ThreadsWorking({
     <button
       type="button"
       onClick={onClick}
-      className="group flex h-8 max-w-full min-w-0 items-center gap-2.5 text-body text-muted-foreground"
+      className="group -ml-2 flex h-8 w-fit max-w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-body text-muted-foreground hover:bg-hover"
     >
       <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-4">
         {working > 0 ? <WorkingMark /> : <RunStateIcon state="needsYou" />}

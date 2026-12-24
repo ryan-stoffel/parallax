@@ -110,7 +110,7 @@ import {
   OrchestratorSettingsDialog,
   type OrchestratorSettingsHandle,
 } from "./OrchestratorSettingsDialog";
-import { plainTitle, ThreadsPanel, waitingCount } from "./ThreadsPanel";
+import { plainTitle, ThreadQuestion, ThreadsPanel, waitingCount } from "./ThreadsPanel";
 import { SidePanel } from "./SidePanel";
 import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
@@ -801,9 +801,14 @@ export function App() {
         ? openAgent(threadId)
         : threadLinks.open(threadId);
   });
+  // The count of its threads under its chat shows those it counts.
+  const [revealThreads, setRevealThreads] = useState<object>();
   const showThreads = useRef<() => void>(() => {});
   useEffect(() => {
-    showThreads.current = () => openAgent();
+    showThreads.current = () => {
+      openAgent();
+      setRevealThreads({});
+    };
   });
   // Named in one string, so the links change only when the threads they're about do.
   const asking = agents.runs
@@ -2457,6 +2462,7 @@ export function App() {
                     answerable={answerable}
                     loading={!offline && threads.loading}
                     openId={agentId}
+                    reveal={revealThreads}
                     onOpen={openAgent}
                   />
                   {agentId && (
@@ -2508,6 +2514,17 @@ export function App() {
                           compose={compose}
                           onComposed={composed}
                           voiceFocused={panelChat}
+                          placeholder={t("Reply to this thread…")}
+                          label={t("Reply to this thread")}
+                          asks={(focusComposer) =>
+                            answerable && (
+                              <ThreadQuestion
+                                runId={agentId}
+                                inbox={inbox}
+                                onAnswered={focusComposer}
+                              />
+                            )
+                          }
                         />
                       </div>
                       {threadDetails(agentDetails.mode)}

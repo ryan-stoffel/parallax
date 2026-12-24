@@ -198,6 +198,7 @@ export function OrchestratorChat({
         suggest={suggest}
         voiceFocused={focused}
         orchestrator
+        placeholder={t("Message {{name}}…", { name: orchestrator.name })}
         compose={compose}
         onComposed={onComposed}
       />

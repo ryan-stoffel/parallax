@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
@@ -13,7 +13,7 @@ import type {
 } from "../protocol/generated/protocol";
 import { useOrchestratorContext } from "./ContextPanel";
 import { useInbox, waitsOnAnswer } from "./Inbox";
-import { ThreadsPanel, waitingCount } from "./ThreadsPanel";
+import { ThreadQuestion, ThreadsPanel, waitingCount } from "./ThreadsPanel";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // happy-dom has no popovers.
@@ -119,19 +119,36 @@ async function threads({ questions = [] }: { questions?: Question[] } = {}) {
     seen: vi.fn(async () => {}),
     answer: vi.fn(async () => undefined as string | undefined),
     onOpen: vi.fn(),
+    onAnswered: vi.fn(),
   };
   const agents = { runs, waiting: {} };
   const inbox = { items, questions, seen: spies.seen, answer: spies.answer };
-  await render(
-    <ThreadsPanel
-      orchestrator={orchestrator}
-      agents={agents}
-      inbox={inbox}
-      answerable={questions.length > 0}
-      onOpen={spies.onOpen}
-    />,
-  );
-  return { ...spies, waiting: waitingCount(orchestrator, agents, inbox) };
+  let set: (props: { openId?: string; reveal?: object }) => void = () => {};
+  function Panel() {
+    const [props, setProps] = useState<{ openId?: string; reveal?: object }>({});
+    set = setProps;
+    return (
+      <>
+        <ThreadsPanel
+          orchestrator={orchestrator}
+          agents={agents}
+          inbox={inbox}
+          answerable={questions.length > 0}
+          onOpen={spies.onOpen}
+          {...props}
+        />
+        {props.openId && (
+          <ThreadQuestion runId={props.openId} inbox={inbox} onAnswered={spies.onAnswered} />
+        )}
+      </>
+    );
+  }
+  await render(<Panel />);
+  return {
+    ...spies,
+    waiting: waitingCount(orchestrator, agents, inbox),
+    set: (props: { openId?: string; reveal?: object }) => act(async () => set(props)),
+  };
 }
 const section = (label: string) =>
   document.querySelector(`section[aria-label="${label}"]`)?.textContent;
@@ -153,7 +170,8 @@ const type = (label: string, text: string) =>
 
 test("the tab lists each child under what the user does about it, with the finished ones they opened folded", async () => {
   const { onOpen, seen, waiting } = await threads();
-  expect(waiting).toBe(2);
+  // The failure isn't waiting on them, so the tab's count is what Needs you holds.
+  expect(waiting).toBe(1);
   expect(section("Needs you")).toContain("asks");
   expect(section("Failed")).toContain("tests failed");
   expect(section("Working")).toContain("parallax/works");
@@ -244,6 +262,11 @@ test("search and the filter narrow the list, opening every group, and Clear brin
   await click(option("Earlier"));
   expect(listed()).toEqual(["read"]);
   expect(button("Filter threads: Earlier")).toBeDefined();
+  // A group folds here too, on its own: cleared, the list is as it was.
+  await click(document.querySelector<HTMLElement>('[data-group="resolved"]')!);
+  expect(listed()).toEqual([]);
+  await click(option("All threads"));
+  expect(listed()).toEqual(["asks", "works", "broke", "unread"]);
 });
 
 test("a child's question is answered in place, with its own pick or the user's words", async () => {
@@ -292,4 +315,51 @@ test("arrow keys move through the threads, and the search box is over the first"
   await press("ArrowUp");
   await press("ArrowUp");
   expect(document.activeElement!.getAttribute("aria-label")).toBe("Search threads");
+});
+
+const asksDate = {
+  id: "q-1",
+  run: "asks",
+  question: "Which date format?",
+  assumption: "ISO 8601",
+  status: "assumed",
+} as unknown as Question;
+
+test("an open thread's question is answered over its composer, with what was typed in the list", async () => {
+  const { answer, onAnswered, set } = await threads({ questions: [asksDate] });
+  await type("Answer: Which date format?", "RFC 3339");
+  await set({ openId: "asks" });
+  const open = document.querySelector<HTMLElement>('section[aria-label="Question"]')!;
+  expect(open.textContent).toContain("Which date format?");
+  expect(open.querySelector("input")!.value).toBe("RFC 3339");
+  await click(open.querySelector<HTMLElement>('[aria-label="Send answer"]')!);
+  expect(answer).toHaveBeenCalledWith(items[0], asksDate, "RFC 3339");
+  expect(onAnswered).toHaveBeenCalled();
+  expect(open.querySelector("input")!.value).toBe("");
+  // A thread with nothing to answer shows nothing.
+  await set({ openId: "works" });
+  expect(document.querySelector('section[aria-label="Question"]')).toBeNull();
+});
+
+test("back from a thread, focus is on its row, or on its group once that folds it away", async () => {
+  const { set } = await threads();
+  const blur = () => act(() => (document.activeElement as HTMLElement).blur());
+  await set({ openId: "works" });
+  blur();
+  await set({});
+  expect(document.activeElement?.getAttribute("data-thread")).toBe("works");
+  await set({ openId: "read" });
+  blur();
+  await set({});
+  expect(document.activeElement?.getAttribute("data-group")).toBe("resolved");
+});
+
+test("the chat's count of threads shows those it counts, past a search and a fold", async () => {
+  const { set } = await threads();
+  await click(document.querySelector<HTMLElement>('[data-group="waiting"]')!);
+  await type("Search threads", "broke");
+  expect(listed()).toEqual(["broke"]);
+  await set({ reveal: {} });
+  expect(listed()).toEqual(["asks", "works", "broke", "unread"]);
+  expect(document.activeElement?.getAttribute("data-thread")).toBe("asks");
 });

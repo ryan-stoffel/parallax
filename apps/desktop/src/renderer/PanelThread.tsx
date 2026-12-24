@@ -1,6 +1,6 @@
 import { t } from "i18next";
 import { ChevronRight, GitBranch, PanelLeftOpen } from "lucide-react";
-import { useEffect, useLayoutEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import type { AgentRun } from "../protocol/generated/protocol";
 import { shortBranch } from "./attention";
@@ -49,6 +49,11 @@ export function PanelThread({
     onShown(shown);
     return () => onShown(false);
   }, [shown, onShown]);
+  // Opened from its row, which the list took the focus away with.
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement?.closest("[data-thread]")) back.current?.focus();
+  }, []);
   const unread = shown ? news.join(" ") : "";
   useEffect(() => {
     if (unread) onRead(unread.split(" "));
@@ -61,6 +66,7 @@ export function PanelThread({
         <div className="flex h-7 items-center gap-0.5">
           <nav aria-label={t("Breadcrumb")} className="flex min-w-0 flex-1 items-center">
             <button
+              ref={back}
               type="button"
               onClick={onBack}
               title={t("Back to threads")}

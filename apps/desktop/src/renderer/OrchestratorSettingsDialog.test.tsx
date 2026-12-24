@@ -371,6 +371,15 @@ test("cleared instructions are deleted, and ones past plxd's size aren't sent", 
   await settle();
   expect(calls("memory/write")).toEqual([]);
   expect(instructions().getAttribute("aria-invalid")).toBe("true");
+  // The field says why, once, and offers nothing that would only fail again.
+  expect(dialog().textContent).toContain("Too long: 40,000 of 32,768 bytes.");
+  expect(document.body.textContent).not.toContain("Couldn't save ember");
+  expect(button("Retry")).toBeUndefined();
+  await click(button("Close"));
+  expect(losing()).toBeDefined();
+  await click(button("Keep editing", losing()));
+  await click(button("Revert"));
+  expect(instructions().value).toBe("Use pnpm.");
   await type(instructions(), "  ");
   await act(async () => instructions().blur());
   await settle();
@@ -427,4 +436,29 @@ test("one with no run can't be archived, and deleting asks first", async () => {
   )!;
   await click(button("Delete", confirm));
   expect(view.removeOrchestrator).toHaveBeenCalledWith("o-1");
+});
+
+test("a number of threads that can't be saved stays, with what would be, and Close asks", async () => {
+  const { update } = await open();
+  await page("Access and limits");
+  const limit = () => dialog().querySelector<HTMLInputElement>('[aria-label="Threads at once"]')!;
+  const leave = async (text: string) => {
+    await type(limit(), text);
+    await act(async () => limit().blur());
+    await settle();
+  };
+  await leave("101");
+  expect(limit().value).toBe("101");
+  expect(dialog().textContent).toContain("Enter a whole number from 1 to 100.");
+  await click(button("Close"));
+  await click(button("Keep editing", losing()));
+  await leave("2.5");
+  expect(limit().getAttribute("aria-invalid")).toBe("true");
+  expect(update).not.toHaveBeenCalled();
+  await leave("8");
+  expect(update).toHaveBeenCalledWith("o-1", { maxChildren: 8 });
+  expect(limit().getAttribute("aria-invalid")).toBeNull();
+  // Emptied, it goes back to what's saved.
+  await leave("");
+  expect(limit().value).toBe("5");
 });

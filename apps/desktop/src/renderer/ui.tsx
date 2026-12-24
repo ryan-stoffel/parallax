@@ -695,12 +695,16 @@ type Tip = {
   side: "below" | "above" | "right";
 };
 
+/** Whether `el`'s text is longer than it shows. */
+const cut = (el: Element) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
+
 /**
  * The app's one tooltip, mounted once. Hovering or keyboard-focusing an element with a `title`,
  * or an icon-only button or link with an `aria-label`, shows that text in a small panel under it
  * (above it when there's no room). The `title` is held aside while it shows, so the OS tooltip
  * doesn't show too. An element with `data-tooltip="off"` shows its own and gets none. One with
- * `data-tooltip="right"`, as the sidebar's rail of icons has, shows it sooner and beside it. It
+ * `data-tooltip="right"`, as the sidebar's rail of icons has, shows it sooner and beside it, and one
+ * with `data-tooltip="cut"` only while the `[data-title]` in it doesn't fit. It
  * fades in.
  */
 export function Tooltips() {
@@ -731,6 +735,7 @@ export function Tooltips() {
       target = el;
       title = el.getAttribute("title");
       el.removeAttribute("title");
+      if (el.dataset["tooltip"] === "cut" && !cut(el.querySelector("[data-title]") ?? el)) return;
       const beside = el.dataset["tooltip"] === "right";
       timer = setTimeout(
         () => {
