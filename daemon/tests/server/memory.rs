@@ -530,6 +530,8 @@ async fn a_brief_changed_while_an_orchestrator_is_idle_goes_with_the_next_messag
         init("orchestrator-1"),
         end_turn("Planned."),
         Step::AwaitFollowUp,
+        end_turn("On it."),
+        Step::AwaitFollowUp,
         end_turn("Noted."),
         Step::AwaitFollowUp,
         end_turn("Done."),
@@ -551,7 +553,8 @@ async fn a_brief_changed_while_an_orchestrator_is_idle_goes_with_the_next_messag
         .await
         .unwrap();
     let mut heard = Vec::new();
-    for text in ["Carry on.", "And now?"] {
+    // A command has to come first in its message, so the note waits for the next one.
+    for text in ["/goal Ship it.", "Carry on.", "And now?"] {
         client
             .call::<AgentSend>(send_params(run.id, TurnId::generate(), text))
             .await
@@ -562,9 +565,10 @@ async fn a_brief_changed_while_an_orchestrator_is_idle_goes_with_the_next_messag
             _ => None,
         }));
     }
-    let [first, second] = heard.as_slice() else {
+    let [goal, first, second] = heard.as_slice() else {
         panic!("{heard:?}");
     };
+    assert_eq!(goal, "/goal Ship it.");
     assert!(first.contains("Ship by June."), "{first}");
     assert!(first.ends_with("Carry on."), "{first}");
     assert_eq!(second, "And now?");

@@ -52,8 +52,9 @@ export type NewOrchestratorHandle = {
  *
  * What to work on becomes its brief (`brief.md`), which it and its threads read (0043), and the
  * files go in its context folder, so both wait until plxd has made it. If one of those fails, the
- * orchestrator stays: the form says what's missing and offers to try again or open it. Closing the
- * dialog while it works leaves it working, and a notice says how it went.
+ * orchestrator stays: the form says what's missing and offers to try again or open it, and a file
+ * that failed can be removed or added again. Closing the dialog while it works leaves it working,
+ * and a notice says how it went.
  *
  * It shows only what the Workspace's host can keep: an icon (`orchestratorEdit`, 0032), the brief
  * (`memory`), files (`orchestratorFiles`), autonomy (0043), and full access (Bypass, 0042).
@@ -63,7 +64,8 @@ export function NewOrchestratorForm({
   hosts,
   hostId,
   create,
-  workspace: given,
+  workspace: chosen,
+  suggested,
   onWorkspace,
   onAdd,
   isShown,
@@ -78,7 +80,10 @@ export function NewOrchestratorForm({
   hostId: string;
   /** Creates it on the open host, whose list then has it at once. */
   create: ThreadsView["createOrchestrator"];
+  /** The one the user chose. */
   workspace?: Workspace;
+  /** Where it starts until they do. With something in the form, it keeps the one it had. */
+  suggested?: Workspace;
   onWorkspace: (workspace: Workspace) => void;
   /** Opens the add palette, for the Workspace menu's ways to add a repository. */
   onAdd: (source: WorkspaceSource) => void;
@@ -93,11 +98,8 @@ export function NewOrchestratorForm({
   /** Opens one made earlier, from its notice, leaving what the form has now. */
   onOpen: (hostId: string, orchestrator: Orchestrator) => void;
 }) {
-  // A computer removed since it was chosen isn't one to create on.
-  const workspace = given && hosts.some((h) => h.id === given.hostId) ? given : undefined;
   // The repository's folder name until one is typed.
   const [typed, setTyped] = useState<string>();
-  const name = (typed ?? workspace?.repo.name ?? "").trim();
   const nameField = useRef<HTMLInputElement>(null);
   const [goal, setGoal] = useState("");
   const [files, setFiles] = useState<StagedFile[]>([]);
@@ -111,6 +113,32 @@ export function NewOrchestratorForm({
   const [chosenAutonomy, setAutonomy] = useState<OrchestratorAutonomy>(defaults.autonomy);
   // Whether a blank name says to enter one: once the user has left it blank.
   const [leftBlank, setLeftBlank] = useState(false);
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState<"creating" | "adding">();
+  // Once plxd has made it, what's left is its brief and files, which a retry goes on with.
+  const [made, setMade] = useState<{ hostId: string; orchestrator: Orchestrator }>();
+  const briefSaved = useRef(false);
+  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  const [sending, setSending] = useState<{ path: string; share: number }>();
+  const [failures, setFailures] = useState<ReadonlyMap<string, string>>(new Map());
+  const frozen = !!busy || !!made;
+  const dirty =
+    typed !== undefined ||
+    goal !== "" ||
+    files.length > 0 ||
+    chosenIcon !== undefined ||
+    fullAccess !== defaults.fullAccess ||
+    chosenAutonomy !== defaults.autonomy ||
+    frozen;
+
+  // What's suggested moves as other threads start, but a draft stays where it was written for.
+  const held = useRef(suggested);
+  if (!dirty || !held.current) held.current = suggested;
+  const given = chosen ?? held.current;
+  // A computer removed since then isn't one to create on.
+  const workspace = given && hosts.some((h) => h.id === given.hostId) ? given : undefined;
+  const name = (typed ?? workspace?.repo.name ?? "").trim();
+
   const addButton = useRef<HTMLButtonElement>(null);
   const pickerId = useId();
   const addId = useId();
@@ -119,7 +147,7 @@ export function NewOrchestratorForm({
 
   // The Workspace's host decides, since the orchestrator is made there. Without `orchestratorEdit`
   // its plxd would drop an icon, so none is shown or sent.
-  const madeOn = workspace?.hostId ?? hostId;
+  const madeOn = made?.hostId ?? workspace?.hostId ?? hostId;
   const now = useShownConnection(madeOn);
   // While it's disconnected, the form keeps the fields it had and waits, rather than make one
   // without what's in them.
@@ -140,45 +168,39 @@ export function NewOrchestratorForm({
   const briefs = "memory" in capabilities;
   const caps = contextCaps(connection);
 
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState<"creating" | "adding">();
-  // Once plxd has made it, what's left is its brief and files, which a retry goes on with.
-  const [made, setMade] = useState<{ hostId: string; orchestrator: Orchestrator }>();
-  const briefSaved = useRef(false);
-  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
-  const [sending, setSending] = useState<{ path: string; share: number }>();
-  const [failures, setFailures] = useState<ReadonlyMap<string, string>>(new Map());
-  const frozen = !!busy || !!made;
-
   useImperativeHandle(ref, () => ({
-    dirty: () =>
-      typed !== undefined ||
-      goal !== "" ||
-      files.length > 0 ||
-      chosenIcon !== undefined ||
-      fullAccess !== defaults.fullAccess ||
-      chosenAutonomy !== defaults.autonomy ||
-      frozen,
+    dirty: () => dirty,
     focus: () => {
       nameField.current?.focus();
       if (typed === undefined) nameField.current?.select();
     },
   }));
 
+  /** Stages `more`, each to be sent even where one at its path went, or failed to, before. */
+  const put = (more: StagedFile[]) => {
+    const paths = new Set(more.map((f) => f.path));
+    setFiles((all) => withFiles(all, more));
+    setSent((all) => new Set([...all].filter((path) => !paths.has(path))));
+    setFailures((all) => new Map([...all].filter(([path]) => !paths.has(path))));
+  };
   const stage = (more: StagedFile[], unread?: string) => {
     if (!caps || (more.length === 0 && !unread)) return;
     const { files: ok, problem } = addable(more, caps);
-    const { fresh, clashing: asks } = sorted(files, ok);
-    setFiles((all) => withFiles(all, fresh));
+    // One that failed is there to be replaced, so that asks nothing.
+    const { fresh, clashing: asks } = sorted(
+      files.filter((f) => !failures.has(f.path)),
+      ok,
+    );
+    put(fresh);
     setClashing((all) => withFiles(all, asks));
     setProblem(problem ?? unread);
   };
   const resolve = (clashes: StagedFile[], replace: boolean) => {
-    if (replace) setFiles((all) => withFiles(all, clashes));
+    if (replace) put(clashes);
     setClashing((all) => all.filter((f) => !clashes.includes(f)));
     addButton.current?.focus();
   };
-  const { over, drop } = useFileDrop(stage, !!caps && !frozen);
+  const { over, reading, drop } = useFileDrop(stage, !!caps && !busy);
 
   // The last try's params, whose id a retry with the same host, name, path, icon, mode, and
   // autonomy sends again (0007).
@@ -260,7 +282,15 @@ export function NewOrchestratorForm({
       : undefined;
   };
 
-  const ready = !!workspace && !!name && !busy && !offline && clashing.length === 0;
+  // Whether what it was given is all in, or still being asked about or read.
+  const missing =
+    files.some((f) => !sent.has(f.path)) ||
+    (briefs && !!goal.trim() && !briefSaved.current) ||
+    clashing.length > 0 ||
+    reading;
+  const complete = !!made && !missing;
+  const ready =
+    !busy && (complete || (!!workspace && !!name && !offline && clashing.length === 0 && !reading));
   const submit = async () => {
     if (!ready || !workspace) return;
     setError(undefined);
@@ -282,8 +312,8 @@ export function NewOrchestratorForm({
     if (typeof at === "string") return fail(t("Couldn’t create {{name}}", { name }), at);
     setMade(at);
     setBusy("adding");
-    const missing = await fill(at.hostId, at.orchestrator);
-    if (missing) return fail(t("{{name}} isn’t complete", { name }), missing);
+    const why = await fill(at.hostId, at.orchestrator);
+    if (why) return fail(t("{{name}} isn’t complete", { name }), why);
     done(at);
   };
 
@@ -384,7 +414,7 @@ export function NewOrchestratorForm({
               optional
               // Its list shows two rows, so this says how many files there are.
               count={files.length}
-              action={<AddContext ref={addButton} id={addId} disabled={frozen} onAdd={stage} />}
+              action={<AddContext ref={addButton} id={addId} disabled={!!busy} onAdd={stage} />}
             >
               {rows.length > 0 ? (
                 <div className={`rounded-lg ${over ? "outline-2 outline-ring" : ""}`}>
@@ -392,9 +422,12 @@ export function NewOrchestratorForm({
                     rows={rows}
                     progress={frozen ? progress : undefined}
                     onRemove={
-                      frozen
+                      busy
                         ? undefined
-                        : (row) => setFiles((all) => all.filter((f) => !row.files.includes(f)))
+                        : (row) =>
+                            setFiles((all) =>
+                              all.filter((f) => sent.has(f.path) || !row.files.includes(f)),
+                            )
                     }
                     onEmptied={() => addButton.current?.focus()}
                     clashing={clashing}
@@ -407,11 +440,15 @@ export function NewOrchestratorForm({
                   popoverTarget={addId}
                   // The + says the same, and is the one the keyboard stops at.
                   tabIndex={-1}
-                  disabled={frozen}
+                  disabled={!!busy}
                   className={`flex h-18 w-full items-center justify-center gap-2 rounded-lg border border-dashed short:h-12 text-body transition-colors ${over ? "border-ring bg-accent/5 text-foreground" : "border-faint-foreground/50 text-muted-foreground enabled:hover:bg-hover"}`}
                 >
                   <Paperclip aria-hidden className="size-4" />
-                  {over ? t("Drop to add") : t("Drop files or folders here")}
+                  {over
+                    ? t("Drop to add")
+                    : reading
+                      ? t("Adding files…")
+                      : t("Drop files or folders here")}
                 </button>
               )}
               {problem && (
@@ -470,9 +507,9 @@ export function NewOrchestratorForm({
           )}
         </div>
         <div className="flex min-h-14 shrink-0 items-center gap-2 border-t border-border px-5 py-3">
-          {(error || (offline && !busy)) && (
+          {((error && !complete) || (offline && !busy)) && (
             <div className="mr-2 max-h-24 min-w-0 flex-1 overflow-y-auto text-meta">
-              {error && (
+              {error && !complete && (
                 <p role="alert" className="text-danger">
                   {error}
                 </p>
@@ -486,7 +523,7 @@ export function NewOrchestratorForm({
               )}
             </div>
           )}
-          {made && !busy ? (
+          {complete ? undefined : made && !busy ? (
             <Button
               className="ml-auto"
               onClick={() => onCreated(made.hostId, made.orchestrator, true)}
@@ -504,16 +541,18 @@ export function NewOrchestratorForm({
           <Button
             type="submit"
             variant="primary"
-            className={busy ? "ml-auto" : ""}
+            className={busy || complete ? "ml-auto" : ""}
             disabled={!ready}
           >
             {busy === "creating"
               ? t("Creating…")
               : busy
                 ? t("Adding files…")
-                : made
-                  ? t("Retry")
-                  : t("Create orchestrator")}
+                : complete
+                  ? t("Open thread")
+                  : made
+                    ? t("Retry")
+                    : t("Create orchestrator")}
           </Button>
         </div>
       </form>

@@ -1024,6 +1024,7 @@
   "Changed {{count}} files_one": "{{count}} dosya değiştirildi",
   "Changed {{count}} files_other": "{{count}} dosya değiştirildi",
   "Changed files": "Değişen dosyalar",
+  "Changed on disk. Add {{file}} again.": "Diskte değişti. {{file}} dosyasını yeniden ekleyin.",
   "Changed since viewed": "Görüntülendikten sonra değişti",
   "Changes": "Değişiklikler",
   "Changes aren't available": "Değişiklikler kullanılamıyor",

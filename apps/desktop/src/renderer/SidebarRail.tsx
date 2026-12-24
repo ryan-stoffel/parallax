@@ -92,9 +92,10 @@ export function SidebarRail({
   lists,
   onNewThread,
   onUnpin,
-  onReorder,
+  onMove,
   onOpenList,
   onCloseList,
+  foot,
   account,
 }: {
   /** The open host, whose lost connection shows over the account. */
@@ -103,11 +104,13 @@ export function SidebarRail({
   lists: RailList[];
   onNewThread: () => void;
   onUnpin: (key: string) => void;
-  /** Every pin's key, in the order a move left them. */
-  onReorder: (keys: string[]) => void;
+  /** Moves pin `key` just before or after `target`. */
+  onMove: (key: string, target: string, after: boolean) => void;
   /** A list opened, and its flyout, whose search box takes focus. */
   onOpenList: (id: string, flyout: HTMLElement) => void;
   onCloseList: () => void;
+  /** What an open list's flyout ends with, such as the bar for its picked threads. */
+  foot?: ReactNode;
   account: ReactNode;
 }) {
   return (
@@ -122,7 +125,7 @@ export function SidebarRail({
       >
         <SquarePen />
       </IconButton>
-      <Pins pins={pins} onUnpin={onUnpin} onReorder={onReorder} />
+      <Pins pins={pins} onUnpin={onUnpin} onMove={onMove} />
       <div aria-hidden className="mt-2 mb-2 h-px w-5 shrink-0 bg-border" />
       <div
         role="group"
@@ -130,7 +133,13 @@ export function SidebarRail({
         className="flex shrink-0 flex-col items-center gap-1"
       >
         {lists.map((list) => (
-          <ListButton key={list.id} list={list} onOpen={onOpenList} onClose={onCloseList} />
+          <ListButton
+            key={list.id}
+            list={list}
+            onOpen={onOpenList}
+            onClose={onCloseList}
+            foot={foot}
+          />
         ))}
       </div>
       <div className="mt-2 flex shrink-0 flex-col items-center gap-1">
@@ -145,11 +154,11 @@ export function SidebarRail({
 function Pins({
   pins,
   onUnpin,
-  onReorder,
+  onMove,
 }: {
   pins: RailPin[];
   onUnpin: (key: string) => void;
-  onReorder: (keys: string[]) => void;
+  onMove: (key: string, target: string, after: boolean) => void;
 }) {
   const menuId = useId();
   const [menuFor, setMenuFor] = useState<string>();
@@ -166,11 +175,10 @@ function Pins({
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const move = (key: string, target: string, after: boolean) => {
     const before = pins.map((p) => p.key);
-    const keys = placed(before, key, target, after);
-    if (keys.join() === before.join()) return;
+    if (placed(before, key, target, after).join() === before.join()) return;
     moved.current = key;
     setQuiet(true);
-    onReorder(keys);
+    onMove(key, target, after);
   };
   // The pin just moved, or just opened, stays in view.
   const moved = useRef<string>(undefined);
@@ -439,16 +447,20 @@ function ListButton({
   list,
   onOpen,
   onClose,
+  foot,
 }: {
   list: RailList;
   onOpen: (id: string, flyout: HTMLElement) => void;
   onClose: () => void;
+  foot?: ReactNode;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  // Whether it closed with the focus in it, which goes back to the button that opened it unless
-  // something else took it, as a thread's composer does.
+  // What had the focus as it opened: its button, or with /, wherever the user was.
+  const before = useRef<Element>(null);
+  // Whether it closed with the focus in it, which goes back there unless something else took it, as
+  // a thread's composer does.
   const refocus = useRef(false);
   return (
     <>
@@ -471,12 +483,15 @@ function ListButton({
         popover="auto"
         role="dialog"
         aria-label={list.label}
+        data-list={list.id}
         data-flyout={open || undefined}
         onBeforeToggle={(e) => {
           if (e.target !== e.currentTarget) return;
           const opening = e.newState === "open";
-          if (opening) e.currentTarget.style.minHeight = "";
-          else refocus.current = e.currentTarget.contains(document.activeElement);
+          if (opening) {
+            e.currentTarget.style.minHeight = "";
+            before.current = document.activeElement;
+          } else refocus.current = e.currentTarget.contains(document.activeElement);
           setOpen(opening);
         }}
         // A search leaves it the size it was, so its box stays under the user's eyes as rows go.
@@ -489,8 +504,11 @@ function ListButton({
           if (e.target !== e.currentTarget) return;
           if (e.newState === "open") return onOpen(list.id, e.currentTarget);
           onClose();
-          if (refocus.current && document.activeElement === document.body)
-            button.current?.focus({ preventScroll: true });
+          if (refocus.current && document.activeElement === document.body) {
+            const { current: was } = before;
+            const back = was instanceof HTMLElement && was !== document.body && was.isConnected;
+            (back ? was : button.current)?.focus({ preventScroll: true });
+          }
           refocus.current = false;
         }}
         onClick={(e) => {
@@ -506,6 +524,7 @@ function ListButton({
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2 *:shrink-0">
               {list.body()}
             </div>
+            {foot}
           </>
         )}
       </div>

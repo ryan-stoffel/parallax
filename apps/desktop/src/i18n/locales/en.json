@@ -1024,6 +1024,7 @@
   "Changed {{count}} files_one": "Changed {{count}} file",
   "Changed {{count}} files_other": "Changed {{count}} files",
   "Changed files": "Changed files",
+  "Changed on disk. Add {{file}} again.": "Changed on disk. Add {{file}} again.",
   "Changed since viewed": "Changed since viewed",
   "Changes": "Changes",
   "Changes aren't available": "Changes aren't available",

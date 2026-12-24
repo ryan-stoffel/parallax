@@ -224,6 +224,7 @@ import {
   orderOf,
   pinFavorites,
   pinLayout,
+  placeAt,
   pinUnread,
   todayGroup,
   todayFolded,
@@ -881,20 +882,22 @@ export function ThreadList({
   const pinsShut = pinnedFolded.use() && folders;
   // A search shows what it finds in Working, as it does in a folded group.
   const workingOpen = sections.working || words.length > 0;
-  // The rail's pins (0111): the active orchestrator threads pinned in either sidebar, whatever the
-  // filter and search show, in the pins' order.
+  // Every active pin, whatever the filter and search show, in the pins' order.
+  const everyPin = orderOf(
+    pinOrder,
+    tops.flatMap((i) =>
+      (pins.includes(i.key) || (i.kind === "thread" && i.thread.pinned)) &&
+      !isArchived(i) &&
+      !isSnoozed(i)
+        ? [i.key]
+        : [],
+    ),
+  );
+  // The rail's pins (0111): the orchestrator threads among them.
   const railPinned = rail
-    ? orderOf(
-        pinOrder,
-        tops.flatMap((i) =>
-          (i.kind === "orchestrator" || i.orchestration) &&
-          (pins.includes(i.key) || (i.kind === "thread" && i.thread.pinned)) &&
-          !isArchived(i) &&
-          !isSnoozed(i)
-            ? [i.key]
-            : [],
-        ),
-      ).map((k) => byKey.get(k)!)
+    ? everyPin
+        .map((k) => byKey.get(k)!)
+        .filter((i) => i.kind === "orchestrator" || !!i.orchestration)
     : [];
   const rows = [
     ...(pinsShut ? [] : [...pinnedOrchestrators, ...pinnedRows]),
@@ -1011,7 +1014,9 @@ export function ThreadList({
         setPicked(new Set());
       } else if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        search.current?.focus();
+        if (search.current) return search.current.focus();
+        // The rail has no search until a list is open, whose box then takes the focus.
+        document.querySelector<HTMLElement>('.rail-flyout[data-list="all"]')?.showPopover();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -2161,8 +2166,11 @@ export function ThreadList({
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          if (query) setQuery("");
-          else e.currentTarget.blur();
+          if (query) {
+            setQuery("");
+            // The rail's flyout stays open for another search.
+            if (rail) e.preventDefault();
+          } else if (!rail) e.currentTarget.blur();
         } else if (e.key === "Enter" || e.key === "ArrowDown") {
           // Into the list: Enter opens the first row, Down focuses it.
           const first = shownRows()[0];
@@ -2457,6 +2465,18 @@ export function ThreadList({
     </>
   );
 
+  const bulkBar = pickedItems.length > 0 && (
+    <BulkBar
+      count={pickedItems.length}
+      can={{
+        snooze: pickedItems.some((i) => "threadAttention" in i.view.capabilities),
+        pin: pickedItems.some((i) => !i.thread.parent && pinsOn(i.view)),
+      }}
+      onAction={(a) => void bulk(a)}
+      onClear={() => setPicked(new Set())}
+    />
+  );
+
   return (
     <>
       {rail ? (
@@ -2466,13 +2486,8 @@ export function ThreadList({
           lists={railLists}
           onNewThread={onNewThread}
           onUnpin={railUnpin}
-          onReorder={(keys) =>
-            pinLayout.set({
-              order: [...keys, ...orderOf(pinLayout.get(), []), ...pinLayout.get().order].filter(
-                (k, n, all) => all.indexOf(k) === n,
-              ),
-            })
-          }
+          // Among every pin, so the full sidebar's others stay where they are.
+          onMove={(key, target, after) => placeAt(everyPin, key, target, after)}
           onOpenList={(id) => {
             hideCard();
             setOpenList(id);
@@ -2484,6 +2499,7 @@ export function ThreadList({
             setQuery("");
             setPicked(new Set());
           }}
+          foot={bulkBar}
           account={
             <>
               {window.parallax.updatable && <UpdateButton />}
@@ -2499,17 +2515,7 @@ export function ThreadList({
       ) : (
         full
       )}
-      {pickedItems.length > 0 && (
-        <BulkBar
-          count={pickedItems.length}
-          can={{
-            snooze: pickedItems.some((i) => "threadAttention" in i.view.capabilities),
-            pin: pickedItems.some((i) => !i.thread.parent && pinsOn(i.view)),
-          }}
-          onAction={(a) => void bulk(a)}
-          onClear={() => setPicked(new Set())}
-        />
-      )}
+      {!rail && bulkBar}
       <RowPeek ref={card} />
       <Toasts />
       <EntryDialogs

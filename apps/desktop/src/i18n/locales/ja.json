@@ -908,6 +908,7 @@
   "Change…": "変更…",
   "Changed {{count}} files_other": "{{count}}個のファイルを変更しました",
   "Changed files": "変更されたファイル",
+  "Changed on disk. Add {{file}} again.": "ディスク上で変更されました。{{file}}をもう一度追加してください。",
   "Changed since viewed": "表示後に変更あり",
   "Changes": "変更",
   "Changes aren't available": "変更は利用できません",

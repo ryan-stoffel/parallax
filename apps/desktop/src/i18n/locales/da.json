@@ -1024,6 +1024,7 @@
   "Changed {{count}} files_one": "Ændrede {{count}} fil",
   "Changed {{count}} files_other": "Ændrede {{count}} filer",
   "Changed files": "Ændrede filer",
+  "Changed on disk. Add {{file}} again.": "Ændret på disken. Tilføj {{file}} igen.",
   "Changed since viewed": "Ændret siden visning",
   "Changes": "Ændringer",
   "Changes aren't available": "Ændringer er ikke tilgængelige",

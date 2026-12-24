@@ -21,6 +21,7 @@ import type {
 } from "../protocol/generated/protocol";
 import { App } from "./App";
 import { threadTabs } from "./tabState";
+import { pinLayout } from "./pins";
 import { scopeStore } from "./scope";
 import { sectionsStore } from "./Sidebar";
 import { moreShown } from "./SidebarNav";
@@ -1008,6 +1009,52 @@ test("Mod+S goes between the full sidebar and the collapsed view last chosen, an
     );
   });
   expect(railPins()).toEqual([second, first]);
+});
+
+test("a move on the rail leaves the full sidebar's other pins where they are", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember", "local/p-photon"]);
+  // Another pin between them, which the rail doesn't show.
+  pinLayout.set({ order: ["local/p-ember", "local/other", "local/p-photon", "local/last"] });
+  sidebarView.set("rail");
+  await renderApp();
+  expect(railPins()).toEqual(["ember", "photon"]);
+  act(() => {
+    inSidebar("photon").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }),
+    );
+  });
+  expect(railPins()).toEqual(["photon", "ember"]);
+  expect(pinLayout.get().order).toEqual([
+    "local/p-photon",
+    "local/p-ember",
+    "local/other",
+    "local/last",
+  ]);
+  pinLayout.set({ order: [] });
+});
+
+test("on the rail, / opens All threads, and picked threads get their bar in it", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  withThread();
+  await renderApp();
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  pressKey("/", { code: "Slash" });
+  await settle();
+  const flyout = document.querySelector<HTMLElement>("#sidebar .rail-flyout")!;
+  expect(flyout.getAttribute("aria-label")).toBe("All threads");
+  expect(flyout.querySelector('input[type="search"]')).toBeTruthy();
+  const row = flyout.querySelector<HTMLElement>('[data-kind="thread"] [data-row]')!;
+  await act(async () =>
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true, ctrlKey: true })),
+  );
+  const bars = () => [
+    ...document.querySelectorAll('#sidebar [role="toolbar"][aria-label="Selected threads"]'),
+  ];
+  expect(bars()).toHaveLength(1);
+  expect(flyout.contains(bars()[0]!)).toBe(true);
 });
 
 test("without orchestratorDelete there's no Delete…, and another client's orchestrator.deleted removes the open orchestrator's row and leaves its page", async () => {

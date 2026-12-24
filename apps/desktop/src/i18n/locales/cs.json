@@ -1256,6 +1256,7 @@
   "Changed {{count}} files_many": "Změněno {{count}} souborů",
   "Changed {{count}} files_other": "Změněno {{count}} souborů",
   "Changed files": "Změněné soubory",
+  "Changed on disk. Add {{file}} again.": "Změněno na disku. Přidejte {{file}} znovu.",
   "Changed since viewed": "Změněno od zobrazení",
   "Changes": "Změny",
   "Changes aren't available": "Změny nejsou k dispozici",

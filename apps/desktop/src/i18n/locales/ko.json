@@ -908,6 +908,7 @@
   "Change…": "변경…",
   "Changed {{count}} files_other": "파일 {{count}}개 변경함",
   "Changed files": "변경된 파일",
+  "Changed on disk. Add {{file}} again.": "디스크에서 변경되었습니다. {{file}}을(를) 다시 추가하세요.",
   "Changed since viewed": "확인한 후 변경됨",
   "Changes": "변경 사항",
   "Changes aren't available": "변경 사항을 사용할 수 없음",

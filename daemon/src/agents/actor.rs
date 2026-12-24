@@ -84,7 +84,7 @@ use super::{Place, Prepared, RunOptions, prepare, store, store_error};
 use crate::backend::{
     AccountRef, Answer, AnswerError, ApprovalRequest, Backend, Credential, Decision, Event,
     EventStream, Failure, FailureKind, FollowUp, ModelUsage, Outcome, Resume, Run, RunRequest,
-    SendError, ThreadTools, Usage, WorkerSandbox, is_compact,
+    SendError, ThreadTools, Usage, WorkerSandbox, is_command, is_compact,
     run_temp::{self, RunTemp},
 };
 use crate::routing;
@@ -2329,14 +2329,16 @@ impl Actor {
                 given = Some(setup.given);
             }
         }
-        // A CLI runs `/compact` only as the whole message, so the next message carries the note.
-        let given =
-            given.filter(|now| *now != self.given && !is_compact(&queued.text, &queued.images));
+        // A command has to come first in its message, so the next one carries the notes instead.
+        let command = is_command(&queued.text);
+        let given = given.filter(|now| *now != self.given && !command);
         let (mut follow_up, seen) = queued
             .follow_up(&self.daemon, self.id, self.project)
             .await?;
         let compacted = self.compacted;
-        follow_up.text = self.after_compaction(follow_up.text).await;
+        if !command {
+            follow_up.text = self.after_compaction(follow_up.text).await;
+        }
         if let Some(now) = &given {
             let note = super::orchestrator::given_again(now.as_deref());
             follow_up.text = format!("{note}\n\n{}", follow_up.text);
@@ -2887,11 +2889,11 @@ impl Actor {
         if let Some(reason) = epoch_end {
             self.end_epoch(reason).await;
         }
-        if session_id.is_some() {
-            sent = self.after_compaction(sent).await;
-        } else {
+        if session_id.is_none() {
             // A new session starts from the packet, which has it all.
             self.compacted = false;
+        } else if !is_command(&text) {
+            sent = self.after_compaction(sent).await;
         }
         let message = text;
         let opening = self.opening(session_id, from, sent, &prepared).await;

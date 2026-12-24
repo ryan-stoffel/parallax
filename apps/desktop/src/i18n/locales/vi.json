@@ -908,6 +908,7 @@
   "Change…": "Thay đổi…",
   "Changed {{count}} files_other": "Đã thay đổi {{count}} tệp",
   "Changed files": "Tệp đã thay đổi",
+  "Changed on disk. Add {{file}} again.": "Đã thay đổi trên ổ đĩa. Hãy thêm lại {{file}}.",
   "Changed since viewed": "Đã thay đổi từ khi xem",
   "Changes": "Thay đổi",
   "Changes aren't available": "Không có thay đổi để hiển thị",

@@ -84,16 +84,22 @@ export function AddContext({
 
 /**
  * Makes an element take files dropped on it: spread `drop` on it, and draw `over` while files are
- * held over it. A drop of anything else, such as text, is left alone.
+ * held over it. `reading` is while a drop's files and folders are read, before `onAdd` gets them.
+ * A drop of anything else, such as text, is left alone.
  */
 export function useFileDrop(
   onAdd: (files: StagedFile[], problem?: string) => void,
   enabled = true,
 ) {
   const [over, setOver] = useState(false);
+  const [drops, setDrops] = useState(0);
+  // As of when a drop is read, so it knows of files added meanwhile.
+  const add = useRef(onAdd);
+  add.current = onAdd;
   const has = (e: DragEvent) => enabled && e.dataTransfer.types.includes("Files");
   return {
     over: over && enabled,
+    reading: drops > 0,
     drop: {
       onDragOver: (e: DragEvent) => {
         if (!has(e)) return;
@@ -108,7 +114,11 @@ export function useFileDrop(
         if (!has(e)) return;
         e.preventDefault();
         setOver(false);
-        void droppedFiles(e.dataTransfer).then(({ files, problem }) => onAdd(files, problem));
+        setDrops((n) => n + 1);
+        void droppedFiles(e.dataTransfer).then(({ files, problem }) => {
+          setDrops((n) => n - 1);
+          add.current(files, problem);
+        });
       },
     },
   };
@@ -147,7 +157,7 @@ export function StagedFiles({
 }: {
   rows: StagedRow[];
   progress?: (row: StagedRow) => RowProgress;
-  /** Absent once they're being sent. */
+  /** Absent while they're being sent. A row that's all in has no such button. */
   onRemove?: (row: StagedRow) => void;
   /** The last row was removed, taking the focus with it. */
   onEmptied?: () => void;
@@ -156,11 +166,12 @@ export function StagedFiles({
 }) {
   const list = useRef<HTMLUListElement>(null);
   // The focus goes on to the next row's button, or the one before's, rather than nowhere.
-  const remove = (row: StagedRow) => {
-    const at = rows.indexOf(row);
+  const remove = (row: StagedRow, button: HTMLElement) => {
+    const buttons = () => [...list.current!.querySelectorAll<HTMLElement>("[data-remove]")];
+    const at = buttons().indexOf(button);
     flushSync(() => onRemove?.(row));
-    const buttons = list.current?.querySelectorAll<HTMLElement>("[data-remove]") ?? [];
-    const next = buttons[Math.min(at, buttons.length - 1)];
+    const left = list.current ? buttons() : [];
+    const next = left[Math.min(at, left.length - 1)];
     if (next) next.focus();
     else onEmptied?.();
   };
@@ -213,12 +224,12 @@ export function StagedFiles({
                   : sizeOf(row.bytes)}
               </span>
             )}
-            {onRemove && clashes.length === 0 && (
+            {onRemove && clashes.length === 0 && at?.sent !== all && (
               <IconButton
                 size="sm"
                 data-remove=""
                 label={t("Remove {{name}}", { name: row.name })}
-                onClick={() => remove(row)}
+                onClick={(e) => remove(row, e.currentTarget)}
               >
                 <X />
               </IconButton>

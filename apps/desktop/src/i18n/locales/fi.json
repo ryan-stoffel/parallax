@@ -1024,6 +1024,7 @@
   "Changed {{count}} files_one": "Muutti {{count}} tiedoston",
   "Changed {{count}} files_other": "Muutti {{count}} tiedostoa",
   "Changed files": "Muutetut tiedostot",
+  "Changed on disk. Add {{file}} again.": "Muuttunut levyllä. Lisää {{file}} uudelleen.",
   "Changed since viewed": "Muuttunut katselun jälkeen",
   "Changes": "Muutokset",
   "Changes aren't available": "Muutokset eivät ole saatavilla",

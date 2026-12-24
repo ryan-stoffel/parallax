@@ -170,6 +170,74 @@ test("a file that fails keeps the orchestrator, and Retry sends only that file",
   expect(onCreated).toHaveBeenCalledWith("local", made, true);
 });
 
+test("a file edited since it was added says so, and can be removed or added again", async () => {
+  // As Chromium refuses to read one.
+  const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (
+    this: FileReader,
+  ) {
+    Object.defineProperty(this, "error", { value: new DOMException("", "NotReadableError") });
+    this.onerror?.({} as ProgressEvent<FileReader>);
+  });
+  pick("notes.md", "plan.pdf");
+  await submit();
+  const rows = () => [...document.querySelectorAll("ul li")].map((li) => li.textContent);
+  expect(rows()).toEqual([
+    "notes.mdChanged on disk. Add notes.md again.",
+    "plan.pdfChanged on disk. Add plan.pdf again.",
+  ]);
+  expect(alert()).toBe("atlas is made, but 2 files weren’t added.");
+  read.mockRestore();
+
+  // One added again takes its place without asking, and only it is left to send.
+  pickFiles(new File(["hello again"], "notes.md"));
+  expect(rows()[0]).toBe("notes.md11 bytes");
+  act(() => document.querySelector<HTMLElement>('[aria-label="Remove plan.pdf"]')!.click());
+  expect(button("Create orchestrator")).toBeUndefined();
+  act(() => button("Retry")!.click());
+  await settle();
+  expect(calls("context/addFile")).toEqual([
+    { project: "o1", upload: "/up/notes.md", path: "notes.md" },
+  ]);
+  expect(create).toHaveBeenCalledOnce();
+  expect(onCreated).toHaveBeenCalledWith("local", made, true);
+});
+
+test("with every file that failed removed, nothing is left to retry", async () => {
+  answers["context/addFile"] = () => refused("The disk is full.");
+  pick("notes.md");
+  await submit();
+  act(() => document.querySelector<HTMLElement>('[aria-label="Remove notes.md"]')!.click());
+  expect(alert()).toBeUndefined();
+  expect(button("Retry")).toBeUndefined();
+  act(() => button("Open thread")!.click());
+  await settle();
+  expect(onCreated).toHaveBeenCalledWith("local", made, true);
+});
+
+test("Create waits for a dropped folder to be read, so its files go too", async () => {
+  let read: (file: File) => void;
+  const entry = {
+    name: "notes.md",
+    isFile: true,
+    file: (done: (f: File) => void) => (read = done),
+  };
+  const drop = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), {
+    dataTransfer: {
+      types: ["Files"],
+      items: [{ kind: "file", webkitGetAsEntry: () => entry }],
+      files: [],
+    },
+  });
+  act(() => void document.querySelector("form")!.dispatchEvent(drop));
+  expect(button("Create orchestrator")!.disabled).toBe(true);
+  act(() => document.querySelector("form")!.requestSubmit());
+  expect(create).not.toHaveBeenCalled();
+  await act(async () => read!(new File(["hello"], "notes.md")));
+  expect(button("Create orchestrator")!.disabled).toBe(false);
+  await submit();
+  expect(calls("context/addFile")).toHaveLength(1);
+});
+
 test("another file of a staged one's name is asked about before it replaces it, and holds up Create", async () => {
   pick("notes.md", "plan.pdf");
   const create = () =>

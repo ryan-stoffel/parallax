@@ -1140,6 +1140,7 @@
   "Changed {{count}} files_few": "Au fost modificate {{count}} fișiere",
   "Changed {{count}} files_other": "Au fost modificate {{count}} de fișiere",
   "Changed files": "Fișiere modificate",
+  "Changed on disk. Add {{file}} again.": "Modificat pe disc. Adaugă din nou {{file}}.",
   "Changed since viewed": "Modificat de la vizualizare",
   "Changes": "Modificări",
   "Changes aren't available": "Modificările nu sunt disponibile",

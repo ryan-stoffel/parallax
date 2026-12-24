@@ -35,6 +35,9 @@ test("addable leaves out a folder's hidden files, and says why a file or a folde
     files: [],
     problem: "That’s more than 500 files. Add a smaller folder.",
   });
+  // A small repository isn't refused for what's in its `.git`.
+  const git = Array.from({ length: MAX_FILES }, (_, i) => file(`a/.git/objects/${i}`));
+  expect(paths(addable([...git, file("a/spec.md")], caps).files)).toEqual(["a/spec.md"]);
 });
 
 test("adding a file again replaces it, and a folder's files share a row", () => {

@@ -64,6 +64,16 @@ test("the sidebar drags to a rail, which creates, pins, and lists orchestrators,
   const pin = sidebar.getByRole("button", { name: "Winter release", exact: true });
   await expect(pin).toBeVisible();
 
+  // The rail has no search of its own, so / opens the list that does.
+  await pin.focus();
+  await page.keyboard.press("/");
+  await expect(sidebar.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.type("winter");
+  await page.keyboard.press("Escape");
+  await expect(sidebar.getByRole("searchbox")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(pin).toBeFocused();
+
   await page.reload();
   await expect(pin).toBeVisible();
   expect(await width()).toBe(52);

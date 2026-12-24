@@ -20,6 +20,7 @@ window.parallax = {
     capabilities: { memory: {} },
   }),
   onConnectionState: () => () => {},
+  request: async () => ({ logId: "l", result: {} }) as never,
 } as Partial<ParallaxBridge> as ParallaxBridge;
 HTMLDialogElement.prototype.showModal = function () {
   this.setAttribute("open", "");
@@ -179,6 +180,42 @@ test("a new orchestrator thread's draft stays through Thread and a close, until 
   expect(document.querySelector("dialog")!.open).toBe(false);
   await act(async () => handle.current!.open("orchestrator"));
   expect(goal().value).toBe("");
+});
+
+test("a draft kept from before stays in its repository as others are used", async () => {
+  const picker = (used: [string, number][]) => (
+    <NewThreadPicker
+      ref={handle}
+      groups={repos.map((r) => ({ id: r.id, name: r.name }))}
+      repos={repos}
+      hostId="local"
+      elsewhere={[]}
+      lastUsed={new Map(used)}
+      onPick={onPick}
+      onPickElsewhere={vi.fn()}
+      {...making}
+    />
+  );
+  const open = async (used: [string, number][]) => {
+    act(() => document.querySelector("dialog")?.close());
+    act(() => root.render(picker(used)));
+    await act(async () => handle.current!.open("orchestrator"));
+  };
+  handle = createRef();
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  act(() => root.render(picker([])));
+  await open([["local/beacon", 9]]);
+  expect(nameBox().value).toBe("beacon");
+  // With nothing in it, it starts in the one used last each time.
+  await open([["local/cobalt", 10]]);
+  expect(nameBox().value).toBe("cobalt");
+  type(goal(), "Ship the winter release");
+  await open([["local/atlas", 11]]);
+  expect(goal().value).toBe("Ship the winter release");
+  expect(nameBox().value).toBe("cobalt");
+  createOrchestrator.mockResolvedValueOnce({ id: "o2", name: "cobalt" });
+  await act(async () => document.querySelector("form")!.requestSubmit());
+  expect(createOrchestrator.mock.calls[0]!.slice(1, 3)).toEqual(["cobalt", "/code/cobalt"]);
 });
 
 test("search finds a row by its path too, with name matches first", () => {

@@ -1024,6 +1024,7 @@
   "Changed {{count}} files_one": "Άλλαξε {{count}} αρχείο",
   "Changed {{count}} files_other": "Άλλαξαν {{count}} αρχεία",
   "Changed files": "Αλλαγμένα αρχεία",
+  "Changed on disk. Add {{file}} again.": "Άλλαξε στον δίσκο. Προσθέστε ξανά το {{file}}.",
   "Changed since viewed": "Άλλαξε από την τελευταία προβολή",
   "Changes": "Αλλαγές",
   "Changes aren't available": "Οι αλλαγές δεν είναι διαθέσιμες",

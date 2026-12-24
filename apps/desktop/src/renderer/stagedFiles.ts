@@ -89,12 +89,12 @@ export function addable(
   files: StagedFile[],
   caps: UploadCaps,
 ): { files: StagedFile[]; problem?: string } {
-  if (files.length > MAX_FILES)
+  const seen = files.filter((f) => !hidden(f.path));
+  if (seen.length > MAX_FILES)
     return {
       files: [],
       problem: t("That’s more than {{count}} files. Add a smaller folder.", { count: MAX_FILES }),
     };
-  const seen = files.filter((f) => !hidden(f.path));
   const big = seen.find((f) => f.file.size > caps.maxBytes);
   const misnamed = seen.find((f) => !nameable(f.path));
   const alone = files.find((f) => hidden(f.path) && !f.path.includes("/"));
@@ -164,9 +164,15 @@ export async function addContextFile(
   caps: UploadCaps,
   onProgress?: (share: number) => void,
 ): Promise<string | undefined> {
-  const paths = await uploadFiles(hostId, [f.file], caps.chunkBytes, (_, share) =>
-    onProgress?.(share),
-  );
+  let paths: string[] | string;
+  try {
+    paths = await uploadFiles(hostId, [f.file], caps.chunkBytes, (_, share) => onProgress?.(share));
+  } catch (error) {
+    // The browser won't read a file that was edited, moved, or deleted since it was picked.
+    if (error instanceof DOMException)
+      return t("Changed on disk. Add {{file}} again.", { file: f.file.name });
+    return error instanceof Error ? error.message : String(error);
+  }
   if (typeof paths === "string") return paths;
   const answer = await window.parallax.request(hostId, "context/addFile", {
     project: orchestrator,

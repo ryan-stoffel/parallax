@@ -459,6 +459,17 @@ pub fn is_compact(text: &str, images: &[PromptImage]) -> bool {
     images.is_empty() && text.trim().eq_ignore_ascii_case("/compact")
 }
 
+/// Whether a message is a command for the CLI, such as `/compact`, `/goal <objective>`, or a
+/// skill's `/<name>`: its first word is `/` and a name, unlike a path's. A CLI runs one only from
+/// the message's start, so nothing can go ahead of it.
+#[must_use]
+pub fn is_command(text: &str) -> bool {
+    text.trim_start().strip_prefix('/').is_some_and(|rest| {
+        let name = rest.split(char::is_whitespace).next().unwrap_or_default();
+        !name.is_empty() && !name.contains('/')
+    })
+}
+
 /// The objective a message sets as the thread's goal (PLX-749): `/goal <objective>`, with no
 /// images, as Claude Code's own `/goal` takes it. `/goal clear` clears a goal instead, so it is
 /// none. Claude Code runs it as its own command, and Codex as `thread/goal/set`.

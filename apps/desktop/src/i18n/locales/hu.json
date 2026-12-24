@@ -1024,6 +1024,7 @@
   "Changed {{count}} files_one": "{{count}} fájlt módosított",
   "Changed {{count}} files_other": "{{count}} fájlt módosított",
   "Changed files": "Módosított fájlok",
+  "Changed on disk. Add {{file}} again.": "Megváltozott a lemezen. Adja hozzá újra: {{file}}.",
   "Changed since viewed": "Megtekintés óta módosult",
   "Changes": "Módosítások",
   "Changes aren't available": "A módosítások nem érhetők el",

@@ -1024,6 +1024,7 @@
   "Changed {{count}} files_one": "{{count}} bestand gewijzigd",
   "Changed {{count}} files_other": "{{count}} bestanden gewijzigd",
   "Changed files": "Gewijzigde bestanden",
+  "Changed on disk. Add {{file}} again.": "Gewijzigd op schijf. Voeg {{file}} opnieuw toe.",
   "Changed since viewed": "Gewijzigd sinds bekeken",
   "Changes": "Wijzigingen",
   "Changes aren't available": "Wijzigingen zijn niet beschikbaar",

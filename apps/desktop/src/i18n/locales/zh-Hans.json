@@ -908,6 +908,7 @@
   "Change…": "更改…",
   "Changed {{count}} files_other": "已更改 {{count}} 个文件",
   "Changed files": "已更改的文件",
+  "Changed on disk. Add {{file}} again.": "磁盘上的文件已更改。请重新添加 {{file}}。",
   "Changed since viewed": "查看后已更改",
   "Changes": "更改",
   "Changes aren't available": "无法获取更改",

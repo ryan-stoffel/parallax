@@ -365,7 +365,8 @@ export function NewThreadPicker({
             hosts={hosts}
             hostId={openHost}
             create={createOrchestrator}
-            workspace={workspace ?? (latest && { hostId: latest.hostId, repo: latest.repo })}
+            workspace={workspace}
+            suggested={latest && { hostId: latest.hostId, repo: latest.repo }}
             onWorkspace={setWorkspace}
             onAdd={(source) => onAddWorkspace(source, setWorkspace)}
             isShown={() => !!dialog.current?.open && shownKind.current === "orchestrator"}

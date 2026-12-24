@@ -1140,6 +1140,7 @@
   "Changed {{count}} files_many": "{{count}} file modificati",
   "Changed {{count}} files_other": "{{count}} file modificati",
   "Changed files": "File modificati",
+  "Changed on disk. Add {{file}} again.": "Modificato sul disco. Aggiungi di nuovo {{file}}.",
   "Changed since viewed": "Modificato dopo la visualizzazione",
   "Changes": "Modifiche",
   "Changes aren't available": "Modifiche non disponibili",

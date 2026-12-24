@@ -1256,6 +1256,7 @@
   "Changed {{count}} files_many": "Змінено {{count}} файлів",
   "Changed {{count}} files_other": "Змінено {{count}} файлу",
   "Changed files": "Змінені файли",
+  "Changed on disk. Add {{file}} again.": "Змінено на диску. Додайте {{file}} знову.",
   "Changed since viewed": "Змінено після перегляду",
   "Changes": "Зміни",
   "Changes aren't available": "Зміни недоступні",
