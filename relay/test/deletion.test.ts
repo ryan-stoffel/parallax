@@ -731,9 +731,12 @@ describe("a deletion", () => {
     const { promise, release } = latch();
     let entered = false;
     const original = StreamRelay.prototype.hostJoined;
-    const spy = vi.spyOn(StreamRelay.prototype, "hostJoined").mockImplementationOnce(async function (this: StreamRelay) {
-      entered = true;
-      await promise;
+    const spy = vi.spyOn(StreamRelay.prototype, "hostJoined").mockImplementation(async function (this: StreamRelay) {
+      // Only hold the reconnect's check. The data join also probes two fresh objects.
+      if ((this as unknown as { ctx: DurableObjectState }).ctx.id.toString() === open.stream) {
+        entered = true;
+        await promise;
+      }
       return original.call(this);
     });
     try {

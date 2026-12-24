@@ -1032,7 +1032,15 @@ describe("streams", () => {
     const { host, token, control } = await online();
     control.ws.send(JSON.stringify({ t: "spare" }));
     const spare = JSON.parse((await control.next()) as string) as Open;
-    const side = opened(await join(host, spare));
+    // Let the data join's independent queue write finish before observing the claim.
+    const preference = vi.spyOn(HostRelay.prototype, "prefer");
+    let side: Socket;
+    try {
+      side = opened(await join(host, spare));
+      await expect.poll(() => preference.mock.settledResults.length).toBe(1);
+    } finally {
+      preference.mockRestore();
+    }
     // Every write the host's object makes from the client's open on.
     const puts: unknown[][] = [];
     const original = HostRelay.prototype.open;
@@ -1435,8 +1443,7 @@ async function away() {
 }
 
 describe("standby spare object (PLX-1574)", () => {
-  /** Records each stream object asked whether plxd joined it, as the host's object asks a new
-   *  standby, in order. */
+  /** Records hostJoined calls, which warm standbys and probe new ids (PLX-1781). */
   function asked() {
     const ids: string[] = [];
     const original = StreamRelay.prototype.hostJoined;
@@ -1468,8 +1475,11 @@ describe("standby spare object (PLX-1574)", () => {
       control.ws.send(JSON.stringify({ t: "spare" }));
       const second = JSON.parse((await control.next()) as string) as Open;
       expect(second).toMatchObject({ t: "open", spare: true, stream: standby });
-      await expect.poll(() => ids.length).toBe(2);
-      expect(ids[1]).not.toBe(standby);
+      // The join also probes two ids, so identify the next standby by its saved id.
+      const nextId = await runInDurableObject(hosts.get(hosts.idFromName(host.id)), (_, state) =>
+        state.storage.get<string>("standby"));
+      expect(nextId).not.toBe(standby);
+      await expect.poll(() => ids).toContain(nextId);
       // It works as any spare: plxd joins it, and the next client takes it.
       const side = opened(await join(host, second));
       const next = opened(await connect(host, token));
@@ -1644,6 +1654,97 @@ describe("stream ids minted at plxd's edge (PLX-1623)", () => {
     }
   });
 
+  it("refills before the race ends and keeps the winner behind the saved standby across hibernation", async () => {
+    const { host, control } = await online();
+    const spare = async () => {
+      control.ws.send(JSON.stringify({ t: "spare" }));
+      return JSON.parse((await control.next()) as string) as Open;
+    };
+    const [, saved] = (await queued(host))!;
+    const warm = vi.spyOn(StreamRelay.prototype, "hostJoined");
+    let first: Open;
+    try {
+      first = await spare();
+      await expect.poll(() => warm.mock.settledResults.length).toBe(1);
+    } finally {
+      warm.mockRestore();
+    }
+    const before = (await queued(host))!;
+    const gates = Array.from({ length: JOIN_MINTED }, () => Promise.withResolvers<void>());
+    const probes: string[] = [];
+    const probe = vi.spyOn(StreamRelay.prototype, "hostJoined").mockImplementation(async function (this: StreamRelay) {
+      const gate = gates[probes.length]!;
+      probes.push((this as unknown as { ctx: DurableObjectState }).ctx.id.toString());
+      await gate.promise;
+      return false;
+    });
+    let winner: string;
+    try {
+      await join(host, { ...first, token: "wrong" });
+      expect(probe).not.toHaveBeenCalled();
+      opened(await join(host, first));
+      await expect.poll(async () => (await queued(host))?.length).toBe(before.length + JOIN_MINTED - 1);
+      await expect.poll(() => probes.length).toBe(JOIN_MINTED);
+      // Supply sets the last id aside for clients missing a spare (PLX-1551).
+      const client = (await standby(host))!;
+      const ids = (await queued(host))!;
+      winner = ids.at(-1)!;
+      expect(probes.toSorted()).toEqual([client, winner].toSorted());
+      gates[probes.indexOf(winner)]!.resolve();
+      await expect.poll(() => queued(host)).toEqual([winner, ...before]);
+      await object(host).prefer(client);
+      expect(await queued(host)).toEqual([winner, ...before]);
+      expect(await standby(host)).toBe(client);
+    } finally {
+      for (const gate of gates) gate.resolve();
+      probe.mockRestore();
+    }
+    await evictDurableObject(object(host));
+    expect((await spare()).stream).toBe(saved);
+    expect((await spare()).stream).toBe(winner);
+    expect(await queued(host)).not.toContain(winner);
+  });
+
+  it("keeps the refill in order when both probes fail", async () => {
+    const user = crypto.randomUUID();
+    const { host, control } = await online(user);
+    await object(host).open(account(user));
+    const open = JSON.parse((await control.next()) as string) as Open;
+    const before = (await queued(host))!;
+    const probe = vi.spyOn(StreamRelay.prototype, "hostJoined").mockRejectedValue(new Error("probe failed"));
+    try {
+      opened(await join(host, open));
+      await expect.poll(() => probe.mock.settledResults.length).toBe(JOIN_MINTED);
+      await expect.poll(async () => (await queued(host))?.length).toBe(before.length + JOIN_MINTED - 1);
+      expect((await queued(host))!.slice(0, before.length)).toEqual(before);
+      expect(await standby(host)).toBeTruthy();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it("leaves storage empty when a preference arrives after removal", async () => {
+    const user = crypto.randomUUID();
+    const { host } = await online(user);
+    const id = (await queued(host))!.at(-1)!;
+    expect(await object(host).unregister(account(user), true)).toBe(true);
+    await object(host).prefer(id);
+    expect(await runInDurableObject(object(host), (_, state) => state.storage.list())).toEqual(new Map());
+  });
+
+  it("ignores a late preference for an id that a client already used", async () => {
+    const user = `user_${crypto.randomUUID()}`;
+    const { host, control } = await online(user);
+    const [spent, first, second, ...rest] = (await queued(host))!;
+    expect(await object(host).open(account(user))).toEqual({ stream: spent });
+    await control.next();
+    await object(host).prefer(spent!);
+    control.ws.send(JSON.stringify({ t: "spare" }));
+    expect(JSON.parse((await control.next()) as string)).toMatchObject({ stream: first });
+    expect(await queued(host)).toEqual(rest);
+    expect(await runInDurableObject(object(host), (_, state) => state.storage.get("standby"))).toBe(second);
+  });
+
   it("makes spares and standbys from ids minted on plxd's requests, never a client's", async () => {
     const mints = hostMints();
     try {
@@ -1660,7 +1761,7 @@ describe("stream ids minted at plxd's edge (PLX-1623)", () => {
       const after = await queued(host);
       // A client taking it adds none.
       opened(await connect(host, token));
-      expect(await queued(host)).toEqual(after);
+      expect((await queued(host))!.toSorted()).toEqual(after!.toSorted());
       control.ws.send(JSON.stringify({ t: "spare" }));
       expect(JSON.parse((await control.next()) as string)).toMatchObject({ spare: true, stream: second });
       expect(mints.seen).toEqual([]);
@@ -1725,7 +1826,7 @@ describe("stream ids minted at plxd's edge (PLX-1623)", () => {
     // Only the successful join supplies ids.
     opened(await join(host, spare));
     await expect.poll(async () => (await queued(host))?.length).toBe(before.length + JOIN_MINTED - 1);
-    expect((await queued(host))!.slice(0, before.length)).toEqual(before);
+    expect((await queued(host))!.filter(id => before.includes(id))).toEqual(before);
   });
 
   it("keeps at most MAX_MINTED ids", async () => {
