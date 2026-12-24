@@ -353,3 +353,27 @@ Amended 2026-12-23 (PLX-1551). **A client that finds no spare can use an empty s
 - Only an ordinary client missing a spare takes this id. Its confirmed reservation clears the id and counts the slot together. If there is none, allocation proceeds as before. A marked stream never takes it. The id survives hibernation and expires on an authenticated control reconnect, since plxd may have moved.
 - The matched staging runs went in order A2, C1, C2, A3, with ten simultaneous pairs per run. The baseline (A2 and A3) and dedicated standby (C1 and C2) each had 20 spare hits and 20 misses. Without a spare, median connect time fell from 592 to 460 ms, p95 fell from 693 to 586 ms, and median `take` fell from 173 to 60.5 ms. With a spare, median connect time **rose by 27.5 ms**, from 184.5 to 212 ms, while p95 fell from 280 to 265 ms.
 - The prototype kept the standby across reconnects. Skipping only the publish confirmation gave a smaller, inconsistent gain. Keeping the reservation confirmed also prevents a late arm from overwriting a reused id's token.
+
+Amended 2026-12-24 (PLX-1781). **The relay prefers a stream object that answered quickly from plxd's data connection.**
+
+- After a stream accepts plxd's join with a 101, the Worker supplies the usual two ids (PLX-1623) and races a read-only `hostJoined()` call to each new object. Both tasks run under `waitUntil`. Neither the upgrade nor the refill waits for the race. The first successful reply includes object startup time, so it can favor a nearby object without guaranteeing its location. The control socket's location plays no part in the choice.
+- Once supply succeeds, the host object moves the winner to the front of `minted` only if it is still queued. The owner check, membership check and reorder run together under `blockConcurrencyWhile`. A delayed result cannot restore a spent id, change either standby or write to a removed host. The next allocation from the queue can use the winner, including a client without a standby. A later refill can trim it from a full queue.
+- Hibernation keeps the queue order. When a new host requests a spare before any client arrives, the first spare and its standby still use ids from the control upgrade. The saved standby goes first (PLX-1574), so the third spare is the first that can use a winner in that sequence. If the winning id went to `clientStandby` during supply (PLX-1551), it stays there for a client that misses the spare.
+- Each accepted plxd data join adds two stream object requests, at most one host object request and at most one queue write. The reorder uses `allowUnconfirmed` because losing it loses only the order of unused ids. Reserving a stream still confirms its slot and the removal of its id together. A storage failure can still reset the object. A failed race leaves the refill intact. Refused joins and client connections start no probes. There is no colo lookup, retry or per-frame work.
+
+On staging, the same Mac mini on Wi-Fi ran the candidate (`df4d2d16`) first, then its base (`4aec090f5`). Both used a disposable signed-in plxd, pinned TLS and test-only placement timing. Both ends entered at LAX. After warmup, each build ran twice with 12 sockets opened 2.2 s apart. The sockets ran concurrently, each alternating `host/health` and `host/version` every 500 ms for 40 calls. Each build completed 24/24 connects with spares and 960/960 calls. This did not exercise #1340's no-spare path.
+
+| Measure (times in ms, median/p95 unless noted) | Base | Candidate |
+| --- | ---: | ---: |
+| Stream objects in LAX | 10/24 | 18/24 |
+| Established round trip | 75.36/107.27 | 54.19/110.63 |
+| Range of socket medians | 46.45–104.65 | 45.53–112.53 |
+| Median health / median version | 75.49 / 75.30 | 54.07 / 54.27 |
+| Connect | 198.70/279.49 | 200.14/269.29 |
+| First event | 201.68/279.95 | 216.39/287.83 |
+| Local attach | 0.91/1.47 | 0.92/1.32 |
+| Direct pinned loopback | 1.54/1.98 | 1.46/1.76 |
+
+At 2.2 s spacing, round-trip p95 and both first-event times were higher on the candidate. With 18 s gaps on the same Mac mini, each build took a spare on all six connects and completed 300/300 calls. In base and candidate order, 1/6 and 4/6 objects ran in LAX. Round trips were 85.34/104.34 and 55.89/99.71 ms (socket medians 52.05–98.15 and 49.05–85.23 ms), connect 239.32/279.21 and 188.80/238.43 ms, and first event 242.79/285.60 and 207.77/240.22 ms.
+
+The lower round-trip medians coincided with more LAX objects. These small samples cannot establish causality, a general speedup or what to expect in other regions. In an earlier ABBA comparison against `f5cc4ba19`, the in-memory prototype showed no benefit. Both builds had 9/24 objects in LAX, with round trips of 69.29/96.63 ms on the base and 74.46/115.56 ms on the prototype. PLX-1783 tracks a separate interrupted baseline run. PLX-1780 covers separate hardware and wired tests.

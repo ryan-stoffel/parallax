@@ -396,7 +396,7 @@ export class HostRelay extends DurableObject<Env> {
     return this.env.STREAMS.newUniqueId().toString();
   }
 
-  /** Adds `ids`, which a Worker at plxd's edge minted, to `minted`, keeping the newest
+  /** Adds `ids`, which a Worker at plxd's edge minted, to `minted`, keeping the last
    *  [`MAX_MINTED`]. Answers the queue for the caller to save in its own write. */
   private async queueMinted(ids: (string | undefined)[]) {
     const queued = (await this.ctx.storage.get<string[]>("minted")) ?? [];
@@ -428,6 +428,20 @@ export class HostRelay extends DurableObject<Env> {
       } else {
         await this.ctx.storage.put("minted", minted);
       }
+    });
+  }
+
+  /** Move the faster id to the front only if it is still queued (PLX-1781).
+   * A lost write costs only the order. Spending an id still requires a confirmed reservation. */
+  async prefer(id: string) {
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (!(await this.owner())) return;
+      const minted = (await this.ctx.storage.get<string[]>("minted")) ?? [];
+      const index = minted.indexOf(id);
+      if (index <= 0) return;
+      minted.splice(index, 1);
+      minted.unshift(id);
+      await this.ctx.storage.put("minted", minted, { allowUnconfirmed: true });
     });
   }
 
