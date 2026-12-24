@@ -21,6 +21,7 @@ use tokio::time::timeout;
 
 const NAME: &str = "direct.parallax.invalid";
 const ALPN: &[u8] = b"plxd-direct-v1";
+const MIN_MAPPED_PORT: u16 = 1024;
 const MIN_PROBE_PORT: u16 = 10_240;
 const PROBES: u32 = 5;
 const INTERVAL: Duration = Duration::from_millis(250);
@@ -91,7 +92,7 @@ fn public(ip: Ipv4Addr) -> bool {
 }
 
 fn candidate(address: SocketAddrV4) -> io::Result<SocketAddrV4> {
-    if address.port() < 1024 {
+    if address.port() < MIN_MAPPED_PORT {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     #[cfg(any(test, feature = "fake-backend"))]
@@ -138,7 +139,7 @@ async fn binding(
                     .map_err(io::Error::other)?;
                 return match mapped.addr(id) {
                     SocketAddr::V4(address) => {
-                        if address.port() < 1024 {
+                        if address.port() < MIN_MAPPED_PORT {
                             progress.mark("mapping_port");
                         }
                         candidate(address)
