@@ -169,8 +169,9 @@ export async function addContextFile(
     paths = await uploadFiles(hostId, [f.file], caps.chunkBytes, (_, share) => onProgress?.(share));
   } catch (error) {
     // The browser won't read a file that was edited, moved, or deleted since it was picked.
+    // One in a folder goes back in its place only with its folder.
     if (error instanceof DOMException)
-      return t("Changed on disk. Add {{file}} again.", { file: f.file.name });
+      return t("Changed on disk. Add {{file}} again.", { file: f.path.split("/", 1)[0] });
     return error instanceof Error ? error.message : String(error);
   }
   if (typeof paths === "string") return paths;

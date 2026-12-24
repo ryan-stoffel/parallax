@@ -282,17 +282,17 @@ export function NewOrchestratorForm({
       : undefined;
   };
 
-  // Whether what it was given is all in, or still being asked about or read.
+  // Files still to be asked about, or read. A host that takes none asks nothing.
+  const unsettled = (!!caps && clashing.length > 0) || reading;
   const missing =
     files.some((f) => !sent.has(f.path)) ||
     (briefs && !!goal.trim() && !briefSaved.current) ||
-    clashing.length > 0 ||
-    reading;
+    unsettled;
   const complete = !!made && !missing;
-  const ready =
-    !busy && (complete || (!!workspace && !!name && !offline && clashing.length === 0 && !reading));
+  // One that's made and has it all only has to open, even with its computer gone.
+  const ready = !busy && (complete || (!!workspace && !!name && !offline && !unsettled));
   const submit = async () => {
-    if (!ready || !workspace) return;
+    if (!ready) return;
     setError(undefined);
     setProblem(undefined);
     setFailures(new Map());
@@ -308,7 +308,7 @@ export function NewOrchestratorForm({
           action: { label: t("Review", { context: "verb" }), run: onReview },
         });
     };
-    const at = made ?? (await make(workspace));
+    const at = made ?? (await make(workspace!));
     if (typeof at === "string") return fail(t("Couldn’t create {{name}}", { name }), at);
     setMade(at);
     setBusy("adding");

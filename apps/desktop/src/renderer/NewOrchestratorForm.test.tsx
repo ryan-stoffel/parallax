@@ -62,11 +62,14 @@ beforeEach(async () => {
     request: request as unknown as ParallaxBridge["request"],
   } as Partial<ParallaxBridge> as ParallaxBridge;
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () =>
+  await render([{ id: "local", name: "This Mac" }]);
+});
+const render = (hosts: Partial<Host>[]) =>
+  act(async () =>
     root.render(
       <NewOrchestratorForm
         ref={handle}
-        hosts={[{ id: "local", name: "This Mac" }] as Host[]}
+        hosts={hosts as Host[]}
         hostId="local"
         create={create}
         workspace={{ hostId: "local", repo }}
@@ -80,7 +83,6 @@ beforeEach(async () => {
       />,
     ),
   );
-});
 afterEach(() => {
   act(() => root.unmount());
   document.body.replaceChildren();
@@ -209,6 +211,8 @@ test("with every file that failed removed, nothing is left to retry", async () =
   act(() => document.querySelector<HTMLElement>('[aria-label="Remove notes.md"]')!.click());
   expect(alert()).toBeUndefined();
   expect(button("Retry")).toBeUndefined();
+  // Not even its computer, removed meanwhile.
+  await render([]);
   act(() => button("Open thread")!.click());
   await settle();
   expect(onCreated).toHaveBeenCalledWith("local", made, true);
@@ -248,6 +252,12 @@ test("another file of a staged one's name is asked about before it replaces it, 
   const row = () => document.querySelector("ul li")!;
   expect(row().textContent).toContain("Replace 5 bytes with 11 bytes?");
   expect(document.activeElement).toBe(button("Keep"));
+  expect(create().disabled).toBe(true);
+  // A host that takes no files has nothing to ask, so it doesn't hold up Create.
+  const { orchestratorFiles: _, ...capabilities } = connected.capabilities;
+  connection({ ...connected, capabilities });
+  expect(create().disabled).toBe(false);
+  connection(connected);
   expect(create().disabled).toBe(true);
   act(() => button("Keep")!.click());
   expect(row().textContent).toBe("notes.md5 bytes");

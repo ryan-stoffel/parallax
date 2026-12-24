@@ -2151,7 +2151,14 @@ export function ThreadList({
   // The search box and the filter, which Inbox's head and Traditional's Search row each lay out.
   const searchInput = (className: string) => (
     <input
-      ref={search}
+      // Two of the rail's lists are here at once as one takes the other's place, and the one that
+      // goes leaves the ref to the other.
+      ref={(box) => {
+        search.current = box;
+        return () => {
+          if (search.current === box) search.current = null;
+        };
+      }}
       type="search"
       aria-label={
         scopeLabel
@@ -2499,7 +2506,12 @@ export function ThreadList({
             setQuery("");
             setPicked(new Set());
           }}
-          foot={bulkBar}
+          foot={
+            <>
+              {bulkBar}
+              {openList && <Toasts inline />}
+            </>
+          }
           account={
             <>
               {window.parallax.updatable && <UpdateButton />}
@@ -2517,7 +2529,8 @@ export function ThreadList({
       )}
       {!rail && bulkBar}
       <RowPeek ref={card} />
-      <Toasts />
+      {/* An open list would cover them, so it has them instead. */}
+      {!(rail && openList) && <Toasts />}
       <EntryDialogs
         ref={entryDialogs}
         onError={(error) => actionFailed(error, t("Couldn't change the orchestrator"))}
@@ -2683,21 +2696,28 @@ function BulkBar({
   );
 }
 
-/** The undo toasts (undo.ts), at the bottom left of the main pane, newest last. */
-function Toasts() {
+/**
+ * The undo toasts (undo.ts), newest last: at the bottom left of the main pane, or `inline`, at the
+ * end of the rail's open list.
+ */
+function Toasts({ inline }: { inline?: boolean }) {
   const list = useToasts();
   return (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none absolute bottom-3.5 left-[calc(100%+1rem)] z-50 flex w-max flex-col items-start gap-1.5"
+      className={
+        inline
+          ? "flex shrink-0 flex-col"
+          : "pointer-events-none absolute bottom-3.5 left-[calc(100%+1rem)] z-50 flex w-max flex-col items-start gap-1.5"
+      }
     >
       {list.map((item) => (
         <div
           key={item.id}
-          className={`pointer-events-auto flex h-10 max-w-85 items-center gap-3 rounded-xl border border-border bg-surface pl-3.5 text-body text-foreground shadow-composer motion-safe:animate-[sidebar-rise_160ms_ease-out] ${item.undo ? "pr-1.5" : "pr-3.5"}`}
+          className={`pointer-events-auto flex h-10 max-w-85 items-center gap-3 rounded-xl border border-border bg-surface pl-3.5 text-body text-foreground shadow-composer motion-safe:animate-[sidebar-rise_160ms_ease-out] ${item.undo ? "pr-1.5" : "pr-3.5"} ${inline ? "mx-2 mb-2" : ""}`}
         >
-          <span className="min-w-0 truncate">{item.text}</span>
+          <span className={`min-w-0 truncate ${inline ? "flex-1" : ""}`}>{item.text}</span>
           {item.undo && (
             <button
               type="button"
