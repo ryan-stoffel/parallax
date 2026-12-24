@@ -20,7 +20,7 @@ This enrolls disposable hosts as before. Do not run it against a personal accoun
 
 Both servers run on the measuring computer, so the access network is traversed twice. T3 terminates TLS at Cloudflare. Parallax has pinned end-to-end TLS and DPoP. Equal sample counts do not make these protocols or security guarantees identical. Keep the process-inclusive measurements, rather than subtracting stages to claim a win.
 
-The comparison forwards the same connect/trip counts and gap to the Parallax probe. Each performs one uncounted connection and RPC warm-up, 2200 ms gaps before counted connects, and 100 ms before counted RPCs. T3 takes an extra uncounted connection for RPCs; Parallax uses its final measured connection. The standalone probe still defaults to 5 connects / 6 trips. Increasing to 30 uses 2200 ms gaps to leave room under the 30 opens/minute limit. Both scripts refuse a gap under 2000 ms, since every dial waits the gap first, so any count stays within the limit. Approval opens and relay-object checks are separate. OS DNS, host/JWKS caches, and the T3 Node process may be warm. Each Parallax dial is a new process with fresh TLS state. A gap gives spare refill time but does not prove that a spare is ready. The relay timing flag records actual spare selection. Earlier results (5/6 vs 30/50, no Parallax warm-up) are not matched before/after evidence, and earlier even-count Parallax medians selected the upper middle sample.
+The comparison forwards the same connect/trip counts and gap to the Parallax probe. Each performs one uncounted connection and RPC warm-up, 2200 ms gaps before counted connects, and 100 ms before counted RPCs. T3 takes an extra uncounted connection for RPCs; Parallax uses its final measured connection. The standalone probe still defaults to 5 connects / 6 trips. Increasing to 30 uses 2200 ms gaps to leave room under the 30 opens/minute limit. Both scripts refuse a gap under 2000 ms, since every dial waits the gap first, so any count stays within the limit. Approval opens and relay-object checks are separate. OS DNS, host/JWKS caches, and the T3 Node process may be warm. By default each Parallax dial is a new process with fresh TLS state. With `--client-daemon` each process hands its dial to the same local plxd, which can reuse TLS tickets and a kept relay connection. A gap gives spare refill time but does not prove that a spare is ready. The relay timing flag records actual spare selection. Earlier results (5/6 vs 30/50, no Parallax warm-up) are not matched before/after evidence, and earlier even-count Parallax medians selected the upper middle sample.
 
 Since PLX-1549 the probe times two dials in turn, 30 of each by default in `t3-compare`, so they share the network. `connect` is the relay alone, `plxd dial --account=<id> -- relay:<id>`, as every earlier run timed it, and it's the number to compare with T3 and with older runs. `appConnect` is the desktop app's dial away from home, `plxd dial --account=<id> -- 10.255.255.1:7341 relay:<id>`. The first route stands in for the computer's home LAN address seen from another network: a private address on none of this computer's networks, whose TCP connect gets no answer. The probe picks it at the start of its stream check from 10.255.255.1, 172.31.255.1, and 192.168.255.1, the first on none of the IPv4 networks Node lists for this computer, and fails that check, saying why, when each is on one (PLX-1571). `appDial.route` records the one it used. Since PLX-1553 plxd on macOS and Linux gives a head start only to a route that may answer from this computer's networks, so a current plxd there starts the relay at once and its `appConnect` sits near `connect`. On Windows plxd reads no interfaces, so every route may answer and the stand-in still gets the 200 ms head start. A plxd from PLX-1549 until PLX-1553 waits 200 ms (`RELAY_HEAD_START`) and opens the relay's outer connection (DNS, TCP, TLS) during it, saying `plxd dial: opened the relay's connection during the head start` on stderr, and `appDial.early` counts those. An older plxd waits the full 200 ms. With `--timings`, `appDial.marked` counts the app dials that mark both `dial_start` and `relay_route_start`, and `appDial.headStart` counts those whose `relay_route_start` came 100 ms or more after `dial_start`. The notes say whether the relay waited, or, when no dial marks the relay's turn, as with a plxd from before PLX-1549, that this plxd doesn't mark it. Before PLX-1571 the stand-in was a loopback port, which plxd always gives the head start, so earlier `appConnect` numbers include 200 ms that a real away-from-home dial no longer pays. Each stage row names its dial in `dial`. `relay_route_start` marks the relay route's turn, so `outer_tls_ready` minus `relay_route_start` is what the outer connection still cost the connect, about 0 when it opened in time, and `outer_connect_start` then sits near `dial_start`.
 
@@ -36,7 +36,48 @@ Since PLX-1493 the upgrade also returns `limit` (the anonymous rate limit's answ
 
 A manual run of the Relay probe workflow keeps each connect's stages in its artifact, from a GitHub runner, with no token on anyone's computer. Its `relay` input picks production or staging, and `connects` set to 30 gives enough samples to compare two runs. The older fields come from plxd's output, so they need no new plxd. The four new ones need a plxd from after PLX-1493 there, and until then the probe's object rows (`relay-objects.mjs`) carry them for its own timed streams, as `spare: relay limit` and the like.
 
-Local proof (build first):
+## Desktop coverage (PLX-1779)
+
+For the one-computer desktop baseline, add `--client-daemon` to the pinned comparison above. Add `--parallax-only` to skip T3. Omit `--client-daemon` for the original standalone dial baseline. Alternate runs with the same builds, network and sample counts.
+
+Record each path separately as measured, simulated or missing. Include the host and client device types, their networks and whether they share hardware. Distinguish a second computer on LAN, a laptop on a cellular hotspot, and a native phone on Wi-Fi or cellular. This probe measures desktop transport only. First event is test data replay. User interaction latency is unmeasured.
+
+### Two computers
+
+Use macOS or Linux with Node 22.16+, Git and a verified plxd build on each. Coordinate exclusive use of an empty test account on the chosen relay with the PM, including scheduled and nightly probes. Use a private terminal on each machine. Never copy a token file between machines or use CI's session.
+
+On **each** computer, enroll separately using the dedicated account in a private browser window. Keep the file outside the checkout. Set `PLXD` to that machine's binary. The example uses staging.
+
+```sh
+export PROBE_CLERK_USER_ID="$(gh variable get PROBE_CLERK_USER_ID --repo ryan-stoffel/parallax)"
+RELAY=https://parallax-relay-staging.stoffel-thomas-ryan.workers.dev
+PLXD=/absolute/path/to/plxd
+TOKEN="$HOME/.config/parallax/device-probe"
+node scripts/bench/relay-probe-enroll.mjs --file "$TOKEN"
+```
+
+Start the host. Use the actual network label on each side (`wifi`, `ethernet`, `hotspot`, `cellular`, `loopback` or `simulated`). Choose a fresh output directory for every run.
+
+```sh
+node scripts/bench/relay-probe.mjs --role host --network ethernet --relay "$RELAY" \
+  --plxd "$PLXD" --token-file "$TOKEN" --out host-run
+```
+
+Within five minutes, set `HOST_ID` on the second computer to the public ID shown by the host. The client requires this exact online probe as the account's only computer. It always runs a client daemon and dials only the relay, without the synthetic LAN race.
+
+```sh
+node scripts/bench/relay-probe.mjs --role client --host-id="$HOST_ID" --network wifi \
+  --relay "$RELAY" --plxd "$PLXD" --token-file "$TOKEN" --out client-run \
+  --connects 30 --trips 50 --gap-ms 2200 --timings
+```
+
+Type the client's six digits at the host prompt within 60 seconds. Press Enter on the host when the client exits, including after failure. The host removes only its own registration on exit or 30 minutes after approval. Neither role sweeps the account. Check both `relay-probe.json` files for `ok` and the host for successful cleanup. Match the recorded binary hashes to the intended builds and record the actual devices alongside the two reports. Network labels are operator-supplied. An isolated process alone proves no hardware separation.
+
+Check the client's `metrics.samples.connects[].kept` (plxd took a kept connection) and corresponding `metrics.stages` for `early_data_accepted` (inner TLS accepted early data). They measure different things. A kept connection can still lose a race to a fresh one. A daemon run fails if no counted dial took a kept connection or its plxd exited.
+
+### Local timing proof
+
+Build first, then run the following command.
 
 ```
 node relay/scripts/e2e.mjs node scripts/bench/connect-timing-proof.mjs

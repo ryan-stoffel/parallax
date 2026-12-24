@@ -48,8 +48,8 @@ test("later connect/RPC failure retains completed samples and stage evidence whi
       performance: { now: () => (clock += 10) }, Buffer, console: { log() {}, error() {} },
       sleep: async () => {},
       ms: Math.round,
-      makeRepo() {}, repo: "unused", uuid7: () => "unused",
-      host: { call: async () => {} }, clerkToken: async () => "fake",
+      role: undefined, network: undefined, clientDaemon: false, plxdSha256: undefined,
+      createEvent: async () => {}, clerkToken: async () => "fake",
       within: async (_limit, what, work) => {
         if (failure === "connect" && attempt === FAILING && what === "connecting") throw new Error("connecting timed out");
         return work;
@@ -143,4 +143,77 @@ test("the app dial's LAN route is a private address on none of this computer's n
   assert.equal(offNetwork({ eth0: [net("10.1.0.4", "255.0.0.0")] }), "172.31.255.1");
   assert.equal(offNetwork({ a: [net("10.1.0.4", "255.0.0.0")], b: [net("172.16.0.1", "255.240.0.0")] }), "192.168.255.1");
   assert.equal(offNetwork({ a: [net("10.0.0.1", "255.0.0.0"), net("172.31.0.1", "255.255.0.0"), net("192.168.0.1", "255.255.0.0")] }), undefined);
+});
+
+test("split client counts only relay dials and fails silent fallback to standalone dial", async () => {
+  for (const kept of [true, false]) {
+    const checks = [], metrics = {}, reports = new Map();
+    let attempts = 0;
+    const context = vm.createContext({
+      checks, metrics, summary, slowestGap, role: "client", network: "loopback", plxdSha256: "local-build",
+      clientDaemon: true, client: { call: async () => {} }, clerkToken: async () => "fake",
+      STREAMS: 1, ROUND_TRIPS: 1, GAP_MS: 1, options: { timings: true, out: "proof" },
+      sleep: async () => {}, ms: Math.round, performance, within: (_limit, _what, work) => work,
+      dialRelay: () => {
+        attempts++;
+        const child = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.stdout = new EventEmitter();
+        return child;
+      },
+      attach: async (child) => {
+        // The warm-up alone cannot prove that counted dials used the local daemon.
+        if (attempts === 1 || kept) child.stderr.emit("data", "took the relay connection this computer's plxd kept open\n");
+        child.stderr.emit("data", "connected over relay: fixture\n");
+        child.stdout.emit("data", '{"method":"events/event"}\n');
+        return { call: async () => {}, close() {} };
+      },
+      console: { log() {} }, clean: String, process: { env: {} }, relay: "http://fixture.invalid",
+      skipReason: undefined, withoutToken: "unused", rotated: false,
+      join: (...parts) => parts.join("/"), mkdirSync() {}, writeFileSync: (path, data) => reports.set(path, data),
+    });
+    const ok = await vm.runInContext(`${helpers}\n(async () => { ${streamCheck} return report(undefined, true); })()`, context);
+    assert.equal(ok, kept, checks[0].detail);
+    assert.equal(attempts, 2);
+    const json = JSON.parse(reports.get("proof/relay-probe.json"));
+    assert.equal(json.device.role, "client");
+    assert.equal(json.device.plxdSha256, "local-build");
+    assert.equal(json.metrics.samples.connects[0].kept, kept);
+    assert.equal(json.metrics.appConnect, undefined);
+    if (!kept) assert.match(checks[0].detail, /no counted dial/);
+  }
+});
+
+test("the host approves only the pending request with the client's exact code", async () => {
+  const approve = vm.runInNewContext(`${helpers}\napprove`);
+  const approved = [];
+  const host = { call: async (method, params) => {
+    if (method === "access/get") return { pending: { id: "request", code: "012345" } };
+    if (method === "access/approve") approved.push(params.request);
+  } };
+  await assert.rejects(approve(host, "12345"), /different codes/);
+  assert.deepEqual(approved, []);
+  await approve(host, "012345");
+  assert.deepEqual(approved, ["request"]);
+});
+
+test("split roles reject account collisions and a different host before starting plxd", async () => {
+  const signIn = section("async function checkSignedIn(", "  // Keep plxd.sock");
+  const probe = { name: "relay-probe", hostId: "expected", online: true };
+  for (const [role, hosts] of [
+    ["host", [{ ...probe, online: false }]],
+    ["client", [{ ...probe, hostId: "other" }]],
+    ["client", [{ ...probe, online: false }]],
+    ["client", [probe, { name: "other" }]],
+  ]) {
+    const checks = [];
+    const context = {
+      role, checks, metrics: {}, performance, ms: Math.round, clean: String, console: { log() {} },
+      options: { "host-id": "expected" }, expectedUser: "user", PROBE_NAME: probe.name,
+      clerkToken: async () => "fake", userOf: () => "user", listHosts: async () => hosts,
+    };
+    const usable = await vm.runInNewContext(`${helpers}\n${signIn} return true; } checkSignedIn()`, context);
+    assert.equal(usable, false);
+    assert.match(checks.at(-1).detail, /must be empty|specified online probe host/);
+  }
 });
