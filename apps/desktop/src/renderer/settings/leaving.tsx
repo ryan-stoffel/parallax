@@ -62,7 +62,8 @@ export function useLeaving(
           then?.();
         }}
         onClose={() => {
-          if (!next.current) return;
+          // The event comes a moment after it closes, when it may already be asking again.
+          if (!next.current || dialog.current?.open) return;
           next.current = undefined;
           onKeep();
         }}

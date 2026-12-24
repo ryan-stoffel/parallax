@@ -431,6 +431,8 @@ test("an orchestrator's instructions save as Settings closes or goes, and ones t
   await click(button(asking()!, "Keep editing"));
   expect(document.querySelector("textarea")!.value).toHaveLength(33_000);
   await escape();
+  // A browser says a dialog closed a moment later, which can be after it asks again.
+  act(() => void asking()!.dispatchEvent(new Event("close")));
   await click(button(asking()!, "Discard changes"));
   expect(onClose).toHaveBeenCalledTimes(1);
   act(() => unmount());
