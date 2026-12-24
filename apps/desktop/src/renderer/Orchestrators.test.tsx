@@ -12,6 +12,7 @@ import type {
   ParallaxBridge,
 } from "../preload/bridge";
 import type {
+  ParallaxEvent,
   AgentOutputItem,
   AgentRun,
   InboxItem,
@@ -973,7 +974,44 @@ test("a thread open in the side panel is read while it's in front, not with Sett
   await finish("i-1", 10);
   expect(calls("inbox/seen")).toEqual([]);
   await click(document.querySelector('[aria-label="Close settings"]'));
-  expect(calls("inbox/seen")).toEqual([{ orchestrator: "p-ember", items: ["i-1"] }]);
+  await vi.waitFor(
+    () => expect(calls("inbox/seen")).toEqual([{ orchestrator: "p-ember", items: ["i-1"] }]),
+    { timeout: 3000 },
+  );
+});
+
+test("a permission request whose inbox item gets here first isn't read, while its thread is open", async () => {
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  answers["inbox/list"] = () => ({ result: { items: [], seq: 7 } });
+  answers["inbox/seen"] = () => ({ result: { items: [] } });
+  await openEmberAsking(orchestratorRun(orchestratorRunId, "Plan the release"), [docs], {}, [
+    "inbox",
+  ]);
+  await click(threadRow("Write the docs"));
+  const event = (seq: number, event: ParallaxEvent) =>
+    act(async () =>
+      deliver({
+        type: "event",
+        event: { subscription: "s", seq, time: "", project: "p-ember", event },
+      }),
+    );
+  await event(10, {
+    kind: "inbox.added",
+    item: {
+      id: "i-1",
+      run: docs.id,
+      kind: "needsYou",
+      text: "Write the docs: waiting for permission to use Bash",
+      createdAt: "",
+    },
+  });
+  await event(11, {
+    kind: "agent.output",
+    runId: docs.id,
+    items: [bashAsk("a-1")],
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+  expect(calls("inbox/seen")).toEqual([]);
 });
 
 // The sidebar's orchestrators section (PLX-340).

@@ -9,6 +9,12 @@ import { RunStateIcon, runState, runStateLabel } from "./RunState";
 import { IconButton } from "./ui";
 
 /**
+ * How long a thread is in front before its news is read. A permission request's inbox item can get
+ * here before the request does, which says it's still waiting.
+ */
+const READ_AFTER_MS = 1000;
+
+/**
  * One of an orchestrator's threads, open in its Threads tab beside the orchestrator's own chat
  * (0112): Threads, which goes back to the list, then the thread's title and what can be done with
  * it, over its chat. `shown` says whether its tab is in front, which `onShown` passes on, and
@@ -33,7 +39,7 @@ export function PanelThread({
   shown: boolean;
   /** Told whether its tab is in front, before it draws, and that it isn't once it closes. */
   onShown: (shown: boolean) => void;
-  /** Its unread inbox items, read while it's in front; none while something covers it. */
+  /** Its unread inbox items, read once it's been in front a moment with no dialog over it. */
   news: readonly string[];
   onRead: (ids: string[]) => void;
   onBack: () => void;
@@ -56,7 +62,13 @@ export function PanelThread({
   }, []);
   const unread = shown ? news.join(" ") : "";
   useEffect(() => {
-    if (unread) onRead(unread.split(" "));
+    if (!unread) return;
+    const timer = setInterval(() => {
+      if (document.querySelector("dialog[open]")) return;
+      clearInterval(timer);
+      onRead(unread.split(" "));
+    }, READ_AFTER_MS);
+    return () => clearInterval(timer);
     // `onRead` is new each render; the items say when there's something to read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unread]);

@@ -302,6 +302,56 @@ test("search opens an orchestrator's pane for what only it has", async () => {
   act(() => root.unmount());
 });
 
+test("an orchestrator's number out of range is asked about before its page goes", async () => {
+  const before = states["local"]!;
+  onTestFinished(() => void (states["local"] = before));
+  states["local"] = { ...before, capabilities: { orchestratorPlacement: {} } } as ConnectionState;
+  const view = {
+    state: { orchestrators: [{ id: "o1", name: "Ember", maxChildren: 5 }], repos: [], runs: {} },
+    updateOrchestrator: vi.fn(async () => undefined),
+  } as unknown as ThreadsView;
+  const onClose = vi.fn();
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  unmount = () => {
+    root.unmount();
+    document.body.innerHTML = "";
+  };
+  await act(async () =>
+    root.render(
+      <SettingsDialog
+        section="orchestrators"
+        listed={[{ host: { id: "local", name: "This Mac" } as Host, view }]}
+        theme="system"
+        onThemeChange={() => {}}
+        onSourceControl={() => {}}
+        openHost="local"
+        onSection={() => {}}
+        onClose={onClose}
+      />,
+    ),
+  );
+  await settle();
+  await click(tab("Ember"));
+  const limit = document.querySelector<HTMLInputElement>('[aria-label="Threads at once"]')!;
+  const enter = (value: string) =>
+    act(async () => {
+      limit.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(limit, value);
+      limit.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const closeSettings = async () => {
+    await click(document.querySelector<HTMLElement>('[aria-label="Close settings"]')!);
+    await settle();
+  };
+  await enter("500");
+  await closeSettings();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Discard unsaved changes?");
+  await enter("8");
+  await closeSettings();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 test("an orchestrator's instructions save as Settings closes or goes, and ones that can't are asked about", async () => {
   const before = states["local"]!;
   onTestFinished(() => void (states["local"] = before));

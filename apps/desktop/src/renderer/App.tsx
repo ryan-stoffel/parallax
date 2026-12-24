@@ -2463,6 +2463,7 @@ export function App() {
                     loading={!offline && threads.loading}
                     openId={agentId}
                     reveal={revealThreads}
+                    onRevealed={() => setRevealThreads(undefined)}
                     onOpen={openAgent}
                   />
                   {agentId && (
@@ -2474,17 +2475,13 @@ export function App() {
                       }
                       shown={shown}
                       onShown={setThreadInFront}
-                      news={
-                        settings
-                          ? []
-                          : inbox.items.flatMap((i) =>
-                              i.run === agentId &&
-                              !i.seenAt &&
-                              !waitsOnAnswer(i, inbox.questions, asksOf(threads.state, agentId))
-                                ? [i.id]
-                                : [],
-                            )
-                      }
+                      news={inbox.items.flatMap((i) =>
+                        i.run === agentId &&
+                        !i.seenAt &&
+                        !waitsOnAnswer(i, inbox.questions, asksOf(threads.state, agentId))
+                          ? [i.id]
+                          : [],
+                      )}
                       onRead={(ids) => void inbox.seen(ids)}
                       onBack={() => openAgent()}
                       onOpenMain={() => openThreadId(agentId)}

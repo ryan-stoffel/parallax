@@ -75,6 +75,7 @@ export function ThreadsPanel({
   loading,
   openId,
   reveal,
+  onRevealed,
   onOpen,
 }: {
   orchestrator: Orchestrator;
@@ -87,8 +88,10 @@ export function ThreadsPanel({
   loading?: boolean;
   /** The child whose chat is open in place of the list. */
   openId?: string;
-  /** New each time the chat's count of threads is clicked: shows those it counts. */
+  /** Set when the chat's count of threads is clicked: shows those it counts, on the first. */
   reveal?: object;
+  /** Clears `reveal` once it's done, so the list doesn't take focus the next time it shows. */
+  onRevealed?: () => void;
   onOpen: (runId: string) => void;
 }) {
   const now = useMinute();
@@ -111,9 +114,11 @@ export function ThreadsPanel({
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);
-    setQuery("");
-    setFilter(undefined);
-    setFolded((all) => new Set([...all].filter((g) => g !== "waiting" && g !== "working")));
+    if (reveal) {
+      setQuery("");
+      setFilter(undefined);
+      setFolded((all) => new Set([...all].filter((g) => g !== "waiting" && g !== "working")));
+    }
   }
 
   const open = (row: Row) => {
@@ -129,9 +134,13 @@ export function ThreadsPanel({
     filterMenu.current?.hidePopover();
   };
   // Focus on a thread's row, or once it's in a folded group, on the group, unless something has it.
+  const rowsNow = useRef(rows);
+  useLayoutEffect(() => {
+    rowsNow.current = rows;
+  });
   const focusThread = (id: string) => {
     if ((document.activeElement ?? document.body) !== document.body) return;
-    const group = rows.find((row) => row.run.id === id)?.group;
+    const group = rowsNow.current.find((row) => row.run.id === id)?.group;
     (
       list.current?.querySelector<HTMLElement>(`[data-thread="${id}"]`) ??
       list.current?.querySelector<HTMLElement>(`[data-group="${group}"]`) ??
@@ -149,7 +158,11 @@ export function ThreadsPanel({
   }, [openId]);
   // On the first of the threads the chat's count is about.
   useLayoutEffect(() => {
-    if (reveal) list.current?.querySelector<HTMLElement>("[data-thread]")?.focus();
+    if (!reveal) return;
+    list.current?.querySelector<HTMLElement>("[data-thread]")?.focus();
+    onRevealed?.();
+    // Only for a new click.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal]);
   const filterLabel = groups.find((g) => g.group === filter)?.label;
 

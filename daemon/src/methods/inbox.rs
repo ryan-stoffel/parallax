@@ -105,6 +105,39 @@ pub(crate) async fn settle(daemon: &Arc<Daemon>, orchestrator: ScopeId, item: In
     }
 }
 
+/// What a permission request's item says between the task and the tool.
+const WAITING_FOR_PERMISSION: &str = ": waiting for permission to use ";
+
+/// The text of the item for a permission request to use `tool`, from the child given `task`.
+pub(crate) fn request_text(task: &str, tool: &str) -> String {
+    format!("{task}{WAITING_FOR_PERMISSION}{tool}")
+}
+
+/// Marks the items for `run`'s permission requests seen, as a crash that ended the run ended them.
+pub(crate) fn settle_requests(
+    store: &mut Tx,
+    orchestrator: ScopeId,
+    run: RunId,
+) -> Result<(), ErrorObject> {
+    let requests: Vec<_> = store
+        .inbox(orchestrator.into())
+        .map_err(|error| store_error(&error))?
+        .into_iter()
+        .filter(|row| {
+            row.seen_at.is_none()
+                && RunId::try_from(row.run_id).is_ok_and(|id| id == run)
+                && row.kind == kind_name(InboxKind::NeedsYou)
+                && row.text.contains(WAITING_FOR_PERMISSION)
+        })
+        .map(item)
+        .collect::<Result<_, _>>()?;
+    let ids: Vec<_> = requests.iter().map(|item| item.id).collect();
+    if !ids.is_empty() {
+        mark(store, orchestrator, &ids)?;
+    }
+    Ok(())
+}
+
 /// Adds an item about `run` to `orchestrator`'s inbox and stages `inbox.added` in the row's
 /// transaction (0052), so a subscriber after `inbox/list`'s `seq` never misses it. Never fails
 /// its caller: a store error is logged, and there is no item to return.

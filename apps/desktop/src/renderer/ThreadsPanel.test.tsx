@@ -363,3 +363,56 @@ test("the chat's count of threads shows those it counts, past a search and a fol
   expect(listed()).toEqual(["asks", "works", "broke", "unread"]);
   expect(document.activeElement?.getAttribute("data-thread")).toBe("asks");
 });
+
+test("the chat's count takes focus once, not again when the list next shows", async () => {
+  const onRevealed = vi.fn();
+  const panel = (key: string, reveal?: object) => (
+    <ThreadsPanel
+      key={key}
+      orchestrator={orchestrator}
+      agents={{ runs, waiting: {} }}
+      inbox={{ items, questions: [], seen: vi.fn(), answer: vi.fn() }}
+      answerable={false}
+      onOpen={() => {}}
+      reveal={reveal}
+      onRevealed={onRevealed}
+    />
+  );
+  await render(panel("a", {}));
+  expect(document.activeElement?.getAttribute("data-thread")).toBe("asks");
+  expect(onRevealed).toHaveBeenCalledTimes(1);
+  act(() => (document.activeElement as HTMLElement).blur());
+  await render(panel("b"));
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("answering a finished thread's question leaves focus on the group it folds into", async () => {
+  const ended = [run("k"), run("asks")];
+  function Panel() {
+    const [read, setRead] = useState(false);
+    const [asked] = items;
+    return (
+      <ThreadsPanel
+        orchestrator={orchestrator}
+        agents={{ runs: ended, waiting: {} }}
+        inbox={{
+          items: [{ ...asked!, ...(read && { seenAt: at }) }],
+          questions: [read ? { ...asksDate, status: "answered" } : asksDate],
+          seen: async () => {},
+          answer: async () => {
+            setRead(true);
+            return undefined;
+          },
+        }}
+        answerable
+        onOpen={() => {}}
+      />
+    );
+  }
+  await render(<Panel />);
+  await type("Answer: Which date format?", "RFC 3339");
+  act(() => document.querySelector<HTMLElement>('[aria-label="Send answer"]')!.focus());
+  await click(document.querySelector<HTMLElement>('[aria-label="Send answer"]')!);
+  await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  expect(document.activeElement?.getAttribute("data-group")).toBe("resolved");
+});

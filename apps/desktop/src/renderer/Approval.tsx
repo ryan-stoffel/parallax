@@ -896,7 +896,7 @@ function ApprovalCard({
           </p>
         )}
         {/* Together, so the choices wrap under the rule as one. */}
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 has-[input]:flex-1">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 has-[input]:flex-1 has-[input]:basis-60">
           <Answers
             plan={false}
             state={state}

@@ -2368,6 +2368,7 @@ pub(crate) async fn recover(daemon: &Arc<Daemon>) -> Vec<RunId> {
             ] {
                 db.stage(run.updated_at, Some(run.project), event);
             }
+            crate::methods::inbox::settle_requests(db, run.project, run.id)?;
             Ok(true)
         })
         .await;

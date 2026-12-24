@@ -951,8 +951,9 @@ impl Actor {
     }
 
     /// Adds a child's permission request `approval_id` for `tool` to its project's inbox as
-    /// `needsYou` (0031), until [`Self::resolve_approval`] marks it seen. An orchestrator asks in its own transcript, so its request only brings its archived thread
-    /// back into the list (0093).
+    /// `needsYou` (0031), until [`Self::resolve_approval`] marks it seen. An orchestrator asks in
+    /// its own transcript, so its request only brings its archived thread back into the list
+    /// (0093).
     async fn inbox_approval(&mut self, approval_id: ApprovalId, tool: &str) {
         if self.is_orchestrator() {
             let (id, reason) = (self.id, WakeReason::NeedsYou { run: self.id });
@@ -964,8 +965,10 @@ impl Actor {
                 warn!(run = %self.id, %error.message, "could not wake the orchestrator's thread");
             }
         } else if self.is_child().await {
+            // The request first, so no client sees the item with nothing waiting and reads it.
+            self.flush().await;
             let task = wake::task(&self.row.fields.prompt);
-            let text = format!("{task}: waiting for permission to use {tool}");
+            let text = crate::methods::inbox::request_text(&task, tool);
             if let Some(item) = self.inbox(InboxKind::NeedsYou, text).await {
                 self.approval_items.insert(approval_id, item);
             }

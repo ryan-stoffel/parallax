@@ -176,7 +176,12 @@ export function SettingsDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const saved = useRef<() => Promise<boolean>>(undefined);
   const { leave, asking } = useLeaving(
-    () => saved.current,
+    // A field holding something it can't save, such as a number out of range, isn't saved either.
+    () =>
+      saved.current &&
+      (async () =>
+        (await saved.current?.()) !== false &&
+        !dialog.current?.querySelector('[data-unsaved="draft"]')),
     () => dialog.current?.querySelector<HTMLElement>("[data-unsaved]")?.focus(),
   );
   const leaving = {
