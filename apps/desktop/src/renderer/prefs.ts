@@ -131,9 +131,19 @@ export type ChatPrefs = {
   math: boolean;
   /** Which of the agent's tool calls a transcript shows (`shownRows`). */
   toolCalls: ToolCallVisibility;
+  /**
+   * Whether an orchestrator's chat shows only the conversation and what it's doing (0112). Off, it
+   * shows its work as `toolCalls` has it.
+   */
+  quietOrchestrators: boolean;
 };
 
-export const chatDefaults: ChatPrefs = { richComposer: true, math: true, toolCalls: "showAll" };
+export const chatDefaults: ChatPrefs = {
+  richComposer: true,
+  math: true,
+  toolCalls: "showAll",
+  quietOrchestrators: true,
+};
 
 export const chatPrefs = stored("parallax.chat", chatDefaults, merged);
 

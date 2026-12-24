@@ -43,6 +43,19 @@ export interface ThreadLinks {
   /** The other computers a message can name, and how to open a thread on one. */
   others?: readonly OtherComputer[];
   openOther?: (hostId: string, runId: string) => void;
+  /** In an orchestrator's chat, its own threads (0112). */
+  own?: OwnThreads;
+}
+
+/**
+ * An orchestrator's threads, as its chat shows them: how many work on their own, those that wait on
+ * the user, the one open beside it in the side panel, and how to show them all there.
+ */
+export interface OwnThreads {
+  working: number;
+  asking: ReadonlySet<string>;
+  open?: string;
+  showAll: () => void;
 }
 
 /** What the composer needs to attach threads: the most a message takes, and the open thread, which can't attach itself. */

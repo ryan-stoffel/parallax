@@ -55,7 +55,7 @@ async function panel() {
     browse?: { url?: string; agentTab?: string };
     agentTabs?: AgentTabs;
     scope?: string;
-    orchestrator?: { threads: ReactNode; context: ReactNode; waiting: number };
+    orchestrator?: { threads: (shown: boolean) => ReactNode; context: ReactNode; waiting: number };
     showThreads?: object;
   }) =>
     act(() =>
@@ -229,7 +229,7 @@ test("a page takes focus when the user shows it, not when it falls to the front"
 
 test("an orchestrator's Threads and Context come first and never close, and + opens the views beside them", async () => {
   const { draw, onClose } = await panel();
-  const orchestrator = { threads: "Its threads", context: "Its context", waiting: 2 };
+  const orchestrator = { threads: () => "Its threads", context: "Its context", waiting: 2 };
   const pins = () =>
     [...document.querySelectorAll('ul[aria-label="Orchestrator"] li')].map((li) => li.textContent);
   const shown = () => document.querySelector("#side-panel")!.textContent;

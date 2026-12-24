@@ -3,19 +3,21 @@ import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
 
 import { Button } from "./controls";
 
-export type DialogWidth = "sm" | "md" | "lg" | "xl";
+export type DialogWidth = "sm" | "md" | "lg" | "xl" | "2xl";
 
 const widths: Record<DialogWidth, string> = {
   sm: "w-[24rem]",
   md: "w-[28rem]",
   lg: "w-[36rem]",
   xl: "w-[44rem]",
+  "2xl": "w-[51rem]",
 };
 
 /**
  * A modal's shell, a native `<dialog>`: open it with `ref.current.showModal()`, and close it with
  * `close()`, Escape, or a `<form method="dialog">` inside. sm (24rem) asks a question, md (28rem)
- * holds a short form, lg (36rem) a longer one, and xl (44rem) a list or a preview. `placement`
+ * holds a short form, lg (36rem) a longer one, xl (44rem) a list or a preview, and 2xl (51rem)
+ * pages of their own. `placement`
  * "top" sets it 14% down the window, for a palette whose height changes as it filters. It fades
  * and scales in and out (index.css). `className` adds to its classes.
  */

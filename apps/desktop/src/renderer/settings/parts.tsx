@@ -1,5 +1,5 @@
 import { t } from "i18next";
-import { Fragment, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, type KeyboardEvent, type ReactNode } from "react";
 
 import type { Host } from "../hosts";
 import { Picker } from "../ui";
@@ -48,6 +48,12 @@ export function PageTitle({
   );
 }
 
+/**
+ * The title of the page a dialog's settings are on, which draws its sections flat: no cards, a rule
+ * between one section and the next, and no heading for the one the page is named after.
+ */
+export const FlatPage = createContext<string | undefined>(undefined);
+
 /** A titled card of settings rows. `icon` leads its title, and `action` ends the title's line. */
 export function Section({
   title,
@@ -63,6 +69,24 @@ export function Section({
   note?: ReactNode;
   children: ReactNode;
 }) {
+  const page = useContext(FlatPage);
+  if (page !== undefined)
+    return (
+      <section
+        aria-label={title}
+        data-setting={anchorOf(title)}
+        className="flex flex-col gap-5 border-border not-first:mt-6 not-first:border-t not-first:pt-6"
+      >
+        {(title !== page || action) && (
+          <div className="flex items-center justify-between gap-4">
+            <h3 className="text-body font-semibold">{title !== page && title}</h3>
+            {action}
+          </div>
+        )}
+        {children}
+        {note && <p className="text-meta text-muted-foreground">{note}</p>}
+      </section>
+    );
   return (
     <section aria-label={title} data-setting={anchorOf(title)} className="mb-10 scroll-mt-6">
       <div className="mb-3 flex min-h-7 items-center justify-between gap-4">
@@ -91,10 +115,11 @@ export function Row({
   description?: ReactNode;
   children?: ReactNode;
 }) {
+  const flat = useContext(FlatPage) !== undefined;
   return (
     <div
       data-setting={typeof title === "string" ? anchorOf(title) : undefined}
-      className={settingRow}
+      className={flat ? "flex min-h-8 items-center justify-between gap-6" : settingRow}
     >
       <div className="min-w-0">
         <span className="block text-body font-medium">{title}</span>
@@ -103,6 +128,42 @@ export function Row({
         )}
       </div>
       {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * A setting that takes a whole line under its title, such as a text box. `labelFor` names the
+ * control the title is the label of, and `aside` ends the title's line.
+ */
+export function WideRow({
+  title,
+  anchor,
+  labelFor,
+  aside,
+  children,
+}: {
+  title?: string;
+  anchor?: string;
+  labelFor?: string;
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
+  const flat = useContext(FlatPage) !== undefined;
+  return (
+    <div
+      data-setting={anchor}
+      className={flat ? "" : "border-border/40 px-4 py-3 not-last:border-b"}
+    >
+      {title && (
+        <div className="mb-2 flex items-baseline justify-between gap-4">
+          <label htmlFor={labelFor} className="text-body font-medium">
+            {title}
+          </label>
+          {aside}
+        </div>
+      )}
+      {children}
     </div>
   );
 }

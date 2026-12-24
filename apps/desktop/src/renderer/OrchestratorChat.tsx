@@ -45,6 +45,9 @@ export function OrchestratorChat({
   justMade,
   suggest,
   onSuggest,
+  focused = true,
+  compose,
+  onComposed,
 }: {
   hostId: string;
   host?: Host;
@@ -68,6 +71,11 @@ export function OrchestratorChat({
   /** A message to put in the composer, from the greeting or the side panel's Context tab. */
   suggest?: { text: string };
   onSuggest: (text: string) => void;
+  /** Whether it was used last, rather than its thread's chat open in the side panel. */
+  focused?: boolean;
+  /** A message for its agent from outside the chat, such as the PR view's (`AgentChat`). */
+  compose?: { text: string; send: boolean };
+  onComposed?: () => void;
 }) {
   const connection = useShownConnection(hostId);
   const connected = connection?.status === "connected";
@@ -188,6 +196,10 @@ export function OrchestratorChat({
         threadLinks={threadLinks}
         next={orchestrator.runModel}
         suggest={suggest}
+        voiceFocused={focused}
+        orchestrator
+        compose={compose}
+        onComposed={onComposed}
       />
     );
 
@@ -254,6 +266,7 @@ export function OrchestratorChat({
           rows={starting.map((m, i) => ({ kind: "pending", key: `pending:${i}`, ...m }))}
           sent={new Map()}
           live={false}
+          orchestrator
         />
       ) : (
         <OrchestratorWelcome orchestrator={orchestrator} given={given} onSuggest={onSuggest} />

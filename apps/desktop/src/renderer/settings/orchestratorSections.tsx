@@ -33,6 +33,7 @@ import {
   rowField,
   Section,
   Switch,
+  WideRow,
 } from "./parts";
 import { useCommit } from "./leaving";
 import { defaultBackend } from "./shared";
@@ -172,44 +173,43 @@ export function GeneralSection({ hostId, orchestrator, saves }: OrchestratorSect
   });
   return (
     <Section title={t("General")}>
-      <Row title={iconable ? t("Name and icon") : t("Name")}>
-        <div className="flex h-8 w-64 items-center gap-1 rounded-md border border-border bg-background pr-2.5 pl-0.5 has-[input:focus-visible]:border-ring">
-          {iconable ? (
-            <>
-              <IconButton label={t("Choose icon")} aria-haspopup="dialog" popoverTarget={pickerId}>
-                <ProjectIcon icon={orchestrator.icon} className="size-4" />
-              </IconButton>
-              <IconPicker
-                id={pickerId}
-                value={orchestrator.icon}
-                onPick={(icon) => void saves.save({ icon })}
-                maxImageBytes={iconImageBytes(connection)}
-              />
-            </>
-          ) : (
-            <span className="grid size-7 place-items-center">
-              <ProjectIcon icon={orchestrator.icon} className="size-4" />
-            </span>
-          )}
-          <input
-            aria-label={t("Name")}
-            data-unsaved={saves.failed.name && "failed"}
-            value={name}
-            maxLength={128}
-            onChange={(e) => setTyped(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
-            }}
-            className="min-w-0 flex-1 bg-transparent text-body focus-visible:outline-none"
+      {iconable && (
+        <WideRow title={t("Icon")} labelFor={`${pickerId}-button`}>
+          <button
+            id={`${pickerId}-button`}
+            type="button"
+            aria-haspopup="dialog"
+            popoverTarget={pickerId}
+            className="flex h-10 items-center gap-2.5 rounded-md border border-border pr-3.5 pl-3 text-body font-medium hover:bg-hover"
+          >
+            <ProjectIcon icon={orchestrator.icon} className="size-5" />
+            {t("Change icon")}
+          </button>
+          <IconPicker
+            id={pickerId}
+            value={orchestrator.icon}
+            onPick={(icon) => void saves.save({ icon })}
+            maxImageBytes={iconImageBytes(connection)}
           />
-        </div>
-      </Row>
-      {saves.failed.name && (
-        <div className="border-b border-border/40 px-4 pb-2">
-          <Unsaved why={saves.failed.name} onRetry={commit} onRevert={revert} />
-        </div>
+        </WideRow>
       )}
+      <WideRow title={t("Name")} labelFor={`${pickerId}-name`}>
+        <input
+          id={`${pickerId}-name`}
+          data-unsaved={saves.failed.name && "failed"}
+          value={name}
+          maxLength={128}
+          onChange={(e) => setTyped(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          className={`${field} mt-0! h-9`}
+        />
+        {saves.failed.name && (
+          <Unsaved why={saves.failed.name} onRetry={commit} onRevert={revert} />
+        )}
+      </WideRow>
       {"orchestratorInstructions" in capabilities && (
         <Instructions hostId={hostId} orchestrator={orchestrator.id} saves={saves} />
       )}
@@ -285,20 +285,21 @@ function Instructions({
   });
   const count = new Intl.NumberFormat();
   return (
-    <div data-setting="thread-instructions" className="px-4 py-3">
-      <div className="flex items-baseline justify-between gap-4">
-        <label htmlFor={id} className="text-body font-medium">
-          {t("Thread instructions")}
-        </label>
-        <span
-          className={`text-meta tabular-nums ${over ? "text-danger" : "text-faint-foreground"}`}
-        >
-          {count.format(size)} / {count.format(maxInstructions)}
-        </span>
-      </div>
-      <p id={`${id}-about`} className="mt-0.5 text-meta text-muted-foreground">
-        {t("Every new thread here reads these, and so does the orchestrator.")}
-      </p>
+    <WideRow
+      title={t("Thread instructions")}
+      anchor="thread-instructions"
+      labelFor={id}
+      // The limit is far off, so it shows only near it.
+      aside={
+        size > maxInstructions * 0.8 && (
+          <span
+            className={`text-meta tabular-nums ${over ? "text-danger" : "text-faint-foreground"}`}
+          >
+            {count.format(size)} / {count.format(maxInstructions)}
+          </span>
+        )
+      }
+    >
       <textarea
         id={id}
         aria-describedby={`${id}-about`}
@@ -310,7 +311,7 @@ function Instructions({
         value={shown}
         onChange={(e) => setText(e.target.value)}
         onBlur={commit}
-        className={`${field} mt-2! field-sizing-content max-h-72 min-h-22 resize-none disabled:opacity-60 aria-invalid:border-danger`}
+        className={`${field} mt-0! field-sizing-content max-h-72 min-h-22 resize-none disabled:opacity-60 aria-invalid:border-danger`}
       />
       {failed && (
         <Unsaved
@@ -322,17 +323,20 @@ function Instructions({
           }}
         />
       )}
+      <p id={`${id}-about`} className="mt-2 text-meta text-muted-foreground">
+        {t("Every new thread here reads these, and so does the orchestrator.")}
+      </p>
       {error && (
         <p role="alert" className="mt-1.5 text-meta text-danger">
           {error}
         </p>
       )}
-    </div>
+    </WideRow>
   );
 }
 
 /** The composer's own menus are borderless; on a settings row they get a field's outline. */
-const pickerBox = "rounded-lg border border-border bg-background";
+const pickerBox = "rounded-md border border-border";
 
 /** What the orchestrator runs on, and what its new threads do, on any of its host's accounts. */
 export function ModelsSection({
@@ -793,7 +797,7 @@ export function LandingSection({
       )}
       {"checks" in capabilities && !!orchestrator.repoPath && (
         <Section title={t("Checks")}>
-          <div data-setting="checks" className="px-4 py-3">
+          <WideRow anchor="checks">
             <span className="block text-meta text-muted-foreground">
               {t(
                 "Runs in the integration worktree after each landing, for up to 30 minutes. Empty means a clean merge is enough.",
@@ -816,7 +820,7 @@ export function LandingSection({
             {saves.failed.checks && (
               <Unsaved why={saves.failed.checks} onRetry={commitChecks} onRevert={revertChecks} />
             )}
-          </div>
+          </WideRow>
         </Section>
       )}
     </>

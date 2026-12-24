@@ -38,8 +38,8 @@ import {
   NotificationsSection,
   useSaves,
 } from "./settings/orchestratorSections";
-import { moveTab, Row, Section } from "./settings/parts";
-import { orchestratorLoss } from "./Sidebar";
+import { FlatPage, moveTab, Row, Section } from "./settings/parts";
+import { orchestratorLoss, ProjectIcon } from "./Sidebar";
 import type { ThreadsView } from "./threads";
 import { IconButton } from "./ui";
 import { Button } from "./ui/controls";
@@ -101,9 +101,9 @@ export function OrchestratorSettingsDialog({
   return (
     <Dialog
       ref={dialog}
-      width="xl"
+      width="2xl"
       aria-labelledby={titleId}
-      className="h-[37.5rem] max-h-[calc(100vh-2rem)] overflow-hidden"
+      className="h-[38.5rem] max-h-[calc(100vh-2rem)] overflow-hidden"
       closedby="none"
       // Where a browser doesn't know `closedby`.
       onCancel={(e) => {
@@ -192,35 +192,24 @@ function Pages({
   const panelId = (id: SettingsPage) => `${baseId}-${id}-page`;
   const run = orchestrator.run ? view.state.runs[orchestrator.run] : undefined;
   return (
-    <div ref={root} className="flex h-full flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2.5 pl-5">
-        <h2 id={titleId} className="min-w-0 flex-1 truncate text-reading font-semibold">
-          {t("Orchestrator settings")}
-        </h2>
-        <span
-          role="status"
-          className="flex items-center gap-1.5 pr-1 text-meta text-faint-foreground"
+    <div ref={root} className="flex h-full">
+      <div className="flex w-54 shrink-0 flex-col border-r border-border bg-sidebar max-sm:w-14">
+        <h2
+          id={titleId}
+          className="flex h-17 shrink-0 items-center gap-2.5 px-5.5 pt-3 text-body font-semibold max-sm:justify-center max-sm:px-0"
         >
-          {saves.status === "saving" ? (
-            <>
-              <Spinner size="sm" />
-              {t("Saving…")}
-            </>
-          ) : (
-            saves.status === "saved" && t("Saved")
-          )}
-        </span>
-        <IconButton label={t("Close")} onClick={() => leave(onClose)}>
-          <X />
-        </IconButton>
-      </header>
-      <div className="flex min-h-0 flex-1">
+          <ProjectIcon icon={orchestrator.icon} className="size-4.5 shrink-0" />
+          <span className="truncate max-sm:sr-only">
+            <span className="sr-only">{t("Orchestrator settings")}: </span>
+            {orchestrator.name}
+          </span>
+        </h2>
         <div
           role="tablist"
           aria-label={t("Orchestrator settings")}
           aria-orientation="vertical"
           onKeyDown={moveTab}
-          className="flex w-47 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border bg-sidebar p-2 max-sm:w-12"
+          className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 pt-1 pb-3 max-sm:px-2"
         >
           {shown.map(({ id, name, icon: Icon }) => (
             <button
@@ -233,74 +222,96 @@ function Pages({
               tabIndex={id === current.id ? 0 : -1}
               title={t(name)}
               onClick={() => onPage(id)}
-              className="flex min-h-8 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground aria-selected:bg-selected aria-selected:text-foreground max-sm:justify-center max-sm:px-0 [&_svg]:size-4 [&_svg]:shrink-0"
+              className="flex min-h-9 items-center gap-3 rounded-md px-2.5 py-1.5 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground aria-selected:bg-selected aria-selected:text-foreground max-sm:justify-center max-sm:px-0 [&_svg]:size-4 [&_svg]:shrink-0"
             >
               <Icon aria-hidden />
               <span className="max-sm:sr-only">{t(name)}</span>
             </button>
           ))}
         </div>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-17 shrink-0 items-center gap-2 pt-3 pr-5 pl-8 max-sm:pl-5">
+          <h3 className="min-w-0 flex-1 truncate text-heading font-semibold">{t(current.name)}</h3>
+          <span
+            role="status"
+            className="flex items-center gap-1.5 pr-1 text-meta text-faint-foreground"
+          >
+            {saves.status === "saving" ? (
+              <>
+                <Spinner size="sm" />
+                {t("Saving…")}
+              </>
+            ) : (
+              saves.status === "saved" && t("Saved")
+            )}
+          </span>
+          <IconButton label={t("Close")} onClick={() => leave(onClose)}>
+            <X />
+          </IconButton>
+        </header>
         {pages
           .filter(({ id }) => seen.has(id))
-          .map(({ id }) => (
-            <div
-              key={id}
-              id={panelId(id)}
-              role="tabpanel"
-              aria-labelledby={tabId(id)}
-              data-page={id}
-              hidden={id !== current.id}
-              // The memory list has a scroll of its own, over the box that asks for a change.
-              className={
-                id === "memory"
-                  ? "flex min-w-0 flex-1 flex-col"
-                  : "min-w-0 flex-1 overflow-y-auto px-5 pt-5 pb-1 [&>section]:mb-7"
-              }
-            >
-              {id === "general" ? (
-                <>
-                  <GeneralSection {...section} />
-                  <ModelsSection {...section} state={view.state} />
-                </>
-              ) : id === "notifications" ? (
-                <NotificationsSection
-                  {...section}
-                  onOpenSettings={() =>
-                    leave(() => {
-                      onClose();
-                      onOpenNotifications();
-                    })
-                  }
-                />
-              ) : id === "memory" ? (
-                <MemoryPanel
-                  hostId={hostId}
-                  orchestrator={orchestrator.id}
-                  repo={repo}
-                  titles={view.state.titles}
-                  footer={<MiniPrompt hostId={hostId} orchestratorRun={run} />}
-                />
-              ) : id === "landing" ? (
-                <LandingSection
-                  {...section}
-                  repoId={view.state.repos.find((r) => r.path === orchestrator.repoPath)?.id}
-                />
-              ) : id === "access" ? (
-                <>
-                  <AccessSection {...section} />
-                  <LimitsSection {...section} />
-                </>
-              ) : (
-                <Remove
-                  hostId={hostId}
-                  orchestrator={orchestrator}
-                  view={view}
-                  runs={runs}
-                  onArchived={() => leave(onClose)}
-                  onDeleted={onClose}
-                />
-              )}
-            </div>
+          .map(({ id, name }) => (
+            <FlatPage key={id} value={t(name)}>
+              <div
+                id={panelId(id)}
+                role="tabpanel"
+                aria-labelledby={tabId(id)}
+                data-page={id}
+                hidden={id !== current.id}
+                // The memory list has a scroll of its own, over the box that asks for a change.
+                className={
+                  id === "memory"
+                    ? "flex min-h-0 min-w-0 flex-1 flex-col"
+                    : "min-h-0 min-w-0 flex-1 overflow-y-auto px-8 pt-2 pb-8 max-sm:px-5"
+                }
+              >
+                {id === "general" ? (
+                  <>
+                    <GeneralSection {...section} />
+                    <ModelsSection {...section} state={view.state} />
+                  </>
+                ) : id === "notifications" ? (
+                  <NotificationsSection
+                    {...section}
+                    onOpenSettings={() =>
+                      leave(() => {
+                        onClose();
+                        onOpenNotifications();
+                      })
+                    }
+                  />
+                ) : id === "memory" ? (
+                  <MemoryPanel
+                    hostId={hostId}
+                    orchestrator={orchestrator.id}
+                    repo={repo}
+                    titles={view.state.titles}
+                    footer={<MiniPrompt hostId={hostId} orchestratorRun={run} />}
+                  />
+                ) : id === "landing" ? (
+                  <LandingSection
+                    {...section}
+                    repoId={view.state.repos.find((r) => r.path === orchestrator.repoPath)?.id}
+                  />
+                ) : id === "access" ? (
+                  <>
+                    <AccessSection {...section} />
+                    <LimitsSection {...section} />
+                  </>
+                ) : (
+                  <Remove
+                    hostId={hostId}
+                    orchestrator={orchestrator}
+                    view={view}
+                    runs={runs}
+                    onArchived={() => leave(onClose)}
+                    onDeleted={onClose}
+                  />
+                )}
+              </div>
+            </FlatPage>
           ))}
       </div>
       {asking}

@@ -113,20 +113,13 @@ const items = [
 ];
 
 /** The tab over `runs`, with a spy for each thing it can do. */
-async function threads({
-  questions = [],
-  start = vi.fn(async () => undefined as string | undefined),
-}: {
-  questions?: Question[];
-  start?: (runId: string, text: string) => Promise<string | undefined>;
-} = {}) {
+async function threads({ questions = [] }: { questions?: Question[] } = {}) {
   const spies = {
-    start,
     seen: vi.fn(async () => {}),
     answer: vi.fn(async () => undefined as string | undefined),
     onOpen: vi.fn(),
   };
-  const agents = { runs, waiting: {}, start };
+  const agents = { runs, waiting: {} };
   const inbox = { items, questions, seen: spies.seen, answer: spies.answer };
   await render(
     <ThreadsPanel
@@ -161,10 +154,12 @@ test("the tab lists each child under what the user does about it, with the finis
   const { onOpen, seen, waiting } = await threads();
   expect(waiting).toBe(2);
   expect(section("Needs you")).toContain("asks");
-  expect(section("Needs you")).toContain("tests failed");
+  expect(section("Failed")).toContain("tests failed");
   expect(section("Working")).toContain("parallax/works");
   expect(section("Working")).not.toContain("finished the first pass");
   expect(section("To review")).toContain("+96 −12");
+  // The orchestrator starts its threads, so nothing here does.
+  expect(document.querySelector('[aria-label="Start a thread"]')).toBeNull();
   // The orchestrator's own run isn't one of them.
   expect(listed().toSorted()).toEqual(["asks", "broke", "unread", "works"]);
   await click(document.querySelector<HTMLElement>('section[aria-label="Earlier"] h3 button')!);
@@ -226,20 +221,21 @@ test("a child's question is answered in place, with its own pick or the user's w
   expect(onOpen).not.toHaveBeenCalled();
 });
 
-test("the pencil starts a thread, and a failed start keeps the task to try again as the same run", async () => {
-  const start = vi
-    .fn<(runId: string, text: string) => Promise<string | undefined>>()
-    .mockResolvedValueOnce("The repository is gone.")
-    .mockResolvedValue(undefined);
-  await threads({ start });
-  await click(button("Start a thread"));
-  const box = () =>
-    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="New thread\'s task"]');
-  await type("New thread's task", "Bump the version");
-  await click(document.querySelector<HTMLElement>('button[type="submit"]')!);
-  expect(box()!.value).toBe("Bump the version");
-  await click(document.querySelector<HTMLElement>('button[type="submit"]')!);
-  expect(box()).toBeNull();
-  expect(start.mock.calls[0]![1]).toBe("Bump the version");
-  expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
+test("arrow keys move through the threads, and the search box is over the first", async () => {
+  await threads();
+  const focused = () => document.activeElement?.querySelector("[data-title]")?.textContent;
+  const press = (key: string) =>
+    act(
+      async () =>
+        void document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+        ),
+    );
+  act(() => document.querySelector<HTMLElement>("[data-thread]")!.focus());
+  expect(focused()).toBe("asks");
+  await press("ArrowDown");
+  expect(focused()).toBe("works");
+  await press("ArrowUp");
+  await press("ArrowUp");
+  expect(document.activeElement!.getAttribute("aria-label")).toBe("Search threads");
 });

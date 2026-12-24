@@ -170,6 +170,9 @@ const losing = () =>
   [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].find((d) =>
     d.textContent?.includes("Discard unsaved changes?"),
   )!;
+const nameField = () =>
+  [...dialog().querySelectorAll("label")].find((l) => l.textContent === "Name")!
+    .control as HTMLInputElement;
 const instructions = () => dialog().querySelector<HTMLTextAreaElement>("textarea")!;
 const type = (box: HTMLInputElement | HTMLTextAreaElement, text: string) =>
   act(async () => {
@@ -213,7 +216,7 @@ test("Close saves the field being typed in and waits for it", async () => {
 
 test("Close asks before losing words that couldn't be saved, and Keep editing goes back to them", async () => {
   await open({ update: async () => "The host is out of space." });
-  await type(dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!, "Ember two");
+  await type(nameField(), "Ember two");
   await click(button("Close"));
   expect(dialog().open).toBe(true);
   expect(document.body.textContent).toContain("The host is out of space.");
@@ -252,12 +255,11 @@ test("Escape asks each time while words are unsaved, and closes a dialog over it
 test("a field nobody typed in follows a change from elsewhere, and never puts the old one back", async () => {
   const { update, become } = await open({ change: { checks: "pnpm test" } });
   await page("Landing");
-  const name = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
   const checks = () =>
     dialog().querySelector<HTMLTextAreaElement>('[data-setting="checks"] textarea')!;
   expect(checks().value).toBe("pnpm test");
   become({ name: "renamed on my phone", checks: "cargo test" });
-  expect(name().value).toBe("renamed on my phone");
+  expect(nameField().value).toBe("renamed on my phone");
   expect(checks().value).toBe("cargo test");
   await click(button("Close"));
   expect(dialog().open).toBe(false);
@@ -306,9 +308,8 @@ test("Escape closes it over a dialog that was already open, and waits for one op
 test("words that didn't save stay in their field, to try again or put back", async () => {
   answers["memory/read"] = () => ({ content: "Use pnpm.", revision: "r" });
   const { update } = await open({ update: vi.fn(async () => "The host is out of space.") });
-  const name = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
-  await type(name(), "Ember two");
-  await act(async () => name().blur());
+  await type(nameField(), "Ember two");
+  await act(async () => nameField().blur());
   await settle();
   expect(dialog().textContent).toContain("Not saved. The host is out of space.");
   expect(dialog().textContent).not.toContain("Saved");
@@ -316,7 +317,7 @@ test("words that didn't save stay in their field, to try again or put back", asy
   expect(update).toHaveBeenCalledTimes(2);
   expect(document.body.textContent).toContain("Couldn't save ember");
   await click(button("Revert"));
-  expect(name().value).toBe("ember");
+  expect(nameField().value).toBe("ember");
   expect(document.body.textContent).not.toContain("Couldn't save ember");
   expect(dialog().textContent).not.toContain("Not saved.");
 

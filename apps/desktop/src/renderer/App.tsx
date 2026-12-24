@@ -56,6 +56,7 @@ import { FileTabs } from "./FileEditor";
 import { FilesPanel } from "./FilesPanel";
 import { openFilesOf } from "./openFiles";
 import { useInbox } from "./Inbox";
+import { PanelThread, ThreadStatus } from "./PanelThread";
 import { NewThread } from "./NewThread";
 import { DevicePanel } from "./DevicePanel";
 import { DocumentView } from "./DocumentView";
@@ -109,7 +110,7 @@ import {
   OrchestratorSettingsDialog,
   type OrchestratorSettingsHandle,
 } from "./OrchestratorSettingsDialog";
-import { ThreadsPanel, waitingCount } from "./ThreadsPanel";
+import { plainTitle, ThreadsPanel, waitingCount } from "./ThreadsPanel";
 import { SidePanel } from "./SidePanel";
 import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
@@ -199,8 +200,8 @@ import {
 import { draggedThread, tabDragType, threadDragType } from "./threadDrag";
 
 /**
- * The main pane: an orchestrator chat, or with `agentId` one of its subagents' chats, a
- * thread (its id is its run's; `started` when New Thread just started it, until anything else is
+ * The main pane: an orchestrator's chat, with `agentId` the thread of its that its side panel has
+ * open (0112), a thread (its id is its run's; `started` when New Thread just started it, until anything else is
  * selected; `subagent` when one of its agent's own subagents is open, by its call's id; `pr` when
  * its sidebar row's PR chip opened it, which shows that pull request in the side panel, or without
  * a `url` the thread's Pull requests list), a new
@@ -401,6 +402,7 @@ export function App() {
         : selection.groupId,
   ]);
   const panelOpen = openPanels[panelKey] ?? false;
+  const sidePanelOpen = panelsAllowed && panelOpen;
   const setPanelOpen = (open: boolean) =>
     setOpenPanels((panels) => ({ ...panels, [panelKey]: open }));
   // Full screen is per panel too.
@@ -483,8 +485,6 @@ export function App() {
 
   const connection = useShownConnection(host.id);
   const connected = connection?.status === "connected";
-  // Runs started here forward their permission requests, only to a plxd that takes the flag.
-  const approvals = connected && "approvals" in connection.capabilities;
   // Every host's threads and orchestrators, loaded side by side for the sidebar's one list (0033).
   const [views, setViews] = useState<Readonly<Record<string, ThreadsView>>>({});
   const report = useCallback(
@@ -654,15 +654,8 @@ export function App() {
     setWorkspace(closeTab(workspace, activeTab(workspace).id));
   // With the threads in the orchestrator, as its sidebar row counts them.
   const inOrchestrator = useMemo(() => threadOrchestrators(threads.state), [threads.state]);
-  const agents = useOrchestratorAgents(
-    host.id,
-    orchestrator?.id,
-    threads.state,
-    inOrchestrator,
-    approvals,
-  );
-  // The open subagent, whose chat takes the orchestrator's place while the orchestrator stays
-  // selected.
+  const agents = useOrchestratorAgents(orchestrator?.id, threads.state, inOrchestrator);
+  // The thread its side panel has open, beside its own chat (0112).
   const agentId = selection.kind === "orchestrator" ? selection.agentId : undefined;
   // Entering an orchestrator shows its inbox in the side panel.
   const orchestratorPanelKey = orchestrator ? panelKey : undefined;
@@ -781,26 +774,70 @@ export function App() {
     if (selectedPr) openPr(selectedPr.url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection]);
-  // Shrinks an expanded side panel, which hides the main pane the chat opens in.
+  // Opens one of the orchestrator's threads in its side panel, or with none, their list there.
   const openAgent = (id?: string) => {
     if (!orchestrator) return;
     setSelection({ kind: "orchestrator", orchestratorId: orchestrator.id, agentId: id });
-    setPanelExpanded(false);
+    setPanelOpen(true);
+    setShowHome({});
   };
-  // The permission requests the orchestrator's other runs wait on, pinned in whichever of its chats
-  // is open, each named and with a way to its own chat (PLX-196).
-  const othersAsked = (open: string | undefined): Asked[] =>
-    agents.runs.flatMap((run) => {
-      if (run.id === open || !orchestrator) return [];
-      const orchestratorRun = run.id === orchestrator.run;
-      const from = {
-        label: orchestratorRun
-          ? t("Orchestrator")
-          : t("Subagent: {{title}}", { title: titleOf(run) }),
-        open: () => openAgent(orchestratorRun ? undefined : run.id),
-      };
-      return (agents.waiting[run.id] ?? []).map((approval) => ({ runId: run.id, approval, from }));
-    });
+  // A message from the side panel for the open chat: a thread's in the panel comes to the front of
+  // it, and any other is under an expanded panel.
+  const composeFor = (message: { text: string; send: boolean }) => {
+    if (agentId) openAgent(agentId);
+    else setPanelExpanded(false);
+    setCompose(message);
+  };
+  // Its threads in its own chat, such as a card or a mention, open in the panel too.
+  const openLinked = useRef<(threadId: string) => void>(() => {});
+  useEffect(() => {
+    openLinked.current = (threadId) =>
+      agents.runs.some((r) => r.id === threadId && r.id !== orchestrator?.run)
+        ? openAgent(threadId)
+        : threadLinks.open(threadId);
+  });
+  const showThreads = useRef<() => void>(() => {});
+  useEffect(() => {
+    showThreads.current = () => openAgent();
+  });
+  // Named in one string, so the links change only when the threads they're about do.
+  const asking = agents.runs
+    .filter(
+      (r) =>
+        agents.waiting[r.id]?.length ||
+        inbox.items.some((i) => i.run === r.id && i.kind === "needsYou" && !i.seenAt),
+    )
+    .map((r) => r.id)
+    .join(" ");
+  const asked = useMemo(() => new Set(asking ? asking.split(" ") : []), [asking]);
+  const working = agents.runs.filter(
+    (r) => r.id !== orchestrator?.run && isRunning(r.status) && !asked.has(r.id),
+  ).length;
+  const openInPanel = sidePanelOpen ? agentId : undefined;
+  const agentLinks = useMemo<ThreadLinks>(
+    () => ({
+      ...threadLinks,
+      open: (threadId) => openLinked.current(threadId),
+      own: {
+        working,
+        asking: asked,
+        open: openInPanel,
+        showAll: () => showThreads.current(),
+      },
+    }),
+    [threadLinks, working, asked, openInPanel],
+  );
+  // The permission requests its threads wait on, pinned in its chat, each named and with a way to
+  // its thread (PLX-196). The one open in the side panel has its own there.
+  const childrenAsked: Asked[] = agents.runs.flatMap((run) => {
+    if (!orchestrator || run.id === orchestrator.run) return [];
+    if (run.id === agentId && sidePanelOpen) return [];
+    const from = {
+      label: t("Thread: {{title}}", { title: threads.state.titles[run.id] ?? titleOf(run) }),
+      open: () => openAgent(run.id),
+    };
+    return (agents.waiting[run.id] ?? []).map((approval) => ({ runId: run.id, approval, from }));
+  });
 
   const openThread =
     selection.kind === "thread"
@@ -896,6 +933,12 @@ export function App() {
       : panelKey,
     workspace.maximized ? 1 : rectOf(focusedPane(workspace).cells, workspace.cuts).width,
   );
+  // The same for the thread open in an orchestrator's side panel, which shows its details there.
+  const agentDetails = useThreadDetails(JSON.stringify([host.id, "thread", agentId]));
+  // Of an orchestrator's chat and the thread's beside it, whether the thread's was used last, so
+  // Find, dictation, and focus that comes back after a request go to that one.
+  const [panelChat, setPanelChat] = useState(false);
+  if (panelChat && !(agentId && sidePanelOpen)) setPanelChat(false);
   // Each open thread's agent's own subagents, as its chat reports them (PLX-382).
   const [native, setNative] = useState<Readonly<Record<string, NativeSubagent[]>>>({});
   const reportNative = useCallback(
@@ -933,17 +976,15 @@ export function App() {
   // With tabs, the top right names only what leads elsewhere or isn't plain: the tab and sidebar say
   // which thread and repository this is. The classic top bar leads with the repository or
   // orchestrator, whose crumb wears its sidebar icon; in a thread, the repository's opens New thread
-  // on it. Under a subagent, the orchestrator's crumb goes back to the orchestrator.
+  // on it.
   let crumbs: Crumb[];
   if (orchestrator) {
     crumbs = [
       {
         label: orchestrator.name,
         icon: <ProjectIcon icon={orchestrator.icon} />,
-        onClick: agentId ? () => openAgent() : undefined,
       },
     ];
-    if (agentTitle) crumbs.push({ label: agentTitle });
   } else {
     const page =
       selection.kind === "thread"
@@ -1441,8 +1482,8 @@ export function App() {
         !dialog &&
         (command === "parentThread" || command === "nextThread" || command === "previousThread")
       ) {
-        // In an orchestrator, Go to parent goes from a child back to the orchestrator, and from an
-        // agent's own subagent, back to its thread.
+        // In an orchestrator, Go to parent goes from the thread its side panel has open back to
+        // their list, and from an agent's own subagent, back to its thread.
         if (command === "parentThread" && agentId && !settings) openAgent();
         else if (
           command === "parentThread" &&
@@ -1481,7 +1522,6 @@ export function App() {
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
-  const sidePanelOpen = panelsAllowed && panelOpen;
   const expanded = sidePanelOpen && panelExpanded;
   const [leftWidth, rightWidth] = panelWidths(
     viewportWidth - (rail ? RAIL_WIDTH : 0),
@@ -1511,18 +1551,18 @@ export function App() {
   // The PR view takes over from Thread details when it opens a pull request.
   const openPrFromDetails = (url?: string) => {
     openPr(url);
-    details.close();
+    (agentId ? agentDetails : details).close();
   };
   // A Project's page, which New thread in a Project opens, has no Thread details, and neither does
-  // an orchestrator's own chat, whose settings take its place (0112).
+  // an orchestrator, whose settings take its place (0112).
   const projectPage = selection.kind === "new" && !!group.project;
-  const ownSettings = !!orchestrator && !agentId;
+  const ownSettings = !!orchestrator;
   // Thread details for the open thread, inside its tile's card in every mode, so it's part of the
   // thread and changing mode keeps its dialogs and work under way. A thread with no repository of
   // the user's, in No repo or a Project, has no Git: its scratch branch means nothing to the user.
   const threadDetails = (mode: ComponentProps<typeof ThreadDetails>["mode"]) => (
     <ThreadDetails
-      key={panelKey}
+      key={agentId ? `${panelKey}/${agentId}` : panelKey}
       mode={mode}
       host={host}
       folder={folder?.path === "~" ? undefined : folder?.path}
@@ -1545,14 +1585,13 @@ export function App() {
         agent || ((selection.kind === "thread" || selection.kind === "new") && !repoless(group))
           ? {
               hostId: host.id,
-              // An orchestrator's child thread has one too, as its composer's tab had.
+              // An orchestrator's thread, open in the side panel, has one too.
               run: threadRun ?? agent,
               repo: selection.kind === "new" ? (group.id as RepoId) : undefined,
               title:
                 selection.kind === "thread" ? threads.state.titles[selection.threadId] : agentTitle,
-              // The PR view shows a thread's own, in place of this card; a child's opens in the
-              // browser.
-              onPrOpened: linksPrs && threadRun ? openPrFromDetails : undefined,
+              // The PR view shows them, in place of this card.
+              onPrOpened: linksPrs && (threadRun ?? agent) ? openPrFromDetails : undefined,
               onSetUpGithub: setUpGithub,
               onChanges: () => {
                 setPanelOpen(true);
@@ -1772,40 +1811,13 @@ export function App() {
           )
         }
       />
-    ) : agentId ? (
-      <AgentChat
-        key={`${host.id}/${agentId}`}
-        hostId={host.id}
-        runId={agentId}
-        prompt={agent?.prompt}
-        // An orchestrator's subagents are kept current.
-        going={isRunning(agent?.status)}
-        others={othersAsked(agentId)}
-        orchestratorMode={orchestrator?.permission}
-        threadLinks={threadLinks}
-        strip={
-          orchestrator && {
-            key: "parent",
-            node: (
-              <ChildStrip
-                name={orchestrator.name}
-                icon={<ProjectIcon icon={orchestrator.icon} className="size-3.5 shrink-0" />}
-                onOpenName={() =>
-                  setSelection({
-                    kind: "orchestrator",
-                    orchestratorId: orchestrator.id,
-                  })
-                }
-                onBack={() => openAgent()}
-              />
-            ),
-          }
-        }
-      />
     ) : (
       orchestrator && (
         <OrchestratorChat
           key={`${host.id}/${orchestrator.id}`}
+          focused={!panelChat}
+          compose={agentId ? undefined : compose}
+          onComposed={composed}
           hostId={host.id}
           orchestrator={orchestrator}
           prompt={orchestrator.run && threads.state.runs[orchestrator.run]?.prompt}
@@ -1813,8 +1825,8 @@ export function App() {
           updateOrchestrator={threads.updateOrchestrator}
           host={host}
           repo={threads.state.repos.find((r) => r.path === orchestrator.repoPath)?.id}
-          others={othersAsked(orchestrator.run)}
-          threadLinks={threadLinks}
+          others={childrenAsked}
+          threadLinks={agentLinks}
           settingsClosed={settingsClosed.count}
           given={
             context.loaded
@@ -2163,9 +2175,11 @@ export function App() {
                             placeView(state, drop.hostId, view, paneId, before),
                           );
                         }}
-                        details={threadDetails(
-                          projectPage || ownSettings ? "hidden" : details.mode,
-                        )}
+                        // A thread open in an orchestrator's side panel has its details there.
+                        details={
+                          !agentId &&
+                          threadDetails(projectPage || ownSettings ? "hidden" : details.mode)
+                        }
                         // A tab anywhere, or a sidebar thread not over a composer, which takes it to
                         // attach (PLX-378).
                         drop={{
@@ -2336,7 +2350,13 @@ export function App() {
                                 />
                               </section>
                             ) : focused ? (
-                              <div className="flex min-h-0 min-w-0 flex-1 flex-col">{mainView}</div>
+                              <div
+                                data-focused={orchestrator && !panelChat ? "" : undefined}
+                                onFocusCapture={() => setPanelChat(false)}
+                                className="flex min-h-0 min-w-0 flex-1 flex-col"
+                              >
+                                {mainView}
+                              </div>
                             ) : (
                               // New thread and an orchestrator's chat read the open selection, so
                               // only the focused pane shows one.
@@ -2417,19 +2437,64 @@ export function App() {
           orchestrator={
             orchestrator && {
               waiting: waitingCount(orchestrator, agents, inbox),
-              threads: (
-                <ThreadsPanel
-                  key={`${host.id}/${orchestrator.id}`}
-                  orchestrator={orchestrator}
-                  agents={agents}
-                  titles={threads.state.titles}
-                  inbox={inbox}
-                  answerable={answerable}
-                  loading={!offline && threads.loading}
-                  openId={agentId}
-                  disabledReason={offline}
-                  onOpen={openAgent}
-                />
+              threads: (shown) => (
+                <>
+                  <ThreadsPanel
+                    key={`${host.id}/${orchestrator.id}`}
+                    orchestrator={orchestrator}
+                    agents={agents}
+                    titles={threads.state.titles}
+                    inbox={inbox}
+                    answerable={answerable}
+                    loading={!offline && threads.loading}
+                    openId={agentId}
+                    onOpen={openAgent}
+                  />
+                  {agentId && (
+                    <PanelThread
+                      key={`${host.id}/${agentId}`}
+                      title={plainTitle(agentTitle ?? "")}
+                      status={
+                        agent && <ThreadStatus run={agent} asks={asked.has(agentId) ? 1 : 0} />
+                      }
+                      shown={shown}
+                      news={inbox.items.flatMap((i) =>
+                        i.run === agentId && i.kind !== "needsYou" && !i.seenAt ? [i.id] : [],
+                      )}
+                      onRead={(ids) => void inbox.seen(ids)}
+                      onBack={() => openAgent()}
+                      onOpenMain={() => openThreadId(agentId)}
+                      buttons={
+                        <ThreadDetailsButton
+                          open={agentDetails.mode !== "hidden"}
+                          onToggle={() => agentDetails.toggle()}
+                        />
+                      }
+                      bodyRef={agentDetails.ref}
+                    >
+                      <div
+                        data-focused={panelChat ? "" : undefined}
+                        onFocusCapture={() => setPanelChat(true)}
+                        className="flex min-h-0 min-w-0 flex-1 flex-col"
+                      >
+                        <AgentChat
+                          hostId={host.id}
+                          runId={agentId}
+                          prompt={agent?.prompt}
+                          // An orchestrator's threads are kept current.
+                          going={isRunning(agent?.status)}
+                          listed={agent}
+                          orchestratorMode={orchestrator.permission}
+                          threadLinks={agentLinks}
+                          compose={compose}
+                          onComposed={composed}
+                          voiceFocused={panelChat}
+                        />
+                      </div>
+                      {threadDetails(agentDetails.mode)}
+                    </PanelThread>
+                  )}
+                </>
               ),
               context: (
                 <ContextView
@@ -2439,7 +2504,8 @@ export function App() {
                   repo={memoryRepo}
                   context={context}
                   onAskPlan={() => {
-                    openAgent();
+                    // The chat is under an expanded panel.
+                    setPanelExpanded(false);
                     setSuggest({
                       text: t(
                         "Break this work into steps, say what depends on what, and wait for my go-ahead before you start any threads.",
@@ -2467,11 +2533,7 @@ export function App() {
                         setPanelOpen(true);
                         setBrowse({ url: page });
                       }}
-                      onCompose={(text, send) => {
-                        // The chat is under an expanded panel.
-                        setPanelExpanded(false);
-                        setCompose({ text, send });
-                      }}
+                      onCompose={(text, send) => composeFor({ text, send })}
                     />
                   ),
                 }
@@ -2497,11 +2559,7 @@ export function App() {
                     : t("Update Parallax on this host to see a thread's changes."))
                 }
                 reviewScopes={connected && "reviewScopes" in connection.capabilities}
-                onCompose={(text) => {
-                  // The chat is under an expanded panel.
-                  setPanelExpanded(false);
-                  setCompose({ text, send: false });
-                }}
+                onCompose={(text) => composeFor({ text, send: false })}
               />
             )
           }

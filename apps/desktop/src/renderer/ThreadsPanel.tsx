@@ -1,47 +1,45 @@
 import { t } from "i18next";
 import {
   ArrowUp,
+  Check,
+  ChevronDown,
   ChevronRight,
-  CircleAlert,
-  CircleCheck,
   GitBranch,
+  GitPullRequest,
   ListFilter,
   LoaderCircle,
-  MessageCircleQuestion,
   MessagesSquare,
   Search,
   SearchX,
   ShieldQuestion,
-  SquarePen,
   X,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { msg } from "../i18n";
 import type { AgentRun, InboxItem, Orchestrator, Question } from "../protocol/generated/protocol";
-import { runAttention, type Attention } from "./attention";
-import { WorkingMark } from "./AttentionMark";
 import { questionOf, type InboxView } from "./Inbox";
 import { dayLabel, locale } from "./locale";
-import { dismiss, notify } from "./notifications";
-import { OpenHint } from "./OpenHint";
+import { notify } from "./notifications";
 import type { OrchestratorAgentsView } from "./OrchestratorAgents";
-import { behaviorPrefs, clockOptions } from "./prefs";
+import { clockOptions } from "./prefs";
 import { instanceName } from "./providers";
+import { plainText } from "./PromptRail";
+import { RunStateIcon, runState, runStateLabel, type RunState } from "./RunState";
 import { age, useMinute } from "./Sidebar";
 import { titleOf } from "./threads";
 import { accountLabel, type Approval } from "./transcript";
 import { IconButton, Menu, MenuOption } from "./ui";
 import { Button } from "./ui/controls";
 import { EmptyState, Spinner } from "./ui/marks";
-import { uuidv7 } from "./uuidv7";
 
-type Group = "waiting" | "working" | "ready" | "resolved";
+type Group = "waiting" | "working" | "failed" | "ready" | "resolved";
 
 /** The groups in the order the user acts on them, by the name each is listed and filtered under. */
 const groups: { group: Group; label: string }[] = [
   { group: "waiting", label: msg("Needs you") },
   { group: "working", label: msg("Working") },
+  { group: "failed", label: msg("Failed") },
   { group: "ready", label: msg("To review") },
   { group: "resolved", label: msg("Earlier") },
 ];
@@ -50,7 +48,7 @@ interface Row {
   run: AgentRun;
   title: string;
   group: Group;
-  attention: Attention;
+  state: RunState;
   /** Its newest inbox item, unread or not. */
   latest?: InboxItem;
   unread: InboxItem[];
@@ -61,10 +59,10 @@ interface Row {
 /**
  * An orchestrator's Threads tab, first in its side panel (0112): its children, from their runs, so
  * the list is never behind. They're grouped by what the user does about each: Needs you (a question
- * answered in place, a permission request, or an unread failure), Working, To review (the finishes
- * not opened yet), and Earlier, folded, the finishes already opened. Search and the filter over
- * them narrow the list and open every group, and the pencil starts a thread by hand. Opening a
- * finish marks what it reported read (0043).
+ * answered in place, or a permission request), Working, Failed and To review (the ends not opened
+ * yet), and Earlier, folded, the ends already opened. Search and the filter over them narrow the
+ * list and open every group. A thread opens in place of the list, which stays as it was left behind
+ * it, and opening an end marks what it reported read (0043).
  */
 export function ThreadsPanel({
   orchestrator,
@@ -74,7 +72,6 @@ export function ThreadsPanel({
   answerable,
   loading,
   openId,
-  disabledReason,
   onOpen,
 }: {
   orchestrator: Orchestrator;
@@ -85,22 +82,18 @@ export function ThreadsPanel({
   answerable: boolean;
   /** Whether the host's threads are still loading, so an empty list isn't known to be one. */
   loading?: boolean;
-  /** The child whose chat is open. */
+  /** The child whose chat is open in place of the list. */
   openId?: string;
-  /** Why starting a thread is off right now. */
-  disabledReason?: string;
   onOpen: (runId: string) => void;
 }) {
   const now = useMinute();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Group>();
-  const [starting, setStarting] = useState(false);
   // Answers being typed, by question, so a search or a fold that hides one keeps its text.
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [folded, setFolded] = useState<ReadonlySet<Group>>(new Set(["resolved"]));
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const start = useRef<HTMLButtonElement>(null);
   const filterId = useId();
   const filterMenu = useRef<HTMLDivElement>(null);
 
@@ -127,12 +120,20 @@ export function ThreadsPanel({
     setFilter(group);
     filterMenu.current?.hidePopover();
   };
+  // Back from a thread, focus is on the row it was opened from.
+  const opened = useRef(openId);
+  useLayoutEffect(() => {
+    const from = opened.current;
+    opened.current = openId;
+    if (!from || openId || (document.activeElement ?? document.body) !== document.body) return;
+    list.current?.querySelector<HTMLElement>(`[data-thread="${from}"]`)?.focus();
+  }, [openId]);
   const filterLabel = groups.find((g) => g.group === filter)?.label;
 
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border pr-2.5 pl-2">
-        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-muted-foreground focus-within:text-foreground focus-within:outline-2 focus-within:outline-ring">
+    <div hidden={!!openId} className="@container flex min-h-0 flex-1 flex-col">
+      <div className="mx-auto flex w-full max-w-184 shrink-0 items-center gap-2 px-4 pt-3 pb-1.5 @max-[21rem]:px-3">
+        <label className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-hover px-3 text-muted-foreground transition-colors focus-within:text-foreground focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-ring hover:text-foreground">
           <Search aria-hidden className="size-4 shrink-0" />
           <input
             ref={search}
@@ -170,18 +171,22 @@ export function ThreadsPanel({
             </IconButton>
           )}
         </label>
-        <IconButton
-          label={
+        <button
+          type="button"
+          aria-label={
             filterLabel
               ? t("Filter threads: {{group}}", { group: t(filterLabel) })
               : t("Filter threads")
           }
+          title={t("Filter threads")}
           popoverTarget={filterId}
           aria-haspopup="menu"
-          className={filter ? "bg-selected [&_svg]:text-accent" : ""}
+          className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-body font-medium hover:bg-hover hover:text-foreground [&_svg]:size-4 ${filter ? "text-foreground" : "text-muted-foreground"}`}
         >
-          <ListFilter />
-        </IconButton>
+          <ListFilter aria-hidden />
+          <span className="@max-[21rem]:sr-only">{filterLabel ? t(filterLabel) : t("All")}</span>
+          <ChevronDown aria-hidden className="size-3.5!" />
+        </button>
         <Menu
           ref={filterMenu}
           id={filterId}
@@ -208,26 +213,20 @@ export function ThreadsPanel({
             />
           ))}
         </Menu>
-        <IconButton
-          ref={start}
-          label={t("Start a thread")}
-          aria-pressed={starting}
-          onClick={() => setStarting(!starting)}
-        >
-          <SquarePen />
-        </IconButton>
       </div>
-      {starting && (
-        <StartThread
-          start={agents.start}
-          disabledReason={disabledReason}
-          onClose={() => {
-            setStarting(false);
-            start.current?.focus();
-          }}
-        />
-      )}
-      <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-6">
+      <div
+        ref={list}
+        className="min-h-0 flex-1 overflow-y-auto px-[max(0.625rem,calc((100%-46rem)/2+0.625rem))] pb-6 @max-[21rem]:px-1.5"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-thread]")];
+          const at = rows.indexOf(e.target as HTMLElement);
+          if (at < 0) return;
+          e.preventDefault();
+          if (at === 0 && e.key === "ArrowUp") search.current?.focus();
+          else rows[at + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+        }}
+      >
         {rows.length === 0 ? (
           loading ? (
             <p className="flex items-center justify-center gap-2 pt-10 text-meta text-muted-foreground">
@@ -283,7 +282,6 @@ export function ThreadsPanel({
                     key={row.run.id}
                     row={row}
                     now={now}
-                    current={row.run.id === openId}
                     onOpen={() => open(row)}
                     onAnswer={answer(row)}
                     drafts={drafts}
@@ -307,6 +305,7 @@ function matches(row: Row, words: readonly string[]): boolean {
     run.prompt,
     run.branch,
     subjectOf(row),
+    instanceName(run.accountId) ?? accountLabel(run.accountId),
     ...(run.pullRequests ?? []).map((url) => `#${url.split("/").at(-1)}`),
   ]
     .join("\n")
@@ -329,100 +328,26 @@ function ThreadGroup({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={label} className="mt-2 first:mt-0">
-      <h3>
+    <section aria-label={label} className="mt-3 first:mt-0">
+      <h3 className="sticky top-0 z-10 bg-pane">
         <button
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2 text-meta font-medium text-muted-foreground hover:text-foreground"
+          className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-body font-semibold text-foreground"
         >
-          <ChevronRight
-            aria-hidden
-            className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
-          />
+          <span className="grid w-4 shrink-0 place-items-center">
+            <ChevronRight
+              aria-hidden
+              className={`size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+            />
+          </span>
           {label}
-          <span className="font-normal text-faint-foreground tabular-nums">{count}</span>
+          <span className="-ml-1 font-normal text-faint-foreground tabular-nums">{count}</span>
         </button>
       </h3>
       {open && <ul className="flex flex-col">{children}</ul>}
     </section>
-  );
-}
-
-/**
- * A box that starts a thread by hand, on the worker's default account, without telling the
- * orchestrator. Enter starts it, or the send shortcut Settings chose, and Escape folds it away.
- */
-function StartThread({
-  start,
-  disabledReason,
-  onClose,
-}: {
-  start: OrchestratorAgentsView["start"];
-  disabledReason?: string;
-  onClose: () => void;
-}) {
-  const [text, setText] = useState("");
-  // Reused until a start succeeds, so a retry never starts two (0007).
-  const [runId] = useState(uuidv7);
-  const [busy, setBusy] = useState(false);
-  const canStart = !disabledReason && !busy && text.trim() !== "";
-  const submit = async () => {
-    if (!canStart) return;
-    setBusy(true);
-    const failed = await start(runId, text);
-    setBusy(false);
-    if (failed)
-      return notify({
-        key: "start-subagent",
-        tone: "error",
-        title: t("Couldn't start the thread"),
-        body: failed,
-      });
-    dismiss("start-subagent");
-    onClose();
-  };
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-      className="shrink-0 border-b border-border px-3 py-3"
-    >
-      <textarea
-        autoFocus
-        aria-label={t("New thread's task")}
-        rows={3}
-        value={text}
-        disabled={busy}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            return onClose();
-          }
-          if (e.key !== "Enter" || e.shiftKey) return;
-          if (behaviorPrefs.get().sendKey === "modEnter" && !(e.metaKey || e.ctrlKey)) return;
-          e.preventDefault();
-          void submit();
-        }}
-        placeholder={disabledReason ?? t("Describe the task")}
-        className="block w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-body placeholder:text-faint-foreground focus-visible:border-ring focus-visible:outline-none disabled:opacity-50"
-      />
-      <div className="mt-2 flex justify-end gap-1.5">
-        <Button size="sm" onClick={onClose}>
-          {t("Cancel")}
-        </Button>
-        <Button size="sm" variant="primary" type="submit" disabled={!canStart}>
-          {busy && <Spinner size="sm" />}
-          {t("Start")}
-        </Button>
-      </div>
-    </form>
   );
 }
 
@@ -467,21 +392,23 @@ function rowsOf(
       const asking = unread.find((i) => i.kind === "needsYou");
       const question = asking && answerable ? questionOf(asking, inbox.questions) : undefined;
       const approval = agents.waiting[run.id]?.[0];
-      const attention = runAttention(run, (asking ? 1 : 0) + (approval ? 1 : 0));
       const failedUnread = unread.some((i) => i.kind === "failed");
+      const state = runState(run, (asking ? 1 : 0) + (approval ? 1 : 0));
       const group: Group =
-        attention === "needsYou" || (attention === "failed" && failedUnread)
+        state === "needsYou"
           ? "waiting"
-          : attention === "working"
+          : state === "working"
             ? "working"
-            : unread.length > 0
-              ? "ready"
-              : "resolved";
+            : state === "failed" && failedUnread
+              ? "failed"
+              : unread.length > 0
+                ? "ready"
+                : "resolved";
       return {
         run,
         title: titles[run.id] ?? titleOf(run),
         group,
-        attention,
+        state,
         latest: items.at(-1),
         unread,
         question,
@@ -491,12 +418,15 @@ function rowsOf(
     .toSorted((a, b) => b.run.updatedAt.localeCompare(a.run.updatedAt));
 }
 
-/** How many children wait on the user, as the orchestrator tab's header and its badge count them. */
+/** How many children wait on the user, with those whose failure they haven't seen: the tab's badge. */
 export const waitingCount = (
   orchestrator: Orchestrator,
   agents: OrchestratorAgentsView,
   inbox: InboxView,
-) => rowsOf(orchestrator, agents, inbox, false, {}).filter((r) => r.group === "waiting").length;
+) =>
+  rowsOf(orchestrator, agents, inbox, false, {}).filter(
+    (r) => r.group === "waiting" || r.group === "failed",
+  ).length;
 
 /** What a child last reported, without its title, which plxd's text leads with. */
 function subjectOf(row: Row): string | undefined {
@@ -515,25 +445,35 @@ function subjectOf(row: Row): string | undefined {
       ? t("Wants to run {{tool}}: {{command}}", { tool, command })
       : t("Wants to run {{tool}}", { tool });
   }
+  // Its state is named already, over its diff, so only why it failed adds to them.
+  if (row.latest?.kind === "done") return undefined;
+  if (row.latest?.kind === "failed" && row.run.error) return row.run.error;
   const text = row.latest?.text;
   if (!text) return undefined;
   return text.startsWith(`${row.title}: `) ? text.slice(row.title.length + 2) : text;
 }
 
 /**
- * A run's branch, its diff, and its pull requests' numbers, as its row's second line. Nothing for
- * a run with none of them.
+ * What a run has to show, as its row's last line: its pull requests' numbers, or without one its
+ * branch, then its diff and who ran it.
  */
-function facts(run: AgentRun): ReactNode {
+function Facts({ run }: { run: AgentRun }) {
   const { branch, diff, pullRequests = [] } = run;
-  if (!branch && !diff && pullRequests.length === 0) return null;
+  const account = instanceName(run.accountId) ?? accountLabel(run.accountId);
   return (
-    <span className="flex min-w-0 items-center gap-2">
-      {branch && (
-        <span className="flex min-w-0 items-center gap-1">
-          <GitBranch aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">{branch}</span>
+    <span className="mt-1.25 flex min-w-0 items-center gap-2.5 text-meta text-faint-foreground">
+      {pullRequests.length > 0 ? (
+        <span className="flex shrink-0 items-center gap-1 tabular-nums">
+          <GitPullRequest aria-hidden className="size-3.5" />
+          {pullRequests.map((url) => `#${url.split("/").at(-1)}`).join(" ")}
         </span>
+      ) : (
+        branch && (
+          <span className="flex min-w-0 items-center gap-1">
+            <GitBranch aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">{branch}</span>
+          </span>
+        )
       )}
       {diff && (
         <span className="shrink-0 tabular-nums">
@@ -541,26 +481,19 @@ function facts(run: AgentRun): ReactNode {
           <span className="text-diff-removed">−{short(diff.deletions)}</span>
         </span>
       )}
-      {pullRequests.map((url) => (
-        <span key={url} className="shrink-0 tabular-nums">
-          #{url.split("/").at(-1)}
-        </span>
-      ))}
+      <span className="shrink-0 @max-[21rem]:hidden">{account}</span>
     </span>
   );
 }
 
 /**
- * A child's row: its state's icon, its title, and a line under it: what it asks, wants to run, or
- * failed on while it waits on the user, else its branch, diff, and pull requests. At its end, how
- * long ago, or for a finish when, gives way on hover to the arrow that says the row opens its chat.
- * A question takes its answer under it. A finish is bright until it's opened, and screen readers
- * hear the state after the title in place of the icon.
+ * A child's row: its state's icon, its title with how long ago at the end of its line, then what it
+ * last said (what it asks or wants to run, or why it failed), and what it has to show for it. A question takes its answer under it. One the user has opened since it ended
+ * is quieter, without what it said, and screen readers hear the state after the title.
  */
 function ThreadRow({
   row,
   now,
-  current,
   onOpen,
   onAnswer,
   drafts,
@@ -568,7 +501,6 @@ function ThreadRow({
 }: {
   row: Row;
   now: number;
-  current: boolean;
   onOpen: () => void;
   onAnswer: (text: string) => Promise<string | undefined>;
   /** Answers being typed, by question. */
@@ -576,62 +508,51 @@ function ThreadRow({
   onDraft: (questionId: string, text: string) => void;
 }) {
   const { run, group } = row;
-  const failed = row.attention === "failed";
   const asking = row.question && row.question.status !== "answered" ? row.question : undefined;
   const read = group === "resolved";
   const title = plainTitle(row.title);
-  const [icon, state] =
-    group === "working"
-      ? [<WorkingMark />, t("Working")]
-      : failed
-        ? [<CircleAlert className={read ? "text-danger/50" : "text-danger"} />, t("Failed")]
-        : group !== "waiting"
-          ? [
-              <CircleCheck className={read ? "text-faint-foreground/60" : "text-added"} />,
-              t("Done"),
-            ]
-          : row.approval && !asking
-            ? [<ShieldQuestion className="text-warning" />, t("Needs you")]
-            : [<MessageCircleQuestion className="text-warning" />, t("Needs you")];
-  const detail = group === "waiting" ? !asking && subjectOf(row) : facts(run);
-  const by = run.orchestratorThread ? t("by orchestrator") : t("by you");
-  const account = instanceName(run.accountId) ?? accountLabel(run.accountId);
+  const said = read || group === "working" ? undefined : subjectOf(row);
   return (
     <li>
       <button
         type="button"
-        data-thread
-        aria-current={current ? "page" : undefined}
-        title={`${title}\n${[state, by, account].join(" · ")}`}
+        data-thread={run.id}
+        title={title}
         onClick={onOpen}
-        className={`group flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.75 text-left hover:bg-hover ${current ? "bg-selected" : ""}`}
+        className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-2.5 py-2.5 text-left hover:bg-hover active:bg-selected @max-[21rem]:px-2"
       >
-        <span aria-hidden className="grid h-5 shrink-0 place-items-center [&_svg]:size-3.5">
-          {icon}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span
-            data-title
-            className={`block truncate text-body leading-5 font-medium ${read ? "text-muted-foreground" : "text-foreground"}`}
-          >
-            {title}
-          </span>
-          <span className="sr-only">{state}</span>
-          {detail && (
-            <span className="mt-px block truncate text-meta text-muted-foreground">{detail}</span>
+        <span className="grid h-5.5 w-4 shrink-0 place-items-center [&_svg]:size-4">
+          {row.approval && !asking ? (
+            <ShieldQuestion aria-hidden className="text-warning" />
+          ) : (
+            <RunStateIcon state={row.state} read={read} />
           )}
         </span>
-        <span className="relative shrink-0 text-meta leading-5 text-faint-foreground tabular-nums">
-          <span className="transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0 motion-reduce:transition-none">
-            {group === "waiting"
-              ? age(row.latest?.createdAt ?? run.updatedAt, now)
-              : group === "working"
-                ? age(run.updatedAt, now)
-                : finished(run.updatedAt, now)}
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-3">
+            <span
+              data-title
+              className={`min-w-0 flex-1 truncate text-reading ${read ? "text-muted-foreground" : "font-medium text-foreground"}`}
+            >
+              {title}
+            </span>
+            <span className="sr-only">{runStateLabel(row.state)}</span>
+            <span className="shrink-0 text-meta text-faint-foreground tabular-nums">
+              {group === "waiting"
+                ? age(row.latest?.createdAt ?? run.updatedAt, now)
+                : group === "working"
+                  ? age(run.updatedAt, now)
+                  : finished(run.updatedAt, now)}
+            </span>
           </span>
-          <span className="absolute inset-0 flex items-center justify-end">
-            <OpenHint />
-          </span>
+          {said && (
+            <span
+              className={`mt-0.75 text-body wrap-anywhere text-muted-foreground ${asking ? "" : "line-clamp-2"}`}
+            >
+              {plainText(said)}
+            </span>
+          )}
+          <Facts run={run} />
         </span>
       </button>
       {asking && (
@@ -649,8 +570,8 @@ function ThreadRow({
 }
 
 /**
- * A child's question, answered in place: the question, a button that keeps what the child went
- * with, and a box for any other answer.
+ * What answers a child's question in place, under the row that asks it: a button that keeps what
+ * the child went with, and a box for any other answer.
  */
 function QuestionBox({
   question,
@@ -675,51 +596,43 @@ function QuestionBox({
     else onText("");
   };
   return (
-    <div className="pr-2 pb-2 pl-7.5 @max-[17.5rem]:pl-2">
-      <p className="pb-2 text-body leading-snug wrap-anywhere text-muted-foreground select-text">
-        {question}
-      </p>
-      <div className="flex flex-col overflow-hidden rounded-md border border-border bg-surface">
-        {assumption && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void send(assumption)}
-            className="flex w-full items-center gap-3 border-b border-border px-3 py-2 text-left text-body hover:bg-hover disabled:opacity-50"
-          >
-            <span className="min-w-0 flex-1">{assumption}</span>
-            <span className="shrink-0 text-meta text-muted-foreground">{t("Use this answer")}</span>
-          </button>
-        )}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(text);
-          }}
-          className="flex items-center gap-2 rounded-md py-1 pr-1.5 pl-3 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-ring"
+    <div className="flex flex-col gap-2 pt-0.5 pr-2.5 pb-3 pl-9 @max-[21rem]:pl-8.5">
+      {assumption && (
+        <button
+          type="button"
+          disabled={busy}
+          title={t("Use this answer")}
+          onClick={() => void send(assumption)}
+          className="flex max-w-full min-w-0 items-center gap-2 self-start rounded-md border border-border bg-surface px-2.5 py-1.5 text-left text-body font-medium hover:bg-hover disabled:opacity-50"
         >
-          <input
-            aria-label={t("Answer: {{question}}", { question })}
-            placeholder={assumption ? t("Or answer something else") : t("Your answer")}
-            value={text}
-            disabled={busy}
-            onChange={(e) => onText(e.target.value)}
-            className="h-7 min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            aria-label={t("Send answer")}
-            disabled={busy || !text.trim()}
-            className="send-sky grid size-6 shrink-0 place-items-center rounded-full bg-send text-send-foreground disabled:bg-selected disabled:text-faint-foreground"
-          >
-            {busy ? (
-              <LoaderCircle className="size-3 animate-spin" />
-            ) : (
-              <ArrowUp className="size-3.5" />
-            )}
-          </button>
-        </form>
-      </div>
+          <Check aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 wrap-anywhere">{assumption}</span>
+        </button>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(text);
+        }}
+        className="flex h-9 items-center gap-2 rounded-md border border-border pr-1 pl-2.5 has-[input:focus-visible]:border-transparent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ring"
+      >
+        <input
+          aria-label={t("Answer: {{question}}", { question })}
+          placeholder={assumption ? t("Or answer something else") : t("Your answer")}
+          value={text}
+          disabled={busy}
+          onChange={(e) => onText(e.target.value)}
+          className="h-7 min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
+        />
+        <button
+          type="submit"
+          aria-label={t("Send answer")}
+          disabled={busy || !text.trim()}
+          className="grid size-7 shrink-0 place-items-center rounded-md text-foreground enabled:hover:bg-hover disabled:text-faint-foreground"
+        >
+          {busy ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+        </button>
+      </form>
     </div>
   );
 }

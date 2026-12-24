@@ -86,7 +86,7 @@ export function MiniPrompt({
   };
 
   return (
-    <div className="px-3 pb-3">
+    <div className="px-8 pb-5 max-sm:px-5">
       <form
         onSubmit={(e) => {
           e.preventDefault();

@@ -13,6 +13,8 @@ On 2026-12-23 Ryan asked for four changes to orchestrator threads, pointing to C
 - The Thread details button should be a gear that opens its settings. Ordinary threads keep Thread details.
 - Those settings should hold its default models on any provider, instructions for its threads, its name and icon, notifications, and memory.
 
+After trying it the same day, he asked for the main chat to be where the user mostly works: a thread opened from the list should show in the side panel, the chat should show only the conversation and what's going on, and the list and the settings should be easier to read.
+
 Before this, a new orchestrator opened on an empty chat, its panel had an Orchestrator tab and a Knowledge tab, and its settings were a page in Settings › Orchestrators.
 
 ## Decision
@@ -27,14 +29,34 @@ No agent runs for it, so it's there at once, costs nothing, and works offline. I
 
 | Tab | What it holds |
 | --- | --- |
-| Threads | The orchestrator's threads as Needs you, Working, To review, and Earlier, with search, a filter, and a button that starts one by hand. A thread's question is answered in its row |
+| Threads | The orchestrator's threads as Needs you, Working, Failed, To review, and Earlier, with search and a filter. A thread's question is answered in its row, and a thread opens in place of the list |
 | Context | Plan (the board, `notes.md`), Files (what the user added and what agents wrote), and Memory in a few lines, with Manage for the rest |
 
 Neither has a close button. The panel still hides, and + still opens Browser, Device, Terminal, Files, Diff, and Pull requests beside them. The Knowledge tab is gone: its memory is a page of the settings.
 
+Nothing in the panel starts a thread. The orchestrator does that, so the user asks for work in one place. A thread started another way, as from a script, still lists.
+
+### The orchestrator's chat stays in the main pane
+
+A thread opened from the list, or from a line, link, or request in the orchestrator's chat, opens inside the Threads tab. "Threads" over its title goes back to the list, and it has a transcript, a composer, and requests of its own. A button there opens it in the main pane as an ordinary thread, which is also how the rest of the app opens one. What the side panel's Diff, Pull requests, and Thread details show, and where Changes sends a comment, follow the thread that's open.
+
+Find, and the shortcuts that act on a chat, go to whichever of the two chats was used last.
+
+### The chat is quiet
+
+The orchestrator's chat shows:
+
+- each prompt and its answer, which is the turn's last message
+- the threads a turn started, as lines with their state now, which open them
+- in place of the message plxd wakes it with ([0043](0043-project-inbox-and-autonomy.md)), a line for each thread it names: Finished, Failed, Asked a question, Started, or Stopped
+- while a turn goes, one line that says what it's doing and for how long
+- between turns, how many threads are working and how many need the user
+
+What was left out is behind "N steps" on the answer, or behind that one line while the turn goes. An error, a file or page the agent presented, and a turn that was stopped always show. The app decides all this from the same transcript, so nothing is lost and the agent isn't told. Settings › Appearance › Chat › Quiet orchestrator chats turns it off, and ordinary threads keep their own Tool calls setting.
+
 ### The gear opens the orchestrator's settings
 
-The pages are General (name, icon, thread instructions, models), Notifications, Memory, Landing, Access and limits, and Archive and delete. Settings › Orchestrators shows the same sections, apart from memory.
+The pages are General (name, icon, thread instructions, models), Notifications, Memory, Landing, Access and limits, and Archive and delete. A page is flat: its title, then settings with a rule between groups, and no boxes. Settings › Orchestrators shows the same sections in its own cards, apart from memory.
 
 Each control saves as it changes, and a text field as it's left. Leaving the dialog, or that part of Settings, saves a field still being typed in, and never one nobody typed in, since its value may have changed on another computer. Text that fails to save stays in its field with the reason, Retry, and Revert, and leaving asks before losing it. A thread opened from outside Settings, as from a notification, closes it without asking, after saving what it can.
 
@@ -67,6 +89,8 @@ Needs you, Finished, and Failed can each be turned off for one orchestrator and 
 | Suggestions that send at once | Several end where the user has to finish them, and a stray click would start work. |
 | `runModel` as a lasting override | Two places would then say what the run is on, and the composer's own choice would seem to be ignored. |
 | Instructions as a column on the orchestrator | Memory already has reading, writing, revisions, and a size limit, and agents already know how to read it. |
+| Opening a thread in the main pane | The orchestrator's chat went away each time, and getting back took a click. |
+| Asking the orchestrator to write less | It would change what later turns can read, differ between models, and leave out what the user may want to check. |
 | Notification settings in plxd | They're about this computer's alerts, and the app decides those already. |
 
 ## Consequences

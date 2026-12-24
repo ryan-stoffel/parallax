@@ -221,8 +221,8 @@ function firstPanel(scope: string, orchestrated: boolean): Scoped {
  * a `panelTabButton`.
  */
 export const panelTab = (shown: boolean) =>
-  `group/tab flex h-6 max-w-[min(10rem,100%)] shrink-0 items-center rounded-md pl-1 text-meta ${shown ? "bg-[var(--browser-tab,var(--selected))] text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground"}`;
-export const panelTabButton = "flex h-full min-w-0 flex-1 items-center pr-2 pl-1 text-left";
+  `group/tab flex h-8 max-w-[min(12rem,100%)] shrink-0 items-center rounded-md pl-2 text-body font-medium ${shown ? "bg-[var(--browser-tab,var(--selected))] text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground"}`;
+export const panelTabButton = "flex h-full min-w-0 flex-1 items-center pr-2.5 pl-1.5 text-left";
 
 /**
  * A tab's icon, which is its close button too, as in T3 Code: hovering the tab shows its ×.
@@ -237,7 +237,7 @@ export function PanelTabIcon({
   onClose?: () => void;
   children: ReactNode;
 }) {
-  const icon = "relative grid size-4 shrink-0 place-items-center [&_img]:size-3.5 [&_svg]:size-3.5";
+  const icon = "relative grid size-5 shrink-0 place-items-center [&_img]:size-4 [&_svg]:size-4";
   if (!onClose) return <span className={icon}>{children}</span>;
   return (
     <button
@@ -326,8 +326,11 @@ export function SidePanel({
   };
   pullRequest?: { url?: string };
   documents?: { runId?: string; open?: DocRef; view: (doc: DocRef) => ReactNode };
-  /** An open orchestrator's own two views, and how many of its threads wait on the user. */
-  orchestrator?: { threads: ReactNode; context: ReactNode; waiting: number };
+  /**
+   * An open orchestrator's own two views, its threads told whether they're on screen, and how many
+   * of them wait on the user.
+   */
+  orchestrator?: { threads: (shown: boolean) => ReactNode; context: ReactNode; waiting: number };
   device?: (shown: boolean) => ReactNode;
   showDevice?: object;
   /** A new request shows an open orchestrator's Threads tab. */
@@ -559,7 +562,7 @@ export function SidePanel({
   );
   const viewOf = (s: Surface) =>
     s === threadsSurface && orchestrator
-      ? orchestrator.threads
+      ? orchestrator.threads(open && s === current)
       : s === contextSurface && orchestrator
         ? orchestrator.context
         : s.name === "Terminal" && terminal
@@ -582,7 +585,7 @@ export function SidePanel({
   const extras = shown.filter((s) => !pinned.includes(s));
   // An orchestrator's tab is its icon alone once the panel is too narrow for its name, sooner
   // beside other tabs. All of it is one button, as it has no ×.
-  const pinLabel = `truncate ${extras.length ? "@max-[25rem]/strip:sr-only" : "@max-[17rem]/strip:sr-only"}`;
+  const pinLabel = `truncate ${extras.length ? "@max-[27rem]/strip:sr-only" : "@max-[19rem]/strip:sr-only"}`;
   const pinOf = (s: Surface) => (
     <li key={s.key} className={panelTab(s === current)}>
       <button
@@ -591,7 +594,7 @@ export function SidePanel({
         aria-current={s === current ? "true" : undefined}
         title={nameOf(s)}
         onClick={() => reveal(s)}
-        className={`${panelTabButton} gap-1.5 [&_svg]:size-3.5 [&_svg]:shrink-0`}
+        className={`${panelTabButton} gap-1.75 pl-0.5! [&_svg]:size-4 [&_svg]:shrink-0`}
       >
         <s.icon aria-hidden />
         <span className={pinLabel}>{nameOf(s)}</span>
@@ -602,7 +605,7 @@ export function SidePanel({
               defaultValue_one: "{{count}} thread needs you",
             })}
             // On the light theme's selected tab, the warning color is too faint to read.
-            className={`font-mono text-caption tabular-nums ${s === current ? "text-foreground dark:text-warning" : "text-warning"}`}
+            className={`text-meta tabular-nums ${s === current ? "text-foreground dark:text-warning" : "text-warning"}`}
           >
             {orchestrator.waiting > 99 ? "99+" : orchestrator.waiting}
           </span>

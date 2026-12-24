@@ -374,6 +374,13 @@ export const settingsIndex: SettingEntry[] = [
       msg("The commands, edits, and searches a thread shows"),
       msg("zen hide successful failed thinking activity work steps focus quiet"),
     ],
+    [
+      msg("Quiet orchestrator chats"),
+      msg(
+        "An orchestrator's chat shows only messages, answers, and what its threads are doing. Steps open from each answer.",
+      ),
+      msg("zen conversation hide tool calls steps work activity focus"),
+    ],
   ]),
   ...entries("appearance", msg("Sidebar"), [
     [

@@ -394,26 +394,26 @@ test("shows the orchestrator's tasks in its side panel, opens their chats, and m
   const tag = working.getByRole("button", { name: /^Tag the release/ });
   await expect(tag).toBeVisible();
 
-  // Its chat, with the orchestrator still open. Stopping it wakes the orchestrator (0025).
+  // It opens in the panel, and the orchestrator's chat stays put. Stopping it wakes the
+  // orchestrator (0025).
   await tag.click();
-  const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });
-  await expect(crumbs).toContainText("Tag the release");
-  const transcript = page.getByRole("log", { name: "Transcript" });
-  await expect(transcript.getByText("The fake agent is on it.")).toBeVisible();
-  await page.getByRole("button", { name: "Stop" }).click();
-  await expect(transcript.getByText("Stopped")).toBeVisible();
-  await expect(tag).toBeHidden();
-
-  // The child's strip goes back to the orchestrator.
-  await page
-    .getByRole("region", { name: "Child thread" })
-    .getByRole("button", { name: /^Open parent/ })
-    .click();
-  await expect(crumbs).not.toContainText("Tag the release");
-  await expect(working.getByRole("button", { name: /^Write the changelog/ })).toBeVisible();
+  const thread = panel.getByRole("region", { name: "Tag the release", exact: true });
+  const own = thread.getByRole("log", { name: "Transcript" });
+  const transcript = page.getByRole("main").getByRole("log", { name: "Transcript" });
+  await expect(own.getByText("The fake agent is on it.")).toBeVisible();
   await expect(transcript.getByText("Plan the ember release")).toBeVisible();
-  // Two wake-ups: one for the task's start (0043), and one for the stop.
-  await expect(transcript.getByText("From Parallax: subagents finished").first()).toBeVisible();
+  await thread.getByRole("button", { name: "Stop" }).click();
+  await expect(own.getByText("Stopped")).toBeVisible();
+
+  // Its breadcrumb goes back to the list.
+  await thread.getByRole("button", { name: "Threads", exact: true }).click();
+  await expect(thread).toBeHidden();
+  await expect(tag).toBeHidden();
+  await expect(working.getByRole("button", { name: /^Write the changelog/ })).toBeVisible();
+  // plxd told the orchestrator of the task's start (0043), which its chat says in a line.
+  const updates = transcript.getByRole("region", { name: "Thread updates" });
+  await expect(updates.first()).toContainText("Write the changelog");
+  await expect(updates.first()).toContainText("Started");
 });
 
 test("starts a thread in the repository's current checkout, on its branch, with no worktree", async () => {

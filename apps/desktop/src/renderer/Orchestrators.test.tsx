@@ -726,6 +726,13 @@ async function openEmberAsking(
   };
   answers["agent/approve"] = () => ({ result: { decision: "allowed", by: "user" } });
   await renderApp();
+  // One with a thread at work is in the folded Working section.
+  if (!rowButton("ember"))
+    await click(
+      [...document.querySelectorAll("#sidebar summary")].find((el) =>
+        el.textContent?.startsWith("Working"),
+      ),
+    );
   await openEmber();
 }
 const pinned = () => document.querySelector('main section[aria-label="Approval requests"]');
@@ -778,7 +785,7 @@ test("a first message names the provider the orchestrator's settings chose, and 
   expect(composer()!.textContent).toBe("Add a dark mode");
 });
 
-test("with approvals, an orchestrator and a subagent started here ask plxd to forward their requests", async () => {
+test("with approvals, an orchestrator started here asks plxd to forward its requests", async () => {
   capabilities = { orchestrator: {}, approvals: {} };
   answers["accounts/defaults/get"] = () => ({
     result: { orchestrator: { kind: "subscription", backend: "claude" } },
@@ -788,47 +795,92 @@ test("with approvals, an orchestrator and a subagent started here ask plxd to fo
     started = orchestratorRun(p["runId"] as string, p["prompt"] as string);
     return { result: { run: started } };
   };
-  answers["agent/start"] = (p) => ({
-    result: { run: subagent(p["runId"] as string, p["prompt"] as string) },
-  });
   answers["agent/events"] = serveEvents(() => [started]);
   await renderApp();
   await openEmber();
   type("Add a dark mode");
   await click(button("Send"));
   expect(calls("orchestrator/start")).toEqual([expect.objectContaining({ approvals: true })]);
-
-  await click(document.querySelector('#side-panel button[aria-label="Start a thread"]'));
-  const box = document.querySelector<HTMLTextAreaElement>(
-    '#side-panel textarea[aria-label="New thread\'s task"]',
-  )!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-      box,
-      "Bump the version",
-    );
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await click(document.querySelector('#side-panel button[type="submit"]'));
-  expect(calls("agent/start")).toEqual([
-    expect.objectContaining({ prompt: "Bump the version", approvals: true }),
-  ]);
 });
 
-test("a subagent's request is pinned in the orchestrator's chat by name, its row says it waits, and Open its chat goes there", async () => {
+test("an orchestrator's chat is the conversation, with its threads' states and each turn's steps a click away", async () => {
+  capabilities = { orchestrator: {} };
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  const tag = subagent("01a0d391-0000-7000-8000-000000000003", "Tag it", { status: "completed" });
+  const lead = orchestratorRun(orchestratorRunId, "Plan the release");
+  const tool = (callId: string, name: string, output: string): AgentOutputItem[] => [
+    { kind: "toolCall", callId, name, input: {} },
+    { kind: "toolResult", callId, status: "ok", output },
+  ];
+  const launch = (callId: string, run: AgentRun) =>
+    tool(callId, "mcp__plxd__thread_launch", JSON.stringify({ runId: run.id, title: run.prompt }));
+  await openEmberAsking({ ...lead, status: "completed" }, [docs, tag], {
+    [lead.id]: [
+      { kind: "text", text: "Let me look around first." },
+      ...tool("c1", "Bash", "ok"),
+      ...launch("c2", docs),
+      ...launch("c3", tag),
+      { kind: "text", text: "Both are under way." },
+      { kind: "turnFinished" },
+      {
+        kind: "turnStarted",
+        turnId: "w1",
+        wake: true,
+        text: `Parallax, not the user: these threads ended.\n\n- Run ${tag.id} (Tag it): completed. It has committed no changes.`,
+      },
+      { kind: "text", text: "The tag is ready." },
+      { kind: "turnFinished" },
+    ] as AgentOutputItem[],
+  });
+  const log = () => document.querySelector('main [role="log"]')!;
+  const part = (label: string) => log().querySelector(`section[aria-label="${label}"]`)!;
+  expect(log().textContent).toContain("Both are under way.");
+  expect(log().textContent).not.toContain("Let me look around first.");
+  expect(log().textContent).not.toContain("Parallax, not the user");
+  expect(part("Threads started").textContent).toBe("Write the docsWorkingTag itDone");
+  expect(part("Thread updates").textContent).toBe("Tag itFinished");
+  expect(log().textContent).toContain("1 thread working");
+
+  // A turn's steps open in place, and fold away again.
+  const steps = () =>
+    [...log().querySelectorAll<HTMLElement>("button[aria-expanded]")].find((b) =>
+      /steps?$/.test(b.textContent ?? ""),
+    )!;
+  await click(steps());
+  expect(log().textContent).toContain("Let me look around first.");
+  await click(steps());
+  expect(log().textContent).not.toContain("Let me look around first.");
+
+  // One of its threads opens beside the chat.
+  await click(part("Threads started").querySelector("button"));
+  expect(panelThread("Write the docs")).not.toBeNull();
+  expect(log().textContent).toContain("The tag is ready.");
+});
+
+/** The child open in the side panel, by its title. */
+const panelThread = (title: string) =>
+  document.querySelector(`#side-panel section[aria-label="${title}"]`);
+
+test("a child's request is pinned in the orchestrator's chat by name, its row says it waits, and Open its chat opens it in the side panel", async () => {
   const docs = asking(subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs"));
   await openEmberAsking(asking(orchestratorRun(orchestratorRunId, "Plan the release")), [docs], {
     [docs.id]: [bashAsk("s1")],
   });
-  expect(pinned()!.textContent).toContain("Subagent: Write the docs");
+  expect(pinned()!.textContent).toContain("Thread: Write the docs");
   expect(pinned()!.textContent).toContain("git tag v1.2.0");
   expect(threadRow("Write the docs")!.textContent).toContain("Wants to run Bash: git tag v1.2.0");
 
+  // The orchestrator's chat stays in the main pane, and the request is pinned once, in the child's.
   await click(pinnedButton("Open its chat"));
-  expect(crumbs()).toEqual(["ember", "Write the docs"]);
-  // Its own chat pins it as its own.
-  expect(pinned()!.textContent).not.toContain("Subagent:");
-  await click(document.querySelector('[aria-label="Breadcrumb"] button'));
+  expect(crumbs()[0]).toBe("ember");
+  expect(composer()).not.toBeNull();
+  expect(pinned()).toBeNull();
+  const open = panelThread("Write the docs")!;
+  const own = open.querySelector('section[aria-label="Approval requests"]')!;
+  expect(own.textContent).toContain("git tag v1.2.0");
+  expect(own.textContent).not.toContain("Thread:");
+  await click(open.querySelector('[aria-label="Breadcrumb"] button'));
+  expect(panelThread("Write the docs")).toBeNull();
 
   // Answered from the orchestrator's chat, for the subagent's run.
   await click(pinnedButton("Approve"));

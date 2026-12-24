@@ -1216,9 +1216,11 @@ export function ApprovalQueue({
         <section aria-label={t("Approval requests")} className="mb-3 flex min-h-0 flex-col">
           <Pinned key={key} onLeave={leave}>
             {head.from && (
-              <p className="flex min-w-0 items-center gap-1.5 px-1 text-meta text-muted-foreground">
+              // Tucked over the card, as the composer's bar is under it, so the chat scrolled behind
+              // doesn't show through.
+              <p className="mx-4 mb-0 flex min-w-0 shrink-0 items-center gap-1.5 rounded-t-xl border border-b-0 border-border bg-surface px-3 py-1.5 text-meta text-muted-foreground">
                 <Workflow aria-hidden className="size-3 shrink-0" />
-                <span className="truncate">{head.from.label}</span>
+                <span className="min-w-0 flex-1 truncate">{head.from.label}</span>
                 {head.from.open && (
                   <button
                     type="button"

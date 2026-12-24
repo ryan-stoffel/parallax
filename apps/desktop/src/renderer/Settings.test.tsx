@@ -294,10 +294,11 @@ test("search opens an orchestrator's pane for what only it has", async () => {
     );
   show();
   expect(document.body.textContent).toContain("New orchestrators");
-  expect(document.querySelector('[aria-label="Name"]')).toBeNull();
+  const named = () => [...document.querySelectorAll("label")].some((l) => l.textContent === "Name");
+  expect(named()).toBe(false);
   show({ anchor: "base-branch" });
   await settle();
-  expect(document.querySelector('[aria-label="Name"]')).not.toBeNull();
+  expect(named()).toBe(true);
   act(() => root.unmount());
 });
 
@@ -474,7 +475,12 @@ test("Worktrees starts on All computers, says where they differ, and sets them a
 test("Appearance's Chat keeps its settings on this computer, and search finds each of its rows (PLX-1519)", async () => {
   await renderSettings("appearance");
   const chat = section("Chat");
-  for (const title of ["Rich text composer", "Render math", "Tool calls"]) {
+  for (const title of [
+    "Rich text composer",
+    "Render math",
+    "Tool calls",
+    "Quiet orchestrator chats",
+  ]) {
     const found = searchSettings(title)[0]!;
     expect(found).toMatchObject({ section: "appearance", title, place: "Appearance › Chat" });
     expect(chat.querySelector(`[data-setting="${found.anchor}"]`)).not.toBeNull();
@@ -486,7 +492,15 @@ test("Appearance's Chat keeps its settings on this computer, and search finds ea
       (o) => o.textContent === "Zen",
     )!,
   );
-  expect(chatPrefs.get()).toEqual({ richComposer: true, math: false, toolCalls: "zen" });
+  await click(
+    chat.querySelector<HTMLElement>('[role="switch"][aria-label="Quiet orchestrator chats"]')!,
+  );
+  expect(chatPrefs.get()).toEqual({
+    richComposer: true,
+    math: false,
+    toolCalls: "zen",
+    quietOrchestrators: false,
+  });
   expect(JSON.parse(localStorage.getItem("parallax.chat")!)).toEqual(chatPrefs.get());
   chatPrefs.set(chatDefaults);
 });

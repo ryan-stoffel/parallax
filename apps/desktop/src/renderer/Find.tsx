@@ -82,11 +82,14 @@ export function useFind({
   texts,
   list,
   scrollToRow,
+  enabled = true,
 }: {
   texts: () => readonly string[];
   /** The element the rows render in, each marked with its `data-index`. */
   list: RefObject<HTMLElement | null>;
   scrollToRow: (row: number) => void;
+  /** Off for a transcript beside the one used last, which Mod+F opens the box over instead. */
+  enabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -108,6 +111,7 @@ export function useFind({
   const close = () => setOpen(false);
 
   useEffect(() => {
+    if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       // The code editor finds in its own file.
       if ((e.target as Element | null)?.closest?.(".cm-editor")) return;
