@@ -464,9 +464,9 @@ export class HostRelay extends DurableObject<Env> {
   /**
    * Settles which streams plxd's new control connection starts with: how many stay, and which to
    * announce again on it. Each stream has its own socket, so it can outlive a control connection.
-   * One stays only if plxd lists it in `held` and its object still has plxd's end: after a deploy,
-   * a stream's close may never have arrived, and plxd may not have noticed its socket go. No list
-   * is a plxd whose streams ended with its last connection.
+   * plxd lists a stream before its join reaches the object. Keep a listed stream with plxd's
+   * end, or a client still waiting for that join on its original token and deadline (PLX-1777).
+   * The list alone can't prove a socket survived a deploy.
    *
    * A client's stream plxd was asked to join within [`JOIN_TIMEOUT`], that plxd doesn't list and
    * never joined, is announced again (PLX-1547): its `open` went into a link that had died
@@ -481,16 +481,17 @@ export class HostRelay extends DurableObject<Env> {
     const fates = await Promise.all(
       ids.map(async (id): Promise<"stays" | "again" | "gone"> => {
         const { spare, pending, at } = streams[id]!;
-        const unheard = !listed.has(id) && !spare && !pending && at !== undefined && now - at < JOIN_TIMEOUT;
-        if (!listed.has(id) && !unheard) return "gone";
-        const joined = await this.streamObject(hostId, id)
-          ?.hostJoined()
-          .catch((error) => {
-            logError("host.settleStreams", this.context(), error);
-            return false;
-          });
-        if (joined) return listed.has(id) ? "stays" : "gone";
-        return unheard ? "again" : "gone";
+        const holding = listed.has(id);
+        const recent = !spare && !pending && at !== undefined && now - at < JOIN_TIMEOUT;
+        if (!holding && !recent) return "gone";
+        const stream = this.streamObject(hostId, id);
+        try {
+          if (await stream?.hostJoined()) return holding ? "stays" : "gone";
+          if (holding && recent && (await stream?.clientJoined())) return "stays";
+        } catch (error) {
+          logError("host.settleStreams", this.context(), error);
+        }
+        return holding ? "gone" : "again";
       }),
     );
     const pick = (fate: string) => ids.filter((_, index) => fates[index] === fate);
