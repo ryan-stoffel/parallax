@@ -1,24 +1,22 @@
 import { t } from "i18next";
 import { Target } from "lucide-react";
 
-/**
- * The goal the run is working toward, above the composer while it runs. `compact` names it only in
- * its tooltip, for a place beside other tabs.
- */
-export function GoalStrip({ objective, compact }: { objective: string; compact?: boolean }) {
+import { Pill, pillCard } from "./Pill";
+
+/** The goal the run is working toward, over the composer while it runs. It opens the whole of it. */
+export function GoalPill({ objective }: { objective: string }) {
   return (
-    <section
-      aria-label={t("Goal")}
-      title={objective}
-      className={`plan-strip flex min-w-0 items-center text-body ${compact ? "h-7 gap-1.5 px-1.5 text-muted-foreground" : "gap-2.5 py-0.5 pr-3.5 pl-4"}`}
-    >
-      <Target aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className={compact ? "text-body" : "shrink-0 font-medium"}>
-        {compact ? t("Goal") : t("Pursuing goal")}
-      </span>
-      {!compact && (
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">{objective}</span>
-      )}
-    </section>
+    <Pill
+      name={t("Goal")}
+      icon={<Target />}
+      label={objective}
+      title={t("Pursuing goal")}
+      panel={
+        <div className={`${pillCard} px-4 py-3`}>
+          <p className="mb-1 font-medium">{t("Pursuing goal")}</p>
+          <p className="break-words whitespace-pre-wrap text-muted-foreground">{objective}</p>
+        </div>
+      }
+    />
   );
 }

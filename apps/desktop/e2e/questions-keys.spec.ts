@@ -85,7 +85,8 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   await expect(tab).toContainText("Which database should the app use?");
 
   // Open but covered by an expanded side panel, the popup leaves Esc to what's on screen. The
-  // browser still closes the popup it can't show, and the tab keeps the question.
+  // browser still closes the popup it can't show, and the pill keeps the question.
+  await settle();
   await opener.click();
   await expect(panel).toBeVisible();
   await page.getByRole("button", { name: "Show side panel" }).focus();
@@ -151,7 +152,7 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   await expect(closeSettings).toBeVisible();
   await nextQuestion();
   await expect(tab).toContainText("Asked while Settings is open?");
-  await expect(page.locator(".question-popover:popover-open")).toHaveCount(0);
+  await expect(page.locator(".pill-panel:popover-open")).toHaveCount(0);
   await closeSettings.click();
   await answerFromTheTab();
 

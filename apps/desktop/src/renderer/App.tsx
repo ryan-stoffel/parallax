@@ -44,7 +44,7 @@ import { CommandMenu, type CommandMenuHandle, type MenuItem } from "./CommandMen
 import { AgentChat } from "./AgentChat";
 import { AccountPrompts } from "./AccountPrompts";
 import { ChangesPanel, type ChangesRequest } from "./ChangesPanel";
-import { ChildStrip } from "./ChildStrip";
+import { ChildPill } from "./ChildPill";
 import { ClaudeLogo } from "./logos";
 import type { Asked } from "./Approval";
 import {
@@ -1515,7 +1515,7 @@ export function App() {
         agent || ((selection.kind === "thread" || selection.kind === "new") && !repoless(group))
           ? {
               hostId: host.id,
-              // An orchestrator's child thread has one too, as its composer's tab had.
+              // An orchestrator's child thread has one too, as its composer's pill has.
               run: threadRun ?? agent,
               repo: selection.kind === "new" ? (group.id as RepoId) : undefined,
               title:
@@ -1735,23 +1735,14 @@ export function App() {
         others={othersAsked(agentId)}
         orchestratorMode={orchestrator?.permission}
         threadLinks={threadLinks}
-        strip={
-          orchestrator && {
-            key: "parent",
-            node: (
-              <ChildStrip
-                name={orchestrator.name}
-                icon={<ProjectIcon icon={orchestrator.icon} className="size-3.5 shrink-0" />}
-                onOpenName={() =>
-                  setSelection({
-                    kind: "orchestrator",
-                    orchestratorId: orchestrator.id,
-                  })
-                }
-                onBack={() => openAgent()}
-              />
-            ),
-          }
+        parent={
+          orchestrator && (
+            <ChildPill
+              name={orchestrator.name}
+              icon={<ProjectIcon icon={orchestrator.icon} className="size-3.5 shrink-0" />}
+              onOpen={() => openAgent()}
+            />
+          )
         }
       />
     ) : (
@@ -2120,7 +2111,7 @@ export function App() {
                               ? lineageOf(view.state, paneThread)?.parent?.id
                               : undefined;
                           const title = threadId ? view.state.titles[threadId] : undefined;
-                          // A repository thread's bar under its composer: where it runs, its branch,
+                          // Under a repository thread's composer: where it runs, its branch,
                           // and its pull requests (PLX-1459). Chat, a Project, and Remote Control have none.
                           const paneRun = threadId ? view.state.runs[threadId] : undefined;
                           const paneRepo = view.state.repos.find((r) => r.id === paneThread?.repo);
@@ -2206,7 +2197,6 @@ export function App() {
                                     tab.selection.kind === "thread" &&
                                     tab.selection.started
                                   }
-                                  quiet={tiled && !focused}
                                   voiceFocused={focused}
                                   listed={view.state.runs[threadId]}
                                   compose={focused ? compose : undefined}
@@ -2224,23 +2214,16 @@ export function App() {
                                   onDevice={(runId, deviceId) =>
                                     void showAgentDevice(runId, deviceId)
                                   }
-                                  strip={
-                                    paneParent
-                                      ? {
-                                          key: "parent",
-                                          node: (
-                                            <ChildStrip
-                                              name={view.state.titles[paneParent] ?? t("Thread")}
-                                              onOpenName={() => openThreadId(paneParent)}
-                                              onBack={() => openThreadId(paneParent)}
-                                            />
-                                          ),
-                                        }
-                                      : undefined
+                                  parent={
+                                    paneParent && (
+                                      <ChildPill
+                                        name={view.state.titles[paneParent] ?? t("Thread")}
+                                        onOpen={() => openThreadId(paneParent)}
+                                      />
+                                    )
                                   }
                                   forked={!!paneThread?.forkedFrom}
                                   tab={threadBar || undefined}
-                                  barShowsPrs={!!threadBar && !!paneRun?.pullRequests?.length}
                                   // The open thread's, the one App reads; another pane's chips stay neutral.
                                   pullRequests={threadRun?.id === threadId ? prs : undefined}
                                   onOpenChanges={(turn, path) => {

@@ -365,7 +365,7 @@ const background = new Map<string, AgentBackgroundTask[]>([
   ],
 ]);
 const watching = new Map([[ids.updater, ["https://github.com/ryan-stoffel/parallax/pull/588"]]]);
-// "Tahoe icon variants" has a message queued behind its turn, which its composer's tab lists.
+// "Tahoe icon variants" has a message queued behind its turn, which its composer's pill lists.
 const queued = new Map<string, ThreadRun[]>([
   [
     ids.tahoe,
@@ -441,6 +441,17 @@ function waiting(runIds: string[]): LoggedEvent[] {
 }
 
 const now = () => new Date().toISOString();
+
+const checkoutPlan: AgentOutputItem = {
+  kind: "approvalRequested",
+  approvalId: ids.approvalCheckoutPlan,
+  toolName: "ExitPlanMode",
+  input: {
+    plan: "## Checkout in one column\n\n1. Move the address, delivery, and payment steps into one form in `app/checkout/page.tsx`.\n2. Pin the totals beside it, and in a bar at the bottom on a phone.\n3. Hide the bar while the keyboard is up.\n4. Update the checkout tests and add one for the bar.\n\nThe cart's rounding stays as it is: another thread has it.",
+  },
+  callId: "toolu_checkout_plan",
+  expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+};
 
 const computer = {
   accessibility: true,
@@ -1569,6 +1580,8 @@ const handlers: { [M in Method]?: Handler<M> } = {
       ...(p.always && { always: true }),
       ...(p.message && { message: p.message }),
     });
+    // The checkout thread's question leads to its plan.
+    if (p.approvalId === ids.approvalCheckout) later(600, () => output(p.runId, checkoutPlan));
     return { decision, by: "user", ...(p.always && { always: true }) };
   },
   // The value goes nowhere: only how the request ended is logged, as plxd logs it (0063).

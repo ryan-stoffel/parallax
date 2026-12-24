@@ -51,19 +51,19 @@ const render = (props: {
     );
   });
 
-test("it labels the place icons and shows its branch, then its pull request, or how many", () => {
+test("it says where the thread runs, then its branch, then its pull request, or how many", () => {
   const url = "https://github.com/acme/web/pull/41";
   render({ run: { ...run, pullRequests: [url] }, canOpenPr: true });
-  const text = document.body.textContent;
-  expect(text).not.toContain("macbook");
-  expect(text).not.toContain("Worktree");
-  expect(document.querySelector('[role="img"][aria-label="macbook"]')?.getAttribute("title")).toBe(
-    "macbook",
-  );
-  expect(document.querySelector('[role="img"][aria-label="Worktree"]')?.getAttribute("title")).toBe(
-    "Worktree",
-  );
-  expect(text).toContain("parallax/readme");
+  expect(document.body.textContent).toBe("macbookWorktreeparallax/readme#41");
+  // Each is an icon and its word, which a narrow box leaves as its title and name.
+  const items = [...document.querySelectorAll<HTMLElement>(".composer-item")];
+  expect(items.map((item) => [item.title, item.querySelectorAll("svg").length])).toEqual([
+    ["macbook", 1],
+    ["Worktree", 1],
+    ["Branch: parallax/readme", 1],
+    // GitHub's mark, then the state's.
+    [url, 2],
+  ]);
   expect(document.querySelector(`a[href="${url}"]`)?.textContent).toBe("#41");
   // A thread with a pull request has no Create PR.
   expect(document.body.textContent).not.toContain("Create PR");
@@ -81,9 +81,7 @@ test("it labels the place icons and shows its branch, then its pull request, or 
   expect(onOpenPrs).toHaveBeenCalledOnce();
 
   render({ run: { ...run, checkout: true }, canOpenPr: false });
-  expect(
-    document.querySelector('[role="img"][aria-label="Local checkout"]')?.getAttribute("title"),
-  ).toBe("Local checkout");
+  expect(document.body.textContent).toBe("macbookLocal checkoutparallax/readme");
 });
 
 test("several pull requests take the color of most of them", () => {

@@ -1,11 +1,10 @@
 import { t } from "i18next";
-import { GitBranch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Orchestrator, PromptImage } from "../protocol/generated/protocol";
-import { AgentChat, CheckoutLabel, PinnedApprovals, TranscriptView } from "./AgentChat";
+import { AgentChat, RequestPills, TranscriptView } from "./AgentChat";
 import { queueOf, useAnswers, type Asked } from "./Approval";
-import { Composer, tabItem } from "./Composer";
+import { Composer } from "./Composer";
 import { offlineReason, useConnectedNow, useShownConnection } from "./ConnectionStatus";
 import type { Host } from "./hosts";
 import { describeError } from "./errors";
@@ -15,7 +14,9 @@ import type { RunOptions } from "./models";
 import { notify } from "./notifications";
 import { accountOptions, defaultBackend } from "./settings/shared";
 import { RefMenu } from "./RefMenu";
+import { Pills } from "./Pill";
 import { ProjectIcon } from "./Sidebar";
+import { Branch, Place } from "./ThreadBar";
 import type { ThreadsView } from "./threads";
 import type { ThreadLinks } from "./threadContext";
 import { uuidv7 } from "./uuidv7";
@@ -92,7 +93,7 @@ export function OrchestratorChat({
   // The orchestrator runs in the orchestrator's repository, on its checkout (0027).
   const tab = (
     <>
-      <CheckoutLabel host={host} checkout />
+      <Place host={host} checkout />
       {pickBase ? (
         <RefMenu
           hostId={hostId}
@@ -113,12 +114,7 @@ export function OrchestratorChat({
           }
         />
       ) : (
-        branch && (
-          <span className={tabItem} title={branch}>
-            <GitBranch aria-hidden />
-            <span className="truncate">{branch}</span>
-          </span>
-        )
+        branch && <Branch name={branch} title={branch} />
       )}
     </>
   );
@@ -232,17 +228,20 @@ export function OrchestratorChat({
           </div>
         </div>
       )}
-      {/* As in AgentChat: bounded, so a pinned card's preview gives way to a grown composer. */}
-      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5">
-        <PinnedApprovals
-          asked={asked}
-          answers={answers}
-          onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
-          onDismiss={dismiss}
-          disabledReason={connected ? undefined : t("Connecting to plxd…")}
-        />
+      <div className="mx-auto w-full max-w-3xl px-6 pb-5">
         {/* In the same place while it starts, so a failed start puts the message back. */}
         <Composer
+          top={
+            <Pills>
+              <RequestPills
+                asked={asked}
+                answers={answers}
+                onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
+                onDismiss={dismiss}
+                disabledReason={connected ? undefined : t("Connecting to plxd…")}
+              />
+            </Pills>
+          }
           newThread={!starting}
           onSend={send}
           // Hidden while it starts, as the orchestrator's chat keeps its run's.

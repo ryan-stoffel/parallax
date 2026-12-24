@@ -5,6 +5,7 @@ import { Cloud, GitBranch, Network } from "lucide-react";
 
 import type { RemoteControlSession } from "../protocol/generated/protocol";
 import { ClaudeLogo, GitHubLogo } from "./logos";
+import { Pill, pillAction } from "./Pill";
 import { remoteControlLook } from "./remoteControl";
 import { menuItem } from "./ui";
 
@@ -48,51 +49,29 @@ function OpenInClaude({ url, className }: { url: string; className: string }) {
 }
 
 /**
- * The composer's tab for a Claude Remote Control thread: Remote Control, what the session is
- * doing, and what that means for a message, with Open in Claude, where a prompt waiting on the
- * user can be answered. `compact` is the cloud and the state's dot, for a place beside other tabs.
+ * Over the composer of a Claude Remote Control thread: what the session is doing and what that means
+ * for a message, with Open in Claude, where a prompt waiting on the user can be answered.
  */
-export function RemoteControlTab({
-  session,
-  compact = false,
-}: {
-  session?: RemoteControlSession;
-  compact?: boolean;
-}) {
+export function RemoteControlPill({ session }: { session?: RemoteControlSession }) {
   const look = session?.state && remoteControlLook[session.state];
-  if (compact)
-    return (
-      <span
-        title={look ? `${NAME}: ${t(look.label)}` : NAME}
-        className="flex h-7 items-center gap-1.5 px-1.5 text-muted-foreground [&_svg]:size-3.5"
-      >
-        <Cloud aria-hidden />
-        <StateDot session={session} />
-      </span>
-    );
   return (
-    <section
-      aria-label={NAME}
-      className="flex min-w-0 items-center gap-2 py-0.5 pr-1 pl-3 text-body [&_svg]:size-3.5 [&_svg]:shrink-0"
-    >
-      <Cloud aria-hidden className="text-muted-foreground" />
-      <span className="shrink-0 font-medium">Remote Control</span>
-      {look && (
-        <>
-          <StateDot session={session} />
-          <span className="shrink-0">{t(look.label)}</span>
-          {look.detail && (
-            <span className="min-w-0 truncate text-muted-foreground">{t(look.detail)}</span>
-          )}
-        </>
-      )}
-      {session && (
-        <OpenInClaude
-          url={session.url}
-          className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-medium text-foreground hover:bg-hover"
-        />
-      )}
-    </section>
+    <Pill
+      name={NAME}
+      icon={<Cloud />}
+      title={look ? `${NAME}: ${t(look.label)}` : NAME}
+      label={
+        look ? (
+          <>
+            {t(look.label)}
+            {look.detail && <span className="ml-2 text-faint-foreground">{t(look.detail)}</span>}
+          </>
+        ) : (
+          "Remote Control"
+        )
+      }
+      detail={look && <StateDot session={session} />}
+      action={session && <OpenInClaude url={session.url} className={pillAction} />}
+    />
   );
 }
 

@@ -129,6 +129,8 @@ export const ids = {
   groceries: uuid(86),
   approvalNotes: uuid(87),
   approvalReminders: uuid(88),
+  approvalCheckout: uuid(89),
+  approvalCheckoutPlan: uuid(93),
   rateLimit: uuid(120),
   homework: uuid(121),
   pricing: uuid(122),
@@ -1213,7 +1215,7 @@ export function createFixtures(now = Date.now()): Fixtures {
       name: "Bash",
       input: { command: "pnpm exec icon-preview --sizes 32,128 build/icon/Assets.car" },
     },
-    // A secret the agent waits on (request_secret, 0063): the card pinned over the composer.
+    // A secret the agent waits on (request_secret, 0063): the pill over the composer.
     {
       kind: "secretRequested",
       requestId: uuid(47),
@@ -1340,7 +1342,41 @@ export function createFixtures(now = Date.now()): Fixtures {
     started: 95,
     updated: 0,
   });
-  log(checkout).out(ago(4), session(), { kind: "turnStarted" });
+  log(checkout).out(
+    ago(4),
+    session(),
+    { kind: "turnStarted" },
+    ...tool("Read", { file_path: "app/checkout/page.tsx" }, "…"),
+    {
+      kind: "text",
+      text: "The frames pin the totals on desktop, but don't show them on a phone, where the keyboard covers half the page. I'll ask before I plan it.",
+    },
+    // Answering it brings the plan to approve (mockBridge.ts).
+    {
+      kind: "approvalRequested",
+      approvalId: ids.approvalCheckout,
+      toolName: "AskUserQuestion",
+      input: {
+        questions: [
+          {
+            question: "Where should the totals go on a phone?",
+            header: "Totals",
+            multiSelect: false,
+            options: [
+              {
+                label: "A bar at the bottom (Recommended)",
+                description: "Always in view, and hides while the keyboard is up",
+              },
+              { label: "Above the form", description: "Scrolls away with the page" },
+              { label: "On the last step only" },
+            ],
+          },
+        ],
+      },
+      callId: callId(),
+      expiresAt: ahead(60),
+    },
+  );
   const webhooks = thread({
     id: ids.webhooks,
     repo: ids.repoAcmeApi,

@@ -1,6 +1,6 @@
-// The agent's permission requests (PLX-196, decision 0031): the card pinned over the composer while
-// one waits, and the line it leaves in the transcript once it's answered. The pinned card queues
-// the run's own requests and, in an orchestrator, those of its other runs. Tool input is untrusted:
+// The agent's permission requests (PLX-196, decision 0031): the pill over the composer, and the card
+// it opens, while one waits, and the line it leaves in the transcript once it's answered. The pill
+// queues the run's own requests and, in an orchestrator, those of its other runs. Tool input is untrusted:
 // it renders only as text, and a plan only through the transcript's safe Markdown. Pure helpers
 // first, then the components.
 import { t } from "i18next";
@@ -8,6 +8,7 @@ import { TraceDescription, TraceIcon, TraceLine, TraceTitle } from "./Trace";
 import {
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   ListRestart,
   MessageCircleQuestion,
   MousePointerClick,
@@ -35,6 +36,7 @@ import { Trans } from "react-i18next";
 import type { JsonValue } from "../protocol/generated/protocol";
 import { describeError } from "./errors";
 import { dismiss as dismissNotice, notify } from "./notifications";
+import { Pill, pillCard, PillCount } from "./Pill";
 import { ProposedPlan } from "./Plan";
 import { questionsOf, type Filled } from "./questions";
 import {
@@ -639,12 +641,11 @@ function Context({ request }: { request: ApprovalRequest }) {
   );
 }
 
-// The most of the window a pinned card's preview, or a pinned plan opened in full, takes before it
-// scrolls, so the card's buttons and the composer stay in view. Where a grown composer leaves less
-// room, it gives way further: the chat's bottom block is a column bounded by the window, and each
-// frame down to the preview may shrink (`min-h-0`) while the header, buttons, and composer don't.
-// In a window too short even for those, the card's own box scrolls, so nothing spills onto the
-// composer or out of the card's border.
+// The most of the window a card's preview, or a plan opened in full, takes before it scrolls, so the
+// card's buttons stay in view. Where a grown composer leaves less room over it, the preview gives
+// way further: the panel is as tall as the room there is, and each frame down to the preview may
+// shrink (`min-h-0`) while the header and buttons don't. In a window too short even for those, the
+// card's own box scrolls, so nothing spills out of its border.
 const pinnedMaxHeight = "45vh";
 
 export const quietButton =
@@ -837,7 +838,7 @@ function ApprovalCard({
       tabIndex={-1}
       aria-labelledby={titleId}
       aria-describedby={statusId}
-      className="composer-card flex min-h-0 flex-col overflow-y-auto rounded-xl border border-border bg-surface focus-visible:outline-none"
+      className={`${pillCard} flex flex-col focus-visible:outline-none`}
     >
       <div className="flex items-center gap-2 px-4 pt-3 text-body">
         <tool.Icon aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
@@ -928,7 +929,7 @@ function ComputerApprovalCard({
       tabIndex={-1}
       aria-labelledby={titleId}
       aria-describedby={statusId}
-      className="composer-card flex flex-col rounded-xl border border-border bg-surface focus-visible:outline-none"
+      className={`${pillCard} flex flex-col focus-visible:outline-none`}
     >
       <div className="flex items-start gap-3 px-4 pt-3.5">
         <span
@@ -1051,7 +1052,7 @@ function PlanApprovalCard({
 const freshMs = 300;
 
 /**
- * The pinned card's frame, keyed by request so each one rises into place. As it leaves the page,
+ * A request's frame, keyed by request, so each one's pill rises into place. As it leaves the page,
  * it says whether focus was in it, so the next card or the composer can take it (`onLeave`). Focus
  * on the body counts, as when the button pressed turned off while its answer went.
  *
@@ -1091,7 +1092,7 @@ export function Pinned({ onLeave, children }: { onLeave: () => void; children: R
         e.preventDefault();
         e.stopPropagation();
       }}
-      className="approval-in flex min-h-0 flex-col space-y-1.5"
+      className="contents"
     >
       {children}
     </div>
@@ -1099,9 +1100,9 @@ export function Pinned({ onLeave, children }: { onLeave: () => void; children: R
 }
 
 /**
- * The requests waiting on the user, pinned over the composer so they can't scroll away: the oldest
- * as a card, with its place in the queue, and the next in its place once it's answered. The card on
- * screen stays for as long as it waits: requests that arrive after it queue behind it, older or
+ * The requests waiting on the user, as a pill over the composer so they can't scroll away: the
+ * oldest, which opens its card, with its place in the queue, and the next in its place once it's
+ * answered. The one on screen stays for as long as it waits: requests that arrive after it queue behind it, older or
  * not, as an orchestrator's other runs' can once their logs are read. Another run's names the run.
  * A new card takes focus only from nothing, or from the card just answered, never from someone
  * typing; once the last goes, focus that was in it returns by `returnFocus`. A polite status says
@@ -1206,6 +1207,7 @@ export function ApprovalQueue({
     markdown,
     focusRef: card,
   };
+  const plan = !!head && isPlan(head.approval.request);
   return (
     <>
       {/* Always on the page, so a screen reader hears what changes in it. */}
@@ -1213,32 +1215,49 @@ export function ApprovalQueue({
         {said.text && said.text + (said.times % 2 ? "\u200b" : "")}
       </p>
       {head && props && (
-        <section aria-label={t("Approval requests")} className="mb-3 flex min-h-0 flex-col">
-          <Pinned key={key} onLeave={leave}>
-            {head.from && (
-              <p className="flex min-w-0 items-center gap-1.5 px-1 text-meta text-muted-foreground">
-                <Workflow aria-hidden className="size-3 shrink-0" />
-                <span className="truncate">{head.from.label}</span>
-                {head.from.open && (
-                  <button
-                    type="button"
-                    onClick={head.from.open}
-                    className="shrink-0 font-medium text-foreground underline underline-offset-2"
-                  >
-                    {t("Open its chat")}
-                  </button>
+        <Pinned key={key} onLeave={leave}>
+          <Pill
+            name={t("Approval requests")}
+            needsAnswer
+            icon={plan ? <ClipboardList /> : <props.tool.Icon />}
+            label={(open) =>
+              open
+                ? t("Needs approval")
+                : plan
+                  ? t("Proposed plan")
+                  : [props.tool.label, headerDetail(head.approval.request, props.tool)?.text]
+                      .filter(Boolean)
+                      .join(" ")
+            }
+            detail={queue.length > 1 && <PillCount>{queue.length}</PillCount>}
+            panel={
+              <>
+                {head.from && (
+                  <p className="flex min-w-0 shrink-0 items-center gap-1.5 composer-card mb-1.5 max-w-full self-start rounded-lg border border-border bg-surface px-3 py-1.5 text-meta text-muted-foreground">
+                    <Workflow aria-hidden className="size-3 shrink-0" />
+                    <span className="truncate">{head.from.label}</span>
+                    {head.from.open && (
+                      <button
+                        type="button"
+                        onClick={head.from.open}
+                        className="shrink-0 font-medium text-foreground underline underline-offset-2"
+                      >
+                        {t("Open its chat")}
+                      </button>
+                    )}
+                  </p>
                 )}
-              </p>
-            )}
-            {isPlan(head.approval.request) ? (
-              <PlanApprovalCard {...props} />
-            ) : isComputer(head.approval.request) ? (
-              <ComputerApprovalCard {...props} />
-            ) : (
-              <ApprovalCard {...props} />
-            )}
-          </Pinned>
-        </section>
+                {plan ? (
+                  <PlanApprovalCard {...props} />
+                ) : isComputer(head.approval.request) ? (
+                  <ComputerApprovalCard {...props} />
+                ) : (
+                  <ApprovalCard {...props} />
+                )}
+              </>
+            }
+          />
+        </Pinned>
       )}
     </>
   );

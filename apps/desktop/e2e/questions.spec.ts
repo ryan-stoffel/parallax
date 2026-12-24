@@ -19,7 +19,7 @@ test.afterEach(async () => {
 
 test.afterAll(() => close(launched));
 
-test("answers an agent's questions from the composer's top bar, and keeps them as lines", async () => {
+test("answers an agent's questions from the pill over the composer, and keeps them as lines", async () => {
   const { page } = launched;
   await expect
     .poll(() => page.evaluate(`window.parallax.connectionState("local").then((s) => s.status)`))
@@ -43,7 +43,7 @@ test("answers an agent's questions from the composer's top bar, and keeps them a
   // A new panel ignores a pointer's clicks for 300 ms after it shows (PLX-259).
   const settle = () => page.waitForTimeout(400);
 
-  // It opens by itself, with the first question, and the bar says where it stands.
+  // It opens by itself, with the first question, and its pill says what it waits on.
   await expect(panel.getByText("Which database should the app use?")).toBeVisible();
   await expect(panel).toContainText("1 of 2");
   await expect(tab).toContainText("Waiting for your answer");
@@ -51,7 +51,7 @@ test("answers an agent's questions from the composer's top bar, and keeps them a
   await settle();
   await shot("question-open");
 
-  // The tab hides it and shows it again.
+  // The pill hides it and shows it again.
   await tab.locator("button[popovertarget]").click();
   await expect(panel).toBeHidden();
   await expect(tab).toContainText("Which database should the app use?");

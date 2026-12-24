@@ -592,10 +592,11 @@ test("an orchestrator's first message starts its orchestrator and shows at once;
   ]);
   expect(transcript()).toContain("Add a dark mode");
   expect(transcript()).toContain("I'll plan it.");
-  // The tab is the host and checkout, not a thread's worktree or the full path.
+  // The line under the box says the host and checkout, not a thread's worktree or the full path.
   const main = document.querySelector("main")!;
-  expect(main.querySelector('[aria-label="This Mac · Local checkout"]')).not.toBeNull();
-  expect(main.querySelector('[aria-label$="Worktree"]')).toBeNull();
+  const place = main.querySelector(".composer-place")!.textContent;
+  expect(place).toMatch(/^This MacLocal checkout/);
+  expect(place).not.toContain("Worktree");
   expect(main.textContent).not.toContain("/src/ember");
 
   type("Start with the settings page");

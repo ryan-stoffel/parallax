@@ -116,7 +116,7 @@ export function RefMenu({
         aria-haspopup="menu"
         // The icon says it's a branch. A new worktree starts from it, which the title spells out.
         title={checkout ? label : t("From {{ref}}", { ref: label })}
-        className={`${menuButton} min-w-0 max-w-72`}
+        className={`composer-branch ${menuButton} min-w-0 max-w-72`}
       >
         <GitBranch />
         {/* Cut in the middle, so a long branch keeps its end: `bug/PLX-781-sweep…worktrees`. */}

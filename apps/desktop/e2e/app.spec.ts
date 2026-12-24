@@ -396,10 +396,10 @@ test("shows the orchestrator's tasks in its side panel, opens their chats, and m
   await expect(transcript.getByText("Stopped")).toBeVisible();
   await expect(tag).toBeHidden();
 
-  // The child's strip goes back to the orchestrator.
+  // The child's pill goes back to the orchestrator.
   await page
     .getByRole("region", { name: "Child thread" })
-    .getByRole("button", { name: /^Open parent/ })
+    .getByRole("button", { name: "ember" })
     .click();
   await expect(crumbs).not.toContainText("Tag the release");
   await expect(working.getByRole("button", { name: /^Write the changelog/ })).toBeVisible();

@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, test } from "vite-plus/test";
 
 import type { RemoteControlSession } from "../protocol/generated/protocol";
-import { RemoteControlSection, RemoteControlTab } from "./ClaudeRemoteControl";
+import { RemoteControlSection, RemoteControlPill } from "./ClaudeRemoteControl";
 import { ThreadDetails } from "./ThreadDetails";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -30,22 +30,23 @@ const session = (state: RemoteControlSession["state"]): RemoteControlSession => 
   state,
 });
 
-test("the composer's tab says what the session's state means for a message", () => {
-  const body = show(<RemoteControlTab session={session("offline")} />);
+test("the pill over the composer says what the session's state means for a message", () => {
+  const body = show(<RemoteControlPill session={session("offline")} />);
+  expect(body.querySelector("section")?.getAttribute("aria-label")).toBe("Claude Remote Control");
   expect(body.textContent).toBe(
-    "Remote ControlOfflineYour message is queued until the computer is backOpen in Claude",
+    "OfflineYour message is queued until the computer is backOpen in Claude",
   );
   expect(body.querySelector("a")?.getAttribute("href")).toBe("https://claude.ai/code/session_1");
   act(() => unmount());
-  expect(show(<RemoteControlTab session={session("waiting")} />).textContent).toContain(
+  expect(show(<RemoteControlPill session={session("waiting")} />).textContent).toContain(
     "Waiting for your answer in Claude",
   );
   act(() => unmount());
   // Before plxd has read it, it still says what the thread is.
-  expect(show(<RemoteControlTab />).textContent).toBe("Remote Control");
+  expect(show(<RemoteControlPill />).textContent).toBe("Remote Control");
   act(() => unmount());
-  const compact = show(<RemoteControlTab session={session("running")} compact />);
-  expect(compact.querySelector("[title]")?.getAttribute("title")).toBe(
+  const running = show(<RemoteControlPill session={session("running")} />);
+  expect(running.querySelector("[title]")?.getAttribute("title")).toBe(
     "Claude Remote Control: Working",
   );
 });

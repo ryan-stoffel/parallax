@@ -13,16 +13,44 @@ import { majorityLook, type PullRequests } from "./PullRequests";
 import { hostIcon } from "./RunTargetMenu";
 import { titleOf } from "./threads";
 
-// One of the bar's items, as tall as a new thread's pickers in the same bar.
-const item =
-  "composer-bar-item flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-body text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0";
+/**
+ * Where a thread works, each an icon and a word: its computer, then `Worktree` or `Local
+ * checkout`. In a narrow box only the icon shows, and the word stays its name (index.css).
+ */
+export function Place({ host, checkout }: { host?: Host; checkout: boolean }) {
+  const place = checkout ? t("Local checkout") : t("Worktree");
+  return (
+    <>
+      {host && (
+        <span className="composer-item" title={host.name}>
+          {hostIcon(host)}
+          <span className="composer-host truncate">{host.name}</span>
+        </span>
+      )}
+      <span className="composer-item shrink-0" title={place}>
+        {checkout ? <Folder aria-hidden /> : <FolderGit2 aria-hidden />}
+        <span className="composer-detail">{place}</span>
+      </span>
+    </>
+  );
+}
+
+/** The branch it's on, after its icon. */
+export function Branch({ name, title }: { name: string; title: string }) {
+  return (
+    <span className="composer-item composer-branch" title={title}>
+      <GitBranch aria-hidden />
+      <span className="truncate">{name}</span>
+    </span>
+  );
+}
 
 /**
- * A thread's bar under the composer (PLX-1459), as a new thread's shows where it will run: the
- * computer and checkout as icons on the left, and its branch and pull requests on the right, marked as the
- * sidebar marks them after GitHub's: the state icon of most of them in its color, then the one's
- * number, which opens in the app as the thread's other PR links do, or `+N` more, which opens them
- * all (`onOpenPrs`).
+ * Where a thread runs, under its composer (PLX-1459), as a new thread's pickers say where it will:
+ * the computer, its worktree or checkout, its branch, and its pull requests, marked as the sidebar
+ * marks them after GitHub's: the state icon of most of them in its color, then the one's number,
+ * which opens in the app as the thread's other PR links do, or `+N` more, which opens them all
+ * (`onOpenPrs`).
  * With none, Create PR once it has a commit (`canOpenPr`). Create PR runs `agent/openPr` and hands the pull request to `onPrOpened`; one that
  * fails for `gh` offers `onSetUpGithub` (PLX-423). `prs` reads each one's state for its color.
  */
@@ -50,7 +78,6 @@ export function ThreadBar({
 }) {
   const [opening, setOpening] = useState(false);
   const urls = run.pullRequests ?? [];
-  const place = run.checkout ? t("Local checkout") : t("Worktree");
   // Neutral in a pane that isn't focused, which reads no pull requests' state.
   const most = prs ? majorityLook(prs) : lookOf();
   const openPr = async () => {
@@ -70,76 +97,54 @@ export function ThreadBar({
       action: short ? { label: t("Set up GitHub"), run: onSetUpGithub } : undefined,
     });
   };
+  // As the sidebar marks them: the state icon of most of them, then the one's number or how many
+  // more.
+  const mark = (
+    <>
+      <GitHubLogo aria-hidden className="text-foreground" />
+      <span className={`flex items-center gap-0.5 tabular-nums ${most.color}`}>
+        <most.Icon aria-hidden />
+        {urls.length > 1 ? `+${urls.length - 1}` : urls[0] && `#${numberOf(urls[0])}`}
+      </span>
+    </>
+  );
+  const link = "composer-item composer-word shrink-0";
   return (
     <>
-      <span className="flex shrink-0 items-center">
-        <span className={item} role="img" aria-label={host.name} title={host.name}>
-          {hostIcon(host)}
-        </span>
-        <span className={item} role="img" aria-label={place} title={place}>
-          {run.checkout ? <Folder aria-hidden /> : <FolderGit2 aria-hidden />}
-        </span>
-      </span>
-      <span className="flex min-w-0 items-center gap-1">
-        {run.branch && (
-          <span className={item} title={t("Branch: {{branch}}", { branch: run.branch })}>
-            <GitBranch aria-hidden />
-            <span className="truncate">{run.branch}</span>
-          </span>
-        )}
-        {urls.length > 0 &&
-          (() => {
-            // As the sidebar marks them: the state icon of most of them, then the one's number or
-            // how many more.
-            const mark = (
-              <>
-                <GitHubLogo aria-hidden className="text-foreground" />
-                <span className={`flex items-center gap-0.5 tabular-nums ${most.color}`}>
-                  <most.Icon aria-hidden />
-                  {urls.length > 1 ? `+${urls.length - 1}` : `#${numberOf(urls[0]!)}`}
-                </span>
-              </>
-            );
-            return urls.length === 1 ? (
-              // The thread's pane opens a linked pull request in the app.
-              <a
-                href={urls[0]}
-                title={prs?.get(urls[0]!)?.pr?.title ?? urls[0]}
-                className={`${item} shrink-0 hover:bg-hover`}
-              >
-                {mark}
-              </a>
-            ) : (
-              <button
-                type="button"
-                aria-label={t("{{count}} pull requests", {
-                  count: urls.length,
-                  defaultValue_one: "{{count}} pull request",
-                })}
-                title={urls.map((url) => `#${numberOf(url)}`).join(", ")}
-                onClick={onOpenPrs}
-                className={`${item} shrink-0 hover:bg-hover`}
-              >
-                {mark}
-              </button>
-            );
-          })()}
-        {urls.length === 0 && canOpenPr && (
-          <button
-            type="button"
-            disabled={opening}
-            onClick={() => void openPr()}
-            className={`${item} shrink-0 enabled:hover:bg-hover enabled:hover:text-foreground disabled:opacity-60`}
-          >
-            {opening ? (
-              <LoaderCircle aria-hidden className="animate-spin" />
-            ) : (
-              <GitPullRequestArrow aria-hidden />
-            )}
-            {opening ? t("Creating PR…") : t("Create PR")}
-          </button>
-        )}
-      </span>
+      <Place host={host} checkout={!!run.checkout} />
+      {run.branch && (
+        <Branch name={run.branch} title={t("Branch: {{branch}}", { branch: run.branch })} />
+      )}
+      {urls.length === 1 && (
+        // The thread's pane opens a linked pull request in the app.
+        <a href={urls[0]} title={prs?.get(urls[0]!)?.pr?.title ?? urls[0]} className={link}>
+          {mark}
+        </a>
+      )}
+      {urls.length > 1 && (
+        <button
+          type="button"
+          aria-label={t("{{count}} pull requests", {
+            count: urls.length,
+            defaultValue_one: "{{count}} pull request",
+          })}
+          title={urls.map((url) => `#${numberOf(url)}`).join(", ")}
+          onClick={onOpenPrs}
+          className={link}
+        >
+          {mark}
+        </button>
+      )}
+      {urls.length === 0 && canOpenPr && (
+        <button type="button" disabled={opening} onClick={() => void openPr()} className={link}>
+          {opening ? (
+            <LoaderCircle aria-hidden className="animate-spin" />
+          ) : (
+            <GitPullRequestArrow aria-hidden />
+          )}
+          {opening ? t("Creating PR…") : t("Create PR")}
+        </button>
+      )}
     </>
   );
 }
