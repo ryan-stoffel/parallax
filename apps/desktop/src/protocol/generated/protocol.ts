@@ -4440,7 +4440,11 @@ export type ParallaxEvent = { "kind": "orchestrator.created",
 	/**
 	 * The new item.
 	 */
-	item: InboxItem, } | { "kind": "agent.background",
+	item: InboxItem, } | { "kind": "inbox.seen",
+	/**
+	 * The items as they now stand, oldest first.
+	 */
+	items: Array<InboxItem>, } | { "kind": "agent.background",
 	/**
 	 * The run's id.
 	 */

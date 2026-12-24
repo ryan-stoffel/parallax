@@ -40,7 +40,9 @@ Nothing in the panel starts a thread. The orchestrator does that, so the user as
 
 A thread opened from the list, or from a line, link, or request in the orchestrator's chat, opens inside the Threads tab. "Threads" over its title goes back to the list, and it has a transcript, a composer, and requests of its own. A button there opens it in the main pane as an ordinary thread, which is also how the rest of the app opens one. What the side panel's Diff, Pull requests, and Thread details show, and where Changes sends a comment, follow the thread that's open.
 
-Find, and the shortcuts that act on a chat, go to whichever of the two chats was used last.
+Find, and the shortcuts that act on a chat, go to whichever of the two chats was used last, or to the orchestrator's when the other isn't on screen. A request from a thread that isn't on screen, its tab included, is pinned in the orchestrator's chat.
+
+Opening a thread there marks its news read. What waits on the user stays unread until it's answered, and plxd marks it seen then, wherever the answer came from, and says so with `inbox.seen` ([0043](0043-project-inbox-and-autonomy.md)).
 
 ### The chat is quiet
 
@@ -52,7 +54,7 @@ The orchestrator's chat shows:
 - while a turn goes, one line that says what it's doing and for how long
 - between turns, how many threads are working and how many need the user
 
-What was left out is behind "N steps" on the answer, or behind that one line while the turn goes. An error, a file or page the agent presented, and a turn that was stopped always show. The app decides all this from the same transcript, so nothing is lost and the agent isn't told. Settings › Appearance › Chat › Quiet orchestrator chats turns it off, and ordinary threads keep their own Tool calls setting.
+What was left out is behind "N steps" on the answer, or behind that one line while the turn goes: tool calls, earlier messages, the requests the user allowed, denied, or answered, and the message plxd woke it with. An error, a file or page the agent presented, and a turn that was stopped always show. The app decides all this from the same transcript, so nothing is lost and the agent isn't told. Settings › Appearance › Chat › Quiet orchestrator chats turns it off, and ordinary threads keep their own Tool calls setting.
 
 ### The gear opens the orchestrator's settings
 

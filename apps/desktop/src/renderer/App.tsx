@@ -55,7 +55,7 @@ import {
 import { FileTabs } from "./FileEditor";
 import { FilesPanel } from "./FilesPanel";
 import { openFilesOf } from "./openFiles";
-import { useInbox } from "./Inbox";
+import { useInbox, waitsOnAnswer } from "./Inbox";
 import { PanelThread, ThreadStatus } from "./PanelThread";
 import { NewThread } from "./NewThread";
 import { DevicePanel } from "./DevicePanel";
@@ -655,8 +655,13 @@ export function App() {
   // With the threads in the orchestrator, as its sidebar row counts them.
   const inOrchestrator = useMemo(() => threadOrchestrators(threads.state), [threads.state]);
   const agents = useOrchestratorAgents(orchestrator?.id, threads.state, inOrchestrator);
-  // The thread its side panel has open, beside its own chat (0112).
-  const agentId = selection.kind === "orchestrator" ? selection.agentId : undefined;
+  // The thread its side panel has open, beside its own chat (0112), until it's deleted.
+  const agentId =
+    selection.kind === "orchestrator" &&
+    selection.agentId &&
+    (threads.loading || threads.state.runs[selection.agentId])
+      ? selection.agentId
+      : undefined;
   // Entering an orchestrator shows its inbox in the side panel.
   const orchestratorPanelKey = orchestrator ? panelKey : undefined;
   const [panelOrchestrator, setPanelOrchestrator] = useState(orchestratorPanelKey);
@@ -827,11 +832,14 @@ export function App() {
     }),
     [threadLinks, working, asked, openInPanel],
   );
+  // Whether the thread open in the side panel is on screen: its tab in front, and no Settings.
+  const [threadInFront, setThreadInFront] = useState(false);
+  const agentShown = !!agentId && sidePanelOpen && threadInFront && !settings;
   // The permission requests its threads wait on, pinned in its chat, each named and with a way to
-  // its thread (PLX-196). The one open in the side panel has its own there.
+  // its thread (PLX-196). The one on screen in the side panel has its own there.
   const childrenAsked: Asked[] = agents.runs.flatMap((run) => {
     if (!orchestrator || run.id === orchestrator.run) return [];
-    if (run.id === agentId && sidePanelOpen) return [];
+    if (run.id === agentId && agentShown) return [];
     const from = {
       label: t("Thread: {{title}}", { title: threads.state.titles[run.id] ?? titleOf(run) }),
       open: () => openAgent(run.id),
@@ -938,7 +946,7 @@ export function App() {
   // Of an orchestrator's chat and the thread's beside it, whether the thread's was used last, so
   // Find, dictation, and focus that comes back after a request go to that one.
   const [panelChat, setPanelChat] = useState(false);
-  if (panelChat && !(agentId && sidePanelOpen)) setPanelChat(false);
+  if (panelChat && !agentShown) setPanelChat(false);
   // Each open thread's agent's own subagents, as its chat reports them (PLX-382).
   const [native, setNative] = useState<Readonly<Record<string, NativeSubagent[]>>>({});
   const reportNative = useCallback(
@@ -2353,6 +2361,7 @@ export function App() {
                               <div
                                 data-focused={orchestrator && !panelChat ? "" : undefined}
                                 onFocusCapture={() => setPanelChat(false)}
+                                onPointerDownCapture={() => setPanelChat(false)}
                                 className="flex min-h-0 min-w-0 flex-1 flex-col"
                               >
                                 {mainView}
@@ -2458,9 +2467,18 @@ export function App() {
                         agent && <ThreadStatus run={agent} asks={asked.has(agentId) ? 1 : 0} />
                       }
                       shown={shown}
-                      news={inbox.items.flatMap((i) =>
-                        i.run === agentId && i.kind !== "needsYou" && !i.seenAt ? [i.id] : [],
-                      )}
+                      onShown={setThreadInFront}
+                      news={
+                        settings
+                          ? []
+                          : inbox.items.flatMap((i) =>
+                              i.run === agentId &&
+                              !i.seenAt &&
+                              !waitsOnAnswer(i, inbox.questions, asksOf(threads.state, agentId))
+                                ? [i.id]
+                                : [],
+                            )
+                      }
                       onRead={(ids) => void inbox.seen(ids)}
                       onBack={() => openAgent()}
                       onOpenMain={() => openThreadId(agentId)}
@@ -2475,6 +2493,7 @@ export function App() {
                       <div
                         data-focused={panelChat ? "" : undefined}
                         onFocusCapture={() => setPanelChat(true)}
+                        onPointerDownCapture={() => setPanelChat(true)}
                         className="flex min-h-0 min-w-0 flex-1 flex-col"
                       >
                         <AgentChat

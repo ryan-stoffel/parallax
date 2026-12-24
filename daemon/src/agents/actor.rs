@@ -57,8 +57,8 @@ use parallax_protocol::{
     AccountChoice, AccountId, AgentApprovalAnswer, AgentApprovalBy, AgentApprovalDecision,
     AgentApproveParams, AgentApproveResult, AgentBackgroundTask, AgentFailureKind, AgentOutcome,
     AgentOutputItem, AgentPermission, AgentRun, ApprovalId, DiffSummary, ErrorKind, GitStatus,
-    ImageId, InboxKind, OrchestratorSessionEnd, ParallaxEvent, PromptImage, QueueResult,
-    QueuedMessage, Role, RoleModel, RunId, ScopeId, TurnId, WakeReason,
+    ImageId, InboxItemId, InboxKind, OrchestratorSessionEnd, ParallaxEvent, PromptImage,
+    QueueResult, QueuedMessage, Role, RoleModel, RunId, ScopeId, TurnId, WakeReason,
 };
 use parallax_store::{
     QueuedRow, Run as RunRow, RunAccept, SessionModelUsage, StoredImage, Worktree,
@@ -634,6 +634,8 @@ pub(super) struct Actor {
     resumes: Resumes,
     /// The permission requests its CLIs asked (PLX-222).
     approvals: Approvals,
+    /// The inbox item each waiting request added, for a child, which is seen once it's answered.
+    approval_items: HashMap<ApprovalId, InboxItemId>,
     /// The permission requests plxd asked for computer use (PLX-897), which `agent/approve`
     /// answers here rather than in the CLI: each one's app and the `computer/ask`s waiting on it.
     computer_asks: HashMap<ApprovalId, ComputerAsk>,
@@ -707,6 +709,7 @@ impl Actor {
             wakes: Wakes::default(),
             resumes: Resumes::default(),
             approvals: Approvals::default(),
+            approval_items: HashMap::new(),
             computer_asks: HashMap::new(),
             computer_answers: HashMap::new(),
             pr_calls: HashSet::new(),
@@ -943,14 +946,14 @@ impl Actor {
     }
 
     /// Adds an item about this run to its project's inbox (PLX-401, 0043).
-    async fn inbox(&self, kind: InboxKind, text: String) {
-        crate::methods::inbox::add(&self.daemon, self.project, self.id, kind, text).await;
+    async fn inbox(&self, kind: InboxKind, text: String) -> Option<InboxItemId> {
+        crate::methods::inbox::add(&self.daemon, self.project, self.id, kind, text).await
     }
 
-    /// Adds a child's permission request for `tool` to its project's inbox as `needsYou` (0031).
-    /// An orchestrator asks in its own transcript, so its request only brings its archived thread
+    /// Adds a child's permission request `approval_id` for `tool` to its project's inbox as
+    /// `needsYou` (0031), until [`Self::resolve_approval`] marks it seen. An orchestrator asks in its own transcript, so its request only brings its archived thread
     /// back into the list (0093).
-    async fn inbox_approval(&self, tool: &str) {
+    async fn inbox_approval(&mut self, approval_id: ApprovalId, tool: &str) {
         if self.is_orchestrator() {
             let (id, reason) = (self.id, WakeReason::NeedsYou { run: self.id });
             let woken = store(&self.daemon, move |db| {
@@ -963,7 +966,9 @@ impl Actor {
         } else if self.is_child().await {
             let task = wake::task(&self.row.fields.prompt);
             let text = format!("{task}: waiting for permission to use {tool}");
-            self.inbox(InboxKind::NeedsYou, text).await;
+            if let Some(item) = self.inbox(InboxKind::NeedsYou, text).await {
+                self.approval_items.insert(approval_id, item);
+            }
         }
     }
 
@@ -2069,7 +2074,8 @@ impl Actor {
         self.approvals
             .add(request.approval_id, true, &request.input);
         self.push(convert::approval_requested(&request)).await;
-        self.inbox_approval("computer use").await;
+        self.inbox_approval(request.approval_id, "computer use")
+            .await;
         self.flush().await;
         resolution
     }
@@ -2123,6 +2129,9 @@ impl Actor {
         let item = convert::approval_resolved(approval_id, &resolution);
         if self.approvals.resolve(approval_id, resolution) {
             self.push(item).await;
+        }
+        if let Some(item) = self.approval_items.remove(&approval_id) {
+            crate::methods::inbox::settle(&self.daemon, self.project, item).await;
         }
     }
 
@@ -4084,7 +4093,8 @@ impl Actor {
                 self.approvals
                     .add(request.approval_id, offers_always, &request.input);
                 self.push(convert::approval_requested(request)).await;
-                self.inbox_approval(&request.tool_name).await;
+                self.inbox_approval(request.approval_id, &request.tool_name)
+                    .await;
             }
             Event::ApprovalWithdrawn { approval_id } => {
                 let withdrawn = ended(AgentApprovalDecision::Withdrawn, AgentApprovalBy::Agent);

@@ -12,6 +12,7 @@ import type {
   Question,
 } from "../protocol/generated/protocol";
 import { useOrchestratorContext } from "./ContextPanel";
+import { useInbox, waitsOnAnswer } from "./Inbox";
 import { ThreadsPanel, waitingCount } from "./ThreadsPanel";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -169,6 +170,59 @@ test("the tab lists each child under what the user does about it, with the finis
   await click(button("unread"));
   expect(onOpen).toHaveBeenCalledWith("unread");
   expect(seen).toHaveBeenCalledWith(["i-4"]);
+});
+
+test("opening a thread reads what only had to be looked at, not what still waits on an answer", () => {
+  const landing = item("l", "a", "needsYou", "a: conflicts with the integration branch again");
+  const asked = item("q", "a", "needsYou", 'a: asks "Which?", went on assuming "This."');
+  const question = { id: "q-1", run: "a", question: "Which?", status: "escalated" } as Question;
+  expect(waitsOnAnswer(landing, [], 0)).toBe(false);
+  expect(waitsOnAnswer(landing, [], 1)).toBe(true);
+  expect(waitsOnAnswer(asked, [], 0)).toBe(true);
+  expect(waitsOnAnswer(asked, [question], 0)).toBe(true);
+  expect(waitsOnAnswer(asked, [{ ...question, status: "answered" }], 0)).toBe(false);
+  expect(waitsOnAnswer(item("d", "a", "done", "a: done"), [], 1)).toBe(false);
+});
+
+test("an item plxd or another window marks seen is read here too", async () => {
+  let listener: (message: SubscriptionMessage) => void = () => {};
+  window.parallax = {
+    platform: "darwin",
+    request: async () => ({
+      result: {
+        items: [item("i-1", "a", "needsYou", "a: waiting"), item("i-2", "a", "done", "a")],
+      },
+    }),
+    subscribe: (_host: string, _params: unknown, heard: typeof listener) => {
+      listener = heard;
+      return () => {};
+    },
+    connectionState: async () => ({ status: "connected" }),
+    onConnectionState: () => () => {},
+  } as unknown as ParallaxBridge;
+  function Unread() {
+    const inbox = useInbox("local", "o-1", true, false);
+    return inbox.items
+      .filter((i) => !i.seenAt)
+      .map((i) => i.id)
+      .join(" ");
+  }
+  await render(<Unread />);
+  expect(document.body.textContent).toBe("i-1 i-2");
+  const seen = { ...item("i-1", "a", "needsYou", "a: waiting"), seenAt: at };
+  await act(async () =>
+    listener({
+      type: "event",
+      event: {
+        subscription: "s",
+        seq: 9,
+        time: at,
+        project: "o-1",
+        event: { kind: "inbox.seen", items: [seen] },
+      },
+    }),
+  );
+  expect(document.body.textContent).toBe("i-2");
 });
 
 test("search and the filter narrow the list, opening every group, and Clear brings it back", async () => {

@@ -1727,7 +1727,7 @@ function promptsOf(view: readonly ViewRow[], sent: ReadonlyMap<string, SentMessa
   const prompts: Prompt[] = [];
   let last: Prompt | undefined;
   view.forEach((row, index) => {
-    if (row.kind === "user" && notTheUsers(row)) last = undefined;
+    if (row.kind === "news" || (row.kind === "user" && notTheUsers(row))) last = undefined;
     else if (row.kind === "user" || row.kind === "pending") {
       const said = row.text ?? (row.kind === "user" && row.turnId && sent.get(row.turnId)?.text);
       const text = said ? plainText(said) : "";

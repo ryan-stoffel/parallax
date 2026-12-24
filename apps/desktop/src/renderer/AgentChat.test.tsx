@@ -1009,6 +1009,29 @@ test("until its transcript loads, only a chat that just started shows its first 
   expect(musingRow()!.textContent).toBe("Working");
 });
 
+test("the prompt rail leaves a wake-up's answer out of the prompt before it, in a quiet chat too", async () => {
+  window.parallax = {
+    connectionState: async () => ({ status: "connecting" as const }),
+    onConnectionState: () => () => {},
+  } as Partial<ParallaxBridge> as ParallaxBridge;
+  const woke = "- Run 0190a000-0000-7000-8000-00000000000a (Tag it): completed. It has";
+  const rows: Item[] = [
+    { kind: "user", key: "p", text: "Plan it" },
+    { kind: "assistant", key: "a1", text: "Planned" },
+    { kind: "user", key: "n", text: "And the notes" },
+    { kind: "assistant", key: "a2", text: "Noted" },
+    { kind: "user", key: "w", text: woke, wake: true },
+    { kind: "assistant", key: "a3", text: "The tag is ready" },
+  ];
+  render(<TranscriptView rows={rows} sent={new Map()} live={false} orchestrator />);
+  await settle();
+  expect(document.querySelector('section[aria-label="Thread updates"]')).not.toBeNull();
+  const rail = document.querySelector('nav[aria-label="Prompts"]')!;
+  await act(async () => rail.querySelectorAll("button")[1]!.focus());
+  expect(rail.parentElement!.textContent).toContain("Noted");
+  expect(rail.parentElement!.textContent).not.toContain("The tag is ready");
+});
+
 test("in a fork, only a turn that ended past the copied history offers Fork, at that turn", async () => {
   window.parallax = {
     connectionState: async () => ({ status: "connecting" as const }),

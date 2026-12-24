@@ -18,7 +18,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { msg } from "../i18n";
 import type { AgentRun, InboxItem, Orchestrator, Question } from "../protocol/generated/protocol";
-import { questionOf, type InboxView } from "./Inbox";
+import { questionOf, waitsOnAnswer, type InboxView } from "./Inbox";
 import { dayLabel, locale } from "./locale";
 import { notify } from "./notifications";
 import type { OrchestratorAgentsView } from "./OrchestratorAgents";
@@ -105,7 +105,10 @@ export function ThreadsPanel({
 
   const open = (row: Row) => {
     onOpen(row.run.id);
-    const read = row.unread.filter((i) => i.kind !== "needsYou").map((i) => i.id);
+    const asks = row.approval ? 1 : 0;
+    const read = row.unread
+      .filter((i) => !waitsOnAnswer(i, inbox.questions, asks))
+      .map((i) => i.id);
     if (read.length) void inbox.seen(read);
   };
   const answer = (row: Row) => (text: string) =>

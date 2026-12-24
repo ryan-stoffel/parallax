@@ -1,20 +1,23 @@
 //! An orchestrator's inbox end to end (PLX-401, decision 0043): each source adds its item and
-//! appends `inbox.added`, and `inbox/list` and `inbox/seen` read and mark them.
+//! appends `inbox.added`, `inbox/list` and `inbox/seen` read and mark them, and `inbox.seen` follows
+//! each one marked.
 
 use std::sync::{Arc, Mutex};
 
 use parallax_protocol::methods::{
-    AgentStart, InboxList, InboxSeen, OrchestratorList, OrchestratorStart,
+    AgentApprove, AgentStart, InboxList, InboxSeen, OrchestratorList, OrchestratorStart,
 };
 use parallax_protocol::{
-    AgentStartParams, AgentStatus, ErrorKind, InboxItem, InboxKind, InboxListParams,
-    InboxSeenParams, OrchestratorListParams, OrchestratorThreadId, ParallaxEvent, ScopeId,
+    AgentApprovalAnswer, AgentStartParams, AgentStatus, ErrorKind, InboxItem, InboxKind,
+    InboxListParams, InboxSeenParams, OrchestratorListParams, OrchestratorThreadId, ParallaxEvent,
+    ScopeId,
 };
 use parallax_store::WakeState;
 use plxd::backend::fake::Step;
 use plxd::paths::DataDir;
 
 use crate::agents::{Conn, Host, end_turn, fake, init, start_params, subscribe, until, updated_to};
+use crate::approvals::{answer, asking, bash, requested};
 use crate::orchestrator::{nth_launch, orchestrator_launches, roles, spawn};
 use crate::support::{kind, temp_dir};
 
@@ -38,6 +41,20 @@ pub(crate) async fn added(client: &mut Conn, orchestrator: ScopeId) -> InboxItem
         unreachable!();
     };
     item.clone()
+}
+
+/// The next `inbox.seen`'s items, checked to be on `orchestrator`'s events.
+async fn marked(client: &mut Conn, orchestrator: ScopeId) -> Vec<InboxItem> {
+    let events = until(client, |event| {
+        matches!(event.event, ParallaxEvent::InboxSeen { .. })
+    })
+    .await;
+    let event = events.last().unwrap();
+    assert_eq!(event.project, Some(orchestrator));
+    let ParallaxEvent::InboxSeen { items } = &event.event else {
+        unreachable!();
+    };
+    items.clone()
 }
 
 async fn list(client: &mut Conn, orchestrator: ScopeId) -> Vec<InboxItem> {
@@ -92,6 +109,7 @@ async fn a_child_finishing_adds_done_with_its_diff_stats_and_seen_marks_it() {
         .unwrap()
         .items;
     let seen_at = seen[0].seen_at.expect("marked seen");
+    assert_eq!(marked(&mut client, orchestrator.id).await, seen);
     let again = client
         .call::<InboxSeen>(InboxSeenParams {
             orchestrator: orchestrator.id,
@@ -110,6 +128,43 @@ async fn a_child_finishing_adds_done_with_its_diff_stats_and_seen_marks_it() {
         .await
         .unwrap_err();
     assert_eq!(kind(&unknown), ErrorKind::OrchestratorNotFound);
+    host.server.stop().await;
+}
+
+/// A child's permission request asks the user only until it's answered: its item is then seen, with
+/// no client marking it, and the item that says it finished stays unread (PLX-1765).
+#[tokio::test]
+async fn answering_a_childs_permission_request_marks_its_item_seen() {
+    let host = Host::start(temp_dir(), fake(asking(bash())));
+    let (mut client, orchestrator) = host.orchestrator_client().await;
+    let params = AgentStartParams {
+        approvals: true,
+        ..child(orchestrator.id, "Run the tests")
+    };
+    let run_id = params.run_id;
+    client.call::<AgentStart>(params).await.unwrap();
+    // The item is logged at once, and the request with the output that's flushed after it.
+    let asked = added(&mut client, orchestrator.id).await;
+    assert_eq!(asked.kind, InboxKind::NeedsYou);
+    assert_eq!(asked.seen_at, None);
+    let events = until(&mut client, |event| !requested(event).is_empty()).await;
+    let approval_id = events.iter().flat_map(requested).next().unwrap();
+
+    client
+        .call::<AgentApprove>(answer(run_id, approval_id, AgentApprovalAnswer::Allow))
+        .await
+        .unwrap();
+    let seen = marked(&mut client, orchestrator.id).await;
+    let ids: Vec<_> = seen.iter().map(|item| item.id).collect();
+    assert_eq!(ids, [asked.id]);
+    assert!(seen[0].seen_at.is_some());
+    let done = added(&mut client, orchestrator.id).await;
+    assert_eq!(done.kind, InboxKind::Done);
+    assert_eq!(done.seen_at, None);
+    assert_eq!(
+        list(&mut client, orchestrator.id).await,
+        [seen[0].clone(), done]
+    );
     host.server.stop().await;
 }
 

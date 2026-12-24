@@ -1,7 +1,7 @@
 //! An orchestrator's inbox (PLX-401, decision 0043), behind the `inbox` capability: what its
 //! children did while the user was away, built from the events plxd handles. `inbox/list` lists it,
-//! `inbox/seen` marks items read, and each new item appends `inbox.added` to the orchestrator's
-//! events.
+//! `inbox/seen` marks items read, and the orchestrator's events get `inbox.added` for each new item
+//! and `inbox.seen` for those marked.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};

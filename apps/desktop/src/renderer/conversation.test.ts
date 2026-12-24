@@ -104,6 +104,34 @@ test("a going turn shows its newest message and ends with what it's doing", () =
   const request = { kind: "approval", key: "ask-first", request: {} } as Item;
   expect(shape(conversation([ask, request], true).rows)).toEqual(["user ask", "doing doing"]);
   expect(doing([ask, request])).not.toHaveProperty("doing");
+  // So it does with a call beside the request still going, and while it waits for a secret.
+  expect(doing([ask, request, call("ls", "Bash", { status: undefined })])).not.toHaveProperty(
+    "doing",
+  );
+  const secret = { kind: "secret", key: "token", request: {} } as Item;
+  expect(doing([ask, secret])).not.toHaveProperty("doing");
+  const compacting = { kind: "compaction", key: "compact", done: false } as Item;
+  expect(doing([ask, compacting])).toMatchObject({ doing: { label: "Compacting context" } });
+});
+
+test("what the user allowed, denied, or answered is a step of its turn", () => {
+  const answered = (key: string, more: object) =>
+    ({ kind: "approval", key, request: {}, resolved: { by: "user", ...more } }) as Item;
+  const rows = [
+    user("ask"),
+    answered("deny", { decision: "denied" }),
+    answered("which", { decision: "allowed", answers: ["v2"] }),
+    said("answer"),
+  ];
+  const folded = conversation(rows, false);
+  expect(shape(folded.rows)).toEqual(["user ask", "assistant answer"]);
+  expect(folded.steps.get("answer")).toMatchObject({ count: 2 });
+  expect(shape(conversation(rows, false, new Set(["turn:ask"])).rows)).toEqual([
+    "user ask",
+    "approval deny",
+    "approval which",
+    "assistant answer",
+  ]);
 });
 
 test("a turn that failed or stopped says so, and keeps its steps within reach", () => {
@@ -116,6 +144,23 @@ test("a turn that failed or stopped says so, and keeps its steps within reach", 
     false,
   );
   expect(shape(rows)).toEqual(["user ask", "end end", "steps turn:ask:steps"]);
+  // An answer the stop cut off has no line of its own to offer them on.
+  const cut = conversation(
+    [
+      user("ask"),
+      call("read", "Read"),
+      said("half", "half", true),
+      { kind: "end", key: "end", outcome: { status: "cancelled" } } as Item,
+    ],
+    false,
+  );
+  expect(shape(cut.rows)).toEqual([
+    "user ask",
+    "assistant half",
+    "end end",
+    "steps turn:ask:steps",
+  ]);
+  expect(cut.steps.size).toBe(0);
 });
 
 test("a wake-up reads as its threads' news, in the words plxd sends", () => {
@@ -133,13 +178,30 @@ test("a wake-up reads as its threads' news, in the words plxd sends", () => {
     { run: b, what: "asked" },
   ]);
   const wake = user("wake", { text: message, wake: true, turnId: "t2" });
-  expect(shape(conversation([wake, said("Merged.")], false).rows)).toEqual([
-    "news wake",
+  const woken = conversation([wake, said("Merged.")], false);
+  expect(shape(woken.rows)).toEqual(["news wake", "assistant Merged."]);
+  // All plxd said, such as why one failed, is a step away.
+  expect(woken.steps.get("Merged.")).toMatchObject({ count: 1 });
+  expect(shape(conversation([wake, said("Merged.")], false, new Set(["turn:wake"])).rows)).toEqual([
+    "user wake",
     "assistant Merged.",
   ]);
   // One that only carries memory proposals names no thread, so it stays the message it was.
   const memory = user("wake", { text: "Parallax, not the user: a proposal", wake: true });
   expect(shape(conversation([memory], false).rows)).toEqual(["user wake"]);
+});
+
+test.each([
+  ["(Fix PLX-12 (daemon) failed login shows blank): completed. It has committed", "finished"],
+  ["(Search (palette) stopped working): completed, saying: ok", "finished"],
+  ["(Look into (ci): completed runs vanish): failed: no runner", "failed"],
+  ["(Fix it) on devbox:2222: completed. Read it with thread_read", "finished"],
+  ["(Fix it) on devbox reached a terminal state: failed: boom. Use task_status", "failed"],
+  ["(Fix it): failed (rateLimit): try later. It has", "failed"],
+  ["(Fix it): interrupted when plxd stopped; thread_send resumes it. It has", "stopped"],
+  ["(Fix it): started.", "started"],
+])("a wake-up's %s is news that it %s", (said, what) => {
+  expect(newsOf(`- Run ${a} ${said}`)).toEqual([{ run: a, what }]);
 });
 
 test("threads are read from each tool that starts them, and none from a failed or cut answer", () => {

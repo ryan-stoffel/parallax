@@ -1,6 +1,6 @@
 import { t } from "i18next";
 import { ChevronRight, GitBranch, PanelLeftOpen } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, type ReactNode } from "react";
 
 import type { AgentRun } from "../protocol/generated/protocol";
 import { shortBranch } from "./attention";
@@ -11,12 +11,14 @@ import { IconButton } from "./ui";
 /**
  * One of an orchestrator's threads, open in its Threads tab beside the orchestrator's own chat
  * (0112): Threads, which goes back to the list, then the thread's title and what can be done with
- * it, over its chat. `shown` says whether it's on screen, which its news is read by.
+ * it, over its chat. `shown` says whether its tab is in front, which `onShown` passes on, and
+ * `news` is read while it is.
  */
 export function PanelThread({
   title,
   status,
   shown,
+  onShown,
   news,
   onRead,
   onBack,
@@ -29,7 +31,9 @@ export function PanelThread({
   /** How it stands and what it works on, on a line under its title. */
   status?: ReactNode;
   shown: boolean;
-  /** Its unread inbox items, read while it's on screen. */
+  /** Told whether its tab is in front, before it draws, and that it isn't once it closes. */
+  onShown: (shown: boolean) => void;
+  /** Its unread inbox items, read while it's in front; none while something covers it. */
   news: readonly string[];
   onRead: (ids: string[]) => void;
   onBack: () => void;
@@ -41,6 +45,10 @@ export function PanelThread({
   children: ReactNode;
 }) {
   const keys = useShortcutLabel("parentThread");
+  useLayoutEffect(() => {
+    onShown(shown);
+    return () => onShown(false);
+  }, [shown, onShown]);
   const unread = shown ? news.join(" ") : "";
   useEffect(() => {
     if (unread) onRead(unread.split(" "));

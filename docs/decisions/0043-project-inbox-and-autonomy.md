@@ -14,7 +14,7 @@ With ten threads, the user reads every chat, answers every question, and remembe
 
 ### The inbox
 
-- plxd keeps a Project's inbox in the store: each item has a kind, the child run it's about, a line of text, a time, and `seenAt` (0033's read model). `inbox/list {project}` lists them, `inbox/seen` marks them read, and each new one appends `inbox.added` to the Project's events.
+- plxd keeps a Project's inbox in the store: each item has a kind, the child run it's about, a line of text, a time, and `seenAt` (0033's read model). `inbox/list {project}` lists them, `inbox/seen` marks them read, and each new one appends `inbox.added` to the Project's events. Marking items read appends `inbox.seen` with them, so every connected app agrees, and answering a child's permission request marks its item read.
 - Items are built from events plxd already handles, not by the coordinator rereading transcripts:
 
 | Kind | Added when |

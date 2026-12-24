@@ -214,9 +214,12 @@ export function DoingRow({
       <TraceIcon>
         {value.waits ? <MessageCircleQuestion className="text-warning" /> : <WorkingMark />}
       </TraceIcon>
-      <span key={key} className="rise-in flex min-w-0 items-center gap-1.5">
-        <TraceTitle className="shrink-0">{value.label}</TraceTitle>
-        {value.detail && <span className="truncate text-faint-foreground">{value.detail}</span>}
+      {/* Read out as it changes, apart from the clock beside it, which changes every second. */}
+      <span role={steps.count === 0 ? "status" : undefined} className="flex min-w-0">
+        <span key={key} className="rise-in flex min-w-0 items-center gap-1.5">
+          <TraceTitle className="shrink-0">{value.label}</TraceTitle>
+          {value.detail && <span className="truncate text-faint-foreground">{value.detail}</span>}
+        </span>
       </span>
       {row.since && <Elapsed since={row.since} />}
       {steps.count > 0 && (
@@ -227,7 +230,7 @@ export function DoingRow({
       )}
     </TraceLine>
   );
-  if (steps.count === 0) return <p role="status">{line}</p>;
+  if (steps.count === 0) return <div>{line}</div>;
   return (
     <button
       type="button"

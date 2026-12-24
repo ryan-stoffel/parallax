@@ -77,5 +77,28 @@
         }
       ]
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "events/event",
+    "params": {
+      "subscription": "01a0f755-f5e8-74c2-993d-c1660d1cd77c",
+      "seq": 9,
+      "time": "2026-10-03T12:11:00Z",
+      "project": "01a0f755-f200-74dd-8cfc-06d0b225c5e0",
+      "event": {
+        "kind": "inbox.seen",
+        "items": [
+          {
+            "id": "01a0f755-f5e8-74c2-993d-c1660d1cd781",
+            "kind": "needsYou",
+            "run": "01a0f755-f200-74dd-8cfc-06d0b225c5e2",
+            "text": "Add rate limits: waiting for permission to use Bash",
+            "createdAt": "2026-10-03T12:10:00Z",
+            "seenAt": "2026-10-03T12:11:00Z"
+          }
+        ]
+      }
+    }
   }
 ]

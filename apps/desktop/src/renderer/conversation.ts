@@ -43,6 +43,10 @@ const asides = new Set(["notice", "session", "modelSwitch", "epoch"]);
 const is = <K extends Item["kind"]>(row: Row, kind: K): row is Extract<Item, { kind: K }> =>
   row.kind === kind;
 
+// A request still open waits over the composer, and once it's answered it's a step.
+const waiting = (row: Row) =>
+  (is(row, "approval") && !row.resolved) || (is(row, "secret") && !row.status);
+
 const text = (value: JsonValue | undefined) =>
   typeof value === "string" && value ? value : undefined;
 
@@ -76,8 +80,12 @@ const told: Partial<Record<string, News>> = {
   completed: "finished",
   failed: "failed",
   started: "started",
-  asked: "asked",
+  "asked question": "asked",
 };
+// How a thread stands, after its task, which is in brackets and may hold more of them, and words
+// such as "failed" too: so the first bracket followed by one of plxd's endings, whole.
+const stands =
+  /\)(?: (asked question) |(?: on .*?)?(?: reached a terminal state)?: (completed|failed|started|cancelled|interrupted|stopped)(?=[,.:]| \(| when plxd |$))/;
 
 /** What a wake-up's lines say each thread did last, in the words of plxd's `wake.rs`. */
 export function newsOf(message: string | null): NamedThread[] {
@@ -85,13 +93,9 @@ export function newsOf(message: string | null): NamedThread[] {
   for (const said of (message ?? "").split("\n")) {
     const [, run, rest = ""] = line.exec(said) ?? [];
     if (!run) continue;
-    // How it stands comes first after its task, which is in brackets and may hold more of them.
-    const word =
-      /\)(?: on [^:]*?)?(?: reached a terminal state)?:? (completed|failed|started|asked|cancelled|interrupted|stopped)\b/.exec(
-        rest,
-      )?.[1];
+    const [, asked, ended] = stands.exec(rest) ?? [];
     news.delete(run);
-    news.set(run, told[word ?? ""] ?? "stopped");
+    news.set(run, told[asked ?? ended ?? ""] ?? "stopped");
   }
   return [...news].map(([run, what]) => ({ run, what }));
 }
@@ -131,8 +135,14 @@ function turnRows<R extends Row>(
   const answer = turn.findLast((row) => row.kind === "assistant");
   const threads = turn.flatMap(startedBy);
   const starts = turn.find((row) => startedBy(row).length > 0);
+  const news = is(first, "user") && first.wake ? newsOf(first.text) : [];
+  // The message its news is drawn from is a step too, with all plxd said in it.
   const hidden = turn.filter(
-    (row) => steps.has(row.kind) || (row.kind === "assistant" && row !== answer),
+    (row) =>
+      steps.has(row.kind) ||
+      (row.kind === "assistant" && row !== answer) ||
+      (is(row, "approval") && !!row.resolved) ||
+      (row === first && news.length > 0),
   );
   const own: TurnSteps = {
     turn: `turn:${first.key}`,
@@ -141,16 +151,15 @@ function turnRows<R extends Row>(
   };
   const out: (Item | R | Work | ConversationRow)[] = [];
   if (prompted) {
-    const news = is(first, "user") && first.wake ? newsOf(first.text) : [];
-    if (is(first, "user") && news.length)
+    if (is(first, "user") && news.length && !own.open)
       out.push({ kind: "news", key: first.key, turnId: first.turnId, threads: news, at: first.at });
     else out.push(first);
   }
   const body = (prompted ? turn.slice(1) : turn).filter(
     (row) =>
-      // A turn's end says something only when it didn't finish, and a request waits over the
-      // composer until it's answered.
-      row.kind !== "approval" && !(is(row, "end") && row.outcome.status === "completed"),
+      // A turn's end says something only when it didn't finish.
+      !(is(row, "approval") && waiting(row)) &&
+      !(is(row, "end") && row.outcome.status === "completed"),
   );
   if (own.open) out.push(...groupWork(body));
   else
@@ -161,7 +170,7 @@ function turnRows<R extends Row>(
     }
   if (going) {
     const last = turn.findLast((row) => !asides.has(row.kind));
-    const waits = !!last && is(last, "approval") && !last.resolved;
+    const waits = turn.some(waiting);
     out.push({
       kind: "doing",
       key: "doing",
@@ -170,7 +179,8 @@ function turnRows<R extends Row>(
       since: is(first, "user") ? first.at : undefined,
     });
   } else if (hidden.length) {
-    if (answer) left.set(answer.key, own);
+    // An answer cut off by a stop has no line to offer them on.
+    if (answer && !(is(answer, "assistant") && answer.partial)) left.set(answer.key, own);
     else out.push({ kind: "steps", key: `${own.turn}:steps`, steps: own, at: turn.at(-1)!.at });
   }
   return out;
@@ -180,5 +190,6 @@ function turnRows<R extends Row>(
 function doingOf(last: Row | undefined): Activity {
   if (last && is(last, "tool") && !last.status) return activity(last);
   if (last && is(last, "assistant") && last.partial) return { label: t("Writing") };
+  if (last && is(last, "compaction") && !last.done) return { label: t("Compacting context") };
   return { label: t("Thinking") };
 }

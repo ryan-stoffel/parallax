@@ -14,6 +14,7 @@ import type {
 import type {
   AgentOutputItem,
   AgentRun,
+  InboxItem,
   LoggedEvent,
   Orchestrator,
   Repo,
@@ -146,6 +147,7 @@ beforeEach(() => {
     onConnectNotice: () => () => {},
     onRelayUsage: () => () => {},
     platform: "darwin",
+    command: async () => ({ state: "unavailable", path: "", onPath: true }),
     setThemeSource: vi.fn(),
     connectionState: async (hostId) =>
       states[hostId] ?? { status: "connected", plxd: "0.1.0", protocol: 1, capabilities },
@@ -688,8 +690,13 @@ async function openEmberAsking(
   orchestratorRun: AgentRun | undefined,
   runs: AgentRun[],
   items: Record<string, AgentOutputItem[]>,
+  more: string[] = [],
 ) {
-  capabilities = { orchestrator: {}, approvals: {} };
+  capabilities = {
+    orchestrator: {},
+    approvals: {},
+    ...Object.fromEntries(more.map((name) => [name, {}])),
+  };
   const all = [...(orchestratorRun ? [orchestratorRun] : []), ...runs];
   answers["orchestrator/list"] = () => ({
     result: {
@@ -879,6 +886,18 @@ test("a child's request is pinned in the orchestrator's chat by name, its row sa
   const own = open.querySelector('section[aria-label="Approval requests"]')!;
   expect(own.textContent).toContain("git tag v1.2.0");
   expect(own.textContent).not.toContain("Thread:");
+  // Find and the focus after a request go to the chat used last, while it's on screen.
+  const focused = () => document.querySelector("[data-focused]")?.closest("#side-panel");
+  await act(async () =>
+    open.querySelector('[role="log"]')!.dispatchEvent(new Event("pointerdown", { bubbles: true })),
+  );
+  expect(focused()).not.toBeNull();
+  // Behind another tab, its request is pinned in the orchestrator's chat again.
+  await click(document.querySelector("#side-panel-tab-K"));
+  expect(focused()).toBeNull();
+  expect(pinned()!.textContent).toContain("Thread: Write the docs");
+  await click(document.querySelector("#side-panel-tab-O"));
+  expect(pinned()).toBeNull();
   await click(open.querySelector('[aria-label="Breadcrumb"] button'));
   expect(panelThread("Write the docs")).toBeNull();
 
@@ -902,6 +921,59 @@ test("a child's request is pinned in the orchestrator's chat by name, its row sa
     }),
   );
   expect(threadRow("Write the docs")!.textContent).not.toContain("Wants to run");
+
+  // Deleted while it's open, as from another window, it gives way to the list, without its row.
+  await click(threadRow("Write the docs"));
+  expect(panelThread("Write the docs")).not.toBeNull();
+  await act(async () =>
+    deliver({
+      type: "event",
+      event: {
+        subscription: "s",
+        seq: 11,
+        time: "",
+        event: { kind: "thread.deleted", runId: docs.id, repo: parallax.id },
+      },
+    }),
+  );
+  expect(panelThread("Write the docs")).toBeNull();
+  expect(document.querySelector('#side-panel [role="searchbox"]')).not.toBeNull();
+  expect(threadRow("Write the docs")).toBeUndefined();
+});
+
+test("a thread open in the side panel is read while it's in front, not with Settings over it", async () => {
+  const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
+  const items: InboxItem[] = [];
+  answers["inbox/list"] = () => ({ result: { items, seq: 7 } });
+  answers["inbox/seen"] = () => ({ result: { items: [] } });
+  await openEmberAsking(orchestratorRun(orchestratorRunId, "Plan the release"), [docs], {}, [
+    "inbox",
+  ]);
+  await click(threadRow("Write the docs"));
+  const finish = (id: string, seq: number) =>
+    act(async () =>
+      deliver({
+        type: "event",
+        event: {
+          subscription: "s",
+          seq,
+          time: "",
+          project: "p-ember",
+          event: {
+            kind: "inbox.added",
+            item: { id, run: docs.id, kind: "done", text: "Write the docs: done", createdAt: "" },
+          },
+        },
+      }),
+    );
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", code: "Comma", metaKey: true })),
+  );
+  await settle();
+  await finish("i-1", 10);
+  expect(calls("inbox/seen")).toEqual([]);
+  await click(document.querySelector('[aria-label="Close settings"]'));
+  expect(calls("inbox/seen")).toEqual([{ orchestrator: "p-ember", items: ["i-1"] }]);
 });
 
 // The sidebar's orchestrators section (PLX-340).
