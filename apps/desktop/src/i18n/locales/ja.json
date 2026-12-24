@@ -4809,7 +4809,7 @@
   "Which theme shows. System follows your phone.": "表示するテーマ。「システム」はスマートフォンの設定に従います。",
   "Whichever branch the repository's checkout has out.": "リポジトリのチェックアウトで現在使われているブランチ。",
   "Whichever the repository lists first.": "リポジトリの一覧で先頭にあるもの。",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "スレッドの作業中は「アーカイブ済み」の上の「作業中」に表示します。オフの場合はリスト内に残します。",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "スレッドの作業中は「アーカイブ済み」の上の「作業中」に表示します。オフの場合はリスト内に残します。オーケストレーターは常にリスト内に残ります。",
   "While an agent runs, Enter queues the message for its next turn.": "エージェントの実行中は、Enterでメッセージを次のターン用のキューに追加します。",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "このスレッドの作業中、Parallaxはアプリのウインドウを表示し、その中でクリック、入力、スクロールできます。ポインタとキーボードはあなたのものです。",
   "Who answers a new orchestrator's questions": "新しいオーケストレーターの質問に誰が回答するか",

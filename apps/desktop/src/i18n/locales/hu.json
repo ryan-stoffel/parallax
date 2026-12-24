@@ -4999,7 +4999,7 @@
   "Which theme shows. System follows your phone.": "Melyik téma látszik. A Rendszer a telefonját követi.",
   "Whichever branch the repository's checkout has out.": "Amelyik ág ki van véve az adattár példányában.",
   "Whichever the repository lists first.": "Amelyiket az adattár elsőként listázza.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Amíg egy szál dolgozik, a Dolgozik alatt listázza, az Archiváltak felett. Kikapcsolva a listában marad.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Amíg egy szál dolgozik, a Dolgozik alatt listázza, az Archiváltak felett. Kikapcsolva a listában marad. Az orkesztrátorok mindig a listában maradnak.",
   "While an agent runs, Enter queues the message for its next turn.": "Amíg egy ügynök fut, az Enter a következő körére állítja sorba az üzenetet.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Amíg ez a szál dolgozik, a Parallax láthatja az alkalmazás ablakát, és kattinthat, gépelhet és görgethet benne. A mutató és a billentyűzet az Öné marad.",
   "Who answers a new orchestrator's questions": "Ki válaszol az új orkesztrátor kérdéseire",

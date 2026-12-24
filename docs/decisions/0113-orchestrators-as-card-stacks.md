@@ -12,7 +12,7 @@ An orchestrator's row looked like any thread's (0093), so the sidebar didn't sho
 
 ### What the cards count
 
-An orchestrator's row is a card, with the edge of one more card under it for each of its **open** threads: those waiting on the user, working, or finished or failed with news the user hasn't read. These are the groups its Threads tab lists above Earlier (0112), so the two always agree. A thread leaves the pile when it's read, not when it finishes, since a finished one is what the user has something to do about.
+An orchestrator's row is a card, with the edge of one more card under it for each of its **open** threads: those waiting on the user (a question, a permission, or a secret), working, or finished or failed with news the user hasn't read. These are the groups its Threads tab lists above Earlier (0112), so the two always agree. A thread leaves the pile when it's read, not when it finishes, since a finished one is what the user has something to do about.
 
 At most four edges show, two on a compact row. Past that nobody counts them, and the card's own line has the number. An archived orchestrator has none.
 
@@ -29,7 +29,7 @@ Under the name is one line: the most urgent thing, then the next if it fits.
 | Only finished threads to read | 2 threads to review |
 | Nothing going on | its repository, and its age at the end of the name's line |
 
-A snooze's end or a usage limit's reset comes before all but a request. The line never says that no threads are doing something. Its branch, computer, and account moved to the card that shows on hover, which also names up to five open threads.
+A snooze's end or a usage limit's reset comes before all but a request. The line never says that no threads are doing something. Everything else that goes by a row's state goes by its card's: the counts of what needs the user, the jump to the next one, a folded group's dot, waking from a snooze, and auto-archive. Its branch, computer, and account moved to the card that shows on hover, which also names up to five open threads.
 
 ### It keeps its place
 
@@ -39,7 +39,7 @@ An orchestrator at work stays in the list. With the Working section on, other wo
 
 ### The sidebar knows what's unread
 
-Read state is an orchestrator's inbox (0043), which the app loaded only for the open one. The shell's snapshot now has `unread`, every orchestrator's unseen inbox items, and the app keeps it current from the `inbox.added` and `inbox.seen` events. A plxd without it sends no `unread`. Then the stack counts only threads at work or waiting for a permission, never a guess.
+Read state is an orchestrator's inbox (0043), which the app loaded only for the open one. The shell's snapshot now has `unread`, every orchestrator's unseen inbox items, and the app keeps it current from the `inbox.added` and `inbox.seen` events. A plxd without it sends no `unread`. Then the stack counts only threads at work or waiting for a permission or a secret, never a guess. Once that plxd is updated, the app asks it for a fresh snapshot, whatever it could replay.
 
 ## Rejected
 

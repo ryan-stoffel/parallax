@@ -239,14 +239,16 @@ type Subscription = {
 /**
  * An `orchestration/subscribeShell` or `subscribeThread` (0059): a snapshot, then its events. A
  * reconnect or a resync subscribes again after the last `seq` delivered, which plxd answers by
- * replaying a short gap or with a fresh snapshot.
+ * replaying a short gap or with a fresh snapshot. A plxd updated meanwhile sends a fresh one, since
+ * its snapshots may hold what the last one's didn't, such as `unread` (0113).
  */
 type Watch = {
   params: WatchParams;
   listener: (message: WatchMessage) => void;
-  /** The last `seq` delivered, in log `logId`. */
+  /** The last `seq` delivered, in log `logId`, by a plxd of version `plxd`. */
   seq?: number;
   logId?: LogId;
+  plxd?: string;
   /** plxd's id for it on the current connection. */
   id?: SubscriptionId;
 };
@@ -267,6 +269,8 @@ export class Connection {
   private child?: ChildProcessWithoutNullStreams;
   private client?: RpcClient;
   private logId?: LogId;
+  /** The version of the plxd it's connected to, or was last. */
+  private plxd?: string;
   /** plxd is from before 0093, so requests and answers go through `legacyNames`. */
   private legacy = false;
   private failures = 0;
@@ -717,6 +721,7 @@ export class Connection {
     this.pipelining = false;
     client.maxFrameBytes = Math.min(MAX_FRAME_BYTES, result.maxFrameBytes);
     this.logId = result.logId;
+    this.plxd = result.plxd;
     this.legacy = isLegacy(result.capabilities);
     this.failures = 0;
     this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
@@ -776,16 +781,18 @@ export class Connection {
   private sendWatch(watch: Watch, early = false): void {
     const client = this.client;
     // A `seq` from another log is meaningless, so a new log starts from a snapshot.
-    const log = watch.logId;
-    const afterSeq = log !== undefined && (early || log === this.logId) ? watch.seq : undefined;
+    const { logId, plxd } = watch;
+    const same = () => logId === this.logId && plxd === this.plxd;
+    const afterSeq = logId !== undefined && (early || same()) ? watch.seq : undefined;
     const after = afterSeq === undefined ? {} : { afterSeq };
     watch.id = undefined;
     if (early) this.early.add(watch);
     // `send`'s callback runs before the next line is read, so the id is known before its events.
     const answered = (response: RpcResponse<SubscribeShellResult | SubscribeThreadResult>) => {
       if (client !== this.client) return; // The next connection subscribes again.
-      // Sent early after a `seq` in another log: dropped, and sent again for a snapshot.
-      const stale = afterSeq !== undefined && log !== this.logId;
+      // Sent early after a `seq` in another log, or another plxd's: dropped, and sent again for a
+      // snapshot.
+      const stale = afterSeq !== undefined && !same();
       if (!this.watches.has(watch) || stale) {
         if ("result" in response) {
           const { subscription } = response.result;
@@ -808,6 +815,7 @@ export class Connection {
       if (!snapshot) return;
       watch.seq = snapshot.seq;
       watch.logId = this.logId;
+      watch.plxd = this.plxd;
       watch.listener({ type: "snapshot", snapshot });
     };
     if ("threadId" in watch.params) {

@@ -125,6 +125,26 @@ test("a compact card has at most two edges, and shows the count beside its name"
   expect(status.querySelector(".sr-only")!.textContent).toBe("5 threads working");
 });
 
+test("a compact card shows when its snooze ends, where others show a count", () => {
+  const later = { first: "Wakes 10:42 PM", brief: "10:42 PM" };
+  act(() =>
+    root.render(
+      <StackCard
+        rowKey="local/o-1"
+        look="compact"
+        icon={null}
+        title="Winter release"
+        state={stackState({ own: "settled", open: [], later, idle })}
+        open={0}
+        age="3h"
+      />,
+    ),
+  );
+  const status = row().querySelector("[data-status]")!;
+  expect(status.querySelector("[aria-hidden]:not(svg)")!.textContent).toBe("10:42 PM");
+  expect(status.querySelector(".sr-only")!.textContent).toBe("Wakes 10:42 PM");
+});
+
 test("cards slide in and out only when the count changes, and one sliding out is gone after it", () => {
   vi.useFakeTimers();
   draw(1);

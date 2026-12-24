@@ -205,7 +205,7 @@ export const emptyThreads: ThreadsState = {
   stoppedAt: {},
 };
 
-/** How many permission requests run `runId` waits on. */
+/** How many permissions and secrets run `runId` waits for. */
 export const asksOf = (state: ThreadsState, runId: string) =>
   state.approvals[runId]?.items.length ?? 0;
 

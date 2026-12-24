@@ -4809,7 +4809,7 @@
   "Which theme shows. System follows your phone.": "ธีมที่แสดง ระบบ จะทำตามโทรศัพท์ของคุณ",
   "Whichever branch the repository's checkout has out.": "branch ใดก็ตามที่ checkout ของรีโพสิทอรีใช้อยู่",
   "Whichever the repository lists first.": "รายการใดก็ตามที่รีโพสิทอรีแสดงเป็นอันดับแรก",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "ขณะที่เธรดทำงาน แสดงไว้ใต้ กำลังทำงาน เหนือ เก็บถาวรแล้ว เมื่อปิด จะคงไว้ในรายการ",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "ขณะที่เธรดทำงาน แสดงไว้ใต้ กำลังทำงาน เหนือ เก็บถาวรแล้ว เมื่อปิด จะคงไว้ในรายการ ออร์เคสเตรเตอร์จะอยู่ในรายการเสมอ",
   "While an agent runs, Enter queues the message for its next turn.": "ขณะที่เอเจนต์ทำงาน Enter จะเพิ่มข้อความลงคิวสำหรับรอบถัดไป",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "ขณะที่เธรดนี้ทำงาน Parallax จะมองเห็นหน้าต่างของแอป และคลิก พิมพ์ และเลื่อนในหน้าต่างนั้นได้ ตัวชี้และแป้นพิมพ์ยังเป็นของคุณ",
   "Who answers a new orchestrator's questions": "ผู้ตอบคำถามของออร์เคสเตรเตอร์ใหม่",

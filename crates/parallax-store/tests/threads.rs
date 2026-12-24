@@ -1,6 +1,6 @@
 use parallax_store::{
-    ForkedFrom, RepoFields, RunFields, RunState, Store, StoredEvent, StoredImage, ThreadFields,
-    ThreadUpdate, WakeState, WorktreeFields,
+    ForkedFrom, InboxItem, RepoFields, RunFields, RunState, Store, StoredEvent, StoredImage,
+    ThreadFields, ThreadUpdate, WakeState, WorktreeFields,
 };
 use rusqlite::Connection;
 use uuid::Uuid;
@@ -661,6 +661,51 @@ fn a_project_keeps_its_instructions_and_files_until_cleared() {
     assert!(changed);
     assert_eq!(repo.instructions, None);
     assert!(repo.files.is_empty());
+}
+
+/// The shell's snapshot has every orchestrator's unseen items (0113), so one of a deleted thread,
+/// which nobody can open, would come with each.
+#[test]
+fn a_deleted_threads_inbox_items_arent_unseen() {
+    let (_dir, mut store) = open();
+    let orchestrator = Uuid::now_v7();
+    let fields = parallax_store::OrchestratorFields {
+        name: "formula fly".to_owned(),
+        repo_path: None,
+        icon: None,
+        permission: "auto".to_owned(),
+        autonomy: "routine".to_owned(),
+        base_branch: None,
+    };
+    store.create_orchestrator(orchestrator, &fields).unwrap();
+    let [kept, gone] = [Uuid::now_v7(), Uuid::now_v7()];
+    let item = |run_id| InboxItem {
+        id: Uuid::now_v7(),
+        orchestrator_id: orchestrator,
+        run_id,
+        kind: "done".to_owned(),
+        text: "Fix the flaky attach test.: done".to_owned(),
+        created_at: "2026-12-23T12:00:00Z".parse().unwrap(),
+        seen_at: None,
+    };
+    let items = [item(kept), item(gone)];
+    for item in &items {
+        store
+            .create_thread_run(
+                item.run_id,
+                orchestrator,
+                &run_fields(orchestrator),
+                &state(),
+                None,
+                &ThreadFields::default(),
+            )
+            .unwrap();
+        store.add_inbox_item(item).unwrap();
+    }
+    assert_eq!(store.unseen_inbox().unwrap(), items);
+
+    assert!(store.delete_thread(gone).unwrap());
+    assert_eq!(store.unseen_inbox().unwrap(), items[..1]);
 }
 
 /// An orchestrator's Start over (0093): the new run takes over its thread's orchestration, Project,

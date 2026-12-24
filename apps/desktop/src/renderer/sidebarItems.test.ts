@@ -8,6 +8,7 @@ import {
   draftItems,
   folderGroups,
   sidebarItems,
+  threadsAtWork,
   todayGroups,
   type HostThreads,
 } from "./sidebarItems";
@@ -293,4 +294,43 @@ test("an orchestrator's open threads are those waiting, working, or with unread 
   ]);
   // An archived one has no pile.
   expect(open(row({ unread }, { archived: true }))).toEqual([]);
+});
+
+test("an orchestrator's row asks for what its card says, for counts, jumps, and dots", () => {
+  const ember = {
+    id: "p-ember",
+    name: "ember",
+    run: "t-lead",
+    repoPath: zeta.path,
+    createdAt: "2026-10-01T09:00:00Z",
+    updatedAt: "2026-10-29T11:00:00Z",
+  } as Orchestrator;
+  const item = (children: Record<string, [status: string, news?: string]>, lead = "completed") => {
+    const one = listed("local", [zeta], [thread("t-lead", zeta.id, 30)], {
+      orchestrators: [ember],
+      runs: Object.fromEntries(
+        Object.entries({ ...children, "t-lead": [lead] }).map(([id, [status]]) => [
+          id,
+          { id, status, updatedAt: "", project: "p-ember", policy: "workspaceWrite" },
+        ]),
+      ) as unknown as Record<string, AgentRun>,
+    });
+    one.view.state.unread = Object.fromEntries(
+      Object.entries(children).flatMap(([run, [, kind]]) =>
+        kind ? [[run, [{ id: `i-${run}`, run, kind }]]] : [],
+      ),
+    ) as unknown as ThreadsView["state"]["unread"];
+    return sidebarItems([one], [])[0]!;
+  };
+  expect(item({ a: ["completed"] }).attention).toBe("settled");
+  // A question isn't a permission request, but it waits on the user all the same.
+  expect(item({ a: ["running", "needsYou"], b: ["failed", "failed"] }).attention).toBe("needsYou");
+  expect(item({ a: ["completed", "done"] }).attention).toBe("done");
+  expect(item({ a: ["completed", "done"], b: ["running"] }).attention).toBe("working");
+  expect(item({ a: ["completed", "done"] }, "running").attention).toBe("working");
+  // A failure comes before work, which still counts as work.
+  const both = item({ a: ["failed", "failed"], b: ["running"] });
+  expect(both.attention).toBe("failed");
+  expect(threadsAtWork(both)).toBe(true);
+  expect(threadsAtWork(item({ a: ["failed", "failed"] }))).toBe(false);
 });

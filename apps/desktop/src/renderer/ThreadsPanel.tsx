@@ -30,7 +30,7 @@ import { plainText } from "./PromptRail";
 import { RunStateIcon, runState, runStateLabel, type RunState } from "./RunState";
 import { age, useMinute } from "./Sidebar";
 import { titleOf } from "./threads";
-import { accountLabel, type Approval } from "./transcript";
+import { accountLabel, type Approval, type Item } from "./transcript";
 import { IconButton, Menu, MenuOption } from "./ui";
 import { Button } from "./ui/controls";
 import { EmptyState, Spinner } from "./ui/marks";
@@ -55,6 +55,7 @@ interface Row {
   /** What it waits on the user to answer. */
   asks?: { item: InboxItem; question: Question };
   approval?: Approval;
+  secret?: Extract<Item, { kind: "secret" }>;
 }
 
 /**
@@ -122,7 +123,7 @@ export function ThreadsPanel({
 
   const open = (row: Row) => {
     onOpen(row.run.id);
-    const asks = row.approval ? 1 : 0;
+    const asks = row.approval || row.secret ? 1 : 0;
     const read = row.unread
       .filter((i) => !waitsOnAnswer(i, inbox.questions, asks))
       .map((i) => i.id);
@@ -406,7 +407,7 @@ const short = (n: number) => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1).repla
 
 /**
  * Each child of `orchestrator` once, newest first, with its group: waiting on the user (a question,
- * an approval, or an unread failure), working, or finished: ready while its news is unread and
+ * an approval, or a secret), failed, working, or finished: ready while its news is unread and
  * resolved once read.
  */
 function rowsOf(
@@ -424,16 +425,18 @@ function rowsOf(
       const asking = unread.some((i) => i.kind === "needsYou");
       const asks = answerable ? askedBy(run.id, inbox) : undefined;
       const approval = agents.waiting[run.id]?.[0];
-      const state = runState(run, (asking ? 1 : 0) + (approval ? 1 : 0));
+      const requests = agents.asks[run.id] ?? [];
+      const state = runState(run, (asking ? 1 : 0) + requests.length);
       return {
         run,
         title: titles[run.id] ?? titleOf(run),
-        group: childGroup(run, unread, approval ? 1 : 0),
+        group: childGroup(run, unread, requests.length),
         state,
         latest: items.at(-1),
         unread,
         asks,
         approval,
+        secret: requests.find((r) => r.kind === "secret"),
       };
     })
     .toSorted((a, b) => b.run.updatedAt.localeCompare(a.run.updatedAt));
@@ -463,6 +466,7 @@ function subjectOf(row: Row): string | undefined {
       ? t("Wants to run {{tool}}: {{command}}", { tool, command })
       : t("Wants to run {{tool}}", { tool });
   }
+  if (row.secret) return row.secret.request.label;
   // Its state is named already, over its diff, so only why it failed adds to them.
   if (row.latest?.kind === "done") return undefined;
   if (row.latest?.kind === "failed" && row.run.error) return row.run.error;

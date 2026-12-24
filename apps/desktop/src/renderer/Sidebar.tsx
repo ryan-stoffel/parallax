@@ -118,6 +118,7 @@ import {
   mostUrgent,
   snoozeChoices,
   snoozed,
+  working,
   type Attention,
 } from "./attention";
 import { AttentionBadge, RingingAlarmMark } from "./AttentionMark";
@@ -152,8 +153,10 @@ import {
   draftItems,
   folderGroups,
   isOrchestrator,
+  orchestrationOf,
   placeOf,
   sidebarItems,
+  threadsAtWork,
   todayGroups,
   type DraftItem,
   type Group,
@@ -487,7 +490,6 @@ const autoArchived = new Set<string>();
 
 /** Text cut to fit a toast. */
 const short = (text: string) => (text.length > 30 ? `${text.slice(0, 28).trimEnd()}…` : text);
-const working = (a: Attention) => a === "working" || a === "monitoring" || a === "waiting";
 /** Whether a host keeps thread pins: `pins`, or `areas` on a plxd from before areas were removed. */
 const pinsOn = (view: ThreadsView) => "pins" in view.capabilities || "areas" in view.capabilities;
 
@@ -687,7 +689,8 @@ export function ThreadList({
   for (const i of items) {
     const top = byKey.get(topOf(i.key));
     if (i.kind !== "thread" || top === i || top?.kind !== "thread") continue;
-    if (working(i.attention) || i.run?.status === "waiting") busyFamilies.add(top.key);
+    if (working(i.attention) || threadsAtWork(i) || i.run?.status === "waiting")
+      busyFamilies.add(top.key);
     const read = top.thread.seenAt ? Date.parse(top.thread.seenAt) : 0;
     const failedSince = i.attention === "failed" && !!i.run && Date.parse(i.run.updatedAt) > read;
     if (i.attention === "needsYou" || failedSince)
@@ -1474,20 +1477,20 @@ export function ThreadList({
   // The open thread's card would only repeat what the thread shows. Another's watch opens, so a
   // click shows it at once.
   const restCard = (item: Item) => (el: HTMLElement) => {
-    if (item.kind !== "thread" || item.key === selectedKey) return;
-    prefetchThread(item.host.id, item.thread.id);
+    if (item.key === selectedKey) return;
+    const thread = item.kind === "thread" ? item : undefined;
+    if (thread) prefetchThread(item.host.id, thread.thread.id);
+    const orchestration = orchestrationOf(item);
     const place = placeOf(item);
     card.current?.show(el, {
       title: item.title,
-      run: item.run,
+      run: thread?.run,
       repo: { name: place?.name ?? t("No repo"), icon: <RepoIcon repo={place} /> },
       host: item.host,
-      snoozedUntil: item.thread.snoozedUntil,
-      ...(item.orchestration && {
-        branch:
-          item.orchestration.orchestrator.integrationBranch ??
-          item.orchestration.orchestrator.branch,
-        threads: item.orchestration.open.map(({ run, group }) => ({
+      snoozedUntil: thread?.thread.snoozedUntil,
+      ...(orchestration && {
+        branch: orchestration.orchestrator.integrationBranch ?? orchestration.orchestrator.branch,
+        threads: orchestration.open.map(({ run, group }) => ({
           id: run.id,
           group,
           title: plainTitle(item.view.state.titles[run.id] ?? titleOf(run)),
@@ -2076,6 +2079,8 @@ export function ThreadList({
           openItem(p);
         }}
         onKeys={(e) => rowKeys(e, p)}
+        onRest={restCard(p)}
+        onLeave={hideCard}
         onUnpin={pinnedOrchestrators.includes(p) ? () => togglePinnedProject(p.key) : undefined}
       />
     );
@@ -2263,9 +2268,12 @@ export function ThreadList({
   // A list's count is of everything in the filter, whatever a search leaves of it.
   const inRail = (test: (i: Item) => boolean) => scoped.filter(test).length;
   const active = (i: Item) => !isArchived(i) && !isSnoozed(i);
-  const atWork = (i: Item) => active(i) && working(rowAttention(i));
+  const atWork = (i: Item) => active(i) && (working(rowAttention(i)) || threadsAtWork(i));
   const news = mostUrgent(
-    tops.filter((i) => active(i) && !railPinned.includes(i) && !atWork(i)).map(rowAttention),
+    tops
+      .filter((i) => active(i) && !railPinned.includes(i))
+      .map(rowAttention)
+      .filter((a) => !working(a)),
   );
   // `found` is how many of them a search leaves.
   const railHead = (label: string, count: number, found: number, filter = false) => (
@@ -3417,7 +3425,7 @@ function stackLook(
     /** Whether it holds an unsent message. */
     drafted?: boolean;
     since?: string;
-    later?: Pick<StackState, "mark" | "first"> | undefined;
+    later?: Pick<StackState, "mark" | "first" | "brief"> | undefined;
   },
 ) {
   const name = repo && !repo.scratch ? repo.name : t("No repo");
@@ -3460,6 +3468,8 @@ function OrchestratorRow({
   actions,
   onOpen,
   onKeys,
+  onRest,
+  onLeave,
   onUnpin,
 }: {
   /** Its key in the list, for keyboard moves and sliding when the list moves. */
@@ -3484,6 +3494,9 @@ function OrchestratorRow({
   onOpen: () => void;
   /** Keyboard moves on the focused row. */
   onKeys: (e: ReactKeyboardEvent<HTMLElement>) => void;
+  /** The pointer rests on the row, which shows its card, or leaves it. */
+  onRest: (row: HTMLElement) => void;
+  onLeave: () => void;
   /** For a pinned one: its pin, in its top-right as a pinned thread's is, unpins it. */
   onUnpin?: () => void;
 }) {
@@ -3500,10 +3513,16 @@ function OrchestratorRow({
       badge={badge}
       dim={shown.state.tone === "quiet"}
       selected={selected}
+      li={{ onMouseEnter: (e) => onRest(e.currentTarget), onMouseLeave: onLeave }}
       main={{
         onClick: onOpen,
         onKeyDown: onKeys,
-        onContextMenu: actions.length ? (e) => openOnContextMenu(e, trigger.current) : undefined,
+        onContextMenu: actions.length
+          ? (e) => {
+              onLeave();
+              openOnContextMenu(e, trigger.current);
+            }
+          : undefined,
       }}
       trailing={
         onUnpin && (
@@ -3511,7 +3530,10 @@ function OrchestratorRow({
             type="button"
             aria-label={t("Unpin")}
             title={t("Unpin")}
-            onClick={onUnpin}
+            onClick={() => {
+              onLeave();
+              onUnpin();
+            }}
             className={rowTool}
           >
             <Pin aria-hidden className="size-3.5" />
@@ -3527,6 +3549,7 @@ function OrchestratorRow({
             title={t("More (or right-click)")}
             data-row-actions
             popoverTarget={menuId}
+            onClick={onLeave}
             className={rowTool}
           >
             <Ellipsis className="size-4" />
@@ -4060,6 +4083,7 @@ function ThreadRow({
       ? {
           mark: <RingingAlarmMark />,
           first: t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) }),
+          brief: resumeTime(thread.snoozedUntil!),
         }
       : run?.status === "waiting" && attention === "settled" && !thread.archived
         ? {
@@ -4067,6 +4091,7 @@ function ThreadRow({
             first: run.resumeAt
               ? t("Resumes {{time}}", { time: resumeTime(run.resumeAt) })
               : t("Waiting"),
+            brief: run.resumeAt && resumeTime(run.resumeAt),
           }
         : undefined;
   const status =

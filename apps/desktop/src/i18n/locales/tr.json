@@ -4999,7 +4999,7 @@
   "Which theme shows. System follows your phone.": "Hangi temanın gösterileceği. Sistem, telefonunuzu izler.",
   "Whichever branch the repository's checkout has out.": "Deponun checkout'unda hangi dal çıkılmışsa.",
   "Whichever the repository lists first.": "Deponun ilk listelediği hangisiyse.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Bir konu çalışırken onu Arşivlenenler'in üstünde Çalışıyor altında listele. Kapalıyken listede kalır.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Bir konu çalışırken onu Arşivlenenler'in üstünde Çalışıyor altında listele. Kapalıyken listede kalır. Orkestratörler her zaman listede kalır.",
   "While an agent runs, Enter queues the message for its next turn.": "Bir ajan çalışırken Enter, mesajı bir sonraki tur için sıraya alır.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Bu konu çalışırken Parallax uygulamanın penceresini görebilir; içinde tıklayabilir, yazabilir ve kaydırabilir. İşaretçiniz ve klavyeniz sizde kalır.",
   "Who answers a new orchestrator's questions": "Yeni bir orkestratörün sorularını kim yanıtlar",

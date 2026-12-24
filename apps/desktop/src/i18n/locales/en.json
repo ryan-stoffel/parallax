@@ -4999,7 +4999,7 @@
   "Which theme shows. System follows your phone.": "Which theme shows. System follows your phone.",
   "Whichever branch the repository's checkout has out.": "Whichever branch the repository's checkout has out.",
   "Whichever the repository lists first.": "Whichever the repository lists first.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "While a thread is working, list it under Working, above Archived. Off keeps it in the list.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.",
   "While an agent runs, Enter queues the message for its next turn.": "While an agent runs, Enter queues the message for its next turn.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.",
   "Who answers a new orchestrator's questions": "Who answers a new orchestrator's questions",

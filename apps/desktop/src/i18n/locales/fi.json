@@ -4999,7 +4999,7 @@
   "Which theme shows. System follows your phone.": "Mikä teema näytetään. Järjestelmä seuraa puhelintasi.",
   "Whichever branch the repository's checkout has out.": "Mikä tahansa haara repositorion checkoutissa on valittuna.",
   "Whichever the repository lists first.": "Kumpi tahansa repositorio listaa ensin.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Kun ketju työskentelee, listaa se kohtaan Työskentelee, Arkistoitujen yläpuolelle. Kun tämä on pois päältä, se pysyy listassa.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Kun ketju työskentelee, listaa se kohtaan Työskentelee, Arkistoitujen yläpuolelle. Kun tämä on pois päältä, se pysyy listassa. Orkestroijat pysyvät aina listassa.",
   "While an agent runs, Enter queues the message for its next turn.": "Agentin ollessa käynnissä Enter lisää viestin jonoon sen seuraavaa vuoroa varten.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Kun tämä ketju työskentelee, Parallax voi nähdä sovelluksen ikkunan ja klikata, kirjoittaa ja vierittää siinä. Osoitin ja näppäimistö pysyvät sinun hallinnassasi.",
   "Who answers a new orchestrator's questions": "Kuka vastaa uuden orkestroijan kysymyksiin",

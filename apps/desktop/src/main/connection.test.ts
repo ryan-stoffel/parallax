@@ -427,6 +427,21 @@ test("a watch starts from its snapshot, and resumes after its last seq on a reco
   );
   expect(messages).toHaveLength(heard);
   expect(child().request("events/unsubscribe").params).toEqual({ subscription: "sub-4" });
+  const fresh = child().request("orchestration/subscribeThread");
+  expect(fresh.params).toEqual({ threadId: "t-1" });
+  child().reply({ id: fresh.id, result: { subscription: "sub-5", snapshot } });
+
+  // So does a plxd updated in the same log, whose snapshots may hold more.
+  child().emit("close", 0, null);
+  vi.advanceTimersByTime(1000);
+  const old = child().request("orchestration/subscribeThread");
+  expect(old.params).toEqual({ threadId: "t-1", afterSeq: 4 });
+  child().reply({
+    id: child().request("initialize").id,
+    result: { ...initialized, logId: "log-2", plxd: "99.0.0" },
+  });
+  child().reply({ id: old.id, result: { subscription: "sub-6" } });
+  expect(child().request("events/unsubscribe").params).toEqual({ subscription: "sub-6" });
   expect(child().request("orchestration/subscribeThread").params).toEqual({ threadId: "t-1" });
 });
 

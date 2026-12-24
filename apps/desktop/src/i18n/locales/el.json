@@ -4999,7 +4999,7 @@
   "Which theme shows. System follows your phone.": "Ποιο θέμα εμφανίζεται. Το Σύστημα ακολουθεί το τηλέφωνό σας.",
   "Whichever branch the repository's checkout has out.": "Όποιο branch έχει σε checkout το αποθετήριο.",
   "Whichever the repository lists first.": "Όποιο αναφέρει πρώτο το αποθετήριο.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Όσο ένα νήμα είναι σε εξέλιξη, εμφανίζεται στο Σε εξέλιξη, πάνω από τα Αρχειοθετημένα. Όταν είναι ανενεργό, μένει στη λίστα.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Όσο ένα νήμα είναι σε εξέλιξη, εμφανίζεται στο Σε εξέλιξη, πάνω από τα Αρχειοθετημένα. Όταν είναι ανενεργό, μένει στη λίστα. Οι ενορχηστρωτές μένουν πάντα στη λίστα.",
   "While an agent runs, Enter queues the message for its next turn.": "Όσο εκτελείται ένας πράκτορας, το Enter βάζει το μήνυμα στην ουρά για τον επόμενο γύρο του.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Όσο δουλεύει αυτό το νήμα, το Parallax μπορεί να βλέπει το παράθυρο της εφαρμογής και να κάνει κλικ, να πληκτρολογεί και να κάνει κύλιση σε αυτό. Ο δείκτης και το πληκτρολόγιό σας μένουν δικά σας.",
   "Who answers a new orchestrator's questions": "Ποιος απαντά στις ερωτήσεις ενός νέου ενορχηστρωτή",

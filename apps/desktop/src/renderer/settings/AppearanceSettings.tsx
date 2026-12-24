@@ -515,7 +515,7 @@ function SidebarSettings() {
       <Row
         title={t("Working section")}
         description={t(
-          "While a thread is working, list it under Working, above Archived. Off keeps it in the list.",
+          "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.",
         )}
       >
         <Switch

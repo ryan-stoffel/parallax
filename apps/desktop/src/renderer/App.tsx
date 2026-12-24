@@ -815,7 +815,7 @@ export function App() {
   const asking = agents.runs
     .filter(
       (r) =>
-        agents.waiting[r.id]?.length ||
+        agents.asks[r.id]?.length ||
         inbox.items.some((i) => i.run === r.id && i.kind === "needsYou" && !i.seenAt),
     )
     .map((r) => r.id)

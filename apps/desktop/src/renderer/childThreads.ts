@@ -17,14 +17,14 @@ export interface OpenThread {
 export const isChild = (orchestrator: Orchestrator, run: AgentRun) =>
   run.id !== orchestrator.run && run.policy !== "noWrite";
 
-/** `run`'s group, from its unread inbox items and how many permission requests it waits on. */
+/** `run`'s group, from its unread inbox items and how many `requests` it waits on (`asksOf`). */
 export function childGroup(
   run: AgentRun,
   unread: readonly InboxItem[],
-  approvals: number,
+  requests: number,
 ): ChildGroup {
   const asks = unread.some((i) => i.kind === "needsYou") ? 1 : 0;
-  const attention = runAttention(run, asks + approvals);
+  const attention = runAttention(run, asks + requests);
   if (attention === "needsYou") return "waiting";
   if (attention === "working") return "working";
   if (attention === "failed" && unread.some((i) => i.kind === "failed")) return "failed";

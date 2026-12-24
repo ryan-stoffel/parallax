@@ -5189,7 +5189,7 @@
   "Which theme shows. System follows your phone.": "Ce temă se afișează. Sistem urmează telefonul.",
   "Whichever branch the repository's checkout has out.": "Oricare ramură este activă în checkout-ul depozitului.",
   "Whichever the repository lists first.": "Oricare este listată prima de depozit.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Cât timp o conversație lucrează, listeaz-o la În lucru, deasupra Arhivate. Dezactivat o păstrează în listă.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Cât timp o conversație lucrează, listeaz-o la În lucru, deasupra Arhivate. Dezactivat o păstrează în listă. Orchestratorii rămân mereu în listă.",
   "While an agent runs, Enter queues the message for its next turn.": "Cât timp rulează un agent, Enter pune mesajul în coadă pentru runda următoare.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Cât timp această conversație lucrează, Parallax poate vedea fereastra aplicației și poate face clic, tasta și derula în ea. Cursorul și tastatura rămân ale tale.",
   "Who answers a new orchestrator's questions": "Cine răspunde la întrebările unui orchestrator nou",

@@ -5379,7 +5379,7 @@
   "Which theme shows. System follows your phone.": "Który motyw jest wyświetlany. Systemowy dostosowuje się do telefonu.",
   "Whichever branch the repository's checkout has out.": "Gałąź, która jest wybrana w kopii roboczej repozytorium.",
   "Whichever the repository lists first.": "Ta, którą repozytorium wymienia jako pierwszą.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Gdy wątek pracuje, pokazuj go w sekcji W toku, nad Zarchiwizowanymi. Po wyłączeniu pozostaje na liście.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Gdy wątek pracuje, pokazuj go w sekcji W toku, nad Zarchiwizowanymi. Po wyłączeniu pozostaje na liście. Orkiestratory zawsze pozostają na liście.",
   "While an agent runs, Enter queues the message for its next turn.": "Gdy agent działa, Enter dodaje wiadomość do kolejki na jego następną turę.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Gdy ten wątek pracuje, Parallax widzi okno aplikacji i może w nim klikać, pisać i przewijać. Twój wskaźnik i klawiatura pozostają Twoje.",
   "Who answers a new orchestrator's questions": "Kto odpowiada na pytania nowego orkiestratora",

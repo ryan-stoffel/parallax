@@ -5379,7 +5379,7 @@
   "Which theme shows. System follows your phone.": "Какая тема показывается. «Системная» следует настройке телефона.",
   "Whichever branch the repository's checkout has out.": "Та ветка, которая выбрана в checkout репозитория.",
   "Whichever the repository lists first.": "Тот, что репозиторий указывает первым.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Пока тред работает, показывать его в разделе «В работе» над архивом. Если выключено, он остается в списке.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Пока тред работает, показывать его в разделе «В работе» над архивом. Если выключено, он остается в списке. Оркестраторы всегда остаются в списке.",
   "While an agent runs, Enter queues the message for its next turn.": "Пока агент работает, Enter ставит сообщение в очередь на его следующий ход.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Пока этот тред работает, Parallax может видеть окно приложения и нажимать, вводить текст и прокручивать в нем. Ваши указатель и клавиатура остаются за вами.",
   "Who answers a new orchestrator's questions": "Кто отвечает на вопросы нового оркестратора",

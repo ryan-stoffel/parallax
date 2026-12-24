@@ -4999,7 +4999,7 @@
   "Which theme shows. System follows your phone.": "Welk thema wordt getoond. Systeem volgt je telefoon.",
   "Whichever branch the repository's checkout has out.": "De branch die de checkout van de repository heeft uitgecheckt.",
   "Whichever the repository lists first.": "Welke de repository als eerste vermeldt.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Toon een thread onder Bezig, boven Gearchiveerd, terwijl hij werkt. Als dit uit staat, blijft hij in de lijst.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Toon een thread onder Bezig, boven Gearchiveerd, terwijl hij werkt. Als dit uit staat, blijft hij in de lijst. Orchestrators blijven altijd in de lijst.",
   "While an agent runs, Enter queues the message for its next turn.": "Terwijl een agent draait, zet Enter het bericht in de wachtrij voor de volgende beurt.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Terwijl deze thread werkt, kan Parallax het venster van de app zien en erin klikken, typen en scrollen. Je aanwijzer en toetsenbord blijven van jou.",
   "Who answers a new orchestrator's questions": "Wie de vragen van een nieuwe orchestrator beantwoordt",

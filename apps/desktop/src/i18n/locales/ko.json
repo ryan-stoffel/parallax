@@ -4809,7 +4809,7 @@
   "Which theme shows. System follows your phone.": "표시할 테마입니다. 시스템은 휴대폰 설정을 따릅니다.",
   "Whichever branch the repository's checkout has out.": "리포지토리 체크아웃에 현재 있는 브랜치입니다.",
   "Whichever the repository lists first.": "리포지토리에 처음 나열된 방법입니다.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "스레드가 작업 중인 동안 보관됨 위의 작업 중 아래에 나열합니다. 끄면 목록에 그대로 둡니다.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "스레드가 작업 중인 동안 보관됨 위의 작업 중 아래에 나열합니다. 끄면 목록에 그대로 둡니다. 오케스트레이터는 항상 목록에 남습니다.",
   "While an agent runs, Enter queues the message for its next turn.": "에이전트가 실행되는 동안 Enter를 누르면 메시지가 다음 턴을 위해 대기열에 추가됩니다.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "이 스레드가 작업하는 동안 Parallax가 앱의 창을 보고 그 안에서 클릭, 입력, 스크롤할 수 있습니다. 포인터와 키보드는 계속 사용자가 사용합니다.",
   "Who answers a new orchestrator's questions": "새 오케스트레이터의 질문에 답하는 주체",

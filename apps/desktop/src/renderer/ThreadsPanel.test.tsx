@@ -14,6 +14,7 @@ import type {
 import { useOrchestratorContext } from "./ContextPanel";
 import { useInbox, waitsOnAnswer } from "./Inbox";
 import { ThreadQuestion, ThreadsPanel, waitingCount } from "./ThreadsPanel";
+import type { Item } from "./transcript";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // happy-dom has no popovers.
@@ -121,7 +122,7 @@ async function threads({ questions = [] }: { questions?: Question[] } = {}) {
     onOpen: vi.fn(),
     onAnswered: vi.fn(),
   };
-  const agents = { runs, waiting: {} };
+  const agents = { runs, waiting: {}, asks: {} };
   const inbox = { items, questions, seen: spies.seen, answer: spies.answer };
   let set: (props: { openId?: string; reveal?: object }) => void = () => {};
   function Panel() {
@@ -188,6 +189,29 @@ test("the tab lists each child under what the user does about it, with the finis
   await click(button("unread"));
   expect(onOpen).toHaveBeenCalledWith("unread");
   expect(seen).toHaveBeenCalledWith(["i-4"]);
+});
+
+test("a thread that waits for a secret needs the user, as its card in the sidebar says (0113)", async () => {
+  const secret = {
+    kind: "secret",
+    key: "s",
+    request: { requestId: "s-1", label: "Deploy token", reason: "To deploy." },
+  } as Item;
+  const agents = { runs, waiting: { works: [] }, asks: { works: [secret] } };
+  const inbox = { items, questions: [], seen: vi.fn(), answer: vi.fn() };
+  await render(
+    <ThreadsPanel
+      orchestrator={orchestrator}
+      agents={agents}
+      inbox={inbox}
+      answerable={false}
+      onOpen={() => {}}
+    />,
+  );
+  expect(section("Needs you")).toContain("worksNeeds you");
+  expect(section("Needs you")).toContain("Deploy token");
+  expect(section("Working")).toBeUndefined();
+  expect(waitingCount(orchestrator, agents, inbox)).toBe(2);
 });
 
 test("opening a thread reads what only had to be looked at, not what still waits on an answer", () => {
@@ -370,7 +394,7 @@ test("the chat's count takes focus once, not again when the list next shows", as
     <ThreadsPanel
       key={key}
       orchestrator={orchestrator}
-      agents={{ runs, waiting: {} }}
+      agents={{ runs, waiting: {}, asks: {} }}
       inbox={{ items, questions: [], seen: vi.fn(), answer: vi.fn() }}
       answerable={false}
       onOpen={() => {}}
@@ -394,7 +418,7 @@ test("answering a finished thread's question leaves focus on the group it folds 
     return (
       <ThreadsPanel
         orchestrator={orchestrator}
-        agents={{ runs: ended, waiting: {} }}
+        agents={{ runs: ended, waiting: {}, asks: {} }}
         inbox={{
           items: [{ ...asked!, ...(read && { seenAt: at }) }],
           questions: [read ? { ...asksDate, status: "answered" } : asksDate],

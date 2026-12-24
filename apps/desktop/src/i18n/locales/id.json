@@ -4809,7 +4809,7 @@
   "Which theme shows. System follows your phone.": "Tema yang ditampilkan. Sistem mengikuti ponsel Anda.",
   "Whichever branch the repository's checkout has out.": "Branch mana pun yang sedang di-checkout di repositori.",
   "Whichever the repository lists first.": "Mana pun yang dicantumkan pertama oleh repositori.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Saat utas sedang bekerja, tampilkan di bawah Bekerja, di atas Diarsipkan. Jika nonaktif, utas tetap di daftar.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Saat utas sedang bekerja, tampilkan di bawah Bekerja, di atas Diarsipkan. Jika nonaktif, utas tetap di daftar. Orkestrator selalu tetap di daftar.",
   "While an agent runs, Enter queues the message for its next turn.": "Saat agen berjalan, Enter memasukkan pesan ke antrean untuk giliran berikutnya.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Saat utas ini bekerja, Parallax dapat melihat jendela aplikasi dan mengeklik, mengetik, serta menggulir di dalamnya. Penunjuk dan keyboard tetap milik Anda.",
   "Who answers a new orchestrator's questions": "Siapa yang menjawab pertanyaan orkestrator baru",

@@ -4809,7 +4809,7 @@
   "Which theme shows. System follows your phone.": "显示哪个主题。“系统”会跟随你的手机。",
   "Whichever branch the repository's checkout has out.": "仓库检出当前所在的分支。",
   "Whichever the repository lists first.": "仓库列出的第一个。",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "对话工作时，将其列在“已归档”上方的“工作中”下。关闭时则保留在原列表中。",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "对话工作时，将其列在“已归档”上方的“工作中”下。关闭时则保留在原列表中。编排器始终保留在列表中。",
   "While an agent runs, Enter queues the message for its next turn.": "智能体运行时，按 Enter 会将消息排队到其下一轮。",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "此对话工作时，Parallax 可以看到该应用的窗口，并在其中点按、输入和滚动。你的指针和键盘仍由你控制。",
   "Who answers a new orchestrator's questions": "由谁回答新编排器的问题",

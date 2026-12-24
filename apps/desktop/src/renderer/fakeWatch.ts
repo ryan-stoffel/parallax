@@ -1,7 +1,7 @@
 // For tests only: a fake bridge's `watch`, served from its own `request` and `subscribe`, as plxd
 // builds its snapshots from the same lists and logs (0059): `thread/list`, `agent/list`, and
-// `orchestrator/list` for the shell, with the permission requests in running runs' logs, and a
-// run's `agent/events` and `queue/list` for a thread. Then the fake's events follow.
+// `orchestrator/list` for the shell, with the permission requests in running runs' logs and the
+// unseen items of each orchestrator's `inbox/list`, and a run's `agent/events` and `queue/list` for a thread. Then the fake's events follow.
 import type {
   ParallaxBridge,
   RpcError,
@@ -11,6 +11,7 @@ import type {
 } from "../preload/bridge";
 import type {
   AgentRun,
+  InboxItem,
   LoggedEvent,
   QueuedMessage,
   ShellSnapshot,
@@ -69,6 +70,12 @@ async function shell(call: Call, host: string): Promise<ShellSnapshot | RpcError
     const logged = await events(call, host, run.id);
     if (Array.isArray(logged)) requests.push(...logged);
   }
+  const inboxes = await Promise.all(
+    orchestrators.orchestrators.map((o) => call(host, "inbox/list", { orchestrator: o.id })),
+  );
+  const items = inboxes.flatMap(
+    (a) => (a.result as { items?: InboxItem[] } | undefined)?.items ?? [],
+  );
   return {
     seq: Math.max(list.seq, listed.seq, orchestrators.seq ?? 0),
     orchestrators: orchestrators.orchestrators,
@@ -76,6 +83,7 @@ async function shell(call: Call, host: string): Promise<ShellSnapshot | RpcError
     threads: list.threads,
     runs: listed.runs,
     requests,
+    unread: items.filter((i) => !i.seenAt),
   };
 }
 

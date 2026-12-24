@@ -21,6 +21,8 @@ export interface StackState {
   rest?: string | undefined;
   /** How many threads `first` counts, which a compact row shows for the line. */
   count?: number;
+  /** What a compact row shows where there's no count: a time. */
+  brief?: string | undefined;
   /** `act` when it waits on the user, in the warning color; `quiet` when nothing is going on. */
   tone?: "act" | "quiet";
 }
@@ -79,7 +81,7 @@ export function stackState({
   /** When the user last sent it a message, for how long it has worked. */
   since?: string | undefined;
   /** When its snooze ends or its usage limit resets, which comes before anything but a request. */
-  later?: Pick<StackState, "mark" | "first"> | undefined;
+  later?: Pick<StackState, "mark" | "first" | "brief"> | undefined;
   idle: Pick<StackState, "mark" | "first" | "tone">;
 }): StackState {
   const counts = openGroups.flatMap((group) => {
@@ -262,7 +264,7 @@ export function StackCard({
               className={`${atEnd} flex items-center gap-1 tabular-nums [&_svg]:size-3.5 ${color || "font-medium text-muted-foreground"}`}
             >
               {state.mark}
-              <span aria-hidden>{state.count}</span>
+              <span aria-hidden>{state.count ?? state.brief}</span>
               <span className="sr-only">
                 {state.first}
                 {state.rest && `, ${state.rest}`}

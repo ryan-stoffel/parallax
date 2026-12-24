@@ -4809,7 +4809,7 @@
   "Which theme shows. System follows your phone.": "Chủ đề được hiển thị. Hệ thống sẽ theo điện thoại của bạn.",
   "Whichever branch the repository's checkout has out.": "Nhánh mà bản checkout của kho lưu trữ đang mở.",
   "Whichever the repository lists first.": "Phương thức mà kho lưu trữ liệt kê đầu tiên.",
-  "While a thread is working, list it under Working, above Archived. Off keeps it in the list.": "Khi một luồng đang làm việc, liệt kê nó trong mục Đang làm việc, phía trên Đã lưu trữ. Khi tắt, luồng vẫn ở trong danh sách.",
+  "While a thread is working, list it under Working, above Archived. Off keeps it in the list. Orchestrators always stay in the list.": "Khi một luồng đang làm việc, liệt kê nó trong mục Đang làm việc, phía trên Đã lưu trữ. Khi tắt, luồng vẫn ở trong danh sách. Bộ điều phối luôn ở trong danh sách.",
   "While an agent runs, Enter queues the message for its next turn.": "Khi agent đang chạy, Enter sẽ đưa tin nhắn vào hàng đợi cho lượt tiếp theo.",
   "While this thread works, Parallax can see the app's window and click, type, and scroll in it. Your pointer and keyboard stay yours.": "Trong khi luồng này làm việc, Parallax có thể thấy cửa sổ của ứng dụng và nhấp, nhập, cuộn trong đó. Con trỏ và bàn phím vẫn thuộc về bạn.",
   "Who answers a new orchestrator's questions": "Ai trả lời câu hỏi của bộ điều phối mới",

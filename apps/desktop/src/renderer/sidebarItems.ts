@@ -4,15 +4,7 @@ import { t } from "i18next";
 
 import { msg } from "../i18n";
 import type { AgentRun, Orchestrator, Repo, Thread } from "../protocol/generated/protocol";
-import {
-  activeAt,
-  attentionOf,
-  holdsPlace,
-  later,
-  orchestratorAttention,
-  wokeAt,
-  type Attention,
-} from "./attention";
+import { activeAt, attentionOf, holdsPlace, later, wokeAt, type Attention } from "./attention";
 import { openThreads, type OpenThread } from "./childThreads";
 import type { Draft } from "./drafts";
 import { numberOf } from "./github";
@@ -88,6 +80,41 @@ function ownAttention(run: AgentRun | undefined, state: ThreadsState): Attention
   return isRunning(run.status) ? "working" : (waitingOf(state, run.id) ?? "settled");
 }
 
+// An open thread's group as its orchestrator's attention, and the order its card says them in (0113).
+const groupAttention: Record<OpenThread["group"], Attention> = {
+  waiting: "needsYou",
+  failed: "failed",
+  working: "working",
+  ready: "done",
+};
+const cardOrder: Attention[] = ["needsYou", "failed", "working", "monitoring", "waiting", "done"];
+
+/**
+ * What an orchestrator's row asks of the user, for everything but its card: the most urgent thing
+ * the card says, or that another of its `runs`, such as a helper, asks for something or still goes.
+ */
+function orchestratorAttention(
+  own: Attention,
+  open: readonly OpenThread[],
+  runs: readonly AgentRun[],
+  state: ThreadsState,
+): Attention {
+  const all = new Set<Attention>([own, ...open.map((o) => groupAttention[o.group])]);
+  for (const run of runs) {
+    if (asksOf(state, run.id) > 0) all.add("needsYou");
+    else if (isRunning(run.status)) all.add("working");
+  }
+  return cardOrder.find((a) => all.has(a)) ?? "settled";
+}
+
+/** A row's orchestrator, with a chat yet or not. */
+export const orchestrationOf = (item: Item): Orchestration | undefined =>
+  item.kind === "thread" ? item.orchestration : item;
+
+/** Whether threads of a row's orchestrator are at work, though it may show something more urgent. */
+export const threadsAtWork = (item: Item) =>
+  !!orchestrationOf(item)?.open.some((o) => o.group === "working");
+
 /**
  * Every host's threads and orchestrators as rows, unsorted. An orchestrator's threads don't list
  * apart from it (0042); `unread` holds the keys of threads marked unread.
@@ -133,7 +160,6 @@ export function sidebarItems(hosts: readonly HostThreads[], unread: readonly str
       const thread = state.threads.find((t) => t.id === p.run);
       const run = p.run ? state.runs[p.run] : undefined;
       const key = `${h.id}/${p.id}`;
-      const attention = orchestratorAttention(runs, (id) => asksOf(state, id));
       const marked = unread.includes(key);
       const orchestration: Orchestration = {
         orchestrator: p,
@@ -151,7 +177,7 @@ export function sidebarItems(hosts: readonly HostThreads[], unread: readonly str
         host: h,
         view,
         repo: state.repos.find((r) => r.path === p.repoPath),
-        attention: markedUnread(attention, run, marked),
+        attention: orchestratorAttention(orchestration.own, orchestration.open, runs, state),
         // Its last change, when its snooze ended, or when one of its runs last stopped, so finished
         // work raises it too.
         at: runs.reduce(

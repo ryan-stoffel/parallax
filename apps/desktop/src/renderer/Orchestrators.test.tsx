@@ -943,6 +943,30 @@ test("a child's request is pinned in the orchestrator's chat by name, its row sa
   expect(threadRow("Write the docs")).toBeUndefined();
 });
 
+test("the sidebar's stack counts what its threads left unread before the app opened (0113)", async () => {
+  const docs = {
+    ...subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs"),
+    status: "completed",
+  } as AgentRun;
+  const news = (id: string, seenAt?: string) =>
+    ({ id, run: docs.id, kind: "done", text: "done", createdAt: "", seenAt }) as InboxItem;
+  answers["inbox/list"] = (p) => ({
+    result: { items: p["orchestrator"] === "p-ember" ? [news("i-1", "now"), news("i-2")] : [] },
+  });
+  await openEmberAsking(orchestratorRun(orchestratorRunId, "Plan the release"), [docs], {});
+  expect(rowButton("ember").textContent).toContain("1 thread to review");
+  expect(rowButton("photon").textContent).not.toContain("to review");
+
+  // One with no chat yet names its computer on the card that shows on hover.
+  await act(async () => {
+    rowButton("photon")
+      .closest("li")!
+      .dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("This Mac");
+});
+
 test("a thread open in the side panel is read while it's in front, not with a dialog over it", async () => {
   const docs = subagent("01a0d391-0000-7000-8000-000000000002", "Write the docs");
   const news = (id: string): InboxItem => ({

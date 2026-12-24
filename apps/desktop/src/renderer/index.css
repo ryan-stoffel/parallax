@@ -2649,6 +2649,10 @@ body {
     opacity 150ms ease-out,
     pointer-events 0s linear 80ms allow-discrete;
 }
+/* A press the card took is its to the end, or its release would hit an action and be no click. */
+.stack:is(:hover, :has(:focus-visible)):has(.stack-face:active) .stack-actions {
+  pointer-events: none;
+}
 .stack-dense {
   --pad: 6px;
 }
