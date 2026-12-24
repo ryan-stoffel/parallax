@@ -562,8 +562,10 @@ async function checkSignedIn(release, signal) {
   }))) return false;
 
   // Keep plxd.sock inside the data directory even on macOS (103-byte limit).
+  const unixSocket = process.platform !== "win32";
   const base = join(tmpdir(), "relay-probe-");
-  const scratch = mkdtempSync(Buffer.byteLength(base + "XXXXXX/client/plxd.sock") <= 103 ? base : "/tmp/relay-probe-");
+  const tooLong = unixSocket && Buffer.byteLength(base + "XXXXXX/client/plxd.sock") > 103;
+  const scratch = mkdtempSync(tooLong ? "/tmp/relay-probe-" : base);
   const [hostDir, clientDir, repo] = ["host", "client", "repo"].map((name) => join(scratch, name));
   const servers = [];
   let host, client;
@@ -590,7 +592,8 @@ async function checkSignedIn(release, signal) {
       const serve = spawn(plxd, ["serve", "--data-dir", dir], { ...daemon, stdio: "ignore" });
       await once(serve, "spawn");
       servers.push(serve);
-      for (const deadline = Date.now() + 15_000; !existsSync(join(dir, "plxd.sock")); await sleep(25)) {
+      // Windows attach connects to a named pipe, independent of the length of the data path.
+      for (const deadline = Date.now() + 15_000; unixSocket && !existsSync(join(dir, "plxd.sock")); await sleep(25)) {
         if (serve.exitCode !== null || serve.signalCode || Date.now() > deadline) throw new Error("plxd didn't open its socket");
       }
       return attach(spawn(plxd, ["attach", "--data-dir", dir], daemon));
@@ -917,8 +920,7 @@ let release;
 if (role) {
   const controller = new AbortController();
   if (role === "host") {
-    process.on("SIGINT", () => controller.abort());
-    process.on("SIGTERM", () => controller.abort());
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => controller.abort());
   }
   await checkSignedIn(undefined, controller.signal);
   process.exit(report(undefined, true) ? 0 : 1);

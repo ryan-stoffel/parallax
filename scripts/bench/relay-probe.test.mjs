@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
+import { win32, posix } from "node:path";
 import vm from "node:vm";
 import { slowestGap, summary } from "./timing-summary.mjs";
 
@@ -195,6 +196,29 @@ test("the host approves only the pending request with the client's exact code", 
   assert.deepEqual(approved, []);
   await approve(host, "012345");
   assert.deepEqual(approved, ["request"]);
+});
+
+test("Windows attaches directly on a long temp path, while Unix waits for the short socket", async () => {
+  const scratch = section("  // Keep plxd.sock", "  const [hostDir");
+  const start = section("    async function start(dir)", "    const online =");
+  for (const [platform, path] of [["win32", win32], ["darwin", posix]]) {
+    const temp = path.join(platform === "win32" ? "C:\\Temp" : "/var/tmp", "x".repeat(110));
+    const calls = [];
+    const context = {
+      process: { platform }, Buffer, join: path.join, tmpdir: () => temp, mkdtempSync: (prefix) => prefix + "123456",
+      env: {}, role: undefined, plxd: "plxd", servers: [], freePort: () => 1234,
+      spawn: (_, [command]) => calls.push(command), once() {}, attach() {},
+      existsSync: (file) => { calls.push(file); return true; },
+    };
+    const dir = await vm.runInNewContext(`(async () => { ${scratch} ${start} await start(scratch); return scratch; })()`, context);
+    if (platform === "win32") {
+      assert.equal(dir, win32.join(temp, "relay-probe-123456"));
+      assert.deepEqual(calls, ["serve", "attach"]);
+    } else {
+      assert.equal(dir, "/tmp/relay-probe-123456");
+      assert.deepEqual(calls, ["serve", posix.join(dir, "plxd.sock"), "attach"]);
+    }
+  }
 });
 
 test("split roles reject account collisions and a different host before starting plxd", async () => {
