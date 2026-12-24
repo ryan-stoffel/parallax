@@ -58,7 +58,12 @@ export function RemoteControlPill({ session }: { session?: RemoteControlSession 
     <Pill
       name={NAME}
       icon={<Cloud />}
-      title={look ? `${NAME}: ${t(look.label)}` : NAME}
+      // In full, as the pill can cut it.
+      title={
+        look
+          ? [`${NAME}: ${t(look.label)}`, look.detail && t(look.detail)].filter(Boolean).join("\n")
+          : NAME
+      }
       label={
         look ? (
           <>

@@ -110,25 +110,27 @@ export function RefMenu({
 
   return (
     <>
-      <button
-        type="button"
-        popoverTarget={id}
-        aria-haspopup="menu"
-        // The icon says it's a branch. A new worktree starts from it, which the title spells out.
-        title={checkout ? label : t("From {{ref}}", { ref: label })}
-        className={`composer-branch ${menuButton} min-w-0 max-w-72`}
-      >
-        <GitBranch />
-        {/* Cut in the middle, so a long branch keeps its end: `bug/PLX-781-sweep…worktrees`. */}
-        <span className="flex min-w-0">
-          {/* `whitespace-pre` keeps a space the cut lands after, as in `Select ref`. */}
-          <span className="overflow-hidden text-ellipsis whitespace-pre">
-            {label.slice(0, tail)}
+      <span className="composer-branch-room">
+        <button
+          type="button"
+          popoverTarget={id}
+          aria-haspopup="menu"
+          // The icon says it's a branch. A new worktree starts from it, which the title spells out.
+          title={checkout ? label : t("From {{ref}}", { ref: label })}
+          className={`composer-branch ${menuButton} min-w-0 max-w-72`}
+        >
+          <GitBranch />
+          {/* Cut in the middle, so a long branch keeps its end: `bug/PLX-781-sweep…worktrees`. */}
+          <span className="flex min-w-0">
+            {/* `whitespace-pre` keeps a space the cut lands after, as in `Select ref`. */}
+            <span className="overflow-hidden text-ellipsis whitespace-pre">
+              {label.slice(0, tail)}
+            </span>
+            <span className="shrink-0">{label.slice(tail)}</span>
           </span>
-          <span className="shrink-0">{label.slice(tail)}</span>
-        </span>
-        <ChevronDown aria-hidden className="opacity-70" />
-      </button>
+          <ChevronDown aria-hidden className="opacity-70" />
+        </button>
+      </span>
       <div
         ref={menu}
         id={id}

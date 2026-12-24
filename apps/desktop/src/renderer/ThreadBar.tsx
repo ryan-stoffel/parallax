@@ -38,9 +38,11 @@ export function Place({ host, checkout }: { host?: Host; checkout: boolean }) {
 /** The branch it's on, after its icon. */
 export function Branch({ name, title }: { name: string; title: string }) {
   return (
-    <span className="composer-item composer-branch" title={title}>
-      <GitBranch aria-hidden />
-      <span className="truncate">{name}</span>
+    <span className="composer-branch-room">
+      <span className="composer-item composer-branch" title={title}>
+        <GitBranch aria-hidden />
+        <span className="truncate">{name}</span>
+      </span>
     </span>
   );
 }

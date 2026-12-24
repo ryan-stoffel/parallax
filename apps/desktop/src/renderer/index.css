@@ -1508,6 +1508,19 @@ body {
   margin: 0 0 0.5rem;
   transform-origin: bottom left;
 }
+/* The `/`, `@`, and `#` menu, as wide as the box: over it, or under it with no room there. */
+.composer-menu {
+  position-anchor: --composer;
+  position-area: top;
+  inset: auto;
+  width: anchor-size(width);
+  max-width: none;
+  margin: 0 0 0.5rem;
+  &[data-below] {
+    position-area: bottom;
+    margin: 0.5rem 0 0;
+  }
+}
 /* The text, and at the end of its last line, its actions. */
 .composer-row {
   display: flex;
@@ -1652,8 +1665,7 @@ body {
 }
 /* The box fades out from under the voice pill (VoicePill.tsx), which grows out of it. */
 .composer-shell[data-voice],
-.composer-settings[data-voice],
-.composer-top[data-voice] {
+.composer-settings[data-voice] {
   opacity: 0;
 }
 /* The box's edge shows more of itself under the pointer. */
@@ -1810,6 +1822,11 @@ body {
     flex-direction: column;
   }
 }
+/* A translucent theme's dialogs let what's under them through, and what's in the top layer isn't
+   blurred with the page (above). */
+:root.translucent:has(dialog:modal) .pill-panel:not(:has(dialog:modal)) {
+  visibility: hidden;
+}
 /* The line under the box: where the thread runs, then the model, reasoning, and access, each an icon
    and a word, plain on the page and lined up with the text in the box. One that can be pressed
    brightens under the pointer. */
@@ -1829,17 +1846,40 @@ body {
 }
 .composer-place,
 .composer-pickers {
+  --gap: 1rem;
   display: flex;
   align-items: center;
-  gap: 1rem;
-  min-width: 0;
+  gap: var(--gap);
 }
+/* No narrower than its words but the branch's, which gives way first, so a pull request always
+   shows whole. Clipped only past the focus ring. */
 .composer-place {
-  flex: 1;
-  overflow: clip;
+  flex: 1 1 0;
+  min-width: min-content;
 }
 .composer-pickers {
-  flex-shrink: 0;
+  min-width: 0;
+}
+/* The branch takes what's left, down to 2.75rem. With less it wraps to a second line, out of sight,
+   rather than show as a letter or half an icon. */
+.composer-branch-room {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  width: 0;
+  max-width: max-content;
+  height: 1.75rem;
+  margin-left: calc(-1 * var(--gap));
+  overflow: clip;
+  &::before {
+    content: "";
+    height: 100%;
+  }
+  > .composer-branch {
+    flex: 1 1 2.75rem;
+    max-width: max-content;
+    margin-left: var(--gap);
+  }
 }
 .composer-item,
 .composer-settings button[aria-haspopup]:not([popover] *) {
@@ -1862,7 +1902,9 @@ body {
     display: none;
   }
 }
-/* A long branch is cut before anything else gives way. */
+.composer-pickers button:not(.composer-access, [popover] *) {
+  flex-shrink: 0;
+}
 .composer-place :is(.composer-item, button):not(.composer-branch, [popover] *) {
   flex-shrink: 0;
 }
@@ -1876,8 +1918,8 @@ body {
     color: var(--foreground);
   }
 }
-/* As the box narrows, the branch is cut first, then words give way to their icons, least needed
-   first. A word that's gone still names its item to a screen reader, and shows as its title. */
+/* As the box narrows, the branch is cut first, then the access label, then words give way to their
+   icons, least needed first. A word that's gone still names its item to a screen reader, and shows as its title. */
 @container composer (width < 40rem) {
   .composer-settings .composer-detail {
     position: absolute;
@@ -1888,10 +1930,12 @@ body {
   }
 }
 @container composer (width < 34rem) {
-  .composer-settings,
+  .composer-settings {
+    gap: 0.75rem;
+  }
   .composer-place,
   .composer-pickers {
-    gap: 0.75rem;
+    --gap: 0.75rem;
   }
   .composer-settings :is(.composer-host, .composer-access > span) {
     position: absolute;

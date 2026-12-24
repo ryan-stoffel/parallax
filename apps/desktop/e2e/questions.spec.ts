@@ -74,6 +74,7 @@ test("answers an agent's questions from the pill over the composer, and keeps th
   await expect(panel).toBeVisible();
 
   // Picking an option moves on to the next question.
+  await settle();
   await panel.getByRole("radio", { name: /SQLite/ }).click();
   await expect(panel.getByText("Which platforms should ship first?")).toBeVisible();
   await expect(panel).toContainText("2 of 2");

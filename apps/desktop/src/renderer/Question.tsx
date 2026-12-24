@@ -24,7 +24,7 @@ import {
 import {
   approveButton,
   outlineButton,
-  Pinned,
+  RequestFrame,
   quietButton,
   type AnswerState,
   type Asked,
@@ -433,14 +433,17 @@ export function QuestionQueue({
     // The next panel, if there is one, takes it straight back below.
     returning?.();
   });
-  useLayoutEffect(() => {
+  const [takeFocus] = useState(() => () => {
     if (panel.current && (hadFocus.current || focusIsFree(panel.current)))
       panel.current.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
+    takeFocus();
     hadFocus.current = false;
-  }, [key]);
+  }, [key, takeFocus]);
   if (!head || !key) return null;
   return (
-    <Pinned key={key} onLeave={leave}>
+    <RequestFrame key={key} onLeave={leave}>
       <QuestionPill
         asked={head}
         count={asked.length}
@@ -449,18 +452,20 @@ export function QuestionQueue({
         onDismiss={() => onDismiss(head)}
         disabledReason={disabledReason}
         focusRef={panel}
+        onShown={takeFocus}
       />
-    </Pinned>
+    </RequestFrame>
   );
 }
 
-function QuestionPill(props: AskProps) {
+function QuestionPill({ onShown, ...props }: AskProps & { onShown: () => void }) {
   const form = useForm(props.asked);
   const { questions, step } = form;
   return (
     <Pill
       name={t("Question")}
       needsAnswer
+      onShown={onShown}
       icon={<MessageCircleQuestion />}
       label={(open) => (open ? t("Waiting for your answer") : questions[step]!.text)}
       title={(open) => (open ? t("Hide the question") : t("Show the question"))}

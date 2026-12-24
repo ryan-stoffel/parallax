@@ -8,38 +8,49 @@ import { SecretPill } from "./Secret";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-// happy-dom has no popovers. As in a browser, one auto popover is open at a time, and each says it
-// opens or closes.
-let open: HTMLElement | undefined;
+// happy-dom has no popovers. As in a browser, one auto popover is open at a time, over any manual
+// ones, and each says it opens or closes.
+let shownPanels: HTMLElement[] = [];
 const toggle = (el: HTMLElement, newState: "open" | "closed") =>
   el.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState }));
-const isOpen = () => (open?.isConnected ? open : null);
-const show = (el: HTMLElement) => {
-  isOpen()?.hidePopover();
-  open = el;
-  toggle(el, "open");
-};
+const auto = (el: HTMLElement) => el.getAttribute("popover") !== "manual";
+const isOpen = (el: HTMLElement) => el.isConnected && shownPanels.includes(el);
+const openPanels = () => shownPanels.filter((el) => el.isConnected);
 let root: Root | undefined;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   HTMLElement.prototype.showPopover = function (this: HTMLElement) {
-    show(this);
+    toggle(this, "open");
+    if (auto(this)) for (const el of shownPanels.filter(auto)) el.hidePopover();
+    shownPanels.push(this);
   };
   HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
-    if (open === this) open = undefined;
     toggle(this, "closed");
+    shownPanels = shownPanels.filter((el) => el !== this);
   };
-  const query = document.querySelector.bind(document);
-  vi.spyOn(document, "querySelector").mockImplementation((selector: string) =>
-    selector.includes(":popover-open") ? (query("dialog[open]") ?? isOpen()) : query(selector),
+  HTMLElement.prototype.checkVisibility = function (this: HTMLElement) {
+    return !this.closest("[hidden]");
+  };
+  const queryAll = document.querySelectorAll.bind(document);
+  vi.spyOn(document, "querySelectorAll").mockImplementation((selector: string) =>
+    selector.includes(":popover-open")
+      ? ([
+          ...queryAll("dialog[open]"),
+          ...openPanels().filter(auto),
+        ] as unknown as NodeListOf<Element>)
+      : queryAll(selector),
   );
 });
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
-  open = undefined;
+  shownPanels = [];
   document.body.innerHTML = "";
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
+/** Long enough for a request that waits to look again. */
+const later = () => act(async () => vi.advanceTimersByTime(200));
 
 const render = async (node: ReactNode) => {
   root ??= createRoot(document.body.appendChild(document.createElement("div")));
@@ -53,7 +64,7 @@ const panel = (name: string) => pill(name).querySelector<HTMLElement>("[popover]
 const press = (name: string) =>
   act(async () => {
     const target = document.getElementById(button(name).getAttribute("popovertarget")!)!;
-    if (open === target) target.hidePopover();
+    if (isOpen(target)) target.hidePopover();
     else target.showPopover();
   });
 
@@ -70,12 +81,12 @@ test("a pill opens its panel, says whether it's open, and shows its action besid
       <Pill name="Goal" label="Ship it" />
     </Pills>,
   );
-  expect(open).toBeUndefined();
+  expect(openPanels()).toEqual([]);
   expect(button("Plan").textContent).toBe("Write the tests1 of 4");
   expect(button("Plan").getAttribute("aria-expanded")).toBe("false");
   expect(button("Plan").contains(pill("Plan").querySelector("button:not(.pill-body)"))).toBe(false);
   await press("Plan");
-  expect(open).toBe(panel("Plan"));
+  expect(openPanels()).toEqual([panel("Plan")]);
   expect(button("Plan").getAttribute("aria-expanded")).toBe("true");
   expect(button("Plan").textContent).toBe("Plan1 of 4");
   // One with nothing more to show isn't a button.
@@ -96,41 +107,125 @@ test("Esc closes an open panel before the page sees it, wherever focus is", asyn
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
-  panel("Plan").checkVisibility = () => true;
   await press("Plan");
   await esc(document.body);
-  expect(open).toBeUndefined();
+  expect(openPanels()).toEqual([]);
   expect(seen).not.toHaveBeenCalled();
   await press("Plan");
   await esc(document.querySelector('[aria-label="Note"]')!);
-  expect(open).toBeUndefined();
+  expect(openPanels()).toEqual([]);
   // Closed, Esc is the page's again.
   await esc(document.body);
   expect(seen).toHaveBeenCalled();
   document.body.removeEventListener("keydown", seen);
 });
 
-test("what needs an answer opens as it arrives, but not over a dialog or another open panel", async () => {
+test("what needs an answer opens as it arrives, or once the menu, dialog, or panel in its way closes", async () => {
   const question = <Pill key="q" name="Question" label="Waiting" panel="Which?" needsAnswer />;
   const plan = <Pill key="p" name="Plan" label="Plan" panel="Steps" />;
   await render(<Pills>{[plan]}</Pills>);
   await render(<Pills>{[question, plan]}</Pills>);
-  expect(open).toBe(panel("Question"));
+  expect(openPanels()).toEqual([panel("Question")]);
+  // One panel at a time in a row.
+  await press("Plan");
+  expect(openPanels()).toEqual([panel("Plan")]);
+  await press("Question");
+  expect(openPanels()).toEqual([panel("Question")]);
 
   await render(<Pills>{[plan]}</Pills>);
   await press("Plan");
   await render(<Pills>{[question, plan]}</Pills>);
-  expect(open).toBe(panel("Plan"));
+  await later();
+  expect(openPanels()).toEqual([panel("Plan")]);
+  await press("Plan");
+  await later();
+  expect(openPanels()).toEqual([panel("Question")]);
 
   await render(<Pills>{[]}</Pills>);
   const dialog = document.body.appendChild(document.createElement("dialog"));
   dialog.setAttribute("open", "");
   await render(<Pills>{[question]}</Pills>);
-  expect(open?.isConnected ?? false).toBe(false);
-  // Its pill still opens it.
+  await later();
+  expect(openPanels()).toEqual([]);
+  // Gone with no event of its own, as one React unmounts goes.
   dialog.remove();
-  await press("Question");
-  expect(open).toBe(panel("Question"));
+  await later();
+  expect(openPanels()).toEqual([panel("Question")]);
+});
+
+test("each tile opens its own request, Esc closes the focused tile's, and one out of sight waits", async () => {
+  const tile = (name: string, { focused = false, hidden = false } = {}) => (
+    <section data-pane="" data-focused={focused ? "" : undefined} hidden={hidden}>
+      <Pills>
+        <Pill name={name} label={name} panel={name} needsAnswer />
+      </Pills>
+    </section>
+  );
+  const tiles = (hidden: boolean) => (
+    <>
+      {tile("Left", { hidden })}
+      {tile("Right", { focused: true })}
+    </>
+  );
+  await render(tiles(true));
+  await later();
+  expect(openPanels()).toEqual([panel("Right")]);
+  await render(tiles(false));
+  await later();
+  expect(openPanels()).toEqual([panel("Right"), panel("Left")]);
+  await act(async () => {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+  expect(openPanels()).toEqual([panel("Left")]);
+});
+
+test("each time it opens, a request ignores a pointer's clicks until it's seen; a key's go at once", async () => {
+  const pressed = vi.fn();
+  await render(
+    <Pills>
+      <Pill
+        name="Secret"
+        label="Secret"
+        panel={<button type="button" aria-label="Decline" onClick={pressed} />}
+        needsAnswer
+      />
+    </Pills>,
+  );
+  const decline = panel("Secret").querySelector("button")!;
+  const now = vi.spyOn(performance, "now");
+  const click = (timeStamp: number, detail = 1) =>
+    act(async () => {
+      const e = new MouseEvent("click", { bubbles: true, cancelable: true, detail });
+      Object.defineProperty(e, "timeStamp", { value: timeStamp });
+      decline.dispatchEvent(e);
+    });
+  const move = (on: Element) =>
+    act(async () => {
+      on.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 0 }));
+    });
+  const reopen = async (at: number) => {
+    await press("Secret");
+    now.mockReturnValue(at);
+    await press("Secret");
+  };
+  await reopen(1_000);
+  // Over the pill isn't over the panel.
+  await move(button("Secret"));
+  await click(2_000);
+  expect(pressed).not.toHaveBeenCalled();
+  await move(decline);
+  await click(1_200);
+  expect(pressed).not.toHaveBeenCalled();
+  await click(1_300);
+  expect(pressed).toHaveBeenCalledTimes(1);
+  // Opened again, it hasn't been seen.
+  await reopen(5_000);
+  await click(9_000);
+  expect(pressed).toHaveBeenCalledTimes(1);
+  await click(5_001, 0);
+  expect(pressed).toHaveBeenCalledTimes(2);
 });
 
 test("once the open one is answered, the next that waits opens, unless the user closed it", async () => {
@@ -142,18 +237,18 @@ test("once the open one is answered, the next that waits opens, unless the user 
     </Pills>
   );
   await render(waiting(["Question", "Approval", "Secret"]));
-  expect(open).toBe(panel("Question"));
+  expect(openPanels()).toEqual([panel("Question")]);
   await render(waiting(["Approval", "Secret"]));
-  expect(open).toBe(panel("Approval"));
+  expect(openPanels()).toEqual([panel("Approval")]);
   await render(waiting(["Secret"]));
-  expect(open).toBe(panel("Secret"));
+  expect(openPanels()).toEqual([panel("Secret")]);
 
   // Closed by hand, it stays closed as another comes and goes.
   await press("Secret");
   await render(waiting(["Secret", "Question"]));
-  expect(open).toBe(panel("Question"));
+  expect(openPanels()).toEqual([panel("Question")]);
   await render(waiting(["Secret"]));
-  expect(isOpen()).toBeNull();
+  expect(openPanels()).toEqual([]);
 });
 
 test("a secret half typed is still there after its panel closes and opens again", async () => {
@@ -170,13 +265,13 @@ test("a secret half typed is still there after its panel closes and opens again"
       />
     </Pills>,
   );
-  expect(open).toBe(panel("Secret"));
+  expect(openPanels()).toEqual([panel("Secret")]);
   const field = panel("Secret").querySelector("input")!;
   field.value = "half";
   await press("Secret");
-  expect(open).toBeUndefined();
+  expect(openPanels()).toEqual([]);
   await press("Secret");
-  expect(open).toBe(panel("Secret"));
+  expect(openPanels()).toEqual([panel("Secret")]);
   expect(panel("Secret").querySelector("input")).toBe(field);
   expect(field.value).toBe("half");
 });

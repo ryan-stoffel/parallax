@@ -1765,6 +1765,7 @@ export function Composer({
     observer.observe(input);
     return () => observer.disconnect();
   }, [editorDom]);
+  const showMenu = useCallback((el: HTMLDivElement | null) => el?.showPopover(), []);
   const menuList = useRef<HTMLDivElement>(null);
   const menuDom = useCallback(() => menuList.current, []);
   const [menuBelow, setMenuBelow] = useState(false);
@@ -2516,14 +2517,8 @@ export function Composer({
     <div className="composer w-full">
       <div className="relative">
         <VoicePill {...voice} anchor={box} />
-        {/* Held in place and hidden under the voice pill, as the box is. */}
-        <div
-          inert={voice.phase !== "idle"}
-          data-voice={voice.phase !== "idle" || undefined}
-          className="composer-top"
-        >
-          {top}
-        </div>
+        {/* Not hidden with the box under the voice pill: a request can be answered meanwhile. */}
+        {top}
         {/* Not a form: Enter in one of its menus' searches sends nothing. */}
         <div
           {...dropTarget}
@@ -2534,8 +2529,12 @@ export function Composer({
           className={`composer-shell @container/composer relative z-10 rounded-prompt border bg-surface shadow-composer focus-within:border-foreground/20 ${dropOver ? "border-ring" : "border-border"}`}
         >
           {menuOpen && (
+            // A popover, so it shows over a request that's open (Pill.tsx).
             <div
-              className={`absolute inset-x-0 animate-fade-in ${menuBelow ? "top-full mt-2" : "bottom-full mb-2"} overflow-hidden rounded-lg border border-border bg-surface text-foreground shadow-composer`}
+              ref={showMenu}
+              popover="manual"
+              data-below={menuBelow || undefined}
+              className="composer-menu animate-fade-in overflow-hidden rounded-lg border border-border bg-surface p-0 text-foreground shadow-composer"
             >
               <div className="group/scroll relative">
                 <div

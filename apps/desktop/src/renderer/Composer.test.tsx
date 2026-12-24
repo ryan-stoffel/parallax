@@ -306,7 +306,7 @@ test("the box holds only the text and its actions, and the line under it says wh
   expect(shell.contains(document.querySelector('[aria-label="Plan"]'))).toBe(false);
 });
 
-test("recording takes the box, its pills, and the line under it out of reach while the voice pill is up", async () => {
+test("recording takes the box and the line under it out of reach, but not what floats over the box", async () => {
   // Without motion, the pill takes its end state at once.
   document.documentElement.classList.add("reduce-motion");
   onTestFinished(() => document.documentElement.classList.remove("reduce-motion"));
@@ -314,14 +314,17 @@ test("recording takes the box, its pills, and the line under it out of reach whi
     tab: "macbook",
     top: <button aria-label="Plan" />,
   });
-  const parts = [".composer-shell", ".composer-top", ".composer-settings"].map((part) =>
+  const parts = [".composer-shell", ".composer-settings"].map((part) =>
     document.querySelector<HTMLElement>(part)!,
   );
   await act(async () => box.focus());
-  expect(parts.map((part) => part.inert)).toEqual([false, false, false]);
+  expect(parts.map((part) => part.inert)).toEqual([false, false]);
   await act(async () => document.querySelector<HTMLElement>('[aria-label="Voice input"]')!.click());
-  expect(parts.map((part) => part.inert)).toEqual([true, true, true]);
+  expect(parts.map((part) => part.inert)).toEqual([true, true]);
   expect(parts.every((part) => "voice" in part.dataset)).toBe(true);
+  expect(
+    document.querySelector('[aria-label="Plan"]')!.closest("[inert], [data-voice]"),
+  ).toBeNull();
 });
 
 test("a footer search cannot implicitly send the draft, while Send still can", async () => {

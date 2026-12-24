@@ -36,6 +36,10 @@ test("the pill over the composer says what the session's state means for a messa
   expect(body.textContent).toBe(
     "OfflineYour message is queued until the computer is backOpen in Claude",
   );
+  // The pill cuts a long line, so its tooltip has all of it.
+  expect(body.querySelector("[title]")?.getAttribute("title")).toBe(
+    "Claude Remote Control: Offline\nYour message is queued until the computer is back",
+  );
   expect(body.querySelector("a")?.getAttribute("href")).toBe("https://claude.ai/code/session_1");
   act(() => unmount());
   expect(show(<RemoteControlPill session={session("waiting")} />).textContent).toContain(

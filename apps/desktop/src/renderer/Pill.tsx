@@ -23,17 +23,51 @@ export function PillCount({ children }: { children: ReactNode }) {
   );
 }
 
-/** A dialog or a popover the user has open. A notification is a manual popover, which isn't one. */
-const overlayOpen = () =>
-  !!document.querySelector('dialog[open], [popover]:not([popover="manual"]):popover-open');
+const overlays = 'dialog[open], [popover]:not([popover="manual"]):popover-open';
 
-/** What a row's pills share: who waits to open, and how much room the open one takes. */
-interface Row {
-  /** Each pill that needs an answer and has never opened, by its way to open. */
-  waiting: Set<() => void>;
-  onRoom?: (height: number) => void;
+/**
+ * Whether something the user opened is over `el`, or would be under it: a dialog or a menu on the
+ * page, or the `/`, `@`, or `#` menu of the composer `el` is over. Not a notification or another
+ * thread's request, which are manual popovers.
+ */
+const busy = (el: HTMLElement) =>
+  [...document.querySelectorAll(overlays)].some((o) => o !== el && !o.contains(el)) ||
+  !!el.closest(".composer")?.querySelector(".composer-menu");
+
+/** Whether the page shows `el`: not in a tile stacked under another, nor under a full side panel. */
+const seen = (el: HTMLElement) =>
+  !el.closest("[inert]") && el.checkVisibility({ visibilityProperty: true });
+
+/** How often a request that couldn't open looks again, in ms. */
+const retryMs = 150;
+/** How long a request that just opened ignores a pointer's clicks, in ms. */
+const freshMs = 300;
+
+/** One that needs an answer and hasn't opened yet. */
+interface Waiting {
+  el: HTMLElement;
+  show: () => void;
 }
-const RowContext = createContext<Row>({ waiting: new Set() });
+
+/** What a row's pills share, so that one panel is open at a time. */
+interface Row {
+  waiting: Set<Waiting>;
+  /** The panel that's open. */
+  open?: HTMLElement;
+  /** The user closed a request, so the rest wait until one comes or goes. */
+  held: boolean;
+}
+const RowContext = createContext<{ row: Row; onRoom?: (height: number) => void }>({
+  row: { waiting: new Set(), held: false },
+});
+
+/** Opens the first request that waits, once nothing is open over the row and it's on screen. */
+function openNext(row: Row) {
+  const [next] = row.waiting;
+  if (!next || row.open || row.held || busy(next.el) || !seen(next.el)) return;
+  row.waiting.delete(next);
+  next.show();
+}
 
 /**
  * The pills floating over the composer (PLX-1771): what needs the user's answer, then what the
@@ -48,9 +82,9 @@ export function Pills({
   children: ReactNode;
   onRoom?: (height: number) => void;
 }) {
-  const [waiting] = useState(() => new Set<() => void>());
+  const [row] = useState<Row>(() => ({ waiting: new Set(), held: false }));
   return (
-    <RowContext value={{ waiting, onRoom }}>
+    <RowContext value={{ row, onRoom }}>
       <div className="pills">{children}</div>
     </RowContext>
   );
@@ -63,10 +97,18 @@ export function Pills({
  * it does that instead. The panel stays on the page while it's closed, so what's typed in it is
  * kept; one given as a function hears whether it's open.
  *
- * `needsAnswer` marks what the agent waits on the user for. Its panel opens as it arrives, unless
- * the user has a dialog or another popover open, which it would close or sit inert above, and once
- * that's another pill's, as that pill goes. A click elsewhere or Esc closes it, and the pill opens
- * it again.
+ * A row has one panel open at a time. Esc or the pill closes it, and one that only says something
+ * also closes on a click elsewhere.
+ *
+ * `needsAnswer` marks what the agent waits on the user for. Its panel stays until it's answered,
+ * Esc, or its pill: a manual popover, so each tile can have one open, under any menu or dialog. It
+ * opens as it arrives, or once what's in its way is gone: a dialog, a menu, another pill's panel, or
+ * whatever hides its thread. It opens under a pointer that may be pressing what was there before,
+ * so each time it does, it ignores a pointer's clicks for `freshMs`, about the time it takes to see
+ * it, and until the pointer moves over it with no button down, or a finger touches it. A panel under
+ * a still mouse or a hovering pen gets no pointermove, and a move during a press (a click's drift, a
+ * pen's pressure) doesn't count, since the press began on what was there. A key's click (`detail` 0)
+ * always goes, since a panel's focus starts on its frame, never on a button.
  */
 export function Pill({
   name,
@@ -78,6 +120,7 @@ export function Pill({
   panel,
   onClick,
   needsAnswer = false,
+  onShown,
   returnFocus,
 }: {
   /** What a screen reader calls it. */
@@ -90,16 +133,23 @@ export function Pill({
   panel?: ReactNode | ((open: boolean) => ReactNode);
   onClick?: () => void;
   needsAnswer?: boolean;
+  /** After its panel opens by itself, such as to move focus in from nothing. Read once. */
+  onShown?: () => void;
   /** Moves focus on, such as to the composer, when the pill goes with focus in it. Read once. */
   returnFocus?: () => void;
 }) {
   const id = useId();
-  const row = useContext(RowContext);
+  const { row, onRoom } = useContext(RowContext);
   const [open, setOpen] = useState(false);
   const section = useRef<HTMLElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const [onGone] = useState(() => returnFocus);
-  const { waiting, onRoom } = row;
+  const [shown] = useState(() => onShown);
+  // The pointer moved over the panel since it opened, and when that was.
+  const moved = useRef(false);
+  const openedAt = useRef(0);
+  // What had focus as the panel opened, which gets it back: a manual popover doesn't return it.
+  const before = useRef<Element>(null);
   // Before it leaves the page, so focus doesn't fall to the body.
   useLayoutEffect(() => {
     const el = section.current!;
@@ -109,28 +159,69 @@ export function Pill({
   }, [onGone]);
   useLayoutEffect(() => {
     if (!needsAnswer) return;
-    const show = () => {
-      if (overlayOpen()) return;
-      waiting.delete(show);
-      popover.current?.showPopover();
+    const el = popover.current!;
+    const entry = {
+      el: section.current!,
+      show: () => {
+        el.showPopover();
+        shown?.();
+      },
     };
-    waiting.add(show);
-    show();
+    row.waiting.add(entry);
+    row.held = false;
+    openedAt.current = performance.now();
+    openNext(row);
+    // Looked at rather than listened for: a dialog that unmounts, a tile that comes to the front,
+    // and a menu that closes have no event in common.
+    const timer = setInterval(() => {
+      if (row.waiting.has(entry)) openNext(row);
+      else clearInterval(timer);
+    }, retryMs);
     return () => {
-      waiting.delete(show);
-      // Once this one is off the page, the next that hasn't been seen takes its place.
-      queueMicrotask(() => [...waiting][0]?.());
+      clearInterval(timer);
+      row.waiting.delete(entry);
+      row.held = false;
+      if (row.open === el) row.open = undefined;
+      // Once this one is off the page, the next that waits takes its place.
+      queueMicrotask(() => openNext(row));
     };
-  }, [needsAnswer, waiting]);
+  }, [needsAnswer, row, shown]);
+  const toggled = (opens: boolean) => {
+    const el = popover.current!;
+    if (opens) {
+      if (row.open !== el) row.open?.hidePopover();
+      row.open = el;
+      for (const entry of row.waiting) if (entry.el === section.current) row.waiting.delete(entry);
+      moved.current = false;
+      openedAt.current = performance.now();
+      before.current = document.activeElement;
+    } else {
+      if (row.open === el) row.open = undefined;
+      if (needsAnswer) row.held = true;
+      if (needsAnswer && el.contains(document.activeElement)) {
+        const back = before.current;
+        (back instanceof HTMLElement && back.isConnected && back !== document.body
+          ? back
+          : section.current!.querySelector<HTMLElement>(".pill-body")!
+        ).focus({ preventScroll: true });
+      }
+    }
+    setOpen(opens);
+  };
   // Esc closes the panel before the page sees it: focus may still be in the composer, where Esc
-  // stops the run. Under an expanded side panel, the panel is open but unseen, and Esc is the
-  // side panel's. From inside the panel, its own fields come first (`onKeyDown`).
+  // stops the run. It's not for the panel while its thread is out of sight or another tile has the
+  // focus, while a menu or a dialog is open over it, or in a field outside the composer, such as
+  // the terminal. From inside the panel, its own fields come first (`onKeyDown`).
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       const el = popover.current;
-      if (e.key !== "Escape" || e.isComposing || !el?.checkVisibility()) return;
-      if (el.contains(e.target as Node)) return;
+      if (e.key !== "Escape" || e.isComposing || !el || !seen(el) || busy(el)) return;
+      const target = e.target as Element;
+      if (el.contains(target)) return;
+      if (el.closest("[data-pane]")?.matches(":not([data-focused])")) return;
+      const field = target.closest?.("input, textarea, select, [contenteditable]");
+      if (field && !el.closest(".composer")?.contains(field)) return;
       e.preventDefault();
       e.stopPropagation();
       el.hidePopover();
@@ -186,14 +277,29 @@ export function Pill({
         <div
           ref={popover}
           id={id}
-          popover="auto"
+          popover={needsAnswer ? "manual" : "auto"}
           // Before it shows, so it never shows empty.
           onBeforeToggle={(e: ToggleEvent<HTMLDivElement>) => {
             // Not a menu's own toggle, from inside it.
-            if (e.target === e.currentTarget) setOpen(e.newState === "open");
+            if (e.target === e.currentTarget) toggled(e.newState === "open");
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons === 0) moved.current = true;
+          }}
+          // A touch is a fresh contact, which can't have been meant for what was there before.
+          onPointerDown={(e) => {
+            if (e.pointerType === "touch") moved.current = true;
+          }}
+          onClickCapture={(e) => {
+            if (!needsAnswer || e.detail === 0) return;
+            if (moved.current && e.timeStamp - openedAt.current >= freshMs) return;
+            e.preventDefault();
+            e.stopPropagation();
           }}
           onKeyDown={(e) => {
             if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+            // A menu of the panel's own closes first.
+            if (busy(popover.current!)) return;
             e.preventDefault();
             e.stopPropagation();
             popover.current?.hidePopover();

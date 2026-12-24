@@ -84,9 +84,8 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   await expect(stop).toBeVisible();
   await expect(tab).toContainText("Which database should the app use?");
 
-  // Open but covered by an expanded side panel, the popup leaves Esc to what's on screen. The
-  // browser still closes the popup it can't show, and the pill keeps the question.
-  await settle();
+  // Open but under an expanded side panel, it's out of sight and leaves Esc to what's on screen,
+  // and it's still open once the side panel shrinks. Its pill opens it here, as nothing else would.
   await opener.click();
   await expect(panel).toBeVisible();
   await page.getByRole("button", { name: "Show side panel" }).focus();
@@ -103,8 +102,6 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Hide side panel" }).focus();
   await page.keyboard.press("Enter");
-  await expect(tab).toContainText("Which database should the app use?");
-  await opener.click();
   await expect(panel).toBeVisible();
 
   // A held number answers the question in front of it, not the next one too.
@@ -125,9 +122,10 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   await page.keyboard.press("Enter");
   await expect(panel).toBeHidden();
 
-  // A question that comes while a menu is open waits on the tab, and the menu stays open.
-  const answerFromTheTab = async () => {
-    await opener.click();
+  // A question that comes while a menu is open waits on its pill until the menu closes, then opens
+  // by itself, with focus for its keys if nothing else has it.
+  const answer = async () => {
+    await expect(panel).toBeVisible();
     await settle();
     await panel.getByRole("radio", { name: "Yes" }).click();
     await panel.getByRole("button", { name: "Send" }).click();
@@ -143,7 +141,7 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   await page.screenshot({ path: test.info().outputPath("question-waits-under-menu.png") });
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
-  await answerFromTheTab();
+  await answer();
 
   // So does one that comes while a dialog is open, which it would otherwise sit inert above.
   await profile.click();
@@ -154,7 +152,7 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   await expect(tab).toContainText("Asked while Settings is open?");
   await expect(page.locator(".pill-panel:popover-open")).toHaveCount(0);
   await closeSettings.click();
-  await answerFromTheTab();
+  await answer();
 
   // A question that comes with focus in an empty composer takes it, so its keys work at once.
   await composer.focus();

@@ -1048,27 +1048,15 @@ function PlanApprovalCard({
   );
 }
 
-// How long a new card ignores a pointer's clicks after it shows, in ms.
-const freshMs = 300;
-
 /**
- * A request's frame, keyed by request, so each one's pill rises into place. As it leaves the page,
- * it says whether focus was in it, so the next card or the composer can take it (`onLeave`). Focus
- * on the body counts, as when the button pressed turned off while its answer went.
- *
- * A card that takes another's place under a pointer would take a click meant for that one, so it
- * ignores a pointer's clicks until the pointer hovers over it, moving with no button down, or a
- * finger touches it. A card swapped in under a still mouse or a hovering pen gets no pointermove,
- * and a move during the press (a click's drift, a pen's pressure) doesn't count, since the press
- * began on the card before it. It also ignores them for `freshMs` after it shows, about the time
- * it takes to see the change. A key's click (`detail` 0) always goes, since a new card's focus
- * starts on its frame, never on a button, and nothing looks turned off meanwhile.
+ * A request's frame, keyed by request, so each one's pill rises into place and its panel guards
+ * against a click meant for the last one (`Pill`). As it leaves the page, it says whether focus was
+ * in it, so the next card or the composer can take it (`onLeave`). Focus on the body counts, as when
+ * the button pressed turned off while its answer went.
  */
-export function Pinned({ onLeave, children }: { onLeave: () => void; children: ReactNode }) {
+export function RequestFrame({ onLeave, children }: { onLeave: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [leave] = useState(() => onLeave);
-  const moved = useRef(false);
-  const [shownAt] = useState(() => performance.now());
   useLayoutEffect(() => {
     const el = ref.current!;
     return () => {
@@ -1077,23 +1065,7 @@ export function Pinned({ onLeave, children }: { onLeave: () => void; children: R
     };
   }, [leave]);
   return (
-    <div
-      ref={ref}
-      onPointerMove={(e) => {
-        if (e.buttons === 0) moved.current = true;
-      }}
-      // A touch is a fresh contact, which can't have been meant for another card. A pen can hover
-      // as a mouse does, so like a mouse it moves first.
-      onPointerDown={(e) => {
-        if (e.pointerType === "touch") moved.current = true;
-      }}
-      onClickCapture={(e) => {
-        if (e.detail === 0 || (moved.current && e.timeStamp - shownAt >= freshMs)) return;
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-      className="contents"
-    >
+    <div ref={ref} className="contents">
       {children}
     </div>
   );
@@ -1135,7 +1107,7 @@ export function ApprovalQueue({
   const key = head?.approval.request.approvalId;
   if (key !== shown) setShown(key);
   const card = useRef<HTMLDivElement>(null);
-  // Whether focus was in the card that just went (`Pinned`), so the next one or the composer
+  // Whether focus was in the card that just went (`RequestFrame`), so the next one or the composer
   // takes it.
   const hadFocus = useRef(false);
   const [leave] = useState(() => () => {
@@ -1215,10 +1187,14 @@ export function ApprovalQueue({
         {said.text && said.text + (said.times % 2 ? "\u200b" : "")}
       </p>
       {head && props && (
-        <Pinned key={key} onLeave={leave}>
+        <RequestFrame key={key} onLeave={leave}>
           <Pill
             name={t("Approval requests")}
             needsAnswer
+            onShown={() => {
+              if (document.activeElement === document.body)
+                card.current?.focus({ preventScroll: true });
+            }}
             icon={plan ? <ClipboardList /> : <props.tool.Icon />}
             label={(open) =>
               open
@@ -1257,7 +1233,7 @@ export function ApprovalQueue({
               </>
             }
           />
-        </Pinned>
+        </RequestFrame>
       )}
     </>
   );
