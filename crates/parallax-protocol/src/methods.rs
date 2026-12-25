@@ -81,7 +81,7 @@ use crate::{
     OrchestratorListParams, OrchestratorListResult, OrchestratorStartParams,
     OrchestratorUpdateParams, OrchestratorUpdateResult, PeerCallParams, PeerCallResult,
     PeerComputersParams, PeerComputersResult, PeerStartParams, PeerStartResult, PeerTaskParams,
-    PeerTaskResult, PrActParams, PrDiffResult, PrGuideParams, PrGuideResult,
+    PeerTaskResult, PrActParams, PrDiffParams, PrDiffResult, PrGuideParams, PrGuideResult,
     PrMergeWhenReadyParams, PrStatusResult, PrViewParams, PrWatchResult, PrWatchesParams,
     PrWatchesResult, PrWriteParams, PrWriteResult, PreviewCallParams, PreviewCallResult,
     PreviewFrameParams, PreviewFrameResult, PreviewInputParams, PreviewInputResult,
@@ -622,7 +622,7 @@ method_table! {
         PrAct = "pr/act": PrActParams => PullRequest;
         /// `pr/diff`: one of a run's linked pull requests' unified diff, read with `gh pr diff`
         /// and cut at a size cap (PLX-328). Gated on the `prDiff` capability.
-        PrDiff = "pr/diff": PrViewParams => PrDiffResult;
+        PrDiff = "pr/diff": PrDiffParams => PrDiffResult;
         /// `pr/link`: links a GitHub pull request URL to a run, unless it already is, and reports
         /// the run as `agent.updated` (0041). Fails with `invalidParams` for another URL. Gated
         /// on the `threadTools` capability, like `pr/unlink`.

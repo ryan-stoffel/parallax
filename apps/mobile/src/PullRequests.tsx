@@ -684,7 +684,7 @@ function MergeControls({
   );
 }
 
-/** Diffs read, by URL and head commit, so switching back to Changes doesn't fetch again. */
+/** Diffs read, by URL, head commit, and base branch, so switching back to Changes doesn't fetch again. */
 const diffs = new Map<string, { rows: DiffRow[]; truncated: boolean }>();
 
 /** Where the Changes tab scrolls to: a file, and a line in it. */
@@ -699,6 +699,7 @@ function Diff({
   runId,
   url,
   head,
+  base,
   header,
   focus,
   threads,
@@ -708,8 +709,9 @@ function Diff({
   hostId: string;
   runId: string;
   url: string;
-  /** The head commit the pull request was read at: a new one reads the diff again. */
+  /** The head commit and base branch the pull request was read at: a new one reads the diff again. */
   head?: string;
+  base?: string;
   header: ReactNode;
   focus?: Focus;
   threads: PrReviewThread[];
@@ -719,7 +721,7 @@ function Diff({
   const c = useColors();
   const insets = useSafeAreaInsets();
   const list = useRef<FlatList<DiffRow>>(null);
-  const key = `${url} ${head ?? ""}`;
+  const key = `${url} ${head ?? ""} ${base ?? ""}`;
   const [state, setState] = useState<{ rows: DiffRow[]; truncated: boolean } | string | undefined>(() =>
     diffs.get(key),
   );
@@ -728,7 +730,7 @@ function Diff({
     setState(kept);
     if (kept) return;
     let live = true;
-    void window.parallax.request(hostId, "pr/diff", { runId, url }).then((a) => {
+    void window.parallax.request(hostId, "pr/diff", { runId, url, headSha: head, baseBranch: base }).then((a) => {
       if (!live) return;
       if ("error" in a) return setState(a.error.message);
       const read = { rows: diffRows(a.result.diff), truncated: a.result.truncated };
@@ -1061,6 +1063,7 @@ export function PullRequestScreen({
           runId={runId}
           url={url}
           head={pr?.headSha}
+          base={pr?.baseBranch}
           header={header}
           focus={focus}
           threads={threads}
