@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Prints the key for this commit's fake-backend plxd (PLX-1818): rust-cache.yml saves the binary
+# under it on develop, and ci.yml looks for it by it. The key covers all that goes into the binary:
+# git's ids for the files it's built from, which are the same on every OS, and the env and command
+# the plxd jobs build it with. So a PR that changes any of them finds nothing saved and builds its
+# own. It reads the commit, not the working tree, and needs yq, which GitHub's Windows image lacks.
+#
+# `plxd-key --check <plxd.d>` reads Cargo's list of the files it built plxd from, and fails when the
+# key doesn't cover one.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+
+# Raise this so that no plxd saved before matches.
+version=1
+# .gitattributes sets the line endings of the files the Windows plxd embeds.
+inputs=(.cargo .gitattributes Cargo.lock Cargo.toml crates daemon rust-toolchain.toml sidecar)
+
+fail() {
+  echo "::error::plxd-key: $*" >&2
+  exit 1
+}
+
+if [ "${1:-}" = --check ]; then
+  # git resolves paths such as daemon/src/../../sidecar/claude/package.json.
+  missed=$(sed 's/^[^:]*: //' "$2" | xargs git ls-files -- "${inputs[@]/#/:(exclude)}")
+  if [ -n "$missed" ]; then
+    fail "plxd is built from files its key doesn't cover, so a PR that changes only those would" \
+      "test an old plxd. Add them here, to rust_inputs in ci.yml, and to release.yml's plxd key:" \
+      "${missed//$'\n'/ }"
+  fi
+  exit
+fi
+
+# The env a workflow's plxd job builds with, at any level, and its command.
+build() {
+  yq -o=json -I=0 '[.env, .jobs.plxd.env, (.jobs.plxd.steps[] | select(.run == "*cargo build*") |
+    (.env, .run))] | sort_keys(..)' ".github/workflows/$1.yml"
+}
+build=$(build ci)
+[[ $build == *"cargo build"* ]] || fail "ci.yml's plxd job has no cargo build step"
+[ "$build" = "$(build rust-cache)" ] ||
+  fail "the plxd jobs in ci.yml and rust-cache.yml build differently, so no PR could reuse develop's"
+
+files=$(git ls-tree HEAD -- "${inputs[@]}")
+[ "$(wc -l <<< "$files")" -eq "${#inputs[@]}" ] || fail "one of these is gone: ${inputs[*]}"
+
+# Logged, to tell what made two keys differ.
+printf '%s\n' "$version" "$build" "$files" >&2
+printf '%s\n' "$version" "$build" "$files" | git hash-object --stdin
