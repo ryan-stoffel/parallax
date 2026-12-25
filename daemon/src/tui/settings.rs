@@ -1273,6 +1273,8 @@ mod tests {
                 remote_web: None,
                 hosted_client: None,
                 relay: None,
+                relay_push: None,
+                relay_webhooks: None,
                 agent_work: None,
                 device_name: None,
                 device_icon: None,

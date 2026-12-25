@@ -1286,15 +1286,21 @@ async fn origin(daemon: &Daemon) -> Option<String> {
     {
         return None;
     }
-    let route = crate::server::remote::routes(daemon)
-        .await
+    local_hook_origin(
+        crate::server::remote::routes(daemon).await,
+        daemon.remote.port,
+    )
+}
+
+fn local_hook_origin(routes: Vec<String>, port: u16) -> Option<String> {
+    let route = routes
         .into_iter()
-        .next()?;
+        .find(|route| !route.starts_with(crate::remote::RELAY_ROUTE))?;
     let prefix = webhook::PREFIX.trim_end_matches('/');
     Some(if route.contains(':') {
         format!("https://{route}{prefix}")
     } else {
-        format!("https://{route}:{}{prefix}", daemon.remote.port)
+        format!("https://{route}:{port}{prefix}")
     })
 }
 

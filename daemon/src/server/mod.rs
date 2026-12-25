@@ -618,6 +618,19 @@ impl Server {
         } = self;
         // Kept alive to the end of `run`, so the watch lasts exactly as long as the server does.
         let _context_watcher = context_watcher;
+        // Apply publishing preferences before accepting settings changes or opening a relay.
+        let (push, hooks) = daemon
+            .reader
+            .run(&CancellationToken::new(), |db| {
+                Ok((
+                    db.relay_push().unwrap_or(false),
+                    db.relay_webhooks().unwrap_or(false),
+                ))
+            })
+            .await
+            .unwrap_or_default();
+        daemon.relay.set_push(push, &daemon.log);
+        daemon.relay.set_webhooks(hooks);
         // New threads' branches start with the saved prefix. Unreadable, the default stands.
         if let Ok(Some(prefix)) = daemon
             .reader

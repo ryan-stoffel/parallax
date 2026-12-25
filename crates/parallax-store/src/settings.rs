@@ -65,6 +65,8 @@ const HOSTED_CLIENT: &str = "hosted_client";
 
 /// The `host_settings` key for whether plxd keeps a connection to Parallax Relay (PLX-652, 0068).
 const RELAY: &str = "relay";
+const RELAY_PUSH: &str = "relay_push";
+const RELAY_WEBHOOKS: &str = "relay_webhooks";
 
 /// The `host_settings` key for whether agents on the user's other computers may work here (0101).
 const AGENT_WORK: &str = "agent_work";
@@ -467,6 +469,42 @@ impl Store {
     /// A database error.
     pub fn set_relay(&self, on: bool) -> Result<(), StoreError> {
         self.set_flag(RELAY, on)
+    }
+
+    /// Whether to publish agent notifications through the relay. On unless disabled.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn relay_push(&self) -> Result<bool, StoreError> {
+        self.flag_default_on(RELAY_PUSH)
+    }
+
+    /// Sets whether to publish agent notifications through the relay.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn set_relay_push(&self, on: bool) -> Result<(), StoreError> {
+        self.set_flag(RELAY_PUSH, on)
+    }
+
+    /// Whether to receive webhooks through the relay. On unless disabled.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn relay_webhooks(&self) -> Result<bool, StoreError> {
+        self.flag_default_on(RELAY_WEBHOOKS)
+    }
+
+    /// Sets whether to receive webhooks through the relay.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn set_relay_webhooks(&self, on: bool) -> Result<(), StoreError> {
+        self.set_flag(RELAY_WEBHOOKS, on)
     }
 
     /// Whether the host's relay setting was ever set, on or off, so registering turns it on only

@@ -521,3 +521,13 @@ fn holds(dir: &Path, text: &str) -> bool {
             .any(|window| window == text.as_bytes())
     })
 }
+
+#[test]
+fn a_relay_route_is_not_a_local_webhook_address() {
+    let relay = "relay:example".to_owned();
+    assert_eq!(super::local_hook_origin(vec![relay.clone()], 7341), None);
+    assert_eq!(
+        super::local_hook_origin(vec!["192.168.1.20".to_owned(), relay], 7341).as_deref(),
+        Some("https://192.168.1.20:7341/api/hooks")
+    );
+}
