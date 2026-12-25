@@ -270,6 +270,7 @@ async fn a_read_only_device_reads_threads_and_is_refused_writes_and_terminals() 
         .await
         .unwrap();
     assert!(listed.sessions[0].read_only);
+    assert_eq!(listed.sessions[0].connected, Some(false));
     assert!(app.closes().await, "limiting it closes its connection");
 
     let mut app = open(routes, fp, laptop.path()).await.unwrap();
@@ -1367,6 +1368,58 @@ async fn paired_laptop(port: u16, client: &mut Client) -> (remote::DpopKey, Stri
         .unwrap()
         .sessions;
     (key, token, sessions[0].id.clone())
+}
+
+#[tokio::test]
+async fn a_session_is_connected_from_the_first_accepted_socket_until_the_last_closes() {
+    async fn connected(client: &mut Client) -> bool {
+        client
+            .call::<RemoteSessions>(RemoteSessionsParams {})
+            .await
+            .unwrap()
+            .sessions[0]
+            .connected
+            .expect("this host reports connection status")
+    }
+
+    let port = free_port();
+    let dir = temp_dir();
+    let mut config = InProcess::config(dir.path());
+    config.remote_address = Some(LOOPBACK);
+    config.remote_port = port;
+    let server = InProcess::start(config);
+    let mut client = Client::ready(&server.socket).await;
+    let (key, token, _) = paired_laptop(port, &mut client).await;
+    let url = format!("https://127.0.0.1:{port}/ws");
+    let proof = || key.proof("GET", &url, Some(&token));
+
+    assert!(!connected(&mut client).await);
+    let wrong = remote::DpopKey::generate().proof("GET", &url, Some(&token));
+    assert!(proved_socket(port, &token, &wrong).await.is_err());
+    assert!(!connected(&mut client).await);
+
+    let mut first = proved_socket(port, &token, &proof()).await.unwrap();
+    assert!(connected(&mut client).await);
+    let mut second = proved_socket(port, &token, &proof()).await.unwrap();
+    first.close(None).await.unwrap();
+    timeout(PATIENCE, async {
+        while let Some(Ok(_)) = first.next().await {}
+    })
+    .await
+    .expect("the host ended the first socket");
+    second.send(Message::text(INITIALIZE)).await.unwrap();
+    assert!(next_answer(&mut second).await["result"]["logId"].is_string());
+    assert!(connected(&mut client).await);
+    second.close(None).await.unwrap();
+    timeout(PATIENCE, async {
+        while connected(&mut client).await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the last socket closed");
+
+    server.stop().await;
 }
 
 #[tokio::test]
