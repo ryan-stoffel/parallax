@@ -9312,6 +9312,10 @@ export type RemoteSession = {
 	 */
 	createdAt: string,
 	/**
+	 * Whether this session has a live authenticated socket. Older hosts omit it.
+	 */
+	connected?: boolean,
+	/**
 	 * Whether its device is read-only, which refuses it everything but reads. Absent means full
 	 * access.
 	 */
