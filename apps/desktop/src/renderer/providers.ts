@@ -48,9 +48,14 @@ const lists = new Map<string, ProvidersListResult>();
 const listeners = new Set<() => void>();
 const generations = new Map<string, number>();
 const loading = new Map<string, Promise<string | undefined>>();
+// Hosts whose list couldn't be loaded since they connected.
+const failed = new Set<string>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
+};
+const changed = () => {
+  for (const listener of listeners) listener();
 };
 
 function put(hostId: string, result: ProvidersListResult | undefined) {
@@ -60,7 +65,7 @@ function put(hostId: string, result: ProvidersListResult | undefined) {
     rememberModels(hostId, result);
     lists.set(hostId, result);
   } else lists.delete(hostId);
-  for (const listener of listeners) listener();
+  changed();
 }
 
 // Upstreams often omit release dates. Track when a model first became available here,
@@ -137,7 +142,12 @@ export function loadProviders(hostId: string, refresh = false): Promise<string |
   const load = window.parallax.request(hostId, "providers/list", { refresh }).then((answer) => {
     if (loading.get(hostId) === load) loading.delete(hostId);
     if (generations.get(hostId) !== generation) return undefined;
-    return kept(hostId, answer);
+    const error = kept(hostId, answer);
+    if (error !== undefined) {
+      failed.add(hostId);
+      changed();
+    }
+    return error;
   });
   loading.set(hostId, load);
   return load;
@@ -190,6 +200,25 @@ export function useProviders(hostId: string | undefined): ProvidersListResult | 
   return listed;
 }
 
+/**
+ * Whether `hostId`'s first list is still on its way. A new thread waits for it, since its model,
+ * effort, and access come from it (PLX-1846). False on an older plxd, and once a load fails, though
+ * the list is asked for again, so a host that can't list its instances still starts threads.
+ */
+export function useProvidersPending(
+  hostId: string,
+  connection: ConnectionState | undefined,
+): boolean {
+  const listed = useProviders(hostId);
+  const hasFailed = useSyncExternalStore(subscribe, () => failed.has(hostId));
+  return (
+    !listed &&
+    !hasFailed &&
+    connection?.status === "connected" &&
+    "providers" in connection.capabilities
+  );
+}
+
 /** Legacy fallback is allowed only after the host explicitly lacks provider support. */
 export const useLegacyProviders = (hostId: string | undefined) =>
   useSyncExternalStore(subscribe, () => hostId === undefined || legacyHosts.has(hostId));
@@ -207,6 +236,7 @@ function observeProviders(hostId: string) {
         if (wasConnected) {
           generations.set(hostId, (generations.get(hostId) ?? 0) + 1);
           loading.delete(hostId);
+          if (failed.delete(hostId)) changed();
         }
         return;
       }

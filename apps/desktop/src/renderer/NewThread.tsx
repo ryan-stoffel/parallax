@@ -25,7 +25,7 @@ import {
 } from "./loadBalancer";
 import { uploadBytes } from "./uploads";
 import { useCatalog, type RunOptions } from "./models";
-import { listedProviders, loadProviders } from "./providers";
+import { listedProviders, loadProviders, useProvidersPending } from "./providers";
 import { dismiss, notify, update } from "./notifications";
 import { newThreadPrefs, useRepoPrefs } from "./prefs";
 import { RefMenu } from "./RefMenu";
@@ -245,8 +245,12 @@ export function NewThread({
   // Set as a start that opens its thread begins, since the box may not render empty before it opens.
   const opening = useRef(false);
   const where = useRef({ hostId, groupId: group.id });
+  // The access picked in the box, kept since the box holds nothing while a send uploads its files.
+  const pickedAccess = useRef(draft?.permission);
   useEffect(() => {
     where.current = { hostId, groupId: group.id };
+    const box = contents.current;
+    if (box && "permission" in box) pickedAccess.current = box.permission;
   });
   useEffect(() => {
     drafts.remove(draftId);
@@ -360,6 +364,11 @@ export function NewThread({
       return noRoom();
     }
     setChoices(undefined);
+    // Without the computer's providers the box sends no access, which plxd runs as Edit. So the one
+    // picked or saved goes, and plxd refuses it if the agent has no such access (PLX-1846).
+    const access = pickedAccess.current ?? repoDefaults.permission ?? globalDefaults.permission;
+    if (runOptions && !options.permission && access !== "edit")
+      options = { ...options, permission: access };
     const last = failed.current;
     // plxd refuses a run id reused with other options, so changing one starts afresh. It doesn't
     // compare images or threads, so this does: a failed send puts back the very same ones.
@@ -535,6 +544,8 @@ export function NewThread({
     if (balance.state !== "checking") balances.set(draftId, balance);
   }, [draftId, balance]);
   const reading = runOptions && read?.hostId !== hostId;
+  // Until the box has the computer's models and access to send. An older plxd takes neither.
+  const unlisted = useProvidersPending(hostId, connection) && runOptions;
   // Until the draft is on its pick and knows that computer's backend. The box sends nothing
   // meanwhile, since a send uploads its files and fixes its model for the computer it's on.
   const checking =
@@ -874,7 +885,13 @@ export function NewThread({
           connected={connected}
           contextAndFast={connected && "contextAndFast" in connection.capabilities}
           disabledReason={disabledReason}
-          sendWaits={checking ? t("The Load Balancer is checking your computers") : undefined}
+          sendWaits={
+            checking
+              ? t("The Load Balancer is checking your computers")
+              : unlisted
+                ? t("Waiting for {{computer}} to answer", { computer: hostName(shownHostId) })
+                : undefined
+          }
           imageCaps={imageCaps(connection)}
           uploadBytes={uploadBytes(connection)}
           menus={

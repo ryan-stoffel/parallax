@@ -124,7 +124,7 @@ test("a paired browser lists threads, opens one, and sends a message", async () 
     // New thread opens the repository picker; its first row is where the thread goes.
     await page.getByRole("dialog", { name: "New thread in" }).getByRole("option").first().click();
     await box.fill(prompt);
-    await box.press("Enter");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByText("The fake agent is on it.")).toBeVisible();
   }
   const thread = (title: string) =>
