@@ -1,5 +1,14 @@
 import { t } from "i18next";
-import { Activity, KeyRound, Plus, QrCode as QrCodeIcon, Terminal } from "lucide-react";
+import {
+  Activity,
+  Copy,
+  KeyRound,
+  Laptop,
+  Plus,
+  QrCode as QrCodeIcon,
+  RefreshCw,
+  Terminal,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 
@@ -22,7 +31,7 @@ import { dismiss, notify } from "../notifications";
 import { useProfile } from "../profile";
 import { ParallaxMark } from "../logos";
 import { QrCode } from "../QrCode";
-import { Dialog } from "../ui";
+import { ConfirmDialog, Dialog, IconButton } from "../ui";
 import { AccessRow, badge, card, CollapsibleCard } from "./connectionParts";
 import {
   ConfirmRemove,
@@ -65,6 +74,8 @@ const ACCOUNT_COMPUTERS = 10;
 const SETTLE_MS = 30_000;
 /** When a sign-in was last seen, by either Connections page, so one opened just after it waits too. */
 let signedInAt = -SETTLE_MS;
+// The sign-in wizard can publish while Sharing & access is mounted underneath.
+const localAccess = new EventTarget();
 
 /** The account as Settings' Connections pages use it: whether it's signed out, and Sign in. */
 export function useAccountSignIn() {
@@ -115,6 +126,11 @@ export function useLocalAccess() {
   const [status, setStatus] = useState<RemoteSessionsResult>();
   // Bumped to read this computer's settings again, after something else changed them.
   const [read, setRead] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRead((n) => n + 1);
+    localAccess.addEventListener("reload", refresh);
+    return () => localAccess.removeEventListener("reload", refresh);
+  }, []);
   // Bumped to read the account's computers again, after one joined or left.
   const [listRead, setListRead] = useState(0);
   // A sign-in is turning `relay` on, some seconds after it's done: read until it shows.
@@ -184,6 +200,7 @@ export function useLocalAccess() {
   return {
     /** Whether `agentWork` can be set here: a connected plxd that has it, and has answered. */
     canAgentWork: connected && "agentWork" in local.capabilities && agentWork !== undefined,
+    connectedNow,
     canMakeReadOnly: connected && "readOnlyDevices" in local.capabilities,
     on,
     web,
@@ -195,7 +212,9 @@ export function useLocalAccess() {
     sessions,
     relayHosts,
     showing,
-    reload: () => setRead((n) => n + 1),
+    reload: () => {
+      localAccess.dispatchEvent(new Event("reload"));
+    },
     /** Reads the account's computers again. */
     refreshRelayHosts: () => setListRead((n) => n + 1),
     /** Drops a computer being removed from the list held here, ahead of the next read. */
@@ -319,9 +338,9 @@ const SSH_SETTING: Record<string, string> = {
 };
 
 /**
- * Sharing & access' first card, Parallax Connect: this computer's `relay`, which registers it with
+ * Sharing & access, Parallax Connect: this computer's `relay`, which registers it with
  * Parallax Relay so the phone and the account's computers reach it from anywhere (PLX-652, 0091).
- * Its switch, or Sign in while signed out, since it can't turn on without the account; while it's
+ * A link to setup while signed in, otherwise Sign in or a way to turn it off. While it's
  * on, whether it's connected and how many of the account's computers there are, and Check connection
  * (PLX-1356), which opens a real stream back to this computer, says which part failed and what to
  * do, and copies a report with no secret in it. It runs only when asked, since each run counts
@@ -336,7 +355,9 @@ export function ConnectCard({
   signingIn,
   onSignIn,
   onShowCode,
+  onSection,
 }: {
+  onSection?: (section: "parallaxConnect" | "schedules") => void;
   access: LocalAccess;
   signedOut: boolean;
   signingIn: boolean;
@@ -367,9 +388,7 @@ export function ConnectCard({
           <div className="min-w-0 flex-1">
             <h2 className="text-reading font-semibold">Parallax Connect</h2>
             <p className="mt-0.5 text-meta text-muted-foreground">
-              {t(
-                "Reach this computer from your phone and your other computers, wherever they are. Parallax Connect can't read your threads.",
-              )}
+              {t("New devices need approval before they can access this computer.")}
             </p>
           </div>
         </div>
@@ -378,13 +397,21 @@ export function ConnectCard({
             <button type="button" disabled={signingIn} onClick={onSignIn} className={primaryButton}>
               {signingIn ? t("Waiting for your browser…") : t("Sign in")}
             </button>
-          ) : (
+          ) : signedOut ? (
             <Switch
               label="Parallax Connect"
               checked={!!relay}
               onChange={(next) => void access.toggleRelay(next)}
             />
-          )}
+          ) : onShowCode && onSection && !window.parallax.web ? (
+            <button
+              type="button"
+              className={outlineButton}
+              onClick={() => onSection("parallaxConnect")}
+            >
+              {t("Manage")}
+            </button>
+          ) : null}
         </div>
       </div>
       {relay && (
@@ -446,6 +473,18 @@ export function ConnectCard({
         </div>
       )}
       <div className="border-t border-border/40">
+        {onSection && (
+          <AccessRow
+            title={t("Webhooks")}
+            description={t(
+              "Prompts that run on a timer or a webhook, in their thread or a new one.",
+            )}
+          >
+            <button type="button" className={outlineButton} onClick={() => onSection("schedules")}>
+              {t("Schedules")}
+            </button>
+          </AccessRow>
+        )}
         <AccessRow
           title={t("Setup code")}
           description={
@@ -600,30 +639,61 @@ export function SshCard() {
   );
 }
 
-/**
- * Sharing & access' less common ways in, under their own quiet heading: pairing on the same network
- * (PLX-641, 0065), Open in a browser, which serves the app from this computer's listener for a
- * browser to pair with and so needs pairing on (PLX-651), whether agents on the user's other
- * computers can work here (0101), and Tailscale (0056), only while it's on, so it can be turned off.
- * Each says what it's for, so a new user can tell them apart.
- */
-export function MoreWaysIn({
+function CopyAddress({ url }: { url: string }) {
+  const [copied, copy] = useCopy();
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border/50 py-1 pr-1 pl-2.5">
+      <code className="min-w-0 flex-1 text-meta break-all text-foreground select-text">{url}</code>
+      <button type="button" className={outlineButton} onClick={() => copy(url)}>
+        <Copy aria-hidden />
+        {copied ? t("Copied") : t("Copy link")}
+      </button>
+    </div>
+  );
+}
+
+/** Reading the listener's addresses must never open a new pairing window. */
+function BrowserAddresses() {
+  const [urls, setUrls] = useState<string[]>();
+  useEffect(() => {
+    let latest = 0;
+    const refresh = async () => {
+      const request = ++latest;
+      const addresses = await window.parallax.localWebUrls().catch(() => []);
+      if (request === latest) setUrls(addresses);
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      latest++;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+    };
+  }, []);
+  return urls?.length ? (
+    urls.map((url) => <CopyAddress key={url} url={url} />)
+  ) : (
+    <span className={statusLine}>{urls ? t("Unavailable") : t("Loading…")}</span>
+  );
+}
+
+/** The listener is shared by pairing and browsers. Web access still needs its own opt-in. */
+export function NetworkAccess({
   access,
   connect,
 }: {
   access: LocalAccess;
   connect: ConnectState | undefined;
 }) {
-  const { web, on, status, showing } = access;
-  const addresses = (showing?.addresses ?? [t("this computer's address")])
-    .map((a) => `https://${a.includes(":") ? a : `${a}:7341`}`)
-    .join(", ");
+  const { web, on, status } = access;
+  const confirmTailnet = useRef<HTMLDialogElement>(null);
   return (
-    <section aria-label={t("More ways in")} className="mb-10">
-      <h2 className="mb-3 text-body font-medium text-muted-foreground">{t("More ways in")}</h2>
+    <section aria-label={t("Network access")} className="mb-6">
       <div className={card}>
         <AccessRow
-          title={t("Pair on this network")}
+          title={t("Network access")}
+          anchor="pair-on-this-network"
           description={t(
             "Let a computer, phone or browser on the same network pair with a one-time code. Use it without a Parallax account.",
           )}
@@ -637,7 +707,7 @@ export function MoreWaysIn({
           }
         >
           <Switch
-            label={t("Pair on this network")}
+            label={t("Network access") + " · " + t("Pair on this network")}
             checked={!!on}
             disabled={on === undefined}
             onChange={(next) => void access.toggle(next)}
@@ -647,31 +717,28 @@ export function MoreWaysIn({
           <AccessRow
             title={t("Open in a browser")}
             description={
-              !on || !web ? (
-                t(
-                  "Use Parallax from a web browser on another device on this network. It pairs like a computer, so it needs Pair on this network.",
-                )
-              ) : (
-                <Trans values={{ addresses }}>
-                  Open <span className="font-mono text-foreground">{"{{addresses}}"}</span> and pair
-                  with a code from Pair a device. Use the Tailscale address where you can. On this
-                  network the browser warns about this computer's certificate: continue only if it
-                  shows this SHA-256 fingerprint, or trust the certificate in your OS first.
-                  Otherwise someone on the network could pose as this computer. Turning this off
-                  disconnects paired browsers.
-                </Trans>
-              )
+              on && web
+                ? t(
+                    "Choose Pair a device for a code. Only continue if the browser's SHA-256 fingerprint matches the one below. Turning this off disconnects paired browsers.",
+                  )
+                : t("Use Parallax from a browser on this network")
             }
             status={
               on &&
               web &&
-              status?.fingerprint && (
-                <span
-                  aria-label={t("Certificate fingerprint")}
-                  className="mt-1 block font-mono text-meta break-all text-foreground"
-                >
-                  {fingerprint(status.fingerprint)}
-                </span>
+              access.connectedNow &&
+              status?.listening &&
+              status.fingerprint &&
+              /^[a-f0-9]{64}$/i.test(status.fingerprint) && (
+                <>
+                  <span
+                    aria-label={t("Certificate fingerprint")}
+                    className="mt-1 block font-mono text-meta break-all text-foreground select-text"
+                  >
+                    {fingerprint(status.fingerprint)}
+                  </span>
+                  {!window.parallax.web && <BrowserAddresses />}
+                </>
               )
             }
           >
@@ -705,18 +772,35 @@ export function MoreWaysIn({
             />
           </AccessRow>
         )}
-        {connect?.on && (
+        {!window.parallax.web && (
           <AccessRow
             title="Tailscale"
             description={t(
-              "On from an older setup. Parallax Connect and SSH reach this computer without it. Turn it off unless you use Tailscale devices in Parallax.",
+              "Give untagged devices on your Tailscale account full access to this computer without pairing.",
             )}
           >
             <Switch
               label="Tailscale"
-              checked
-              onChange={(next) => void access.toggleTailscale(next)}
+              disabled={connect?.on === undefined}
+              checked={!!connect?.on}
+              onChange={(next) => {
+                if (next) confirmTailnet.current?.showModal();
+                else void access.toggleTailscale(false);
+              }}
             />
+            <ConfirmDialog
+              ref={confirmTailnet}
+              title="Tailscale"
+              action={t("Give full access")}
+              onConfirm={() => {
+                confirmTailnet.current?.close();
+                void access.toggleTailscale(true);
+              }}
+            >
+              {t(
+                "Give untagged devices on your Tailscale account full access to this computer without pairing.",
+              )}
+            </ConfirmDialog>
           </AccessRow>
         )}
       </div>
@@ -730,14 +814,13 @@ export function MoreWaysIn({
  * Make read-only (PLX-1364), shown with pairing off too. A browser at the hosted client is marked
  * Web browser (0108). Pair a device, in its heading, shows a
  * short one-time code while this computer advertises itself by name over mDNS, with what a paired
- * computer can do beside it. With pairing off, the card says how to pair one, and is where a search
- * for Pair a device lands.
+ * computer can do beside it. With pairing off the card itself is where a search for Pair a device lands.
  */
 export function DevicesWithAccess({ access }: { access: LocalAccess }) {
   const { sessions, showing } = access;
   // The session whose Make read-only is waiting for a second click.
   const [confirming, setConfirming] = useState<string>();
-  const canPair = !!access.on && !!access.status?.listening;
+  const canPair = access.connectedNow && !!access.on && !!access.status?.listening;
   return (
     <CollapsibleCard
       title={t("Devices with access")}
@@ -748,18 +831,22 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
       // A code on show is never hidden.
       open={!!showing}
       action={
-        canPair &&
-        !showing && (
-          <button
-            type="button"
-            data-setting="pair-a-device"
-            onClick={() => void access.pair()}
-            className={outlineButton}
-          >
-            <Plus aria-hidden />
-            {t("Pair a device")}
-          </button>
-        )
+        <div className="flex items-center gap-2">
+          <IconButton label={t("Refresh")} onClick={access.reload} disabled={!access.connectedNow}>
+            <RefreshCw aria-hidden />
+          </IconButton>
+          {canPair && !showing && (
+            <button
+              type="button"
+              data-setting="pair-a-device"
+              onClick={() => void access.pair()}
+              className={outlineButton}
+            >
+              <Plus aria-hidden />
+              {t("Pair a device")}
+            </button>
+          )}
+        </div>
       }
     >
       {/* Where a search for Pair a device lands while its button isn't there. */}
@@ -786,6 +873,14 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
             </button>
           </AccessRow>
         )}
+        {!window.parallax.web && (
+          <div className="flex flex-wrap items-center gap-2 border-border/40 px-4 py-3 not-last:border-b">
+            <Laptop aria-hidden className="size-4 text-muted-foreground" />
+            <span className="text-body font-medium">Parallax Desktop</span>
+            <span className={`${badge} text-muted-foreground`}>{t("This device")}</span>
+            <span className="ml-auto text-meta text-muted-foreground">{t("Full access")}</span>
+          </div>
+        )}
         {sessions.map((s) => {
           const paired = t("Paired {{date}}", { date: new Date(s.createdAt).toLocaleDateString() });
           return (
@@ -794,8 +889,14 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
               className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-border/40 px-4 py-3 not-last:border-b"
             >
               <div className="min-w-[min(14rem,100%)] flex-1">
-                <span className="flex items-center gap-2 text-body font-medium">
+                <span className="flex flex-wrap items-center gap-2 text-body font-medium">
                   <span className="truncate">{s.name || t("Unnamed computer")}</span>
+                  {access.connectedNow && "connected" in s && typeof s.connected === "boolean" && (
+                    <span className="flex items-center gap-1.5 text-meta font-normal text-muted-foreground">
+                      <StatusDot tone={s.connected ? "on" : "off"} />
+                      {s.connected ? t("Connected") : t("Disconnected")}
+                    </span>
+                  )}
                   {isHostedSession(s) && (
                     <span className={`${badge} text-muted-foreground`}>{t("Web browser")}</span>
                   )}
@@ -852,8 +953,11 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
         })}
         {!sessions.length && !showing && (
           <p className="px-4 py-3 text-body text-muted-foreground">
-            {t("Nothing has access yet.")}
-            {!canPair && ` ${t("Turn on Pair on this network to pair a device.")}`}
+            {!access.connectedNow
+              ? t("Not connected")
+              : !access.status
+                ? t("Loading…")
+                : t("No other devices have access yet.")}
           </p>
         )}
       </div>

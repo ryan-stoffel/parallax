@@ -99,6 +99,7 @@ import { ProjectContext, ProjectHeader, ProjectThreads } from "./ProjectHome";
 import { UsagePage } from "./UsagePage";
 import type { PrEntry } from "./pullRequestSearch";
 import { SettingsDialog } from "./Settings";
+import { ConnectAfterSignIn } from "./settings/ParallaxConnectSettings";
 import { SidePanel } from "./SidePanel";
 import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
@@ -223,6 +224,7 @@ export type SettingsSection =
   | "schedules"
   | "secrets"
   | "storage"
+  | "parallaxConnect"
   | "connections"
   | "sharing"
   | "beta"
@@ -1784,6 +1786,9 @@ export function App() {
       ))}
       <Notifications />
       {!onboarding && <AccountPrompts />}
+      {!window.parallax.web && !window.parallax.computers && (
+        <ConnectAfterSignIn onboarding={onboarding} />
+      )}
       {onboarding && <Onboarding onStart={() => picker.current?.open()} />}
       {moveDialog && (
         <MoveRemoteControl

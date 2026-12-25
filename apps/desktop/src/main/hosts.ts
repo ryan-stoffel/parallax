@@ -84,6 +84,7 @@ import {
   type SavedDevice,
 } from "./connect";
 import type { Account } from "./account";
+import { localWebUrls } from "./localWeb";
 import { moveComputers, type Movable } from "./accountMove";
 import {
   backoffMs,
@@ -341,6 +342,11 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
         : "invalid request",
   );
   ipcMain.handle("parallax:browserLink", () => browserLink());
+  // Only this desktop's local listener. Keep the relay id and relay routes out of the answer.
+  ipcMain.handle("parallax:localWebUrls", async () => {
+    const own = await connections.get("local")?.request("relay/id", {});
+    return own && "result" in own ? localWebUrls(directRoutes(own.result.routes)) : [];
+  });
   ipcMain.handle(
     "parallax:shareWithGuest",
     (_event, hostId: unknown, threadId: unknown, canSuggest: unknown) =>
