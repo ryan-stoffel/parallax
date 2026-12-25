@@ -704,13 +704,26 @@ jobs:
           echo "The app signed in and reached lan-box over the LAN and relay-box through the relay."
 
   # The app against a plxd running its fake backend, with Playwright (PLX-16), on the OSes the app
-  # job covers, with the plxd the plxd job built for that OS (PLX-25).
+  # job covers, with the plxd the plxd job built for that OS (PLX-25). Each OS's tests are in shards
+  # of about equal length (PLX-1817, apps/desktop/e2e/shards.ts). The account runs 5 macOS jobs at
+  # once, so 4 is the most that fits beside the app job. Linux and Windows have 3, since one file
+  # takes a third of their time or more and a file stays whole.
   e2e:
     needs: plxd
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04, windows-2025]
+        include:
+          - { os: macos-26, shard: 1/4 }
+          - { os: macos-26, shard: 2/4 }
+          - { os: macos-26, shard: 3/4 }
+          - { os: macos-26, shard: 4/4 }
+          - { os: ubuntu-24.04, shard: 1/3 }
+          - { os: ubuntu-24.04, shard: 2/3 }
+          - { os: ubuntu-24.04, shard: 3/3 }
+          - { os: windows-2025, shard: 1/3 }
+          - { os: windows-2025, shard: 2/3 }
+          - { os: windows-2025, shard: 3/3 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -783,6 +796,7 @@ jobs:
       - name: Run the end-to-end tests
         env:
           electron_config_cache: ${{ runner.temp }}/electron
+          PLX_E2E_SHARD: ${{ matrix.shard }}
         run: scripts/ci/e2e-app
 
   # 30 fake-backend threads streaming through the plxd job's Linux plxd, subscribed as the app did

@@ -207,7 +207,7 @@ export default defineConfig({
   fmt: { ignorePatterns: ["src/protocol/generated/**", "src/renderer/settings/*.generated.json"] },
   test: {
     root: ".",
-    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
+    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs", "e2e/*.test.ts"],
     // English, so tests read the strings as the code writes them, plurals included.
     setupFiles: ["src/i18n/testSetup.ts"],
     // Its ES modules import each other without file extensions, which only a bundler resolves,

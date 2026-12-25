@@ -3,9 +3,13 @@ import path from "node:path";
 
 import { defineConfig } from "@playwright/test";
 
+import { shardFiles } from "./shards";
+
 // `pnpm e2e`: the built app against a fake-backend plxd (PLX-16). See app.spec.ts.
 export default defineConfig({
   testDir: ".",
+  // Every spec in this folder, or in CI those of one shard, such as PLX_E2E_SHARD=2/4 (PLX-1817).
+  testMatch: shardFiles(process.env["PLX_E2E_SHARD"] || "1/1"),
   // The hosted client's CSP test runs against its own build, with its own config.
   testIgnore: "hosted/**",
   // Outside the repo, so nothing needs ignoring.
