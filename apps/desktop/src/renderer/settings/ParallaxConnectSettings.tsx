@@ -9,7 +9,7 @@ import { localId } from "../hosts";
 import { useProfile } from "../profile";
 import { Dialog, IconButton } from "../ui";
 import { AccessRow, card } from "./connectionParts";
-import { useLocalAccess, type LocalAccess } from "./LanSettings";
+import { AgentActivity, useLocalAccess, type LocalAccess } from "./LanSettings";
 import { outlineButton, PageTitle, primaryButton, quietButton, StatusDot, Switch } from "./parts";
 
 function useComputerName() {
@@ -48,6 +48,18 @@ function SetupOffer({ onClose }: { onClose: () => void }) {
   return open ? <PublishDialog name={name} access={access} onClose={onClose} /> : null;
 }
 
+function SettingsRetry({ access }: { access: LocalAccess }) {
+  if (!access.connectedNow || !access.settingsError) return null;
+  return (
+    <div role="alert" className="flex items-center gap-3 py-2 text-meta text-danger">
+      {t("Settings")} · {access.settingsError}
+      <button type="button" className={outlineButton} onClick={access.reload}>
+        {t("Retry")}
+      </button>
+    </div>
+  );
+}
+
 function PublicationStatus({ access }: { access: LocalAccess }) {
   if (!access.connectedNow)
     return (
@@ -73,6 +85,7 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
   const [code, setCode] = useState(false);
   const [stopping, setStopping] = useState(false);
   const published = !!access.relay && !!access.on;
+  const relayOnly = access.relay && access.on === false;
   const stopRelay = () => {
     setStopping(true);
     void access.toggleRelay(false).finally(() => setStopping(false));
@@ -84,10 +97,11 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
           "Reach this computer from your phone and your other computers, wherever they are. Parallax Connect can't read your threads.",
         )}
       </PageTitle>
+      {!setup && <SettingsRetry access={access} />}
       <div className={card}>
         <AccessRow
           title={name}
-          description={t("This computer")}
+          description={relayOnly ? t("Publish this computer") : t("This computer")}
           status={
             published && (
               <span role="status" className="mt-1 flex items-center gap-2 text-meta">
@@ -107,7 +121,7 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
             </button>
           )}
           <Switch
-            label="Parallax Connect"
+            label={relayOnly ? t("Publish this computer") : "Parallax Connect"}
             checked={published}
             disabled={
               !access.connectedNow ||
@@ -118,10 +132,10 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
             onChange={(next) => (next ? setSetup(true) : stopRelay())}
           />
         </AccessRow>
-        {access.relay && access.on === false && (
+        {relayOnly && (
           <AccessRow
-            title={`${t("Notifications")} · ${t("Webhooks")}`}
-            description="Parallax Connect"
+            title="Parallax Connect"
+            description={access.publishing ? t("On") : `${t("Notifications")} · ${t("Webhooks")}`}
           >
             <button
               type="button"
@@ -175,6 +189,8 @@ function PublishDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [publish, setPublish] = useState(true);
+  const [push, setPush] = useState<boolean>();
+  const [optedOut, setOptedOut] = useState(false);
   const [agents, setAgents] = useState(!!access.agentWork);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -182,6 +198,9 @@ function PublishDialog({
   const published = !!access.on && !!access.relay;
   useHoldCodePrompts();
   useEffect(() => dialog.current?.showModal(), []);
+  // Wait for the current preference even when the user hasn't touched the activity switch.
+  const waitingForPush =
+    publish && !access.publishing && (access.supportsPublishing || push !== undefined);
   // A disconnect during registration invalidates the pending publish.
   const registering = useRef(false);
   useEffect(() => {
@@ -189,23 +208,39 @@ function PublishDialog({
   }, [access.connectedNow]);
   // Relay alone may already be on for notifications. Only an explicit publication enables LAN access.
   const proceed = async () => {
-    if (busy || !access.connectedNow) return;
+    if (busy || !access.connectedNow || waitingForPush) return;
     setError(undefined);
     setBusy(true);
     try {
+      registering.current = true;
+      const changePush =
+        publish && access.publishing && push !== undefined && push !== access.publishing.relayPush;
+      // Registration can start the relay. Honor an opt-out before it can send another alert.
+      if (changePush && !push && !published) {
+        const answer = await window.parallax.request(localId, "host/settings/set", {
+          relayPush: false,
+        });
+        if (!dialog.current?.open || !registering.current) return;
+        if ("error" in answer) return setError(answer.error.message);
+        if (answer.result.relayPush !== false)
+          return setError(t("Couldn't save the setting on {{host}}", { host: name }));
+        access.publicationSaved(answer.result);
+        setOptedOut(true);
+        access.reload();
+      }
       if (publish && !published) {
-        registering.current = true;
         const failed = await window.parallax.registerRelay();
         if (!dialog.current?.open || !registering.current) return;
         if (failed) return setError(failed);
       }
       const changeAgents = publish && access.canAgentWork && agents !== access.agentWork;
-      if (publish !== published || changeAgents) {
+      if (publish !== published || changeAgents || changePush) {
         const answer = await window.parallax.request(localId, "host/settings/set", {
-          relay: publish,
-          ...(publish && { remote: true }),
+          ...(publish !== published && { relay: publish, ...(publish && { remote: true }) }),
+          ...(changePush && (push || published) && { relayPush: push }),
           ...(changeAgents && { agentWork: agents }),
         });
+        if ("result" in answer && registering.current) access.publicationSaved(answer.result);
         access.reload();
         if ("error" in answer) return setError(answer.error.message);
       }
@@ -277,6 +312,13 @@ function PublishDialog({
                     disabled={busy}
                   />
                 </AccessRow>
+                {publish && access.publishing && (
+                  <AgentActivity
+                    checked={push ?? access.publishing.relayPush}
+                    disabled={busy || !access.connectedNow}
+                    onChange={setPush}
+                  />
+                )}
                 {publish && access.canAgentWork && (
                   <AccessRow
                     title={t("Agents can work here")}
@@ -297,9 +339,15 @@ function PublishDialog({
                 <LockKeyhole aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                 {t("Connections are end-to-end encrypted. New devices need approval.")}
               </p>
+              {waitingForPush && <SettingsRetry access={access} />}
               {(error || !access.connectedNow) && (
                 <p role="alert" className="mt-3 text-body text-danger">
                   {access.connectedNow ? error : t("Not connected")}
+                </p>
+              )}
+              {optedOut && (
+                <p role="status" className="mt-1 text-body text-muted-foreground">
+                  {t("Saved")} · {t("Publish agent activity")} · {t("Off")}
                 </p>
               )}
             </>
@@ -318,7 +366,7 @@ function PublishDialog({
               <button
                 type="button"
                 className={primaryButton}
-                disabled={busy || !access.connectedNow}
+                disabled={busy || !access.connectedNow || waitingForPush}
                 onClick={() => void proceed()}
               >
                 {busy ? t("Saving…") : t("Continue")}
