@@ -97,7 +97,8 @@ async fn a_scheduled_task_reaches_its_thread_or_a_new_one_and_outlives_a_restart
         "{bound:?}"
     );
     assert_eq!(bound.run_count, 1);
-    // The fire counts as sent once the agent takes the prompt, just before the transcript has it.
+    // The fire counts as sent once the thread takes or queues the prompt, before the transcript
+    // has it.
     client.subscribe(0, Some(scope(started.thread.repo))).await;
     client
         .until(|event| {
