@@ -636,6 +636,13 @@ pub(crate) async fn approved_host(daemon: &Daemon, host_id: &str) -> Result<bool
     Ok(lists(daemon).await?.approved_hosts.contains(host_id))
 }
 
+/// Whether the account approved a computer other than this one, whose relay id is `own`: the app
+/// puts that in the list too.
+pub(crate) async fn approved_another_host(daemon: &Daemon, own: &str) -> Result<bool, ErrorObject> {
+    let approved = lists(daemon).await?.approved_hosts;
+    Ok(approved.iter().any(|id| id != own))
+}
+
 /// Watch before checking local approval, so forgetting a host as it connects still ends
 /// the dial. A device with no local list continues to use the encrypted relay.
 pub(crate) async fn direct_host(daemon: &Daemon, id: &str) -> Option<watch::Receiver<u64>> {

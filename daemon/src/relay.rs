@@ -104,7 +104,8 @@ const STREAM_CHECK: Duration = Duration::from_secs(10);
 const STREAM_SEND: Duration = Duration::from_mins(1);
 /// How often [`Link`] looks for a wake or a change of network. Each look stays on this computer.
 const LINK_CHECK: Duration = Duration::from_secs(5);
-/// How far past [`LINK_CHECK`] the wall clock must jump between looks to count as a wake.
+/// How far ahead of or behind [`LINK_CHECK`] after the last look the wall clock must be to count as
+/// a jump.
 const LINK_JUMP: Duration = Duration::from_secs(20);
 /// How long a run must stay finished or failed before its push goes (PLX-1337): an agent that
 /// goes again within it wasn't done. The phone holds its own notification as long (`HOLD_MS`).
@@ -1895,10 +1896,13 @@ fn outward() -> Outward {
 
 /// Whether the wall clock's jump from `before` to `now` means the computer slept. Timers on macOS
 /// and Linux stop in sleep, so only the wall clock shows it. A clock set forward looks the same,
-/// and costs a reconnect.
+/// and one set back counts too: either costs a reconnect, which measures the clock against the
+/// relay's again, as account sign-in needs.
 fn slept(before: SystemTime, now: SystemTime) -> bool {
-    now.duration_since(before)
-        .is_ok_and(|gap| gap >= LINK_CHECK + LINK_JUMP)
+    let expected = before + LINK_CHECK;
+    now.duration_since(expected)
+        .unwrap_or_else(|behind| behind.duration())
+        >= LINK_JUMP
 }
 
 /// Notices a wake or a change of network, the same way on every OS: with the wall clock and the
@@ -3581,7 +3585,10 @@ mod tests {
             before + LINK_CHECK + LINK_JUMP - Duration::from_secs(1)
         ));
         assert!(slept(before, before + LINK_CHECK + LINK_JUMP));
-        assert!(!slept(before, before - Duration::from_hours(1)), "set back");
+        // Set back, which has the clock measured against the relay's again.
+        let back = before + LINK_CHECK - LINK_JUMP;
+        assert!(slept(before, back));
+        assert!(!slept(before, back + Duration::from_secs(1)));
     }
 
     /// Take the host's upgrade but never answer it. Only the route lookup is simulated.
