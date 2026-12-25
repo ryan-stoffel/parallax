@@ -8,13 +8,13 @@ name: Rust cache
 # ci.yml and release.yml restore (PLX-1640).
 on:
   push:
-    branches: [develop]
+    branches: [develop, chore/PLX-1811-measure-ci-wins] # TEMPORARY (PLX-1811)
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }} # TEMPORARY, so develop's runs don't wait for this branch's
   cancel-in-progress: false
 
 defaults:
@@ -28,6 +28,7 @@ env:
 jobs:
   # The lint job's clippy build and the rust job's test build, on their OSes.
   test:
+    if: false # TEMPORARY (PLX-1811)
     strategy:
       fail-fast: false
       matrix:
