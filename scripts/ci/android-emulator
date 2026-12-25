@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# An Android emulator that installs and boots in the background while Gradle builds (PLX-1819), and
+# the NDK and CMake that build needs, which Gradle would otherwise stop to download.
+#
+#   android-emulator start         returns at once
+#   android-emulator wait ndk      waits for the NDK and CMake
+#   android-emulator wait booted   waits for the emulator
+#
+# A wait prints what it waited for's log. It fails, with both logs, as soon as either part has.
+state=${RUNNER_TEMP:-/tmp}/android-emulator
+image='system-images;android-34;google_apis;x86_64'
+# What Expo and the Android Gradle plugin name. If they move on, Gradle still installs its own.
+ndk=27.1.12297006 cmake=3.22.1
+
+say() { echo "+${SECONDS}s $*"; }
+
+# A download can fail once on a runner (PLX-1774).
+install() {
+  local try
+  for try in 1 2 3; do
+    if sdkmanager "$@" > /dev/null < <(yes 2> /dev/null); then return; fi
+    say "sdkmanager failed, try $try of 3"
+    sleep $((try * 5))
+  done
+  return 1
+}
+
+# In an SDK of its own, as two sdkmanagers can't share one, and moved when whole.
+native_tools() {
+  local tool
+  install --sdk_root="$state/sdk" "ndk;$ndk" "cmake;$cmake"
+  mkdir -p "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake"
+  for tool in "ndk/$ndk" "cmake/$cmake"; do
+    [ -d "$ANDROID_HOME/$tool" ] || mv "$state/sdk/$tool" "$ANDROID_HOME/$tool"
+  done
+  say "installed the NDK and CMake"
+}
+
+# Every adb call has a limit, as one with none can hang.
+device() { timeout 30 adb -s emulator-5554 shell "$@"; }
+
+boot() {
+  local emulator deadline scale
+  install emulator "$image"
+  say "installed the emulator"
+
+  export ANDROID_AVD_HOME=$HOME/.android/avd
+  mkdir -p "$ANDROID_AVD_HOME"
+  echo no | avdmanager create avd --force --name test --package "$image"
+  printf '%s\n' hw.cpu.ncore=4 hw.ramSize=4096M disk.dataPartition.size=6G >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+  "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-window -skin 412x892 \
+    -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none &
+  emulator=$!
+
+  deadline=$((SECONDS + 600))
+  until [ "$(device getprop sys.boot_completed 2> /dev/null)" = 1 ]; do
+    if ! kill -0 "$emulator" 2> /dev/null && ! pgrep qemu-system > /dev/null; then
+      say "the emulator ended before it booted"
+      return 1
+    fi
+    if [ "$SECONDS" -gt "$deadline" ]; then
+      say "the emulator didn't boot in 10 minutes"
+      return 1
+    fi
+    sleep 2
+  done
+  device input keyevent 82
+  for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+    device settings put global "$scale" 0.0
+  done
+  say "booted"
+}
+
+# Runs a function in the background, and leaves a file named for the part when it's done.
+part() {
+  local name=$1 run=$2
+  (
+    trap '[ -e "$state/$name" ] || touch "$state/failed"' EXIT
+    "$run"
+    touch "$state/$name"
+  ) > "$state/$name.log" 2>&1 < /dev/null &
+}
+
+case "${1:-} ${2:-}" in
+  "start ")
+    export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+    rm -rf "$state"
+    mkdir -p "$state"
+    part ndk native_tools
+    part booted boot
+    ;;
+  "wait ndk" | "wait booted")
+    until [ -e "$state/$2" ]; do
+      if [ -e "$state/failed" ] || [ "$SECONDS" -gt 900 ]; then
+        tail -n +1 "$state"/*.log
+        echo "::error title=No emulator::The emulator or the NDK isn't ready after ${SECONDS}s. Their logs are above."
+        exit 1
+      fi
+      sleep 1
+    done
+    cat "$state/$2.log"
+    echo "waited ${SECONDS}s"
+    ;;
+  *)
+    echo "usage: android-emulator start | wait ndk | wait booted" >&2
+    exit 2
+    ;;
+esac
