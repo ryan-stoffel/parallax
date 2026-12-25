@@ -68,7 +68,7 @@ jobs:
       matrix:
         os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 60 || 30 }}
+    timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -179,27 +179,6 @@ jobs:
           pnpm install --frozen-lockfile
           node scripts/e2e.mjs cargo test -p plxd --test server --locked relay::
 
-      - name: Execute isolated host routing proof
-        if: matrix.os == 'ubuntu-24.04'
-        working-directory: relay
-        run: |
-          mkdir -p "$RUNNER_TEMP/host-proof-artifacts"
-          git rev-parse HEAD > "$RUNNER_TEMP/host-proof-artifacts/source.txt"
-          sha256sum src/host.ts proof/worker.ts scripts/delay-duplex.mjs scripts/delay-duplex.test.mjs scripts/e2e.mjs ../daemon/src/relay.rs ../daemon/src/relay/host_proof.rs > "$RUNNER_TEMP/host-proof-artifacts/source.sha256"
-          node --test scripts/delay-duplex.test.mjs | tee "$RUNNER_TEMP/host-proof-artifacts/delay-proxy.log"
-          pnpm exec tsc -p proof/tsconfig.json
-          pnpm exec vitest run --config proof/vitest.config.ts --reporter=json --outputFile="$RUNNER_TEMP/host-proof-artifacts/authority.json"
-          node scripts/host-proof.mjs 2>&1 | tee "$RUNNER_TEMP/host-proof-artifacts/native.log"
-          sha256sum ../target/debug/deps/server-* > "$RUNNER_TEMP/host-proof-artifacts/native.sha256"
-
-      - name: Upload host routing proof evidence
-        if: always() && matrix.os == 'ubuntu-24.04'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: host-routing-proof
-          path: ${{ runner.temp }}/host-proof-artifacts
-          if-no-files-found: warn
-
       # The Ubuntu images may ship only the ssh client.
       - name: Install sshd
         if: runner.os == 'Linux'
@@ -234,6 +213,99 @@ jobs:
           PLX_E2E_REQUIRE_SSH: "1"
         run: |
           scripts/ci/check-ssh-attach "$RUNNER_TEMP\\ssh-status" "$(cygpath -w "$PWD/target/debug/plxd.exe")"
+
+  # The relay's host routing proof (PLX-1475): 60 fresh clients through the relay under
+  # `wrangler dev`, with a delay each way. One job per delay, beside the rust job, where all three
+  # in turn were 30 of its 40 minutes (PLX-1812). Only when the PR changes Rust.
+  host-proof:
+    name: host-proof (${{ matrix.delay }} ms)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        delay: [0, 20, 50]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # rust-cache keys on CARGO_* variables, so these match the rust job's.
+    env:
+      CARGO_TERM_COLOR: always
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    # A job's defaults replace the workflow's, so this names bash again. Without its pipefail, a
+    # failed proof piped to tee would pass.
+    defaults:
+      run:
+        shell: bash
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/*
+            !~/.rustup/toolchains/stable-*
+          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      # The rust job's dependencies, which rust-cache.yml saves on develop.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ runner.os }}-${{ runner.arch }}
+          save-if: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Install the relay's packages
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Record the proof's sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/host-proof-artifacts"
+          git rev-parse HEAD > "$RUNNER_TEMP/host-proof-artifacts/source.txt"
+          sha256sum src/host.ts proof/worker.ts scripts/delay-duplex.mjs scripts/delay-duplex.test.mjs scripts/e2e.mjs ../daemon/src/relay.rs ../daemon/src/relay/host_proof.rs > "$RUNNER_TEMP/host-proof-artifacts/source.sha256"
+
+      # This step and the next run once per PR, in the quickest leg.
+      - name: Test the delay proxy and type-check the proof
+        if: matrix.delay == 0
+        run: |
+          node --test scripts/delay-duplex.test.mjs | tee "$RUNNER_TEMP/host-proof-artifacts/delay-proxy.log"
+          pnpm exec tsc -p proof/tsconfig.json
+
+      # Takes seconds, but has hung after its last test until the job's limit (PLX-1511, PLX-1536).
+      # The default reporter prints each file as it finishes, and the JSON one only at the end.
+      - name: Test the proof's Worker
+        if: matrix.delay == 0
+        timeout-minutes: 3
+        run: pnpm exec vitest run --config proof/vitest.config.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/host-proof-artifacts/authority.json"
+
+      # Apart from the proof, so its limit doesn't count compiling.
+      - name: Build plxd's tests with the proof
+        run: |
+          node scripts/host-proof.mjs build 2>&1 | tee "$RUNNER_TEMP/host-proof-artifacts/build.log"
+          sha256sum ../target/debug/deps/server-* > "$RUNNER_TEMP/host-proof-artifacts/native.sha256"
+
+      # The legs take 4.5, 9, and 16 minutes. A hung one fails about 3 minutes past that.
+      - name: Run the proof
+        timeout-minutes: ${{ matrix.delay == 50 && 19 || matrix.delay == 20 && 12 || 8 }}
+        run: node scripts/host-proof.mjs ${{ matrix.delay }} 2>&1 | tee "$RUNNER_TEMP/host-proof-artifacts/native.log"
+
+      - name: Upload the proof's evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-routing-proof-${{ matrix.delay }}ms
+          path: ${{ runner.temp }}/host-proof-artifacts
+          if-no-files-found: warn
 
   # The e2e and load jobs' plxd, with the fake backend (PLX-25). Its own job so those start without
   # waiting for the rust job's tests, and run on PRs that skip it (PLX-961).
@@ -881,7 +953,7 @@ jobs:
   # Branch protection requires this job's name, ci, as the only check (#6). Renaming it blocks every merge.
   ci:
     if: always()
-    needs: [actionlint, android, app, browser-tls, changes, e2e, hosted, load, mobile, plxd, relay, rust]
+    needs: [actionlint, android, app, browser-tls, changes, e2e, host-proof, hosted, load, mobile, plxd, relay, rust]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
