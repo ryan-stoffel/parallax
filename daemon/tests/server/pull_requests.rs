@@ -1,8 +1,8 @@
 //! Linked pull requests end to end (PLX-318): an agent's `gh pr create` links what it prints,
 //! the link survives a restart, `pr/view`, `pr/diff` (PLX-328), and `pr/act` reach only a
 //! linked one, `pr/view` serves the shared GraphQL read and `pr/act` sends each action through
-//! the paced queue (PLX-1151), and a merge through `pr/act` archives its thread (PLX-839),
-//! through `open_pr`'s fake `gh`.
+//! the paced queue (PLX-1151), a merge through `pr/act` archives its thread (PLX-839), and the
+//! sweep that does so reads only the newest open one (PLX-1837), through `open_pr`'s fake `gh`.
 
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,7 @@ use crate::agents::{
     subscribe, until, updated_to,
 };
 use crate::open_pr::{Tools, start, thread};
-use crate::support::{kind, temp_dir};
+use crate::support::{eventually, kind, temp_dir};
 
 const FIRST: &str = "https://github.com/me/app/pull/1";
 const SECOND: &str = "https://github.com/me/app/pull/2";
@@ -577,5 +577,40 @@ async fn pr_diff_answers_with_the_diff_plxd_keeps() {
     let both =
         format!("pr view {FIRST} --json=headRefOid,baseRefName --jq=.headRefOid,.baseRefName");
     assert_eq!(tools.log().split_off(before), [both, read]);
+    host.server.stop().await;
+}
+
+/// While all three of a thread's pull requests are open, each sweep reads only the newest.
+#[tokio::test]
+async fn a_sweep_reads_only_the_newest_of_a_thread_s_open_pull_requests() {
+    let tools = Tools::new();
+    let work = temp_dir();
+    let repo = real_repo(work.path());
+    let host = start(temp_dir(), opening(), &tools);
+    let mut client = host.client().await;
+    let entry = client.add(&repo).await;
+    subscribe(&mut client, scope(entry.id), 0).await;
+    let start = thread(Some(entry.id));
+    let run_id = start.run_id;
+    client.call::<ThreadStart>(start).await.unwrap();
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+
+    let states = || {
+        let mut log = tools.log();
+        log.retain(|line| line.ends_with("--jq=.state"));
+        log
+    };
+    // An act whose own read says merged wakes a sweep, whose state reads still say open.
+    tools.graphql(&answer("MERGED"));
+    for sweeps in 1..=2 {
+        client
+            .call::<PrAct>(act(run_id, FIRST, PrAction::Squash))
+            .await
+            .unwrap();
+        eventually("the sweep reads a state", || states().len() >= sweeps).await;
+    }
+    let newest = format!("pr view {SUBAGENT_S} --json=state --jq=.state");
+    let read = states();
+    assert!(read.iter().all(|line| *line == newest), "{read:?}");
     host.server.stop().await;
 }

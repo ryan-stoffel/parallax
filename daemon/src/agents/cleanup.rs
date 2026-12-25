@@ -12,9 +12,10 @@
 //! and a `HEAD` that is on `origin` or is one of a merged pull request's commits. A worktree kept
 //! from an earlier sweep's merge is checked again only every [`RECHECK_EVERY`] sweeps. The thread,
 //! its transcript, and its worktree row stay, and a later message makes the worktree again at the
-//! same path before it resumes (PLX-856). A merged pull request never changes, so each is read
-//! from GitHub once per plxd run, and a closed one is read again only every [`RECHECK_EVERY`]
-//! sweeps.
+//! same path before it resumes (PLX-856). A thread's pull requests are read from GitHub newest
+//! first, up to the first open one, which is enough to leave the thread alone (PLX-1837). A merged
+//! one is read once per plxd run, since it never changes, a closed one again only every
+//! [`RECHECK_EVERY`] sweeps, and an open one once a sweep, however many threads link it.
 //!
 //! Every [`RECHECK_EVERY`] sweeps also apply the host's worktree rules, each off by default,
 //! behind the `worktreeRules` capability (PLX-1524), whatever a thread's pull requests. They are
@@ -92,10 +93,13 @@ pub(crate) async fn run(daemon: Arc<Daemon>, stop: CancellationToken) {
             crate::methods::host::sweep_uploads(&daemon).await;
             daemon.bundles.sweep();
         }
-        // The merge that woke this sweep may be of a pull request known closed, since reopened.
-        if recheck || woken {
-            known.retain(|_, pull| pull.state == PrState::Merged);
-        }
+        // An open pull request may have merged since the last sweep. The merge that woke this one
+        // may be of a pull request known closed, since reopened.
+        known.retain(|_, pull| match pull.state {
+            PrState::Merged => true,
+            PrState::Closed => !recheck && !woken,
+            PrState::Open | PrState::Unknown => false,
+        });
         sweep(&daemon, &stop, &mut known, recheck).await;
         if recheck {
             sweep_rules(&daemon, &daemon.agents.worktrees, &stop, Timestamp::now()).await;
@@ -311,9 +315,10 @@ async fn still_as_read(daemon: &Daemon, run: &Run, rule: Rule) -> bool {
 }
 
 /// Archives every thread whose pull requests merged since the user's last message, and removes
-/// every merged worktree when the host's setting is on, stopping early for `stop`. `known` holds
-/// the merged and closed pull requests read so far, by URL. Without `recheck`, a worktree whose
-/// pull requests were all known merged before this sweep stays unless its thread archives now.
+/// every merged worktree when the host's setting is on, stopping early for `stop`. `known` holds,
+/// by URL, the merged and closed pull requests read so far and the open ones this sweep read.
+/// Without `recheck`, a worktree whose pull requests were all known merged before this sweep stays
+/// unless its thread archives now.
 async fn sweep(
     daemon: &Arc<Daemon>,
     stop: &CancellationToken,
@@ -409,44 +414,46 @@ async fn sweep(
     }
 }
 
-/// `run`'s linked pull requests, reading only those not in `known` and adding the merged and
-/// closed ones, and whether this read a merge for the first time. A closed one in `known` is read
-/// again when the others' merge would archive `thread` or remove its worktree now, since it may
-/// have reopened. None when one can't be read.
+/// `run`'s linked pull requests, newest first, reading only those not in `known`, and whether this
+/// read a merge for the first time. A closed one in `known` is read again when the others' merge
+/// would archive `thread` or remove its worktree now, since it may have reopened. None at the first
+/// one still open, without reading the rest, or when one can't be read.
 async fn read(
     daemon: &Daemon,
     thread: &Thread,
     run: &Run,
     known: &mut HashMap<String, Pull>,
 ) -> Option<(Vec<Pull>, bool)> {
-    let urls = &run.state.pull_requests;
     let mut pulls = Vec::new();
     let mut fresh = false;
     let mut stale = Vec::new();
-    for (index, url) in urls.iter().enumerate() {
+    for url in run.state.pull_requests.iter().rev() {
         let pull = match known.get(url) {
             Some(pull) => {
                 if pull.state == PrState::Closed {
-                    stale.push(index);
+                    stale.push((pulls.len(), url));
                 }
                 pull.clone()
             }
             None => live(daemon, run, url, known, &mut fresh).await?,
         };
+        if !matches!(pull.state, PrState::Merged | PrState::Closed) {
+            return None;
+        }
         pulls.push(pull);
     }
     let acts = fresh || (!thread.archived && merged_since(&pulls, last_activity(thread)));
     if merged(&pulls) && acts {
-        for index in stale {
-            known.remove(&urls[index]);
-            pulls[index] = live(daemon, run, &urls[index], known, &mut fresh).await?;
+        for (index, url) in stale {
+            known.remove(url);
+            pulls[index] = live(daemon, run, url, known, &mut fresh).await?;
         }
     }
     Some((pulls, fresh))
 }
 
-/// Pull request `url` read from GitHub, added to `known` when merged or closed, with `fresh` set
-/// when merged. None when it can't be read.
+/// Pull request `url` read from GitHub and added to `known`, with `fresh` set when merged. None
+/// when it can't be read.
 async fn live(
     daemon: &Daemon,
     run: &Run,
@@ -456,10 +463,8 @@ async fn live(
 ) -> Option<Pull> {
     match read_one(daemon, url).await {
         Ok(pull) => {
-            if matches!(pull.state, PrState::Merged | PrState::Closed) {
-                *fresh |= pull.state == PrState::Merged;
-                known.insert(url.to_owned(), pull.clone());
-            }
+            *fresh |= pull.state == PrState::Merged;
+            known.insert(url.to_owned(), pull.clone());
             Some(pull)
         }
         Err(error) => {
