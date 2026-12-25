@@ -48,6 +48,24 @@ function SetupOffer({ onClose }: { onClose: () => void }) {
   return open ? <PublishDialog name={name} access={access} onClose={onClose} /> : null;
 }
 
+function PublicationStatus({ access }: { access: LocalAccess }) {
+  if (!access.connectedNow)
+    return (
+      <>
+        <StatusDot tone="off" />
+        {t("Not connected")}
+      </>
+    );
+  const online = access.status?.listening && access.status.relay?.connected;
+  const problem = access.status?.relay?.problem ?? access.status?.problem;
+  return (
+    <>
+      <StatusDot tone={online ? "on" : problem ? "error" : "off"} />
+      {online ? t("Connected") : (problem ?? t("Connecting…"))}
+    </>
+  );
+}
+
 export function ParallaxConnectSettings({ onComputers }: { onComputers: () => void }) {
   const access = useLocalAccess();
   const name = useComputerName();
@@ -59,8 +77,6 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
     setStopping(true);
     void access.toggleRelay(false).finally(() => setStopping(false));
   };
-  const online = published && access.status?.relay?.connected && access.status.listening;
-  const problem = access.status?.relay?.problem ?? access.status?.problem;
   return (
     <>
       <PageTitle title="Parallax Connect">
@@ -75,21 +91,30 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
           status={
             published && (
               <span role="status" className="mt-1 flex items-center gap-2 text-meta">
-                <StatusDot tone={online ? "on" : problem ? "error" : "off"} />
-                {online ? t("Connected") : (problem ?? t("Connecting…"))}
+                <PublicationStatus access={access} />
               </span>
             )
           }
         >
           {published && (
-            <button type="button" className={outlineButton} onClick={() => setSetup(true)}>
+            <button
+              type="button"
+              className={outlineButton}
+              disabled={!access.connectedNow}
+              onClick={() => setSetup(true)}
+            >
               {t("Set up")}
             </button>
           )}
           <Switch
             label="Parallax Connect"
             checked={published}
-            disabled={stopping || access.relay === undefined || access.on === undefined}
+            disabled={
+              !access.connectedNow ||
+              stopping ||
+              access.relay === undefined ||
+              access.on === undefined
+            }
             onChange={(next) => (next ? setSetup(true) : stopRelay())}
           />
         </AccessRow>
@@ -98,7 +123,12 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
             title={`${t("Notifications")} · ${t("Webhooks")}`}
             description="Parallax Connect"
           >
-            <button type="button" className={outlineButton} disabled={stopping} onClick={stopRelay}>
+            <button
+              type="button"
+              className={outlineButton}
+              disabled={stopping || !access.connectedNow}
+              onClick={stopRelay}
+            >
               {t("Turn off")}
             </button>
           </AccessRow>
@@ -113,7 +143,12 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
             title={t("Setup code")}
             description={t("Adding this computer from another one? Show this code there.")}
           >
-            <button type="button" className={outlineButton} onClick={() => setCode(true)}>
+            <button
+              type="button"
+              className={outlineButton}
+              disabled={!access.connectedNow}
+              onClick={() => setCode(true)}
+            >
               <KeyRound aria-hidden />
               {t("Show setup code")}
             </button>
@@ -147,15 +182,21 @@ function PublishDialog({
   const published = !!access.on && !!access.relay;
   useHoldCodePrompts();
   useEffect(() => dialog.current?.showModal(), []);
+  // A disconnect during registration invalidates the pending publish.
+  const registering = useRef(false);
+  useEffect(() => {
+    if (!access.connectedNow) registering.current = false;
+  }, [access.connectedNow]);
   // Relay alone may already be on for notifications. Only an explicit publication enables LAN access.
   const proceed = async () => {
-    if (busy) return;
+    if (busy || !access.connectedNow) return;
     setError(undefined);
     setBusy(true);
     try {
       if (publish && !published) {
+        registering.current = true;
         const failed = await window.parallax.registerRelay();
-        if (!dialog.current?.open) return;
+        if (!dialog.current?.open || !registering.current) return;
         if (failed) return setError(failed);
       }
       const changeAgents = publish && access.canAgentWork && agents !== access.agentWork;
@@ -256,9 +297,9 @@ function PublishDialog({
                 <LockKeyhole aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                 {t("Connections are end-to-end encrypted. New devices need approval.")}
               </p>
-              {error && (
+              {(error || !access.connectedNow) && (
                 <p role="alert" className="mt-3 text-body text-danger">
-                  {error}
+                  {access.connectedNow ? error : t("Not connected")}
                 </p>
               )}
             </>
@@ -277,7 +318,7 @@ function PublishDialog({
               <button
                 type="button"
                 className={primaryButton}
-                disabled={busy}
+                disabled={busy || !access.connectedNow}
                 onClick={() => void proceed()}
               >
                 {busy ? t("Saving…") : t("Continue")}
@@ -322,7 +363,6 @@ function AccountComputers({
   }, [devices, chosen]);
   const computers = devices.filter((d) => d.id.startsWith("account:"));
 
-  const online = access.status?.listening && access.status.relay?.connected;
   return (
     <>
       <ul aria-label={t("Your computers")} className={card}>
@@ -330,12 +370,7 @@ function AccountComputers({
           <Monitor aria-hidden className="size-5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-body font-medium">{name}</span>
           <span className="flex items-center gap-2 text-meta text-muted-foreground" role="status">
-            {published && <StatusDot tone={online ? "on" : "off"} />}
-            {published
-              ? online
-                ? t("Connected")
-                : (access.status?.relay?.problem ?? access.status?.problem ?? t("Connecting…"))
-              : t("This computer")}
+            {published ? <PublicationStatus access={access} /> : t("This computer")}
           </span>
         </li>
         {computers.map((device) =>
@@ -360,7 +395,12 @@ function AccountComputers({
         </p>
       )}
       {published && (
-        <button type="button" className={`${outlineButton} mt-4`} onClick={() => setShowCode(true)}>
+        <button
+          type="button"
+          className={`${outlineButton} mt-4`}
+          disabled={!access.connectedNow}
+          onClick={() => setShowCode(true)}
+        >
           <KeyRound aria-hidden />
           {t("Show setup code")}
         </button>

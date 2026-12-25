@@ -18,6 +18,7 @@ HTMLDialogElement.prototype.close = function () {
 };
 
 let root: Root;
+let hear: Parameters<ParallaxBridge["onConnectionState"]>[0];
 const register = vi.fn(async (): Promise<string | undefined> => undefined);
 const discover = vi.fn(async () => {});
 const settings = { remote: false, relay: true, agentWork: false };
@@ -25,8 +26,10 @@ const listeners = new Set<(p: Profile | null) => void>();
 const account = { name: "Ryan", firstName: "Ryan", lastName: "", email: "ryan@example.com" };
 let profile: Profile | null;
 let devices: DeviceHost[];
+let holdSessions: Promise<void> | undefined;
 const request = vi.fn(async (_host: string, method: string, params: Partial<typeof settings>) => {
   if (method === "host/settings/set") Object.assign(settings, params);
+  if (method === "remote/sessions" && holdSessions) await holdSessions;
   return {
     result:
       method === "remote/sessions"
@@ -38,6 +41,7 @@ const writes = () => request.mock.calls.filter(([, method]) => method === "host/
 
 beforeEach(() => {
   vi.clearAllMocks();
+  holdSessions = undefined;
   settings.remote = false;
   settings.relay = true;
   settings.agentWork = false;
@@ -59,7 +63,7 @@ beforeEach(() => {
       plxd: "1",
       protocol: 1,
     }),
-    onConnectionState: () => () => {},
+    onConnectionState: (listener) => ((hear = listener), () => {}),
     relayHosts: async () => [],
     discoverAccount: discover,
     onDevices: (listener) => (listener(devices), () => {}),
@@ -212,4 +216,71 @@ test("publication updates another open settings page and closing the code return
   expect(document.querySelector("dialog[open]")?.textContent).toContain("Your computers");
   await click("Done");
   expect(document.querySelector("dialog")).toBeNull();
+});
+
+test("losing plxd clears both published statuses immediately, including in discovery", async () => {
+  await show();
+  await click("Continue");
+  const statuses = () =>
+    [...document.querySelectorAll('[role="status"]')].map((e) => e.textContent);
+  expect(statuses()).toEqual(["Connected", "Connected"]);
+  act(() => hear("local", { status: "connecting" }));
+  expect(statuses()).toEqual(["Not connected", "Not connected"]);
+  await click("Done");
+  expect(
+    document.querySelector<HTMLButtonElement>('[aria-label="Parallax Connect"]')?.disabled,
+  ).toBe(true);
+});
+
+test("a disconnect while registering cancels publication and blocks retry until reconnect", async () => {
+  let finish!: () => void;
+  register.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(undefined);
+      }),
+  );
+  await show();
+  await click("Continue");
+  act(() => hear("local", { status: "connecting" }));
+  await act(async () => finish());
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Not connected");
+  await click("Continue");
+  expect(register).toHaveBeenCalledOnce();
+  expect(writes()).toEqual([]);
+});
+
+test("a previous connection's delayed session response cannot mark the new listener connected", async () => {
+  function Refresh() {
+    const access = useLocalAccess();
+    return <button onClick={access.reload}>Refresh</button>;
+  }
+  settings.remote = true;
+  await act(async () =>
+    root.render(
+      <>
+        <Refresh />
+        <ParallaxConnectSettings onComputers={() => {}} />
+      </>,
+    ),
+  );
+  const shown = () => document.querySelector('[role="status"]')?.textContent;
+  expect(shown()).toBe("Connected");
+  let finishOld!: () => void;
+  holdSessions = new Promise<void>((resolve) => {
+    finishOld = resolve;
+  });
+  await click("Refresh");
+  act(() => hear("local", { status: "connecting" }));
+  expect(shown()).toBe("Not connected");
+  let finishNew!: () => void;
+  holdSessions = new Promise<void>((resolve) => {
+    finishNew = resolve;
+  });
+  await act(async () => hear("local", await window.parallax.connectionState("local")));
+  expect(shown()).toBe("Connecting…");
+  await act(async () => finishOld());
+  expect(shown()).toBe("Connecting…");
+  await act(async () => finishNew());
+  expect(shown()).toBe("Connected");
 });

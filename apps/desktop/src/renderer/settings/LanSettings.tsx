@@ -124,6 +124,8 @@ export function useLocalAccess() {
   // The code on show, and how many devices were paired when it was made.
   const [code, setCode] = useState<RemotePairResult & { before: number }>();
   const [status, setStatus] = useState<RemoteSessionsResult>();
+  // A late response from the previous connection cannot attest to the new listener.
+  const generation = useRef(0);
   // Bumped to read this computer's settings again, after something else changed them.
   const [read, setRead] = useState(0);
   useEffect(() => {
@@ -154,13 +156,21 @@ export function useLocalAccess() {
   const sessions = status?.sessions ?? [];
 
   const readSessions = async () => {
+    if (!connectedNow) return;
+    const current = generation.current;
     const answer = await window.parallax.request(localId, "remote/sessions", {});
-    if ("result" in answer) setStatus(answer.result);
+    if (current === generation.current && "result" in answer) setStatus(answer.result);
   };
   useEffect(() => {
-    if (!connectedNow) return;
+    if (!connectedNow) {
+      generation.current++;
+      setStatus(undefined);
+      setCode(undefined);
+      return;
+    }
+    const current = generation.current;
     void window.parallax.request(localId, "host/settings/get", {}).then((answer) => {
-      if (!("result" in answer)) return;
+      if (current !== generation.current || !("result" in answer)) return;
       setOn(answer.result.remote);
       setWeb(answer.result.remoteWeb);
       setRelay(answer.result.relay);
@@ -170,12 +180,12 @@ export function useLocalAccess() {
     void readSessions();
   }, [connectedNow, read]);
   useEffect(() => {
-    if (!connected || !relay) return setRelayHosts(undefined);
-    if (!connectedNow) return;
+    if (!connectedNow || !relay) return setRelayHosts(undefined);
+    const current = generation.current;
     void window.parallax.relayHosts().then((hosts) => {
-      if (typeof hosts !== "string") setRelayHosts(hosts);
+      if (current === generation.current && typeof hosts !== "string") setRelayHosts(hosts);
     });
-  }, [connected, connectedNow, relay, listRead]);
+  }, [connectedNow, relay, listRead]);
   useEffect(() => {
     if (!settling) return;
     if (relay) return setSettling(false);
@@ -192,10 +202,10 @@ export function useLocalAccess() {
     code && sessions.length <= code.before && status?.pairing !== false ? code : undefined;
   const polling = !!showing || (on && !status?.listening) || (relay && !status?.relay?.connected);
   useEffect(() => {
-    if (!polling) return;
+    if (!connectedNow || !polling) return;
     const timer = setInterval(() => void readSessions(), 2000);
     return () => clearInterval(timer);
-  }, [polling]);
+  }, [connectedNow, polling]);
 
   return {
     /** Whether `agentWork` can be set here: a connected plxd that has it, and has answered. */
@@ -302,7 +312,9 @@ export function useLocalAccess() {
     },
     pair: async () => {
       retry();
+      const current = generation.current;
       const answer = await window.parallax.request(localId, "remote/pair", {});
+      if (current !== generation.current) return;
       if ("error" in answer) return failed(t("Couldn't make a pairing code"), answer.error.message);
       setCode({ ...answer.result, before: sessions.length });
       void readSessions();
@@ -310,14 +322,18 @@ export function useLocalAccess() {
     // A device signed in with the account loses its key on every computer this app reaches (0091).
     revoke: async (id: string) => {
       retry();
+      const current = generation.current;
       const answer = await window.parallax.revokeDevice(id);
+      if (current !== generation.current) return;
       if (typeof answer === "string") return failed(t("Couldn't revoke the computer"), answer);
       setStatus(answer);
     },
     // It reaches every computer this app reaches, closes the device's connections, and can't be undone.
     makeReadOnly: async (id: string) => {
       retry();
+      const current = generation.current;
       const answer = await window.parallax.makeDeviceReadOnly(id);
+      if (current !== generation.current) return;
       if (typeof answer === "string")
         return failed(t("Couldn't make the computer read-only"), answer);
       setStatus(answer);
@@ -376,7 +392,7 @@ export function ConnectCard({
     setChecking(false);
   };
   const report = typeof result === "object" ? result : undefined;
-  const linked = status?.relay?.connected;
+  const linked = access.connectedNow && status?.relay?.connected;
   return (
     <section aria-label="Parallax Connect" className={`${card} mb-6`}>
       <div
@@ -420,8 +436,12 @@ export function ConnectCard({
             <span role="status" className="flex items-center gap-2 text-body">
               <StatusDot tone={linked ? "on" : status?.relay?.problem ? "error" : "off"} />
               <span>
-                {linked ? t("Connected") : (status?.relay?.problem ?? t("Connecting…"))}
-                {!!relayHosts?.length && (
+                {!access.connectedNow
+                  ? t("Not connected")
+                  : linked
+                    ? t("Connected")
+                    : (status?.relay?.problem ?? t("Connecting…"))}
+                {access.connectedNow && !!relayHosts?.length && (
                   <span className="text-muted-foreground">
                     {" "}
                     ·{" "}
@@ -687,16 +707,22 @@ export function NetworkAccess({
   connect: ConnectState | undefined;
 }) {
   const { web, on, status } = access;
+  const confirmPublish = useRef<HTMLDialogElement>(null);
+  const confirmAgents = useRef<HTMLDialogElement>(null);
   const confirmTailnet = useRef<HTMLDialogElement>(null);
+  const commands = t(
+    "Let agents on your other computers run commands on this one, as you. Use it to hand work to this computer. Needs Parallax Connect, and turns on pairing.",
+  );
+  const reach = t(
+    "Approved devices can reach this computer on your local network. They can also reach it over the internet if you use Parallax Connect, even just for notifications or webhooks.",
+  );
   return (
     <section aria-label={t("Network access")} className="mb-6">
       <div className={card}>
         <AccessRow
           title={t("Network access")}
           anchor="pair-on-this-network"
-          description={t(
-            "Let a computer, phone or browser on the same network pair with a one-time code. Use it without a Parallax account.",
-          )}
+          description={reach}
           status={
             on &&
             status?.problem && (
@@ -709,9 +735,26 @@ export function NetworkAccess({
           <Switch
             label={t("Network access") + " · " + t("Pair on this network")}
             checked={!!on}
-            disabled={on === undefined}
-            onChange={(next) => void access.toggle(next)}
+            disabled={!access.connectedNow || on === undefined}
+            onChange={(next) => {
+              if (next) confirmPublish.current?.showModal();
+              else void access.toggle(false);
+            }}
           />
+          {!on && access.connectedNow && (
+            <ConfirmDialog
+              ref={confirmPublish}
+              title={t("Network access")}
+              action={t("Enable {{title}}", { title: t("Network access") })}
+              safe
+              onConfirm={() => {
+                confirmPublish.current?.close();
+                void access.toggle(true);
+              }}
+            >
+              {reach}
+            </ConfirmDialog>
+          )}
         </AccessRow>
         {web !== undefined && (
           <AccessRow
@@ -745,7 +788,7 @@ export function NetworkAccess({
             <Switch
               label={t("Open in a browser")}
               checked={!!on && web}
-              disabled={!on}
+              disabled={!access.connectedNow || !on}
               onChange={(next) => void access.toggleWeb(next)}
             />
           </AccessRow>
@@ -753,9 +796,7 @@ export function NetworkAccess({
         {access.canAgentWork && (
           <AccessRow
             title={t("Agents can work here")}
-            description={t(
-              "Let agents on your other computers run commands on this one, as you. Use it to hand work to this computer. Needs Parallax Connect, and turns on pairing.",
-            )}
+            description={commands}
             status={
               access.agentWork &&
               !access.relay && (
@@ -768,8 +809,27 @@ export function NetworkAccess({
             <Switch
               label={t("Let agents on my other computers work here")}
               checked={!!access.agentWork}
-              onChange={(next) => void access.toggleAgentWork(next)}
+              disabled={!access.connectedNow}
+              onChange={(next) => {
+                if (next) confirmAgents.current?.showModal();
+                else void access.toggleAgentWork(false);
+              }}
             />
+            {!access.agentWork && access.connectedNow && (
+              <ConfirmDialog
+                ref={confirmAgents}
+                title={t("Agents can work here")}
+                action={t("Allow")}
+                safe
+                onConfirm={() => {
+                  confirmAgents.current?.close();
+                  void access.toggleAgentWork(true);
+                }}
+              >
+                {commands}
+                <span className="mt-2 block">{reach}</span>
+              </ConfirmDialog>
+            )}
           </AccessRow>
         )}
         {!window.parallax.web && (
@@ -957,7 +1017,7 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
               ? t("Not connected")
               : !access.status
                 ? t("Loading…")
-                : t("No other devices have access yet.")}
+                : t("No paired devices yet.")}
           </p>
         )}
       </div>
