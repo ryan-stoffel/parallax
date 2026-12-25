@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+# Runs one C++ compile of the Android build through ccache (PLX-1819). android-build makes this
+# CMake's compiler launcher, so the arguments are clang's command line. PLX_CCACHE is ccache,
+# and PLX_CCACHE_SLOTS a folder for the locks below.
+
+# Every module's ninja starts six compilers whatever the others are doing, and several modules build
+# at once, beside an emulator that has a quarter of the runner's memory. Five at a time keep its four
+# cores busy. A lock lasts as long as the compile, which inherits it.
+slot=1
+while [ "$slot" -le 5 ]; do
+  exec 9> "$PLX_CCACHE_SLOTS/$slot"
+  if flock --nonblock 9; then break; fi
+  slot=$((slot + 1))
+done
+if [ "$slot" -gt 5 ]; then
+  exec 9> "$PLX_CCACHE_SLOTS/$(($$ % 5 + 1))"
+  flock 9
+fi
+
+# The NDK is new on every runner, so only its contents say it's the same compiler.
+export CCACHE_COMPILERCHECK=content
+# What ccache's manual asks for with precompiled headers.
+export CCACHE_SLOPPINESS=pch_defines,time_macros
+# A miss compiles right away, without preprocessing first.
+export CCACHE_DEPEND=1
+
+# Clang writes the time of each header into a precompiled one, so no two runners would make the same
+# file, and nothing that uses it would ever hit.
+case " $* " in
+  *" -emit-pch "*) set -- "$@" -Xclang -fno-pch-timestamp ;;
+esac
+
+# Nobody debugs this APK's C++, and without debug info it compiles, links, and packages faster.
+exec "$PLX_CCACHE" "$@" -g0
