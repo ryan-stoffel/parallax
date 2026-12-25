@@ -1,10 +1,21 @@
 #!/bin/sh
+# `check-rust lint` checks the format and runs clippy, `check-rust test` builds and runs the tests,
+# and with no argument it does both. CI runs each half in its own job (PLX-1814).
 set -eu
 
 cd "$(dirname "$0")/../.."
+half=${1:-}
+case $half in
+  '' | lint | test) ;;
+  *) echo "usage: check-rust [lint|test]" >&2; exit 2 ;;
+esac
 set -x
 
 cargo --version
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+if [ "$half" != test ]; then
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+fi
+[ "$half" != lint ] || exit 0
+
 cargo test --workspace --locked
