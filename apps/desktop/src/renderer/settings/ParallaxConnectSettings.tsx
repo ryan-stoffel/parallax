@@ -341,7 +341,6 @@ function AccountComputers({
   published: boolean;
 }) {
   const [devices, setDevices] = useState<DeviceHost[]>([]);
-  const [chosen, setChosen] = useState<string>();
   const [showCode, setShowCode] = useState(false);
   useEffect(() => window.parallax.onDevices(setDevices), []);
   useEffect(() => {
@@ -349,18 +348,6 @@ function AccountComputers({
     const timer = setInterval(() => void window.parallax.discoverAccount(), 5_000);
     return () => clearInterval(timer);
   }, []);
-  // Closing setup leaves any unfinished approvals in Computers. Don't ask again immediately.
-  useEffect(() => {
-    for (const device of devices) {
-      if (
-        device.enabled &&
-        device.id.startsWith("account:") &&
-        asksForCode(device) &&
-        (device.access?.step !== "needsCode" || chosen === device.id)
-      )
-        skipCodePrompt(device.id);
-    }
-  }, [devices, chosen]);
   const computers = devices.filter((d) => d.id.startsWith("account:"));
 
   return (
@@ -373,21 +360,9 @@ function AccountComputers({
             {published ? <PublicationStatus access={access} /> : t("This computer")}
           </span>
         </li>
-        {computers.map((device) =>
-          device.enabled &&
-          device.access &&
-          (device.access.step === "needsCode" ? chosen === device.id : asksForCode(device)) ? (
-            <li key={device.id} className="border-b border-border py-3 last:border-none">
-              <CodeStep
-                computer={device}
-                onCancel={() => setChosen(undefined)}
-                onPaired={() => setChosen(undefined)}
-              />
-            </li>
-          ) : (
-            <ComputerRow key={device.id} device={device} onEnterCode={() => setChosen(device.id)} />
-          ),
-        )}
+        {computers.map((device) => (
+          <DiscoveryComputer key={device.id} device={device} />
+        ))}
       </ul>
       {!computers.length && (
         <p className="mt-3 text-body text-muted-foreground">
@@ -409,5 +384,34 @@ function AccountComputers({
         <SetupCodeDialog name={name} onReady={access.reload} onClose={() => setShowCode(false)} />
       )}
     </>
+  );
+}
+
+/** Keep each device's manual entry open through pairing and a rejected code. */
+function DiscoveryComputer({ device }: { device: DeviceHost }) {
+  const [typing, setTyping] = useState(false);
+  const asking = asksForCode(device);
+  const eligible = device.enabled && (device.access?.step === "needsCode" || asking);
+  if (typing && !eligible) setTyping(false);
+  const showing = eligible && (typing || device.access?.step !== "needsCode");
+  useEffect(() => {
+    if (showing && asking) skipCodePrompt(device.id);
+  }, [device.id, showing, asking]);
+  const enter = () => setTyping(true);
+  // A late answer to a comparison must not close a newer manual entry.
+  const finish = () => {
+    if (typing) setTyping(false);
+  };
+  if (!showing) return <ComputerRow device={device} onEnterCode={enter} />;
+  return (
+    <li className="border-b border-border py-3 last:border-none">
+      <CodeStep
+        key={typing ? "type" : "compare"}
+        computer={device}
+        manual={{ active: typing, enter }}
+        onCancel={finish}
+        onPaired={finish}
+      />
+    </li>
   );
 }

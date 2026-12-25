@@ -304,3 +304,95 @@ test("a previous connection's delayed session response cannot mark the new liste
   await act(async () => finishNew());
   expect(shown()).toBe("Connected");
 });
+
+const comparing = (name: string): DeviceHost => ({
+  id: "account:" + name,
+  name,
+  icon: "server",
+  detected: "server",
+  hostName: name,
+  enabled: true,
+  access: { step: "compare", code: "482913" },
+});
+
+test("Not now after choosing manual entry returns just that computer to comparison", async () => {
+  devices = [comparing("Mini"), comparing("Studio")];
+  await show();
+  await click("Continue");
+  await click("Type a code instead");
+  const input = document.querySelector("input")!;
+  expect(input).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+  await click("Type a code instead");
+  const second = document.querySelectorAll("input")[1];
+  expect(second).toBeTruthy();
+  expect(document.activeElement).toBe(second);
+  await click("Not now");
+  expect(document.querySelector("input")).toBe(second);
+  expect(document.querySelector("dialog")?.textContent).toContain("Allow it only if Mini shows");
+});
+
+test("a late response to Allow does not cancel manual entry", async () => {
+  devices = [comparing("Mini")];
+  let finish!: () => void;
+  window.parallax.answerCompare = () =>
+    new Promise((resolve) => {
+      finish = () => resolve(undefined);
+    });
+  await show();
+  await click("Continue");
+  await click("Allow");
+  await click("Type a code instead");
+  const input = document.querySelector("input");
+  expect(input).toBeTruthy();
+  await act(async () => finish());
+  expect(document.querySelector("input")).toBe(input);
+});
+
+test("a rejected code entered from comparison keeps the error and accepts a retry", async () => {
+  const mini = comparing("Mini");
+  devices = [mini];
+  let broadcast!: Parameters<ParallaxBridge["onDevices"]>[0];
+  window.parallax.onDevices = (listener) => {
+    broadcast = listener;
+    listener(devices);
+    return () => {};
+  };
+  const error = "Code expired";
+  let rejectCode!: () => void;
+  const enter = vi.fn(async (_id: string, digits: string) => {
+    broadcast([{ ...mini, access: { step: "pairing" } }]);
+    if (digits === "111111") {
+      await new Promise<void>((resolve) => {
+        rejectCode = resolve;
+      });
+      broadcast([{ ...mini, access: { step: "needsCode", error } }]);
+      return error;
+    }
+    broadcast([{ ...mini, access: undefined }]);
+    return undefined;
+  });
+  window.parallax.enterSetupCode = enter;
+  await show();
+  await click("Continue");
+  await click("Type a code instead");
+  const input = document.querySelector("input")!;
+  const submit = async (value: string) => {
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Connect");
+  };
+  await submit("111111");
+  await click("Not now");
+  expect(document.querySelector("input")).toBe(input);
+  expect(input.disabled).toBe(true);
+  await act(async () => rejectCode());
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(error);
+  expect(document.querySelector("input")).toBe(input);
+  expect(input.value).toBe("");
+  await submit("482913");
+  expect(enter).toHaveBeenLastCalledWith(mini.id, "482913");
+  expect(document.querySelector("input")).toBeNull();
+});
