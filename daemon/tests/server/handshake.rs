@@ -147,6 +147,7 @@ async fn the_handshake_agrees_on_a_version_and_reports_the_host() {
             ("remote".to_owned(), serde_json::Map::new()),
             ("remoteWeb".to_owned(), serde_json::Map::new()),
             ("relay".to_owned(), serde_json::Map::new()),
+            ("relayPublishing".to_owned(), serde_json::Map::new()),
             ("relayPushKey".to_owned(), serde_json::Map::new()),
             ("repoClone".to_owned(), serde_json::Map::new()),
             ("repoRefs".to_owned(), serde_json::Map::new()),
@@ -211,6 +212,45 @@ async fn the_handshake_agrees_on_a_version_and_reports_the_host() {
     assert!(version.os.starts_with("macOS "), "{}", version.os);
     #[cfg(target_os = "linux")]
     assert_eq!(version.os, "linux");
+}
+
+#[tokio::test]
+async fn relay_publishing_preferences_survive_a_restart_with_connect_off() {
+    let dir = temp_dir();
+    let plxd = Plxd::start(dir.path()).await;
+    let mut client = Client::ready(&plxd.socket).await;
+    let flags =
+        |settings: HostSettings| (settings.relay, settings.relay_push, settings.relay_webhooks);
+    let defaults = client
+        .call::<HostSettingsGet>(HostSettingsGetParams::default())
+        .await
+        .unwrap();
+    assert_eq!(flags(defaults), (Some(false), Some(true), Some(true)));
+    let saved = client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay_push: Some(false),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(flags(saved), (Some(false), Some(false), Some(true)));
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay_webhooks: Some(false),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    drop(client);
+    drop(plxd);
+
+    let restarted = Plxd::start(dir.path()).await;
+    let mut client = Client::ready(&restarted.socket).await;
+    let saved = client
+        .call::<HostSettingsGet>(HostSettingsGetParams::default())
+        .await
+        .unwrap();
+    assert_eq!(flags(saved), (Some(false), Some(false), Some(false)));
 }
 
 /// PLX-1249: `branchPrefix` starts as `parallax/`, takes what git can start a branch name with,

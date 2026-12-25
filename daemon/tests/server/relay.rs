@@ -375,6 +375,55 @@ async fn a_client_reaches_its_host_and_webhooks_arrive_through_the_relay() {
     relay_status(&mut client, |s| s.connected).await;
     fired(&mut client, 2).await;
 
+    // Withdraw just webhooks. Once the relay sees the empty list, it rejects new
+    // deliveries even while plxd is offline. Restoring it republishes the same URL.
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay_webhooks: Some(false),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    relay_status(&mut client, |s| s.connected && s.hook_url.is_none()).await;
+    let deadline = Instant::now() + PATIENCE;
+    while post(&hook, body, "sha256=00").await.0 != 404 {
+        assert!(Instant::now() < deadline, "relay kept the hook listed");
+        sleep(Duration::from_millis(100)).await;
+    }
+    set_relay(&mut client, false).await;
+    relay_status(&mut client, |s| !s.connected).await;
+    assert_eq!(post(&hook, body, &signed).await.0, 404);
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay: Some(true),
+            relay_webhooks: Some(true),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    relay_status(&mut client, |s| s.hook_url.as_ref() == Some(&hook_url)).await;
+    let deadline = Instant::now() + PATIENCE;
+    while post(&hook, body, &signed).await.0 == 404 {
+        assert!(Instant::now() < deadline, "relay did not restore the hook");
+        sleep(Duration::from_millis(100)).await;
+    }
+    fired(&mut client, 3).await;
+
+    // One settings request turns off both switches. The relay must receive the
+    // withdrawal before plxd closes the control connection.
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay: Some(false),
+            relay_webhooks: Some(false),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    relay_status(&mut client, |s| !s.connected).await;
+    assert_eq!(post(&hook, body, &signed).await.0, 404);
+    set_relay(&mut client, true).await;
+    relay_status(&mut client, |s| s.connected && s.hook_url.is_none()).await;
+
     // The account's hosts on the relay, and removing this one, which frees its place. The other
     // test's computer may be on the same account at the same time.
     let listed = client
