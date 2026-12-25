@@ -42,8 +42,12 @@ only this CA. These preflights do not replace acceptance by rustls in Linux CI.
 Ordered raw TCP directional delivery adds 0/20/50 ms to each leg. Both routes use the same listener, host, handler and payload. No remote
 Wrangler, real identity, real daemon, tailnet or secret is needed.
 
-Relay gates run before the native proof in Linux PR CI, which runs that proof only
-when a PR changes the experiment's own files (PLX-1815). The actual delay
+Every PR that changes Rust compiles this experiment and runs the relay gates in Linux
+CI. The native proof runs after them only when a PR changes one of its own files
+(PLX-1815): `relay/proof/`, `relay/proof.toml`, `host-proof`, `delay-duplex`, or `e2e`
+in `relay/scripts/`, or a `host_proof.rs`. `daemon/src/relay.rs` isn't one, though it
+holds the experiment's gates, so a change there that breaks the proof as it runs shows
+on the next PR that changes one of these files. The actual delay
 helper is covered at 0/20/50 ms with each side half-closing first. Ordered Transform
 pipelines finish pending writes before forwarding EOF; both sockets allow half-close.
 

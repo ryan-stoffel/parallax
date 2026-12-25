@@ -58,7 +58,7 @@ jobs:
           else
             echo hosted=false >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(relay/proof(/|\.toml$)|relay/scripts/(host-proof|delay-duplex)|daemon/(src|tests/server)/relay/host_proof\.rs$)' "$RUNNER_TEMP/changed"; then
+          if grep -qE '^(relay/proof(/|\.toml$)|relay/scripts/(host-proof|delay-duplex|e2e\.mjs$)|daemon/(src|tests/server)/relay/host_proof\.rs$)' "$RUNNER_TEMP/changed"; then
             echo host_proof=true >> "$GITHUB_OUTPUT"
           else
             echo host_proof=false >> "$GITHUB_OUTPUT"
@@ -186,14 +186,15 @@ jobs:
           pnpm install --frozen-lockfile
           node scripts/e2e.mjs cargo test --workspace --test server --locked relay::
 
-      # The host routing experiment, a route PLX-1475 declined. Its quick checks run on every Rust
-      # PR. Its native run times samples for half an hour, so only a PR that changes the experiment
-      # itself runs it (PLX-1815).
-      - name: Check the host routing experiment's Worker
+      # The host routing experiment, a route PLX-1475 declined. Every Rust PR checks that it still
+      # compiles, and its Worker's tests. Its native run times samples for half an hour, so only a PR
+      # that changes the experiment's own files runs it (PLX-1815).
+      - name: Check the host routing experiment
         if: matrix.os == 'ubuntu-24.04'
-        timeout-minutes: 5
+        timeout-minutes: 10
         working-directory: relay
         run: |
+          cargo check --workspace --test server --locked --features plxd/host-routing-proof
           node --test scripts/delay-duplex.test.mjs
           pnpm exec tsc -p proof/tsconfig.json
           pnpm exec vitest run --config proof/vitest.config.ts
