@@ -539,8 +539,14 @@ impl RunOptions {
             && !backend.permissions().contains(&permission)
         {
             let permission = option_name(permission).unwrap_or_default();
+            let offered: Vec<_> = backend
+                .permissions()
+                .iter()
+                .filter_map(option_name)
+                .collect();
             return Err(refuse(format!(
-                "the {name} backend can't run with permission {permission}"
+                "the {name} backend can't run with permission {permission}, only {}",
+                offered.join(", ")
             )));
         }
         if let Some(tokens) = self.context_window

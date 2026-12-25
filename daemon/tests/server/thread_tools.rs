@@ -510,7 +510,7 @@ async fn a_child_on_another_backend_runs_in_its_callers_mode() {
         assert_eq!(child["mode"], "bypass", "{tool}: {child}");
         let refused = auto.refused(tool, call).await;
         assert!(
-            refused.contains("can't run with permission auto"),
+            refused.contains("can't run with permission auto, only bypass"),
             "{tool}: {refused}"
         );
     }

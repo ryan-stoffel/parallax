@@ -1151,8 +1151,7 @@ async fn launch(binding: &Binding, args: LaunchArgs) -> Result<String, String> {
             (Some(repo), matches!(workspace, Workspace::Checkout))
         }
     };
-    // The caller's mode on any backend, as an orchestrator's subagents get its (0027). plxd refuses
-    // one the backend lacks.
+    // The caller's mode on any backend (0041). plxd refuses one the backend lacks.
     let permission = mode.or(caller.permission);
     crate::delegation::check_mode(caller.permission, permission)?;
     let started = plxd
