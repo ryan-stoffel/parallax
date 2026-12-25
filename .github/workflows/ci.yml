@@ -211,9 +211,20 @@ jobs:
 
       # The workspace is on D:, but %TEMP% is on C:. There parallax-store's unit tests, which make many
       # small SQLite commits, took 95 s on x64 and 62 s on arm64, against 6 s on Linux (PLX-1814).
+      # %TEMP% has a short name in it (C:\Users\RUNNER~1\...), as it does on some PCs, so this path has
+      # one too: code that compares a path as given with the one Windows reports back must still fail
+      # here. D: makes no short names until fsutil turns them on.
       - name: Put the tests' temporary files on the workspace's drive
         if: runner.os == 'Windows'
-        run: printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        run: |
+          fsutil 8dot3name set "${RUNNER_TEMP%%\\*}" 0
+          mkdir "$RUNNER_TEMP/plxd-test-files"
+          temp=$(cygpath -d "$RUNNER_TEMP/plxd-test-files")
+          if [[ $temp != *~* ]]; then
+            echo "::error::Windows gave the tests' folder no short name: $temp"
+            exit 1
+          fi
+          printf 'TMP=%s\nTEMP=%s\n' "$temp" "$temp" >> "$GITHUB_ENV"
 
       - name: Build and test
         run: scripts/ci/check-rust test
