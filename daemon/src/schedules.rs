@@ -116,7 +116,11 @@ enum Trigger {
     /// `schedule/run`.
     Manual,
     /// A request to its webhook, with the prompt rendered from it.
-    Webhook { delivery: Uuid, prompt: String },
+    Webhook {
+        delivery: Uuid,
+        relayed: bool,
+        prompt: String,
+    },
 }
 
 /// How a fire went.
@@ -127,6 +131,8 @@ enum Fired {
     Skipped,
     /// A webhook task that is paused or no longer a webhook.
     Disabled,
+    /// Relay delivery was disabled while the request waited. The relay can retry it.
+    RelayDisabled,
     /// A webhook task already holding [`MAX_QUEUED_DELIVERIES`].
     Full,
 }
@@ -516,7 +522,16 @@ fn fire_job(db: &mut Tx, id: Uuid, trigger: Trigger, now: Timestamp) -> Result<F
             format!("{id}:{}:manual", now.as_millisecond()),
             task.prompt.clone(),
         ),
-        Trigger::Webhook { delivery, prompt } => {
+        Trigger::Webhook {
+            delivery,
+            relayed,
+            prompt,
+        } => {
+            // The setting can change during signature lookup or while waiting for the task's lane.
+            // Check inside the transaction that records the delivery and queues its wake.
+            if relayed && !db.relay_webhooks().map_err(|e| store_error(&e))? {
+                return Ok(Fired::RelayDisabled);
+            }
             if !task.enabled || !matches!(task.schedule, Schedule::Webhook { .. }) {
                 return Ok(Fired::Disabled);
             }
@@ -534,27 +549,7 @@ fn fire_job(db: &mut Tx, id: Uuid, trigger: Trigger, now: Timestamp) -> Result<F
     {
         return Ok(Fired::Sent(Box::new(stored)));
     }
-    let to = if let Some(run_id) = task.thread {
-        To::Thread {
-            run_id,
-            turn_id: TurnId::generate(),
-        }
-    } else if let Some(orchestrator) = task.orchestrator {
-        To::Orchestrator {
-            orchestrator,
-            turn_id: TurnId::generate(),
-        }
-    } else {
-        To::New {
-            run_id: RunId::generate(),
-            title: task.title.clone(),
-            repo: task.repo,
-            account: task.account.clone(),
-            model: task.model.clone(),
-            effort: task.effort,
-            permission: task.permission,
-        }
-    };
+    let to = wake_target(task);
     task.last_run_at = Some(now);
     task.last_run_status = ScheduleRunStatus::Running;
     task.last_run_error = None;
@@ -592,6 +587,30 @@ fn fire_job(db: &mut Tx, id: Uuid, trigger: Trigger, now: Timestamp) -> Result<F
     };
     crate::dispatcher::enqueue_wake(db, &command_id, id, wake)?;
     Ok(Fired::Sent(Box::new(stored)))
+}
+
+fn wake_target(task: &ScheduledTask) -> To {
+    if let Some(run_id) = task.thread {
+        To::Thread {
+            run_id,
+            turn_id: TurnId::generate(),
+        }
+    } else if let Some(orchestrator) = task.orchestrator {
+        To::Orchestrator {
+            orchestrator,
+            turn_id: TurnId::generate(),
+        }
+    } else {
+        To::New {
+            run_id: RunId::generate(),
+            title: task.title.clone(),
+            repo: task.repo,
+            account: task.account.clone(),
+            model: task.model.clone(),
+            effort: task.effort,
+            permission: task.permission,
+        }
+    }
 }
 
 /// Sends `wake`, the `thread.wake` effect, and records how it went on its task. A failure isn't
@@ -795,10 +814,17 @@ pub(crate) async fn hook(
     if prompt.len() > MAX_PROMPT_BYTES {
         prompt.truncate(prompt.floor_char_boundary(MAX_PROMPT_BYTES));
     }
+    let relayed = delivery.is_some();
     let delivery = delivery.unwrap_or_else(Uuid::now_v7);
-    match fire(daemon, id, Trigger::Webhook { delivery, prompt }).await {
+    let trigger = Trigger::Webhook {
+        delivery,
+        relayed,
+        prompt,
+    };
+    match fire(daemon, id, trigger).await {
         Ok(Fired::Sent(_)) => (202, json!({ "deliveryId": delivery.to_string() })),
         Ok(Fired::Disabled | Fired::Skipped) => (409, json!({ "error": "hook_disabled" })),
+        Ok(Fired::RelayDisabled) => (503, json!({ "error": "webhooks_disabled" })),
         Ok(Fired::Full) => (429, json!({ "error": "rate_limited" })),
         Err(error) => {
             warn!(%id, error = %error.message, "a webhook delivery failed");

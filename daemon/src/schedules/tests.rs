@@ -363,6 +363,8 @@ async fn a_signed_webhook_fires_its_prompt_with_the_bodys_values() {
 struct FaultKeys {
     values: std::sync::Mutex<HashMap<parallax_protocol::AccountId, String>>,
     fail_read: std::sync::atomic::AtomicBool,
+    reading: tokio::sync::Notify,
+    pause_read: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     fail_write: std::sync::atomic::AtomicBool,
     fail_delete: std::sync::atomic::AtomicBool,
     deletes: std::sync::atomic::AtomicUsize,
@@ -374,6 +376,10 @@ impl crate::keystore::KeyStore for FaultKeys {
         &self,
         id: parallax_protocol::AccountId,
     ) -> Result<Option<zeroize::Zeroizing<String>>, crate::keystore::KeyStoreError> {
+        if let Some(resume) = self.pause_read.lock().unwrap().take() {
+            self.reading.notify_one();
+            resume.blocking_recv().unwrap();
+        }
         if self.fail_read.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(crate::keystore::KeyStoreError::unavailable(
                 "test read failure",
@@ -442,6 +448,47 @@ fn signed(secret: &str) -> ScheduleSaveParams {
             secret_ref: None,
         }),
     })
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn disabling_relay_webhooks_during_signature_lookup_blocks_only_the_relay() {
+    let dir = tempfile::tempdir().unwrap();
+    let (daemon, keys) = fault_daemon(dir.path());
+    let task = save(&daemon, signed("test-secret")).await.unwrap();
+    let id = Uuid::try_parse(&task.id).unwrap();
+    let path = task.webhook.unwrap().path;
+    let body = b"{}";
+    let key = hmac::Key::new(hmac::HMAC_SHA256, b"test-secret");
+    let digest = data_encoding::HEXLOWER.encode(hmac::sign(&key, body).as_ref());
+    let headers = HashMap::from([("x-signature".to_owned(), digest)]);
+    let (resume, paused) = tokio::sync::oneshot::channel();
+    *keys.pause_read.lock().unwrap() = Some(paused);
+
+    let delivery = Uuid::new_v4();
+    let ((status, answer), ()) = tokio::join!(
+        hook(&daemon, "POST", &path, &headers, body, Some(delivery)),
+        async {
+            tokio::time::timeout(Duration::from_secs(5), keys.reading.notified())
+                .await
+                .unwrap();
+            store(&daemon, |db| {
+                db.set_relay_webhooks(false).map_err(|e| store_error(&e))
+            })
+            .await
+            .unwrap();
+            daemon.relay.set_webhooks(false);
+            resume.send(()).unwrap();
+        },
+    );
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(answer["error"], "webhooks_disabled");
+    assert_eq!(stored(&daemon, id).await.task.run_count, 0);
+    assert!(wakes(dir.path(), id).is_empty());
+
+    let (status, answer) = hook(&daemon, "POST", &path, &headers, body, None).await;
+    assert_eq!(status, 202, "{answer}");
+    assert_eq!(wakes(dir.path(), id).len(), 1);
 }
 
 #[cfg(unix)]

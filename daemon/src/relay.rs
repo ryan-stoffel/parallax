@@ -2443,11 +2443,15 @@ async fn serve(
     let failed = |error: tungstenite::Error| Lost::from_socket(&error);
     // The webhook URLs this plxd serves, so the relay refuses the rest for free.
     let hooks = || async {
-        let keys = if daemon.relay.webhooks.load(Ordering::Relaxed) {
+        let mut keys = if daemon.relay.webhooks.load(Ordering::Relaxed) {
             crate::schedules::hook_keys(daemon).await
         } else {
             Vec::new()
         };
+        // The host can withdraw its URLs while the store is reading the tasks.
+        if !daemon.relay.webhooks.load(Ordering::Relaxed) {
+            keys.clear();
+        }
         Message::text(json!({ "t": "hooks", "keys": keys }).to_string())
     };
     sink.send(hooks().await).await.map_err(failed)?;
