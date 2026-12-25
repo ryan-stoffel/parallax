@@ -27,7 +27,7 @@ const URL: &str = "https://github.com/example/app/pull/7";
 /// one `pr create` made, answers `pr view` with what [`Tools::view`] wrote, or for `--jq=.state`
 /// with what [`Tools::state`] wrote, else `OPEN`, `pr diff` with a one-line diff, succeeds at
 /// `pr merge`, `pr ready`, and `pr close`, and fails as `gh-mode` says: `signed-out` (exit 4, as gh
-/// does) or `fail`.
+/// does), `fail`, or `uncomparable`, only a read that also compares the head with its base.
 pub(crate) struct Tools(TempDir);
 
 impl Tools {
@@ -41,15 +41,19 @@ impl Tools {
             r#"#!/bin/sh
 # Builtins only: nothing else is on the PATH.
 dir='{dir}'
-# A GraphQL read logs as `api graphql`, without its query.
+# A GraphQL call logs as `api graphql` and its fields, without its query.
 case "$1 $2" in
-  'api graphql') echo 'api graphql' >> "$dir/gh.log" ;;
+  'api graphql') (shift 4; printf 'api graphql %s\n' "$*") >> "$dir/gh.log" ;;
   *) printf '%s\n' "$*" >> "$dir/gh.log" ;;
 esac
 mode=; [ -f "$dir/gh-mode" ] && read -r mode < "$dir/gh-mode"
 case "$mode" in
   signed-out) echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4 ;;
   fail) echo 'GraphQL: Could not resolve to a Repository' >&2; exit 1 ;;
+esac
+case "$mode $*" in
+  uncomparable*compare=true*)
+    echo "gh: Could not resolve head ref 'refs/pull/4/head'." >&2; exit 1 ;;
 esac
 case "$1 $2" in
   'pr list')
@@ -70,7 +74,7 @@ case "$1 $2" in
   'pr merge' | 'pr ready' | 'pr close' | 'pr update-branch' | 'api -X') ;;
   'api graphql')
     case "$*" in
-      *behindBy*) echo '{{"data":{{"repository":{{"ref":{{"compare":{{"behindBy":2}}}}}}}}}}' ;;
+      *base=refs/heads/*) echo '{{"data":{{"repository":{{"ref":{{"compare":{{"behindBy":3}}}}}}}}}}' ;;
       *) while IFS= read -r line; do printf '%s\n' "$line"; done < "$dir/graphql.json" ;;
     esac ;;
   *) exit 1 ;;
@@ -104,7 +108,7 @@ esac
         fs::write(self.0.path().join("view.json"), format!("{json}\n")).unwrap();
     }
 
-    /// What `gh api graphql` prints for a pull request read, other than a compare.
+    /// What `gh api graphql` prints for a pull request read. A compare alone says 3 behind.
     pub(crate) fn graphql(&self, json: &str) {
         fs::write(self.0.path().join("graphql.json"), format!("{json}\n")).unwrap();
     }

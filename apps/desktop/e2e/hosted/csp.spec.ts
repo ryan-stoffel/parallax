@@ -78,6 +78,7 @@ const graphql = JSON.stringify({
         baseRefName: "main",
         headRefName: "parallax/readme",
         headRefOid: "abc123",
+        baseRef: { compare: { behindBy: 0, headTarget: { oid: "abc123" } } },
         headRepository: { nameWithOwner: "me/app" },
         mergeable: "MERGEABLE",
         mergeStateStatus: "CLEAN",
@@ -137,11 +138,7 @@ test.beforeAll(async () => {
     path.join(bin, "gh"),
     `#!/bin/sh
 case "$1 $2" in
-  'api graphql')
-    case "$*" in
-      *behindBy*) echo '{"data":{"repository":{"ref":{"compare":{"behindBy":0}}}}}' ;;
-      *) cat '${path.join(dataDir, "graphql.json")}' ;;
-    esac ;;
+  'api graphql') cat '${path.join(dataDir, "graphql.json")}' ;;
   'pr diff') printf 'diff --git a/README.md b/README.md\\n' ;;
   *) exit 1 ;;
 esac
