@@ -57,6 +57,12 @@ impl Progress {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn discovery_timeout(&self) {
+        if self.snapshot().stage == Some("stun") {
+            self.mark("stun_timeout");
+        }
+    }
+
     fn ignored(&self, peer: &Offer, source: SocketAddr, packet: &[u8]) {
         if source.ip() == *peer.address.ip()
             && source.port() != peer.address.port()
@@ -169,12 +175,19 @@ async fn select_mapping(
         let address = binding(&socket, server, progress, delays_ms).await?;
         io::Result::Ok((socket, address))
     };
-    let first = timeout_at(deadline, mapped(STUN_DELAYS_MS)).await??;
+    let first = timeout_at(deadline, mapped(STUN_DELAYS_MS))
+        .await
+        .inspect_err(|_| progress.discovery_timeout())??;
     // A lower port cannot receive the peer's first probe. Keep this socket live
     // while trying one fresh mapping that would let both NATs open simultaneously.
+    let now = Instant::now();
     if first.1.port() < MIN_PROBE_PORT
-        && Instant::now() < deadline
-        && let Ok(Ok(next)) = timeout_at(deadline, mapped(&[250])).await
+        && now < deadline
+        && let Ok(Ok(next)) = timeout_at(
+            deadline.min(now + Duration::from_millis(250)),
+            mapped(&STUN_DELAYS_MS[..1]),
+        )
+        .await
         && next.1.port() >= MIN_PROBE_PORT
     {
         return Ok(next);
@@ -187,7 +200,9 @@ async fn discover(progress: &Progress) -> io::Result<(UdpSocket, SocketAddrV4)> 
     #[cfg(any(test, feature = "fake-backend"))]
     if loopback() {
         progress.mark("socket");
-        return timeout_at(deadline, local_binding(progress)).await?;
+        return timeout_at(deadline, local_binding(progress))
+            .await
+            .inspect_err(|_| progress.discovery_timeout())?;
     }
     progress.mark("dns");
     let lookup = tokio::net::lookup_host(("stun.cloudflare.com", 3478));
@@ -199,11 +214,7 @@ async fn discover(progress: &Progress) -> io::Result<(UdpSocket, SocketAddrV4)> 
 }
 
 pub(super) async fn gather(progress: Arc<Progress>) -> io::Result<(Attempt, Offer)> {
-    let (socket, address) = discover(&progress).await.inspect_err(|_| {
-        if progress.snapshot().stage == Some("stun") {
-            progress.mark("stun_timeout");
-        }
-    })?;
+    let (socket, address) = discover(&progress).await?;
     progress.mark("local_setup");
     offer(socket, address, progress)
 }
