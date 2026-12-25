@@ -347,7 +347,7 @@ fn definitions(project: bool) -> Value {
                     "account": {"type": "string", "description": "A key account's id to run it on instead of a backend's login."},
                     "model": {"type": "string", "description": "The model, such as claude-sonnet-4-6. Omit it for the CLI's default."},
                     "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
-                    "mode": {"type": "string", "enum": ["auto", "manual", "edit", "plan", "bypass"], "description": "Its permission mode. Omit it for yours, on the same backend."},
+                    "mode": {"type": "string", "enum": ["auto", "manual", "edit", "plan", "bypass"], "description": "Its permission mode. Omit it for yours."},
                     "workspace": {"type": "string", "enum": ["worktree", "checkout", "none"], "description": "worktree: a new git worktree of the repository; checkout: the repository's own checkout, whose changes stay uncommitted there; none: no repository."},
                     "repo": {"type": "string", "description": "The repository, by absolute path or thread_list's repo id. Default: yours. With computer, a repo id from thread_list on that computer; the default is its copy of yours, by origin."},
                     "base": {"type": "string", "description": "With worktree, the ref it starts from, such as origin/develop. Default HEAD."},
@@ -1151,14 +1151,9 @@ async fn launch(binding: &Binding, args: LaunchArgs) -> Result<String, String> {
             (Some(repo), matches!(workspace, Workspace::Checkout))
         }
     };
-    // The caller's mode, as an orchestrator's subagents get its (0027), when the child runs on the
-    // same backend, which maps it.
-    let same_backend = match &account {
-        None => true,
-        Some(AccountChoice::Subscription { backend }) => caller.backend == *backend,
-        Some(_) => false,
-    };
-    let permission = mode.or_else(|| same_backend.then_some(caller.permission).flatten());
+    // The caller's mode on any backend, as an orchestrator's subagents get its (0027). plxd refuses
+    // one the backend lacks.
+    let permission = mode.or(caller.permission);
     crate::delegation::check_mode(caller.permission, permission)?;
     let started = plxd
         .call::<ThreadStart>(ThreadStartParams {

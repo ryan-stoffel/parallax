@@ -13,17 +13,21 @@ use parallax_protocol::methods::{
 };
 use parallax_protocol::{
     AcceptId, AgentAcceptParams, AgentDelivery, AgentEventsParams, AgentListParams,
-    AgentOutputItem, AgentSendParams, AgentStatus, AgentWaitParams, AgentWaitUntil, ErrorKind,
-    EventsSubscribeParams, OrchestrationCommand, ParallaxEvent, RepoId, RunId,
-    SubscribeShellParams, TaskDelegateParams, Thread, ThreadDeleteParams, ThreadListParams, TurnId,
+    AgentOutputItem, AgentPermission, AgentSendParams, AgentStatus, AgentWaitParams,
+    AgentWaitUntil, ErrorKind, EventsSubscribeParams, OrchestrationCommand, ParallaxEvent,
+    Provider, RepoId, RunId, SubscribeShellParams, TaskDelegateParams, Thread, ThreadDeleteParams,
+    ThreadListParams, ThreadStartParams, TurnId,
 };
-use plxd::backend::fake::Step;
+use plxd::backend::fake::{FakeBackend, Step};
+use plxd::backend::{Backend, Capabilities, RunRequest, StartError, Started};
 use plxd::mcp::thread::TOOLS;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
-use crate::agents::{Conn, Host, end_turn, fake, init, real_repo, send_params, text, until};
+use crate::agents::{
+    Conn, Host, end_turn, fake, fake_backend, init, real_repo, send_params, text, until,
+};
 use crate::mcp::{Mcp, every_callers_tools, mcp_command};
 use crate::support::{PATIENCE, temp_dir};
 use crate::threads::start_params;
@@ -436,6 +440,80 @@ async fn thread_launch_refuses_bad_options_and_more_permission() {
         refused.contains("can't run in auto"),
         "auto never asks, where edit asks before each command: {refused}"
     );
+    host.server.stop().await;
+}
+
+/// The fake CLI as another provider's backend, which offers only Bypass.
+struct OnlyBypass(FakeBackend);
+
+impl Backend for OnlyBypass {
+    fn name(&self) -> &'static str {
+        "other"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+
+    fn start(&self, request: RunRequest) -> Result<Started, StartError> {
+        self.0.start(request)
+    }
+
+    fn permissions(&self) -> &'static [AgentPermission] {
+        &[AgentPermission::Bypass]
+    }
+}
+
+/// The tools of a new thread in `repo`, running a turn in `mode`.
+async fn tools_in(host: &Host, client: &mut Conn, repo: RepoId, mode: AgentPermission) -> Mcp {
+    let run = client
+        .call::<ThreadStart>(ThreadStartParams {
+            permission: Some(mode),
+            ..start_params(Some(repo), "Plan the work.")
+        })
+        .await
+        .unwrap()
+        .run
+        .id;
+    working(client, run).await;
+    tools(host, run).await
+}
+
+/// A call that names no mode passes on the caller's, to any backend (0041, PLX-1823), and a backend
+/// that lacks it refuses the child.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_on_another_backend_runs_in_its_callers_mode() {
+    let mut backends = fake(steered());
+    backends.register(
+        Provider::Openai,
+        Arc::new(OnlyBypass(fake_backend(steered()))),
+    );
+    let host = Host::start(temp_dir(), backends);
+    let mut client = host.client().await;
+    let repos = temp_dir();
+    let repo = client.add(&real_repo(repos.path())).await.id;
+    let calls = [
+        (
+            "delegate_task",
+            json!({"task": "Run the tests.", "target": {"providerInstanceId": "other"}}),
+        ),
+        (
+            "thread_launch",
+            json!({"prompt": "Run the tests.", "backend": "other"}),
+        ),
+    ];
+
+    let mut bypass = tools_in(&host, &mut client, repo, AgentPermission::Bypass).await;
+    let mut auto = tools_in(&host, &mut client, repo, AgentPermission::Auto).await;
+    for (tool, call) in calls {
+        let child = bypass.ok(tool, call.clone()).await;
+        assert_eq!(child["mode"], "bypass", "{tool}: {child}");
+        let refused = auto.refused(tool, call).await;
+        assert!(
+            refused.contains("can't run with permission auto"),
+            "{tool}: {refused}"
+        );
+    }
     host.server.stop().await;
 }
 
