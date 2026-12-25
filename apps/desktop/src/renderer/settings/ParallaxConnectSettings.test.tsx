@@ -27,13 +27,18 @@ const account = { name: "Ryan", firstName: "Ryan", lastName: "", email: "ryan@ex
 let profile: Profile | null;
 let devices: DeviceHost[];
 let holdSessions: Promise<void> | undefined;
+let relayOnline: boolean;
 const request = vi.fn(async (_host: string, method: string, params: Partial<typeof settings>) => {
   if (method === "host/settings/set") Object.assign(settings, params);
   if (method === "remote/sessions" && holdSessions) await holdSessions;
   return {
     result:
       method === "remote/sessions"
-        ? { sessions: [], listening: settings.remote, relay: { connected: settings.relay } }
+        ? {
+            sessions: [],
+            listening: settings.remote,
+            relay: { connected: settings.relay && relayOnline },
+          }
         : { ...settings },
   };
 });
@@ -42,6 +47,7 @@ const writes = () => request.mock.calls.filter(([, method]) => method === "host/
 beforeEach(() => {
   vi.clearAllMocks();
   holdSessions = undefined;
+  relayOnline = true;
   settings.remote = false;
   settings.relay = true;
   settings.agentWork = false;
@@ -72,6 +78,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   document.body.innerHTML = "";
 });
 
@@ -218,11 +225,24 @@ test("publication updates another open settings page and closing the code return
   expect(document.querySelector("dialog")).toBeNull();
 });
 
+const statuses = () => [...document.querySelectorAll('[role="status"]')].map((e) => e.textContent);
+
+test("the page and discovery follow a relay drop and recovery while local plxd stays up", async () => {
+  vi.useFakeTimers();
+  await show();
+  await click("Continue");
+  expect(statuses()).toEqual(["Connected", "Connected"]);
+  relayOnline = false;
+  await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+  expect(statuses()).toEqual(["Connecting…", "Connecting…"]);
+  relayOnline = true;
+  await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+  expect(statuses()).toEqual(["Connected", "Connected"]);
+});
+
 test("losing plxd clears both published statuses immediately, including in discovery", async () => {
   await show();
   await click("Continue");
-  const statuses = () =>
-    [...document.querySelectorAll('[role="status"]')].map((e) => e.textContent);
   expect(statuses()).toEqual(["Connected", "Connected"]);
   act(() => hear("local", { status: "connecting" }));
   expect(statuses()).toEqual(["Not connected", "Not connected"]);

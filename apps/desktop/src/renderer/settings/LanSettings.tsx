@@ -108,7 +108,7 @@ export function useAccountSignIn() {
  * (PLX-1146). So after a sign-in, seen here or by the page open just before, it reads the settings
  * again until that shows, half a minute passes, or the user signs out.
  */
-export function useLocalAccess() {
+export function useLocalAccess({ watchSessions = true } = {}) {
   const profile = useProfile();
   const local = useShownConnection(localId);
   const connected = local?.status === "connected";
@@ -177,8 +177,8 @@ export function useLocalAccess() {
       setHosted(answer.result.hostedClient);
       setAgentWork(answer.result.agentWork);
     });
-    void readSessions();
-  }, [connectedNow, read]);
+    if (watchSessions) void readSessions();
+  }, [connectedNow, read, watchSessions]);
   useEffect(() => {
     if (!connectedNow || !relay) return setRelayHosts(undefined);
     const current = generation.current;
@@ -200,10 +200,13 @@ export function useLocalAccess() {
   // ends the pairing: used, locked, or expired. A bind that failed shows up too.
   const showing =
     code && sessions.length <= code.before && status?.pairing !== false ? code : undefined;
-  const polling = !!showing || (on && !status?.listening) || (relay && !status?.relay?.connected);
+  // The relay or a paired device can disconnect without the local plxd connection changing.
+  const polling = watchSessions && (on || relay || !!showing);
   useEffect(() => {
     if (!connectedNow || !polling) return;
-    const timer = setInterval(() => void readSessions(), 2000);
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") void readSessions();
+    }, 2000);
     return () => clearInterval(timer);
   }, [connectedNow, polling]);
 
