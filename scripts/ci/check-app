@@ -1,26 +1,52 @@
 #!/bin/sh
-set -eu
+# Checks the desktop app, plx, and clerk-verify. The app's unit tests take longer than the rest put
+# together and leave most of a core idle, so the rest run beside them, one at a time (PLX-1820). A
+# check that fails doesn't stop the others, and the last line names it.
+set -u
 
-cd "$(dirname "$0")/../../apps/desktop"
-set -x
+cd "$(dirname "$0")/../../apps/desktop" || exit
 
-node --version
-pnpm --version
-pnpm install --frozen-lockfile
-pnpm check
-# en.json holds every string the desktop and phone code shows, and no others (0105).
-pnpm exec i18next-cli extract --ci
-pnpm test
-pnpm build
+failed=
+# check <name> <command>: runs a check under its name, then says how long it took.
+check() {
+  name=$1 start=$(date +%s) result=passed
+  shift
+  echo "=== $name"
+  "$@" || result=failed
+  echo "=== $name $result in $(($(date +%s) - start)) s"
+  [ $result = passed ] || { failed="${failed:+$failed, }$name"; return 1; }
+}
 
+# package <folder>: installs and checks a package that has its own lockfile.
+package() (
+  cd "../../packages/$1" && npm ci && npm run check && npm test
+)
+
+echo "node $(node --version), pnpm $(pnpm --version)"
+check "install" pnpm install --frozen-lockfile || exit
+
+# Kept in a file and printed whole at the end.
+tests_output=$(mktemp)
+check "unit tests" pnpm test >"$tests_output" 2>&1 &
+tests=$!
+trap 'rm -f "$tests_output"' EXIT
+# Ctrl-C reaches the commands themselves. This stops the script from going on to the next one.
+trap 'exit 130' INT TERM
+
+# None of these may write a file the unit tests read.
+check "format, lint, and types" pnpm check
+# en.json holds every string the desktop and phone code shows, and no others (0105). Without
+# --dry-run this also rewrites a stale en.json, which the unit tests read.
+check "strings" pnpm exec i18next-cli extract --ci --dry-run
+check "build" pnpm build
 # plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
-cd ../../packages/plx
-npm ci
-npm run check
-npm test
-
+check "plx" package plx
 # clerk-verify, the Parallax account token check the relay shares (0067).
-cd ../clerk-verify
-npm ci
-npm run check
-npm test
+check "clerk-verify" package clerk-verify
+
+echo "=== waiting for the unit tests"
+wait "$tests" || failed="${failed:+$failed, }unit tests"
+cat "$tests_output"
+
+[ -z "$failed" ] || { echo "=== FAILED: $failed"; exit 1; }
+echo "=== everything passed"
