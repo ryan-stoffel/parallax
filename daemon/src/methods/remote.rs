@@ -124,12 +124,16 @@ pub(crate) async fn relay_push_key(
     })
 }
 
-/// `access/get`.
+/// `access/get`. The apps cancel a wait that takes long and ask again, so a cancel ends it. Left
+/// waiting, each would hold one of the connection's `max_requests_in_flight`.
 pub(crate) async fn access_get(
     context: &Context,
     params: AccessGetParams,
 ) -> Result<AccessState, ErrorObject> {
-    let mut state = access::state(&context.daemon, params.after, &context.stopped_reading).await?;
+    let mut state = tokio::select! {
+        () = context.cancel.cancelled() => return Err(ErrorObject::request_cancelled()),
+        state = access::state(&context.daemon, params.after, &context.stopped_reading) => state?,
+    };
     // It can't answer a request, so it gets neither the request's code nor a prompt for it.
     if context.read_only {
         state.pending = None;

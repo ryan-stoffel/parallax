@@ -6,13 +6,16 @@ use parallax_protocol::framing::MAX_FRAME_BYTES;
 use parallax_protocol::jsonrpc::{
     CancelRequestParams, INVALID_REQUEST, PARSE_ERROR, REQUEST_CANCELLED,
 };
-use parallax_protocol::methods::{CancelRequest, HostHealth, OrchestratorCreate, OrchestratorList};
+use parallax_protocol::methods::{
+    AccessGet, AccessMerge, CancelRequest, HostHealth, OrchestratorCreate, OrchestratorList,
+};
 use parallax_protocol::{
-    HostHealthParams, OrchestratorCreateResult, OrchestratorListParams, QueueStats,
+    AccessGetParams, AccessMergeParams, AccessState, HostHealthParams, OrchestratorCreateResult,
+    OrchestratorListParams, QueueStats,
 };
 use tokio::time::{Instant, sleep};
 
-use crate::support::{Client, PATIENCE, Plxd, WriteLock, create_params, temp_dir};
+use crate::support::{Client, InProcess, PATIENCE, Plxd, WriteLock, create_params, temp_dir};
 
 // Long enough for a request to reach the store's thread, which takes microseconds.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -100,6 +103,73 @@ async fn store_queue(client: &mut Client) -> QueueStats {
         .queues
         .expect("plxd reports its queues")
         .store
+}
+
+/// The apps keep one `access/get` waiting, and cancel it and ask again when it takes long
+/// (PLX-1854).
+#[tokio::test]
+async fn giving_up_on_an_access_wait_frees_its_request_slot() {
+    let dir = temp_dir();
+    let config = InProcess::config(dir.path());
+    let slots = config.max_requests_in_flight;
+    let server = InProcess::start(config);
+    let mut client = Client::ready(&server.socket).await;
+    let version = client
+        .call::<AccessGet>(AccessGetParams::default())
+        .await
+        .unwrap()
+        .version;
+    let unchanged = AccessGetParams {
+        after: Some(version),
+    };
+
+    for _ in 0..=slots {
+        let wait = client.send::<AccessGet>(unchanged.clone()).await;
+        // By the time this is answered, the wait has started.
+        client
+            .call::<HostHealth>(HostHealthParams {})
+            .await
+            .unwrap();
+        client
+            .notify::<CancelRequest>(CancelRequestParams { id: wait.clone() })
+            .await;
+        let cancelled = client.response().await;
+        assert_eq!(cancelled.id, Some(wait));
+        assert_eq!(cancelled.result.unwrap_err().code, REQUEST_CANCELLED);
+    }
+
+    // The next wait still hears a change.
+    let wait = client.send::<AccessGet>(unchanged).await;
+    client
+        .call::<HostHealth>(HostHealthParams {})
+        .await
+        .unwrap();
+    let key = "k".repeat(43);
+    let mut other = Client::ready(&server.socket).await;
+    other
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_clients: vec![key.clone()],
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    let heard = client.response().await;
+    assert_eq!(heard.id, Some(wait));
+    let heard: AccessState = heard.into_result().unwrap();
+    assert!(heard.version > version);
+    assert_eq!(heard.approved_clients, [key]);
+
+    // A client that closes its side gets the state as it is, and no other answer is left.
+    let wait = client
+        .send::<AccessGet>(AccessGetParams {
+            after: Some(heard.version),
+        })
+        .await;
+    client.close_write().await;
+    let last = client.response().await;
+    assert_eq!(last.id, Some(wait));
+    assert_eq!(last.into_result::<AccessState>().unwrap(), heard);
+    assert!(client.closes_within(PATIENCE).await);
 }
 
 #[tokio::test]

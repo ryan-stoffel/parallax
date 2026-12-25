@@ -9883,8 +9883,8 @@ export type RelayPushKeyResult = {
  */
 export type AccessGetParams = {
 	/**
-	 * A `version` the caller already has: the answer waits until the state changes from it, or
-	 * the connection closes. Absent answers at once.
+	 * A `version` the caller already has: the answer waits until the state changes from it, the
+	 * request is cancelled, or the connection closes. Absent answers at once.
 	 */
 	after?: number,
 };
