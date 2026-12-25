@@ -30,6 +30,7 @@ jobs:
       rust: ${{ steps.diff.outputs.rust }}
       mobile: ${{ steps.diff.outputs.mobile }}
       hosted: ${{ steps.diff.outputs.hosted }}
+      host_proof: ${{ steps.diff.outputs.host_proof }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +58,11 @@ jobs:
           else
             echo hosted=false >> "$GITHUB_OUTPUT"
           fi
+          if grep -qE '^(relay/proof(/|\.toml$)|relay/scripts/(host-proof|delay-duplex)|daemon/(src|tests/server)/relay/host_proof\.rs$)' "$RUNNER_TEMP/changed"; then
+            echo host_proof=true >> "$GITHUB_OUTPUT"
+          else
+            echo host_proof=false >> "$GITHUB_OUTPUT"
+          fi
 
   # plxd on every OS and arch its hosts run (0023): macOS arm64, Linux x86_64 and arm64 (PLX-17),
   # and Windows x86_64 and arm64 (PLX-21). Only when the PR changes Rust.
@@ -68,7 +74,7 @@ jobs:
       matrix:
         os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 60 || 30 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && needs.changes.outputs.host_proof == 'true' && 60 || 30 }}
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -162,7 +168,8 @@ jobs:
         run: node --test src/*.test.mjs
 
       # plxd behind the relay under `wrangler dev`, end to end (PLX-652): pairing and a session
-      # through it, and webhooks forwarded and held. Reuses check-rust's test build.
+      # through it, and webhooks forwarded and held. `--workspace` picks the features check-rust's
+      # test build has, so this reuses it: `-p plxd` recompiles 43 crates (PLX-1815).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.os == 'ubuntu-24.04'
         with:
@@ -177,10 +184,22 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile
-          node scripts/e2e.mjs cargo test -p plxd --test server --locked relay::
+          node scripts/e2e.mjs cargo test --workspace --test server --locked relay::
+
+      # The host routing experiment, a route PLX-1475 declined. Its quick checks run on every Rust
+      # PR. Its native run times samples for half an hour, so only a PR that changes the experiment
+      # itself runs it (PLX-1815).
+      - name: Check the host routing experiment's Worker
+        if: matrix.os == 'ubuntu-24.04'
+        timeout-minutes: 5
+        working-directory: relay
+        run: |
+          node --test scripts/delay-duplex.test.mjs
+          pnpm exec tsc -p proof/tsconfig.json
+          pnpm exec vitest run --config proof/vitest.config.ts
 
       - name: Execute isolated host routing proof
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-24.04' && needs.changes.outputs.host_proof == 'true'
         working-directory: relay
         run: |
           mkdir -p "$RUNNER_TEMP/host-proof-artifacts"
@@ -193,7 +212,7 @@ jobs:
           sha256sum ../target/debug/deps/server-* > "$RUNNER_TEMP/host-proof-artifacts/native.sha256"
 
       - name: Upload host routing proof evidence
-        if: always() && matrix.os == 'ubuntu-24.04'
+        if: always() && matrix.os == 'ubuntu-24.04' && needs.changes.outputs.host_proof == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: host-routing-proof

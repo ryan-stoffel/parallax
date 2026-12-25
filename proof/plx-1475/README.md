@@ -42,7 +42,8 @@ only this CA. These preflights do not replace acceptance by rustls in Linux CI.
 Ordered raw TCP directional delivery adds 0/20/50 ms to each leg. Both routes use the same listener, host, handler and payload. No remote
 Wrangler, real identity, real daemon, tailnet or secret is needed.
 
-Relay gates run before the native proof in normal Linux PR CI. The actual delay
+Relay gates run before the native proof in Linux PR CI, which runs that proof only
+when a PR changes the experiment's own files (PLX-1815). The actual delay
 helper is covered at 0/20/50 ms with each side half-closing first. Ordered Transform
 pipelines finish pending writes before forwarding EOF; both sockets allow half-close.
 
