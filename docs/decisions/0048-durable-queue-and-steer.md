@@ -27,6 +27,7 @@ Each CLI handles a mid-turn message differently. On 2026-10-03, on macOS 27.0 wi
 - `agent/send` answers with the store's error when it can't store a message that would wait, and the message isn't queued.
 - A waiting message is sent at least once. The CLI gets it before its stored row is deleted, as a turn is sent before `record_turn` stores it, so a crash between the two resends it once after a restart. Sending a message twice is better than losing one.
 - `agent/send` stays idempotent on `turnId` for a waiting message. A waiting message's id in `queue/*` is its `turnId`.
+- Amended 2026-12-24 (PLX-1845): messages clients draw nothing for, today only a pull request watch's news (PLX-1247), go as one turn when they wait together, oldest first, instead of one turn each. The turn holds each one's full text, with a `---` line between them, up to the 32 KiB the log keeps of a message. One with images, attachments, options, or an account goes alone, and none join across a message clients show. The turn has an id of its own, and each message in it is recorded as sent under its own `turnId` and text. Their stored rows stay until the CLI has the turn. A turn the CLI drops waits as one message and comes apart again before the next try, so a CLI that can't start still costs one message a try.
 
 ### Steer
 
