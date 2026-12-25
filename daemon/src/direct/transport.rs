@@ -1,4 +1,4 @@
-//! One UDP socket per approved session. STUN only tells us where to send packets.
+//! One advertised UDP socket per approved session. STUN only tells us where to send packets.
 //! The trust anchors are the two disposable certificates exchanged inside pinned TLS.
 //! Neither a forged STUN reply nor an address on its own authenticates a connection.
 
@@ -17,12 +17,13 @@ use stun_types::attribute::XorMappedAddress;
 use stun_types::message::{BINDING, Message, MessageClass, MessageWrite, MessageWriteVec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UdpSocket;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 const NAME: &str = "direct.parallax.invalid";
 const ALPN: &[u8] = b"plxd-direct-v1";
 const MIN_MAPPED_PORT: u16 = 1024;
 const MIN_PROBE_PORT: u16 = 10_240;
+const STUN_DELAYS_MS: &[u64] = &[500, 1000];
 const PROBES: u32 = 5;
 const INTERVAL: Duration = Duration::from_millis(250);
 
@@ -109,6 +110,7 @@ async fn binding(
     socket: &UdpSocket,
     server: SocketAddr,
     progress: &Progress,
+    delays_ms: &[u64],
 ) -> io::Result<SocketAddrV4> {
     progress.mark("stun");
     let request = Message::builder_request(BINDING, MessageWriteVec::new()).finish();
@@ -116,7 +118,7 @@ async fn binding(
         .map_err(io::Error::other)?
         .transaction_id();
     let mut buf = [0; 1500];
-    for delay in [500, 1000] {
+    for &delay in delays_ms {
         socket.send_to(&request, server).await?;
         let response = async {
             loop {
@@ -156,31 +158,52 @@ async fn binding(
     Err(io::ErrorKind::TimedOut.into())
 }
 
+async fn select_mapping(
+    server: SocketAddr,
+    progress: &Progress,
+    deadline: Instant,
+) -> io::Result<(UdpSocket, SocketAddrV4)> {
+    let mapped = async |delays_ms: &[u64]| {
+        progress.mark("socket");
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+        let address = binding(&socket, server, progress, delays_ms).await?;
+        io::Result::Ok((socket, address))
+    };
+    let first = timeout_at(deadline, mapped(STUN_DELAYS_MS)).await??;
+    // A lower port cannot receive the peer's first probe. Keep this socket live
+    // while trying one fresh mapping that would let both NATs open simultaneously.
+    if first.1.port() < MIN_PROBE_PORT
+        && Instant::now() < deadline
+        && let Ok(Ok(next)) = timeout_at(deadline, mapped(&[250])).await
+        && next.1.port() >= MIN_PROBE_PORT
+    {
+        return Ok(next);
+    }
+    Ok(first)
+}
+
 async fn discover(progress: &Progress) -> io::Result<(UdpSocket, SocketAddrV4)> {
+    let deadline = Instant::now() + Duration::from_secs(3);
     #[cfg(any(test, feature = "fake-backend"))]
     if loopback() {
         progress.mark("socket");
-        return local_binding(progress).await;
+        return timeout_at(deadline, local_binding(progress)).await?;
     }
     progress.mark("dns");
-    let server = tokio::net::lookup_host(("stun.cloudflare.com", 3478))
-        .await?
+    let lookup = tokio::net::lookup_host(("stun.cloudflare.com", 3478));
+    let server = timeout_at(deadline, lookup)
+        .await??
         .find(|s| matches!(s.ip(), std::net::IpAddr::V4(ip) if public(ip)))
         .ok_or(io::ErrorKind::AddrNotAvailable)?;
-    progress.mark("socket");
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
-    let address = binding(&socket, server, progress).await?;
-    Ok((socket, address))
+    select_mapping(server, progress, deadline).await
 }
 
 pub(super) async fn gather(progress: Arc<Progress>) -> io::Result<(Attempt, Offer)> {
-    let (socket, address) = timeout(Duration::from_secs(3), discover(&progress))
-        .await
-        .inspect_err(|_| {
-            if progress.snapshot().stage == Some("stun") {
-                progress.mark("stun_timeout");
-            }
-        })??;
+    let (socket, address) = discover(&progress).await.inspect_err(|_| {
+        if progress.snapshot().stage == Some("stun") {
+            progress.mark("stun_timeout");
+        }
+    })?;
     progress.mark("local_setup");
     offer(socket, address, progress)
 }
@@ -416,25 +439,33 @@ fn loopback() -> bool {
 }
 
 #[cfg(any(test, feature = "fake-backend"))]
-async fn local_binding(progress: &Progress) -> io::Result<(UdpSocket, SocketAddrV4)> {
+async fn reply(server: &UdpSocket, mapping: Option<SocketAddr>) -> io::Result<SocketAddr> {
     use stun_types::message::MessageWriteExt;
+    let mut buf = [0; 1500];
+    let (n, source) = server.recv_from(&mut buf).await?;
+    let request = Message::from_bytes(&buf[..n]).map_err(io::Error::other)?;
+    if request.class() != MessageClass::Request {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut reply = Message::builder_success(&request, MessageWriteVec::new());
+    reply
+        .add_attribute(&XorMappedAddress::new(
+            mapping.unwrap_or(source),
+            request.transaction_id(),
+        ))
+        .map_err(io::Error::other)?;
+    server.send_to(&reply.finish(), source).await?;
+    Ok(source)
+}
+
+#[cfg(any(test, feature = "fake-backend"))]
+async fn local_binding(progress: &Progress) -> io::Result<(UdpSocket, SocketAddrV4)> {
     let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let serve = async {
-        let mut buf = [0; 1500];
-        let (n, source) = server.recv_from(&mut buf).await?;
-        let request = Message::from_bytes(&buf[..n]).map_err(io::Error::other)?;
-        if request.class() != MessageClass::Request {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let mut reply = Message::builder_success(&request, MessageWriteVec::new());
-        reply
-            .add_attribute(&XorMappedAddress::new(source, request.transaction_id()))
-            .map_err(io::Error::other)?;
-        server.send_to(&reply.finish(), source).await?;
-        Ok(())
-    };
-    let ((), address) = tokio::try_join!(serve, binding(&socket, server.local_addr()?, progress))?;
+    let (_, address) = tokio::try_join!(
+        reply(&server, None),
+        binding(&socket, server.local_addr()?, progress, STUN_DELAYS_MS)
+    )?;
     Ok((socket, address))
 }
 
@@ -493,7 +524,9 @@ mod tests {
         let (high, higher) = mapping(MIN_PROBE_PORT..12_000).await;
         let server = high.socket.local_addr().unwrap();
         let progress = Arc::clone(&low.progress);
-        let err = binding(&low.socket, server, &progress).await.unwrap_err();
+        let err = binding(&low.socket, server, &progress, STUN_DELAYS_MS)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert_eq!(progress.snapshot().stage, Some("stun_timeout"));
 
@@ -607,16 +640,61 @@ mod tests {
         }
     }
 
+    async fn mapped_socket(ports: &[u16], expected: usize) -> (UdpSocket, SocketAddrV4) {
+        let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let progress = Progress::default();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut requests = vec![];
+        let selected = select_mapping(server.local_addr().unwrap(), &progress, deadline);
+        let responses = async {
+            for &port in ports {
+                let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+                requests.push(reply(&server, Some(addr)).await.unwrap());
+            }
+            loop {
+                let (_, from) = server.recv_from(&mut [0; 1500]).await.unwrap();
+                requests.push(from);
+                assert!(requests.len() <= 2);
+            }
+        };
+        let (socket, address) = tokio::select! {
+            () = responses => unreachable!(),
+            result = selected => result.unwrap(),
+        };
+        assert_eq!(
+            requests.len(),
+            if ports[0] >= MIN_PROBE_PORT { 1 } else { 2 }
+        );
+        if requests.len() == 2 {
+            assert_ne!(requests[0], requests[1]);
+        }
+        assert_eq!(
+            socket.local_addr().unwrap().port(),
+            requests[expected].port()
+        );
+        assert_eq!(address.port(), ports[expected]);
+        (socket, address)
+    }
+
     #[tokio::test]
-    async fn punches_two_nat_filters_then_recovers_a_heartbeat_after_one_way_loss() {
-        let (host, mut host_offer) = gather(Arc::default()).await.unwrap();
-        let (client, mut client_offer) = gather(Arc::default()).await.unwrap();
-        let inside = [host_offer.address, client_offer.address];
+    async fn keeps_the_first_mapping_when_high_or_no_better_one_answers() {
+        mapped_socket(&[MIN_PROBE_PORT], 0).await;
+        mapped_socket(&[1024, 10239], 0).await;
+        mapped_socket(&[1024, 53], 0).await;
+        mapped_socket(&[1024], 0).await;
+    }
+
+    #[tokio::test]
+    async fn second_mapping_punches_two_nat_filters_then_recovers_after_one_way_loss() {
         let bind = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
         let outside = [bind().await.unwrap(), bind().await.unwrap()];
-        host_offer
-            .address
-            .set_port(outside[0].local_addr().unwrap().port());
+        let host_port = outside[0].local_addr().unwrap().port();
+        let (socket, address) = mapped_socket(&[10239, host_port], 1).await;
+        let inside_host =
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, socket.local_addr().unwrap().port());
+        let (host, host_offer) = offer(socket, address, Arc::default()).unwrap();
+        let (client, mut client_offer) = gather(Arc::default()).await.unwrap();
+        let inside = [inside_host, client_offer.address];
         client_offer
             .address
             .set_port(outside[1].local_addr().unwrap().port());

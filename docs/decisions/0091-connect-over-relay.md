@@ -411,6 +411,12 @@ Five STUN checks on a MacBook using a cellular hotspot returned a public IPv4 ad
 - A computer mapped to 1024–10239 sends first, regardless of its QUIC role. The other computer waits for the 16-byte check from the exact advertised address and port. It replies with a fresh 16-byte challenge sent only over UDP, once per correct check, up to five times. Before sending its own check twice or starting QUIC it requires a valid HMAC-SHA256 of the challenge from that same address and port. The key combines a protocol label and both session checks in lower-port-first order. This tests return reachability even if an approved peer advertises someone else's socket. A simple echo cannot pass.
 - The initiator requires the other computer's check after sending the proof. Both computers still pin the exact certificates from the encrypted session. Two lower ports, an older peer that rejects a lower port, a changed mapping or an inbound filter that requires the higher port to send first leave the session on the relay.
 
+Amended 2026-12-24 (PLX-1794). **Prefer a mapping that lets both computers send first.**
+
+When STUN returns a port in 1024–10239, keep that socket open while asking the same STUN server once from a fresh socket. Spend at most 250 ms of the original three-second discovery budget on this second attempt. Use the new socket only if its public IPv4 mapping has a port of at least 10240. Advertise just the selected mapping. If the first port is already high, skip the extra request.
+
+With two simulated NATs that drop inbound packets until their own device sends first, a low mapping left one side waiting for a probe and the other waiting for a challenge. A high second mapping allowed both to send and exchange data over QUIC. A hotspot that always assigns low ports can still require the relay. The simulation does not establish direct reachability on a cellular network.
+
 Amended 2026-12-24 (PLX-1799). **A host can stop phone notifications or relay webhooks independently of remote access.**
 
 Both preferences default on to preserve existing behavior. Clients check the `relayPublishing` capability before changing them. Turning off `relayPush` cancels unsent notifications. Turning it back on starts with new events. The relay receives the run identifier, state and, when available, an encrypted preview (0100).
