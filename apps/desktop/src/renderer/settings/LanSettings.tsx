@@ -17,6 +17,7 @@ import { msg } from "../../i18n";
 import type { ConnectState } from "../../preload/bridge";
 import { HOSTED_CLIENT_NAME, isHostedSession } from "../../preload/hostedClient";
 import type {
+  HostSettings,
   RelayCheckPart,
   RelayCheckResult,
   RelayHost,
@@ -95,6 +96,12 @@ export function useAccountSignIn() {
   };
 }
 
+function relayPreferences({ relayPush, relayWebhooks }: HostSettings) {
+  return relayPush !== undefined && relayWebhooks !== undefined
+    ? { relayPush, relayWebhooks }
+    : undefined;
+}
+
 /**
  * How computers reach this one, read from the local plxd, with what changes it: Parallax Connect,
  * its `relay`, which registers it with Parallax Relay (PLX-652); pairing on the same
@@ -116,6 +123,11 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   const [on, setOn] = useState<boolean>();
   const [web, setWeb] = useState<boolean>();
   const [relay, setRelay] = useState<boolean>();
+  const supportsPublishing =
+    !window.parallax.web && connected && "relayPublishing" in local.capabilities;
+  const [publishing, setPublishing] = useState<ReturnType<typeof relayPreferences>>();
+  const [savingPublication, setSavingPublication] = useState(false);
+  const publishingVersion = useRef(0);
   // This computer's `hostedClient`, on a plxd that has it.
   const [hosted, setHosted] = useState<boolean>();
   // This computer's `agentWork`, on a plxd that has it.
@@ -164,13 +176,18 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   useEffect(() => {
     if (!connectedNow) {
       generation.current++;
+      setPublishing(undefined);
       setStatus(undefined);
       setCode(undefined);
       return;
     }
     const current = generation.current;
+    const version = ++publishingVersion.current;
     void window.parallax.request(localId, "host/settings/get", {}).then((answer) => {
       if (current !== generation.current || !("result" in answer)) return;
+      if (version === publishingVersion.current) {
+        setPublishing(relayPreferences(answer.result));
+      }
       setOn(answer.result.remote);
       setWeb(answer.result.remoteWeb);
       setRelay(answer.result.relay);
@@ -213,6 +230,27 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   return {
     /** Whether `agentWork` can be set here: a connected plxd that has it, and has answered. */
     canAgentWork: connected && "agentWork" in local.capabilities && agentWork !== undefined,
+    supportsPublishing,
+    publishing: supportsPublishing ? publishing : undefined,
+    savingPublication,
+    setPublication: async (key: "relayPush" | "relayWebhooks", next: boolean) => {
+      retry();
+      const current = generation.current;
+      setSavingPublication(true);
+      const title = t("Couldn't save the setting on {{host}}", { host: t("This computer") });
+      try {
+        const answer = await window.parallax.request(localId, "host/settings/set", { [key]: next });
+        if (current !== generation.current) return;
+        if ("error" in answer) return failed(title, answer.error.message);
+        // A settings read started before this save may still be in flight after sign-in.
+        ++publishingVersion.current;
+        setPublishing(relayPreferences(answer.result));
+      } catch (why) {
+        failed(title, why instanceof Error ? why.message : String(why));
+      } finally {
+        setSavingPublication(false);
+      }
+    },
     connectedNow,
     canMakeReadOnly: connected && "readOnlyDevices" in local.capabilities,
     on,
@@ -345,6 +383,35 @@ export function useLocalAccess({ watchSessions = true } = {}) {
 }
 
 export type LocalAccess = ReturnType<typeof useLocalAccess>;
+
+export function AgentActivity({
+  checked,
+  disabled,
+  onChange,
+  needsRelay,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+  needsRelay?: boolean;
+}) {
+  return (
+    <AccessRow
+      title={t("Publish agent activity")}
+      description={t(
+        "Send run IDs and status to the relay for phone notifications. Previews are encrypted.",
+      )}
+      status={needsRelay && <span className={statusLine}>{t("Needs Parallax Connect")}</span>}
+    >
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        label={t("Publish agent activity")}
+        onChange={onChange}
+      />
+    </AccessRow>
+  );
+}
 
 /** A line under a setting's description saying what it's doing now. */
 const statusLine = "mt-1 block text-meta text-foreground";
@@ -496,16 +563,46 @@ export function ConnectCard({
         </div>
       )}
       <div className="border-t border-border/40">
-        {onSection && (
+        {access.publishing && (
+          <AgentActivity
+            checked={access.publishing.relayPush}
+            disabled={access.savingPublication || !access.connectedNow}
+            needsRelay={!relay}
+            onChange={(next) => void access.setPublication("relayPush", next)}
+          />
+        )}
+        {(access.publishing || onSection) && (
           <AccessRow
             title={t("Webhooks")}
-            description={t(
-              "Prompts that run on a timer or a webhook, in their thread or a new one.",
-            )}
+            description={
+              access.publishing
+                ? t(
+                    "Accept webhooks through Parallax Connect. Offline changes reach the relay on reconnect. Queued deliveries expire after 24 hours.",
+                  )
+                : t("Prompts that run on a timer or a webhook, in their thread or a new one.")
+            }
+            status={
+              access.publishing &&
+              !relay && <span className={statusLine}>{t("Needs Parallax Connect")}</span>
+            }
           >
-            <button type="button" className={outlineButton} onClick={() => onSection("schedules")}>
-              {t("Schedules")}
-            </button>
+            {onSection && (
+              <button
+                type="button"
+                className={outlineButton}
+                onClick={() => onSection("schedules")}
+              >
+                {t("Schedules")}
+              </button>
+            )}
+            {access.publishing && (
+              <Switch
+                label={t("Webhooks")}
+                checked={access.publishing.relayWebhooks}
+                disabled={access.savingPublication || !access.connectedNow}
+                onChange={(next) => void access.setPublication("relayWebhooks", next)}
+              />
+            )}
           </AccessRow>
         )}
         <AccessRow

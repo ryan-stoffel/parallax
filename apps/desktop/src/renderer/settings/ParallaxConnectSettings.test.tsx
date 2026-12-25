@@ -4,8 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 import type { DeviceHost, ParallaxBridge, Profile } from "../../preload/bridge";
-import { useLocalAccess } from "./LanSettings";
 import { SettingsNav } from "../Sidebar";
+import { ConnectCard, useLocalAccess } from "./LanSettings";
 import { ConnectAfterSignIn, ParallaxConnectSettings } from "./ParallaxConnectSettings";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -21,7 +21,14 @@ let root: Root;
 let hear: Parameters<ParallaxBridge["onConnectionState"]>[0];
 const register = vi.fn(async (): Promise<string | undefined> => undefined);
 const discover = vi.fn(async () => {});
-const settings = { remote: false, relay: true, agentWork: false };
+const settings = {
+  remote: false,
+  relay: true,
+  agentWork: false,
+  relayPush: true,
+  relayWebhooks: false,
+};
+let supportsPublishing: boolean;
 const listeners = new Set<(p: Profile | null) => void>();
 const account = { name: "Ryan", firstName: "Ryan", lastName: "", email: "ryan@example.com" };
 let profile: Profile | null;
@@ -51,6 +58,9 @@ beforeEach(() => {
   settings.remote = false;
   settings.relay = true;
   settings.agentWork = false;
+  settings.relayPush = true;
+  settings.relayWebhooks = false;
+  supportsPublishing = true;
   profile = account;
   devices = [];
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -65,7 +75,7 @@ beforeEach(() => {
     registerRelay: register,
     connectionState: async () => ({
       status: "connected",
-      capabilities: { agentWork: {} },
+      capabilities: { agentWork: {}, ...(supportsPublishing && { relayPublishing: {} }) },
       plxd: "1",
       protocol: 1,
     }),
@@ -84,18 +94,20 @@ afterEach(() => {
 
 const click = (name: string) =>
   act(async () => {
-    [...document.querySelectorAll("button")]
+    const target = document.querySelector("dialog[open]") ?? document;
+    [...target.querySelectorAll("button")]
       .find((b) => b.textContent === name || b.getAttribute("aria-label") === name)!
       .click();
   });
 const show = async () => {
   await act(async () => root.render(<ParallaxConnectSettings onComputers={() => {}} />));
-  await click("Parallax Connect");
+  await click("Publish this computer");
 };
 
 test("relay notifications alone don't publish the listener, and cancelling changes nothing", async () => {
   await show();
   expect(document.querySelector("dialog[open]")).toBeTruthy();
+  await click("Publish agent activity");
   await click("Not now");
   expect(register).not.toHaveBeenCalled();
   expect(writes()).toEqual([]);
@@ -103,6 +115,8 @@ test("relay notifications alone don't publish the listener, and cancelling chang
 
 test("a notifications-only relay can be turned off without publishing or opening setup", async () => {
   await act(async () => root.render(<ParallaxConnectSettings onComputers={() => {}} />));
+  expect(toggle("Publish this computer")?.getAttribute("aria-checked")).toBe("false");
+  expect(toggle("Parallax Connect")).toBeNull();
   await click("Turn off");
   expect(writes()).toEqual([["local", "host/settings/set", { relay: false }]]);
   expect(document.querySelector("dialog")).toBeNull();
@@ -133,7 +147,7 @@ test("publication retries a failed registration, preserves agent permissions and
   await click("Done");
   expect(document.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
   await click("Parallax Connect");
-  expect(settings).toEqual({ relay: false, remote: true, agentWork: false });
+  expect(settings).toMatchObject({ relay: false, remote: true, agentWork: false });
 });
 
 test("an existing account gets no launch prompt, a fresh sign-in offers setup once", async () => {
@@ -213,7 +227,7 @@ test("publication updates another open settings page and closing the code return
     ),
   );
   expect(document.querySelector("output")?.textContent).toBe("Off");
-  await click("Parallax Connect");
+  await click("Publish this computer");
   await click("Continue");
   expect(document.querySelector("output")?.textContent).toBe("Listening");
   await click("Show setup code");
@@ -395,4 +409,150 @@ test("a rejected code entered from comparison keeps the error and accepts a retr
   await submit("482913");
   expect(enter).toHaveBeenLastCalledWith(mini.id, "482913");
   expect(document.querySelector("input")).toBeNull();
+});
+
+test("activity opt-out takes effect before publication can start sending", async () => {
+  await show();
+  await click("Publish agent activity");
+  register.mockImplementationOnce(async () => {
+    expect(settings.relayPush).toBe(false);
+    return undefined;
+  });
+  await click("Continue");
+  expect(writes()).toEqual([
+    ["local", "host/settings/set", { relayPush: false }],
+    ["local", "host/settings/set", { relay: true, remote: true }],
+  ]);
+  expect(settings.agentWork).toBe(false);
+  expect(settings.relayWebhooks).toBe(false);
+});
+
+test("a registration failure discloses the saved opt-out and refreshes Sharing", async () => {
+  await act(async () =>
+    root.render(
+      <>
+        <Sharing />
+        <ParallaxConnectSettings onComputers={() => {}} />
+      </>,
+    ),
+  );
+  await click("Publish this computer");
+  const option = document.querySelector<HTMLButtonElement>(
+    'dialog [aria-label="Publish agent activity"]',
+  )!;
+  await act(async () => option.click());
+  register.mockResolvedValueOnce("Unavailable");
+  await click("Continue");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Unavailable");
+  expect(statuses()).toContain("Saved · Publish agent activity · Off");
+  await click("Not now");
+  expect(settings.relayPush).toBe(false);
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("false");
+});
+
+test("a saved opt-out stays visible while reconnecting and waiting for fresh settings", async () => {
+  const pending = Promise.withResolvers<undefined>();
+  register.mockReturnValueOnce(pending.promise);
+  await show();
+  await click("Publish agent activity");
+  await click("Continue");
+  act(() => hear("local", { status: "connecting" }));
+  await act(async () => pending.resolve(undefined));
+  expect(statuses()).toContain("Saved · Publish agent activity · Off");
+  const fresh = Promise.withResolvers<{ result: typeof settings }>();
+  request.mockReturnValueOnce(fresh.promise);
+  await act(async () => hear("local", await window.parallax.connectionState("local")));
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(statuses()).toContain("Saved · Publish agent activity · Off");
+  expect(toggle("Publish agent activity")).toBeNull();
+  await click("Continue");
+  expect(register).toHaveBeenCalledOnce();
+  await act(async () => fresh.resolve({ result: { ...settings } }));
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("false");
+  expect(statuses()).toContain("Saved · Publish agent activity · Off");
+  await click("Continue");
+  expect(register).toHaveBeenCalledTimes(2);
+  expect(statuses()).not.toContain("Saved · Publish agent activity · Off");
+});
+
+test("reconnection waits for an untouched activity choice before publishing", async () => {
+  await show();
+  act(() => hear("local", { status: "connecting" }));
+  const fresh = Promise.withResolvers<{ result: typeof settings }>();
+  request.mockReturnValueOnce(fresh.promise);
+  await act(async () => hear("local", await window.parallax.connectionState("local")));
+  expect(toggle("Publish agent activity")).toBeNull();
+  await click("Continue");
+  expect(register).not.toHaveBeenCalled();
+  settings.relayPush = false;
+  await act(async () => fresh.resolve({ result: { ...settings } }));
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("false");
+  await click("Continue");
+  expect(register).toHaveBeenCalledOnce();
+  expect(writes()).toEqual([["local", "host/settings/set", { relay: true, remote: true }]]);
+});
+
+test("a failed activity opt-out stops publication", async () => {
+  await show();
+  await click("Publish agent activity");
+  request.mockRejectedValueOnce(new Error("Save failed"));
+  await click("Continue");
+  expect(register).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Save failed");
+  expect(settings.relayPush).toBe(true);
+});
+
+function Sharing() {
+  return (
+    <ConnectCard
+      access={useLocalAccess()}
+      signedOut={false}
+      signingIn={false}
+      onSignIn={() => {}}
+    />
+  );
+}
+
+const toggle = (label: string) =>
+  document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`);
+
+test("Sharing saves one preference at a time while remote access stays off", async () => {
+  await act(async () => root.render(<Sharing />));
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("true");
+  expect(toggle("Webhooks")?.getAttribute("aria-checked")).toBe("false");
+  await click("Webhooks");
+  await click("Publish agent activity");
+  expect(writes()).toEqual([
+    ["local", "host/settings/set", { relayWebhooks: true }],
+    ["local", "host/settings/set", { relayPush: false }],
+  ]);
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("false");
+  expect(toggle("Webhooks")?.getAttribute("aria-checked")).toBe("true");
+  expect(settings.remote).toBe(false);
+  expect(settings.agentWork).toBe(false);
+});
+
+test("older daemons see no publishing switches even if settings contain values", async () => {
+  supportsPublishing = false;
+  await show();
+  expect(toggle("Publish agent activity")).toBeNull();
+  await click("Continue");
+  expect(register).toHaveBeenCalledOnce();
+  await click("Done");
+  await act(async () => root.render(<Sharing />));
+  expect(toggle("Publish agent activity")).toBeNull();
+  expect(toggle("Webhooks")).toBeNull();
+});
+
+test("a pending webhook update locks both switches and failure keeps the saved choices", async () => {
+  await act(async () => root.render(<Sharing />));
+  const saving = Promise.withResolvers<never>();
+  request.mockImplementationOnce(() => saving.promise);
+  await click("Webhooks");
+  expect(toggle("Webhooks")?.disabled).toBe(true);
+  expect(toggle("Publish agent activity")?.disabled).toBe(true);
+  await act(async () => saving.reject(new Error("Save failed")));
+  expect(toggle("Webhooks")?.disabled).toBe(false);
+  expect(toggle("Webhooks")?.getAttribute("aria-checked")).toBe("false");
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("true");
 });
