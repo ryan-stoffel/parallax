@@ -53,11 +53,20 @@ event and runs 50 identical health RPCs. AB/BA alternates over 30 pairs per dela
 The parent clock begins before spawn and records launch-to-ready, initialize and
 replay markers received over stdout, including process-launch and IPC overhead.
 Each sample includes a child PID and child-measured network-connect duration.
-No helper, client process, TLS configuration or client socket survives between
+No helper, client process, TLS configuration or client socket is shared between
 counted samples. Admission pacing is outside intent and preserves real limits:
 Limiter::allow uses a 60-second fixed window with 30 host opens/minute. One
-61-second wait after correctness gates clears those admissions (1-second margin),
-then the unchanged 3-second gap limits counted attempts to at most 20/minute.
+61-second wait after correctness gates clears their 7 opens (1-second margin),
+then a client starts every 3 seconds, which limits counted attempts to 20/minute.
+
+Counted clients overlap since PLX-1813. Each starts 3 seconds after the one before,
+whether or not that one has finished, so about four run at once at 50 ms and two at
+20 ms. At 0 ms a client finishes before the next starts. Until PLX-1813 they ran one
+at a time, with a 3-second pause before each. Clients that overlap share the host, the
+delay proxy and the runner, and candidates also share the one carrier, so one client
+can slow another a little. Don't compare numbers from before PLX-1813 with numbers
+from after it. Samples print in the order their clients finish, so match a pair by its
+`pair` number.
 
 Startup records control-online separately from host-start through the first usable
 candidate connection in a fresh child. This startup case explicitly includes fake

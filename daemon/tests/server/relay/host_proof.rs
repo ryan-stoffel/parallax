@@ -1,9 +1,11 @@
 //! Disposable host stays resident. Each measured client runs once in a fresh test process.
 use super::*;
+use futures_util::stream::FuturesUnordered;
 use std::path::Path;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
+use tokio::time::sleep_until;
 
 const CHILD: &str = "PLXD_HOST_PROOF_ATTEMPT";
 const MARKER: &str = "host-proof-child ";
@@ -116,6 +118,48 @@ async fn attempt(route: &str, pin: &str, dir: &Path, candidate: bool) -> serde_j
             serde_json::json!(format!("client exit {status}, incomplete markers/RPCs"));
     }
     sample
+}
+
+/// Runs 30 pairs of clients on the one host and returns how many clients failed. One starts every
+/// 3 s without waiting for the last to end, since a client mostly waits for the network (PLX-1813).
+/// So they overlap, and each sample prints when its client ends.
+async fn run_samples(route: &str, pin: &str, dir: &Path) -> usize {
+    let mut failures = 0;
+    // Polled here, not spawned, so a panic in one attempt drops the others and kills their clients.
+    let mut running = FuturesUnordered::new();
+    let mut due = Instant::now();
+    for pair in 0..30 {
+        for candidate in if pair % 2 == 0 {
+            [false, true]
+        } else {
+            [true, false]
+        } {
+            loop {
+                tokio::select! {
+                    () = sleep_until(due) => break,
+                    Some(failed) = running.next() => failures += usize::from(failed),
+                }
+            }
+            // Counted from this start, not the planned one, so a stall moves the later starts back
+            // and never bunches them.
+            due = Instant::now() + Duration::from_secs(3);
+            running.push(async move {
+                let sample = attempt(route, pin, dir, candidate).await;
+                let failed = !sample["failure"].is_null();
+                // One write, so a client that panics meanwhile can't print inside the line.
+                let line = format!(
+                    "host-proof sample {}\n",
+                    serde_json::json!({"pair":pair,"sample":sample})
+                );
+                eprint!("{line}");
+                failed
+            });
+        }
+    }
+    while let Some(failed) = running.next().await {
+        failures += usize::from(failed);
+    }
+    failures
 }
 
 async fn wait_carrier(host: &str) {
@@ -268,27 +312,10 @@ async fn fresh_clients_use_persistent_host_carrier_for_real_rpc() {
     final_http(&route, &paired.fingerprint).await;
     replace_carrier(&mut client, &route, &paired.fingerprint, phone.path()).await;
     let admin_last_used = Instant::now();
-    // Limiter::allow (relay/src/crypto.ts) resets after 60 s. Discard gate admissions' window,
-    // with 1 s margin, before the unchanged 3 s/sample pacing (at most 20 opens/minute).
+    // Limiter::allow (relay/src/crypto.ts) resets after 60 s. Discard the window of the gates' 7
+    // opens, with 1 s margin, so the samples' 20 a minute stay well under the 30 it allows.
     sleep(Duration::from_secs(61)).await;
-    let mut failures = 0;
-    for pair in 0..30 {
-        for candidate in if pair % 2 == 0 {
-            [false, true]
-        } else {
-            [true, false]
-        } {
-            sleep(Duration::from_secs(3)).await;
-            let sample = attempt(&route, &paired.fingerprint, phone.path(), candidate).await;
-            if !sample["failure"].is_null() {
-                failures += 1;
-            }
-            eprintln!(
-                "host-proof sample {}",
-                serde_json::json!({"pair":pair,"sample":sample})
-            );
-        }
-    }
+    let failures = run_samples(&route, &paired.fingerprint, phone.path()).await;
     assert_eq!(failures, 0, "raw failures above, no timing acceptance");
     eprintln!(
         "host-proof lifecycle: samples complete; local admin idle for at least {:?}",
