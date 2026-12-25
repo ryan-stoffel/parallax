@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Terminal,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 
 import { msg } from "../../i18n";
@@ -126,12 +126,31 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   const supportsPublishing =
     !window.parallax.web && connected && "relayPublishing" in local.capabilities;
   const [publishing, setPublishing] = useState<ReturnType<typeof relayPreferences>>();
+  const [settingsError, setSettingsError] = useState<string>();
   const [savingPublication, setSavingPublication] = useState(false);
   const publishingVersion = useRef(0);
   // This computer's `hostedClient`, on a plxd that has it.
   const [hosted, setHosted] = useState<boolean>();
   // This computer's `agentWork`, on a plxd that has it.
   const [agentWork, setAgentWork] = useState<boolean>();
+  const applySettings = useCallback(
+    (settings: HostSettings) => {
+      const preferences = relayPreferences(settings);
+      setPublishing(preferences);
+      setSettingsError(supportsPublishing && !preferences ? t("Unavailable") : undefined);
+      setOn(settings.remote);
+      setWeb(settings.remoteWeb);
+      setRelay(settings.relay);
+      setHosted(settings.hostedClient);
+      setAgentWork(settings.agentWork);
+    },
+    [supportsPublishing],
+  );
+  const publicationSaved = (settings: HostSettings) => {
+    // The write returns a full snapshot, newer than any preceding read.
+    ++publishingVersion.current;
+    applySettings(settings);
+  };
   const [relayHosts, setRelayHosts] = useState<RelayHost[]>();
   // The code on show, and how many devices were paired when it was made.
   const [code, setCode] = useState<RemotePairResult & { before: number }>();
@@ -183,19 +202,22 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     }
     const current = generation.current;
     const version = ++publishingVersion.current;
-    void window.parallax.request(localId, "host/settings/get", {}).then((answer) => {
-      if (current !== generation.current || !("result" in answer)) return;
-      if (version === publishingVersion.current) {
-        setPublishing(relayPreferences(answer.result));
-      }
-      setOn(answer.result.remote);
-      setWeb(answer.result.remoteWeb);
-      setRelay(answer.result.relay);
-      setHosted(answer.result.hostedClient);
-      setAgentWork(answer.result.agentWork);
-    });
+    setSettingsError(undefined);
+    const readFailed = (why: string) => {
+      if (current !== generation.current || version !== publishingVersion.current) return;
+      // A failed refresh on the same connection doesn't undo an acknowledged save.
+      setSettingsError(why || t("Unavailable"));
+    };
+    void window.parallax.request(localId, "host/settings/get", {}).then(
+      (answer) => {
+        if (current !== generation.current || version !== publishingVersion.current) return;
+        if ("error" in answer) return readFailed(answer.error.message);
+        applySettings(answer.result);
+      },
+      (why: unknown) => readFailed(why instanceof Error ? why.message : String(why)),
+    );
     if (watchSessions) void readSessions();
-  }, [connectedNow, read, watchSessions]);
+  }, [connectedNow, read, watchSessions, applySettings]);
   useEffect(() => {
     if (!connectedNow || !relay) return setRelayHosts(undefined);
     const current = generation.current;
@@ -231,6 +253,8 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     /** Whether `agentWork` can be set here: a connected plxd that has it, and has answered. */
     canAgentWork: connected && "agentWork" in local.capabilities && agentWork !== undefined,
     supportsPublishing,
+    settingsError,
+    publicationSaved,
     publishing: supportsPublishing ? publishing : undefined,
     savingPublication,
     setPublication: async (key: "relayPush" | "relayWebhooks", next: boolean) => {
@@ -242,9 +266,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
         const answer = await window.parallax.request(localId, "host/settings/set", { [key]: next });
         if (current !== generation.current) return;
         if ("error" in answer) return failed(title, answer.error.message);
-        // A settings read started before this save may still be in flight after sign-in.
-        ++publishingVersion.current;
-        setPublishing(relayPreferences(answer.result));
+        publicationSaved(answer.result);
       } catch (why) {
         failed(title, why instanceof Error ? why.message : String(why));
       } finally {

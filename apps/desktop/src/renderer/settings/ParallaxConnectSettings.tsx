@@ -48,6 +48,18 @@ function SetupOffer({ onClose }: { onClose: () => void }) {
   return open ? <PublishDialog name={name} access={access} onClose={onClose} /> : null;
 }
 
+function SettingsRetry({ access }: { access: LocalAccess }) {
+  if (!access.connectedNow || !access.settingsError) return null;
+  return (
+    <div role="alert" className="flex items-center gap-3 py-2 text-meta text-danger">
+      {t("Settings")} · {access.settingsError}
+      <button type="button" className={outlineButton} onClick={access.reload}>
+        {t("Retry")}
+      </button>
+    </div>
+  );
+}
+
 function PublicationStatus({ access }: { access: LocalAccess }) {
   if (!access.connectedNow)
     return (
@@ -85,6 +97,7 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
           "Reach this computer from your phone and your other computers, wherever they are. Parallax Connect can't read your threads.",
         )}
       </PageTitle>
+      {!setup && <SettingsRetry access={access} />}
       <div className={card}>
         <AccessRow
           title={name}
@@ -211,6 +224,7 @@ function PublishDialog({
         if ("error" in answer) return setError(answer.error.message);
         if (answer.result.relayPush !== false)
           return setError(t("Couldn't save the setting on {{host}}", { host: name }));
+        access.publicationSaved(answer.result);
         setOptedOut(true);
         access.reload();
       }
@@ -226,6 +240,7 @@ function PublishDialog({
           ...(changePush && (push || published) && { relayPush: push }),
           ...(changeAgents && { agentWork: agents }),
         });
+        if ("result" in answer && registering.current) access.publicationSaved(answer.result);
         access.reload();
         if ("error" in answer) return setError(answer.error.message);
       }
@@ -324,6 +339,7 @@ function PublishDialog({
                 <LockKeyhole aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                 {t("Connections are end-to-end encrypted. New devices need approval.")}
               </p>
+              {waitingForPush && <SettingsRetry access={access} />}
               {(error || !access.connectedNow) && (
                 <p role="alert" className="mt-3 text-body text-danger">
                   {access.connectedNow ? error : t("Not connected")}

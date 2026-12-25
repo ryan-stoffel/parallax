@@ -492,6 +492,56 @@ test("reconnection waits for an untouched activity choice before publishing", as
   expect(writes()).toEqual([["local", "host/settings/set", { relay: true, remote: true }]]);
 });
 
+test("an unavailable preference read offers a retry before registration", async () => {
+  await show();
+  act(() => hear("local", { status: "connecting" }));
+  request.mockRejectedValueOnce(new Error("Read failed"));
+  await act(async () => hear("local", await window.parallax.connectionState("local")));
+  expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain("Read failed");
+  await click("Continue");
+  expect(register).not.toHaveBeenCalled();
+  await click("Retry");
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("true");
+  await click("Continue");
+  expect(register).toHaveBeenCalledOnce();
+});
+
+test("retrying registration applies a new opt-in before a delayed opt-out reload returns", async () => {
+  await show();
+  await click("Publish agent activity");
+  const delayed = Promise.withResolvers<{ result: typeof settings }>();
+  register.mockImplementationOnce(async () => {
+    request.mockReturnValueOnce(delayed.promise);
+    return "Unavailable";
+  });
+  await click("Continue");
+  expect(settings.relayPush).toBe(false);
+  const saved = { ...settings };
+  await click("Publish agent activity");
+  await click("Continue");
+  await act(async () => delayed.resolve({ result: saved }));
+  expect(toggle("Parallax Connect")?.getAttribute("aria-checked")).toBe("true");
+  expect(register).toHaveBeenCalledTimes(2);
+  expect(settings.relayPush).toBe(true);
+  expect(settings.remote).toBe(true);
+});
+
+test("a failed reload retains the confirmed opt-out and permits an immediate opt-in", async () => {
+  await show();
+  await click("Publish agent activity");
+  register.mockImplementationOnce(async () => {
+    request.mockRejectedValueOnce(new Error("Read failed"));
+    return "Unavailable";
+  });
+  await click("Continue");
+  expect(toggle("Publish agent activity")?.getAttribute("aria-checked")).toBe("false");
+  await click("Publish agent activity");
+  await click("Continue");
+  expect(register).toHaveBeenCalledTimes(2);
+  expect(settings.relayPush).toBe(true);
+  expect(settings.remote).toBe(true);
+});
+
 test("a failed activity opt-out stops publication", async () => {
   await show();
   await click("Publish agent activity");
