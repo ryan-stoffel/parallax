@@ -155,6 +155,7 @@ const bridge: ParallaxBridge = {
   checkRelay: () => ipcRenderer.invoke("parallax:checkRelay"),
 
   onConnect: (listener) => follow("parallax:connect", listener),
+  openPreviewTunnel: (hostId, id) => ipcRenderer.invoke("parallax:openPreviewTunnel", hostId, id),
   setConnect: (on) => ipcRenderer.invoke("parallax:setConnect", on),
   onDevices: (listener) => follow("parallax:devices", listener),
   saveDevice: (hostId, look) => ipcRenderer.invoke("parallax:saveDevice", hostId, look),

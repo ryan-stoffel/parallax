@@ -1,8 +1,10 @@
+import { previewSessions } from "./previewTunnel";
 import { BrowserWindow, type WebContents } from "electron";
 
 /** Sends `channel` with `args` to every window. */
 export function broadcast(channel: string, ...args: unknown[]): void {
-  for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
+  for (const window of BrowserWindow.getAllWindows())
+    if (!previewSessions.has(window.webContents.session)) window.webContents.send(channel, ...args);
 }
 
 /** Whether a window is on screen, so what it would show is worth looking for. */

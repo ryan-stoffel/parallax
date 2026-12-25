@@ -233,9 +233,10 @@ pub use peer::{
 };
 pub use pr_media::{PrMediaFile, PrMediaUploaded, PrUploadMediaParams, PrUploadMediaResult};
 pub use preview::{
-    PreviewCallParams, PreviewCallResult, PreviewFrameParams, PreviewFrameResult, PreviewInput,
-    PreviewInputParams, PreviewInputResult, PreviewListParams, PreviewListResult, PreviewMouse,
-    PreviewTab,
+    PreviewCallParams, PreviewCallResult, PreviewFetchParams, PreviewFetchResult,
+    PreviewFrameParams, PreviewFrameResult, PreviewInput, PreviewInputParams, PreviewInputResult,
+    PreviewListParams, PreviewListResult, PreviewMouse, PreviewShareParams, PreviewShareResult,
+    PreviewTab, SharedPreview,
 };
 pub use provider::{
     CursorInstallParams, CursorInstallResult, CursorSignInCancelParams, CursorSignInCancelResult,

@@ -748,6 +748,7 @@ export function webBridge(host: WebHost, name: string): ParallaxBridge {
     checkRelay: async () => notHere(),
 
     onConnect: (listener) => (listener({ icon: "laptop", channel: "stable" }), () => {}),
+    openPreviewTunnel: async () => false,
     setConnect: async () => notHere(),
     onDevices: (listener) => (listener([]), () => {}),
     saveDevice: async () => notHere(),

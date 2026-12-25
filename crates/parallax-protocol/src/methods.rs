@@ -84,8 +84,9 @@ use crate::{
     PeerTaskResult, PrActParams, PrDiffResult, PrGuideParams, PrGuideResult,
     PrMergeWhenReadyParams, PrStatusResult, PrViewParams, PrWatchResult, PrWatchesParams,
     PrWatchesResult, PrWriteParams, PrWriteResult, PreviewCallParams, PreviewCallResult,
-    PreviewFrameParams, PreviewFrameResult, PreviewInputParams, PreviewInputResult,
-    PreviewListParams, PreviewListResult, ProjectCreateParams, ProjectCreateResult,
+    PreviewFetchParams, PreviewFetchResult, PreviewFrameParams, PreviewFrameResult,
+    PreviewInputParams, PreviewInputResult, PreviewListParams, PreviewListResult,
+    PreviewShareParams, PreviewShareResult, ProjectCreateParams, ProjectCreateResult,
     ProjectDeleteParams, ProjectDeleteResult, PromptImage, ProvidersListParams,
     ProvidersListResult, ProvidersRemoveParams, ProvidersSaveParams, ProvidersUpdatesParams,
     ProvidersUpdatesResult, ProvidersUpgradeParams, ProvidersUpgradeResult, PullRequest,
@@ -424,6 +425,10 @@ method_table! {
         PreviewCall = "preview/call": PreviewCallParams => PreviewCallResult;
         /// `preview/list`: a thread's browser tabs.
         PreviewList = "preview/list": PreviewListParams => PreviewListResult;
+        /// Manage a local preview or check its availability.
+        PreviewShare = "preview/share": PreviewShareParams => PreviewShareResult;
+        /// Read a resource of the host-selected preview.
+        PreviewFetch = "preview/fetch": PreviewFetchParams => PreviewFetchResult;
         /// `preview/frame`: a tab's newest frame, waiting up to 10 s for a new one.
         PreviewFrame = "preview/frame": PreviewFrameParams => PreviewFrameResult;
         /// `preview/input`: the user's control, mouse, wheel, keys, viewport, or address bar on a

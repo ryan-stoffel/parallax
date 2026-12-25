@@ -2694,6 +2694,7 @@ export const mockBridge: ParallaxBridge = {
     connectListeners.add(listener);
     return () => connectListeners.delete(listener);
   },
+  openPreviewTunnel: async () => true,
   setConnect: async (on) => {
     await delay(undefined, 300);
     connect.on = on;

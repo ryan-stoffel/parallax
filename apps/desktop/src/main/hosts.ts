@@ -288,6 +288,13 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:setConnect", (_event, on: unknown) =>
     typeof on === "boolean" ? setConnect(on) : "invalid setting",
   );
+  ipcMain.handle("parallax:openPreviewTunnel", async (event, hostId: unknown, id: unknown) => {
+    if (typeof hostId !== "string" || typeof id !== "string") return false;
+    const host = connections.get(hostId);
+    if (!host) return false;
+    const { openPreviewTunnel } = await import("./previewTunnel");
+    return openPreviewTunnel(event.sender, host, id, () => trustedPreview(hostId, host));
+  });
   ipcMain.handle("parallax:devices", () => deviceHosts());
   ipcMain.handle("parallax:saveDevice", (_event, hostId: unknown, look: unknown) =>
     saveDevice(hostId, look),
@@ -400,6 +407,15 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
       if (!host) return invalid(ErrorCodes.InvalidParams, `unknown host: ${String(hostId)}`);
       // plxd validates the params' shape; they only have to be an object to be sent.
       if (!isObject(params)) return invalid(ErrorCodes.InvalidParams, "params must be an object");
+      if (method === "preview/share" && hostId !== "local") {
+        if (typeof hostId !== "string" || params["action"] !== "status")
+          return invalid(ErrorCodes.InvalidParams, "local setting");
+        return trustedPreview(hostId, host).then(async (trusted) =>
+          trusted
+            ? host.request("preview/share", { action: "status" })
+            : invalid(ErrorCodes.InvalidParams, "unverified computer"),
+        );
+      }
       // A provider's own update downloads it, which can take minutes (PLX-746), and an emulator
       // can take minutes to boot, or a cold Mac's simulators to list (PLX-886). A list or save
       // probes agents, each in steps of up to 20 s, which can pass the usual 30 s. A clone runs
@@ -1938,6 +1954,20 @@ const accountOf = (hostId: unknown) =>
   typeof hostId === "string"
     ? savedAccounts().find((a) => accountId(a.hostId) === hostId)
     : undefined;
+
+/** A native session is only usable here when this computer trusts the remote host too. */
+async function trustedPreview(hostId: string, host: Connection): Promise<boolean> {
+  const saved = accountOf(hostId);
+  if (!saved) return false;
+  const local = await connections.get("local")?.request("access/get", {});
+  return (
+    connections.get(hostId) === host &&
+    !!local &&
+    "result" in local &&
+    local.result.approvedHosts.includes(saved.hostId) &&
+    !local.result.allowedHosts?.includes(saved.hostId)
+  );
+}
 
 /** Keeps `accounts`, in memory even when settings.json can't be written. */
 function keepAccounts(accounts: SavedAccount[]): void {

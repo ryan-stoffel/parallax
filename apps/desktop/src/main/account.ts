@@ -7,6 +7,7 @@ import path from "node:path";
 import type { Profile } from "../preload/bridge";
 import { serveCallback, type Callback } from "./loopback";
 import { broadcast } from "./windows";
+import { previewSessions } from "./previewTunnel";
 
 // The Clerk instance that holds Parallax accounts (0067), named by its publishable key, and the
 // app's OAuth application there: production's. Both are public. PLX_CLERK_PUBLISHABLE_KEY and
@@ -82,7 +83,9 @@ async function fetchPicture(url: string): Promise<string | undefined> {
 
 /** Brings the app's window forward once the browser has signed it in. */
 function bringForward() {
-  const win = BrowserWindow.getAllWindows()[0];
+  const win = BrowserWindow.getAllWindows().find(
+    (w) => !previewSessions.has(w.webContents.session),
+  );
   if (win?.isMinimized()) win.restore();
   win?.show();
   app.focus({ steal: true });

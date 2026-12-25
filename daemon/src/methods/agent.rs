@@ -458,6 +458,7 @@ mod tests {
             read_only: false,
             over_relay: false,
             over_remote: false,
+            verified_session: None,
             guest: None,
         };
         let (run_id, project) = (RunId::generate(), ScopeId::generate());

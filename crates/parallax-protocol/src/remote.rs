@@ -256,6 +256,10 @@ pub struct RelaySignResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSession {
+    /// Eligible for the local user's choice of one preview recipient.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub can_preview: bool,
     /// Its id, which `remote/revoke` takes.
     pub id: String,
     /// The name the client gave while pairing.

@@ -413,6 +413,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "prDiff",
     "prGuide",
     "prWatch",
+    "previewTunnel",
     "projectContext",
     "projectThreads",
     "projects",
@@ -987,6 +988,9 @@ pub(crate) async fn set_settings(
             }
             if let Some(on) = remote {
                 db.set_remote(on).map_err(|e| store_error(&e))?;
+                if !on {
+                    daemon.remote.preview.stop();
+                }
                 info!(remote = on, "changed the host's remote setting");
             }
             if let Some(on) = remote_web {
@@ -1008,6 +1012,9 @@ pub(crate) async fn set_settings(
             }
             if let Some(on) = relay {
                 db.set_relay(on).map_err(|e| store_error(&e))?;
+                if !on {
+                    daemon.remote.preview.stop();
+                }
                 info!(relay = on, "changed the host's relay setting");
             }
             if let Some(on) = agent_work {

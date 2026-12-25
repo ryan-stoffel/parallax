@@ -1,3 +1,4 @@
+import { previewSessions } from "./previewTunnel";
 import {
   app,
   BrowserWindow,
@@ -155,7 +156,9 @@ const secondCopy =
   app.isPackaged && process.platform !== "darwin" && !app.requestSingleInstanceLock();
 if (secondCopy) app.quit();
 app.on("second-instance", () => {
-  const win = BrowserWindow.getAllWindows()[0];
+  const win = BrowserWindow.getAllWindows().find(
+    (w) => !previewSessions.has(w.webContents.session),
+  );
   if (!win) return;
   if (win.isMinimized()) win.restore();
   win.show();
@@ -279,6 +282,7 @@ const browserPartition = "persist:browser";
 // side panel's browser, a webview, may go to any http or https page, and the windows its pages
 // open become new tabs (Browser.tsx).
 app.on("web-contents-created", (_event, contents) => {
+  if (previewSessions.has(contents.session)) return;
   const inBrowser = contents.getType() === "webview";
   const tell = (action: BrowserAction) => tellTab(contents, action);
   // Each page's webview is a tab to the extensions (extensions.ts).
@@ -920,6 +924,7 @@ ipcMain.on("parallax:relaunch", () => {
 nativeTheme.on("updated", () => {
   const dark = nativeTheme.shouldUseDarkColors;
   for (const win of BrowserWindow.getAllWindows()) {
+    if (previewSessions.has(win.webContents.session)) continue;
     if (!seeThrough.has(win)) win.setBackgroundColor(windowBackground(dark));
     const overlay = titleBarOverlay(process.platform, dark, win.webContents.getZoomFactor());
     if (overlay) win.setTitleBarOverlay(overlay);
@@ -1002,7 +1007,19 @@ void app.whenReady().then(async () => {
     .rm(path.join(app.getPath("userData"), "models"), { recursive: true, force: true })
     .catch((error: unknown) => console.warn("could not remove the old namer's model:", error));
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    const regular = BrowserWindow.getAllWindows().find(
+      (w) => !previewSessions.has(w.webContents.session),
+    );
+    if (!regular) {
+      createWindow();
+      return;
+    }
+    const focused = BrowserWindow.getFocusedWindow();
+    if (!focused || previewSessions.has(focused.webContents.session)) {
+      if (regular.isMinimized()) regular.restore();
+      regular.show();
+      regular.focus();
+    }
   });
 });
 

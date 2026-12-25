@@ -55,6 +55,12 @@ use crate::server::remote::guest;
 
 type InFlight = Arc<Mutex<HashMap<RequestId, CancellationToken>>>;
 
+/// Authentication checked by the remote listener, before reading any client-provided name.
+pub(crate) enum RemoteAccess {
+    Other,
+    VerifiedDevice(Arc<str>),
+}
+
 /// How a client reached plxd. An SSH client comes through `plxd attach` and the socket, so it's
 /// [`Route::Local`] here. Its desktop's own log says `ssh`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +181,7 @@ impl Closed {
 /// Serves one connection until it closes, and says why it did. `closing` closes it at once;
 /// `stop_reading` stops reading and closes it after the requests already read are answered.
 /// `over_connect` says it came through Parallax Connect's listener and its `whois` check
-/// ([`Context::over_connect`]), and `over_remote` through the remote listener
+/// ([`Context::over_connect`]), and `remote` through the remote listener
 /// ([`Context::over_remote`]). `read_only` says its device is limited to reads
 /// ([`Context::read_only`]), `over_relay` that it came through a relay stream
 /// ([`Context::over_relay`]), and `guest` that it is a guest link's ([`Context::guest`]): it
@@ -183,7 +189,6 @@ impl Closed {
 /// and no other notification goes out.
 #[expect(
     clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
     reason = "how the connection came, one flag each"
 )]
 pub(crate) async fn serve<S>(
@@ -194,7 +199,7 @@ pub(crate) async fn serve<S>(
     over_connect: bool,
     read_only: bool,
     over_relay: bool,
-    over_remote: bool,
+    remote: Option<RemoteAccess>,
     guest: Option<Arc<guest::Link>>,
 ) -> Closed
 where
@@ -220,7 +225,7 @@ where
         reason: Reason::HostClosed,
         error: None,
         over_relay,
-        over_remote,
+        remote,
         guest: guest.clone(),
     };
     let stall = Stall {
@@ -264,10 +269,6 @@ enum End {
     Close,
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "how the connection came, one flag each"
-)]
 struct Reader<S> {
     frames: FramedRead<ReadHalf<S>, FrameCodec>,
     daemon: Arc<Daemon>,
@@ -287,7 +288,7 @@ struct Reader<S> {
     reason: Reason,
     error: Option<String>,
     over_relay: bool,
-    over_remote: bool,
+    remote: Option<RemoteAccess>,
     guest: Option<Arc<guest::Link>>,
 }
 
@@ -442,7 +443,11 @@ impl<S: AsyncRead + AsyncWrite + Send + 'static> Reader<S> {
             over_connect: self.over_connect,
             read_only: self.read_only,
             over_relay: self.over_relay,
-            over_remote: self.over_remote,
+            over_remote: self.remote.is_some(),
+            verified_session: match &self.remote {
+                Some(RemoteAccess::VerifiedDevice(id)) => Some(Arc::clone(id)),
+                _ => None,
+            },
             guest: self.guest.clone(),
         };
         let in_flight = Arc::clone(&self.in_flight);
@@ -974,7 +979,7 @@ mod tests {
             false,
             false,
             false,
-            false,
+            None,
             None,
         ));
         let (read, mut write) = tokio::io::split(client);
@@ -1020,7 +1025,7 @@ mod tests {
                 false,
                 false,
                 false,
-                false,
+                None,
                 None,
             ));
             (client, stop, closing, serve)

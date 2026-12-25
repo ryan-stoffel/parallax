@@ -443,6 +443,8 @@ export interface ParallaxBridge {
    * people, or undefined.
    */
   setConnect(on: boolean): Promise<string | undefined>;
+  /** Opens a private, static preview from an approved Connect computer. */
+  openPreviewTunnel(hostId: string, id: string): Promise<boolean>;
   /** The Connect devices, by name. Calls `listener` now and on every change. Returns the unsubscribe function. */
   onDevices(listener: (devices: DeviceHost[]) => void): () => void;
   /**
@@ -1003,6 +1005,8 @@ export const withheldMethods = [
   "remote/revoke",
   // Its answer carries a guest link's secret, which stays in main (0108): see `shareWithGuest`.
   "guest/create",
+  // A private preview stays inside its sandboxed window in main.
+  "preview/fetch",
   "terminal/open",
   "terminal/close",
   // A window's device streams go through `openDeviceStream`, which routes what plxd relays.

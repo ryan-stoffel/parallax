@@ -36,7 +36,7 @@
 //!   it there. plxd keeps the token in memory, and asks again after a restart.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use parallax_protocol::jsonrpc::ErrorObject;
@@ -667,6 +667,7 @@ async fn update(
     cancel: &CancellationToken,
     change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject> + Send + 'static,
 ) -> Result<Lists, ErrorObject> {
+    let preview = Arc::clone(&daemon.remote.preview);
     let (lists, ended, limited) = daemon
         .store
         .run(cancel, move |db| {
@@ -693,6 +694,10 @@ async fn update(
                 })
                 .map(|s| s.id)
                 .collect::<Vec<_>>();
+            // Stop the grant in the serialized write even if the request no longer awaits it.
+            for id in ended.iter().map(|s| &s.id).chain(&limited) {
+                preview.revoke(id);
+            }
             Ok((lists, ended, limited))
         })
         .await?;

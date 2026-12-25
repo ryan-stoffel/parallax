@@ -397,7 +397,7 @@ test("every setting a search finds on Computers or Sharing & access is on that p
     profile = on ? signedIn : null;
     window.parallax.connectionState = async () => ({
       ...connected,
-      capabilities: { agentWork: {} },
+      capabilities: { agentWork: {}, previewTunnel: {} },
     });
     for (const [section, Page] of [
       ["connections", ConnectionSettings],
