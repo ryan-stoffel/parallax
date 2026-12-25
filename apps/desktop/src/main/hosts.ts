@@ -219,7 +219,7 @@ export const hostUsage: HostUsage = {
 export function startHosts(signedIn: Account | undefined, target: () => string): void {
   account = signedIn;
   setInterval(() => {
-    if (anyWindowVisible()) void lookForNewComputers();
+    if (anyWindowVisible() && someoneHere()) void lookForNewComputers();
   }, LOOK_MS).unref();
   // Signing in registers every computer this app is connected to (PLX-1146). Signing in to
   // production with a development session kept moves its computers first (PLX-1465).
@@ -300,7 +300,7 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
     editAccountRoutes(hostId, edit),
   );
   // Settings > Connections and Add computer ask for the account's computers when they open, and
-  // the window's focus and the network do too, and `lookForNewComputers` while a window shows (0091).
+  // the window's focus and the network do too, and `lookForNewComputers` on a timer (0091).
   ipcMain.handle("parallax:discoverAccount", () => discoverAccounts());
   ipcMain.handle("parallax:connectNotice", () => connectNotice());
   ipcMain.handle("parallax:accountMove", () => moveState());
@@ -2057,8 +2057,18 @@ function dropAccountConnection(id: string): void {
   setAccess(id, undefined);
 }
 
-/** How often the account's computers are asked for while a window is on screen. */
+/** How often the account's computers are asked for while a window shows and someone is here. */
 const LOOK_MS = 15_000;
+
+/**
+ * Whether someone is at this computer: its screen isn't locked, and it was used in the last 15
+ * minutes. A window behind a locked screen still counts as visible, so an app left open would ask
+ * the relay all night (PLX-1839). `unknown` counts as someone being here.
+ */
+function someoneHere(): boolean {
+  const state = powerMonitor.getSystemIdleState(15 * 60);
+  return state !== "idle" && state !== "locked";
+}
 
 /** What the app says about Parallax Connect (PLX-1351): an outage first, as it hides the rest. */
 const connectNotice = (): ConnectNotice | null =>
@@ -2248,10 +2258,10 @@ let lastListed: string | undefined;
 
 /**
  * A computer set up elsewhere changes nothing here, so its code prompt would wait for a focus
- * change. This reads the list every `LOOK_MS` while a window is on screen, well within the relay's
- * 120 requests a minute per user, and runs discovery, with its dials, only when the list changed.
- * The only other dials are the probe of a new computer that's online but hasn't answered yet, and
- * the sign-in of one the relay refused as offline that the list says is online.
+ * change. This reads the list every `LOOK_MS` while someone can see a window, well within the
+ * relay's 120 requests a minute per user, and runs discovery, with its dials, only when the list
+ * changed. The only other dials are the probe of a new computer that's online but hasn't answered
+ * yet, and the sign-in of one the relay refused as offline that the list says is online.
  */
 async function lookForNewComputers(): Promise<void> {
   moveSoon();
