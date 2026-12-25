@@ -48,7 +48,8 @@ use crate::detect::{self, CliDetector};
 use crate::keystore::KeyStore;
 use crate::routing::BackendRegistry;
 
-/// How long a probe's answer is served before `providers/list` probes again.
+/// How long a probe's answer is served before `providers/list` probes again. An instance that's off
+/// keeps its last answer until a `refresh`.
 const CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// How long one probe step may take: a version, a status command, or an ACP session.
@@ -308,7 +309,7 @@ fn probed(entry: &Stored) -> Probed {
     (instance, entry.secrets)
 }
 
-/// What a probe found, kept for [`CACHE_TTL`].
+/// What a probe found, kept as [`Providers::cached`] says.
 #[derive(Clone, Debug, Default)]
 struct Found {
     installed: bool,
@@ -595,23 +596,32 @@ impl Providers {
             .any(|entry| entry.instance.env.iter().any(|var| var.name == name))
     }
 
-    /// Every instance with its state, probing those whose cached state is older than
-    /// [`CACHE_TTL`], or all of them with `refresh`.
+    /// Every instance with its state, probing the enabled ones whose cached state is older than
+    /// [`CACHE_TTL`] and any never probed, or all of them with `refresh`.
     pub async fn list(&self, detector: &CliDetector, refresh: bool) -> ProvidersListResult {
+        if refresh {
+            // Probed first, then listed: probing takes seconds, and a client that saved an
+            // instance meanwhile would get it back as it was.
+            self.found_all(detector, true).await;
+        }
+        let found = self.found_all(detector, false).await;
+        ProvidersListResult {
+            providers: found
+                .into_iter()
+                .map(|(entry, found)| info(entry, found))
+                .collect(),
+            checked_at: Timestamp::now(),
+        }
+    }
+
+    /// Every instance with what [`Self::found`] says of it, all at once.
+    async fn found_all(&self, detector: &CliDetector, refresh: bool) -> Vec<(Stored, Found)> {
         let stored = self.entries().await;
         let probes = stored
             .iter()
             .map(|entry| self.found(detector, entry, refresh));
         let found = futures_util::future::join_all(probes).await;
-        let providers = stored
-            .into_iter()
-            .zip(found)
-            .map(|(entry, found)| info(entry, found))
-            .collect();
-        ProvidersListResult {
-            providers,
-            checked_at: Timestamp::now(),
-        }
+        stored.into_iter().zip(found).collect()
     }
 
     /// Every instance with what placing an orchestrator's child needs (0046), from what plxd last
@@ -857,7 +867,7 @@ impl Providers {
         }
     }
 
-    /// `entry`'s state: from the cache while it's fresh, else probed.
+    /// `entry`'s state: what [`Self::cached`] has, else probed.
     async fn found(&self, detector: &CliDetector, entry: &Stored, refresh: bool) -> Found {
         let id = &entry.instance.id;
         if !refresh && let Some(found) = self.cached(entry, None).await {
@@ -882,11 +892,15 @@ impl Providers {
     }
 
     /// `entry`'s cached state, from a probe of its current settings that ended after `since`, or
-    /// without one, within [`CACHE_TTL`].
+    /// without one, within [`CACHE_TTL`], or at any time while it's off: no thread runs on it then,
+    /// and a probe can start its whole agent (PLX-1847).
     async fn cached(&self, entry: &Stored, since: Option<Instant>) -> Option<Found> {
         let cache = self.cache.lock().await;
         let (at, settings, found) = cache.get(&entry.instance.id)?;
-        let recent = since.map_or_else(|| at.elapsed() < CACHE_TTL, |since| *at >= since);
+        let recent = since.map_or_else(
+            || !entry.instance.enabled || at.elapsed() < CACHE_TTL,
+            |since| *at >= since,
+        );
         (recent && *settings == probed(entry)).then(|| found.clone())
     }
 
@@ -1939,11 +1953,15 @@ pub fn cursor_backend(launcher: Launcher) -> crate::backend::cursor_sdk::CursorS
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    #[cfg(unix)]
+    use std::time::Duration;
 
     use parallax_protocol::{ProviderEnvVar, ProviderInstance, ProviderKind};
 
     use super::{Providers, Stored, home_var, preset};
     use crate::backend::process::{Environment, Launcher};
+    #[cfg(unix)]
+    use crate::detect::CliDetector;
     use crate::keystore::{KeyStore, MemoryKeyStore};
     use crate::paths::DataDir;
     use crate::routing::BackendRegistry;
@@ -2065,6 +2083,75 @@ mod tests {
 
         account.home = Some("relative-account-home".into());
         assert!(providers.save(account).await.is_err());
+    }
+
+    /// An agent that's off, each check of which starts it once and adds a line to `log`.
+    #[cfg(unix)]
+    fn counted(log: &std::path::Path) -> ProviderInstance {
+        ProviderInstance {
+            enabled: false,
+            program: Some("/bin/sh".into()),
+            args: vec!["-c".into(), format!("echo checked >> '{}'", log.display())],
+            ..instance("counted", ProviderKind::Acp, "Counted")
+        }
+    }
+
+    /// Providers in `dir` with only `agent`, not the built-in ones a first run adds, and a
+    /// detector.
+    #[cfg(unix)]
+    async fn only(dir: &std::path::Path, agent: ProviderInstance) -> (Providers, CliDetector) {
+        std::fs::write(dir.join("providers.json"), "[]").unwrap();
+        let (providers, _) = load(dir, Arc::new(MemoryKeyStore::new()));
+        providers.save(agent).await.unwrap();
+        let detector = CliDetector::new(providers.launcher.clone(), Duration::from_secs(5));
+        (providers, detector)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_thats_off_keeps_its_last_check_until_a_refresh_or_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let mut agent = counted(&log);
+        let (providers, detector) = only(dir.path(), agent.clone()).await;
+        // The checks so far, after a list that finds every earlier result too old.
+        let checks = async |refresh| {
+            tokio::time::pause();
+            tokio::time::advance(super::CACHE_TTL).await;
+            tokio::time::resume();
+            let listed = providers.list(&detector, refresh).await;
+            assert!(listed.providers[0].installed);
+            std::fs::read_to_string(&log).unwrap().lines().count()
+        };
+        assert_eq!(checks(false).await, 1, "never checked");
+        assert_eq!(checks(false).await, 1, "off");
+        assert_eq!(checks(true).await, 2, "a refresh");
+
+        agent.enabled = true;
+        providers.save(agent.clone()).await.unwrap();
+        assert_eq!(checks(false).await, 3, "turned on");
+        assert_eq!(checks(false).await, 4, "on");
+
+        agent.enabled = false;
+        agent.args.push("changed".into());
+        providers.save(agent).await.unwrap();
+        assert_eq!(checks(false).await, 5, "off, with a new argument");
+        assert_eq!(checks(false).await, 5, "off again");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_turned_on_while_a_refresh_runs_is_listed_as_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = counted(&dir.path().join("log"));
+        let (providers, detector) = only(dir.path(), agent.clone()).await;
+        let on = ProviderInstance {
+            enabled: true,
+            ..agent
+        };
+        let (listed, saved) = tokio::join!(providers.list(&detector, true), providers.save(on));
+        saved.unwrap();
+        assert!(listed.providers[0].instance.enabled);
     }
 
     #[test]

@@ -47,7 +47,9 @@ import {
   accountLabel,
   kindOf,
   logoOf,
+  listedProviders,
   loadProviders,
+  pollProviders,
   useProviders,
   versionOf,
   versions,
@@ -805,17 +807,24 @@ function HostInstances({
   useEffect(() => {
     if (!connectedNow) return;
     let live = true;
-    void Promise.all([
-      loadProviders(host.id),
-      loadKeys(),
-      hubsOn ? loadHubs(host.id) : undefined,
-    ]).then((errors) => {
-      if (!live) return;
-      setError(errors.find(Boolean));
-      setHubsError(errors[2]);
-    });
+    // With `refresh`, as plxd checks one that's off only then. That takes seconds, so a host with
+    // no list yet first shows what its plxd has.
+    const list = async () => {
+      const failed = !listedProviders(host.id) && (await loadProviders(host.id));
+      return failed || loadProviders(host.id, true);
+    };
+    setChecking(true);
+    void Promise.all([list(), loadKeys(), hubsOn ? loadHubs(host.id) : undefined]).then(
+      (errors) => {
+        if (!live) return;
+        setChecking(false);
+        setError(errors.find(Boolean));
+        setHubsError(errors[2]);
+      },
+    );
     return () => {
       live = false;
+      setChecking(false);
     };
   }, [host.id, loadKeys, hubsOn, connectedNow]);
   const refresh = async () => {
@@ -1409,12 +1418,10 @@ function InstancePane({
   const [cursorWaiting, setCursorWaiting] = useState(false);
   useEffect(() => {
     if (!cursorWaiting) return;
-    const timer = setInterval(() => {
-      void loadProviders(hostId, true);
-    }, 2000);
+    const stop = pollProviders(hostId, true);
     const giveUp = setTimeout(() => setCursorWaiting(false), 5 * 60 * 1000);
     return () => {
-      clearInterval(timer);
+      stop();
       clearTimeout(giveUp);
       void window.parallax.request(hostId, "cursor/signInCancel", {
         instance: instance.id,
@@ -1635,7 +1642,11 @@ function InstancePane({
               }
               name={installing ? kind.name : instance.name}
               onExit={onSignedIn}
-              onClose={() => onSignIn(false)}
+              onClose={(ended) => {
+                onSignIn(false);
+                // Pi's sign-in may be done: the `pi` it runs in stays open after it.
+                if (!ended) onSignedIn();
+              }}
             />
           </Suspense>
         )}

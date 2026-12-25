@@ -6,6 +6,7 @@ import {
   discoveredAt,
   listedProviders,
   loadProviders,
+  pollProviders,
   relistProviders,
   saveProvider,
 } from "./providers";
@@ -69,6 +70,26 @@ test("listing again after a change drops a list already on its way, then asks ea
   await inFlight;
   expect(listedProviders("relist-test")!.providers[0]!.instance.enabled).toBe(false);
   expect(request.mock.calls.map(([, , params]) => params.refresh)).toEqual([false, false, true]);
+});
+
+test("polling keeps the answer of a check that takes longer than its two seconds", async () => {
+  vi.useFakeTimers();
+  const request = vi.fn(
+    () => new Promise((done) => setTimeout(() => done({ result: result(true) }), 5000)),
+  );
+  Object.assign(window, { parallax: { request } });
+  const stop = pollProviders("poll-test", true);
+  try {
+    // Asked at 2 s and answered at 7 s, then asked again at 8 s.
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(listedProviders("poll-test")).toBeDefined();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
 });
 
 test("discovery dates persist without making shipped models new or resetting new ones", async () => {
