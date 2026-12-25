@@ -1,8 +1,8 @@
 #!/bin/sh
 # Runs the desktop app's end-to-end tests (PLX-16): builds the app, then runs Playwright in
 # apps/desktop/e2e against the plxd at PLXD_PATH. With PLXD_PATH unset it builds plxd with its
-# fake backend first (CI passes the plxd job's build instead, PLX-25). PLX_E2E_SHARD=2/4 runs the
-# second of four shards (PLX-1817), and unset runs every test.
+# fake backend first (CI passes the plxd job's build instead, PLX-25). PLX_E2E_SHARD=2/3 runs the
+# second of three shards (PLX-1817), and unset runs every test.
 set -eu
 
 cd "$(dirname "$0")/../.."

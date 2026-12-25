@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 // CI runs these tests in shards of about equal length (PLX-1817). Playwright's own --shard counts
 // tests, so it would put update-restart.spec.ts, which waits out a real 75 s notice, beside a full
-// share of the others.
+// share of the others. scripts/e2e-shards.test.mjs tests this file.
 //
 // durations.json has the seconds each file took on each OS. To record them again from a CI run
 // whose e2e jobs passed, in apps/desktop:
@@ -23,7 +23,7 @@ const table = path.join(import.meta.dirname, "durations.json");
 export const recorded = () =>
   JSON.parse(readFileSync(table, "utf8")) as Partial<Record<string, Seconds>>;
 
-/** Every spec in this folder, so a new one runs without being listed anywhere. */
+/** Every spec in this folder, so a new one joins a shard without being listed anywhere. */
 export const specs = () =>
   readdirSync(import.meta.dirname)
     .filter((name) => name.endsWith(".spec.ts"))
@@ -44,14 +44,13 @@ export function split(files: string[], seconds: Seconds, count: number): string[
   return shards;
 }
 
-/** The files in the shard `name` on this OS, such as `2/4` for the second of four. */
-export function shardFiles(name: string): string[] {
+/** The files that the shard `name`, such as `2/3` for the second of three, leaves to this OS's others. */
+export function otherShards(name: string): string[] {
   const [, shard, count] = /^([1-9]\d?)\/([1-9]\d?)$/.exec(name) ?? [];
-  const files = count
-    ? split(specs(), recorded()[process.platform] ?? {}, Number(count))[Number(shard) - 1]
-    : undefined;
-  if (!files) throw new Error(`PLX_E2E_SHARD is "${name}", not a shard such as 2/4`);
-  return files;
+  const shards = count ? split(specs(), recorded()[process.platform] ?? {}, Number(count)) : [];
+  if (!shards[Number(shard) - 1])
+    throw new Error(`PLX_E2E_SHARD is "${name}", not a shard such as 2/3`);
+  return shards.toSpliced(Number(shard) - 1, 1).flat();
 }
 
 const platforms = { macos: "darwin", ubuntu: "linux", windows: "win32" } as const;
@@ -61,7 +60,7 @@ const units = { ms: 0.001, s: 1, m: 60 } as const;
  * Each OS's seconds in a CI run's log, by `process.platform`. A test's line there is like this one,
  * without the time when the OS skips it:
  *
- *     e2e (macos-26, 1/4)  <step>  <time>   ✓  5 e2e/app.spec.ts:89:1 › starts a thread (3.8s)
+ *     e2e (macos-26, 1/3)  <step>  <time>   ✓  5 e2e/app.spec.ts:89:1 › starts a thread (3.8s)
  */
 export function readLog(log: string): Partial<Record<string, Seconds>> {
   const line =
