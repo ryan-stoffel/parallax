@@ -102,8 +102,13 @@ export const settingsSections: {
     group: msg("Code"),
     keywords: msg("branch prefix base cleanup git"),
   },
-  // Connections: the computers this app uses, then how this one is reached (PLX-1492). Computers
-  // keeps the id the one Connections page had, so what opened that page still opens it.
+  // The Connect page is available to signed-in desktop users only.
+  {
+    id: "parallaxConnect",
+    name: "Parallax Connect",
+    group: msg("Connections"),
+    keywords: msg("Publish this computer"),
+  },
   {
     id: "connections",
     name: msg("Computers"),
@@ -845,7 +850,7 @@ export const settingsIndex: SettingEntry[] = [
   {
     section: "sharing",
     title: msg("Same network"),
-    description: msg("Pair on this network"),
+    description: msg("Network access"),
     keywords: msg("lan local network wifi"),
     anchor: "pair-on-this-network",
   },

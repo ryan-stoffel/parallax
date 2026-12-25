@@ -241,7 +241,7 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
           </Step>
           <Step n={3} title={t("Choose Show setup code")}>
             {t(
-              "It's in Settings › Connections there. Then allow the code it shows on both, or type it here.",
+              "In Settings › Parallax Connect, publish this computer. Compare the codes on both screens or type the setup code here.",
             )}
           </Step>
         </ol>
@@ -283,19 +283,22 @@ function Finished() {
 }
 
 /** A new computer's code in the dialog, to allow or to type. */
-function CodeStep({
+export function CodeStep({
   computer,
+  manual,
   onCancel,
   onPaired,
 }: {
   computer: DeviceHost;
+  /** The discovery list also uses this choice to keep the form open after a rejected code. */
+  manual?: { active: boolean; enter: () => void };
   onCancel: () => void;
   onPaired: () => void;
 }) {
   const form = useSetupCode(computer, onPaired);
   const [typing, setTyping] = useState(false);
   const step = computer.access?.step;
-  if (!typing && (step === "compare" || step === "confirm"))
+  if (!(manual?.active ?? typing) && (step === "compare" || step === "confirm"))
     return (
       <div className="px-5 pb-4">
         <h3 className="flex items-center gap-2 text-body font-medium">
@@ -306,7 +309,7 @@ function CodeStep({
           computer={computer}
           onDone={onPaired}
           onClosed={onCancel}
-          onType={() => setTyping(true)}
+          onType={manual?.enter ?? (() => setTyping(true))}
         />
       </div>
     );
@@ -318,7 +321,12 @@ function CodeStep({
       </h3>
       <SetupCodeField id={computer.id} name={computer.name} form={form} />
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" className={quietButton} onClick={onCancel}>
+        <button
+          type="button"
+          className={quietButton}
+          disabled={!!manual && form.busy}
+          onClick={onCancel}
+        >
           {t("Not now")}
         </button>
         <button type="submit" className={primaryButton} disabled={!form.ready}>
@@ -358,24 +366,26 @@ function Command({ label, command }: { label: string; command: string }) {
 }
 
 /** One new computer in Add a computer: its name and where it stands. */
-function ComputerRow({
+export function ComputerRow({
   device,
   onEnterCode,
   onConnected,
 }: {
   device: DeviceHost;
   onEnterCode: () => void;
-  onConnected: () => void;
+  onConnected?: () => void;
 }) {
   const state = useShownConnection(device.id);
   const { access } = device;
-  const up = !access && state?.status === "connected";
+  const up = device.enabled && !access && state?.status === "connected";
   useEffect(() => {
-    if (up) onConnected();
+    if (up) onConnected?.();
     // `onConnected` is new each render; only the connection coming up counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [up]);
-  const status = accessLabel(device) ?? (state ? statusLabel(state) : t("Connecting…"));
+  const status = !device.enabled
+    ? t("Off")
+    : (accessLabel(device) ?? (state ? statusLabel(state) : t("Connecting…")));
   return (
     <li className="flex items-center gap-3 border-border px-3 py-2.5 not-last:border-b">
       <DeviceIcon icon={device.icon} className="size-5 shrink-0 text-muted-foreground" />
@@ -388,12 +398,12 @@ function ComputerRow({
       ) : (
         <span className="text-body text-muted-foreground">{status}</span>
       )}
-      {access?.step === "needsCode" && (
+      {device.enabled && access?.step === "needsCode" && (
         <button type="button" className={quietButton} onClick={onEnterCode}>
           {t("Enter code")}
         </button>
       )}
-      {access?.step === "ask" && (
+      {device.enabled && access?.step === "ask" && (
         <button
           type="button"
           onClick={() => void window.parallax.askAgain(device.id)}
@@ -512,7 +522,7 @@ export function SetupCodeDialog({
         <>
           <p className="mt-1.5 text-body text-muted-foreground">
             {t(
-              "Type this in Parallax on your other computer. It asks when it finds {{name}}, or choose Enter code beside {{name}} in Settings › Connections there.",
+              "Type this in Parallax on your other computer. It asks when it finds {{name}}, or choose Enter code beside {{name}} in Settings › Computers there.",
               { name },
             )}
           </p>

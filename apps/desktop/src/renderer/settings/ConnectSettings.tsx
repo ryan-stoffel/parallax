@@ -51,6 +51,7 @@ import { notify } from "../notifications";
 import { hostIcon } from "../RunTargetMenu";
 import { ConfirmDialog, IconButton, Menu, menuItem } from "../ui";
 import { AgentWorkRow, reachOf } from "./AgentsAcrossComputers";
+import { ConnectionMap, waitingForAccess } from "./ConnectionMap";
 import { AccessRow, card, NoticeRow } from "./connectionParts";
 import { PairDialog } from "./LanSettings";
 import {
@@ -144,7 +145,7 @@ export function computerStatus(c: {
   enabled?: boolean;
   state?: ConnectionState;
   access?: AccountAccess;
-  /** The route an account computer's connection last went over. */
+  /** The known route of a paired or account computer. */
   route?: string;
   /** An SSH host's destination. */
   destination?: string;
@@ -175,13 +176,13 @@ export function computerStatus(c: {
     c.kind === "ssh"
       ? `SSH · ${c.destination}`
       : c.kind === "lan"
-        ? t("Same network")
+        ? c.route && routeKind(c.route)
         : c.kind === "tailnet"
           ? "Tailscale"
-          : reachOf(c.route);
+          : c.route && reachOf(c.route);
   const label = c.state ? statusLabel(c.state) : t("Connecting…");
-  // An account computer or a Tailscale device has no route to name until it connects.
-  const text = connected || c.kind === "ssh" || c.kind === "lan" ? `${label} · ${how}` : label;
+  const text =
+    how && (connected || c.kind === "ssh" || c.kind === "lan") ? `${label} · ${how}` : label;
   if (c.fix === "install")
     return { tone: "error", text, problem: t("plxd isn't installed"), need: "install" };
   if (c.fix === "update")
@@ -377,7 +378,11 @@ function ComputerCard({
         ? t("Details")
         : t("{{count}} routes", { count: routes, defaultValue_one: "{{count}} route" });
   return (
-    <li data-device={id} className={`${card} @container`}>
+    <li
+      data-device={id}
+      tabIndex={-1}
+      className={`${card} @container focus:ring-2 focus:ring-ring`}
+    >
       {/* Wide: the name and summary, with the controls beside them. Narrow: the name and summary across
           the card, so they wrap as sentences, and the controls under them. */}
       <div className="grid min-h-14 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3">
@@ -923,6 +928,7 @@ function SavedHostCard({
     kind,
     state,
     ...(host.destination && { destination: host.destination }),
+    ...(host.routes?.length === 1 && { route: host.routes[0] }),
     ...(fix && { fix }),
     canSignIn,
   });
@@ -1263,10 +1269,18 @@ export function Computers({
   if (enteringId && !entering?.access) setEnteringId(undefined);
   useEffect(() => void window.parallax.discoverAccount(), []);
   const addMenu = useRowMenu();
+  const list = useRef<HTMLUListElement>(null);
+  const here = hosts.find((h) => h.id === localId);
   const saved = hosts.filter((h) => h.destination || h.routes);
   const cards = [
     ...devices.map((d) => ({
+      id: d.id,
       name: d.name,
+      icon: <DeviceIcon icon={d.icon} />,
+      ...(d.route
+        ? { route: routeKind(d.route) }
+        : d.id.startsWith("tailnet:") && { route: "Tailscale" }),
+      ...(!d.enabled ? { idle: t("Off") } : d.access ? { idle: waitingForAccess(d.access) } : {}),
       card: (
         <DeviceCard
           key={d.id}
@@ -1277,7 +1291,13 @@ export function Computers({
       ),
     })),
     ...saved.map((h) => ({
+      id: h.id,
       name: h.name,
+      icon: hostIcon(h),
+      // A paired host's dial doesn't report which of multiple addresses connected.
+      ...(h.destination
+        ? { route: "SSH" }
+        : h.routes?.length === 1 && { route: routeKind(h.routes[0]!) }),
       card: (
         <SavedHostCard
           key={h.id}
@@ -1288,7 +1308,10 @@ export function Computers({
       ),
     })),
     ...accountOnly.map((c) => ({
-      name: c.name,
+      id: `relay:${c.hostId}`,
+      name: c.name || t("Unnamed computer"),
+      icon: <DeviceIcon icon={iconFor(c.name)} />,
+      idle: c.online ? t("Not connected") : t("Offline"),
       card: <AccountOnlyCard key={`relay:${c.hostId}`} computer={c} remove={removeAccountOnly} />,
     })),
   ].sort((a, b) => a.name.localeCompare(b.name));
@@ -1377,8 +1400,22 @@ export function Computers({
           <CapNotices hosts={capped} />
         </div>
       )}
+      {here && cards.length > 0 && (
+        <ConnectionMap
+          here={{ name: here.name, icon: hostIcon(here) }}
+          computers={cards}
+          onSelect={(index) => {
+            const row = list.current?.children[index];
+            if (row instanceof HTMLElement) {
+              row.focus({ preventScroll: true });
+              row.scrollIntoView({ block: "nearest" });
+            }
+          }}
+        />
+      )}
       {cards.length ? (
         <ul
+          ref={list}
           aria-label={t("Computers")}
           data-setting="computers"
           className="mb-10 flex flex-col gap-3"

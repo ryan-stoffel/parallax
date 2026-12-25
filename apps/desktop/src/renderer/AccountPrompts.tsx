@@ -264,7 +264,7 @@ export function SetupCodeField({
       )}
       <p className="mt-2 text-meta text-faint-foreground">
         {t(
-          "No code there? Run the setup command on {{name}} again, or in Parallax there, choose Show setup code in Settings › Connections.",
+          "No code there? Run the setup command on {{name}} again, or in Parallax there, choose Show setup code in Settings › Sharing & access.",
           { name },
         )}{" "}
         <button

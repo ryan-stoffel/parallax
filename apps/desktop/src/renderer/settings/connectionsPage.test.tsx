@@ -302,27 +302,15 @@ test("Check connection names the part that failed and copies the report", async 
   expect(button("Copy diagnostics")).toBeUndefined();
 });
 
-test("Parallax Connect registers this computer with the relay before turning it on", async () => {
+test("signed-in users manage publication on the Connect page and see relay usage here", async () => {
   remote = true;
-  await show(SharingSettings);
-  const toggle = document.querySelector('[role="switch"][aria-label="Parallax Connect"]')!;
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
-
-  // Signed out: nothing changes, and a notification says why.
-  registerRelay.mockResolvedValueOnce("Sign in to Parallax from Profile in the sidebar first.");
-  await click(toggle);
-  expect(request).not.toHaveBeenCalledWith("local", "host/settings/set", { relay: true });
-  expect(document.querySelector('[aria-label="Notifications"]')?.textContent).toBe(
-    "Couldn't turn Parallax Connect onSign in to Parallax from Profile in the sidebar first.",
-  );
-
-  await click(toggle);
-  expect(registerRelay).toHaveBeenCalledTimes(2);
-  expect(request).toHaveBeenCalledWith("local", "host/settings/set", { relay: true });
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  expect(document.body.textContent).toContain("Connected");
-
-  // How many of the account's computers are on the relay.
+  relay = true;
+  const onSection = vi.fn();
+  await show(() => <SharingSettings onSection={onSection} />);
+  expect(document.querySelector('[role="switch"][aria-label="Parallax Connect"]')).toBeNull();
+  await click(button("Manage"));
+  expect(onSection).toHaveBeenCalledWith("parallaxConnect");
+  expect(registerRelay).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain("2 of 10 computers on your account");
 });
 
@@ -498,8 +486,6 @@ test("signing in from Parallax Connect shows it on once plxd turns it on", async
   });
   await show(SharingSettings);
   await click(button("Sign in"));
-  const toggle = document.querySelector('[role="switch"][aria-label="Parallax Connect"]')!;
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(document.body.textContent).toContain("Connected · 2 of 10");
   expect(button("Check connection")).toBeDefined();
 });
@@ -527,12 +513,11 @@ test("after a sign-in, the page reads the settings until Parallax Connect is on,
   profile = null;
   await show(SharingSettings);
   await signInSlowly(2000);
-  const toggle = () => document.querySelector('[role="switch"][aria-label="Parallax Connect"]')!;
   // The read at the sign-in and the one 1.5 s later are both too early.
   await pass(1500);
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(button("Check connection")).toBeUndefined();
   await pass(1500);
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(button("Check connection")).toBeDefined();
   const reads = settingsReads();
   await pass(10_000);
   expect(settingsReads()).toBe(reads);
@@ -644,10 +629,9 @@ test("Sharing & access opened just after a sign-in on Computers still waits for 
   );
   act(() => unmount());
   await show(SharingSettings);
-  const toggle = () => document.querySelector('[role="switch"][aria-label="Parallax Connect"]')!;
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(button("Check connection")).toBeUndefined();
   await pass(3000);
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(button("Check connection")).toBeDefined();
 });
 
 test("a card opens to its routes, and an account computer's can be moved, added and removed", async () => {

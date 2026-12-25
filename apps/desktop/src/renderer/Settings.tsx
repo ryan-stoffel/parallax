@@ -60,7 +60,9 @@ import { AccessibilitySettings } from "./settings/AccessibilitySettings";
 import { BrowserSettings } from "./settings/BrowserSettings";
 import { AppearanceSettings } from "./settings/AppearanceSettings";
 import { BetaSettings } from "./settings/BetaSettings";
+import { useProfile } from "./profile";
 import { ConnectionSettings } from "./settings/ConnectionSettings";
+import { ParallaxConnectSettings } from "./settings/ParallaxConnectSettings";
 import { SharingSettings } from "./settings/SharingSettings";
 import { DeviceSettings } from "./settings/DeviceSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
@@ -167,6 +169,10 @@ export function SettingsDialog({
   onSection: (section: SettingsSection, anchor?: string) => void;
   onClose: () => void;
 }) {
+  const profile = useProfile();
+  const showConnect = !!profile && !window.parallax.web && !window.parallax.computers;
+  const section =
+    props.section === "parallaxConnect" && !showConnect ? "connections" : props.section;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = dialog.current;
@@ -195,20 +201,18 @@ export function SettingsDialog({
         aria-label={t("Settings sections")}
         className="flex w-64 shrink-0 flex-col border-r border-border/50 bg-surface pt-3"
       >
-        <SettingsNav section={props.section} onSection={onSection} />
+        <SettingsNav section={section} onSection={onSection} showConnect={showConnect} />
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-13 shrink-0 items-center gap-2 border-b border-border/50 pr-3 pl-6">
-          <Breadcrumb
-            items={[{ label: t("Settings") }, { label: t(settingsNames[props.section]) }]}
-          />
+          <Breadcrumb items={[{ label: t("Settings") }, { label: t(settingsNames[section]) }]} />
           <div className="ml-auto">
             <IconButton label={t("Close settings")} onClick={onClose}>
               <X aria-hidden />
             </IconButton>
           </div>
         </div>
-        <Settings {...props} onSection={onSection} />
+        <Settings {...props} section={section} onSection={onSection} />
       </div>
     </dialog>
   );
@@ -280,8 +284,10 @@ export function Settings({
           <AboutSettings />
         ) : section === "beta" ? (
           <BetaSettings />
+        ) : section === "parallaxConnect" ? (
+          <ParallaxConnectSettings onComputers={() => onSection?.("connections")} />
         ) : section === "sharing" ? (
-          <SharingSettings />
+          <SharingSettings {...(onSection && { onSection })} />
         ) : (
           <ConnectionSettings />
         )}

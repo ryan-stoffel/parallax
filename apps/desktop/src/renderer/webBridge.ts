@@ -766,6 +766,7 @@ export function webBridge(host: WebHost, name: string): ParallaxBridge {
     onAccessRequests: (listener) => (listener([]), () => {}),
     answerAccess: async () => notHere(),
     browserLink: async () => notHere(),
+    localWebUrls: async () => [],
     // A page has no main process, so it holds a guest link's secret itself, in `guestSecrets`,
     // until it's copied (0108).
     shareWithGuest: async (hostId, threadId, canSuggest) => {

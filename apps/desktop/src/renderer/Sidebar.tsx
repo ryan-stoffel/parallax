@@ -40,6 +40,7 @@ import {
   MessageSquare,
   MousePointerClick,
   Network,
+  Radio,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -4452,6 +4453,7 @@ const sectionIcons: Record<SettingsSection, LucideIcon> = {
   issueTrackers: icons.issue,
   worktrees: GitFork,
   computerUse: MousePointerClick,
+  parallaxConnect: Radio,
   connections: Server,
   sharing: ShieldCheck,
   storage: HardDrive,
@@ -4469,17 +4471,20 @@ export const settingsNames = Object.fromEntries(
  * (search.ts); Up and Down choose one, Enter or a click opens it, and Escape clears.
  */
 export function SettingsNav({
+  showConnect,
   section,
   onSection,
 }: {
   section: SettingsSection;
+  showConnect: boolean;
   /** Opens a section, scrolled to the setting with `anchor` as its `data-setting`. */
   onSection: (section: SettingsSection, anchor?: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const box = useRef<HTMLInputElement>(null);
-  const results = query.trim() ? searchSettings(query) : [];
+  const visible = (id: SettingsSection) => id !== "parallaxConnect" || showConnect;
+  const results = query.trim() ? searchSettings(query).filter((r) => visible(r.section)) : [];
   const chosen = results[Math.min(active, results.length - 1)];
   const list = useId();
   const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
@@ -4605,7 +4610,7 @@ export function SettingsNav({
                   {t(group)}
                 </span>
                 {settingsSections
-                  .filter((s) => s.group === group)
+                  .filter((s) => s.group === group && visible(s.id))
                   .map((s) => {
                     const Icon = sectionIcons[s.id];
                     return (
