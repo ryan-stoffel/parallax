@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # Prints the key for this commit's fake-backend plxd (PLX-1818): rust-cache.yml saves the binary
 # under it on develop, and ci.yml looks for it by it. The key covers all that goes into the binary:
-# git's ids for the files it's built from, which are the same on every OS, and the env and command
-# the plxd jobs build it with. So a PR that changes any of them finds nothing saved and builds its
-# own. It reads the commit, not the working tree, and needs yq, which GitHub's Windows image lacks.
+# git's ids for the files it's built from, which are the same on every OS, and the plxd jobs that
+# build it. So a PR that changes any of them finds nothing saved and builds its own. The ids are the
+# commit's, not the working tree's. It needs yq, which GitHub's Windows image lacks.
 #
 # `plxd-key --check <plxd.d>` reads Cargo's list of the files it built plxd from, and fails when the
-# key doesn't cover one.
+# key doesn't cover one. It needs no yq, so it runs on Windows too.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
 # Raise this so that no plxd saved before matches.
 version=1
-# .gitattributes sets the line endings of the files the Windows plxd embeds.
-inputs=(.cargo .gitattributes Cargo.lock Cargo.toml crates daemon rust-toolchain.toml sidecar)
+# .gitattributes sets the line endings of the files the Windows plxd embeds. This script counts too,
+# so that a PR that edits it runs the plxd job, and so --check.
+inputs=(.cargo .gitattributes Cargo.lock Cargo.toml crates daemon rust-toolchain.toml
+  scripts/ci/plxd-key sidecar)
 
 fail() {
   echo "::error::plxd-key: $*" >&2
@@ -22,13 +24,22 @@ fail() {
 }
 
 if [ "${1:-}" = --check ]; then
-  # git resolves paths such as daemon/src/../../sidecar/claude/package.json.
-  missed=$(sed 's/^[^:]*: //' "$2" | xargs git ls-files -- "${inputs[@]/#/:(exclude)}")
+  list=$2
+  # The files on Cargo's list that git tracks, less any given here. Windows' paths have backslashes,
+  # and git resolves ones such as daemon/src/../../sidecar/claude/package.json.
+  tracked() {
+    sed -e 's/^[^ ]*: //' -e 's|\\\([^ ]\)|/\1|g' "$list" | xargs -n 100 git ls-files -- "$@"
+  }
+  built=$(tracked)
+  # A list whose paths git doesn't recognize would pass otherwise.
+  grep -qx daemon/src/main.rs <<< "$built" || fail "can't read $list: it doesn't name daemon/src/main.rs"
+  missed=$(tracked "${inputs[@]/#/:(exclude)}")
   if [ -n "$missed" ]; then
     fail "plxd is built from files its key doesn't cover, so a PR that changes only those would" \
       "test an old plxd. Add them here, to rust_inputs in ci.yml, and to release.yml's plxd key:" \
       "${missed//$'\n'/ }"
   fi
+  echo "The key covers all $(wc -l <<< "$built" | tr -d ' ') files of this repo that plxd is built from."
   exit
 fi
 
@@ -42,9 +53,15 @@ build=$(build ci)
 [ "$build" = "$(build rust-cache)" ] ||
   fail "the plxd jobs in ci.yml and rust-cache.yml build differently, so no PR could reuse develop's"
 
+# Both jobs whole, so that a PR that edits one builds its own plxd: develop's would hide a broken
+# step, or one that changes the build. Not the matrix, since changes publishes a fixed three: an OS
+# added to it then fails in the PR that adds it, for want of a plxd.
+jobs=$(yq -o=json -I=0 '[.env, .defaults, (.jobs.plxd | del(.strategy))] | sort_keys(..)' \
+  .github/workflows/ci.yml .github/workflows/rust-cache.yml)
+
 files=$(git ls-tree HEAD -- "${inputs[@]}")
 [ "$(wc -l <<< "$files")" -eq "${#inputs[@]}" ] || fail "one of these is gone: ${inputs[*]}"
 
 # Logged, to tell what made two keys differ.
-printf '%s\n' "$version" "$build" "$files" >&2
-printf '%s\n' "$version" "$build" "$files" | git hash-object --stdin
+printf '%s\n' "$version" "$jobs" "$files" >&2
+printf '%s\n' "$version" "$jobs" "$files" | git hash-object --stdin

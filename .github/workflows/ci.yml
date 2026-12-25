@@ -310,7 +310,8 @@ jobs:
   # The e2e and load jobs' plxd, with the fake backend (PLX-25). Its own job so those start without
   # waiting for the rust job's tests, and run on PRs that skip it (PLX-961). Skipped when changes
   # published develop's, so the jobs that use plxd can't go by this job alone: they run when either
-  # one made it, and not when this one failed or was cancelled (PLX-1818).
+  # one made it, and not when this one failed or was cancelled (PLX-1818). This job is part of
+  # plxd's key, so a PR that edits it runs it.
   plxd:
     needs: changes
     if: needs.changes.outputs.plxd != 'true'
@@ -348,9 +349,8 @@ jobs:
       - name: Build plxd with the fake backend
         run: cargo build -p plxd --locked --features fake-backend
 
-      # On Linux and macOS, whose paths git reads as Cargo writes them.
+      # On every OS, since each compiles code the others don't.
       - name: Check that plxd's key covers every file it was built from
-        if: runner.os != 'Windows'
         run: scripts/ci/plxd-key --check target/debug/plxd.d
 
       - name: Upload plxd
