@@ -57,6 +57,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -68,6 +69,8 @@ jobs:
       sha: ${{ steps.plan.outputs.sha }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
       dev: ${{ steps.plan.outputs.dev }}
+      plxd_key: ${{ steps.plxd.outputs.plxd_key }}
+      plxd_building: ${{ steps.plxd.outputs.plxd_building }}
       # A skipped draft means plan already decided not to build. A draft that ran says whether
       # the release is already complete.
       build: ${{ steps.draft.conclusion == 'skipped' && steps.plan.outputs.build || steps.draft.outputs.build }}
@@ -89,6 +92,16 @@ jobs:
           VERSION_INPUT: ${{ inputs.version }}
         run: scripts/ci/plan-release
 
+      # The key of this commit's release plxd, and the targets release-plxd.yml is building it for
+      # right now (0114). No key for a commit from before that workflow. Before the draft, so that a
+      # failure here leaves none behind.
+      - name: Look for running plxd builds
+        id: plxd
+        if: steps.plan.outputs.build == 'true'
+        env:
+          COMMIT: ${{ steps.plan.outputs.sha }}
+        run: scripts/ci/saved-plxd plan "$COMMIT" >> "$GITHUB_OUTPUT"
+
       # A dry run prints the create. A skipped plan (nothing new, or too soon) creates nothing. A
       # dev release goes to the private dev repo, with its own token.
       - name: Create the draft release
@@ -108,25 +121,31 @@ jobs:
   # The installer on each target's own runner (0023, 0029), the same five as ci.yml's rust job,
   # attached to the release as soon as it's built (0028). A job waits for a whole matrix, so each OS
   # is a job of its own (PLX-1879). build-windows and build-linux run these same steps, through the
-  # YAML anchors build-env and build-steps: a change here changes all five builds.
+  # YAML anchors named build-*: a change here changes all five builds.
   build-mac:
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    # For the publish step. Of the run steps, only it has the token in its environment: in the
-    # others it made electron-builder try to publish. checkout and setup-node still get it through
-    # their default `token` input.
-    permissions:
+    # actions to get the saved plxd, contents to publish. Of the run steps, only those two have the
+    # token in their environment: in the others it made electron-builder try to publish. checkout and
+    # setup-node still get it through their default `token` input.
+    permissions: &build-permissions
+      actions: read
       contents: write
     strategy:
       matrix:
         os: [macos-26]
     runs-on: ${{ matrix.os }}
+    # While release-plxd.yml is building this plxd, joins that build's group, so GitHub holds this job
+    # back, with no runner, until that build ends (0114). Otherwise a group of its own.
+    concurrency: &build-concurrency
+      group: ${{ contains(fromJSON(needs.plan.outputs.plxd_building || '[]'), matrix.os) && format('release-plxd-{0}-{1}', matrix.os, needs.plan.outputs.plxd_key) || format('release-{0}-{1}', github.run_id, matrix.os) }}
+      queue: max
     timeout-minutes: 45
     env: &build-env
       CARGO_TERM_COLOR: always
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       PLX_VERSION: ${{ needs.plan.outputs.version }}
-      # Where package-app keeps the release plxd between runs (see "Restore plxd").
+      # Where package-app finds the release plxd that the first steps get or build.
       PLXD_BIN: target/release-plxd/plxd${{ startsWith(matrix.os, 'windows') && '.exe' || '' }}
     steps: &build-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,29 +153,34 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.sha }}
 
-      # plxd reads its version from a file the package step writes beside it (0030), so a commit
-      # that changes no Rust reuses the last release plxd and skips the Rust build. The key covers
-      # everything that goes into the binary, the sidecars it embeds included (PLX-820), and on
-      # Linux the bwrap and socat it embeds (PLX-895).
-      - name: Restore plxd
+      # Built ahead of the release from this very source, by release-plxd.yml (0114). plxd reads its
+      # version from a file the package step writes beside it (0030), so one build serves any version.
+      # gh waits for as long as GitHub sends nothing, so this has a limit, and then plxd is compiled.
+      - name: Get the saved plxd
         id: plxd
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.PLXD_BIN }}
-          key: plxd-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/**', 'daemon/**', 'crates/**', 'sidecar/**', 'scripts/ci/package-app', 'scripts/ci/build-sandbox-tools') }}
+        if: needs.plan.outputs.plxd_key != ''
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ matrix.os }}
+          KEY: ${{ needs.plan.outputs.plxd_key }}
+        run: |
+          if scripts/ci/saved-plxd get "$TARGET" "$KEY" "$PLXD_BIN"; then saved=true; else saved=false; fi
+          echo "saved=$saved" >> "$GITHUB_OUTPUT"
 
-      # package-app still needs rustc for the target, cached or not.
-      - name: Cache Rust toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains/*
-            !~/.rustup/toolchains/stable-*
-          key: rustup-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Build plxd
+        if: needs.plan.outputs.plxd_key != '' && steps.plxd.outputs.saved != 'true'
+        run: scripts/ci/build-plxd "$PLXD_BIN"
 
+      # The builds run the scripts of the commit being released. One from before release-plxd.yml, such
+      # as an earlier nightly's that gets promoted, has neither script above and no key. Its own
+      # package-app compiles plxd, with what the next three steps install. They can go once a nightly
+      # that has release-plxd.yml is promoted (PLX-1913).
       # The Windows arm64 image may not ship rustup.
       - name: Install rustup
-        if: runner.os == 'Windows'
+        if: needs.plan.outputs.plxd_key == '' && runner.os == 'Windows'
         run: |
           if ! command -v rustup > /dev/null; then
             arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x86_64)
@@ -167,16 +191,12 @@ jobs:
           fi
 
       - name: Install Rust toolchain
+        if: needs.plan.outputs.plxd_key == ''
         run: rustup toolchain install --no-self-update
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.plxd.outputs.cache-hit != 'true'
-        with:
-          key: release-${{ runner.os }}-${{ runner.arch }}
 
       # The static musl plxd (0023) compiles bundled SQLite with musl-gcc.
       - name: Install musl-tools
-        if: runner.os == 'Linux' && steps.plxd.outputs.cache-hit != 'true'
+        if: needs.plan.outputs.plxd_key == '' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
@@ -296,13 +316,13 @@ jobs:
   build-windows:
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    permissions:
-      contents: write
+    permissions: *build-permissions
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
+    concurrency: *build-concurrency
     timeout-minutes: 45
     env: *build-env
     steps: *build-steps
@@ -310,13 +330,13 @@ jobs:
   build-linux:
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    permissions:
-      contents: write
+    permissions: *build-permissions
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    concurrency: *build-concurrency
     timeout-minutes: 45
     env: *build-env
     steps: *build-steps

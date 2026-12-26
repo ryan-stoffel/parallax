@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# Finds the release plxd that release-plxd.yml built ahead of a release (0114). A build is saved for
+# a target, which is its runner, under a key, which stands for its source (plxd-key --release).
+#
+#   saved-plxd get <target> <key> <file>  Writes the saved plxd to <file>, a path from the repo's
+#                                         root, or says why not and exits 1.
+#   saved-plxd plan <commit>              For release.yml's plan: the commit's `plxd_key`, and
+#                                         `plxd_building`, the targets it's being built for now. No
+#                                         key for a commit from before release-plxd.yml.
+#   saved-plxd missing <key>              For release-plxd.yml's plan: the targets left to build.
+#   saved-plxd check <key>                For release-plxd.yml's last job: gets every target's plxd as
+#                                         a release does, and exits 1 if one would be compiled.
+#
+# What get accepts is signed and sent to everyone, and an artifact's name proves nothing: a pull
+# request's CI run, a fork's included, can upload one with any name. So get takes one only when its
+# run is release-plxd.yml's, on develop, in this repository, started by a push or by hand, with a job
+# that built this key for this target and passed, and when the file has the SHA-256 GitHub gives for
+# the artifact. release.yml compiles plxd itself when there's none.
+#
+# Environment: GH_TOKEN, which needs actions: read, GH_REPO, and GITHUB_RUN_ID.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+# gh's --jq filters read these from the environment. Not every runner has jq.
+export GH_REPO BRANCH=develop WORKFLOW=.github/workflows/release-plxd.yml TARGET KEY
+targets=(macos-26 ubuntu-24.04 ubuntu-24.04-arm windows-2025 windows-11-arm)
+# Compiling beats waiting long for GitHub. release-plxd.yml's last job sets longer waits.
+export GH_RETRY_WAITS=${GH_RETRY_WAITS:-2 5 15}
+
+# Asks GitHub's API about this repository, and prints what the filter makes of the answer.
+api() {
+  scripts/ci/gh-retry api "repos/$GH_REPO/$1" --jq "$2"
+}
+
+# Prints a JSON list of stdin's lines.
+json() {
+  jq -Rnc '[inputs]'
+}
+
+# Prints ok when a release may ship what run $1 built of $KEY for $TARGET, and else why it may not.
+# Only the last check says ok, so an answer with nothing in it is never a yes.
+verdict() {
+  local answer
+  answer=$(api "actions/runs/$1" '
+    if .path != env.WORKFLOW then "another workflow made it"
+    elif .event != "push" and .event != "workflow_dispatch" then "its run was started by \(.event)"
+    elif .repository.full_name != env.GH_REPO or .head_repository.full_name != env.GH_REPO
+      then "its run belongs to another repository"
+    elif .head_branch != env.BRANCH then "its run was not on \(env.BRANCH)"
+    else "commit \(.head_sha)" end') || answer="GitHub gave no answer about its run"
+  if [[ $answer != commit\ * ]]; then
+    echo "${answer:-GitHub gave an empty answer about its run}"
+    return
+  fi
+
+  # GitHub names a tag's run as it names a branch's, so a tag called develop would get this far.
+  answer=$(api "compare/${answer#commit }...$BRANCH" '
+    if .status == "ahead" or .status == "identical" then "ok"
+    else "its run was of a commit that is not in the history of \(env.BRANCH)" end') ||
+    answer="GitHub gave no answer about its commit"
+  if [ "$answer" != ok ]; then
+    echo "${answer:-GitHub gave an empty answer about its commit}"
+    return
+  fi
+
+  # GitHub's record of what the run built, in every attempt. plan names the jobs before any of the
+  # source's code runs, and that code can upload any artifact to its own run, but can't rename a job.
+  # A job that never got a runner built nothing, and GitHub may not have filled in its name: the build
+  # job of an attempt that found every target saved, or that was cancelled while it planned.
+  answer=$(api "actions/runs/$1/jobs?filter=all&per_page=100" '
+    [.jobs[] | select(.name != "plan" and (.runner_id // 0) != 0)]
+    | if any(.[]; .name | endswith(" " + env.KEY) | not) then "its run built another source too"
+      elif any(.[]; .name == env.TARGET + " " + env.KEY and .conclusion == "success") then "ok"
+      else "no job of its run built this and passed" end') || answer="GitHub gave no answer about its jobs"
+  echo "${answer:-GitHub gave an empty answer about its jobs}"
+}
+
+# Finds a build of $KEY for $TARGET that a release may ship: sets $id and $digest to its artifact's, or
+# $why to the reason there is none.
+find_saved() {
+  local list run refusal refusals=''
+  why="GitHub gave no list of the saved ones"
+  list=$(api "actions/artifacts?name=release-plxd-$TARGET-$KEY&per_page=100" '
+    .artifacts[] | select(.name == "release-plxd-\(env.TARGET)-\(env.KEY)")
+    | [.id, .workflow_run.id, .digest // "none",
+      if .expired != false then "it has expired"
+      elif .workflow_run.head_repository_id != .workflow_run.repository_id then "a fork made it"
+      elif .workflow_run.head_branch != env.BRANCH then "its run was not on \(env.BRANCH)"
+      else empty end] | @tsv') || return 1
+  while IFS=$'\t' read -r id run digest refusal; do
+    if [ -z "$id" ]; then continue; fi
+    # No download would match, so this one has to be built again. The filter above isn't the place:
+    # read would skip an empty digest, and take the reason after it for the digest.
+    if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then refusal="GitHub has no SHA-256 of it"; fi
+    if [ -z "$refusal" ]; then refusal=$(verdict "$run"); fi
+    if [ "$refusal" = ok ]; then return; fi
+    echo "saved-plxd: refused artifact $id for $TARGET: $refusal" >&2
+    if [[ "; $refusals; " != *"; $refusal; "* ]]; then refusals+="${refusals:+; }$refusal"; fi
+  done <<< "$list"
+  if [ -n "$refusals" ]; then why="what is saved was refused ($refusals)"; else why="none is saved for source $KEY"; fi
+  return 1
+}
+
+# Prints the targets $KEY is being built for now, waiting for a runner included. A run that hasn't
+# planned yet may turn out to build it, so this waits for one, up to a minute, but only if it started
+# before this run, so that no two wait for each other. Not for a pending one: that waits for another
+# run to end, which takes longer than to compile.
+building() {
+  local runs run status jobs found unplanned
+  for _ in {1..13}; do
+    found='' unplanned=''
+    runs=$(api "actions/workflows/${WORKFLOW##*/}/runs?branch=$BRANCH&per_page=50" \
+      '.workflow_runs[] | select(.status != "completed") | "\(.id)-\(.status)"') || return 1
+    for run in $runs; do
+      status=${run#*-} run=${run%%-*}
+      if [ "$run" = "$GITHUB_RUN_ID" ]; then continue; fi
+      jobs=$(api "actions/runs/$run/jobs?per_page=100" '
+        [.jobs[] | select(.name != "plan")]
+        | if length == 0 then "unplanned"
+          else .[] | select(.status != "completed") | .name | select(endswith(" " + env.KEY))
+            | rtrimstr(" " + env.KEY) | select(. != "check") end') || return 1
+      if [ "$jobs" != unplanned ]; then
+        found+=$jobs$'\n'
+      elif [ "$run" -lt "$GITHUB_RUN_ID" ] && [ "$status" != pending ]; then
+        unplanned=1
+      fi
+    done
+    if [ -z "$unplanned" ]; then break; fi
+    sleep "${PLAN_WAIT:-5}"
+  done
+  sort -u <<< "$found" | sed '/^$/d'
+}
+
+# Writes the saved plxd of $KEY for $TARGET to $1, or sets $why to the reason it can't.
+fetch() {
+  local sum
+  find_saved || return 1
+  why="artifact $id couldn't be downloaded"
+  mkdir -p "$(dirname "$1")"
+  # It was uploaded without a zip, so this is the file itself, and gh writes a binary unchanged.
+  if scripts/ci/gh-retry api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$1.part"; then
+    if command -v sha256sum > /dev/null; then sum=$(sha256sum < "$1.part"); else sum=$(shasum -a 256 < "$1.part"); fi
+    if [ "sha256:${sum%% *}" = "$digest" ]; then
+      chmod +x "$1.part" && mv "$1.part" "$1"
+      return
+    fi
+    why="artifact $id isn't the file GitHub has a digest of"
+  fi
+  rm -f "$1.part"
+  return 1
+}
+
+get() {
+  if ! fetch "$1"; then
+    echo "::warning::This build compiles plxd for $TARGET (0114): $why."
+    return 1
+  fi
+  echo "Using the plxd saved for $TARGET as artifact $id, $digest, built from source $KEY."
+}
+
+plan() {
+  local commit=$1 depth='' workflow script now
+  # A stable release promotes a commit this checkout may lack. A runner's checkout is shallow, and
+  # gets that commit alone. Any other clone gets its history too: --depth would make the whole clone
+  # shallow, and with it every worktree that shares it. Without GIT_NO_LAZY_FETCH, a clone that lacks
+  # the files' contents would fetch the commit and all its history just to answer this.
+  if ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$commit^{commit}" 2> /dev/null; then
+    if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=--depth=1; fi
+    git fetch -q ${depth:+"$depth"} origin "$commit"
+  fi
+  workflow=$(git ls-tree "$commit" -- "$WORKFLOW")
+  if [ -z "$workflow" ]; then
+    echo "::notice::$commit is from before release-plxd.yml (0114), so each build compiles plxd." >&2
+    echo "plxd_key="
+    echo "plxd_building=[]"
+    return
+  fi
+  # With the commit's own plxd-key, as its builds were saved. This checkout's may cover other files.
+  script=$(git show "$commit:scripts/ci/plxd-key")
+  KEY=$(bash -c "$script" scripts/ci/plxd-key --release "$commit")
+  if ! now=$(building | json); then
+    echo "::warning::GitHub didn't say which plxd builds are running, so none is waited for." >&2
+    now='[]'
+  fi
+  echo "plxd_key=$KEY"
+  echo "plxd_building=$now"
+}
+
+missing() {
+  local now
+  now=$(building)
+  for TARGET in "${targets[@]}"; do
+    # In this order, so that a build that ends in between is seen either way.
+    if grep -qx "$TARGET" <<< "$now"; then
+      echo "$TARGET: being built by another run" >&2
+    elif find_saved; then
+      echo "$TARGET: saved" >&2
+    else
+      echo "$TARGET: to build, as $why" >&2
+      echo "$TARGET"
+    fi
+  done | json
+}
+
+# A release that can't use what is saved only takes longer, so this is what fails when GitHub changes
+# something the lookup reads.
+check() {
+  local now status=0
+  now=$(building)
+  folder=$(mktemp -d)
+  trap 'rm -rf "$folder"' EXIT
+  for TARGET in "${targets[@]}"; do
+    if grep -qx "$TARGET" <<< "$now"; then
+      echo "$TARGET: being built by another run, which checks it"
+    elif fetch "$folder/plxd"; then
+      echo "$TARGET: a release uses artifact $id, $digest"
+    else
+      echo "::error::A release would compile plxd for $TARGET (0114): $why."
+      status=1
+    fi
+  done
+  return "$status"
+}
+
+case ${1:-} in
+  get) TARGET=$2 KEY=$3 && get "$4" ;;
+  plan) plan "$2" ;;
+  missing) KEY=$2 && missing ;;
+  check) KEY=$2 && check ;;
+  *)
+    echo "usage: saved-plxd get <target> <key> <file> | plan <commit> | missing <key> | check <key>" >&2
+    exit 2
+    ;;
+esac

@@ -3,9 +3,15 @@
 # Linux plxd to embed: Claude Code's worker sandbox needs both on PATH (0013), and a static build
 # runs on any distro, NixOS included. Built in Alpine, against musl, from pinned upstream sources.
 # Their tarballs stay in $1 too, for the release to attach: bubblewrap is LGPL-2.0-or-later and
-# socat GPL-2.0, so their source goes out with the binaries. Needs Docker.
+# socat GPL-2.0, so their source goes out with the binaries. Needs Docker. `--sources <folder>` only
+# gets the tarballs, for a release whose plxd was built ahead of it (0114).
 set -eu
 
+sources_only=
+if [ "$1" = --sources ]; then
+  sources_only=1
+  shift
+fi
 out=$1
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -23,6 +29,7 @@ $check <<EOF
 0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d  $bubblewrap
 06602ffd591e98c75b3dc1d66f0f19136cc666b0b2d95caad987d6ab2cb28097  $socat
 EOF
+if [ -n "$sources_only" ]; then exit 0; fi
 
 docker run --rm -v "$out:/out" -e OWNER="$(id -u):$(id -g)" -e BUBBLEWRAP="$bubblewrap" -e SOCAT="$socat" \
   alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8 sh -euxc '

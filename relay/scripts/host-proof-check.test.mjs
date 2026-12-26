@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { CALLS, clientsOf, finish, GATES, Host, PAIRS, ungiven } from "./host-proof-check.mjs";
+import { CALLS, clientsOf, finish, GATES, Host, opened, PAIRS, ungiven } from "./host-proof-check.mjs";
 
 const limits = (all, fullest) => `host-proof limits ${JSON.stringify({ dials: 37, opens: { all, fullest, limit: 30 }, spares: { all: 17, fullest: 11, limit: 30 } })}`;
 const held = after => `host-proof held ${JSON.stringify({ before: { "plxd carrier streams": 0, "plxd tasks": 21 }, after })}`;
@@ -12,7 +15,7 @@ function host(edit = lines => lines) {
   const sample = (pair, candidate, extra = {}) =>
     `host-proof sample ${JSON.stringify({ pair, sample: { candidate, healthMs: Array(CALLS).fill(83.1), ...extra } })}`;
   const printed = {
-    clients: [sample(0, false), sample(0, true), sample(1, true), sample(1, false)],
+    clients: ['host-proof opens {"all":8,"dials":7}', sample(0, false), sample(0, true), sample(1, true), sample(1, false)],
     "nothing held": [limits(37, 20), held({ "plxd carrier streams": 0, "plxd tasks": 21 })],
   };
   const lines = GATES.flatMap(gate => [`host-proof gate ${gate}`, ...(printed[gate] ?? [])]);
@@ -39,11 +42,34 @@ test("a leak has a line of its own, on a host whose clients failed too", () => {
     "20 ms, host 2 client pair 0 candidate: panicked at a.rs:50:6: HTTP 429"]);
 });
 
+test("a stream left by the gates before a host's clients is a leak too", () => {
+  const panicked = ["thread 'relay::host_proof::fresh' (77) panicked at a.rs:313:13:", "the gates' clients are gone, but not their streams"];
+  const read = host(lines => [...lines.slice(0, lines.indexOf("host-proof gate clients")),
+    'host-proof held {"before":{"plxd carrier streams":0},"after":{"plxd carrier streams":1}}', ...panicked]);
+  assert.deepEqual(read.leaks(), ["20 ms, host 2 LEAKED: plxd carrier streams 1, not 0"]);
+  assert.deepEqual(read.failures(101), [`20 ms, host 2 failed at gate "carrier replacement": exit code 101 | ${panicked.join(" | ")}`]);
+});
+
+// With the call that counts gone but its gate kept, nothing looked for a leak and all passed (PLX-1912).
+test("a host that never says what it held fails", () => {
+  for (const line of ["", 'host-proof held {"bef', "host-proof held {}", 'host-proof held {"before":{},"after":{}}',
+    'host-proof held {"before":{"plxd tasks":21}}', 'host-proof held {"after":{"plxd tasks":21}}']) {
+    const read = host(instead("host-proof held", line));
+    assert.deepEqual(read.failures(0), ["20 ms, host 2 never said what it held"]);
+    assert.deepEqual(read.leaks(), []);
+  }
+});
+
 test("clients that dial again fail, but for a few, and so does a host that didn't count", () => {
   assert.deepEqual(host(instead("host-proof limits", limits(46, 21))).failures(0), []);
   assert.deepEqual(host(instead("host-proof limits", limits(57, 21))).failures(0), ["20 ms, host 2 opened 57 streams for 37 dials"]);
   for (const edit of [without("host-proof limits"), instead("host-proof limits", 'host-proof limits {"dia')])
     assert.deepEqual(host(edit).failures(0), ["20 ms, host 2 never said what its relay counted"]);
+});
+
+test("the last line has the opens and dials, and names a host with extra opens", () => {
+  assert.equal(opened([host(), host()]), "74 streams for 74 dials");
+  assert.equal(opened([host(), host(instead("host-proof limits", limits(46, 21)))]), "83 streams for 74 dials (46 for 37 on 20 ms, host 2)");
 });
 
 // A refused open also fails its client. A refused spare fails nothing else: clients just start slower.
@@ -89,9 +115,55 @@ test("a host that failed says at which gate and why, and a stopped one what it w
   assert.deepEqual(host(lines => [...lines.slice(0, lines.indexOf("host-proof gate redial")), client, "HTTP 429", ...panicked]).failures(101),
     ['20 ms, host 2 failed at gate "revocation": exit code 101 | ' + panicked.slice(0, 2).join(" | ")]);
   assert.deepEqual(host(lines => lines.slice(0, 3)).failures("stopped after 300 s"), ['20 ms, host 2 failed at gate "wrong pin": stopped after 300 s']);
-  assert.deepEqual(host(lines => lines.slice(0, lines.indexOf("host-proof gate clients") + 3)).failures("stopped after 300 s"),
-    ['20 ms, host 2 failed at gate "clients": stopped after 300 s', "20 ms, host 2 has no result from 2 clients: pair 1 legacy, pair 1 candidate"]);
-  assert.deepEqual(host(() => []).failures(1), ['20 ms, host 2 failed at gate "none yet": exit code 1']);
+  assert.deepEqual(host(lines => lines.slice(0, lines.indexOf("host-proof gate clients") + 4)).failures("stopped after 300 s"),
+    ['20 ms, host 2 failed at gate "clients": stopped after 300 s', "20 ms, host 2 had opened 8 streams for 7 dials when its relay was last asked",
+      "20 ms, host 2 has no result from 2 clients: pair 1 legacy, pair 1 candidate"]);
+  assert.deepEqual(host(() => []).failures(1), ["20 ms, host 2 failed before its first gate: exit code 1"]);
+});
+
+// All of these said only "exit code 1" (PLX-1912).
+test("a host that ended without a panic says what killed it, that its relay didn't start, or its last line", () => {
+  const until = (gate, ...then) => host(lines => [...lines.slice(0, lines.indexOf(`host-proof gate ${gate}`)), ...then]);
+  assert.deepEqual(until("idle admin", "DEBUG plxd::relay: a relay stream ended", "").failures("killed by SIGKILL"),
+    ['20 ms, host 2 failed at gate "clients": killed by SIGKILL | DEBUG plxd::relay: a relay stream ended',
+      "20 ms, host 2 had opened 8 streams for 7 dials when its relay was last asked"]);
+  const killed = "process didn't exit successfully: `server` (signal: 9, SIGKILL: kill)";
+  assert.deepEqual(until("idle admin", "error: test failed", "", "Caused by:", `  ${killed}`).failures(101),
+    [`20 ms, host 2 failed at gate "clients": exit code 101 | ${killed}`]);
+  // What ran before a gate says nothing about it, and what's left running may print after e2e.mjs.
+  assert.deepEqual(until("clients", "a client connected", "host-proof gate clients").failures(1).slice(0, 1), ['20 ms, host 2 failed at gate "clients": exit code 1']);
+  assert.deepEqual(until("pairing", "\x1b[31m\u2718 [ERROR]\x1b[0m Address already in use").failures(1),
+    ["20 ms, host 2 failed before its first gate: exit code 1 | \u2718 [ERROR] Address already in use"]);
+  assert.deepEqual(until("pairing", "e2e.mjs: the relay didn't start: wrangler dev ended with exit code 1", "Logs were written").failures(1),
+    ["20 ms, host 2 failed before its first gate: exit code 1 | the relay didn't start: wrangler dev ended with exit code 1"]);
+});
+
+/** Runs a copy of e2e.mjs with the shell script `wrangler` as its Wrangler. Returns its exit code and
+ *  its last line, and stops it after 20 s. */
+async function e2e(wrangler, command, env) {
+  const root = mkdtempSync(join(tmpdir(), "plx-e2e-test-")), bin = join(root, "node_modules", ".bin");
+  mkdirSync(join(root, "scripts")); mkdirSync(bin, { recursive: true });
+  for (const file of ["e2e.mjs", "delay-duplex.mjs"]) copyFileSync(new URL(file, import.meta.url), join(root, "scripts", file));
+  writeFileSync(join(bin, "wrangler"), `#!/bin/sh\n${wrangler}\n`, { mode: 0o755 });
+  const child = spawn(process.execPath, [join(root, "scripts", "e2e.mjs"), ...command], { env: { ...process.env, ...env }, timeout: 20_000 });
+  let output = "";
+  child.stderr.on("data", chunk => { output += chunk; });
+  const [code] = await once(child, "close");
+  return [code, output.trim().split("\n").at(-1)];
+}
+
+// The check that the relay is up hung on such a port, so the host waited to be stopped (PLX-1912).
+test("e2e.mjs says that its relay didn't start, though something else holds the port and never answers", async t => {
+  const other = createServer(() => {}).listen(0, "127.0.0.1");
+  t.after(() => other.close());
+  await once(other, "listening");
+  assert.deepEqual(await e2e("sleep 1; exit 1", ["true"], { PLX_E2E_PORT: String(other.address().port) }),
+    [1, "e2e.mjs: the relay didn't start: wrangler dev ended with exit code 1"]);
+});
+
+test("e2e.mjs says what killed the command", async () => {
+  const relay = `exec "${process.execPath}" -e 'require("http").createServer((_, res) => res.writeHead(401).end()).listen(process.argv[process.argv.indexOf("--port") + 1], "127.0.0.1")' -- "$@"`;
+  assert.deepEqual(await e2e(relay, ["sh", "-c", "kill -9 $$"]), [1, "e2e.mjs: sh was killed by SIGKILL"]);
 });
 
 test("clients that no host was given fail", () => {
