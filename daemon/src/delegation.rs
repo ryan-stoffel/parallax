@@ -278,8 +278,9 @@ pub(crate) async fn delegate(
     })
 }
 
-/// A new thread's options: those asked for, else the owner `row`'s on its own backend, which maps
-/// them. Refuses a mode that needs less approval than the owner's.
+/// A new thread's options: those asked for, else the owner `row`'s. Its model and effort carry over
+/// only to its own backend, which maps them. Its mode carries over to any (0041), and creating the
+/// run refuses one the backend lacks. Refuses a mode that needs less approval than the owner's.
 fn inherit(
     row: &parallax_store::Run,
     account: Option<&AccountChoice>,
@@ -302,7 +303,7 @@ fn inherit(
             .and_then(agents::convert::option_value)
             .filter(|_| same_backend)
     };
-    let permission = permission.or(theirs.filter(|_| same_backend));
+    let permission = permission.or(theirs);
     check_mode(theirs, permission)?;
     Ok(RunOptions {
         model: model.or_else(|| fields.model.clone().filter(|_| same_backend)),
