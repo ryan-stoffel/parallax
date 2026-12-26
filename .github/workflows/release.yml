@@ -529,7 +529,7 @@ jobs:
   windows-update:
     needs: [plan, build-windows]
     runs-on: ubuntu-24.04
-    # Four gh calls, each of which gh-retry can stretch past three minutes.
+    # Three gh calls, each of which gh-retry can stretch past three minutes.
     timeout-minutes: 15
     permissions:
       contents: write

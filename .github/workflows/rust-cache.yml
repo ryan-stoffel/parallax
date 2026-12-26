@@ -180,9 +180,9 @@ jobs:
         working-directory: apps/mobile
         run: pnpm install --frozen-lockfile
 
-  # The Whistle model ci.yml's app and e2e jobs and release.yml's build job restore. Saved from
-  # Linux with enableCrossOsArchive, so macOS and Windows restore the same archive. A push that hits
-  # the saved key downloads nothing.
+  # The Whistle model ci.yml's hosted, app, and e2e jobs and release.yml's build-mac, build-windows,
+  # build-linux, and web jobs restore. Saved from Linux with enableCrossOsArchive, so macOS and
+  # Windows restore the same archive. A push that hits the saved key downloads nothing.
   whistle:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
