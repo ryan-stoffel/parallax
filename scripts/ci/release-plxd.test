@@ -249,13 +249,18 @@ saved; change "$artifacts" '.artifacts[0].expired = true'
 refused "an expired artifact" "it has expired"
 saved; change "$artifacts" 'del(.artifacts[0].expired)'
 refused "an artifact that doesn't say whether it has expired" "it has expired"
-# The file isn't what GitHub has the digest of, or GitHub has none.
+# The file isn't what GitHub has the digest of.
 saved; echo "something else" | answer "$file"
 compiled "a changed file" "artifact 7 isn't the file GitHub has a digest of"
 saved; printf 'plxd' | answer "$file"
 compiled "half a file" "artifact 7 isn't the file GitHub has a digest of"
-saved; change "$artifacts" '.artifacts[0].digest = null'
-compiled "an artifact with no digest" "artifact 7 isn't the file GitHub has a digest of"
+# GitHub has none, or not a SHA-256. With an empty one, any other reason would be read as the digest.
+for digest in null '""' '"sha256:"' '"sha512:1"'; do
+  saved; change "$artifacts" ".artifacts[0].digest = $digest"
+  refused "an artifact with the digest $digest" "GitHub has no SHA-256 of it"
+  change "$artifacts" '.artifacts[0].expired = true'
+  refused "an expired artifact with the digest $digest" "GitHub has no SHA-256 of it"
+done
 # GitHub doesn't answer.
 saved; unanswered "$run"
 refused "a build with no answer about its run" "GitHub gave no answer about its run"
@@ -267,6 +272,10 @@ saved; unanswered "$file"
 compiled "a build with no answer for its file" "artifact 7 couldn't be downloaded"
 saved; touch "$ANSWERS/down"
 compiled "a build while GitHub is down" "GitHub gave no list of the saved ones"
+# It asks again as often as its caller says, since release-plxd.yml's last job can wait longer.
+saved; touch "$ANSWERS/down"
+if GH_RETRY_WAITS="0 0 0 0 0" get; then fail "accepted a build while GitHub is down"; fi
+[ "$(grep -c . "$ANSWERS/asked")" = 6 ] || fail "it doesn't ask GitHub again as often as GH_RETRY_WAITS says"
 # GitHub answers with nothing, which gh doesn't take for an error, or with what it wasn't asked for.
 saved; answer "$run" < /dev/null
 refused "a build with an empty answer about its run" "GitHub gave an empty answer about its run"
@@ -312,13 +321,21 @@ last_job_fails() {
 }
 
 would='::error::A release would compile plxd for'
+# each_target <why>: the errors when it goes for all five.
+each_target() {
+  jq -r --arg start "$would" --arg why "$1" '.[] | "\($start) \(.) (0114): \($why)."' <<< "$all"
+}
 saved_all; last_job || fail "it fails though a release can use every plxd"
 # GitHub writes something the lookup reads another way, so every release would compile.
 saved_all; change "$run" '.path = "release-plxd.yml"'
-last_job_fails "a build that every release refuses" \
-  "$(jq -r --arg would "$would" '.[] | "\($would) \(.) (0114): what is saved was refused (another workflow made it)."' <<< "$all")"
+last_job_fails "a build that every release refuses" "$(each_target "what is saved was refused (another workflow made it)")"
+# GitHub hands over something else than what was saved, which only a download shows.
+saved_all; echo "something else" | answer "$file"
+last_job_fails "a changed file" "$(each_target "artifact 7 isn't the file GitHub has a digest of")"
 saved_all; change "$artifacts" 'del(.artifacts[0].digest)'
-last_job_fails "a build with no digest" "$would macos-26 (0114): artifact 7 isn't the file GitHub has a digest of."
+last_job_fails "a build with no digest" "$would macos-26 (0114): what is saved was refused (GitHub has no SHA-256 of it)."
+# The next run builds that one again. If it didn't, it would have nothing to check, and end well.
+[ "$("$origin/scripts/ci/saved-plxd" missing "$K" 2> "$work/log")" = '["macos-26"]' ] || fail "a build with no digest isn't built again"
 saved_all; unanswered "${artifacts/macos-26/windows-2025}"
 last_job_fails "a build that isn't there" "$would windows-2025 (0114): none is saved for source $K."
 # Unless another run is building it now. That one has a last job too.
@@ -651,6 +668,8 @@ check "$builder" "fail when a release would have to compile what it built" \
   '.jobs.check | .needs == ["plan", "build"] and .name == "check ${{ needs.plan.outputs.key }}" and .permissions.actions == "read"
     and (.steps[-1] | .run == "scripts/ci/saved-plxd check \"$KEY\"" and .env.KEY == "${{ needs.plan.outputs.key }}")
     and all(., .steps[]; has("if") or has("continue-on-error") | not)'
+check "$builder" "not fail its last job when GitHub is down for a few minutes" \
+  '.jobs.check.steps[-1].env.GH_RETRY_WAITS == "15 45 120"'
 check "$builder" "let a release wait for a build" \
   '.jobs.build.concurrency == {group: "release-plxd-${{ matrix.os }}-${{ needs.plan.outputs.key }}", queue: "max"}'
 
@@ -666,12 +685,13 @@ jq -e --arg group "$group" "$uses"' | all(.[]; .concurrency == {group: $group, q
   fail "a build job in release.yml doesn't wait for a running plxd build, or waits for something else"
 
 # They get the plxd of this commit for their own runner, from plan's key, and put it where package-app
-# looks for it. With any of this wrong every release compiles, and only a note on its page says so.
+# looks for it. With any of this wrong every release compiles, and at most a note on its page says so.
 jq -e '.jobs.plan | .permissions.actions == "read"
   and .outputs.plxd_key == "${{ steps.plxd.outputs.plxd_key }}" and .outputs.plxd_building == "${{ steps.plxd.outputs.plxd_building }}"
   and any(.steps[]; .id == "plxd" and .env.COMMIT == "${{ steps.plan.outputs.sha }}"
+    and .if == "steps.plan.outputs.build == \u0027true\u0027" and (has("continue-on-error") | not)
     and .run == "scripts/ci/saved-plxd plan \"$COMMIT\" >> \"$GITHUB_OUTPUT\"")' <<< "$release" > /dev/null ||
-  fail "release.yml's plan doesn't pass on the key of the commit being released, or can't ask which builds are running"
+  fail "release.yml's plan doesn't always pass on the key of the commit being released, or can't ask which builds are running"
 jq -e "$uses"' | all(.[]; .permissions.actions == "read" and (.env | has("PLXD_BIN")) and all(.steps[].env // {}; has("PLXD_BIN") | not)
   and any(.steps[]; .id == "plxd" and .env == {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}",
       TARGET: "${{ matrix.os }}", KEY: "${{ needs.plan.outputs.plxd_key }}"}

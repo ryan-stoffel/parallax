@@ -152,4 +152,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEY: ${{ needs.plan.outputs.key }}
+          # Nobody waits for this job, so it asks for longer than a release, which can compile. GitHub
+          # sometimes gives errors for a few minutes (PLX-1430), and that doesn't mean a plxd is gone.
+          GH_RETRY_WAITS: 15 45 120
         run: scripts/ci/saved-plxd check "$KEY"

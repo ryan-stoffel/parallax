@@ -24,7 +24,7 @@ cd "$(dirname "$0")/../.."
 # gh's --jq filters read these from the environment. Not every runner has jq.
 export GH_REPO BRANCH=develop WORKFLOW=.github/workflows/release-plxd.yml TARGET KEY
 targets=(macos-26 ubuntu-24.04 ubuntu-24.04-arm windows-2025 windows-11-arm)
-# Compiling beats waiting long for GitHub.
+# Compiling beats waiting long for GitHub. release-plxd.yml's last job sets longer waits.
 export GH_RETRY_WAITS=${GH_RETRY_WAITS:-2 5 15}
 
 # Asks GitHub's API about this repository, and prints what the filter makes of the answer.
@@ -89,6 +89,9 @@ find_saved() {
       else empty end] | @tsv') || return 1
   while IFS=$'\t' read -r id run digest refusal; do
     if [ -z "$id" ]; then continue; fi
+    # No download would match, so this one has to be built again. The filter above isn't the place:
+    # read would skip an empty digest, and take the reason after it for the digest.
+    if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then refusal="GitHub has no SHA-256 of it"; fi
     if [ -z "$refusal" ]; then refusal=$(verdict "$run"); fi
     if [ "$refusal" = ok ]; then return; fi
     echo "saved-plxd: refused artifact $id for $TARGET: $refusal" >&2
