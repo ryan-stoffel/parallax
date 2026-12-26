@@ -133,19 +133,28 @@ export async function printFailure({ page, dataDir }: Launched) {
   console.log(`--- the window's text\n${await page.locator("body").innerText().catch(String)}`);
 }
 
-/**
- * Closes the app, and stops the `serve` that `plxd attach` started. Playwright sets no limit on
- * how long an app takes to quit, so one still there after `patience` ms is killed, and the test
- * fails (PLX-1510). A quit takes 0.3 s in CI, and 20 s still fits in the hook's 60 s after
- * printFailure has waited 30 s for the same stuck app.
- */
-export async function close(launched: Launched | undefined, patience = 20_000) {
+/** Quits the app, and stops the `serve` that `plxd attach` started. */
+export async function close(launched: Launched | undefined, patience?: number) {
   if (!launched) return;
-  const { app, dataDir } = launched;
-  const quit = await Promise.race([app.close().then(() => true), sleep(patience, false)]);
-  if (!quit) kill(app);
-  await stopServe(dataDir);
-  if (!quit) throw new Error(`the app didn't quit in ${patience / 1000} s, so it was killed`);
+  try {
+    await quit(launched.app, patience);
+  } finally {
+    await stopServe(launched.dataDir);
+  }
+}
+
+/**
+ * Quits the app. Playwright sets no limit on how long that takes, so an app still there after
+ * `patience` ms is killed, and the test fails (PLX-1510). A quit takes 0.3 s on Linux and Windows
+ * and up to 2.8 s on macOS, and 20 s still fits in the hook's 60 s after printFailure has waited
+ * 30 s for the same stuck app. A test that quits its app itself calls this too, not `app.close()`:
+ * a second `app.close()` returns at once while the first still waits, so the hook couldn't tell
+ * that the app is stuck (PLX-1890).
+ */
+export async function quit(app: ElectronApplication, patience = 20_000) {
+  if (await Promise.race([app.close().then(() => true), sleep(patience, false)])) return;
+  kill(app);
+  throw new Error(`the app didn't quit in ${patience / 1000} s, so it was killed`);
 }
 
 /**
