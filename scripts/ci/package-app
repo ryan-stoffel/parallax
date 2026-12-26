@@ -108,7 +108,8 @@ pnpm install --frozen-lockfile
 # longer to save half a percent. 3 would save Windows about 20 s more, but make its installer 6%
 # bigger. A new level makes every user's next update a full download, once.
 export ELECTRON_BUILDER_COMPRESSION_LEVEL=5
-# electron-builder's own 7-Zip for Windows is 32-bit. The runners' is 64-bit and 4 s faster.
+# electron-builder's own 7-Zip for Windows is 32-bit. The runners' is 64-bit and 4 s faster. Both use
+# the filter electron-builder names, the only one the installer's own, older 7-Zip can read (0029).
 if [ -n "$exe" ] && [ -f "$PROGRAMFILES\\7-Zip\\7z.exe" ]; then
   export ELECTRON_BUILDER_7ZIP_PATH="$PROGRAMFILES\\7-Zip\\7z.exe"
 fi

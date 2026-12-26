@@ -129,6 +129,9 @@ jobs:
       # Where package-app keeps the release plxd between runs (see "Restore plxd").
       PLXD_BIN: target/release-plxd/plxd${{ startsWith(matrix.os, 'windows') && '.exe' || '' }}
     steps: &build-steps
+      # The scripts these steps run are the released commit's. A promoted nightly is older than this
+      # file, so a step has to suit older scripts too (PLX-1881).
+
       # git by itself takes Windows 6 s. actions/checkout takes it 17 to 22 with its clean-up, most
       # of that to look for submodules, which there are none of (PLX-1881). This fetches without a
       # token, so if GitHub refuses, or anything else fails, the action checks out after all.
