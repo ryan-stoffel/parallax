@@ -652,6 +652,46 @@ test("with orchestratorPermission, an orchestrator's composers have no permissio
   ]);
 });
 
+test("an orchestrator's first message waits for its computer's providers, then carries the model and effort (PLX-1846)", async () => {
+  capabilities = { orchestrator: {}, orchestratorPermission: {}, providers: {} };
+  answers["accounts/defaults/get"] = () => ({
+    result: { orchestrator: { kind: "subscription", backend: "claude" } },
+  });
+  let list: (answer: RpcResponse<unknown>) => void = () => {};
+  answers["providers/list"] = () => new Promise((resolve) => (list = resolve));
+  answers["orchestrator/start"] = (p) => ({
+    result: { run: orchestratorRun(p["runId"] as string, p["prompt"] as string) },
+  });
+  await renderApp();
+  await openEmber();
+  type("Add a dark mode");
+  await click(button("Send"));
+  expect(calls("orchestrator/start")).toEqual([]);
+  expect(button("Send")!.title).toBe("Waiting for This Mac to answer");
+
+  await act(async () =>
+    list({
+      result: {
+        providers: [
+          {
+            instance: { id: "claude", kind: "claude", name: "Claude", enabled: true, models: [] },
+            installed: true,
+            models: [],
+            permissions: ["auto", "bypass"],
+            efforts: true,
+            orchestrator: true,
+          },
+        ],
+      },
+    }),
+  );
+  await settle();
+  await click(button("Send"));
+  expect(calls("orchestrator/start")).toEqual([
+    expect.objectContaining({ model: "claude-opus-5-5", effort: "high" }),
+  ]);
+});
+
 const orchestratorRunId = "01a0d390-2c3d-7e4f-9a0b-1c2d3e4f5a6b";
 /** A subagent of ember's orchestrator, which started it unless `orchestratorThread` is cleared. */
 const subagent = (id: string, prompt: string, more: Partial<AgentRun> = {}): AgentRun => ({

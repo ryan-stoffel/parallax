@@ -438,7 +438,7 @@ test("the hosted client runs under its own CSP with nothing refused", async () =
   await page.getByRole("button", { name: "New thread", exact: true }).first().click();
   await page.getByRole("dialog", { name: "New thread in" }).getByRole("option").first().click();
   await box.fill("Explain it");
-  await box.press("Enter");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   const transcript = page.getByRole("log", { name: "Transcript" });
   await expect(transcript.locator(".katex").first()).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("hosted-katex.png") });

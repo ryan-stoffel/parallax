@@ -13,6 +13,7 @@ import { imageCaps } from "./images";
 import { uploadBytes } from "./uploads";
 import type { RunOptions } from "./models";
 import { notify } from "./notifications";
+import { useProvidersPending } from "./providers";
 import { accountOptions, defaultBackend } from "./settings/shared";
 import { RefMenu } from "./RefMenu";
 import { ProjectIcon } from "./Sidebar";
@@ -69,6 +70,9 @@ export function OrchestratorChat({
   const [started, setStarted] = useState<string>();
   // The orchestrator default's backend, whose models and efforts the first message offers.
   const [backend, setBackend] = useState<string>();
+  // The first message's model and effort come from the host's providers, so it waits for them. One
+  // sent while the orchestrator starts carries neither.
+  const unlisted = useProvidersPending(hostId, connection) && !starting;
   // Before there's an orchestrator, subagents started by hand still ask here (PLX-196).
   const { answers, answer, dismiss } = useAnswers(hostId);
   const asked = useMemo(() => queueOf(others ?? [], answers), [others, answers]);
@@ -250,6 +254,13 @@ export function OrchestratorChat({
           hostId={hostId}
           connected={connected}
           disabledReason={disabledReason}
+          sendWaits={
+            unlisted
+              ? t("Waiting for {{computer}} to answer", {
+                  computer: host?.name ?? t("that computer"),
+                })
+              : undefined
+          }
           tab={tab}
           imageCaps={imageCaps(connection)}
           uploadBytes={uploadBytes(connection)}
