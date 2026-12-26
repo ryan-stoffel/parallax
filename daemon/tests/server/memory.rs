@@ -7,25 +7,26 @@ use std::time::Duration;
 
 use parallax_protocol::jsonrpc::{ErrorObject, INVALID_PARAMS};
 use parallax_protocol::methods::{
-    AgentList, AgentSend, ContextAddFile, ContextList, ContextRead, ContextRemoveFile,
-    ContextSaveArtifact, ContextWrite, HostUpload, InboxList, MemoryDelete, MemoryList,
-    MemoryPropose, MemoryRead, MemoryWrite, RepoAdd,
+    AgentFile, AgentFileWrite, AgentList, AgentSend, ContextAddFile, ContextList, ContextRead,
+    ContextRemoveFile, ContextSaveArtifact, ContextWrite, HostUpload, InboxList, MemoryDelete,
+    MemoryList, MemoryPropose, MemoryRead, MemoryWrite, RepoAdd,
 };
 use parallax_protocol::{
-    AgentListParams, AgentOutputItem, AgentRun, AgentStatus, ContextAddFileParams,
-    ContextListParams, ContextReadParams, ContextRemoveFileParams, ContextSaveArtifactParams,
-    ContextWriteId, ContextWriteParams, ErrorKind, HostUploadParams, InboxKind, InboxListParams,
-    MemoryDeleteParams, MemoryFile, MemoryKind, MemoryListParams, MemoryProposeParams,
-    MemoryReadParams, MemoryReadResult, MemoryScope, MemoryWriteParams, Orchestrator, Repo,
-    RepoAddParams, RepoId, RunId, ScopeId, TurnId,
+    AgentFileParams, AgentFileSide, AgentFileWriteParams, AgentListParams, AgentOutputItem,
+    AgentRun, AgentStatus, ContextAddFileParams, ContextListParams, ContextReadParams,
+    ContextRemoveFileParams, ContextSaveArtifactParams, ContextWriteId, ContextWriteParams,
+    ErrorKind, HostUploadParams, InboxKind, InboxListParams, MemoryDeleteParams, MemoryFile,
+    MemoryKind, MemoryListParams, MemoryProposeParams, MemoryReadParams, MemoryReadResult,
+    MemoryScope, MemoryWriteParams, Orchestrator, Repo, RepoAddParams, RepoId, RunId, ScopeId,
+    TurnId,
 };
 use plxd::backend::RunRequest;
 use plxd::backend::fake::Step;
 use serde_json::json;
 
 use crate::agents::{
-    Conn, Host, create, end_turn, fake, init, items, orchestrator_params, real_repo, send_params,
-    until, updated_to,
+    Conn, Host, create, decode_base64, end_turn, fake, init, items, orchestrator_params, real_repo,
+    send_params, until, updated_to,
 };
 use crate::mcp::{Mcp, mcp_command};
 use crate::orchestrator::{plan, roles, spawn};
@@ -386,6 +387,184 @@ async fn a_symlinked_source_is_never_saved_as_an_artifact() {
             .all(|file| !file.path.starts_with("artifacts/")),
         "{listed:?}"
     );
+    host.server.stop().await;
+}
+
+/// `present_files` for an orchestrator refuses each of `paths`, and says what to do instead.
+async fn refuses_to_show(boss: &mut Mcp, paths: &[String]) {
+    for path in paths {
+        let why = boss
+            .refused("present_files", json!({"paths": [path]}))
+            .await;
+        assert!(
+            why.contains(path) && why.contains("ask the thread that has it to call present_files"),
+            "{why}"
+        );
+    }
+}
+
+/// What `agent/file` answers for `path` in `run`'s files.
+async fn working(client: &mut Conn, run: RunId, path: &str) -> Result<Vec<u8>, ErrorObject> {
+    let params = AgentFileParams {
+        run_id: run,
+        path: path.to_owned(),
+        side: AgentFileSide::Working,
+        size_only: None,
+        offset: Some(0),
+        length: Some(1024),
+        hash: None,
+    };
+    let read = client.call::<AgentFile>(params).await?;
+    assert!(read.exists, "{path}");
+    Ok(decode_base64(&read.content.unwrap()))
+}
+
+/// An orchestrator shows what its threads presented, and a file of its own, as the copies saved in
+/// its shared context, which last past the worktrees they came from and a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_orchestrator_shows_its_threads_files_after_their_worktrees_are_gone() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (host, mut client, project, orchestrator) = orchestrator_with_orchestrator(&seen).await;
+    let child = spawn(&mut client, &orchestrator, "Take a screenshot.").await;
+    let folder = child_folder(&mut client, child).await;
+    std::fs::create_dir(folder.join("shots")).unwrap();
+    std::fs::write(folder.join("shots/after.png"), b"\x89PNG after").unwrap();
+    std::fs::write(folder.join("report.pdf"), b"%PDF-1.7").unwrap();
+    let mut worker = tools(&host, child).await;
+    let mut boss = tools(&host, orchestrator.id).await;
+
+    let listed = boss.request("tools/list", json!({})).await;
+    let tool = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "present_files")
+        .unwrap();
+    let description = tool["description"].as_str().unwrap();
+    assert!(description.contains("artifacts/<thread>/"), "{description}");
+
+    // Not presented yet, so not the orchestrator's to show.
+    let unpresented = folder.join("report.pdf").to_str().unwrap().to_owned();
+    refuses_to_show(&mut boss, &[unpresented]).await;
+
+    let made = json!({"paths": ["shots/after.png", "report.pdf"]});
+    worker.ok("present_files", made).await;
+    let context = host.dir.path().join("context").join(project.id.to_string());
+    let shot = format!("artifacts/{child}/shots/after.png");
+    let report = format!("artifacts/{child}/report.pdf");
+    // By its whole path, as `ls` in the shared context gives it, or its path there.
+    let whole = context.join(&shot).to_str().unwrap().to_owned();
+    let shown = boss
+        .ok("present_files", json!({"paths": [whole, report]}))
+        .await;
+    assert_eq!(
+        shown["presentedFiles"],
+        json!([
+            {"path": shot, "name": "after.png", "kind": "png"},
+            {"path": report, "name": "report.pdf", "kind": "pdf"},
+        ])
+    );
+
+    // A file of its own, whose worktree is cleaned before each of its CLI processes.
+    let own = host
+        .dir
+        .path()
+        .join("coordinators")
+        .join(project.id.to_string())
+        .join("chart.png");
+    std::fs::write(&own, b"\x89PNG chart").unwrap();
+    let shown = boss
+        .ok("present_files", json!({"paths": ["chart.png"]}))
+        .await;
+    let chart = format!("artifacts/{}/chart.png", orchestrator.id);
+    assert_eq!(shown["presentedFiles"][0]["path"], chart.as_str());
+
+    std::fs::remove_file(&own).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    drop((worker, boss, client));
+    let host = host
+        .restart(fake(vec![init("s-1"), end_turn("Done.")]))
+        .await;
+    let mut client = host.client().await;
+    for (path, bytes) in [
+        (&shot, &b"\x89PNG after"[..]),
+        (&report, b"%PDF-1.7"),
+        (&chart, b"\x89PNG chart"),
+    ] {
+        let read = working(&mut client, orchestrator.id, path).await;
+        assert_eq!(read.unwrap(), bytes, "{path}");
+    }
+    host.server.stop().await;
+}
+
+/// An orchestrator reaches its own `artifacts/` and its working folder, and nothing else: not the
+/// rest of its shared context, another orchestrator's files, or anything a symlink or `..` names.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_orchestrator_shows_no_file_outside_its_own() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (host, mut client, project, orchestrator) = orchestrator_with_orchestrator(&seen).await;
+    let outside = temp_dir();
+    std::fs::write(outside.path().join("secret.png"), b"secret").unwrap();
+    let other = create(&mut client, orchestrator_params(outside.path())).await;
+    let contexts = host.dir.path().join("context");
+    let context = contexts.join(project.id.to_string());
+    let others = contexts.join(other.id.to_string()).join("artifacts/t");
+    std::fs::create_dir_all(&others).unwrap();
+    std::fs::write(others.join("theirs.png"), b"theirs").unwrap();
+    std::fs::create_dir_all(context.join("artifacts/t")).unwrap();
+    std::fs::write(context.join("plan.md"), b"the plan").unwrap();
+    let link = std::os::unix::fs::symlink::<std::path::PathBuf, _>;
+    let planted = context.join("artifacts/t");
+    link(outside.path().join("secret.png"), planted.join("link.png")).unwrap();
+    link(outside.path().to_owned(), planted.join("linked")).unwrap();
+    link(others.join("theirs.png"), planted.join("theirs.png")).unwrap();
+    let own = host.dir.path().join("coordinators");
+    let own = own.join(project.id.to_string());
+    link(outside.path().join("secret.png"), own.join("own.png")).unwrap();
+
+    // Paths in its own files that lead out of them, which `agent/file` refuses too.
+    let climbing = [
+        "artifacts/t/link.png".to_owned(),
+        "artifacts/t/linked/secret.png".to_owned(),
+        "artifacts/t/theirs.png".to_owned(),
+        "artifacts/../plan.md".to_owned(),
+        format!("artifacts/../../{}/artifacts/t/theirs.png", other.id),
+        format!("../{}/artifacts/t/theirs.png", other.id),
+        "plan.md".to_owned(),
+        "own.png".to_owned(),
+    ];
+    for path in &climbing {
+        let read = working(&mut client, orchestrator.id, path).await;
+        assert_eq!(read.unwrap_err().code, INVALID_PARAMS, "{path}");
+    }
+    let whole = |path: std::path::PathBuf| path.to_str().unwrap().to_owned();
+    let mut boss = tools(&host, orchestrator.id).await;
+    refuses_to_show(&mut boss, &climbing).await;
+    refuses_to_show(
+        &mut boss,
+        &[
+            whole(outside.path().join("secret.png")),
+            whole(others.join("theirs.png")),
+            whole(context.join("plan.md")),
+            whole(planted.join("link.png")),
+            whole(planted.join("theirs.png")),
+            whole(planted.join("linked/secret.png")),
+            whole(own.join("own.png")),
+            "artifacts/t/missing.png".to_owned(),
+        ],
+    )
+    .await;
+
+    // Reading is all it gets there.
+    std::fs::write(planted.join("mine.png"), b"mine").unwrap();
+    let write = AgentFileWriteParams {
+        run_id: orchestrator.id,
+        path: "artifacts/t/mine.png".to_owned(),
+        content: "Y2hhbmdlZA==".to_owned(),
+        expected_sha256: None,
+    };
+    let refused = client.call::<AgentFileWrite>(write).await;
+    assert_eq!(refused.unwrap_err().code, INVALID_PARAMS);
     host.server.stop().await;
 }
 

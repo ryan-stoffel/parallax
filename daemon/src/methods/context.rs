@@ -124,7 +124,8 @@ const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// `context/saveArtifact`: copies `path` from an orchestrator child's working folder into the
 /// orchestrator's `artifacts/<run id>/<path>`, deleting the oldest artifacts first when the bulk
-/// folders would pass their cap, with a `needsYou` inbox item saying so.
+/// folders would pass their cap, with a `needsYou` inbox item saying so. An orchestrator's own file
+/// is copied the same way, from its worktree, which is made again for each CLI process.
 pub(crate) async fn save_artifact(
     context: &Context,
     params: ContextSaveArtifactParams,
@@ -133,9 +134,13 @@ pub(crate) async fn save_artifact(
     crate::worktree::validate_repo_path(&path).map_err(ErrorObject::invalid_params)?;
     let name = format!("artifacts/{run_id}/{path}");
     context::validate_relative_path(&name)?;
-    let project = orchestrator_of(context, run_id).await?;
+    let (project, orchestrator) = orchestrator_of(context, run_id).await?;
     let daemon = Arc::clone(&context.daemon);
-    let (root, _) = crate::agents::review::run_folder(&daemon, run_id).await?;
+    let root = if orchestrator {
+        daemon.agents.orchestrator_folder(project)
+    } else {
+        crate::agents::review::run_folder(&daemon, run_id).await?.0
+    };
     let (pruned, saved) = run_blocking(move || {
         let (source, metadata) = context::open_file(&root, &path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -279,8 +284,9 @@ pub(crate) async fn remove_file(
     list(context, ContextListParams { project }).await
 }
 
-/// The Orchestrator `run` is a child of, or `invalidParams` for a run in a repo entry.
-async fn orchestrator_of(context: &Context, run: RunId) -> Result<ScopeId, ErrorObject> {
+/// The Orchestrator `run` is in, and whether it is its orchestrator rather than a child, or
+/// `invalidParams` for a run in a repo entry.
+async fn orchestrator_of(context: &Context, run: RunId) -> Result<(ScopeId, bool), ErrorObject> {
     context
         .daemon
         .store
@@ -294,7 +300,9 @@ async fn orchestrator_of(context: &Context, run: RunId) -> Result<ScopeId, Error
                 .map_err(|error| store_error(&error))?
                 .is_some();
             match ScopeId::try_from(row.fields.project_id) {
-                Ok(project) if in_orchestrator => Ok(project),
+                Ok(project) if in_orchestrator => {
+                    Ok((project, row.fields.policy == crate::agents::NO_WRITE))
+                }
                 _ => Err(ErrorObject::invalid_params(format!(
                     "run {run} isn't in an orchestrator, so it has no artifacts"
                 ))),

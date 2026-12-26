@@ -197,6 +197,11 @@ impl Agents {
         self.worktrees.set_branch_prefix(prefix);
     }
 
+    /// The worktree `orchestrator`'s own CLI runs in, or its folder when it has no repo.
+    pub fn orchestrator_folder(&self, orchestrator: ScopeId) -> PathBuf {
+        self.worktrees.orchestrator_path(orchestrator)
+    }
+
     /// A runner that starts workers on `backends`, in worktrees `worktrees` makes.
     pub fn new(backends: BackendRegistry, worktrees: WorktreeManager) -> Self {
         Self {

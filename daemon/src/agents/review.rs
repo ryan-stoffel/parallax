@@ -7,7 +7,9 @@
 //! instead: its worktree, or a Current checkout thread's checkout. `agent/fileCreate`,
 //! `agent/fileRename`, and `agent/fileDelete` (PLX-590) change entries there, for the Files view.
 //! Each checks every folder on the way with `lstat`, so a symlink the agent leaves there can't
-//! point them outside the folder.
+//! point them outside the folder. For an orchestrator, whose own folder is made again for each CLI
+//! process, `agent/file`'s `working` side reads the files saved in its shared context's
+//! `artifacts/` instead ([`artifacts_root`]), which is what its chat shows.
 
 use std::io::{ErrorKind as IoErrorKind, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use super::{
     convert, no_worktree, run_accepted, run_not_found, store, store_error, worktree_failed,
 };
+use crate::context;
 use crate::server::Daemon;
 use crate::worktree::{ChangeStatus, MAX_BLOB_BYTES, validate_repo_path};
 
@@ -149,7 +152,10 @@ pub(crate) async fn file(
     }
     let slice = crate::methods::host::slice(offset, length)?;
     if side == AgentFileSide::Working {
-        let (root, _) = run_folder(daemon, run_id).await?;
+        let root = match artifacts_root(daemon, run_id, &path).await? {
+            Some(root) => root,
+            None => run_folder(daemon, run_id).await?.0,
+        };
         return read_working(&root, path, size_only, slice, hash).await;
     }
     if hash {
@@ -214,6 +220,52 @@ pub(crate) async fn file(
 /// The most entries one `agent/files` answer lists: names are at most 255 bytes, so this stays
 /// well inside 0007's 8 MiB frame.
 const MAX_ENTRIES: usize = 5000;
+
+/// The folder to read `path` from when run `id` is an orchestrator and `path` one of the files
+/// saved in its own shared context's `artifacts/` (PLX-941), which outlive the worktrees they came
+/// from: that context folder. `None` for any other run or path. Nothing else in the folder is
+/// served, and a symlink there, which a child can write, is refused.
+async fn artifacts_root(
+    daemon: &Arc<Daemon>,
+    id: RunId,
+    path: &str,
+) -> Result<Option<PathBuf>, ErrorObject> {
+    if !path.starts_with("artifacts/") {
+        return Ok(None);
+    }
+    let orchestrator = store(daemon, move |db| {
+        let row = db
+            .get_run(id.into())
+            .map_err(|error| store_error(&error))?
+            .ok_or_else(|| run_not_found(id))?;
+        let orchestrator = row.fields.policy == convert::NO_WRITE
+            && db
+                .get_orchestrator(row.fields.project_id)
+                .map_err(|error| store_error(&error))?
+                .is_some();
+        Ok(ScopeId::try_from(row.fields.project_id)
+            .ok()
+            .filter(|_| orchestrator))
+    })
+    .await?;
+    let Some(orchestrator) = orchestrator else {
+        return Ok(None);
+    };
+    let name = context::validate_relative_path(path)?.to_owned();
+    let root = daemon.data_dir.context_dir(orchestrator);
+    let dir = root.clone();
+    let opened = tokio::task::spawn_blocking(move || match context::open_file(&dir, &name) {
+        // Deleted to make room, say: the read answers that it's missing.
+        Err(error) if error.kind() != IoErrorKind::NotFound => {
+            Err(context::io_error(&name, &error))
+        }
+        _ => Ok(()),
+    });
+    opened.await.map_err(|error| {
+        ErrorObject::internal_error(format!("could not read {path}: {error}"))
+    })??;
+    Ok(Some(root))
+}
 
 /// The folder a run's files are read from, and the pinned git folder to read it with: its
 /// worktree, or for a Current checkout thread, its repo entry's checkout or the worktree it shares
