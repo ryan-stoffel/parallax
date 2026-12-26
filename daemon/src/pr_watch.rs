@@ -1149,7 +1149,7 @@ fn merge_news(
     let how = format!("{method:?}").to_lowercase();
     let short = |head: &str| head[..head.len().min(7)].to_owned();
     // Each count goes on only through the outcomes below that keep it.
-    let held = std::mem::take(&mut report.next.held);
+    let waited = std::mem::take(&mut report.next.held);
     let refusals = std::mem::take(&mut report.next.refusals);
     match outcome {
         Merging::Merged(head) => {
@@ -1201,9 +1201,9 @@ fn merge_news(
         }
         Merging::Deciding => {
             report.next.refusals = refusals;
-            if held < HOLDS {
+            if waited < HOLDS {
                 if hold_passed(report) {
-                    report.next.held = held + 1;
+                    report.next.held = waited + 1;
                 }
             } else if !report.changes.is_empty() {
                 report.changes.push(Change::Merge(format!(
