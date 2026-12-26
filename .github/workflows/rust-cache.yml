@@ -215,3 +215,45 @@ jobs:
       - name: Download and verify the model
         if: steps.cache.outputs.cache-hit != 'true'
         run: node apps/desktop/scripts/voice-assets.mjs
+
+  # The Gradle and C++ caches ci.yml's android job restores (PLX-1819), from the build that job runs. A
+  # push that hits the saved key builds nothing.
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The path and key ci.yml restores with. A cache is found only by the same list of paths.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cache/ccache
+          key: gradle-android-${{ hashFiles('apps/mobile/pnpm-lock.yaml', 'apps/mobile/plugins/withAndroidMinSdk.js', 'apps/mobile/modules/*/android/build.gradle', 'scripts/ci/android-build', 'scripts/ci/android-ccache') }}
+          lookup-only: true
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          corepack enable
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          scripts/ci/android-build
+
+      # Gradle's transforms, such as the libraries it unpacks, are a third of the cache, and a build
+      # makes them again in about 20 seconds.
+      - name: Leave out what Gradle can make again
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf ~/.gradle/caches/*/transforms
