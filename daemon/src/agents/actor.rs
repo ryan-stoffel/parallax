@@ -1295,7 +1295,8 @@ impl Actor {
             return Ok(());
         }
         let (repo, old) = (PathBuf::from(&worktree.repo_path), worktree.branch.clone());
-        self.wait_for_status().await;
+        // It doesn't wait for a git status (PLX-1898): it changes no file, and often comes as a new
+        // thread's first output is due. A status it races can be wrong until the next one.
         let renamed = self
             .daemon
             .agents
