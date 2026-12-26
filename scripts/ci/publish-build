@@ -24,7 +24,7 @@ files=()
 for f in parallax-*; do [ -f "$f" ] && files+=("$f"); done
 if [ ${#files[@]} = 0 ]; then echo "publish-build: no installer in $PWD" >&2; exit 1; fi
 # Both Windows builds write <channel>.yml. Each attaches its own as <channel>-win-<arch>.yml, which
-# no updater reads, and release.yml's finish job joins the two from the release into <channel>.yml.
+# no updater reads, and publish-windows-update joins the two from the release into <channel>.yml.
 if [ -f "$CHANNEL.yml" ]; then
   # The installer's name starts with its version; plxd's own exe, parallax-plxd-*, doesn't.
   exe=(parallax-[0-9]*-win-*.exe)

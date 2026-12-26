@@ -241,3 +241,46 @@ test("split roles reject account collisions and a different host before starting
     assert.match(checks.at(-1).detail, /must be empty|specified online probe host/);
   }
 });
+
+test("--files leaves the release's files for later, or checks them alone and names what's missing", async () => {
+  const main = [
+    section("async function checkAssets(release)", "/** Runs relay-objects.mjs"),
+    section('if (options.files !== "only") {', "\nconst signedIn"),
+  ].join("\n");
+  const apps = ["mac-arm64.dmg", "mac-arm64.zip", "win-x64.exe", "win-arm64.exe", "linux-x86_64.AppImage", "linux-arm64.AppImage"];
+  const plxds = ["mac-arm64", "linux-x64", "linux-arm64", "win-x64.exe", "win-arm64.exe"];
+  const all = [
+    ...apps.map((file) => `parallax-1-nightly-${file}`),
+    ...plxds.map((file) => `parallax-plxd-1-nightly-${file}`),
+    ...["nightly.yml", "nightly-mac.yml", "nightly-linux.yml", "nightly-linux-arm64.yml", "SHA256SUMS"],
+  ];
+  const building = all.filter((name) => !name.includes("win") && name !== "nightly.yml" && name !== "SHA256SUMS");
+  for (const { files, names, checked, exit, notes } of [
+    { files: "now", names: all, checked: ["TLS", "Route", "Release", "Release", "Release"] },
+    { files: "later", names: building, checked: ["TLS", "Route", "Release"] },
+    { files: "only", names: all, checked: ["Release", "Release", "Release"], exit: 0, notes: "" },
+    { files: "only", names: building, checked: ["Release", "Release", "Release"], exit: 1, notes:
+      "\n**Release check: FAILED** ([run](https://github.com/o/r/actions/runs/7))\n\n- Failed: Release: every installer and update file is published: " +
+      "v1-nightly lacks parallax-1-nightly-win-x64.exe, parallax-1-nightly-win-arm64.exe, parallax-plxd-1-nightly-win-x64.exe, " +
+      "parallax-plxd-1-nightly-win-arm64.exe, nightly.yml, SHA256SUMS\n" },
+  ]) {
+    const checks = [], written = new Map();
+    let exited, asked = 0;
+    const release = { tag_name: "v1-nightly", assets: names.map((name) => ({ name, browser_download_url: name })) };
+    const context = vm.createContext({
+      checks, options: { files, tag: "v1-nightly", out: "proof" }, relay: "https://relay.invalid", URL, AbortSignal,
+      checkTls: async () => "", checkRoutes: () => context.check("Route: one", async () => ""),
+      // The first answer for a release published seconds ago is "not found".
+      findRelease: async () => { if (asked++ === 0) throw new Error("GitHub answered 404"); return release; },
+      sleep: async () => {}, fetch: async () => ({ ok: true, text: async () => "version: 1-nightly\n" }),
+      process: { env: { GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "7" }, exit: (code) => (exited = code) },
+      console: { log() {} }, clean: String, join: (...parts) => parts.join("/"), mkdirSync() {},
+      writeFileSync: (path, data) => written.set(path, data),
+    });
+    await vm.runInContext(`${helpers}\nlet release;\n(async () => { ${main} })()`, context);
+    assert.deepEqual(checks.map(({ name }) => name.split(":")[0]), checked);
+    assert.equal(asked, 2);
+    assert.equal(exited, exit);
+    assert.deepEqual([...written], exit === undefined ? [] : [["proof/release-files-notes.md", notes]]);
+  }
+});

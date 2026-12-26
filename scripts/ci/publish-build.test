@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Exercises scripts/ci/publish-build and finish-release, through gh-retry, against a fake gh. No
-# network.
+# Exercises scripts/ci/publish-build, publish-windows-update, finish-release, and publish-aur's
+# refusal, through gh-retry, against a fake gh. No network.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -8,13 +8,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # publish-build finds the release folder from its own path, so it runs from a copy of the layout.
-mkdir -p "$work/bin" "$work/repo/scripts/ci" "$work/repo/apps/desktop/release"
-cp "$root/scripts/ci/publish-build" "$root/scripts/ci/finish-release" "$root/scripts/ci/gh-retry" "$work/repo/scripts/ci/"
+mkdir -p "$work/bin" "$work/repo/scripts/ci" "$work/repo/packaging/aur" "$work/repo/apps/desktop/release"
+cp "$root/scripts/ci/"{publish-build,publish-windows-update,finish-release,publish-aur,gh-retry} "$work/repo/scripts/ci/"
+cp "$root/packaging/aur/PKGBUILD" "$work/repo/packaging/aur/"
 touch "$work/repo/apps/desktop/release/"{parallax-1-mac-arm64.dmg,parallax-1-mac-arm64.zip,nightly-mac.yml}
 
-# Logs each call. The fail file holds a pattern and how many matching calls still fail. A failed
-# download leaves a cut-off file, as real gh does, and any other failure prints an error's body to
-# stdout, as gh api does. A download refuses a file that exists unless it has --clobber.
+# Logs each call and keeps what's uploaded. The fail file holds a pattern and how many matching calls
+# still fail. A failed download leaves a cut-off file, as real gh does, and any other failure prints
+# an error's body to stdout, as gh api does. A download refuses a file that exists unless it has
+# --clobber.
 cat > "$work/bin/gh" << 'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
@@ -37,31 +39,34 @@ if [ "$1 $2" = "release download" ]; then
 fi
 if failing; then echo '{"message":"Server Error"}'; echo "HTTP 500" >&2; exit 1; fi
 case "$1 $2" in
-  "release view") if [ -n "${FAKE_ASSETS:-}" ]; then printf '%s\n' $FAKE_ASSETS; fi ;;
-  "release upload") if [ "$(basename "$4")" = SHA256SUMS ]; then cp "$4" "$SUMS_COPY"; fi ;;
-  "api "*) printf 'sha256:aaa nightly-win-arm64.yml\nsha256:bbb nightly-win-x64.yml\n' ;;
+  "release upload") cp "$4" "$UPLOADS/" ;;
+  "api "*) echo "$FAKE_API" ;;
 esac
 FAKE
 chmod +x "$work/bin/gh"
 
 export PATH="$work/bin:$PATH" TAG=v1-nightly CHANNEL=nightly GH_RETRY_WAITS="0 0 0" GH_REPO=ryan-stoffel/parallax
-export GH_LOG=$work/log FAIL_FILE=$work/fail SUMS_COPY=$work/sums
+export GH_LOG=$work/log FAIL_FILE=$work/fail UPLOADS=$work/uploads
 
-# Runs one script, with the given calls failing, and sets STATUS and CALLS.
+# Runs one script, with the given calls failing, and sets STATUS, CALLS, and OUTPUT.
 run() {
   local script=$1
   shift
-  rm -f "$GH_LOG" "$FAIL_FILE" "$SUMS_COPY"
+  rm -rf "$GH_LOG" "$FAIL_FILE" "$UPLOADS"
+  mkdir "$UPLOADS"
   if [ $# -gt 0 ]; then echo "$1 $2" > "$FAIL_FILE"; fi
   set +e
-  "$work/repo/scripts/ci/$script" > /dev/null 2>&1
+  OUTPUT=$("$work/repo/scripts/ci/$script" 2>&1)
   STATUS=$?
   set -e
   CALLS=$(cat "$GH_LOG")
 }
 
 publish() { run publish-build "$@"; }
-finish() { ALL_BUILT=true FAKE_ASSETS="nightly-win-x64.yml nightly-win-arm64.yml ${WEB_ASSET-parallax-web-1-nightly.sha256}" run finish-release "$@"; }
+windows() { run publish-windows-update "$@"; }
+# The release's files and their digests, as finish-release's jq prints them.
+attached=$'sha256:aaa nightly.yml\nsha256:bbb parallax-web-1-nightly.sha256'
+finish() { FAKE_API=${ATTACHED-$attached} run finish-release "$@"; }
 
 expect_calls() {
   local want=$1 got
@@ -100,23 +105,43 @@ expect_calls 4 "mac-arm64.zip --clobber"
 expect_calls 0 "nightly-mac.yml"
 expect_calls 0 "release edit"
 
+# A download is cut off: the retry replaces what it left, and the Windows update lists both arches.
+windows "nightly-win-x64.yml" 1
+expect_status 0
+expect_calls 2 "--pattern nightly-win-x64.yml"
+expect_calls 1 "nightly.yml --clobber"
+[ "$(grep url: "$UPLOADS/nightly.yml")" = $'- url: nightly-win-x64.yml\n- url: nightly-win-arm64.yml' ] \
+  || { echo "the Windows update doesn't list both arches"; cat "$UPLOADS/nightly.yml"; exit 1; }
+
+# One arch's metadata never comes: no Windows update, which would name the other arch alone.
+for arch in x64 arm64; do
+  windows "nightly-win-$arch.yml" 99
+  expect_status 1
+  expect_calls 0 "release upload"
+done
+
 # gh api answers a 500 once: its error body stays out of SHA256SUMS, and the retry's answer goes in,
 # followed by the hosted client's files from its manifest.
 finish "releases/tags" 1
 expect_status 0
 expect_calls 2 "releases/tags"
-[ "$(cat "$SUMS_COPY")" = "$(printf 'aaa  nightly-win-arm64.yml\nbbb  nightly-win-x64.yml\n%064d  web/dist/index.html\n%064d  web/dist/assets/app.js' 1 2)" ] \
-  || { echo "wrong SHA256SUMS"; cat "$SUMS_COPY"; exit 1; }
+[ "$(cat "$UPLOADS/SHA256SUMS")" = "$(printf 'aaa  nightly.yml\nbbb  parallax-web-1-nightly.sha256\n%064d  web/dist/index.html\n%064d  web/dist/assets/app.js' 1 2)" ] \
+  || { echo "wrong SHA256SUMS"; cat "$UPLOADS/SHA256SUMS"; exit 1; }
 
-# A release without the hosted client's manifest gets no SHA256SUMS.
-WEB_ASSET='' finish
+# A release without the hosted client's manifest, without the Windows update, or with a file GitHub
+# has no digest for gets no SHA256SUMS.
+for incomplete in "${attached%$'\n'*}" "${attached#*$'\n'}" "$attached"$'\nnone parallax-1.dmg'; do
+  ATTACHED=$incomplete finish
+  expect_status 1
+  expect_calls 0 "release upload"
+done
+
+# GitHub answers a 500 once, then a release without both AppImages: the AUR's job fails and leaves
+# the AUR alone.
+FAKE_API='{"assets": [{"name": "parallax-1-nightly-linux-x86_64.AppImage", "digest": "sha256:aaa"}]}' \
+  run publish-aur "releases/tags" 1
 expect_status 1
-expect_calls 0 "/SHA256SUMS --clobber"
-
-# A download is cut off: the retry replaces what it left.
-finish "nightly-win-x64.yml" 1
-expect_status 0
-expect_calls 2 "--pattern nightly-win-x64.yml"
-expect_calls 1 "/SHA256SUMS --clobber"
+expect_calls 2 "releases/tags"
+[[ $OUTPUT == *"missing a Linux AppImage"* ]] || { echo "publish-aur failed on something else"; echo "$OUTPUT"; exit 1; }
 
 echo "publish-build.test: ok"
