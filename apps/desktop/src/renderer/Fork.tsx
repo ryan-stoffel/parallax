@@ -14,6 +14,13 @@ import { Menu, menuItem } from "./ui";
 
 export { forkError };
 
+const refused = (failed: RpcError, run: AgentRun) =>
+  notify({
+    tone: "error",
+    title: t("Couldn't fork the thread"),
+    body: forkError(failed, isRunning(run.status)),
+  });
+
 /**
  * Fork's menu (0050): keep the thread's model, or pick another of the host's, which may be another
  * provider's. Choosing one calls `onFork`, which opens the fork, and the menu shows plxd's refusal
@@ -56,12 +63,7 @@ export function ForkMenu({
     const failed = await onFork(choice);
     setBusy(false);
     menu.current?.hidePopover();
-    if (failed)
-      notify({
-        tone: "error",
-        title: t("Couldn't fork the thread"),
-        body: forkError(failed, isRunning(run.status)),
-      });
+    if (failed) refused(failed, run);
   };
 
   return (
@@ -135,9 +137,11 @@ export interface ForkTarget {
   hostId: string;
   run: AgentRun;
   onFork: (turnId: string, choice: ForkChoice) => Promise<RpcError | undefined>;
+  /** An orchestrator's keeps its model, so there's nothing to choose. */
+  asIs?: boolean;
 }
 
-/** Set by a thread's chat, so its messages offer Fork; an orchestrator's chats leave it unset. */
+/** Set by a chat that forks, so its messages offer it. */
 export const ForkContext = createContext<ForkTarget | undefined>(undefined);
 
 /**
@@ -147,25 +151,36 @@ export const ForkContext = createContext<ForkTarget | undefined>(undefined);
 export function ForkButton({ turnId }: { turnId?: string }) {
   const target = useContext(ForkContext);
   const id = useId();
+  const [busy, setBusy] = useState(false);
   if (!target) return null;
+  const { run, onFork, asIs } = target;
+  const forkNow = async () => {
+    setBusy(true);
+    const failed = await onFork(turnId ?? run.id, {});
+    setBusy(false);
+    if (failed) refused(failed, run);
+  };
   return (
     <>
       <button
         type="button"
         aria-label={t("Fork from here")}
         title={t("Fork from here")}
-        popoverTarget={id}
+        disabled={busy}
+        {...(asIs ? { onClick: () => void forkNow() } : { popoverTarget: id })}
         className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground [&_svg]:size-3.5"
       >
         <GitFork />
       </button>
-      <ForkMenu
-        id={id}
-        hostId={target.hostId}
-        run={target.run}
-        onFork={(choice) => target.onFork(turnId ?? target.run.id, choice)}
-        align="end"
-      />
+      {!asIs && (
+        <ForkMenu
+          id={id}
+          hostId={target.hostId}
+          run={run}
+          onFork={(choice) => onFork(turnId ?? run.id, choice)}
+          align="end"
+        />
+      )}
     </>
   );
 }

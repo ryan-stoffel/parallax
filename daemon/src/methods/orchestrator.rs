@@ -16,13 +16,17 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    AgentRunResult, ChosenIcon, ErrorKind, InboxKind, OrchestratorAutonomy,
+    AccountChoice, AgentEffort, AgentRunResult, ChosenIcon, ErrorKind, InboxKind,
+    OrchestratorAdoptParams, OrchestratorAdoptResult, OrchestratorAutonomy,
     OrchestratorCreateParams, OrchestratorCreateResult, OrchestratorDeleteParams,
-    OrchestratorDeleteResult, OrchestratorFreshParams, OrchestratorFromThreadsParams,
-    OrchestratorFromThreadsResult, OrchestratorListParams, OrchestratorListResult,
-    OrchestratorPermission, OrchestratorStartParams, OrchestratorUpdateParams,
-    OrchestratorUpdateResult, ParallaxEvent, Role, RoleModel, RunId, ScopeId,
+    OrchestratorDeleteResult, OrchestratorForkParams, OrchestratorForkResult,
+    OrchestratorFreshParams, OrchestratorFromThreadsParams, OrchestratorFromThreadsResult,
+    OrchestratorListParams, OrchestratorListResult, OrchestratorPermission,
+    OrchestratorReleaseParams, OrchestratorReleaseResult, OrchestratorStartParams,
+    OrchestratorUpdateParams, OrchestratorUpdateResult, ParallaxEvent, Role, RoleModel, RunId,
+    ScopeId,
 };
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -182,23 +186,12 @@ pub(crate) async fn from_threads(
         threads,
         account,
     } = params;
-    if threads.is_empty() {
-        return Err(ErrorObject::invalid_params(
-            "threads must name at least one thread",
-        ));
-    }
-    if threads.iter().collect::<HashSet<_>>().len() != threads.len() {
-        return Err(ErrorObject::invalid_params(
-            "threads must not name a thread twice",
-        ));
-    }
     let (repo_path, backends) = threads_repo(context, id, threads.clone()).await?;
-    for (thread, backend) in backends {
-        agents::fits_mode(&context.daemon, &backend, permission).map_err(|mut error| {
-            error.message = format!("thread {thread}: {}", error.message);
-            error
-        })?;
-    }
+    fits(context, &backends, permission)?;
+    let (account, model, effort) = match account {
+        Some(account) => (Some(account), None, None),
+        None => as_first(context, &threads).await?,
+    };
     let (mut created, existed) = create_or_get(
         context,
         OrchestratorCreateParams {
@@ -217,8 +210,8 @@ pub(crate) async fn from_threads(
         run_id,
         prompt: orchestrator::from_threads_prompt(&threads),
         account,
-        model: None,
-        effort: None,
+        model,
+        effort,
         permission: None,
         images: Vec::new(),
         approvals: true,
@@ -248,6 +241,392 @@ pub(crate) async fn from_threads(
     })
 }
 
+/// What an orchestrator made of `threads` runs on when nobody named an account and the
+/// orchestrator role has no default: what the first of them does (0114).
+async fn as_first(
+    context: &Context,
+    threads: &[RunId],
+) -> Result<(Option<AccountChoice>, Option<String>, Option<AgentEffort>), ErrorObject> {
+    let first = threads.first().copied();
+    context
+        .daemon
+        .reader
+        .run(&context.cancel, move |db| {
+            let error = |e| store_error(&e);
+            let has_default = db
+                .get_role_default(store::role_text(Role::Orchestrator))
+                .map_err(error)?
+                .is_some();
+            let Some(first) = first.filter(|_| !has_default) else {
+                return Ok((None, None, None));
+            };
+            let run = db.get_run(first.into()).map_err(error)?;
+            Ok(run.map_or((None, None, None), |run| {
+                (
+                    Some(agents::session_account(&run.state.account_id)),
+                    run.fields.model,
+                    run.fields
+                        .effort
+                        .as_deref()
+                        .and_then(agents::convert::option_value),
+                )
+            }))
+        })
+        .await
+}
+
+/// `orchestrator/adopt` (0114): see [`OrchestratorAdoptParams`]. The moves are detached from the
+/// request, as `orchestrator/fromThreads`' are, and each is idempotent.
+pub(crate) async fn adopt(
+    context: &Context,
+    params: OrchestratorAdoptParams,
+) -> Result<OrchestratorAdoptResult, ErrorObject> {
+    let OrchestratorAdoptParams {
+        orchestrator: id,
+        threads,
+        quiet,
+    } = params;
+    let row = orchestrator_row(context, id).await?;
+    let run = orchestrator_run(context, id).await?;
+    let (repo_path, backends) = threads_repo(context, id, threads.clone()).await?;
+    if row.repo_path.as_deref() != Some(repo_path.as_str()) {
+        return Err(ErrorObject::invalid_params(format!(
+            "the threads are on {repo_path}, and the orchestrator is on {}",
+            row.repo_path.as_deref().unwrap_or("no repository")
+        )));
+    }
+    fits(
+        context,
+        &backends,
+        store::orchestrator_permission(&row.permission),
+    )?;
+    let quiet = quiet.unwrap_or_default();
+    let adopted = context
+        .detached(move |daemon| async move {
+            let mut adopted = Vec::new();
+            for thread in threads {
+                if scope_of(&daemon, thread).await? == Uuid::from(id) {
+                    continue;
+                }
+                agents::join(&daemon, thread, id, run).await?;
+                adopted.push(thread);
+            }
+            if !quiet && !adopted.is_empty() {
+                let lines = thread_lines(&daemon, adopted.clone()).await?;
+                agents::wake::notify(&daemon, run.into(), orchestrator::adopted_line(&lines));
+            }
+            Ok(adopted)
+        })
+        .await?;
+    Ok(OrchestratorAdoptResult { adopted })
+}
+
+/// `orchestrator/release` (0114): see [`OrchestratorReleaseParams`].
+pub(crate) async fn release(
+    context: &Context,
+    params: OrchestratorReleaseParams,
+) -> Result<OrchestratorReleaseResult, ErrorObject> {
+    let OrchestratorReleaseParams {
+        orchestrator: id,
+        threads,
+        quiet,
+    } = params;
+    let run = orchestrator_run(context, id).await?;
+    let mine = context
+        .daemon
+        .store
+        .run(&context.cancel, move |db| {
+            let error = |e| store_error(&e);
+            let mut mine = Vec::new();
+            for thread in threads {
+                let row = db
+                    .get_run(thread.into())
+                    .map_err(error)?
+                    .ok_or_else(|| agents::run_not_found(thread))?;
+                if row.fields.project_id != Uuid::from(id) || mine.contains(&thread) {
+                    continue;
+                }
+                let entry = match db.get_thread(thread.into()).map_err(error)? {
+                    Some(row) => db.get_repo(row.repo_id).map_err(error)?,
+                    None => None,
+                };
+                if entry.is_none() {
+                    return Err(ErrorObject::invalid_params(format!(
+                        "thread {thread} was started in the orchestrator, so it has nowhere to go back to"
+                    )));
+                }
+                if db
+                    .landing(thread.into())
+                    .map_err(error)?
+                    .is_some_and(|landing| landing.status == "queued" || landing.status == "waiting")
+                {
+                    return Err(ErrorObject::invalid_params(format!(
+                        "thread {thread} is queued to land"
+                    )));
+                }
+                mine.push(thread);
+            }
+            Ok(mine)
+        })
+        .await?;
+    let quiet = quiet.unwrap_or_default();
+    let released = context
+        .detached(move |daemon| async move {
+            for thread in &mine {
+                agents::leave(&daemon, *thread).await?;
+            }
+            if !quiet && !mine.is_empty() {
+                let lines = thread_lines(&daemon, mine.clone()).await?;
+                agents::wake::notify(&daemon, run.into(), orchestrator::released_line(&lines));
+            }
+            Ok(mine)
+        })
+        .await?;
+    Ok(OrchestratorReleaseResult { released })
+}
+
+/// `orchestrator/fork` (0114): see [`OrchestratorForkParams`]. The copy and the moves are detached
+/// from the request, and each step is idempotent, so a retry finishes what a failed request left.
+pub(crate) async fn fork(
+    context: &Context,
+    params: OrchestratorForkParams,
+) -> Result<OrchestratorForkResult, ErrorObject> {
+    let OrchestratorForkParams {
+        id,
+        run_id,
+        name,
+        source,
+        turn_id,
+        threads,
+        permission,
+    } = params;
+    let (run, from, home) = fork_source(context, source).await?;
+    let permission = permission
+        .or_else(|| {
+            from.as_ref()
+                .map(|row| store::orchestrator_permission(&row.permission))
+        })
+        .unwrap_or(OrchestratorPermission::Auto);
+    // The thread taken over from goes along when it can. One in the user's checkout, or with no
+    // repository, stays where it is.
+    let mut threads = threads;
+    let own = [source];
+    if threads.contains(&source) && threads_repo(context, id, own.to_vec()).await.is_err() {
+        threads.retain(|thread| *thread != source);
+    }
+    let mut backends = vec![(source, run.fields.backend.clone())];
+    let mut repo_path = home;
+    if !threads.is_empty() {
+        let (path, others) = threads_repo(context, id, threads.clone()).await?;
+        if from.is_some() && repo_path.as_deref() != Some(path.as_str()) {
+            return Err(ErrorObject::invalid_params(format!(
+                "the threads are on {path}, and the orchestrator is on another repository"
+            )));
+        }
+        repo_path = Some(path);
+        backends.extend(others);
+    }
+    fits(context, &backends, permission)?;
+    let conversation = crate::threads::conversation(&context.daemon, source, turn_id).await?;
+    let copied = from.as_ref().and_then(|row| ScopeId::try_from(row.id).ok());
+    let icon = from
+        .as_ref()
+        .and_then(|row| row.icon.clone())
+        .map(store::protocol_icon);
+    let (mut created, existed) = create_or_get(
+        context,
+        OrchestratorCreateParams {
+            id,
+            name,
+            repo_path,
+            icon,
+            permission: Some(permission),
+            autonomy: from
+                .as_ref()
+                .map(|row| store::orchestrator_autonomy(&row.autonomy)),
+            base_branch: from.and_then(|row| row.base_branch),
+        },
+    )
+    .await?;
+    let run = context
+        .detached(move |daemon| async move {
+            if let Some(copied) = copied {
+                copy_given(&daemon, copied, id).await;
+            }
+            let run = match orchestrator::continued(&daemon, id, run_id, run, conversation).await {
+                Ok(run) => run,
+                Err(error) => {
+                    if !existed && let Err(error) = remove(Arc::clone(&daemon), id, None).await {
+                        warn!(orchestrator = %id, %error, "could not remove the orchestrator its run wasn't made in");
+                    }
+                    return Err(error);
+                }
+            };
+            let mut moved = Vec::new();
+            for thread in &threads {
+                if scope_of(&daemon, *thread).await? != Uuid::from(id) {
+                    agents::join(&daemon, *thread, id, run_id).await?;
+                    moved.push(*thread);
+                }
+            }
+            // A copy of an orchestrator waits for the user. One that takes over says so.
+            if copied.is_none() && (!existed || !moved.is_empty()) {
+                let lines = thread_lines(&daemon, moved).await?;
+                let line = orchestrator::took_over_line(source, &lines);
+                agents::wake::notify(&daemon, run_id.into(), line);
+            }
+            Ok(run)
+        })
+        .await?;
+    created.orchestrator.run = Some(run_id);
+    Ok(OrchestratorForkResult {
+        orchestrator: created.orchestrator,
+        run,
+    })
+}
+
+/// What `orchestrator/fork` copies from thread `source`: its run, its orchestrator when it is one's
+/// run, and the path of the repository it is on, unless that is the scratch one.
+async fn fork_source(
+    context: &Context,
+    source: RunId,
+) -> Result<
+    (
+        parallax_store::Run,
+        Option<parallax_store::Orchestrator>,
+        Option<String>,
+    ),
+    ErrorObject,
+> {
+    context
+        .daemon
+        .reader
+        .run(&context.cancel, move |db| {
+            let error = |e| store_error(&e);
+            let not_found = || {
+                ErrorObject::parallax(
+                    ErrorKind::ThreadNotFound,
+                    format!("no thread has run id {source}"),
+                )
+            };
+            let run = db
+                .get_run(source.into())
+                .map_err(error)?
+                .ok_or_else(not_found)?;
+            let thread = db
+                .get_thread(source.into())
+                .map_err(error)?
+                .ok_or_else(not_found)?;
+            if run.fields.policy == agents::NO_WRITE {
+                let row = db
+                    .get_orchestrator(run.fields.project_id)
+                    .map_err(error)?
+                    .ok_or_else(not_found)?;
+                let path = row.repo_path.clone();
+                return Ok((run, Some(row), path));
+            }
+            let path = match db.get_repo(thread.repo_id).map_err(error)? {
+                Some(entry) => (!entry.fields.scratch).then_some(entry.fields.path),
+                None => db
+                    .get_orchestrator(thread.repo_id)
+                    .map_err(error)?
+                    .and_then(|row| row.repo_path),
+            };
+            Ok((run, None, path))
+        })
+        .await
+}
+
+/// Copies the instructions and brief the user gave orchestrator `from` to `to`, which has none yet.
+/// Best effort: the settings are there to write them again.
+async fn copy_given(daemon: &Daemon, from: ScopeId, to: ScopeId) {
+    let (from, to) = (
+        daemon.data_dir.context_dir(from),
+        daemon.data_dir.context_dir(to),
+    );
+    let copied = tokio::task::spawn_blocking(move || {
+        for name in [crate::context::memory::INSTRUCTIONS, "brief.md"] {
+            let (source, target) = (from.join(name), to.join(name));
+            if source.is_file() && !target.exists() {
+                std::fs::copy(source, target)?;
+            }
+        }
+        Ok::<_, std::io::Error>(())
+    })
+    .await;
+    if let Ok(Err(error)) = copied {
+        warn!(%error, "could not copy an orchestrator's instructions");
+    }
+}
+
+/// Fails unless each of `backends`' kinds runs in an orchestrator in `permission`.
+fn fits(
+    context: &Context,
+    backends: &[(RunId, String)],
+    permission: OrchestratorPermission,
+) -> Result<(), ErrorObject> {
+    for (thread, backend) in backends {
+        agents::fits_mode(&context.daemon, backend, permission).map_err(|mut error| {
+            error.message = format!("thread {thread}: {}", error.message);
+            error
+        })?;
+    }
+    Ok(())
+}
+
+/// Orchestrator `id`'s run, or `runNotFound` before it has one.
+async fn orchestrator_run(context: &Context, id: ScopeId) -> Result<RunId, ErrorObject> {
+    context
+        .daemon
+        .reader
+        .run(&context.cancel, move |db| {
+            orchestrator::orchestrator_of(db, id.into())?.ok_or_else(|| {
+                ErrorObject::parallax(
+                    ErrorKind::RunNotFound,
+                    format!("orchestrator {id} has no run"),
+                )
+            })
+        })
+        .await
+}
+
+/// The scope thread `run`'s run is in: a repo entry or an orchestrator.
+async fn scope_of(daemon: &Daemon, run: RunId) -> Result<Uuid, ErrorObject> {
+    daemon
+        .store
+        .run(&CancellationToken::new(), move |db| {
+            db.get_run(run.into())
+                .map_err(|error| store_error(&error))?
+                .map(|row| row.fields.project_id)
+                .ok_or_else(|| agents::run_not_found(run))
+        })
+        .await
+}
+
+/// A line for each of `threads`, as an orchestrator's wake-up names them: its run id, title or
+/// task, and status.
+async fn thread_lines(daemon: &Daemon, threads: Vec<RunId>) -> Result<Vec<String>, ErrorObject> {
+    daemon
+        .store
+        .run(&CancellationToken::new(), move |db| {
+            let error = |e| store_error(&e);
+            let mut lines = Vec::new();
+            for thread in threads {
+                let Some(run) = db.get_run(thread.into()).map_err(error)? else {
+                    continue;
+                };
+                let title = db
+                    .get_thread(thread.into())
+                    .map_err(error)?
+                    .and_then(|row| row.fields.title)
+                    .unwrap_or_else(|| agents::wake::task(&run.fields.prompt));
+                lines.push(format!("  - Run {thread} ({title}): {}.", run.state.status));
+            }
+            Ok(lines)
+        })
+        .await
+}
+
 /// The path of the repository `threads` are all on, with each thread's backend, or why they can't
 /// make Orchestrator `orchestrator`: each must be a thread on a repo entry, not the scratch one,
 /// with a worktree of its own, and in no orchestrator but this one, which a retry finds them in.
@@ -257,6 +636,16 @@ async fn threads_repo(
     orchestrator: ScopeId,
     threads: Vec<RunId>,
 ) -> Result<(String, Vec<(RunId, String)>), ErrorObject> {
+    if threads.is_empty() {
+        return Err(ErrorObject::invalid_params(
+            "threads must name at least one thread",
+        ));
+    }
+    if threads.iter().collect::<HashSet<_>>().len() != threads.len() {
+        return Err(ErrorObject::invalid_params(
+            "threads must not name a thread twice",
+        ));
+    }
     context
         .daemon
         .store

@@ -171,6 +171,7 @@ import { ProjectCard } from "./ProjectsPage";
 import { projectChoices, ProjectPicker } from "./ThreadProjectMenu";
 import { projectEntries, useProjectsOn, type ProjectEntry } from "./projectList";
 import { stored } from "./stored";
+import { makingHere, useMade } from "./orchestratorMade";
 
 import { useFlip } from "./flip";
 import { draggedThread, dragThread } from "./threadDrag";
@@ -1604,33 +1605,29 @@ export function ThreadList({
   };
   draggedCount.current = (key) => carried(key).length;
   // One an agent made lands with the same pulse, scrolled into view (0114).
-  useEffect(() => {
-    const made = (e: Event) => {
-      const { orchestrator } = (e as CustomEvent<{ orchestrator: string }>).detail;
-      const key = `${host.id}/${orchestrator}`;
-      setTook(key);
-      window.setTimeout(() => setTook((k) => (k === key ? undefined : k)), 900);
-      requestAnimationFrame(() =>
-        document
-          .querySelector(`#sidebar [data-flip="${key}"]`)
-          ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
-      );
-    };
-    window.addEventListener("parallax:orchestrator-made", made);
-    return () => window.removeEventListener("parallax:orchestrator-made", made);
-  }, [host.id]);
+  useMade(({ orchestrator }) => {
+    const key = `${host.id}/${orchestrator}`;
+    setTook(key);
+    window.setTimeout(() => setTook((k) => (k === key ? undefined : k)), 900);
+    requestAnimationFrame(() =>
+      document
+        .querySelector(`#sidebar [data-flip="${key}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+    );
+  });
   const handing = moving && canHand(moving) ? carried(movingKey!) : [];
   const handOver = async (items: (Item & { kind: "thread" })[], to: Item) => {
     const { orchestrator } = orchestrationOf(to)!;
-    const ask = (method: string, params: object) =>
-      window.parallax.request(to.host.id, method as "orchestrator/update", params as never);
     const threads = items.map((i) => i.thread.id);
     // The open thread goes with it, so its new orchestrator's chat opens in its place.
     const open = items.some((i) => i.key === selectedKey);
     setPicked(new Set());
     setTook(to.key);
     window.setTimeout(() => setTook((k) => (k === to.key ? undefined : k)), 900);
-    const answer = await ask("orchestrator/adopt", { orchestrator: orchestrator.id, threads });
+    const answer = await window.parallax.request(to.host.id, "orchestrator/adopt", {
+      orchestrator: orchestrator.id,
+      threads,
+    });
     if ("error" in answer)
       return actionFailed(answer.error.message, t("Couldn't hand over the thread"));
     if (open) openItem(to);
@@ -1644,15 +1641,39 @@ export function ThreadList({
             name: orchestrator.name,
             title: short(items[0]!.title),
           }),
-      () => void ask("orchestrator/release", { orchestrator: orchestrator.id, threads }),
+      () =>
+        void window.parallax
+          .request(to.host.id, "orchestrator/release", { orchestrator: orchestrator.id, threads })
+          .then(
+            (back) =>
+              "error" in back &&
+              actionFailed(back.error.message, t("Couldn't take the thread back")),
+          ),
     );
   };
+  // Why threads can't go to an orchestrator: plxd has it manage only threads on its own project, each
+  // in a worktree of its own, since the user's checkout is theirs to work in.
+  const cantManage = (items: (Item & { kind: "thread" })[], path?: string) =>
+    items.some((i) => !i.repo || i.repo.scratch)
+      ? t("Needs a project")
+      : items.some((i) => i.repo!.path !== (path ?? items[0]!.repo!.path))
+        ? t("Different projects")
+        : items.some((i) => i.run?.checkout)
+          ? t("Works in your checkout")
+          : undefined;
   // A pinned card also takes a pin on its edges, to go before or after it, so there only its middle
   // takes the thread in.
   const handZone = (to: Item): HandZone | undefined => {
     const orchestrator = orchestrationOf(to)?.orchestrator;
     if (!orchestrator) return undefined;
-    const takesThese = handing.length > 0 && handing.every((i) => i.host.id === to.host.id);
+    const asked =
+      handing.length > 0 &&
+      "orchestratorAdopt" in to.view.capabilities &&
+      handing.every((i) => i.host.id === to.host.id);
+    // An orchestrator made through a symlink has a path no project does, which only plxd can match.
+    const known = to.view.state.repos.some((repo) => repo.path === orchestrator.repoPath);
+    const no = asked ? cantManage(handing, known ? orchestrator.repoPath : undefined) : undefined;
+    const takesThese = asked && !no;
     const onEdge = (e: ReactDragEvent<HTMLElement>, pin?: PinDrag) => {
       if (!pin) return false;
       const box = e.currentTarget.getBoundingClientRect();
@@ -1667,6 +1688,7 @@ export function ThreadList({
       drop:
         took === to.key ? "took" : !takesThese ? undefined : handTo === to.key ? "over" : "ready",
       onDragOver: (e, pin) => {
+        if (no && !onEdge(e, pin)) ghostOver(false, no);
         if (!takesThese) return false;
         if (onEdge(e, pin)) {
           leave();
@@ -1699,34 +1721,48 @@ export function ThreadList({
   // on its way, so it takes a moment's rest on the middle of one, and its edges still order rows.
   const rested = useRef<{ key: string; x: number; y: number; at: number }>(undefined);
   const pairUp = async (items: (Item & { kind: "thread" })[], to: Item & { kind: "thread" }) => {
-    const ask = (method: string, params: object) =>
-      window.parallax.request(to.host.id, method as "orchestrator/update", params as never);
     const threads = [to, ...items].map((i) => i.thread.id);
     const from = document
       .querySelector(`#sidebar [data-flip="${CSS.escape(to.key)}"]`)
       ?.getBoundingClientRect();
     const back = selectedKey;
     setPicked(new Set());
-    const answer = await ask("orchestrator/fromThreads", {
-      id: crypto.randomUUID(),
-      runId: crypto.randomUUID(),
+    const id = uuidv7();
+    makingHere(id);
+    const answer = await window.parallax.request(to.host.id, "orchestrator/fromThreads", {
+      id,
+      runId: uuidv7(),
       name: to.title,
       permission: "auto",
       threads,
     });
     if ("error" in answer)
       return actionFailed(answer.error.message, t("Couldn't make the orchestrator thread"));
-    const { orchestrator } = answer.result as { orchestrator: { id: string; name: string } };
+    const { orchestrator } = answer.result;
     const key = `${to.host.id}/${orchestrator.id}`;
     onSelect(to.host.id, { kind: "orchestrator", orchestratorId: orchestrator.id });
     setTook(key);
     window.setTimeout(() => setTook((k) => (k === key ? undefined : k)), 900);
-    toast(t("Created {{name}}", { name: orchestrator.name }), () => {
-      void ask("orchestrator/release", { orchestrator: orchestrator.id, threads, quiet: true });
-      void ask("orchestrator/delete", { orchestrator: orchestrator.id });
+    const undo = async () => {
+      // Deleting an orchestrator deletes the threads in it, so they leave it first, or it stays.
+      const freed = await window.parallax.request(to.host.id, "orchestrator/release", {
+        orchestrator: orchestrator.id,
+        threads,
+        quiet: true,
+      });
+      if ("error" in freed)
+        return actionFailed(freed.error.message, t("Couldn't take the thread back"));
       const was = back === undefined ? undefined : byKey.get(back);
       if (was) openItem(was);
-    });
+      const gone = await window.parallax.request(to.host.id, "orchestrator/delete", {
+        orchestrator: orchestrator.id,
+      });
+      if ("error" in gone) actionFailed(gone.error.message, t("Couldn't delete the orchestrator"));
+    };
+    toast(
+      t("Created {{name}}", { name: orchestrator.name }),
+      "orchestratorAdopt" in to.view.capabilities ? () => void undo() : undefined,
+    );
     // Its card rises out of the one the thread was dropped on.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
@@ -1748,14 +1784,9 @@ export function ThreadList({
   const pairZone = (to: Item & { kind: "thread" }): HandZone | undefined => {
     if (!handing.length || !canHand(to) || to.thread.archived || handing.includes(to))
       return undefined;
+    if (!("orchestratorFromThreads" in to.view.capabilities)) return undefined;
     if (handing.some((i) => i.host.id !== to.host.id)) return undefined;
-    // plxd makes one only of threads on one project, each in a worktree of its own.
-    const all = [to, ...handing];
-    const no = all.some((i) => !i.repo || i.repo.scratch)
-      ? t("Needs a project")
-      : all.some((i) => i.thread.repo !== to.thread.repo)
-        ? t("Different projects")
-        : undefined;
+    const no = cantManage([to, ...handing]);
     // A group's row still takes the thread into its group where the two can't pair up.
     if (no && grouped.has(to)) return undefined;
     const leave = () => {

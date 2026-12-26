@@ -88,6 +88,9 @@ import { useOrchestratorContext } from "./ContextPanel";
 import { ContextView } from "./ContextView";
 import { OrchestratorChat } from "./OrchestratorChat";
 import type { JustGiven } from "./OrchestratorWelcome";
+import { makingHere, useMade, useOrchestratorsMade } from "./orchestratorMade";
+import { uuidv7 } from "./uuidv7";
+import type { Orchestrator } from "../protocol/generated/protocol";
 import { linkedPr, PullRequestList, PullRequestView, usePullRequests } from "./PullRequests";
 import { icons } from "./icons";
 import { switchIssuesView } from "./issuePrefs";
@@ -808,31 +811,20 @@ export function App() {
   };
   // An agent made an orchestrator (0114): out of the open thread, whose chat goes on there, or for a
   // group of threads, which it says and offers to open.
-  const onMade = useRef<(e: Event) => void>(() => {});
-  useEffect(() => {
-    onMade.current = (e) => {
-      const made = (
-        e as CustomEvent<{ orchestrator: string; name: string; from?: string; fork?: boolean }>
-      ).detail;
-      const open = () => setSelection({ kind: "orchestrator", orchestratorId: made.orchestrator });
-      if (made.fork) open();
-      else if (made.from && selection.kind === "thread" && selection.threadId === made.from) {
-        open();
-        setPanelOpen(true);
-      } else
-        notify({
-          tone: "success",
-          title: t("{{name}} is ready", { name: made.name }),
-          body: t("It manages those threads for you now."),
-          action: { label: t("Open"), run: open },
-        });
-    };
+  useOrchestratorsMade(host.id, threads, threads.state !== emptyThreads);
+  useMade(({ orchestrator: orchestratorId, name, from }) => {
+    const open = () => setSelection({ kind: "orchestrator", orchestratorId });
+    if (from && selection.kind === "thread" && selection.threadId === from) {
+      open();
+      setPanelOpen(true);
+    } else
+      notify({
+        tone: "success",
+        title: t("{{name}} is ready", { name }),
+        body: t("It manages those threads for you now."),
+        action: { label: t("Open"), run: open },
+      });
   });
-  useEffect(() => {
-    const listen = (e: Event) => onMade.current(e);
-    window.addEventListener("parallax:orchestrator-made", listen);
-    return () => window.removeEventListener("parallax:orchestrator-made", listen);
-  }, []);
   // Its threads in its own chat, such as a card or a mention, open in the panel too.
   const openLinked = useRef<(threadId: string) => void>(() => {});
   useEffect(() => {
@@ -1219,6 +1211,23 @@ export function App() {
     const forked = await threads.fork(runId, turnId, choice);
     if (typeof forked !== "string") return forked;
     openThreadId(forked);
+    return undefined;
+  };
+
+  // Copies an orchestrator's chat up to a turn into one of its own, with none of its threads (0114),
+  // and opens it.
+  const forkOrchestrator = async (source: Orchestrator, turnId: string | undefined) => {
+    const id = uuidv7();
+    makingHere(id);
+    const answer = await window.parallax.request(host.id, "orchestrator/fork", {
+      id,
+      runId: uuidv7(),
+      name: t("{{name}} (fork)", { name: source.name }),
+      source: source.run!,
+      ...(turnId && { turnId }),
+    });
+    if ("error" in answer) return answer.error;
+    openOrchestrator(host.id, id);
     return undefined;
   };
 
@@ -2001,11 +2010,8 @@ export function App() {
             )
           }
           onFork={
-            orchestrator.run && "threadFork" in threads.capabilities
-              ? async (turnId, choice) => {
-                  const forked = await threads.fork(orchestrator.run!, turnId, choice);
-                  return typeof forked === "string" ? undefined : forked;
-                }
+            orchestrator.run && "orchestratorFork" in threads.capabilities
+              ? (turnId) => forkOrchestrator(orchestrator, turnId)
               : undefined
           }
           threadLinks={agentLinks}

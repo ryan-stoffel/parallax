@@ -1145,10 +1145,26 @@ async fn fork_created(
     worktree: Option<parallax_store::Worktree>,
     thread: Option<parallax_store::Thread>,
 ) -> Result<CreatedRun, ErrorObject> {
+    copy_transcript(daemon, project, run_id, row, fork.transcript).await;
+    Ok(CreatedRun {
+        run: agent_run(row, worktree.as_ref())?,
+        thread,
+    })
+}
+
+/// Logs `transcript` as run `run_id`'s own, in one job. A failure is logged: the run stays, without
+/// it.
+async fn copy_transcript(
+    daemon: &Daemon,
+    project: ScopeId,
+    run_id: RunId,
+    row: &parallax_store::Run,
+    transcript: Vec<Vec<AgentOutputItem>>,
+) {
     let at = row.created_at;
     let copied = store(daemon, move |db| {
         db.copying = true;
-        for items in fork.transcript {
+        for items in transcript {
             db.stage(
                 at,
                 Some(project),
@@ -1165,10 +1181,6 @@ async fn fork_created(
     if let Err(error) = copied {
         warn!(run = %run_id, error = %error.message, "could not copy a fork's transcript");
     }
-    Ok(CreatedRun {
-        run: agent_run(row, worktree.as_ref())?,
-        thread,
-    })
 }
 
 /// Creates and starts a run: see the module documentation. Idempotent on the run id. A fork
@@ -2114,6 +2126,12 @@ pub(crate) async fn join(
         reply,
     })
     .await
+}
+
+/// `orchestrator/release` (0114): moves run `id` out of the orchestrator it was handed to, back to
+/// its thread's repo entry.
+pub(crate) async fn leave(daemon: &Arc<Daemon>, id: RunId) -> Result<AgentRun, ErrorObject> {
+    ask(daemon, id, |reply| Command::Leave { reply }).await
 }
 
 /// `agent/approve` (PLX-222): through the run's actor, which keeps its permission requests. The

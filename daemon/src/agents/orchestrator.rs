@@ -197,6 +197,71 @@ pub(crate) async fn start(
     run
 }
 
+/// Records run `run_id` as `orchestrator`'s, at rest, with `conversation` as its own so far (0114):
+/// `source`'s, whose account, model, and effort it runs on. Its first message starts its first
+/// session, which is told the conversation. Idempotent on the run id.
+pub(crate) async fn continued(
+    daemon: &Arc<Daemon>,
+    orchestrator: ScopeId,
+    run_id: RunId,
+    source: parallax_store::Run,
+    conversation: crate::threads::Conversation,
+) -> Result<AgentRun, ErrorObject> {
+    let _lane = daemon.dispatcher.lane(run_id).await;
+    let mode = super::orchestrator_mode(daemon, orchestrator).await?;
+    let account = super::session_account(&source.state.account_id);
+    let fields = RunFields {
+        project_id: orchestrator.into(),
+        prompt: source.fields.prompt,
+        requested_account: requested_account(Some(&account)),
+        policy: NO_WRITE.to_owned(),
+        backend: source.fields.backend,
+        orchestrator_thread: Some(Uuid::from(run_id)),
+        parent: None,
+        notify_parent: false,
+        model: source.fields.model,
+        effort: source.fields.effort,
+        permission: mode
+            .and_then(OrchestratorPermission::agent)
+            .and_then(option_name),
+        context_window: None,
+        fast: None,
+        approvals: true,
+        checkout: false,
+        explore: false,
+    };
+    if let Some(run) = existing(daemon, run_id, &fields).await? {
+        return Ok(run);
+    }
+    let state = RunState {
+        status: super::convert::COMPLETED.to_owned(),
+        account_id: source.state.account_id,
+        ..RunState::default()
+    };
+    let from = conversation.from;
+    let row = store(daemon, move |db| {
+        require_orchestrator(db, orchestrator)?;
+        let row = db
+            .create_run(run_id.into(), &fields, &state)
+            .map_err(|e| store_error(&e))?;
+        stage_started(db, &row, None)?;
+        db.create_orchestrator_thread(row.id, orchestrator.into())
+            .map_err(|e| store_error(&e))?;
+        db.set_forked_from(row.id, from)
+            .map_err(|e| store_error(&e))?;
+        let thread = db
+            .get_thread(row.id)
+            .map_err(|e| store_error(&e))?
+            .ok_or_else(|| ErrorObject::internal_error("a new orchestrator has no thread row"))?;
+        crate::threads::stage_started(db, &thread)?;
+        Ok(row)
+    })
+    .await?;
+    info!(run = %run_id, %orchestrator, source = %from.run, "created an orchestrator that continues a thread");
+    super::copy_transcript(daemon, orchestrator, run_id, &row, conversation.transcript).await;
+    super::agent_run(&row, None)
+}
+
 /// Clears `orchestrator`'s `runModel` once its run has a model (0112), with `orchestrator.updated`:
 /// the stored one a turn has `taken`, unless the user chose another meanwhile, or with `None`,
 /// whichever is there, since the user named another in a message.
@@ -303,18 +368,65 @@ fn newest(
         .find(|run| run.fields.policy == NO_WRITE))
 }
 
-/// The user's first message to an orchestrator made from `threads`
-/// (`orchestrator/fromThreads`, 0042): read them and propose a brief for the user to save.
+/// The first message to an orchestrator made from `threads` (`orchestrator/fromThreads`, 0042),
+/// which is Parallax's, so the chat starts with the orchestrator's own hello (0114): read them, say
+/// so, and propose a brief for the user to save.
 pub(crate) fn from_threads_prompt(threads: &[RunId]) -> String {
     let mut list = String::new();
     for id in threads {
         let _ = writeln!(list, "- {id}");
     }
     format!(
-        "I made this orchestrator from these threads, which are now your children:\n{list}\nRead each \
-         with thread_read. Then draft the orchestrator's brief: its goal, scope, and constraints, in a \
-         few lines, from what the threads were doing. Propose it with memory_propose (kind brief, \
-         orchestrator scope) for me to save or discard, and start no new work until I save it."
+        "Parallax, not the user: the user just made this orchestrator from these threads, which are \
+         now your children:\n{list}\nRead each with thread_read. Then tell the user with \
+         message_user, in two or three short sentences, that you have them, where each stands, and \
+         ask what they want to get done with them. Name each thread as a link. Also draft the \
+         orchestrator's brief, its goal, scope, and constraints, in a few lines from what the \
+         threads were doing, and propose it with memory_propose (kind brief, orchestrator scope) \
+         for the user to save or discard; don't mention it. Start no new work until they answer."
+    )
+}
+
+/// The wake-up line that tells an orchestrator it goes on from thread `source`'s chat, which the
+/// user asked to look after `threads`, one line each (0114).
+pub(crate) fn took_over_line(source: RunId, threads: &[String]) -> String {
+    let mut line = format!(
+        "- You are the orchestrator now. The user asked thread {source} to take over, and this chat \
+         goes on from its own, so you remember what was said there. "
+    );
+    if threads.is_empty() {
+        line.push_str("You have no threads yet.");
+    } else {
+        let _ = write!(
+            line,
+            "These threads are your children now:\n{}",
+            threads.join("\n")
+        );
+    }
+    line.push_str(
+        "\nTell the user with message_user, in two or three short sentences, that you've got it and \
+         where things stand, naming each thread as a link. Start nothing new unless they asked for it.",
+    );
+    line
+}
+
+/// The wake-up line for threads the user handed to an orchestrator, one line each (0114).
+pub(crate) fn adopted_line(threads: &[String]) -> String {
+    format!(
+        "- The user handed you these threads, which are your children now:\n{}\nRead each with \
+         thread_read, then tell the user with message_user, in a sentence or two, that you have it \
+         and where it stands, naming it as a link. Leave the thread's work as it is unless something \
+         in it needs you.",
+        threads.join("\n")
+    )
+}
+
+/// The wake-up line for threads the user took back from an orchestrator, one line each (0114).
+pub(crate) fn released_line(threads: &[String]) -> String {
+    format!(
+        "- The user took these threads back, so they're no longer yours:\n{}\nThere's no need to \
+         tell the user.",
+        threads.join("\n")
     )
 }
 

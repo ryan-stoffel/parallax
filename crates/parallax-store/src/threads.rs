@@ -673,6 +673,20 @@ impl Store {
         Ok((thread, before))
     }
 
+    /// Records that thread `id` continues the conversation of `from` (0114), as a fork's row does
+    /// from the start.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn set_forked_from(&self, id: Uuid, from: ForkedFrom) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE threads SET forked_from_run = ?2, forked_from_turn = ?3 WHERE id = ?1",
+            params![id.to_string(), from.run.to_string(), from.turn.to_string()],
+        )?;
+        Ok(())
+    }
+
     /// Orchestrator `orchestrator`'s thread (0093), once its first run started.
     ///
     /// # Errors

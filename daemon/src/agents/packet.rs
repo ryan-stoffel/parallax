@@ -5,7 +5,7 @@
 
 use jiff::Timestamp;
 use parallax_protocol::jsonrpc::ErrorObject;
-use parallax_protocol::{QuestionId, RunId, ScopeId};
+use parallax_protocol::{QuestionId, RunId, ScopeId, ThreadRunStatus};
 use parallax_store::Store;
 
 use super::convert::{ACCEPTED, NO_WRITE};
@@ -49,9 +49,24 @@ pub(super) struct State {
 }
 
 /// The first message of orchestrator `run`'s new session in `project`: the packet, then `text`,
-/// the message that starts it.
-pub(super) async fn packet(daemon: &Daemon, project: ScopeId, run: RunId, text: &str) -> String {
-    let state = gather(daemon, project, run).await;
+/// the message that starts it. With `carried`, the conversation the session goes on from, that is
+/// there in place of the user's last messages (0114).
+pub(super) async fn packet(
+    daemon: &Daemon,
+    project: ScopeId,
+    run: RunId,
+    text: &str,
+    carried: Option<String>,
+) -> String {
+    let mut state = gather(daemon, project, run).await;
+    if let Some(conversation) = carried {
+        state.messages.clear();
+        return format!(
+            "{}\n\n## This chat so far\nIt is yours: go on from it as if you had said it \
+             yourself.\n\n{conversation}\n\nThe message that starts this session:\n{text}",
+            render(&state, run)
+        );
+    }
     format!(
         "{}\n\nThe message that starts this session:\n{text}",
         render(&state, run)
@@ -274,9 +289,14 @@ fn from_store(
     }
     state.questions = questions.join("\n");
 
+    // Its first message has the run's own id, which a rewind to the start undoes too (0114).
+    let id = uuid::Uuid::from(run);
+    let undone = crate::graph::runs(db, id)?
+        .iter()
+        .any(|r| uuid::Uuid::from(r.id) == id && r.status == ThreadRunStatus::RolledBack);
     let first = runs
         .iter()
-        .find(|r| r.id == uuid::Uuid::from(run))
+        .find(|r| r.id == id && !undone)
         .map(|r| r.fields.prompt.clone());
     let turns = db.user_turns(run.into(), MESSAGES).map_err(error)?;
     state.messages = last_messages(first.into_iter().chain(turns));

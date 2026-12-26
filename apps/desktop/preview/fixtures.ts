@@ -2468,7 +2468,7 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       ...orchestratorRun,
       id: uuid(extra++),
       project: orchestrator,
-      prompt: `Look after ${found.name}.`,
+      prompt: `Parallax, not the user: look after ${found.name}.`,
       sessionId: `sess_${found.name}`,
       worktreePath: found.repoPath,
       createdAt: found.createdAt,

@@ -3,12 +3,19 @@
 //! ([`crate::agents::packet`]) when the last can't be resumed, moves to another backend, or the
 //! user asks for a fresh one. Each end adds an `epoch` item, the transcript's divider.
 
+use std::collections::HashSet;
+
 use parallax_protocol::jsonrpc::ErrorObject;
-use parallax_protocol::{AgentOutputItem, AgentRun, ErrorKind, OrchestratorSessionEnd};
+use parallax_protocol::{
+    AgentOutputItem, AgentRun, ErrorKind, OrchestratorSessionEnd, ParallaxEvent, ThreadRun,
+    ThreadRunStatus,
+};
 use tracing::warn;
+use uuid::Uuid;
 
 use super::Actor;
-use crate::agents::{packet, store, store_error};
+use crate::agents::handoff::{self, Budget, HandoffEvent};
+use crate::agents::{logged_events, packet, store, store_error};
 
 /// How `orchestrator_sessions` stores `reason`.
 fn stored(reason: OrchestratorSessionEnd) -> &'static str {
@@ -19,6 +26,67 @@ fn stored(reason: OrchestratorSessionEnd) -> &'static str {
         OrchestratorSessionEnd::BackendChange => "backend-change",
         OrchestratorSessionEnd::Unknown => "unknown",
     }
+}
+
+/// The turns of `runs` a rewind undid, while no turn has ended since: `None` of them once one has.
+fn undone(runs: &[ThreadRun]) -> HashSet<Uuid> {
+    let newest = |undone: bool| {
+        runs.iter()
+            .filter(|run| (run.status == ThreadRunStatus::RolledBack) == undone)
+            .filter(|run| {
+                !matches!(
+                    run.status,
+                    ThreadRunStatus::Queued | ThreadRunStatus::Starting | ThreadRunStatus::Running
+                )
+            })
+            .filter_map(|run| run.ordinal)
+            .max()
+    };
+    if newest(true) <= newest(false) {
+        return HashSet::new();
+    }
+    runs.iter()
+        .filter(|run| run.status == ThreadRunStatus::RolledBack)
+        .map(|run| run.id.into())
+        .collect()
+}
+
+/// `events` without the turns in `undone`: each goes from where it started to where the next one
+/// that stays did.
+fn without(events: Vec<HandoffEvent>, undone: &HashSet<Uuid>) -> Vec<HandoffEvent> {
+    let mut skipping = false;
+    let mut kept = Vec::new();
+    for mut logged in events {
+        match &mut logged.event {
+            // The first turn has the run's id (0050).
+            ParallaxEvent::AgentStarted {
+                run_id,
+                run: Some(_),
+            } => skipping = undone.contains(&Uuid::from(*run_id)),
+            ParallaxEvent::AgentOutput { items, .. } => {
+                items.retain(|item| {
+                    if let AgentOutputItem::TurnStarted {
+                        turn_id: Some(turn),
+                        ..
+                    } = item
+                    {
+                        skipping = undone.contains(&Uuid::from(*turn));
+                    }
+                    !skipping
+                });
+                if items.is_empty() {
+                    continue;
+                }
+                kept.push(logged);
+                continue;
+            }
+            _ => {}
+        }
+        if !skipping {
+            kept.push(logged);
+        }
+    }
+    kept
 }
 
 impl Actor {
@@ -69,6 +137,25 @@ impl Actor {
         }
     }
 
+    /// Ends the orchestrator's session for a rewind it can't resume from (0114): its next message
+    /// starts a new one, told what the rewind kept ([`Self::carried`]). The chat shows no divider,
+    /// since the user went back in it.
+    pub(super) async fn rewind_session(&mut self) {
+        if self.live.is_some() {
+            self.end_session().await;
+        }
+        let run = self.row.id;
+        let ended = store(&self.daemon, move |db| {
+            db.end_orchestrator_session(run, stored(OrchestratorSessionEnd::UserFresh))
+                .map_err(|e| store_error(&e))
+        })
+        .await;
+        if let Err(error) = ended {
+            warn!(run = %self.id, error = %error.message, "could not end an orchestrator's epoch");
+        }
+        self.row.state.session_id = None;
+    }
+
     /// Records the session an orchestrator's CLI reported: a new one ends the open epoch as not
     /// resumable, as when its resume fell back to the packet, and starts the next.
     pub(super) async fn began_session(&mut self, session_id: String) {
@@ -103,8 +190,47 @@ impl Actor {
         format!("{note}\n\n{text}")
     }
 
-    /// The first message of the orchestrator's new session: the packet, then `text`.
-    pub(super) async fn packet(&self, text: &str) -> String {
-        packet::packet(&self.daemon, self.project, self.id, text).await
+    /// The first message of the orchestrator's new session: the packet, then `text`, with the
+    /// conversation so far when only the log has it ([`Self::carried`]).
+    pub(super) async fn packet(&mut self, text: &str) -> String {
+        let carried = match self.carried().await {
+            Ok(carried) => carried,
+            Err(error) => {
+                warn!(run = %self.id, error = %error.message, "could not read an orchestrator's conversation");
+                None
+            }
+        };
+        packet::packet(&self.daemon, self.project, self.id, text, carried).await
+    }
+
+    /// The conversation a new session has to be told in the packet (0114): one the orchestrator
+    /// copied from the chat it continues, before its own first session, and what a rewind kept,
+    /// until a turn after it ends. Any other new session is the start of an epoch, whose packet
+    /// points at the older conversation instead (0079).
+    async fn carried(&mut self) -> Result<Option<String>, ErrorObject> {
+        self.flush().await;
+        let id = self.row.id;
+        let (runs, first) = store(&self.daemon, move |db| {
+            let error = |e| store_error(&e);
+            let forked = db
+                .get_thread(id)
+                .map_err(error)?
+                .is_some_and(|thread| thread.fields.forked_from.is_some());
+            let sessions = db.orchestrator_sessions(id).map_err(error)?;
+            Ok((crate::graph::runs(db, id)?, forked && sessions.is_empty()))
+        })
+        .await?;
+        let undone = undone(&runs);
+        if !first && undone.is_empty() {
+            return Ok(None);
+        }
+        let events = without(logged_events(&self.daemon, self.id).await?, &undone);
+        let conversation = handoff::handoff(
+            &events,
+            Budget::Summary {
+                cap: handoff::HANDOFF_BYTES,
+            },
+        );
+        Ok(Some(conversation).filter(|text| !text.is_empty()))
     }
 }

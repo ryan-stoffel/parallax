@@ -57,7 +57,7 @@ import {
   type ThreadGroup,
   type ThreadSnapshot,
 } from "../src/protocol/generated/protocol";
-import { unmarked } from "../src/renderer/chat";
+import { plainSaid, unmarked } from "../src/renderer/chat";
 import { createFixtures, HOME, ids, PARALLAX_PATH, uploadSeeds, type RunEvent } from "./fixtures";
 
 const LOCAL = "local";
@@ -778,11 +778,12 @@ function hear(runId: string, messageId: string | undefined, text: string) {
   }, 1600);
 }
 
-/** The threads named in the message a reply is to. */
-function threadsIn(runId: string, key: string): string[] {
-  const [seq, i] = key.split(":").map(Number);
-  const event = logs.get(runId)?.find((l) => l.seq === seq)?.event;
-  const item = event?.kind === "agent.output" ? event.items[i ?? 0] : undefined;
+/** The threads named in the message a reply quotes. */
+function threadsIn(runId: string, quote: string): string[] {
+  const start = quote.slice(0, 40);
+  const item = (logs.get(runId) ?? [])
+    .flatMap((l) => (l.event.kind === "agent.output" ? l.event.items : []))
+    .findLast((i) => i.kind === "toolCall" && plainSaid(JSON.stringify(i.input)).includes(start));
   return [...JSON.stringify(item ?? "").matchAll(/\(thread:([\w-]+)\)/g)].map((m) => m[1]!);
 }
 
@@ -1082,7 +1083,7 @@ function makeOrchestrator(
     ...like,
     id: crypto.randomUUID(),
     project: id,
-    prompt: `Look after ${name}.`,
+    prompt: `Parallax, not the user: look after ${name}.`,
     policy: "noWrite",
     status: "completed",
     pullRequests: [],

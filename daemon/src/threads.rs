@@ -33,6 +33,7 @@
 //! `thread/start` with `naming` returns as soon as the thread has started, and [`crate::naming`]
 //! names it and its branch in the background (0058).
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -804,7 +805,7 @@ pub(crate) async fn fork(
     let events = agents::logged_events(&daemon, run_id).await?;
     let first = first_turn(run_id)?;
     let events: Vec<_> = events.into_iter().map(|event| event.event).collect();
-    let (transcript, ended) = transcript_until(&events, turn, first, &parent);
+    let (transcript, ended) = transcript_until(&events, turn, first, &parent.turns, parent.forked);
     if !ended && matches!(parent.status, AgentStatus::Starting | AgentStatus::Running) {
         return Err(still_running(run_id, turn));
     }
@@ -873,6 +874,90 @@ pub(crate) async fn fork(
     })
 }
 
+/// A thread's conversation, for an orchestrator that continues it (0114).
+pub(crate) struct Conversation {
+    pub from: parallax_store::ForkedFrom,
+    pub transcript: Vec<Vec<AgentOutputItem>>,
+}
+
+/// Thread `run_id`'s conversation up to the end of `turn_id`, or with none, everything it has
+/// logged, a turn it is still running included: a thread asks to be taken over from inside one. A
+/// tool call whose result isn't logged yet is left out, since nothing will ever end it in the copy.
+pub(crate) async fn conversation(
+    daemon: &Arc<Daemon>,
+    run_id: RunId,
+    turn_id: Option<TurnId>,
+) -> Result<Conversation, ErrorObject> {
+    let id = Uuid::from(run_id);
+    let (turns, latest, forked, running) = store(daemon, move |db| {
+        let error = |error| store_error(&error);
+        let thread = db
+            .get_thread(id)
+            .map_err(error)?
+            .ok_or_else(|| thread_not_found(run_id))?;
+        let run = db
+            .get_run(id)
+            .map_err(error)?
+            .ok_or_else(|| thread_not_found(run_id))?;
+        let turns: Vec<Uuid> = db
+            .run_turns(id)
+            .map_err(error)?
+            .into_iter()
+            .map(|(turn, _)| turn)
+            .collect();
+        let status = agent_run(&run, None)?.status;
+        Ok((
+            turns,
+            db.latest_turn(id).map_err(error)?,
+            thread.fields.forked_from.is_some(),
+            matches!(status, AgentStatus::Starting | AgentStatus::Running),
+        ))
+    })
+    .await?;
+    let first = first_turn(run_id)?;
+    let latest = match latest {
+        Some(id) => TurnId::try_from(id).map_err(|_| corrupt("turn", id))?,
+        None => first,
+    };
+    let turn = turn_id.unwrap_or(latest);
+    if turn != first && !turns.contains(&Uuid::from(turn)) {
+        return Err(ErrorObject::invalid_params(format!(
+            "thread {run_id} has no turn {turn} of its own"
+        )));
+    }
+    let events: Vec<_> = agents::logged_events(daemon, run_id)
+        .await?
+        .into_iter()
+        .map(|event| event.event)
+        .collect();
+    let (mut transcript, ended) = transcript_until(&events, turn, first, &turns, forked);
+    if !ended && running && turn_id.is_some() {
+        return Err(still_running(run_id, turn));
+    }
+    let done: HashSet<String> = transcript
+        .iter()
+        .flatten()
+        .filter_map(|item| match item {
+            AgentOutputItem::ToolResult { call_id, .. } => Some(call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    for items in &mut transcript {
+        items.retain(|item| match item {
+            AgentOutputItem::ToolCall { call_id, .. } => done.contains(call_id),
+            _ => true,
+        });
+    }
+    transcript.retain(|items| !items.is_empty());
+    Ok(Conversation {
+        from: parallax_store::ForkedFrom {
+            run: id,
+            turn: turn.into(),
+        },
+        transcript,
+    })
+}
+
 /// The most transcript `thread/export` sends, in bytes of JSON, so the export and the
 /// `thread/receive` that carries it stay under the 8 MiB frame limit (0007).
 const MAX_EXPORT_BYTES: usize = 6 * 1024 * 1024;
@@ -899,9 +984,8 @@ pub(crate) async fn export(
         .collect();
     // An import or a received thread that hasn't run here has no session yet, and its whole log is
     // the history it copied, as a fork's prompt's turn is.
-    let mut parent = parent;
-    parent.forked |= parent.run.state.session_id.is_none();
-    let (mut transcript, _) = transcript_until(&events, turn, first, &parent);
+    let forked = parent.forked || parent.run.state.session_id.is_none();
+    let (mut transcript, _) = transcript_until(&events, turn, first, &parent.turns, forked);
     // ponytail: drops whole events from the front; cut long tool output instead if long threads
     // lose too much.
     let mut bytes = 0;
@@ -1201,11 +1285,12 @@ fn transcript_until(
     events: &[ParallaxEvent],
     turn: TurnId,
     first: TurnId,
-    parent: &Parent,
+    turns: &[Uuid],
+    forked: bool,
 ) -> (Vec<Vec<AgentOutputItem>>, bool) {
     // The `turnFinished` turn id that ends the copy, if one does.
     let end = if turn == first {
-        (!parent.forked).then_some(None)
+        (!forked).then_some(None)
     } else {
         Some(Some(turn))
     };
@@ -1228,7 +1313,7 @@ fn transcript_until(
             match item {
                 AgentOutputItem::TurnStarted {
                     turn_id: Some(id), ..
-                } if parent.turns.contains(&Uuid::from(*id)) => {
+                } if turns.contains(&Uuid::from(*id)) => {
                     if *id == turn {
                         reached = true;
                     } else if reached {

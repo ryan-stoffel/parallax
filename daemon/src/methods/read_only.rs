@@ -179,6 +179,9 @@ fn level(method: RequestName) -> Level {
         | M::OrchestratorUpdate
         | M::OrchestratorDelete
         | M::OrchestratorFromThreads
+        | M::OrchestratorAdopt
+        | M::OrchestratorRelease
+        | M::OrchestratorFork
         | M::AccountsKeysAdd
         | M::AccountsKeysList
         | M::AccountsKeysRemove

@@ -1,4 +1,4 @@
-// An orchestrator's chat as a conversation between two people (0114, prototype), in the look every chat
+// An orchestrator's chat as a conversation between two people (0114), in the look every chat
 // has: its messages and the user's, what its threads did as a line between them, and while it's at it,
 // that it's working. Its tool calls, thoughts, and steps never show here. It speaks through the `message_user`
 // tool; a turn that never called it speaks through its answer, as an older orchestrator's does.
@@ -65,23 +65,36 @@ export function messageOf(
   };
 }
 
+/** Whether `text` is plxd's own first message to an orchestrator it made of threads. */
+const isKickoff = (text: unknown) =>
+  typeof text === "string" && text.startsWith("Parallax, not the user:");
+
 /** What the user could answer to the last thing it asked, or to a thread's question. */
 export type Suggested = { key: string; replies: string[]; about?: string };
 
-/**
- * A reply of the user's to message `key`, which its text says until plxd has a field for it.
- */
-const replyMark = /^\[re:([^\]\n]+)\]\n/;
-export const asReply = (key: string, text: string) => `[re:${key}]\n${text}`;
+/** How much of the message a reply quotes: enough for its reader, and the chat, to know which. */
+const quoteMax = 400;
+const quoteOf = (said: string) => {
+  const line = plainSaid(said).replace(/\s+/g, " ").trim();
+  return line.length > quoteMax ? `${line.slice(0, quoteMax).trimEnd()}…` : line;
+};
+/** A reply of the user's to `said`, which it opens with as a Markdown quote, as in an email. */
+export const asReply = (said: string, text: string) => {
+  const quote = quoteOf(said);
+  return quote ? `> ${quote}\n\n${text}` : text;
+};
+/** A message of the user's without the message it replies to, and that one's text, if it's a reply. */
 export function unmarked(text: string): { text: string; to?: string } {
-  const [all, to] = replyMark.exec(text) ?? [];
-  return all ? { text: text.slice(all.length), to } : { text };
+  const [all, quote] = /^((?:> ?.*\n)+)\n+(?=\S)/.exec(text) ?? [];
+  return all && quote
+    ? { text: text.slice(all.length), to: quote.replace(/^> ?/gm, "").trim() }
+    : { text };
 }
 
 /** What a message of the user's in an orchestrator's chat has besides an ordinary one's. */
 export interface MineExtras {
-  /** The message it replies to, and what that says. */
-  quote?: { key: string; text: string };
+  /** What the message it replies to says, and that one's key while the chat has it. */
+  quote?: { key?: string; text: string };
   /** It answered one of its threads, which going back wouldn't take back. */
   answer?: boolean;
 }
@@ -91,7 +104,7 @@ const withReplies = <R extends Row>(rows: readonly (Item | R)[]): (Item | R)[] =
   rows.map((row) => {
     if (sideOf(row) !== "me" || !("text" in row) || typeof row.text !== "string") return row;
     const { text, to } = unmarked(row.text);
-    return to ? Object.assign({ ...row, text }, { quote: { key: to, text: "" } }) : row;
+    return to ? Object.assign({ ...row, text }, { quote: { text: to } }) : row;
   });
 
 /** A thread the orchestrator names in a message, as `[its title](thread:its id)`. */
@@ -170,7 +183,7 @@ export function chatRows<R extends Row>(
         continue;
       }
       // What sets an orchestrator going isn't something the user said.
-      if (is(row, "user") && /^Look after .+\.$/.test(row.text ?? "")) continue;
+      if (row.kind !== "assistant" && "text" in row && isKickoff(row.text)) continue;
       const message = messageOf(row);
       if (message?.about && message.replies.length > 0 && held?.has(message.about)) continue;
       // An answer to a thread's question says which thread it's to, unless it's right under it.
@@ -219,17 +232,16 @@ export const partText = (part: SaidPart) =>
       ? part.files.map((file) => file.name).join(", ")
       : "";
 
-/** `rows` with what each reply is to. */
+/** `rows` with the key of the message each reply quotes: the latest before it that says so. */
 function withQuotes<R extends Row>(rows: (R | ChatRow)[]): (R | ChatRow)[] {
-  const said = new Map(
-    (rows as ChatRow[]).flatMap((row) =>
-      row.kind === "said" ? row.parts.map((part) => [part.key, partText(part)] as const) : [],
-    ),
-  );
+  const said = new Map<string, string>();
   return rows.map((row) => {
+    if (row.kind === "said" && "parts" in row)
+      for (const part of row.parts) said.set(quoteOf(partText(part)), part.key);
     if (!("quote" in row)) return row;
-    const { key } = row.quote as { key: string };
-    return { ...row, quote: { key, text: said.get(key) ?? "" } };
+    const { text } = row.quote as { text: string };
+    const key = said.get(text);
+    return key ? { ...row, quote: { key, text } } : row;
   });
 }
 

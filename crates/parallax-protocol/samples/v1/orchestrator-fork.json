@@ -1,0 +1,70 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "orchestrator/fork",
+    "params": {
+      "id": "01a10700-1200-7a3b-8c4d-5e6f7a8b9c0d",
+      "runId": "01a10700-1300-7b4c-9d5e-6f7a8b9c0d1e",
+      "name": "Login",
+      "source": "01a106f0-0100-7c5d-8e6f-7a8b9c0d1e2f",
+      "threads": [
+        "01a106f0-0100-7c5d-8e6f-7a8b9c0d1e2f",
+        "01a106f0-0200-7d6e-9f7a-8b9c0d1e2f3a"
+      ],
+      "permission": "auto"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "orchestrator": {
+        "id": "01a10700-1200-7a3b-8c4d-5e6f7a8b9c0d",
+        "name": "Login",
+        "repoPath": "/Users/me/src/app",
+        "branch": "main",
+        "run": "01a10700-1300-7b4c-9d5e-6f7a8b9c0d1e",
+        "permission": "auto",
+        "autonomy": "routine",
+        "baseBranch": "main",
+        "integrationBranch": "parallax/login",
+        "createdAt": "2026-10-04T12:00:00Z",
+        "updatedAt": "2026-10-04T12:00:00Z"
+      },
+      "run": {
+        "id": "01a10700-1300-7b4c-9d5e-6f7a8b9c0d1e",
+        "project": "01a10700-1200-7a3b-8c4d-5e6f7a8b9c0d",
+        "prompt": "Fix the login bug.",
+        "policy": "noWrite",
+        "status": "completed",
+        "backend": "claude",
+        "accountId": "claude",
+        "orchestratorThread": "01a10700-1300-7b4c-9d5e-6f7a8b9c0d1e",
+        "permission": "auto",
+        "createdAt": "2026-10-04T12:00:00Z",
+        "updatedAt": "2026-10-04T12:00:00Z"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "orchestrator/fork",
+    "params": {
+      "id": "01a10700-1400-7c5d-8e6f-7a8b9c0d1e2f",
+      "runId": "01a10700-1500-7d6e-9f7a-8b9c0d1e2f3a",
+      "name": "Login (fork)",
+      "source": "01a10700-1300-7b4c-9d5e-6f7a8b9c0d1e",
+      "turnId": "01a10700-1600-7e7f-8a8b-9c0d1e2f3a4b"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "error": {
+      "code": -32602,
+      "message": "Invalid params: thread 01a10700-1300-7b4c-9d5e-6f7a8b9c0d1e has no turn 01a10700-1600-7e7f-8a8b-9c0d1e2f3a4b of its own"
+    }
+  }
+]

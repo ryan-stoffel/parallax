@@ -44,6 +44,7 @@ pub mod groups;
 pub mod html;
 pub mod land;
 pub mod memory;
+pub mod orchestrators;
 pub mod preview;
 pub mod question;
 pub mod thread;

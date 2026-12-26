@@ -222,17 +222,19 @@ function Said({
 }
 
 /** Over a reply of the user's: the message it's to, as a smaller gray bubble that goes there. */
-export function Quote({ quote }: { quote: { key: string; text: string } }) {
+export function Quote({ quote: { key, text } }: { quote: { key?: string; text: string } }) {
   const jump = useContext(JumpContext);
   const plain = usePlain();
   return (
     <button
       type="button"
-      title={t("Go to this message")}
-      onClick={() => jump?.(quote.key)}
+      // One from before a fresh session, or not loaded, has nowhere to go.
+      disabled={!key}
+      title={key && t("Go to this message")}
+      onClick={() => key && jump?.(key)}
       className="chat-quote mr-1.5 max-w-[min(85%,30rem)]"
     >
-      <span className="line-clamp-2">{oneLine(plain(quote.text)) || t("Earlier message")}</span>
+      <span className="line-clamp-2">{oneLine(plain(text)) || t("Earlier message")}</span>
     </button>
   );
 }

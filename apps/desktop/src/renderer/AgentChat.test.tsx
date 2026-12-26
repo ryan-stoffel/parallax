@@ -744,8 +744,8 @@ test("an open thread's composer picks within its provider and sends only what ch
   // happy-dom doesn't disable a disabled fieldset's controls, which browsers do.
   const off = (label: string) => control(label).closest("fieldset")!.disabled;
 
-  open("The model, effort, and access can change once it finishes");
-  expect(off("Model: Claude Opus 5.5")).toBe(true);
+  const why = "The model, effort, and access can change once it finishes";
+  open(why);
   expect(off("Reasoning effort: Extra high")).toBe(true);
   // The model's menu still opens, to say why and what the access is, but nothing in it can change.
   const models = () =>
@@ -760,7 +760,6 @@ test("an open thread's composer picks within its provider and sends only what ch
   act(() => unmount());
 
   open();
-  expect(off("Model: Claude Opus 5.5")).toBe(false);
   expect(off("Reasoning effort: Extra high")).toBe(false);
   expect(models().textContent).not.toContain(why);
   expect(choices().some(isOff)).toBe(false);
@@ -835,7 +834,7 @@ test("a model the orchestrator is waiting to move to goes whole with any change 
   expect(await send(undefined, false)).toMatchObject({ model: "gpt-6-astra", account });
 });
 
-test("/effort and /permissions open their own menus", async () => {
+test("/effort opens its menu, and /permissions the model's, on the access it has", async () => {
   fakeBridge(1);
   render(
     <Composer
@@ -852,19 +851,17 @@ test("/effort and /permissions open their own menus", async () => {
     return click;
   };
   const model = opened("Model:");
-  for (const [command, label] of [
-    ["effort", "Reasoning effort:"],
-    ["permissions", "Access:"],
-  ] as const) {
-    const control = opened(label);
+  const effort = opened("Reasoning effort:");
+  for (const command of ["effort", "permissions"]) {
     act(() => void composer().editor!.chain().focus().insertContent(`/${command}`).run());
     const entry = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) =>
       o.textContent?.startsWith(`/${command}`),
     )!;
     await act(async () => entry.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
-    expect(control).toHaveBeenCalledOnce();
+    expect(effort).toHaveBeenCalledOnce();
+    expect(model).toHaveBeenCalledTimes(command === "effort" ? 0 : 1);
   }
-  expect(model).not.toHaveBeenCalled();
+  expect((document.activeElement as HTMLElement).dataset["access"]).toBe("plan");
 });
 
 test("a stale Claude thread compacts before the next message, unless Keep is picked", async () => {
@@ -937,20 +934,17 @@ test("an open thread's new Access goes to the running run at once", async () => 
       onPermission={onPermission}
     />,
   );
-  const pick = async (label: string, option: string) => {
-    const control = document.querySelector(`[aria-label="${label}"]`)!;
-    const menu = document.getElementById(control.getAttribute("popovertarget")!)!;
-    const item = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((m) =>
-      m.textContent?.startsWith(option),
-    )!;
+  const pick = async (level: string) => {
+    const item = document.querySelector<HTMLElement>(`[data-access="${level}"]`)!;
     await act(async () => item.click());
+    expect(item.getAttribute("aria-checked")).toBe("true");
   };
-  await pick("Access: Supervised", "Supervised");
+  await pick("manual");
   expect(onPermission).not.toHaveBeenCalled();
-  await pick("Access: Supervised", "Full access");
+  await pick("bypass");
   expect(onPermission).toHaveBeenCalledExactlyOnceWith("bypass");
   // Back again before the run reports the switch: the run must hear it too.
-  await pick("Access: Full access", "Supervised");
+  await pick("manual");
   expect(onPermission).toHaveBeenLastCalledWith("manual");
 });
 

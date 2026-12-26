@@ -975,7 +975,6 @@ export const withheldMethods = [
   // `pr/unwatch` stays callable: the waiting bar's Stop ends a watch (PLX-777).
   "pr/watch",
   "pr/watches",
-  "orchestrator/fromThreads",
   "question/ask",
   "question/escalate",
   // Carry the account's token, which only main may send (PLX-652): see `registerRelay`. Only

@@ -1,0 +1,64 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "orchestrator/adopt",
+    "params": {
+      "orchestrator": "01a10700-1200-7a3b-8c4d-5e6f7a8b9c0d",
+      "threads": [
+        "01a106f0-0100-7c5d-8e6f-7a8b9c0d1e2f",
+        "01a106f0-0200-7d6e-9f7a-8b9c0d1e2f3a"
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "adopted": [
+        "01a106f0-0100-7c5d-8e6f-7a8b9c0d1e2f",
+        "01a106f0-0200-7d6e-9f7a-8b9c0d1e2f3a"
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "orchestrator/release",
+    "params": {
+      "orchestrator": "01a10700-1200-7a3b-8c4d-5e6f7a8b9c0d",
+      "threads": [
+        "01a106f0-0100-7c5d-8e6f-7a8b9c0d1e2f"
+      ],
+      "quiet": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "released": [
+        "01a106f0-0100-7c5d-8e6f-7a8b9c0d1e2f"
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "orchestrator/release",
+    "params": {
+      "orchestrator": "01a10700-1200-7a3b-8c4d-5e6f7a8b9c0d",
+      "threads": [
+        "01a106f0-0200-7d6e-9f7a-8b9c0d1e2f3a"
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "error": {
+      "code": -32602,
+      "message": "Invalid params: thread 01a106f0-0200-7d6e-9f7a-8b9c0d1e2f3a is queued to land"
+    }
+  }
+]

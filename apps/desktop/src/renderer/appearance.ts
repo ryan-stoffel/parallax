@@ -1,3 +1,4 @@
+import { t } from "i18next";
 import { useLayoutEffect } from "react";
 
 import { needsTransparentWindow, type WindowMaterial } from "../preload/bridge";
@@ -59,6 +60,8 @@ export type Appearance = {
   backgroundOpacity: number;
   /** A nightly's night sky or a dev build's blueprint over the sidebar and on Send (index.css). */
   buildArt: boolean;
+  /** How strongly the user's messages to an orchestrator show their project's color (0114). */
+  bubbles: "soft" | "strong";
   /** The workspace's round corners beside the sidebar. Linux's are square either way. */
   roundedCorners: boolean;
 };
@@ -82,8 +85,16 @@ export const defaults: Appearance = {
   windowMaterial: "opaque",
   backgroundOpacity: 75,
   buildArt: true,
+  bubbles: "soft",
   roundedCorners: true,
 };
+
+/** Parallax's own themes, in index.css, named in the app's language. */
+export const parallaxThemes = (): { id: string; name: string; mode: Mode }[] => [
+  { id: "parallax-light", name: t("Light"), mode: "light" },
+  { id: "parallax-dark", name: t("Dark gray"), mode: "dark" },
+  { id: "parallax-black", name: t("True black"), mode: "dark" },
+];
 
 /** How much of a diff color a changed line's background mixes in, by `diffIntensity`. */
 const diffTints: Record<Appearance["diffIntensity"], string> = {
@@ -234,7 +245,10 @@ function paintBuild(on: boolean) {
 
 /** The theme each mode shows: the picked one, or Parallax's where it's no longer added. */
 export function shownThemes(appearance: Appearance, added: AddedExtension[]): Record<Mode, string> {
-  const ids = new Set(added.flatMap((e) => e.themes.map((t) => t.id)));
+  const ids = new Set([
+    ...parallaxThemes().map((own) => own.id),
+    ...added.flatMap((e) => e.themes.map((one) => one.id)),
+  ]);
   return {
     light: ids.has(appearance.lightTheme) ? appearance.lightTheme : "parallax-light",
     dark: ids.has(appearance.darkTheme) ? appearance.darkTheme : "parallax-dark",
@@ -308,6 +322,7 @@ export function applyAppearance(appearance: Appearance, onboarding = false) {
   root.classList.toggle("focus-strong", appearance.focusRings);
   root.classList.toggle("underline-links", appearance.underlineLinks);
   root.classList.toggle("square-corners", !appearance.roundedCorners);
+  root.dataset["bubble"] = appearance.bubbles;
   // index.css mixes the panes' colors with transparent by --tint, over what shows through.
   const through = seesThrough(appearance.windowMaterial);
   root.classList.toggle("translucent", through);
@@ -329,8 +344,9 @@ export function useAppearanceEffects(onboarding = false) {
   // Adopted after index.css, so a theme's tokens win over Parallax's. Changed colors win over
   // both (customColorsCss).
   useLayoutEffect(() => {
-    const modes: Record<string, Mode> = { "parallax-light": "light", "parallax-dark": "dark" };
-    for (const t of added.flatMap((e) => e.themes)) modes[t.id] = t.mode;
+    const modes: Record<string, Mode> = {};
+    for (const one of [...parallaxThemes(), ...added.flatMap((e) => e.themes)])
+      modes[one.id] = one.mode;
     return adopt(sheetOf(`${themeCss(added)}\n${customColorsCss(current.colors, modes)}`));
   }, [added, current.colors]);
   // Layout effect, so the first paint already has the saved appearance.

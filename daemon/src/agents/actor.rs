@@ -269,6 +269,10 @@ pub(super) enum Command {
         parent: RunId,
         reply: oneshot::Sender<Result<AgentRun, ErrorObject>>,
     },
+    /// `orchestrator/release` (0114): the run goes back to its thread's repo entry.
+    Leave {
+        reply: oneshot::Sender<Result<AgentRun, ErrorObject>>,
+    },
     /// Names the run's worktree branch for `slug`, once its thread is named (0058).
     RenameBranch {
         slug: String,
@@ -318,7 +322,8 @@ impl Command {
             | Self::Place { reply, .. }
             | Self::Revert { reply, .. }
             | Self::Fresh { reply }
-            | Self::Join { reply, .. } => fail(reply, error),
+            | Self::Join { reply, .. }
+            | Self::Leave { reply } => fail(reply, error),
             Self::Accept { reply, .. } => fail(reply, error),
             Self::Approve { reply, .. } => fail(reply, error),
             Self::ComputerAsk { reply, .. } => fail(reply, error),
@@ -1176,6 +1181,9 @@ impl Actor {
             } => {
                 let _ = reply.send(self.join(project, parent).await);
             }
+            Command::Leave { reply } => {
+                let _ = reply.send(self.leave().await);
+            }
             Command::RenameBranch { slug, reply } => {
                 let _ = reply.send(self.rename_branch(&slug).await);
             }
@@ -1385,6 +1393,26 @@ impl Actor {
             self.release();
             info!(run = %self.id, %project, "a thread joined an orchestrator");
         }
+        self.snapshot()
+    }
+
+    /// `orchestrator/release` (0114): undoes [`Self::join`].
+    async fn leave(&mut self) -> Result<AgentRun, ErrorObject> {
+        let id = self.row.id;
+        self.row.fields = store(&self.daemon, move |db| {
+            let row = db
+                .leave_orchestrator(id)
+                .map_err(|error| store_error(&error))?;
+            crate::threads::prompted(db, id)?;
+            Ok(row)
+        })
+        .await?
+        .fields;
+        self.project = ScopeId::try_from(self.row.fields.project_id)
+            .map_err(|_| ErrorObject::internal_error("a thread's repo entry has an invalid id"))?;
+        // Its next process runs as an ordinary thread, without the orchestrator's tools.
+        self.release();
+        info!(run = %self.id, project = %self.project, "a thread left its orchestrator");
         self.snapshot()
     }
 
@@ -3357,7 +3385,8 @@ impl Actor {
             };
             return Ok((text, Some(resume), None));
         }
-        if let Some(source) = self.fork_source(&prepared.resolved).await? {
+        // An orchestrator that continues another chat is told it instead (0114).
+        if !orchestrator && let Some(source) = self.fork_source(&prepared.resolved).await? {
             from = source.backend;
             if let Some(session_id) = source.session_id {
                 info!(run = %self.id, "forking the parent thread's session");

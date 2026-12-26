@@ -542,6 +542,22 @@ impl Store {
         )?;
         updated(&self.conn, id, changed)
     }
+
+    /// Moves run `id`, a thread [`Store::join_orchestrator`] moved into an orchestrator, back to its
+    /// thread's repo entry, with no parent to wake (0114). Returns the updated row.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::NotFound`] if no thread has `id`, or a database error.
+    pub fn leave_orchestrator(&self, id: Uuid) -> Result<Run, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE runs SET project_id = (SELECT repo_id FROM threads WHERE id = ?1),
+                             parent = NULL, notify_parent = 0, updated_at = ?2
+             WHERE id = ?1 AND EXISTS (SELECT 1 FROM threads WHERE id = ?1)",
+            params![id.to_string(), timestamp::now()],
+        )?;
+        updated(&self.conn, id, changed)
+    }
 }
 
 /// Run `id` as an update that changed `changed` rows left it: [`StoreError::NotFound`] when it

@@ -58,7 +58,8 @@ export function startGhost(target: EventTarget | null, e: DragEvent, count: numb
     blank = new Image();
     blank.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   }
-  e.dataTransfer.setDragImage(blank, 0, 0);
+  // happy-dom has none.
+  e.dataTransfer.setDragImage?.(blank, 0, 0);
   const box = row.getBoundingClientRect();
   const el = document.createElement("div");
   el.className = "drag-ghost";

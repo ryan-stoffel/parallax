@@ -141,7 +141,8 @@ impl Actor {
                 .map_err(ErrorObject::internal_error)?;
             self.record_diff(diff_summary(commit, stat));
         }
-        let (project, event) = checkpoints::finish_revert(&self.daemon, pending.plan).await?;
+        let event = checkpoints::finish_revert(&self.daemon, pending.plan).await?;
+        let project = self.project;
         let (id, run_id, state) = (self.row.id, self.id, self.row.state.clone());
         self.row = self
             .write(move |db, now| {
@@ -230,6 +231,13 @@ impl Actor {
             self.row.state.session_id.clone(),
         )
         .await?;
+        if self.is_orchestrator() {
+            if plan.restart {
+                self.rewind_session().await;
+            } else if self.live.is_some() {
+                self.end_session().await;
+            }
+        }
         let rewind = if plan.turns > 0 {
             let session_id = self
                 .row

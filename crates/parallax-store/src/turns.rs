@@ -48,7 +48,8 @@ impl Store {
     }
 
     /// The text of `run_id`'s last `limit` turns the user wrote, oldest first. A wake-up recorded
-    /// before PLX-937 counts as the user's, so one that starts as wake-ups do is left out.
+    /// before PLX-937 counts as the user's, so one that starts as wake-ups do is left out, and so is
+    /// one a rewind undid (0114).
     ///
     /// # Errors
     ///
@@ -57,6 +58,8 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT text FROM turns WHERE run_id = ?1 AND from_user
                  AND substr(text, 1, 22) != 'Parallax, not the user'
+                 AND turn_id NOT IN (SELECT id FROM thread_runs
+                                     WHERE thread_id = ?1 AND status = 'rolled_back')
              ORDER BY created_at DESC, rowid DESC LIMIT ?2",
         )?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);

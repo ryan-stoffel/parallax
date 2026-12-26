@@ -76,10 +76,12 @@ use crate::{
     MemoryDeleteResult, MemoryListParams, MemoryListResult, MemoryProposeParams,
     MemoryProposeResult, MemoryReadParams, MemoryReadResult, MemorySyncListParams,
     MemorySyncListResult, MemorySyncReadParams, MemorySyncReadResult, MemoryWriteParams,
-    MemoryWriteResult, OrchestrationCommand, OrchestratorCreateParams, OrchestratorCreateResult,
-    OrchestratorDeleteParams, OrchestratorDeleteResult, OrchestratorFreshParams,
-    OrchestratorFromThreadsParams, OrchestratorFromThreadsResult, OrchestratorListParams,
-    OrchestratorListResult, OrchestratorStartParams, OrchestratorUpdateParams,
+    MemoryWriteResult, OrchestrationCommand, OrchestratorAdoptParams, OrchestratorAdoptResult,
+    OrchestratorCreateParams, OrchestratorCreateResult, OrchestratorDeleteParams,
+    OrchestratorDeleteResult, OrchestratorForkParams, OrchestratorForkResult,
+    OrchestratorFreshParams, OrchestratorFromThreadsParams, OrchestratorFromThreadsResult,
+    OrchestratorListParams, OrchestratorListResult, OrchestratorReleaseParams,
+    OrchestratorReleaseResult, OrchestratorStartParams, OrchestratorUpdateParams,
     OrchestratorUpdateResult, PeerCallParams, PeerCallResult, PeerComputersParams,
     PeerComputersResult, PeerStartParams, PeerStartResult, PeerTaskParams, PeerTaskResult,
     PrActParams, PrDiffResult, PrGuideParams, PrGuideResult, PrMergeWhenReadyParams,
@@ -853,6 +855,14 @@ method_table! {
         /// Idempotent on its client-generated ids. Gated on the `orchestratorFromThreads`
         /// capability.
         OrchestratorFromThreads = "orchestrator/fromThreads": OrchestratorFromThreadsParams => OrchestratorFromThreadsResult;
+        /// `orchestrator/adopt`: hands threads over to an orchestrator (0114). Gated on the
+        /// `orchestratorAdopt` capability, like `orchestrator/release`.
+        OrchestratorAdopt = "orchestrator/adopt": OrchestratorAdoptParams => OrchestratorAdoptResult;
+        /// `orchestrator/release`: gives threads an orchestrator was handed back to the user.
+        OrchestratorRelease = "orchestrator/release": OrchestratorReleaseParams => OrchestratorReleaseResult;
+        /// `orchestrator/fork`: makes an orchestrator whose chat continues a thread's (0114). Gated
+        /// on the `orchestratorFork` capability.
+        OrchestratorFork = "orchestrator/fork": OrchestratorForkParams => OrchestratorForkResult;
         /// `cursor/signIn`: starts a Cursor account login in the browser and answers with its
         /// URL (0053). The app opens it. `providers/list` reports the instance signed in once
         /// the browser login finishes. Gated on the `providers` capability, like

@@ -200,6 +200,7 @@ impl Tools for Server {
             .map_or(&[][..], |memory| memory.names());
         [
             &tools[..],
+            super::orchestrators::tools(self.project.is_some(), self.orchestrator),
             memory,
             super::html::TOOLS,
             super::files::TOOLS,
@@ -221,6 +222,10 @@ impl Tools for Server {
                 list.extend(land::definitions(self.orchestrator));
                 list.extend(board::definitions(self.orchestrator));
             }
+            list.extend(super::orchestrators::definitions(
+                self.project.is_some(),
+                self.orchestrator,
+            ));
             if let Some(memory) = &self.memory {
                 list.extend(memory.definitions());
             }
@@ -262,6 +267,11 @@ impl Tools for Server {
         }
         if super::groups::TOOLS.contains(&name) {
             return super::groups::call(&self.binding, name, arguments)
+                .await
+                .map(Reply::from);
+        }
+        if super::orchestrators::tools(self.project.is_some(), self.orchestrator).contains(&name) {
+            return super::orchestrators::call(&self.binding, self.coordinated(), name, arguments)
                 .await
                 .map(Reply::from);
         }

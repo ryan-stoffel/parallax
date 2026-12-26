@@ -26,7 +26,7 @@ import { msg } from "../i18n";
 import type { ThemePreference } from "../preload/bridge";
 import type { GrepMatch } from "../protocol/generated/protocol";
 import { close, Footer, navigate } from "./AddDialog";
-import { setAppearance, shownThemes, useAppearance } from "./appearance";
+import { parallaxThemes, setAppearance, shownThemes, useAppearance } from "./appearance";
 import { lastPrompt } from "./attention";
 import { marks, queryWords, rank } from "./commandSearch";
 import { useShortcutLabel, type Command } from "./keybindings";
@@ -77,12 +77,6 @@ const placeholders: Record<MenuPage, string> = {
   files: msg("Search files by name…"),
   contents: msg("Search the thread's files for text…"),
 };
-/** Parallax's own themes, which Settings > Appearance calls each just Parallax. */
-const parallaxThemes: { id: string; name: string; mode: Mode }[] = [
-  { id: "parallax-light", name: "Parallax", mode: "light" },
-  { id: "parallax-dark", name: "Parallax", mode: "dark" },
-];
-
 /**
  * The command menu (PLX-993), on Mod+K: one search over the app's actions, every computer's
  * repositories, orchestrators, and threads, and the open thread's files. With no query it lists the
@@ -349,7 +343,7 @@ export function CommandMenu({
   } else if (listed === "theme") {
     const shown = shownThemes(appearance, added);
     const themes = [
-      ...parallaxThemes,
+      ...parallaxThemes(),
       ...added.flatMap((e) =>
         e.themes.map((each) => ({ id: each.id, name: each.name, mode: each.mode })),
       ),

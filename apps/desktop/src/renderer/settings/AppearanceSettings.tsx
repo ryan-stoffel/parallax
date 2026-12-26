@@ -8,8 +8,14 @@ import {
   type WindowMaterial,
 } from "../../preload/bridge";
 import { msg } from "../../i18n";
-import { buildKind, seesThrough, setAppearance, shownThemes, useAppearance } from "../appearance";
-import { ParallaxMark } from "../logos";
+import {
+  buildKind,
+  parallaxThemes,
+  seesThrough,
+  setAppearance,
+  shownThemes,
+  useAppearance,
+} from "../appearance";
 import { chatPrefs, setChatPrefs, type ChatPrefs } from "../prefs";
 import { useNavChoices } from "../SidebarNav";
 import {
@@ -35,12 +41,6 @@ import { PageTitle, Row, Section, Switch, quietButton } from "./parts";
 import { TypographySettings } from "./TypographySettings";
 
 type ColorTheme = { id: string; name: string; mode: Mode };
-
-/** Parallax's own themes, in index.css. Their menus call each just Parallax. */
-const parallaxThemes: ColorTheme[] = [
-  { id: "parallax-light", name: "Parallax", mode: "light" },
-  { id: "parallax-dark", name: "Parallax", mode: "dark" },
-];
 
 /**
  * A small drawing of the app in `theme`'s `mode`: the sidebar, a few lines, a card, and the
@@ -85,10 +85,9 @@ function SchemePreview({ mode, theme }: { mode: Mode; theme: string }) {
   );
 }
 
-/** A theme's icon in menus: Parallax's mark, its extension's Open VSX icon, or an orb in its colors. */
+/** A theme's icon in menus: its extension's Open VSX icon, or an orb in its colors. */
 function ThemeIcon({ theme, extension }: { theme: ColorTheme; extension?: AddedExtension }) {
-  if (!extension) return <ParallaxMark className="size-4" />;
-  if (extension.icon) return <img src={extension.icon} alt="" className="size-4 rounded-sm" />;
+  if (extension?.icon) return <img src={extension.icon} alt="" className="size-4 rounded-sm" />;
   return (
     <span
       className={`scheme-${theme.mode} theme-${theme.id} theme-orb block size-4 rounded-full`}
@@ -131,14 +130,17 @@ export function AppearanceSettings({
       matchMedia("(prefers-color-scheme: dark)").matches === (mode === "dark"));
 
   const themes = (mode: Mode) => [
-    ...parallaxThemes
+    ...parallaxThemes()
       .filter((t) => t.mode === mode)
       .map((t) => ({ theme: t, extension: undefined as AddedExtension | undefined })),
     ...added.flatMap((e) =>
       e.themes.filter((t) => t.mode === mode).map((t) => ({ theme: t, extension: e })),
     ),
   ];
-  const nameOf = (mode: Mode) => themes(mode).find((t) => t.theme.id === picked[mode])?.theme.name;
+  // Parallax's own three, and an added theme where one is picked.
+  const previews = [...themes("light"), ...themes("dark")]
+    .filter(({ theme: one, extension }) => !extension || picked[one.mode] === one.id)
+    .map(({ theme: one }) => one);
   const themeOptions = (mode: Mode): PickerOption[] =>
     themes(mode).map(({ theme: t, extension: e }) => ({
       value: t.id,
@@ -191,25 +193,25 @@ export function AppearanceSettings({
       </PageTitle>
 
       <Section title={t("Theme")}>
-        <div className="grid grid-cols-2 gap-3 border-b border-border p-4">
-          {(["light", "dark"] as const).map((mode) => (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-3 border-b border-border p-4">
+          {previews.map(({ id, name, mode }) => (
             <button
-              key={mode}
+              key={id}
               type="button"
-              aria-label={mode === "light" ? t("Use the light theme") : t("Use the dark theme")}
-              aria-pressed={theme === mode}
-              onClick={() => onThemeChange(mode)}
+              aria-label={t("Use {{theme}}", { theme: name })}
+              aria-pressed={showing(mode) && picked[mode] === id}
+              onClick={() => {
+                slot(mode, id);
+                onThemeChange(mode);
+              }}
               className="group flex flex-col gap-2 text-left"
             >
               <span
-                className={`relative block aspect-[16/7] overflow-hidden rounded-lg border transition-shadow ${showing(mode) ? "border-accent ring-2 ring-accent/40" : "border-border group-hover:border-faint-foreground/60"}`}
+                className={`relative block aspect-[16/9] overflow-hidden rounded-lg border transition-shadow ${showing(mode) && picked[mode] === id ? "border-accent ring-2 ring-accent/40" : "border-border group-hover:border-faint-foreground/60"}`}
               >
-                <SchemePreview mode={mode} theme={picked[mode]} />
+                <SchemePreview mode={mode} theme={id} />
               </span>
-              <span className="flex items-baseline gap-1.5 text-body">
-                <span className="font-medium">{mode === "light" ? t("Light") : t("Dark")}</span>
-                <span className="truncate text-muted-foreground">{nameOf(mode)}</span>
-              </span>
+              <span className="truncate text-body font-medium">{name}</span>
             </button>
           ))}
         </div>
@@ -308,7 +310,7 @@ export function AppearanceSettings({
       )}
 
       <ColorSettings
-        themes={[...parallaxThemes, ...added.flatMap((e) => e.themes)]}
+        themes={[...parallaxThemes(), ...added.flatMap((e) => e.themes)]}
         shown={picked}
         colors={appearance.colors}
         onChange={(colors) => setAppearance({ colors })}
@@ -401,6 +403,7 @@ const toolCalls: { value: ChatPrefs["toolCalls"]; label: string }[] = [
  */
 function ChatSettings() {
   const prefs = chatPrefs.use();
+  const { bubbles } = useAppearance();
   return (
     <Section title={t("Chat")}>
       <Row
@@ -442,13 +445,27 @@ function ChatSettings() {
       <Row
         title={t("Quiet orchestrator chats")}
         description={t(
-          "An orchestrator's chat shows only messages, answers, and what its threads are doing. Steps open from each answer.",
+          "An orchestrator's chat shows only your messages and its own, and that it's working. Off, it shows every step.",
         )}
       >
         <Switch
           label={t("Quiet orchestrator chats")}
           checked={prefs.quietOrchestrators}
           onChange={(quietOrchestrators) => setChatPrefs({ quietOrchestrators })}
+        />
+      </Row>
+      <Row
+        title={t("Your messages to orchestrators")}
+        description={t("They take the color of the orchestrator's icon.")}
+      >
+        <Segmented
+          label={t("Your messages to orchestrators")}
+          options={[
+            { value: "soft", name: t("Soft") },
+            { value: "strong", name: t("Strong") },
+          ]}
+          value={bubbles}
+          onChange={(value) => setAppearance({ bubbles: value })}
         />
       </Row>
     </Section>

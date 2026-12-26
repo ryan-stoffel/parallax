@@ -98,6 +98,15 @@ fn extract<'a>(events: impl IntoIterator<Item = &'a ParallaxEvent>) -> Vec<Strin
                             text.trim().clone_into(&mut last_reply);
                             said.push(format!("Agent:\n{last_reply}"));
                         }
+                        // An orchestrator talks to the user through its tool (0114).
+                        AgentOutputItem::ToolCall { name, input, .. }
+                            if name.ends_with("message_user") =>
+                        {
+                            if let Some(text) = input.get("text").and_then(|text| text.as_str()) {
+                                text.trim().clone_into(&mut last_reply);
+                                said.push(format!("Agent:\n{last_reply}"));
+                            }
+                        }
                         AgentOutputItem::TurnFinished {
                             result: Some(result),
                             ..

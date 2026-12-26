@@ -523,13 +523,20 @@ pub(crate) struct Revert {
     pub turns: u32,
     /// The runs it undoes, oldest first.
     undone: Vec<TurnId>,
-    folder: Folder,
+    /// `None` for an orchestrator, which has no files (0114).
+    folder: Option<Folder>,
+    /// Whether the orchestrator's session can't go back that far, so its next message starts a new
+    /// one, told what is kept (0114).
+    #[serde(default)]
+    pub restart: bool,
 }
 
 impl Revert {
     /// The folder the thread works in.
     pub(crate) fn cwd(&self) -> &Path {
-        &self.folder.path
+        self.folder
+            .as_ref()
+            .map_or(Path::new(""), |folder| &folder.path)
     }
 }
 
@@ -550,7 +557,7 @@ pub(crate) async fn plan_revert(
 ) -> Result<Revert, ErrorObject> {
     let id = Uuid::from(thread);
     wait_captures(daemon, id).await;
-    let (folder, runs, shared, forked) = daemon
+    let (folder, runs, shared, forked, orchestrator) = daemon
         .reader
         .run(&CancellationToken::new(), move |db| {
             let folder = folder(db, id)?;
@@ -575,9 +582,24 @@ pub(crate) async fn plan_revert(
                 .map_err(|error| store_error(&error))?
                 .and_then(|thread| thread.fields.forked_from)
                 .is_some();
-            Ok((folder, crate::graph::runs(db, id)?, shared, forked))
+            let orchestrator = db
+                .get_run(id)
+                .map_err(|error| store_error(&error))?
+                .is_some_and(|run| run.fields.policy == crate::agents::NO_WRITE);
+            let runs = crate::graph::runs(db, id)?;
+            Ok((folder, runs, shared, forked, orchestrator))
         })
         .await?;
+    if orchestrator {
+        return plan_rewind(
+            thread,
+            ordinal,
+            restore_files,
+            capabilities,
+            session_id.as_ref(),
+            &runs,
+        );
+    }
     let Some(folder) = folder else {
         return Err(refused("This thread has no folder to revert.".to_owned()));
     };
@@ -606,7 +628,65 @@ pub(crate) async fn plan_revert(
         restore_files,
         turns,
         undone,
-        folder,
+        folder: Some(folder),
+        restart: false,
+    })
+}
+
+/// [`plan_revert`] for an orchestrator (0114), whose chat goes back without files or checkpoints.
+/// Its session goes with it when a cursor can resume it there. Anything else, such as a turn from
+/// an earlier epoch or one the user sent more messages into, needs a new session, which is told
+/// what is kept.
+fn plan_rewind(
+    thread: RunId,
+    ordinal: u32,
+    restore_files: bool,
+    capabilities: Capabilities,
+    session_id: Option<&String>,
+    runs: &[ThreadRun],
+) -> Result<Revert, ErrorObject> {
+    if restore_files {
+        return Err(refused(
+            "An orchestrator changes no files, so there are none to restore.".to_owned(),
+        ));
+    }
+    let started: Vec<&ThreadRun> = runs.iter().filter(|run| run.ordinal.is_some()).collect();
+    if started.iter().any(|run| {
+        matches!(
+            run.status,
+            ThreadRunStatus::Starting | ThreadRunStatus::Running | ThreadRunStatus::Waiting
+        )
+    }) {
+        return Err(refused(
+            "Interrupt the current turn before going back.".to_owned(),
+        ));
+    }
+    let undone: Vec<TurnId> = started
+        .iter()
+        .filter(|run| run.ordinal > Some(ordinal) && run.status != ThreadRunStatus::RolledBack)
+        .map(|run| run.id)
+        .collect();
+    let resumes = capabilities.resume_at
+        && session_id.is_some()
+        && started.iter().any(|run| {
+            run.ordinal == Some(ordinal)
+                && run.status != ThreadRunStatus::RolledBack
+                && run.cursor.is_some()
+                && run.session_id.as_ref() == session_id
+        })
+        // A message sent into the turn before it has no cursor to go back to.
+        && !started.windows(2).any(|pair| {
+            pair[0].ordinal == Some(ordinal)
+                && pair[0].completed_at.zip(pair[1].started_at).is_some_and(|(ended, started)| ended > started)
+        });
+    Ok(Revert {
+        thread,
+        ordinal,
+        restore_files,
+        turns: 0,
+        undone,
+        folder: None,
+        restart: !resumes,
     })
 }
 
@@ -727,12 +807,14 @@ impl Check {
 ///
 /// A git or store failure.
 pub(crate) async fn restore_revert(daemon: &Daemon, revert: &Revert) -> Result<(), ErrorObject> {
-    if revert.restore_files {
+    if revert.restore_files
+        && let Some(folder) = &revert.folder
+    {
         daemon
             .agents
             .worktrees()
             .restore_checkpoint(
-                revert.folder.run_folder(),
+                folder.run_folder(),
                 &reference(revert.thread.into(), revert.ordinal),
             )
             .await
@@ -749,7 +831,7 @@ pub(crate) async fn restore_revert(daemon: &Daemon, revert: &Revert) -> Result<(
 pub(crate) async fn finish_revert(
     daemon: &Arc<Daemon>,
     revert: Revert,
-) -> Result<(ScopeId, ParallaxEvent), ErrorObject> {
+) -> Result<ParallaxEvent, ErrorObject> {
     let Revert {
         thread: run_id,
         ordinal,
@@ -763,21 +845,23 @@ pub(crate) async fn finish_revert(
     let failed = |what: &str, error: crate::worktree::WorktreeError| {
         ErrorObject::internal_error(format!("could not {what}: {error}"))
     };
-    let refs = worktrees
-        .list_refs(folder.run_folder(), &prefix(thread))
-        .await
-        .map_err(|error| failed("list the thread's checkpoints", error))?;
-    for stale in refs.iter().filter(|reference| {
-        reference
-            .rsplit('/')
-            .next()
-            .and_then(|n| n.parse::<u32>().ok())
-            .is_some_and(|n| n > ordinal)
-    }) {
-        worktrees
-            .delete_ref(folder.run_folder(), stale)
+    if let Some(folder) = folder {
+        let refs = worktrees
+            .list_refs(folder.run_folder(), &prefix(thread))
             .await
-            .map_err(|error| failed("delete a stale checkpoint", error))?;
+            .map_err(|error| failed("list the thread's checkpoints", error))?;
+        for stale in refs.iter().filter(|reference| {
+            reference
+                .rsplit('/')
+                .next()
+                .and_then(|n| n.parse::<u32>().ok())
+                .is_some_and(|n| n > ordinal)
+        }) {
+            worktrees
+                .delete_ref(folder.run_folder(), stale)
+                .await
+                .map_err(|error| failed("delete a stale checkpoint", error))?;
+        }
     }
     info!(%thread, ordinal, restore_files, undone = undone.len(), "reverted a thread");
     let event = ParallaxEvent::ThreadReverted {
@@ -786,7 +870,7 @@ pub(crate) async fn finish_revert(
         turns: undone,
         restore_files,
     };
-    Ok((folder.project, event))
+    Ok(event)
 }
 
 #[cfg(test)]

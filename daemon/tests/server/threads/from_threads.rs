@@ -139,3 +139,31 @@ async fn threads_become_a_orchestrators_children_under_its_orchestrator() {
     );
     host.server.stop().await;
 }
+
+/// With no account named and no default for orchestrators, the new one runs on what its first
+/// thread does.
+#[tokio::test]
+async fn it_runs_on_its_first_threads_account_and_model_by_default() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let host = host(&seen, &[AgentPermission::Auto, AgentPermission::Bypass]);
+    let path = real_repo(host.work.path(), "app");
+    let mut client = host.client().await;
+    let repo = client.add(&path).await;
+    let thread = client
+        .call::<ThreadStart>(start_params(Some(repo.id), "Fix the login bug."))
+        .await
+        .unwrap()
+        .run;
+    worker_launches(&seen, 1).await;
+
+    let made = client
+        .call::<OrchestratorFromThreads>(OrchestratorFromThreadsParams {
+            account: None,
+            ..params(vec![thread.id])
+        })
+        .await
+        .unwrap();
+    assert_eq!(made.run.backend, thread.backend);
+    assert_eq!(made.run.model, thread.model);
+    host.server.stop().await;
+}

@@ -556,7 +556,7 @@ export function AgentChat({
     [send, sendFailed],
   );
   // In an orchestrator's chat (0114): what it said that the user replies to.
-  const [replyTo, setReplyTo] = useState<{ key: string; text: string }>();
+  const [replyTo, setReplyTo] = useState<{ text: string }>();
   const chatActions = useMemo<ChatActions | undefined>(
     () =>
       orchestrator
@@ -1017,8 +1017,8 @@ export function AgentChat({
   }, [runs, folds, onOpenChanges]);
 
   const forkTarget = useMemo<ForkTarget | undefined>(
-    () => (run && onFork && connected ? { hostId, run, onFork } : undefined),
-    [hostId, run, onFork, connected],
+    () => (run && onFork && connected ? { hostId, run, onFork, asIs: orchestrator } : undefined),
+    [hostId, run, onFork, connected, orchestrator],
   );
   // What waits on the user's answer, first of the pills over the composer.
   const requests = (
@@ -1122,7 +1122,7 @@ export function AgentChat({
   const replying = (text: string) => {
     if (!replyTo) return text;
     setReplyTo(undefined);
-    return asReply(replyTo.key, text);
+    return asReply(replyTo.text, text);
   };
 
   const dock = (

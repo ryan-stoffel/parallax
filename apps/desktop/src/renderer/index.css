@@ -119,21 +119,21 @@
 .scheme-light {
   color-scheme: light;
   --background: #ffffff;
-  --sidebar: #f6f6f9;
+  --sidebar: #fafafa;
   --surface: #ffffff;
-  --foreground: #1e1b4b;
-  --muted-foreground: #4a4868;
-  --faint-foreground: #64627e;
-  --border: rgb(30 27 75 / 10%);
-  --hover: rgb(30 27 75 / 4.5%);
-  --selected: rgb(30 27 75 / 7%);
+  --foreground: #1f1f1f;
+  --muted-foreground: #575757;
+  --faint-foreground: #666666;
+  --border: rgb(0 0 0 / 10%);
+  --hover: rgb(0 0 0 / 4%);
+  --selected: rgb(0 0 0 / 7%);
   /* How much text color an orchestrator's card mixes in, to lift it off its stack (0113). */
   --stack-lift: 0%;
   /* What hovering one tints it with. */
   --stack-hover: transparent;
   /* The logo's blue; its indigo overlap is the text, and its coral, darkened to read, is
      --danger. */
-  --accent: #2b5cff;
+  --accent: #3f5fd0;
   /* Black or white, whichever reads better on a fill, as a channel of
      color(from <fill> srgb-linear ...): white while the fill's WCAG luminance (from its linear
      r, g, and b, clipped as the screen clips them) is under 0.1791, where the two tie at 4.58:1. */
@@ -153,15 +153,15 @@
   --primary: #1e1b4b;
   --primary-foreground: #ffffff;
   --ring: var(--accent);
-  --danger: #d4330f;
+  --danger: #ab3a23;
   /* Text on a danger fill (a danger Button), black or white as on the accent. */
   --danger-foreground: color(
     from var(--danger) srgb-linear var(--black-or-white) var(--black-or-white) var(--black-or-white)
   );
   /* The semantic amber, for marks and icons beside a label (--danger is the red). */
-  --warning: #b45309;
+  --warning: #855708;
   /* Done work, and what a theme calls added. A diff's lines have their own colors below. */
-  --added: #15803d;
+  --added: #256b42;
   /* A diff's added and removed lines: their sign and edge, and their background mixed by
      --diff-tint (Settings > Accessibility). The text on them stays --foreground. */
   --diff-added: var(--diff-added-custom, #1a7f37);
@@ -202,6 +202,8 @@
       var(--black-or-white)
   );
   /* Code blocks and diffs: a step off the background, and highlight.js's token colors. */
+  /* What inline code sits on, with no outline. */
+  --code-inline: #f3f3f3;
   --code: #f6f6f9;
   --syntax-keyword: #2b5cff;
   --syntax-string: #c2410c;
@@ -273,6 +275,7 @@
   --merge-blocked-soft: #ff6b4a;
   --merge-merged-soft: #a78bfa;
   --merge-neutral-soft: #a3a3a3;
+  --code-inline: rgb(255 255 255 / 10%);
   --code: #0a0a0a;
   --syntax-keyword: #7b9bff;
   --syntax-string: #ff8a65;
@@ -291,6 +294,32 @@
   --project-pink: #f472b6;
   --project-gray: #a1a1aa;
   --mark-overlap: #e4e4e7;
+}
+
+/* Parallax's dark gray, the default dark theme (0114): raised off black, so near-white text and
+   bright marks don't glare. True black is the dark tokens above as they are. */
+:root.dark.theme-parallax-dark,
+.scheme-dark.theme-parallax-dark {
+  --background: #191919;
+  --sidebar: #1f1f1f;
+  --surface: #262626;
+  --code: #202020;
+  --code-inline: #262626;
+  --foreground: #ededed;
+  --muted-foreground: #a8a8a8;
+  --faint-foreground: #9b9b9b;
+  --border: rgb(255 255 255 / 9%);
+  --hover: rgb(255 255 255 / 5%);
+  --selected: rgb(255 255 255 / 8%);
+  --added: #6cc48c;
+  --warning: #d9a24e;
+  --danger: #ef8069;
+  --accent: #7f9bff;
+  --send: #4b69d1;
+  --merge-ready-soft: #6cc48c;
+  --merge-running-soft: #d9a24e;
+  --merge-blocked-soft: #ef8069;
+  --merge-merged-soft: #b09af0;
 }
 
 /* More contrast: muted text nearer the foreground, and borders and fills that show. */
@@ -2785,7 +2814,7 @@ body {
   --edge: 24%;
 }
 
-/* The orchestrator card as the refined design has it (0114, prototype): soft fills with no outlines,
+/* The orchestrator card as the refined design has it (0114): soft fills with no outlines,
    each card cut out from the one behind by a line of the sidebar's own color. */
 .stack {
   --cut: 1.5px;
@@ -3135,7 +3164,7 @@ body {
   transition: none;
 }
 
-/* The refined design's sidebar (0114, prototype): the list blurs out over the footer until its end. */
+/* The refined design's sidebar (0114): the list blurs out over the footer until its end. */
 .sidebar-list {
   scrollbar-width: none;
 }

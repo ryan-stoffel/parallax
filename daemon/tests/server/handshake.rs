@@ -106,11 +106,13 @@ async fn the_handshake_agrees_on_a_version_and_reports_the_host() {
             ("orchestration".to_owned(), serde_json::Map::new()),
             ("peerGit".to_owned(), serde_json::Map::new()),
             ("pins".to_owned(), serde_json::Map::new()),
+            ("orchestratorAdopt".to_owned(), serde_json::Map::new()),
             ("orchestratorArtifacts".to_owned(), serde_json::Map::new()),
             ("orchestratorAutonomy".to_owned(), serde_json::Map::new()),
             ("orchestratorDelete".to_owned(), serde_json::Map::new()),
             ("orchestratorEdit".to_owned(), serde_json::Map::new()),
             ("orchestratorFiles".to_owned(), serde_json::Map::new()),
+            ("orchestratorFork".to_owned(), serde_json::Map::new()),
             ("orchestratorFromThreads".to_owned(), serde_json::Map::new()),
             (
                 "orchestratorInstructions".to_owned(),

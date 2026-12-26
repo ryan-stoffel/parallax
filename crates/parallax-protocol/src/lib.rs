@@ -221,10 +221,12 @@ pub use orchestration::{
     ThreadRunsResult, ThreadSnapshot, TurnCheckpoint, TurnDiffParams, TurnDiffResult,
 };
 pub use orchestrator::{
-    ChosenIcon, Orchestrator, OrchestratorAutonomy, OrchestratorCreateParams,
-    OrchestratorCreateResult, OrchestratorDeleteParams, OrchestratorDeleteResult,
-    OrchestratorFreshParams, OrchestratorFromThreadsParams, OrchestratorFromThreadsResult,
-    OrchestratorListParams, OrchestratorListResult, OrchestratorPermission,
+    ChosenIcon, Orchestrator, OrchestratorAdoptParams, OrchestratorAdoptResult,
+    OrchestratorAutonomy, OrchestratorCreateParams, OrchestratorCreateResult,
+    OrchestratorDeleteParams, OrchestratorDeleteResult, OrchestratorForkParams,
+    OrchestratorForkResult, OrchestratorFreshParams, OrchestratorFromThreadsParams,
+    OrchestratorFromThreadsResult, OrchestratorListParams, OrchestratorListResult,
+    OrchestratorPermission, OrchestratorReleaseParams, OrchestratorReleaseResult,
     OrchestratorStartParams, OrchestratorUpdateParams, OrchestratorUpdateResult, RoleModel,
     ScopeId,
 };

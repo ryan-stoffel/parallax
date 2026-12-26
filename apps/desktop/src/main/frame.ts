@@ -1,10 +1,10 @@
 import type { BrowserWindowConstructorOptions, TitleBarOverlay } from "electron";
 
 // The app's colors that native UI has to match: --background and --foreground
-// in the renderer's index.css, Parallax's pair (other color themes keep these).
+// in the renderer's index.css, Parallax's pair (other color themes, and true black, keep these).
 const colors = {
-  dark: { background: "#000000", foreground: "#e8e8e8" },
-  light: { background: "#ffffff", foreground: "#1e1b4b" },
+  dark: { background: "#191919", foreground: "#ededed" },
+  light: { background: "#ffffff", foreground: "#1f1f1f" },
 };
 
 /** The window's color before the renderer paints. */
