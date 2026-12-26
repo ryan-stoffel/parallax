@@ -8,22 +8,25 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use parallax_protocol::methods::{
-    AgentAccept, AgentCommit, AgentGitStatus, AgentOpenPr, AgentPush, AgentSend, AgentStart,
-    OrchestratorDelete, QueueList, QueueSteer, ThreadStart,
+    AgentAccept, AgentApprove, AgentCancel, AgentCommit, AgentGitStatus, AgentOpenPr, AgentPush,
+    AgentSend, AgentStart, OrchestratorDelete, QueueList, QueueSteer, ThreadStart,
 };
 use parallax_protocol::{
-    AcceptId, AgentAcceptParams, AgentCommitParams, AgentGitStatusParams, AgentOutputItem,
-    AgentPushParams, AgentStatus, ErrorKind, GitStatus, OrchestratorDeleteParams, ParallaxEvent,
-    QueueListParams, QueueSteerParams, RunId, ThreadStartParams, TurnId,
+    AcceptId, AgentAcceptParams, AgentApprovalAnswer, AgentCancelParams, AgentCommitParams,
+    AgentGitStatusParams, AgentOutputItem, AgentPushParams, AgentStartParams, AgentStatus,
+    ErrorKind, GitStatus, OrchestratorDeleteParams, ParallaxEvent, QueueListParams,
+    QueueSteerParams, RunId, ThreadStartParams, TurnId,
 };
+use plxd::backend::fake::Step;
 use tokio::task::JoinHandle;
 
 use crate::agents::{
-    Conn, Host, create, git, orchestrator_params, real_repo, scope, send_params, start_params,
-    subscribe, until, updated_to,
+    Conn, Host, create, fake, git, init, orchestrator_params, real_repo, scope, send_params,
+    start_params, subscribe, until, updated_to,
 };
+use crate::approvals::{answer, bash, requested};
 use crate::open_pr::{Tools, add_origin, editing, open, start, thread};
-use crate::support::{PATIENCE, kind, temp_dir};
+use crate::support::{PATIENCE, eventually, kind, temp_dir};
 
 async fn status(client: &mut Conn, run_id: RunId) -> GitStatus {
     client
@@ -357,6 +360,122 @@ async fn a_slow_push_runs_off_the_actor_and_a_follow_up_waits_for_it() {
     assert!(!delete.is_finished());
     fs::write(&gate, "").unwrap();
     assert_eq!(push.await.unwrap().ahead, 0);
+    delete.await.unwrap().unwrap();
+    host.server.stop().await;
+}
+
+/// Holds every git status of `repo`'s worktrees: a clean filter on README.md, which a status runs
+/// to read the file's changes, adds a line to the first path returned, then waits until the second
+/// exists.
+fn hold_statuses(repo: &Path) -> (PathBuf, PathBuf) {
+    let git_dir = repo.join(".git");
+    let (started, gate) = (git_dir.join("status-started"), git_dir.join("status-gate"));
+    // Gives up after about 30 s, as `hold_pushes` does.
+    let filter = format!(
+        "echo >> '{}'; i=0; while [ ! -e '{}' ] && [ \"$i\" -lt 600 ]; do \
+         /bin/sleep 0.05; i=$((i + 1)); done; /bin/cat",
+        started.display(),
+        gate.display()
+    );
+    git(repo, &["config", "filter.hold.clean", &filter]);
+    fs::create_dir_all(git_dir.join("info")).unwrap();
+    fs::write(git_dir.join("info/attributes"), "README.md filter=hold\n").unwrap();
+    (started, gate)
+}
+
+/// Asks for `run_id`'s git status on a client of its own.
+async fn asked_status(host: &Host, run_id: RunId) -> JoinHandle<GitStatus> {
+    let mut client = host.client().await;
+    tokio::spawn(async move { status(&mut client, run_id).await })
+}
+
+/// How many statuses reached the filter that wrote `started`, each held there.
+fn held(started: &Path) -> usize {
+    fs::read_to_string(started).unwrap().lines().count()
+}
+
+/// PLX-1898: a slow git status is read off the run's loop, one at a time, and delete waits for it.
+#[tokio::test]
+async fn a_slow_status_holds_up_a_delete_but_no_approval_or_stop() {
+    let dir = temp_dir();
+    let params = orchestrator_params(dir.path());
+    let repo = PathBuf::from(params.repo_path.as_deref().unwrap());
+    let host = Host::start(
+        dir,
+        fake(vec![
+            init("status-1"),
+            Step::RequestApproval(bash()),
+            Step::AwaitApproval,
+            Step::Hang,
+        ]),
+    );
+    let mut client = host.client().await;
+    let project = create(&mut client, params).await;
+    subscribe(&mut client, project.id, 0).await;
+    let start = AgentStartParams {
+        approvals: true,
+        ..start_params(project.id, "Run the tests")
+    };
+    let run_id = start.run_id;
+    client.call::<AgentStart>(start).await.unwrap();
+    let events = until(&mut client, |event| !requested(event).is_empty()).await;
+    let approval_id = events.iter().flat_map(requested).next().unwrap();
+
+    let (started, gate) = hold_statuses(&repo);
+    let first = asked_status(&host, run_id).await;
+    eventually("a status is held", || started.exists()).await;
+    let second = asked_status(&host, run_id).await;
+
+    // The run takes the answer, logs what its CLI prints next, and stops, all before the status.
+    tokio::time::timeout(
+        PATIENCE,
+        client.call::<AgentApprove>(answer(run_id, approval_id, AgentApprovalAnswer::Allow)),
+    )
+    .await
+    .expect("the approval waited for the status")
+    .unwrap();
+    until(&mut client, |event| {
+        matches!(&event.event, ParallaxEvent::AgentOutput { items, .. } if items
+            .iter()
+            .any(|item| matches!(item, AgentOutputItem::Text { .. })))
+    })
+    .await;
+    tokio::time::timeout(
+        PATIENCE,
+        client.call::<AgentCancel>(AgentCancelParams { run_id, from: None }),
+    )
+    .await
+    .expect("the stop waited for the status")
+    .unwrap();
+    assert!(!first.is_finished() && !second.is_finished());
+    assert_eq!(held(&started), 1, "one status at a time");
+
+    // The cancelled turn's checkpoint runs the filter too, so the next hold waits for it.
+    fs::write(&gate, "").unwrap();
+    first.await.unwrap();
+    second.await.unwrap();
+    until(&mut client, |event| {
+        matches!(event.event, ParallaxEvent::ThreadCheckpoint { .. })
+    })
+    .await;
+
+    fs::remove_file(&started).unwrap();
+    fs::remove_file(&gate).unwrap();
+    let status = asked_status(&host, run_id).await;
+    eventually("a status is held", || started.exists()).await;
+    let mut other = host.client().await;
+    let delete = tokio::spawn(async move {
+        other
+            .call::<OrchestratorDelete>(OrchestratorDeleteParams {
+                orchestrator: project.id,
+            })
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!delete.is_finished());
+    assert_eq!(held(&started), 1, "only the status is held");
+    fs::write(&gate, "").unwrap();
+    status.await.unwrap();
     delete.await.unwrap().unwrap();
     host.server.stop().await;
 }
