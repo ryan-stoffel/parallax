@@ -11,7 +11,7 @@ import { asksOf, titleOf } from "./threads";
 import { TraceIcon, TraceLine, TraceTitle } from "./Trace";
 
 /** What the chat's rows know of one of its threads, here or on another computer. */
-function threadOf(links: ThreadLinks | undefined, { run: id, title }: NamedThread) {
+export function threadOf(links: ThreadLinks | undefined, { run: id, title }: NamedThread) {
   const here = links?.state.runs[id];
   const other = here ? undefined : links?.others?.find((o) => o.state.runs[id]);
   const state = other?.state ?? links?.state;
@@ -108,6 +108,7 @@ export function NewsRow({ threads }: { threads: readonly NamedThread[] }) {
     stopped: t("Stopped"),
     started: t("Started"),
     asked: t("Asked a question"),
+    handed: t("Handed over"),
   };
   return (
     <section aria-label={t("Thread updates")} className="flex flex-col">
@@ -131,7 +132,9 @@ function NewsLine({ thread, word }: { thread: NamedThread; word: string }) {
         {state === "working" ? (
           <span className="size-1.5 rounded-full bg-working" />
         ) : (
-          <RunStateIcon state={!state || state === "finished" ? "done" : state} />
+          <RunStateIcon
+            state={!state || state === "finished" || state === "handed" ? "done" : state}
+          />
         )}
       </span>
       <button

@@ -1,5 +1,6 @@
 // The sidebar's row card (0094): one shell for thread, orchestrator, draft, and Project rows, and
 // for the Projects page's cards.
+import { Plus } from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
 
 // One observer for every row: it keeps each row's `--row-tools` at its tools' width, so the line
@@ -54,7 +55,15 @@ export function RowCard({
   li,
   main,
   children,
+  corner,
+  pair,
 }: {
+  /**
+   * A thread rests on it (0114): dropped, `over` makes an orchestrator of the two, and `no` can't.
+   */
+  pair?: "over" | "no" | undefined;
+  /** What sits at the end of a card's last line and takes clicks of its own, as its pull requests. */
+  corner?: ReactNode;
   rowKey: string;
   kind: "thread" | "orchestrator" | "draft" | "project";
   compact?: boolean;
@@ -93,20 +102,19 @@ export function RowCard({
     ? "bg-accent/14 ring-1 ring-accent/38 ring-inset"
     : selected
       ? "bg-selected text-foreground"
-      : `group-hover/row:bg-hover ${outlined ? "ring-1 ring-warning ring-inset" : ""}`;
+      : `hover:bg-hover ${outlined ? "ring-1 ring-warning ring-inset" : ""}`;
   const hover =
     "group-hover/row:pr-(--row-tools,8.5rem) group-has-[:focus-visible]/row:pr-(--row-tools,8.5rem)";
   // The line the tools sit over: clear of the trailing pin always, and of the actions on hover.
   const clear = editing ? "" : `${trailing ? "pr-6" : ""} ${actions ? hover : ""}`;
   const statusLook = `shrink-0 ${actions ? "group-has-[:focus-visible]/row:hidden group-hover/row:hidden" : ""}`;
-  const titleColor =
-    selected || !dim ? "text-foreground" : "text-foreground/70 group-hover/row:text-foreground";
+  const titleColor = selected || !dim ? "text-foreground" : "text-muted-foreground";
   // A compact row, or a card with no place (under its repo's heading), leads with its title.
   const oneLine = compact || !place;
   const titleText = (
     <span
       data-title
-      className={`min-w-0 flex-1 truncate text-body transition-colors ${compact ? "font-medium" : "font-semibold"} ${titleColor}`}
+      className={`row-title min-w-0 flex-1 truncate text-body transition-colors font-medium ${titleColor}`}
     >
       {title}
     </span>
@@ -120,6 +128,7 @@ export function RowCard({
     <li
       data-kind={kind}
       data-flip={rowKey}
+      data-pair={pair}
       {...li}
       className={`group/row relative rounded-lg transition-[background-color,opacity] duration-100 ${look} ${framed ? "ring-1 ring-border ring-inset" : ""} ${flash ? "row-flash" : ""} ${faded ? "opacity-40" : ""}`}
     >
@@ -130,7 +139,7 @@ export function RowCard({
         data-row={rowKey}
         data-kind={kind}
         {...main}
-        className={`flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2 text-left -outline-offset-2 transition-transform duration-100 active:scale-[0.985] ${compact ? "py-[5px]" : framed ? "px-3 py-2.5" : dense ? "py-1.5" : "py-2"}`}
+        className={`flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2 text-left -outline-offset-2 transition-transform duration-100 active:scale-[0.985] ${compact ? "py-[5px]" : framed ? "px-3 py-2.5" : dense ? "py-1.5" : "px-2.5 py-[9px]"}`}
       >
         {oneLine ? (
           <span className={`flex w-full items-center gap-2 ${clear}`}>
@@ -146,7 +155,7 @@ export function RowCard({
         ) : (
           <>
             <span
-              className={`flex h-4.5 w-full items-center gap-2 text-meta text-faint-foreground ${clear}`}
+              className={`flex h-4.5 w-full items-center gap-2 text-meta text-muted-foreground ${clear}`}
             >
               <span className="flex min-w-0 flex-1 items-center">{place}</span>
               {statusText}
@@ -165,6 +174,18 @@ export function RowCard({
         )}
         {details}
       </Main>
+      {pair === "over" && (
+        <span aria-hidden className="pair-plus stack-plus">
+          <Plus strokeWidth={2.5} />
+        </span>
+      )}
+      {corner && !compact && (
+        <span
+          className={`row-corner pointer-events-none absolute right-2.5 flex h-4.5 items-center gap-1.5 text-meta ${dense ? "top-[48px]" : "top-[51px]"}`}
+        >
+          {corner}
+        </span>
+      )}
       {(actions || trailing) && (
         <div
           ref={watchTools}

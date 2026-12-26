@@ -8,7 +8,7 @@ import { activity, type Activity } from "./steps";
 import { groupWork, isObject, plxdTools, type Item, type Work } from "./transcript";
 
 /** What a thread told its orchestrator. */
-export type News = "finished" | "failed" | "stopped" | "started" | "asked";
+export type News = "finished" | "failed" | "stopped" | "started" | "asked" | "handed";
 
 /** A thread as a turn names it: its title from the call that started it, for one no list has. */
 export interface NamedThread {
@@ -87,11 +87,12 @@ const told: Partial<Record<string, News>> = {
   failed: "failed",
   started: "started",
   "asked question": "asked",
+  "handed over": "handed",
 };
 // How a thread stands, after its task, which is in brackets and may hold more of them, and words
 // such as "failed" too: so the first bracket followed by one of plxd's endings, whole.
 const stands =
-  /\)(?: (asked question) |(?: on .*?)?(?: reached a terminal state)?: (completed|failed|started|cancelled|interrupted|stopped)(?=[,.:]| \(| when plxd |$))/;
+  /\)(?: (asked question) |(?: on .*?)?(?: reached a terminal state)?: (completed|failed|started|cancelled|interrupted|stopped|handed over)(?=[,.:]| \(| when plxd |$))/;
 
 /** What a wake-up's lines say each thread did last, in the words of plxd's `wake.rs`. */
 export function newsOf(message: string | null): NamedThread[] {

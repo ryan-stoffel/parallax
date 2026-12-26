@@ -330,7 +330,13 @@ export function SidePanel({
    * An open orchestrator's own two views, its threads told whether they're on screen, and how many
    * of them wait on the user.
    */
-  orchestrator?: { threads: (shown: boolean) => ReactNode; context: ReactNode; waiting: number };
+  orchestrator?: {
+    threads: (shown: boolean) => ReactNode;
+    context: ReactNode;
+    waiting: number;
+    /** Back to the list from the thread open in Threads, as clicking its tab again does. */
+    back?: () => void;
+  };
   device?: (shown: boolean) => ReactNode;
   showDevice?: object;
   /** A new request shows an open orchestrator's Threads tab. */
@@ -593,21 +599,27 @@ export function SidePanel({
         id={`side-panel-tab-${s.key}`}
         aria-current={s === current ? "true" : undefined}
         title={nameOf(s)}
-        onClick={() => reveal(s)}
+        onClick={() =>
+          s === threadsSurface && s === current && orchestrator?.back
+            ? orchestrator.back()
+            : reveal(s)
+        }
         className={`${panelTabButton} gap-1.75 pl-0.5! [&_svg]:size-4 [&_svg]:shrink-0`}
       >
-        <s.icon aria-hidden />
+        <span className="relative shrink-0">
+          <s.icon aria-hidden />
+          {/* Something waits there. In front, the list under it says so itself. */}
+          {s === threadsSurface && s !== current && !!orchestrator?.waiting && (
+            <span className="tab-dot" />
+          )}
+        </span>
         <span className={pinLabel}>{nameOf(s)}</span>
-        {s === threadsSurface && !!orchestrator?.waiting && (
-          <span
-            title={t("{{count}} threads need you", {
+        {s === threadsSurface && s !== current && !!orchestrator?.waiting && (
+          <span className="sr-only">
+            {t("{{count}} threads need you", {
               count: orchestrator.waiting,
               defaultValue_one: "{{count}} thread needs you",
             })}
-            // On the light theme's selected tab, the warning color is too faint to read.
-            className={`text-meta tabular-nums ${s === current ? "text-foreground dark:text-warning" : "text-warning"}`}
-          >
-            {orchestrator.waiting > 99 ? "99+" : orchestrator.waiting}
           </span>
         )}
       </button>

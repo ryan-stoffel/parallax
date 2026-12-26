@@ -1,0 +1,98 @@
+/* The refined design's palettes ("Refine Parallax UI and UX"), in the prototype only: dark gray and
+   light over the app's own. True black is the app's dark theme as it is. */
+:root {
+  --code-inline: rgb(255 255 255 / 10%);
+}
+:root:not(.dark) {
+  --code-inline: #f3f3f3;
+}
+:root:not(.dark):not(.contrast-more) {
+  --background: #ffffff;
+  --sidebar: #fafafa;
+  --surface: #ffffff;
+  --foreground: #1f1f1f;
+  --muted-foreground: #575757;
+  --faint-foreground: #666666;
+  --border: rgb(0 0 0 / 10%);
+  --hover: rgb(0 0 0 / 4%);
+  --selected: rgb(0 0 0 / 7%);
+  --accent: #3f5fd0;
+  --added: #256b42;
+  --warning: #855708;
+  --danger: #ab3a23;
+}
+:root.dark:not(.contrast-more):not(.proto-black) {
+  --background: #191919;
+  --sidebar: #1f1f1f;
+  --surface: #262626;
+  --popover: #2c2c2c;
+  --code: #202020;
+  --code-inline: #262626;
+  --foreground: #ededed;
+  --muted-foreground: #a8a8a8;
+  --faint-foreground: #9b9b9b;
+  --border: rgb(255 255 255 / 9%);
+  --hover: rgb(255 255 255 / 5%);
+  --selected: rgb(255 255 255 / 8%);
+  --added: #6cc48c;
+  --warning: #d9a24e;
+  --danger: #ef8069;
+  --accent: #7f9bff;
+  --send: #4b69d1;
+  --merge-ready-soft: #6cc48c;
+  --merge-running-soft: #d9a24e;
+  --merge-blocked-soft: #ef8069;
+  --merge-merged-soft: #b09af0;
+}
+.proto-bar {
+  position: fixed;
+  left: 50%;
+  top: 12px;
+  z-index: 60;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  font: 500 11px/1 var(--font-sans, system-ui);
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--foreground) 8%, var(--background));
+  opacity: 0.55;
+  transition: opacity 150ms;
+}
+.proto-bar:hover {
+  opacity: 1;
+}
+.proto-bar button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+.proto-bar button[data-look]::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--foreground) 35%, transparent);
+  background: #3a3a3a;
+}
+.proto-bar button[data-look="black"]::before {
+  background: #000;
+}
+.proto-bar button[data-look="light"]::before {
+  background: #fff;
+}
+.proto-bar button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+.proto-bar button[data-tint]::before {
+  content: "";
+  width: 14px;
+  height: 10px;
+  border-radius: 4px;
+  background: #5b4a9c;
+}
+:root[data-bubble="strong"] .proto-bar button[data-tint]::before {
+  background: #8b6cf6;
+}

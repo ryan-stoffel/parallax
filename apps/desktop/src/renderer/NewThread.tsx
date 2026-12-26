@@ -793,7 +793,7 @@ export function NewThread({
                   aria-keyshortcuts={noRepoBinding && ariaKeyshortcut(noRepoBinding)}
                   className="group relative rounded-md text-reading text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:text-foreground"
                 >
-                  {t("or work without a repo")}
+                  {t("or work without a project")}
                   {noRepoKeys && (
                     <kbd
                       aria-hidden
@@ -845,7 +845,7 @@ export function NewThread({
                   ? [
                       {
                         value: addRepository,
-                        label: t("Add repository…"),
+                        label: t("Add project…"),
                         icon: <Plus />,
                         divider: true,
                       },
@@ -887,7 +887,7 @@ export function NewThread({
           }
           // A new thread asks only through a plxd that sends its requests (PLX-196).
           manualDenied={connected && !("approvals" in connection.capabilities) ? "host" : undefined}
-          // Where it runs, in the bar under the box. Chat picks only its computer here, and a Project only
+          // Where it runs, in the line under the box. Chat picks only its computer here, and a Project only
           // among the computers that have it (`tray`), since its entry is on each computer alone.
           // While a start is under way it stays as it was, but inert, so the thread can't move.
           tab={

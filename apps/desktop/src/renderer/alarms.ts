@@ -196,6 +196,10 @@ export function useThreadAlarms(
         const notice = threadNotice(before, mark, view.state.titles[thread.id] ?? t("Thread"), run);
         if (!notice) continue;
         const orchestrator = inOrchestrator.get(thread.id);
+        if (mark === "done" && view.state.orchestrators.some((o) => o.run === thread.id)) {
+          notice.title = view.state.titles[thread.id] ?? notice.title;
+          notice.body = t("New message");
+        }
         if (
           orchestrator &&
           (mark === "needsYou" || mark === "done" || mark === "failed") &&

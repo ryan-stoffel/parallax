@@ -1,0 +1,282 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { uuidv7 } from "../src/renderer/uuidv7";
+import { close, launch, printFailure, type Launched } from "./launch";
+
+// The line under the composer and its menus in the built app (PLX-1771): what fits at each width,
+// where the menus open, and what a hover, a click, and the keyboard do, which unit tests' page
+// without layout or popovers can't say.
+
+let launched: Launched | undefined;
+test.afterEach(async () => {
+  const { status, expectedStatus } = test.info();
+  if (launched && status !== expectedStatus) await printFailure(launched);
+  await close(launched);
+});
+
+const ask = (page: Page, method: string, params: object) =>
+  page.evaluate(
+    `window.parallax.request("local", ${JSON.stringify(method)}, ${JSON.stringify(params)}).then((a) => {
+      if (a.error) throw new Error(a.error.message);
+      return a.result;
+    })`,
+  );
+
+/** New Thread on a repository with a few branches. */
+async function start() {
+  launched = await launch("composer.json");
+  const { page } = launched;
+  await expect
+    .poll(() => page.evaluate(`window.parallax.connectionState("local").then((s) => s.status)`))
+    .toBe("connected");
+  await ask(page, "accounts/defaults/set", {
+    role: "worker",
+    account: { kind: "subscription", backend: "fake" },
+  });
+  const repo = path.join(mkdtempSync(path.join(tmpdir(), "parallax-e2e-repo-")), "quill");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", [
+      "-C",
+      repo,
+      "-c",
+      "user.name=parallax",
+      "-c",
+      "user.email=parallax@localhost",
+      ...args,
+    ]);
+  git("init", "-q", "--initial-branch=main");
+  git("commit", "-q", "--allow-empty", "-m", "Start");
+  git("branch", "feature/notes");
+  await ask(page, "repo/add", { id: uuidv7(), path: repo });
+  // The app starts on New Thread, in the only repository there is.
+  await expect(page.locator("button.composer-branch")).toHaveText("main");
+  return launched;
+}
+
+/** A thread that has linked #4567, with a model and an effort to pick. */
+async function thread() {
+  const app = await start();
+  const { page } = app;
+  await page.getByRole("textbox", { name: "Message" }).fill("Draft the release notes");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator(".composer-pr")).toHaveText("#4567");
+  // The fake backend offers no models. As a Claude Code instance, its threads show all there is. Any
+  // program there is will do, since nothing more is sent.
+  await ask(page, "providers/save", {
+    instance: {
+      id: "fake",
+      kind: "claude",
+      name: "Fake",
+      enabled: true,
+      program: "node",
+      args: [],
+      env: [],
+      models: [],
+    },
+  });
+  return app;
+}
+
+/** Loads the window again, and opens the thread, since the app starts on New Thread. */
+async function reopen(page: Page) {
+  await page.reload();
+  await page.locator("#sidebar li[data-kind='thread'] button").first().click();
+  await expect(page.locator(".composer-pr")).toHaveText("#4567");
+  await expect(page.locator(".composer-effort")).toBeVisible();
+}
+
+/** The model's button, and its menu. */
+const model = (page: Page) => page.locator("button:has(> .composer-model)");
+const modelMenu = (page: Page) => page.locator(".model-menu:popover-open");
+
+test("a new thread's branch opens a list, and picking one changes it", async () => {
+  const { page } = await start();
+  const branch = page.locator("button.composer-branch");
+  await expect(branch).toHaveText("main");
+  await expect(branch).toHaveAttribute("title", "From main");
+  await branch.click();
+  const list = page.getByRole("menu", { name: "Ref" });
+  await list.getByRole("menuitemradio", { name: "feature/notes" }).click();
+  await expect(list).toBeHidden();
+  await expect(branch).toHaveText("feature/notes");
+
+  // By keyboard too: it's in the tab order, and Enter opens it.
+  await branch.focus();
+  await page.keyboard.press("Enter");
+  const search = list.getByRole("searchbox", { name: "Search refs" });
+  await expect(search).toBeFocused();
+  await page.keyboard.type("main");
+  await expect(search).toHaveValue("main");
+  await page.keyboard.press("Enter");
+  await expect(branch).toHaveText("main");
+  await expect(branch).toBeFocused();
+});
+
+test("the pull request under the box is never cut, in any language or width", async () => {
+  test.setTimeout(120_000);
+  const { page } = await thread();
+  // German, Greek, Hungarian, and French have the longest words.
+  for (const language of ["en", "de", "el", "hu", "fr"]) {
+    await page.evaluate(`localStorage.setItem("parallax.language", "${language}")`);
+    await reopen(page);
+    for (const width of [768, 600, 480, 400, 328, 296]) {
+      const line = await page.evaluate((width) => {
+        const box = document.querySelector<HTMLElement>(".composer")!;
+        box.style.width = `${width}px`;
+        const rect = (selector: string) =>
+          box.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect;
+        const link = box.querySelector(".composer-pr")!;
+        const name = box.querySelector<HTMLElement>(".composer-branch > span")!;
+        const room = rect(".composer-branch-room");
+        const branch = rect(".composer-branch");
+        return {
+          line: rect(".composer-settings"),
+          pr: rect(".composer-pr"),
+          whole: link.scrollWidth <= link.clientWidth,
+          pickers: rect(".composer-pickers"),
+          effort: rect(".composer-effort"),
+          // Wrapped out of sight with no room.
+          branch: branch.top < room.bottom - 1 ? branch : undefined,
+          branchCut: name.scrollWidth > name.clientWidth,
+        };
+      }, width);
+      const at = `${language} at ${width}px`;
+      expect(line.whole, `${at}: the number shows whole`).toBe(true);
+      expect(line.pr.right, `${at}: clear of the model`).toBeLessThan(line.pickers.left);
+      expect(line.effort.right, `${at}: all within the line`).toBeLessThan(line.line.right);
+      if (line.branch)
+        expect(line.branch.right, `${at}: clear of the branch`).toBeLessThan(line.pr.left);
+      // In full wherever the box is at its own width.
+      if (width === 768) expect(line.branchCut, `${at}: the branch in full`).toBe(false);
+    }
+  }
+});
+
+test("several pull requests list on hover, and stay listed on a click or Enter", async () => {
+  const { page } = await thread();
+  await page.getByRole("textbox", { name: "Message" }).fill("And the docs");
+  await page.keyboard.press("Enter");
+  const button = page.getByRole("button", { name: "2 pull requests" });
+  await expect(button).toHaveText("+2");
+  const list = page.getByRole("menu", { name: "Pull requests" });
+  const rows = list.getByRole("menuitem");
+
+  await button.hover();
+  await expect(rows).toHaveText([/^#4568/, /^#4567/]);
+  // Over the line, from the button's left edge.
+  const [at, over] = [(await button.boundingBox())!, (await list.boundingBox())!];
+  expect(over.y + over.height).toBeLessThanOrEqual(at.y);
+  expect(Math.abs(over.x - at.x)).toBeLessThan(2);
+  // The pointer can cross to it, and it closes once off both.
+  await rows.first().hover();
+  await page.waitForTimeout(400);
+  await expect(list).toBeVisible();
+  await page.mouse.move(10, 300);
+  await expect(list).toBeHidden();
+
+  // A click keeps it, and Escape closes it.
+  await button.hover();
+  await expect(list).toBeVisible();
+  await button.click();
+  await page.mouse.move(10, 300);
+  await page.waitForTimeout(400);
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+  // Its pull request opens in the app, and the list closes.
+  await page.keyboard.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(page.getByText("#4567").last()).toBeVisible();
+});
+
+test("the model's menu fits a short window, keeps every provider in reach, and stays open for its access", async () => {
+  const { app, page } = await thread();
+  // More providers than a line has room for.
+  for (let i = 0; i < 9; i++)
+    await ask(page, "providers/save", {
+      instance: {
+        id: `agent-${i}`,
+        kind: "acp",
+        name: `Agent ${i}`,
+        enabled: true,
+        program: "node",
+        // Asked who's signed in, it answers nothing and exits.
+        args: ["--version"],
+        env: [],
+        models: Array.from({ length: i === 8 ? 12 : 1 }, (_, n) => ({
+          id: `model-${i}-${n}`,
+          name: `Model ${i}.${n}`,
+        })),
+      },
+    });
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]!.setContentSize(900, 480),
+  );
+  await reopen(page);
+  await expect.poll(() => page.evaluate("innerHeight")).toBeLessThan(500);
+
+  await model(page).click();
+  const menu = modelMenu(page);
+  await expect(menu.getByRole("searchbox")).toBeFocused();
+  const inView = async () => {
+    // Once it has grown in.
+    await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const box = (await menu.boundingBox())!;
+    const view = await page.evaluate<{ width: number; height: number }>(
+      "({ width: innerWidth, height: innerHeight })",
+    );
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+    return box;
+  };
+  const box = await inView();
+  // The search keeps a width worth typing in, and every provider's button is in the menu.
+  expect((await menu.getByRole("searchbox").boundingBox())!.width).toBeGreaterThan(80);
+  for (let i = 0; i < 9; i++) {
+    const button = (await menu.getByRole("button", { name: `Agent ${i}` }).boundingBox())!;
+    expect(button.x).toBeGreaterThanOrEqual(box.x);
+    expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width);
+  }
+
+  // One model or twelve, nothing moves.
+  await menu.getByRole("button", { name: "Agent 0" }).click();
+  await expect(menu.getByRole("menuitemradio", { name: "Model 0.0" })).toBeVisible();
+  expect(await inView()).toEqual(box);
+  await menu.getByRole("button", { name: "Agent 8" }).click();
+  await expect(menu.getByRole("menuitemradio", { name: "Model 8.0" })).toBeVisible();
+  expect(await inView()).toEqual(box);
+
+  // An access level is picked with the menu still open, and the model's tooltip says it.
+  const full = menu.getByRole("menuitemradio", { name: "Full access" });
+  await full.click();
+  await expect(menu).toBeVisible();
+  await expect(full).toHaveAttribute("aria-checked", "true");
+  // Up from the search is the last row, scrolled to.
+  await menu.getByRole("searchbox").focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(full).toBeFocused();
+  await expect(full).toBeInViewport({ ratio: 1 });
+  // A tooltip shows over the menu it's in, not under it.
+  await full.hover();
+  await expect(page.locator("[role=tooltip]:popover-open")).toHaveText(
+    "Runs commands and edits files without asking.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(model(page)).toBeFocused();
+  await expect(model(page)).toHaveAttribute("title", /Access: Full access$/);
+});

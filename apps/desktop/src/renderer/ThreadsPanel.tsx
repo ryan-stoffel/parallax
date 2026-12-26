@@ -1,12 +1,8 @@
 import { t } from "i18next";
 import {
   ArrowUp,
-  Check,
-  ChevronDown,
   ChevronRight,
-  GitBranch,
   GitPullRequest,
-  ListFilter,
   LoaderCircle,
   MessagesSquare,
   Search,
@@ -14,7 +10,7 @@ import {
   ShieldQuestion,
   X,
 } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { msg } from "../i18n";
 import type { AgentRun, InboxItem, Orchestrator, Question } from "../protocol/generated/protocol";
@@ -28,21 +24,27 @@ import { clockOptions } from "./prefs";
 import { instanceName } from "./providers";
 import { plainText } from "./PromptRail";
 import { RunStateIcon, runState, runStateLabel, type RunState } from "./RunState";
-import { age, useMinute } from "./Sidebar";
+import { age, backendLogo, useMinute } from "./Sidebar";
 import { titleOf } from "./threads";
 import { accountLabel, type Approval, type Item } from "./transcript";
-import { IconButton, Menu, MenuOption } from "./ui";
+import { IconButton } from "./ui";
 import { Button } from "./ui/controls";
 import { EmptyState, Spinner } from "./ui/marks";
 
-/** The groups in the order the user acts on them, by the name each is listed and filtered under. */
-const groups: { group: Group; label: string }[] = [
-  { group: "waiting", label: msg("Needs you") },
-  { group: "working", label: msg("Working") },
-  { group: "failed", label: msg("Failed") },
-  { group: "ready", label: msg("To review") },
-  { group: "resolved", label: msg("Earlier") },
+/**
+ * The sections, in the order the user acts on them (0114): what needs them, which a thread that
+ * failed does too, what's going, and everything that's done, whether they've opened it or not.
+ */
+type Section = "needs" | "working" | "resolved";
+const sections: { section: Section; label: string; holds: Group[] }[] = [
+  { section: "needs", label: msg("Needs you"), holds: ["waiting", "failed"] },
+  { section: "working", label: msg("Working"), holds: ["working"] },
+  { section: "resolved", label: msg("Resolved"), holds: ["ready", "resolved"] },
 ];
+const sectionOf = (group: Group) => sections.find((s) => s.holds.includes(group))!.section;
+
+// How many resolved threads show before the rest fold behind a count.
+const resolvedShown = 6;
 
 interface Row {
   run: AgentRun;
@@ -60,10 +62,9 @@ interface Row {
 
 /**
  * An orchestrator's Threads tab, first in its side panel (0112): its children, from their runs, so
- * the list is never behind. They're grouped by what the user does about each: Needs you (a question
- * answered in place, or a permission request), Working, Failed and To review (the ends not opened
- * yet), and Earlier, folded, the ends already opened. Search and the filter over them narrow the
- * list, with every group open until one is folded there. A thread opens in place of the list, which stays as it was left behind
+ * the list is never behind. They're in three sections: Needs you (a question answered in place, a
+ * permission request, or a failure), Working, and Resolved, the newest first, with the ones not
+ * opened yet over the rest. A thread opens in place of the list, which stays as it was left behind
  * it, and opening an end marks what it reported read (0043).
  */
 export function ThreadsPanel({
@@ -72,6 +73,9 @@ export function ThreadsPanel({
   titles = {},
   inbox,
   answerable,
+  held,
+  inFront = false,
+  onInFront,
   loading,
   openId,
   reveal,
@@ -84,6 +88,11 @@ export function ThreadsPanel({
   titles?: Readonly<Record<string, string>>;
   inbox: InboxView;
   answerable: boolean;
+  /** The threads whose question is in the card over the chat, which takes its answer there. */
+  held?: ReadonlySet<string>;
+  /** Whether its tab is in front, which `onInFront` passes on. */
+  inFront?: boolean;
+  onInFront?: (inFront: boolean) => void;
   /** Whether the host's threads are still loading, so an empty list isn't known to be one. */
   loading?: boolean;
   /** The child whose chat is open in place of the list. */
@@ -94,30 +103,31 @@ export function ThreadsPanel({
   onRevealed?: () => void;
   onOpen: (runId: string) => void;
 }) {
+  useLayoutEffect(() => {
+    onInFront?.(inFront);
+    return () => onInFront?.(false);
+  }, [inFront, onInFront]);
+
   const now = useMinute();
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Group>();
-  const [folded, setFolded] = useState<ReadonlySet<Group>>(new Set(["resolved"]));
-  // What's folded while search or the filter narrows the list, which then starts with none.
-  const [foldedHere, setFoldedHere] = useState<ReadonlySet<Group>>(new Set());
+  const [folded, setFolded] = useState<ReadonlySet<Section>>(new Set());
+  // What's folded while search narrows the list, which then starts with none.
+  const [foldedHere, setFoldedHere] = useState<ReadonlySet<Section>>(new Set());
+  const [allResolved, setAllResolved] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const filterId = useId();
-  const filterMenu = useRef<HTMLDivElement>(null);
 
   const rows = rowsOf(orchestrator, agents, inbox, answerable, titles);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = words.length ? rows.filter((row) => matches(row, words)) : rows;
-  const shown = filter ? found.filter((r) => r.group === filter) : found;
-  const narrowed = words.length > 0 || !!filter;
+  const shown = words.length ? rows.filter((row) => matches(row, words)) : rows;
+  const narrowed = words.length > 0;
   if (!narrowed && foldedHere.size > 0) setFoldedHere(new Set());
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);
     if (reveal) {
       setQuery("");
-      setFilter(undefined);
-      setFolded((all) => new Set([...all].filter((g) => g !== "waiting" && g !== "working")));
+      setFolded((all) => new Set([...all].filter((s) => s === "resolved")));
     }
   }
 
@@ -129,10 +139,6 @@ export function ThreadsPanel({
       .map((i) => i.id);
     if (read.length) void inbox.seen(read);
   };
-  const pick = (group?: Group) => {
-    setFilter(group);
-    filterMenu.current?.hidePopover();
-  };
   // Focus on a thread's row, or once it's in a folded group, on the group, unless something has it.
   const rowsNow = useRef(rows);
   useLayoutEffect(() => {
@@ -143,7 +149,7 @@ export function ThreadsPanel({
     const group = rowsNow.current.find((row) => row.run.id === id)?.group;
     (
       list.current?.querySelector<HTMLElement>(`[data-thread="${id}"]`) ??
-      list.current?.querySelector<HTMLElement>(`[data-group="${group}"]`) ??
+      list.current?.querySelector<HTMLElement>(`[data-group="${group && sectionOf(group)}"]`) ??
       search.current
     )?.focus();
   };
@@ -164,7 +170,6 @@ export function ThreadsPanel({
     // Only for a new click.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal]);
-  const filterLabel = groups.find((g) => g.group === filter)?.label;
 
   return (
     <div hidden={!!openId} className="@container flex min-h-0 flex-1 flex-col">
@@ -207,51 +212,6 @@ export function ThreadsPanel({
             </IconButton>
           )}
         </label>
-        <button
-          type="button"
-          aria-label={
-            filterLabel
-              ? t("Filter threads: {{group}}", { group: t(filterLabel) })
-              : t("Filter threads")
-          }
-          title={t("Filter threads")}
-          popoverTarget={filterId}
-          aria-haspopup="menu"
-          className={`flex h-9 max-w-36 shrink-0 items-center gap-1.5 rounded-lg px-2 text-body font-medium hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0 ${filter ? "bg-selected text-foreground" : "text-muted-foreground hover:bg-hover"}`}
-        >
-          {/* Narrow, there's room for the icon or the filter's name, and a filter that's on is named. */}
-          <ListFilter aria-hidden className={filter ? "@max-[21rem]:hidden" : ""} />
-          <span className={`min-w-0 truncate ${filter ? "" : "@max-[21rem]:sr-only"}`}>
-            {filterLabel ? t(filterLabel) : t("All")}
-          </span>
-          <ChevronDown aria-hidden className="size-3.5!" />
-        </button>
-        <Menu
-          ref={filterMenu}
-          id={filterId}
-          label={t("Filter threads")}
-          align="end"
-          className="w-50 p-1"
-          focus='[aria-checked="true"]'
-        >
-          <MenuOption
-            option={{ value: "", label: t("All threads"), hint: String(found.length) }}
-            checked={!filter}
-            onClick={() => pick()}
-          />
-          {groups.map(({ group, label }) => (
-            <MenuOption
-              key={group}
-              option={{
-                value: group,
-                label: t(label),
-                hint: String(found.filter((r) => r.group === group).length),
-              }}
-              checked={filter === group}
-              onClick={() => pick(group)}
-            />
-          ))}
-        </Menu>
       </div>
       <div
         ref={list}
@@ -290,43 +250,62 @@ export function ThreadsPanel({
                 variant="outline"
                 onClick={() => {
                   setQuery("");
-                  setFilter(undefined);
                   search.current?.focus();
                 }}
               >
-                {filter ? t("Clear filters") : t("Clear search")}
+                {t("Clear search")}
               </Button>
             }
           />
         ) : (
-          groups.map(({ group, label }) => {
-            const inGroup = shown.filter((r) => r.group === group);
-            if (inGroup.length === 0) return null;
+          sections.map(({ section, label, holds }) => {
+            // The ones that wait before the ones that failed.
+            const inSection =
+              section === "resolved"
+                ? shown.filter((r) => holds.includes(r.group))
+                : holds.flatMap((group) => shown.filter((r) => r.group === group));
+            if (inSection.length === 0) return null;
+            const rest =
+              section === "resolved" && !narrowed && !allResolved
+                ? inSection.length - resolvedShown
+                : 0;
             return (
               <ThreadGroup
-                key={group}
-                group={group}
+                key={section}
+                section={section}
                 label={t(label)}
-                count={inGroup.length}
-                open={!(narrowed ? foldedHere : folded).has(group)}
+                count={inSection.length}
+                open={!(narrowed ? foldedHere : folded).has(section)}
                 onToggle={() =>
                   (narrowed ? setFoldedHere : setFolded)((all) => {
                     const next = new Set(all);
-                    if (!next.delete(group)) next.add(group);
+                    if (!next.delete(section)) next.add(section);
                     return next;
                   })
                 }
               >
-                {inGroup.map((row) => (
+                {(rest > 0 ? inSection.slice(0, resolvedShown) : inSection).map((row) => (
                   <ThreadRow
                     key={row.run.id}
                     row={row}
                     now={now}
                     inbox={inbox}
+                    inCard={held?.has(row.run.id)}
                     onOpen={() => open(row)}
                     onAnswered={() => requestAnimationFrame(() => focusThread(row.run.id))}
                   />
                 ))}
+                {rest > 0 && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => setAllResolved(true)}
+                      className="flex h-8 w-full items-center rounded-md pr-2.5 pl-9 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground"
+                    >
+                      {t("Show {{count}} more", { count: rest })}
+                    </button>
+                  </li>
+                )}
               </ThreadGroup>
             );
           })
@@ -354,14 +333,14 @@ function matches(row: Row, words: readonly string[]): boolean {
 
 /** The threads in one state, under the state's name, which folds them away. */
 function ThreadGroup({
-  group,
+  section,
   label,
   count,
   open,
   onToggle,
   children,
 }: {
-  group: Group;
+  section: Section;
   label: string;
   count: number;
   open: boolean;
@@ -373,7 +352,7 @@ function ThreadGroup({
       <h3 className="sticky top-0 z-10 bg-pane">
         <button
           type="button"
-          data-group={group}
+          data-group={section}
           aria-expanded={open}
           onClick={onToggle}
           className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-body font-semibold text-foreground hover:bg-hover active:bg-selected"
@@ -475,27 +454,21 @@ function subjectOf(row: Row): string | undefined {
   return text.startsWith(`${row.title}: `) ? text.slice(row.title.length + 2) : text;
 }
 
-/**
- * What a run has to show, as its row's last line: its pull requests' numbers, or without one its
- * branch, then its diff and who ran it.
- */
+/** What a run has to show, as its row's last line: its pull requests and its diff. */
 function Facts({ run }: { run: AgentRun }) {
-  const { branch, diff, pullRequests = [] } = run;
-  const account = instanceName(run.accountId) ?? accountLabel(run.accountId);
+  const { diff, pullRequests = [] } = run;
+  if (!diff && pullRequests.length === 0) return null;
+  const numbers = pullRequests.map((url) => `#${url.split("/").at(-1)}`);
   return (
-    <span className="mt-1.25 flex min-w-0 items-center gap-2.5 text-meta text-faint-foreground">
-      {pullRequests.length > 0 ? (
-        <span className="flex shrink-0 items-center gap-1 tabular-nums">
+    <span className="mt-1 flex min-w-0 items-center gap-2.5 text-meta text-faint-foreground">
+      {numbers.length > 0 && (
+        <span
+          title={numbers.join(" ")}
+          className="flex shrink-0 items-center gap-1 text-added tabular-nums"
+        >
           <GitPullRequest aria-hidden className="size-3.5" />
-          {pullRequests.map((url) => `#${url.split("/").at(-1)}`).join(" ")}
+          {numbers.length > 1 ? `+${numbers.length}` : numbers[0]}
         </span>
-      ) : (
-        branch && (
-          <span className="flex min-w-0 items-center gap-1">
-            <GitBranch aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">{branch}</span>
-          </span>
-        )
       )}
       {diff && (
         <span className="shrink-0 tabular-nums">
@@ -503,7 +476,6 @@ function Facts({ run }: { run: AgentRun }) {
           <span className="text-diff-removed">−{short(diff.deletions)}</span>
         </span>
       )}
-      <span className="shrink-0 @max-[21rem]:hidden">{account}</span>
     </span>
   );
 }
@@ -518,18 +490,21 @@ function ThreadRow({
   row,
   now,
   inbox,
+  inCard,
   onOpen,
   onAnswered,
 }: {
   row: Row;
   now: number;
   inbox: InboxView;
+  inCard?: boolean;
   onOpen: () => void;
   /** Its question's box is gone, with the focus it had. */
   onAnswered: () => void;
 }) {
   const { run, group, asks } = row;
   const read = group === "resolved";
+  const Logo = backendLogo(run.backend);
   const title = plainTitle(row.title);
   const said = read || group === "working" ? undefined : subjectOf(row);
   return (
@@ -565,6 +540,9 @@ function ThreadRow({
                   ? age(run.updatedAt, now)
                   : finished(run.updatedAt, now)}
             </span>
+            {Logo && (
+              <Logo aria-hidden className="-ml-1 size-3.5 mt-1 shrink-0 self-start opacity-80" />
+            )}
           </span>
           {said && (
             <span
@@ -576,7 +554,7 @@ function ThreadRow({
           <Facts run={run} />
         </span>
       </button>
-      {asks && (
+      {asks && !inCard && (
         <div className="pt-0.5 pr-2.5 pb-3 pl-9 @max-[21rem]:pl-8.5">
           <QuestionBox
             key={asks.question.id}
@@ -632,7 +610,7 @@ export function ThreadQuestion({
  * box for any other answer, whose text stays until it's sent.
  */
 function QuestionBox({
-  question: { id, question, assumption },
+  question: asked,
   onAnswer,
   onAnswered,
 }: {
@@ -640,6 +618,9 @@ function QuestionBox({
   onAnswer: (text: string) => Promise<string | undefined>;
   onAnswered: () => void;
 }) {
+  const { id, question, assumption } = asked;
+  // The choices plxd's `ask` would take beside the one it went on with (0114).
+  const { choices = assumption ? [assumption] : [] } = asked as { choices?: string[] };
   const text = answerDrafts.use(id);
   const [busy, setBusy] = useState(false);
   const send = async (answer: string) => {
@@ -654,17 +635,20 @@ function QuestionBox({
   };
   return (
     <div className="flex flex-col gap-2">
-      {assumption && (
-        <button
-          type="button"
-          disabled={busy}
-          title={t("Use this answer")}
-          onClick={() => void send(assumption)}
-          className="flex max-w-full min-w-0 items-center gap-2 self-start rounded-md border border-border bg-surface px-2.5 py-1.5 text-left text-body font-medium hover:bg-hover disabled:opacity-50"
-        >
-          <Check aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 wrap-anywhere">{assumption}</span>
-        </button>
+      {choices.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {choices.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              disabled={busy}
+              onClick={() => void send(choice)}
+              className="max-w-full min-w-0 rounded-lg border border-border px-2.5 py-1.5 text-left text-body font-medium wrap-anywhere hover:bg-hover disabled:opacity-50"
+            >
+              {choice}
+            </button>
+          ))}
+        </div>
       )}
       <form
         onSubmit={(e) => {

@@ -3,6 +3,7 @@
 import "./install";
 import "./pinsSeed";
 import "../src/renderer/main.tsx";
+import "./prototype";
 import { openFromHash } from "./hash";
 
 openFromHash();

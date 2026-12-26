@@ -1,13 +1,16 @@
 // An orchestrator's card in the sidebar (0113): the edges of its open threads stack under it, so how
 // much it has going shows at a glance, and one line under its name says what they ask of the user.
 import { t } from "i18next";
-import { CircleAlert, Eye, MessageCircleQuestion } from "lucide-react";
+import { CircleAlert, Eye, MessageCircleQuestion, Plus } from "lucide-react";
 import { useEffect, useState, type HTMLAttributes, type ReactNode } from "react";
 
 import type { Attention } from "./attention";
 import { DoneMark, WorkingFor, WorkingMark } from "./AttentionMark";
 import { openGroups, type OpenThread } from "./childThreads";
 import { watchTools } from "./RowCard";
+
+/** Where a card stands while a thread is dragged. */
+export type HandDrop = "ready" | "over" | "took" | "no";
 
 /** The most cards that show under one, past which the edges are too many to tell apart. */
 const mostCards = 4;
@@ -23,6 +26,8 @@ export interface StackState {
   count?: number;
   /** What a compact row shows where there's no count: a time. */
   brief?: string | undefined;
+  /** `first` in a word or two, for the end of the card's top line. */
+  short?: ReactNode;
   /** `act` when it waits on the user, in the warning color; `quiet` when nothing is going on. */
   tone?: "act" | "quiet";
 }
@@ -52,6 +57,15 @@ const threadsClause = (group: OpenThread["group"], count: number) =>
       t("{{count}} threads working", { count, defaultValue_one: "{{count}} thread working" }),
     ready: () =>
       t("{{count}} threads to review", { count, defaultValue_one: "{{count}} thread to review" }),
+  })[group]();
+
+/** "2 need you", for the end of a card's top line. */
+const briefClause = (group: OpenThread["group"], count: number) =>
+  ({
+    waiting: () => t("{{count}} need you", { count, defaultValue_one: "{{count}} needs you" }),
+    failed: () => t("{{count}} failed", { count }),
+    working: () => t("{{count}} working", { count }),
+    ready: () => t("{{count}} to review", { count }),
   })[group]();
 
 /** "2 working", where the clause before it already said threads. */
@@ -110,6 +124,7 @@ export function stackState({
     return {
       mark: <GroupMark group={most.group} />,
       first: all,
+      short: briefClause(most.group, most.count),
       rest: next && shortClause(next.group, next.count),
       count: most.count,
       ...(most.group === "waiting" && { tone: "act" as const }),
@@ -170,6 +185,10 @@ function useCards(count: number) {
  */
 export function StackCard({
   rowKey,
+  place,
+  device,
+  logos,
+  drop,
   look,
   icon,
   title,
@@ -192,6 +211,15 @@ export function StackCard({
   children,
 }: {
   rowKey: string;
+  /** Where it works, on its top line, its computer, and its threads' providers. */
+  place?: ReactNode;
+  device?: ReactNode;
+  logos?: ReactNode;
+  /**
+   * While a thread is dragged: `ready` when this one could take it, `over` while it would, and
+   * `took` for a moment once it has.
+   */
+  drop?: HandDrop | undefined;
   /** One line, or less padding, as `RowCard`'s compact and dense. */
   look?: "compact" | "dense" | undefined;
   icon: ReactNode;
@@ -229,13 +257,22 @@ export function StackCard({
     ? ""
     : `${trailing ? "pr-6" : ""} ${actions ? "group-hover/row:pr-(--row-tools,8.5rem) group-has-[:focus-visible]/row:pr-(--row-tools,8.5rem)" : ""}`;
   const atEnd = `shrink-0 text-meta ${actions ? "group-has-[:focus-visible]/row:hidden group-hover/row:hidden" : ""}`;
-  const color = state.tone === "act" ? "font-medium text-warning" : "";
+  const color = state.tone === "act" ? "text-warning" : "";
+  const name = (
+    <span
+      data-title
+      className={`row-title min-w-0 flex-1 truncate text-body font-medium transition-colors ${selected || !dim ? "text-foreground" : "text-foreground/80 group-hover/row:text-foreground"}`}
+    >
+      {title}
+    </span>
+  );
   return (
     <li
       data-kind="orchestrator"
       data-flip={rowKey}
       data-live={open > 0 ? "" : undefined}
       data-cards={count}
+      data-drop={drop}
       {...li}
       className={`stack group/row ${compact ? "stack-compact" : look === "dense" ? "stack-dense" : ""} ${picked ? "stack-picked" : selected ? "stack-selected" : ""} ${outlined ? "stack-outlined" : ""} ${flash ? "stack-flash" : ""} transition-opacity duration-100 ${faded ? "opacity-40" : ""}`}
     >
@@ -246,53 +283,68 @@ export function StackCard({
         data-row={rowKey}
         data-kind="orchestrator"
         {...main}
-        className="stack-face flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2 text-left -outline-offset-2"
+        className="stack-face flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 text-left -outline-offset-2"
       >
-        <span className={`flex h-5 w-full items-center gap-2 ${clear}`}>
-          <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-4">{icon}</span>
-          <span
-            data-title
-            className={`min-w-0 flex-1 truncate text-body transition-colors ${compact ? "font-medium" : "font-semibold"} ${selected || !dim ? "text-foreground" : "text-foreground/70 group-hover/row:text-foreground"}`}
-          >
-            {title}
+        {compact ? (
+          <span className={`flex h-5 w-full items-center gap-2 ${clear}`}>
+            <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-4">{icon}</span>
+            {name}
+            {badge ? (
+              <span className={atEnd}>{badge}</span>
+            ) : idle ? (
+              <span className={`${atEnd} stack-quiet`}>{age}</span>
+            ) : (
+              <span
+                data-status
+                className={`${atEnd} flex items-center gap-1 tabular-nums [&_svg]:size-3.5 ${color || "font-medium text-muted-foreground"}`}
+              >
+                {state.mark}
+                <span aria-hidden>{state.count ?? state.brief}</span>
+                <span className="sr-only">
+                  {state.first}
+                  {state.rest && `, ${state.rest}`}
+                </span>
+              </span>
+            )}
           </span>
-          {badge ? (
-            <span className={atEnd}>{badge}</span>
-          ) : compact && !idle ? (
+        ) : (
+          <>
             <span
-              data-status
-              className={`${atEnd} flex items-center gap-1 tabular-nums [&_svg]:size-3.5 ${color || "font-medium text-muted-foreground"}`}
+              className={`flex h-4.5 w-full items-center gap-1.5 text-meta text-muted-foreground ${clear}`}
             >
-              {state.mark}
-              <span aria-hidden>{state.count ?? state.brief}</span>
-              <span className="sr-only">
-                {state.first}
-                {state.rest && `, ${state.rest}`}
+              <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-4">{icon}</span>
+              <span className="min-w-0 flex-1 truncate">{place}</span>
+              <span
+                data-status
+                className={`${atEnd} stack-status flex items-center gap-1 tabular-nums [&_svg]:size-3.5 ${idle ? "stack-quiet" : color}`}
+              >
+                {badge ??
+                  (idle ? (
+                    age
+                  ) : (
+                    <>
+                      {state.mark}
+                      <span aria-hidden>{state.short ?? state.first}</span>
+                      <span className="sr-only">
+                        {state.first}
+                        {state.rest && `, ${state.rest}`}
+                      </span>
+                    </>
+                  ))}
               </span>
             </span>
-          ) : (
-            idle && <span className={`${atEnd} stack-quiet`}>{age}</span>
-          )}
-        </span>
-        {!compact && (
-          <span className="flex h-4.5 w-full items-center gap-2 text-meta">
-            <span className="grid w-4 shrink-0 place-items-center [&_svg]:size-3.5">
-              {state.mark}
+            <span className="flex h-5 w-full items-center">{name}</span>
+            <span className="flex h-4.5 w-full items-center gap-2 text-meta text-muted-foreground">
+              {device}
+              <span className="stack-logos ml-auto flex shrink-0 items-center gap-[5px]">
+                {logos}
+              </span>
             </span>
-            {/* The second clause wraps under the line, out of sight, where it doesn't fit. */}
-            <span
-              data-status
-              className={`flex h-4.5 min-w-0 flex-1 flex-wrap overflow-hidden ${state.tone === "quiet" ? "stack-quiet" : "text-muted-foreground"}`}
-            >
-              <span className={`max-w-full truncate ${color}`}>{state.first}</span>
-              {state.rest && (
-                <span className="whitespace-pre">
-                  <span aria-hidden> · </span>
-                  <span className="sr-only">, </span>
-                  {state.rest}
-                </span>
-              )}
-            </span>
+          </>
+        )}
+        {drop && drop !== "took" && (
+          <span aria-hidden className="stack-plus">
+            <Plus strokeWidth={2.5} />
           </span>
         )}
       </Main>

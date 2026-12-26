@@ -260,6 +260,8 @@ export interface Transcript {
    * the turn it follows finishes.
    */
   openTurns?: number;
+  /** A revert undid every turn, so it has nothing to show, not even its first prompt. */
+  emptied?: boolean;
 }
 
 /**
@@ -461,7 +463,7 @@ function applyEventsInner(
   events: LoggedEvent[],
   runId: string,
 ): Transcript {
-  let { run, seq, turnDone, openTurns = 0, requestUsage, threadUsage } = transcript;
+  let { run, seq, turnDone, openTurns = 0, requestUsage, threadUsage, emptied } = transcript;
   const items = [...transcript.items];
   const subagents = { ...transcript.subagents };
 
@@ -546,6 +548,7 @@ function applyEventsInner(
               );
         // A snapshot can start inside the undone turn, after its user message.
         if (i >= 0 || undone.size > 0) items.splice(Math.max(0, i));
+        emptied = items.length === 0;
         break;
       }
       case "agent.output":
@@ -591,6 +594,7 @@ function applyEventsInner(
     subagents: changed ? subagents : transcript.subagents,
     seq,
     ...(turnDone !== undefined && { turnDone, openTurns }),
+    ...(emptied && { emptied }),
   };
 }
 

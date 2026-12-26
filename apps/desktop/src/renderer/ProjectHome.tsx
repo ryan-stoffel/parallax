@@ -336,7 +336,11 @@ function AddThreads({
           title: state.titles[thread.id] ?? orchestrator?.name ?? t("Thread"),
           backend: state.runs[thread.id]?.backend,
           repo,
-          placeName: repo ? (repo.scratch ? t("No repo") : repo.name) : (orchestrator?.name ?? ""),
+          placeName: repo
+            ? repo.scratch
+              ? t("No project")
+              : repo.name
+            : (orchestrator?.name ?? ""),
           placeIcon: orchestrator?.icon,
           at: activeAt(thread, state.runs[thread.id], state.stoppedAt[thread.id]),
         };

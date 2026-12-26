@@ -1,14 +1,22 @@
 import { t } from "i18next";
-import { GitBranch } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
 import type { ContextFile, Orchestrator, PromptImage } from "../protocol/generated/protocol";
-import { AgentChat, CheckoutLabel, PinnedApprovals, TranscriptView } from "./AgentChat";
+import { AgentChat, RequestPills, TranscriptView } from "./AgentChat";
 import { queueOf, useAnswers, type Asked } from "./Approval";
-import { Composer, tabItem } from "./Composer";
+import { Composer } from "./Composer";
 import { offlineReason, useConnectedNow, useShownConnection } from "./ConnectionStatus";
 import type { Host } from "./hosts";
 import { describeError } from "./errors";
+import { useIconTone } from "./iconTone";
 import { imageCaps } from "./images";
 import { uploadBytes } from "./uploads";
 import { useCatalog, type Provider, type RunOptions } from "./models";
@@ -17,6 +25,8 @@ import { OrchestratorWelcome, type JustGiven } from "./OrchestratorWelcome";
 import { newThreadPrefs, type RepoPrefs } from "./prefs";
 import { accountOptions, defaultBackend } from "./settings/shared";
 import { RefMenu } from "./RefMenu";
+import { Pills } from "./Pill";
+import { Branch, Computer } from "./ThreadBar";
 import type { ThreadsView } from "./threads";
 import type { ThreadLinks } from "./threadContext";
 import { uuidv7 } from "./uuidv7";
@@ -30,7 +40,17 @@ import { uuidv7 } from "./uuidv7";
  * (0042). Its children and inbox stay in the thread details and side panel. Key it by host and
  * orchestrator.
  */
-export function OrchestratorChat({
+export function OrchestratorChat(props: ComponentProps<typeof Chat>) {
+  // The user's messages in it take its icon's color (0114).
+  const tone = useIconTone(props.orchestrator.icon);
+  return (
+    <div data-chat-tone className="contents" style={{ "--chat-tone": tone } as CSSProperties}>
+      <Chat {...props} />
+    </div>
+  );
+}
+
+function Chat({
   hostId,
   host,
   repo,
@@ -48,6 +68,8 @@ export function OrchestratorChat({
   focused = true,
   compose,
   onComposed,
+  asks,
+  onFork,
 }: {
   hostId: string;
   host?: Host;
@@ -76,6 +98,10 @@ export function OrchestratorChat({
   /** A message for its agent from outside the chat, such as the PR view's (`AgentChat`). */
   compose?: { text: string; send: boolean };
   onComposed?: () => void;
+  /** What its threads wait on the user for, over the composer (AskCard.tsx). */
+  asks?: ReactNode;
+  /** Forks it at one of its messages, into an orchestrator of its own. */
+  onFork?: ComponentProps<typeof AgentChat>["onFork"];
 }) {
   const connection = useShownConnection(hostId);
   const connected = connection?.status === "connected";
@@ -115,7 +141,7 @@ export function OrchestratorChat({
   // The orchestrator runs in the orchestrator's repository, on its checkout (0027).
   const tab = (
     <>
-      <CheckoutLabel host={host} checkout />
+      {host && <Computer host={host} />}
       {pickBase ? (
         <RefMenu
           hostId={hostId}
@@ -136,12 +162,7 @@ export function OrchestratorChat({
           }
         />
       ) : (
-        branch && (
-          <span className={tabItem} title={branch}>
-            <GitBranch aria-hidden />
-            <span className="truncate">{branch}</span>
-          </span>
-        )
+        branch && <Branch name={branch} title={branch} />
       )}
     </>
   );
@@ -191,7 +212,6 @@ export function OrchestratorChat({
         prompt={prompt}
         going={started === orchestrator.run}
         tab={tab}
-        others={others}
         orchestratorMode={orchestrator.permission}
         threadLinks={threadLinks}
         next={orchestrator.runModel}
@@ -201,6 +221,8 @@ export function OrchestratorChat({
         placeholder={t("Message {{name}}…", { name: orchestrator.name })}
         compose={compose}
         onComposed={onComposed}
+        asks={asks ? () => asks : undefined}
+        onFork={onFork}
       />
     );
 
@@ -272,17 +294,20 @@ export function OrchestratorChat({
       ) : (
         <OrchestratorWelcome orchestrator={orchestrator} given={given} onSuggest={onSuggest} />
       )}
-      {/* As in AgentChat: bounded, so a pinned card's preview gives way to a grown composer. */}
-      <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5">
-        <PinnedApprovals
-          asked={asked}
-          answers={answers}
-          onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
-          onDismiss={dismiss}
-          disabledReason={connected ? undefined : t("Connecting to plxd…")}
-        />
+      <div className="mx-auto w-full max-w-3xl px-6 pb-5">
         {/* In the same place while it starts, so a failed start puts the message back. */}
         <Composer
+          top={
+            <Pills>
+              <RequestPills
+                asked={asked}
+                answers={answers}
+                onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
+                onDismiss={dismiss}
+                disabledReason={connected ? undefined : t("Connecting to plxd…")}
+              />
+            </Pills>
+          }
           newThread={!starting}
           autoFocus={justMade}
           onSend={send}

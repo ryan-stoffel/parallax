@@ -17,6 +17,7 @@ const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOStr
 
 const titles: Record<number, string> = {
   588: "Follow nightlies from a nightly build, and keep the channel in the build's own metadata",
+  590: "Drop the intro from Start a thread",
   591: "Plainer copy on the first-run screens",
   612: "Pin the AUR package to the nightly's AppImages",
   41: "Move the pricing table to the shared grid",

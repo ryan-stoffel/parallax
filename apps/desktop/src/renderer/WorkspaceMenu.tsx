@@ -184,8 +184,8 @@ export function WorkspaceMenu({
           <input
             ref={searchBox}
             type="search"
-            aria-label={t("Search repositories")}
-            placeholder={t("Search repositories")}
+            aria-label={t("Search projects")}
+            placeholder={t("Search projects")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

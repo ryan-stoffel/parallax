@@ -1,0 +1,29 @@
+[
+  {
+    "init": {
+      "sessionId": "e2e-tiles",
+      "model": "fake-model"
+    }
+  },
+  "awaitFollowUp",
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "pnpm test"
+      }
+    }
+  },
+  "awaitApproval",
+  "awaitFollowUp",
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "pnpm lint"
+      }
+    }
+  },
+  "awaitApproval",
+  "hang"
+]

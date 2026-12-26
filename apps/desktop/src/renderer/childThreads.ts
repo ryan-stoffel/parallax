@@ -44,9 +44,10 @@ export function openThreads(
   orchestrator: Orchestrator,
   runs: readonly AgentRun[],
 ): OpenThread[] {
+  const archived = new Set(state.threads.flatMap((t) => (t.archived ? [t.id] : [])));
   return runs
     .flatMap((run): OpenThread[] => {
-      if (!isChild(orchestrator, run)) return [];
+      if (!isChild(orchestrator, run) || archived.has(run.id)) return [];
       const group = childGroup(run, state.unread?.[run.id] ?? [], asksOf(state, run.id));
       return group === "resolved" ? [] : [{ run, group }];
     })

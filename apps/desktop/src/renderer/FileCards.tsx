@@ -1,6 +1,14 @@
 import { t } from "i18next";
 import { Download, File } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   download,
@@ -71,9 +79,11 @@ function FileCard({
   onOpen?: (doc: DocRef) => void;
 }) {
   const plain = doc.kind === "file";
-  // A plain file shows only its size, and is read when Download is clicked (PLX-835).
-  const { loaded, error: loadError, progress } = useDocument(hostId, doc, !plain);
   const [file, setFile] = useState<{ size?: number; share?: number; error?: string }>({});
+  // A plain file shows only its size, and is read when Download is clicked (PLX-835), but for a
+  // small one of text, whose first lines show as a page (0114).
+  const text = plain && textFile.test(doc.name) && (file.size ?? Infinity) <= textMost;
+  const { loaded, error: loadError, progress } = useDocument(hostId, doc, !plain || text);
   useEffect(() => {
     if (!plain) return;
     let live = true;
@@ -100,6 +110,8 @@ function FileCard({
       },
     );
   };
+  const [textPages, setTextPages] = useState(1);
+  const pages = plain ? textPages : loaded ? pageCount(loaded.opened) : 1;
   const error = plain ? file.error : loadError;
   const reading = plain ? file.share : progress;
   const width = doc.kind === "pptx" ? 100 : 72;
@@ -121,7 +133,20 @@ function FileCard({
         className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
       />
       <div aria-hidden className="pointer-events-none relative h-full shrink-0" style={{ width }}>
-        {plain && (
+        {text && loaded && (
+          <Sheets pages={pages}>
+            {(page, className) => (
+              <TextPage
+                name={doc.name}
+                bytes={loaded.bytes}
+                page={page}
+                onPages={setTextPages}
+                className={className}
+              />
+            )}
+          </Sheets>
+        )}
+        {plain && !(text && loaded) && (
           <div
             className="absolute top-4 left-0 grid h-24 place-items-start justify-center rounded-sm bg-selected pt-6 text-muted-foreground"
             style={{ width }}
@@ -130,20 +155,11 @@ function FileCard({
           </div>
         )}
         {loaded && !plain && (
-          <>
-            <Thumb
-              opened={loaded.opened}
-              page={1}
-              width={width}
-              className="absolute top-4 left-0 origin-bottom opacity-0 transition duration-200 group-hover:-translate-x-2 group-hover:-rotate-[8deg] group-hover:opacity-100"
-            />
-            <Thumb
-              opened={loaded.opened}
-              page={0}
-              width={width}
-              className="absolute top-4 left-0 origin-bottom transition duration-200 group-hover:translate-x-1 group-hover:rotate-[3deg]"
-            />
-          </>
+          <Sheets pages={pages}>
+            {(page, className) => (
+              <Thumb opened={loaded.opened} page={page} width={width} className={className} />
+            )}
+          </Sheets>
         )}
         {!loaded && !plain && (
           <div className="absolute top-4 left-0 h-24 rounded-sm bg-selected" style={{ width }} />
@@ -166,6 +182,55 @@ function FileCard({
       </button>
     </div>
   );
+}
+
+/**
+ * A card's pages. On hover the second fans out behind the first; a file of one page has nothing to
+ * fan out, so its page comes straight up out of the card instead.
+ */
+function Sheets({
+  pages,
+  children,
+}: {
+  pages: number;
+  children: (page: number, className: string) => ReactNode;
+}) {
+  const sheet =
+    "absolute left-0 origin-bottom transition duration-200 ease-(--ease-out) motion-reduce:transition-none";
+  if (pages < 2)
+    return children(0, `${sheet} top-4 group-hover:-translate-y-2 group-hover:shadow-md`);
+  return (
+    <>
+      {children(
+        1,
+        `${sheet} top-4 opacity-0 group-hover:-translate-x-1 group-hover:-translate-y-1 group-hover:-rotate-[5deg] group-hover:opacity-100`,
+      )}
+      {children(
+        0,
+        `${sheet} top-4 group-hover:translate-x-0.5 group-hover:-translate-y-1 group-hover:rotate-2`,
+      )}
+    </>
+  );
+}
+
+/** How many pages a file has, or for a sheet, whether its rows go past the first. */
+function pageCount(opened: Opened): number {
+  switch (opened.kind) {
+    case "docx":
+      return pagesOf(opened.docx).length;
+    case "pptx":
+      return opened.pptx.slides.length;
+    case "pdf":
+      return opened.pdf.numPages;
+    case "xlsx":
+      return [...opened.xlsx.sheets[0]!.cells.keys()].some(
+        (cell) => Number(cell.replace(/\D/g, "")) > 45,
+      )
+        ? 2
+        : 1;
+    default:
+      return 1;
+  }
 }
 
 /**
@@ -377,6 +442,79 @@ function gridPreview(xlsx: Xlsx): HTMLElement {
     table.append(row);
   }
   return table;
+}
+
+const textFile = /\.(md|markdown|txt|csv|json|ya?ml|toml|css|jsx?|tsx?|py|rs|go|sh|sql|html)$/i;
+const textMost = 256 * 2 ** 10;
+
+// A page's room for text, in the pixels its text is laid out in, before it's scaled down.
+const textPage = 280;
+
+/**
+ * Page `page` of a text file as a sheet of paper: Markdown's headings and lists drawn, else as
+ * code. `onPages` hears how many pages its start fills.
+ */
+function TextPage({
+  name,
+  bytes,
+  page,
+  onPages,
+  className,
+}: {
+  name: string;
+  bytes: Uint8Array;
+  page: number;
+  onPages: (pages: number) => void;
+  className: string;
+}) {
+  const flow = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (page === 0) onPages(Math.max(1, Math.ceil((flow.current!.offsetHeight - 24) / textPage)));
+  }, [page, bytes, onPages]);
+  const lines = new TextDecoder().decode(bytes.slice(0, 3200)).split("\n");
+  const prose = /\.(md|markdown|txt)$/i.test(name);
+  return (
+    <div
+      className={`h-24 w-[72px] overflow-hidden rounded-sm bg-white text-black shadow-sm ring-1 ring-black/10 ${className}`}
+    >
+      <div
+        className={`origin-top-left scale-[0.3] p-5 ${prose ? "font-sans text-[15px] leading-[1.45]" : "font-mono text-[13px] leading-[1.5]"}`}
+        style={{ width: 240 }}
+      >
+        <div className="overflow-hidden" style={{ height: textPage }}>
+          <div ref={flow} style={{ marginTop: -page * textPage }}>
+            {lines.slice(0, 60).map((line, i) => {
+              if (!prose)
+                return (
+                  <div key={i} className="min-h-[1.5em] whitespace-pre">
+                    {line}
+                  </div>
+                );
+              const [, marks, title] = /^(#+)\s+(.*)/.exec(line) ?? [];
+              const plain = (title ?? line).replace(/[*_`]|\]\([^)]*\)|\[/g, "");
+              if (marks)
+                return (
+                  <div
+                    key={i}
+                    className={
+                      marks.length === 1 ? "mb-2 text-[24px] font-bold" : "mt-3 mb-1 font-bold"
+                    }
+                  >
+                    {plain}
+                  </div>
+                );
+              const item = /^\s*(?:[-*]|\d+\.)\s+(.*)/.exec(plain)?.[1];
+              return (
+                <div key={i} className={item ? "pl-4 -indent-3" : "min-h-2"}>
+                  {item ? `• ${item}` : plain}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** Page `page` of a file, scaled to `width` CSS pixels, as a sheet of paper. */

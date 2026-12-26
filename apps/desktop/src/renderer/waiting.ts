@@ -1,5 +1,5 @@
 // What a settled thread still waits on (PLX-777): its agent's background tasks, such as a Monitor,
-// and the pull requests plxd watches, in words. Pure, so the mobile app shares it; WaitingBar.tsx
+// and the pull requests plxd watches, in words. Pure, so the mobile app shares it; WaitingPill.tsx
 // draws it.
 import { t } from "i18next";
 
@@ -70,9 +70,9 @@ function kindWord(kind: Kind) {
 /**
  * What a settled thread still waits on, as T3 Code's `presentPendingBackgroundWork` names it
  * (PLX-777): its agent's background tasks and the pull requests plxd watches, which read as
- * Monitoring. With `agentsShown`, the subagents tab over it already lists its subagents, so the
- * title leaves them out, or only counts them when they're all it waits on. The details name every
- * item. Undefined for nothing.
+ * Monitoring. With `agentsShown`, as the mobile app passes, a subagents tab beside it already lists
+ * its subagents, so the title leaves them out, or only counts them when they're all it waits on.
+ * The details name every item. Undefined for nothing.
  */
 export function presentWaiting(
   background: AgentBackgroundTask[],

@@ -44,6 +44,7 @@ import {
   Palette,
   PanelLeftOpen,
   PanelTop,
+  Moon,
   PencilLine,
   PersonStanding,
   Pin,
@@ -164,7 +165,8 @@ import {
   type Orchestration,
 } from "./sidebarItems";
 import { RowCard, rowTool } from "./RowCard";
-import { GroupMark, StackCard, stackState, type StackState } from "./StackCard";
+import { GroupMark, StackCard, stackState, type HandDrop, type StackState } from "./StackCard";
+import { dropGhostInto, endGhost, ghostOver, moveGhost, startGhost } from "./dragGhost";
 import { PinnedSection, SidebarNav, navRow, pinnedFolded } from "./SidebarNav";
 import { ProjectCard } from "./ProjectsPage";
 import { projectChoices, ProjectPicker } from "./ThreadProjectMenu";
@@ -206,7 +208,9 @@ import { PanelResize, RAIL_WIDTH } from "./PanelResize";
 import { SidebarRail, type RailList, type RailPin } from "./SidebarRail";
 import { SidebarToggle } from "./SidebarToggle";
 import { numberOf } from "./github";
-import { majorityLook, usePullRequests } from "./PullRequests";
+import { usePullRequests } from "./PullRequests";
+import { lookOf } from "./pr/parts";
+import { PullRequestsMenu } from "./ThreadBar";
 import { instanceLogo, instanceName } from "./providers";
 import { UpdateButton } from "./Update";
 import { clockOptions } from "./prefs";
@@ -324,7 +328,7 @@ export function Sidebar({
       )}
       {/* Positioned, so it paints over the sky. */}
       {!rail && (
-        <TopBar className="traffic-light-inset night-sky-text relative">
+        <TopBar className="traffic-light-inset night-sky-text relative border-transparent!">
           <SidebarToggle at={peek ? "peek" : "sidebar"} />
           <button
             type="button"
@@ -433,6 +437,9 @@ export function RepoIcon({ repo, size = "size-4" }: { repo?: Repo; size?: string
   const shared = useContext(SharedRepoIcons);
   if (!repo || repo.scratch)
     return <SquareDashed aria-hidden className={`${size} shrink-0 text-faint-foreground`} />;
+  // The sample's own repo has the app's mark, as the refined design shows it (prototype).
+  if (fullName(repo) === "ryan-stoffel/parallax")
+    return <ParallaxMark aria-hidden className={`${size} shrink-0`} />;
   const icon = repoIconOf(repo, shared);
   if (icon) return <ProjectIcon icon={icon} className={`${size} shrink-0`} />;
   // A Project with no icon draws the Project glyph, as on the orchestrators page (0090).
@@ -636,7 +643,7 @@ export function ThreadList({
   const scopeLabel = scopeRepo
     ? { name: scopeRepo.name, color: repoColor(scopeRepo, repoIconOf(scopeRepo, sharedIcons)) }
     : scope === "none"
-      ? { name: t("No repo"), color: "var(--faint-foreground)" }
+      ? { name: t("No project"), color: "var(--faint-foreground)" }
       : undefined;
   const sections = { ...sectionDefaults, ...sectionsStore.use()[scope] };
   const toggleSection = (name: keyof Sections, value = !sections[name]) => {
@@ -850,7 +857,14 @@ export function ThreadList({
   const groupsShut = threadGroupFolded.use();
   // A grouped thread stays in its group while it works, and auto-archive leaves it there.
   const grouped = new Set<Item>(groupSections.flatMap((s) => s.rows));
-  const loose = unpinned.filter((i) => !grouped.has(i));
+  const ungrouped = unpinned.filter((i) => !grouped.has(i));
+  // Orchestrators come first, right under the pins, since they're what the user talks to (0114).
+  // Newest first, and they hold their places, so one never moves while it works or takes a thread.
+  const madeAt = (i: Item) => orchestrationOf(i)?.orchestrator.createdAt ?? "";
+  const topOrchestrators = rail
+    ? []
+    : ungrouped.filter(isOrchestrator).toSorted((a, b) => madeAt(b).localeCompare(madeAt(a)));
+  const loose = ungrouped.filter((i) => !topOrchestrators.includes(i));
   // An orchestrator stays in the list, where its stack is, not in a drawer that starts folded (0113).
   const workingTops = workingSection
     ? loose.filter((i) => working(rowAttention(i)) && !isOrchestrator(i))
@@ -913,6 +927,7 @@ export function ThreadList({
     : [];
   const rows = [
     ...(pinsShut ? [] : [...pinnedOrchestrators, ...pinnedRows]),
+    ...topOrchestrators,
     ...groupSections.flatMap((s) =>
       words.length > 0 || !groupsShut.includes(s.key) ? s.rows : [],
     ),
@@ -1356,6 +1371,7 @@ export function ThreadList({
         look={compact ? "compact" : folders ? "dense" : undefined}
         at={item.at}
         {...(pinDrag && { pinDrag })}
+        hand={item.orchestration ? handZone(item) : pairZone(item)}
         rowKey={item.key}
         orchestration={
           item.orchestration
@@ -1484,7 +1500,7 @@ export function ThreadList({
     card.current?.show(el, {
       title: item.title,
       run: thread?.run,
-      repo: { name: place?.name ?? t("No repo"), icon: <RepoIcon repo={place} /> },
+      repo: { name: place?.name ?? t("No project"), icon: <RepoIcon repo={place} /> },
       host: item.host,
       snoozedUntil: thread?.thread.snoozedUntil,
       ...(orchestration && {
@@ -1547,20 +1563,250 @@ export function ThreadList({
   const [listOver, setListOver] = useState(false);
   // The thread row being dragged, for the sections it could move to (PLX-1095).
   const [movingKey, setMovingKey] = useState<string>();
+  // How many threads a drag of the row with this key carries, for the count on its card.
+  const draggedCount = useRef<(key: string) => number>(() => 1);
   useEffect(() => {
     const start = (e: DragEvent) => {
       const t = e.dataTransfer ? draggedThread(e.dataTransfer) : undefined;
       setMovingKey(t && `${t.hostId}/${t.runId}`);
+      if (t && (e.target as HTMLElement).closest?.("#sidebar"))
+        startGhost(e.target, e, draggedCount.current(`${t.hostId}/${t.runId}`));
     };
-    const end = () => setMovingKey(undefined);
+    const end = () => {
+      setMovingKey(undefined);
+      setHandTo(undefined);
+      endGhost();
+    };
+    const move = (e: DragEvent) => moveGhost(e.clientX, e.clientY);
     window.addEventListener("dragstart", start);
     window.addEventListener("dragend", end);
+    window.addEventListener("dragover", move, true);
     return () => {
       window.removeEventListener("dragstart", start);
       window.removeEventListener("dragend", end);
+      window.removeEventListener("dragover", move, true);
+      endGhost();
     };
   }, []);
   const moving = movingKey === undefined ? undefined : byRun.get(movingKey);
+  // Handing threads to an orchestrator by dropping them on its card (0114): the threads the drag
+  // carries, every picked one with the one dragged, and the card they're over or just went into.
+  const [handTo, setHandTo] = useState<string>();
+  const [took, setTook] = useState<string>();
+  const canHand = (i: Item): i is Item & { kind: "thread" } =>
+    i.kind === "thread" && !i.orchestration && !i.thread.parent;
+  const carried = (key: string) => {
+    const dragged = byRun.get(key);
+    if (!dragged) return [];
+    const all = picked.has(dragged.key)
+      ? [...picked].flatMap((k) => byKey.get(k) ?? [])
+      : [dragged];
+    return all.filter(canHand);
+  };
+  draggedCount.current = (key) => carried(key).length;
+  // One an agent made lands with the same pulse, scrolled into view (0114).
+  useEffect(() => {
+    const made = (e: Event) => {
+      const { orchestrator } = (e as CustomEvent<{ orchestrator: string }>).detail;
+      const key = `${host.id}/${orchestrator}`;
+      setTook(key);
+      window.setTimeout(() => setTook((k) => (k === key ? undefined : k)), 900);
+      requestAnimationFrame(() =>
+        document
+          .querySelector(`#sidebar [data-flip="${key}"]`)
+          ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+      );
+    };
+    window.addEventListener("parallax:orchestrator-made", made);
+    return () => window.removeEventListener("parallax:orchestrator-made", made);
+  }, [host.id]);
+  const handing = moving && canHand(moving) ? carried(movingKey!) : [];
+  const handOver = async (items: (Item & { kind: "thread" })[], to: Item) => {
+    const { orchestrator } = orchestrationOf(to)!;
+    const ask = (method: string, params: object) =>
+      window.parallax.request(to.host.id, method as "orchestrator/update", params as never);
+    const threads = items.map((i) => i.thread.id);
+    // The open thread goes with it, so its new orchestrator's chat opens in its place.
+    const open = items.some((i) => i.key === selectedKey);
+    setPicked(new Set());
+    setTook(to.key);
+    window.setTimeout(() => setTook((k) => (k === to.key ? undefined : k)), 900);
+    const answer = await ask("orchestrator/adopt", { orchestrator: orchestrator.id, threads });
+    if ("error" in answer)
+      return actionFailed(answer.error.message, t("Couldn't hand over the thread"));
+    if (open) openItem(to);
+    toast(
+      items.length > 1
+        ? t("{{name}} now manages {{count}} threads", {
+            name: orchestrator.name,
+            count: items.length,
+          })
+        : t("{{name}} now manages “{{title}}”", {
+            name: orchestrator.name,
+            title: short(items[0]!.title),
+          }),
+      () => void ask("orchestrator/release", { orchestrator: orchestrator.id, threads }),
+    );
+  };
+  // A pinned card also takes a pin on its edges, to go before or after it, so there only its middle
+  // takes the thread in.
+  const handZone = (to: Item): HandZone | undefined => {
+    const orchestrator = orchestrationOf(to)?.orchestrator;
+    if (!orchestrator) return undefined;
+    const takesThese = handing.length > 0 && handing.every((i) => i.host.id === to.host.id);
+    const onEdge = (e: ReactDragEvent<HTMLElement>, pin?: PinDrag) => {
+      if (!pin) return false;
+      const box = e.currentTarget.getBoundingClientRect();
+      const y = e.clientY - box.top;
+      return y < 14 || y > box.height - 14;
+    };
+    const leave = () => {
+      setHandTo((k) => (k === to.key ? undefined : k));
+      ghostOver(false);
+    };
+    return {
+      drop:
+        took === to.key ? "took" : !takesThese ? undefined : handTo === to.key ? "over" : "ready",
+      onDragOver: (e, pin) => {
+        if (!takesThese) return false;
+        if (onEdge(e, pin)) {
+          leave();
+          return false;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        setHandTo(to.key);
+        ghostOver(true, t("Hand over to {{name}}", { name: orchestrator.name }));
+        return true;
+      },
+      onDragLeave: (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) leave();
+      },
+      onDrop: (e, pin) => {
+        if (!takesThese || onEdge(e, pin)) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        dropGhostInto(e.currentTarget);
+        setMovingKey(undefined);
+        setHandTo(undefined);
+        setListOver(false);
+        void handOver(handing, to);
+        return true;
+      },
+    };
+  };
+  // Dropped on another thread, one makes an orchestrator of the two (0114). A drag crosses many rows
+  // on its way, so it takes a moment's rest on the middle of one, and its edges still order rows.
+  const rested = useRef<{ key: string; x: number; y: number; at: number }>(undefined);
+  const pairUp = async (items: (Item & { kind: "thread" })[], to: Item & { kind: "thread" }) => {
+    const ask = (method: string, params: object) =>
+      window.parallax.request(to.host.id, method as "orchestrator/update", params as never);
+    const threads = [to, ...items].map((i) => i.thread.id);
+    const from = document
+      .querySelector(`#sidebar [data-flip="${CSS.escape(to.key)}"]`)
+      ?.getBoundingClientRect();
+    const back = selectedKey;
+    setPicked(new Set());
+    const answer = await ask("orchestrator/fromThreads", {
+      id: crypto.randomUUID(),
+      runId: crypto.randomUUID(),
+      name: to.title,
+      permission: "auto",
+      threads,
+    });
+    if ("error" in answer)
+      return actionFailed(answer.error.message, t("Couldn't make the orchestrator thread"));
+    const { orchestrator } = answer.result as { orchestrator: { id: string; name: string } };
+    const key = `${to.host.id}/${orchestrator.id}`;
+    onSelect(to.host.id, { kind: "orchestrator", orchestratorId: orchestrator.id });
+    setTook(key);
+    window.setTimeout(() => setTook((k) => (k === key ? undefined : k)), 900);
+    toast(t("Created {{name}}", { name: orchestrator.name }), () => {
+      void ask("orchestrator/release", { orchestrator: orchestrator.id, threads, quiet: true });
+      void ask("orchestrator/delete", { orchestrator: orchestrator.id });
+      const was = back === undefined ? undefined : byKey.get(back);
+      if (was) openItem(was);
+    });
+    // Its card rises out of the one the thread was dropped on.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const card = document.querySelector(`#sidebar .stack[data-drop="took"]`);
+        if (!card) return;
+        card.scrollIntoView({ block: "nearest" });
+        const now = card.getBoundingClientRect();
+        if (!from || document.documentElement.classList.contains("reduce-motion")) return;
+        card.animate(
+          [
+            { transform: `translateY(${from.top - now.top}px)`, opacity: 1, zIndex: 5 },
+            { transform: "none", opacity: 1, zIndex: 5 },
+          ],
+          { duration: 460, easing: "cubic-bezier(.3,.9,.25,1)" },
+        );
+      }),
+    );
+  };
+  const pairZone = (to: Item & { kind: "thread" }): HandZone | undefined => {
+    if (!handing.length || !canHand(to) || to.thread.archived || handing.includes(to))
+      return undefined;
+    if (handing.some((i) => i.host.id !== to.host.id)) return undefined;
+    // plxd makes one only of threads on one project, each in a worktree of its own.
+    const all = [to, ...handing];
+    const no = all.some((i) => !i.repo || i.repo.scratch)
+      ? t("Needs a project")
+      : all.some((i) => i.thread.repo !== to.thread.repo)
+        ? t("Different projects")
+        : undefined;
+    // A group's row still takes the thread into its group where the two can't pair up.
+    if (no && grouped.has(to)) return undefined;
+    const leave = () => {
+      if (rested.current?.key === to.key) rested.current = undefined;
+      setHandTo((k) => (k === to.key ? undefined : k));
+      ghostOver(false);
+    };
+    const armed = handTo === to.key;
+    return {
+      drop: armed ? (no ? "no" : "over") : undefined,
+      onDragOver: (e, pin) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        const y = (e.clientY - box.top) / box.height;
+        if (pin && (y < 0.28 || y > 0.72)) {
+          leave();
+          return false;
+        }
+        if (!armed) {
+          const was = rested.current;
+          const still =
+            was?.key === to.key && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 14;
+          if (!still)
+            rested.current = { key: to.key, x: e.clientX, y: e.clientY, at: performance.now() };
+          if (!still || performance.now() - was.at < 200) return false;
+          setHandTo(to.key);
+          ghostOver(!no, no ?? t("New orchestrator thread"));
+        }
+        if (no) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        return true;
+      },
+      onDragLeave: (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) leave();
+      },
+      onDrop: (e) => {
+        if (!armed || no) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        rested.current = undefined;
+        dropGhostInto(e.currentTarget);
+        setMovingKey(undefined);
+        setHandTo(undefined);
+        setListOver(false);
+        void pairUp(handing, to);
+        return true;
+      },
+    };
+  };
   // A thread's own actions where it shows out of Today, pinned or a favorite, as on its row.
   const threadActions = (i: Item & { kind: "thread" }): FavoriteAction[] => [
     ...(!i.orchestration && onOpenInTab
@@ -1844,13 +2090,14 @@ export function ThreadList({
       draftRows.length === 0 &&
       todayRows.length === 0 &&
       !groups?.length &&
+      !topOrchestrators.length &&
       !groupSections.some((g) => g.rows.length > 0);
     return (
       // It fills the space left, so a pinned, archived, or snoozed thread can drop anywhere in it.
       // A thread dragged out of a group always has room to drop, with every thread in a group too.
       <div
         {...listZone}
-        className={`flex-1 rounded-lg transition-colors ${listLook} ${moving && leavesGroup(moving) ? "min-h-12" : ""}`}
+        className={`grow rounded-lg transition-colors ${listLook} ${moving && leavesGroup(moving) ? "min-h-12" : ""}`}
       >
         <ul aria-label={t("Threads")} className={cardGap}>
           {groups ? groupList(groups) : topThreads.map((i) => rowOf(i))}
@@ -2081,6 +2328,8 @@ export function ThreadList({
         onRest={restCard(p)}
         onLeave={hideCard}
         onUnpin={pinnedOrchestrators.includes(p) ? () => togglePinnedProject(p.key) : undefined}
+        host={p.host}
+        hand={handZone(p)}
       />
     );
   };
@@ -2153,6 +2402,14 @@ export function ThreadList({
         </>
       )}
       {(favorites.length > 0 || (folders ? anyPinned : anyPinnedRow)) && <Rule />}
+      {topOrchestrators.length > 0 && (
+        <>
+          <ul aria-label={t("Orchestrator threads")} className={cardGap}>
+            {topOrchestrators.map((i) => rowOf(i))}
+          </ul>
+          <Rule />
+        </>
+      )}
       {threadGroupList}
       {groupSections.some((s) => !words.length || s.rows.length > 0) && <Rule />}
       {threadList()}
@@ -2239,7 +2496,7 @@ export function ThreadList({
       key: i.key,
       title: i.title,
       place: [
-        i.repo && !i.repo.scratch ? i.repo.name : t("No repo"),
+        i.repo && !i.repo.scratch ? i.repo.name : t("No project"),
         ...(many ? [i.host.name] : []),
       ]
         .filter((name) => name !== i.title)
@@ -2394,6 +2651,15 @@ export function ThreadList({
     ] satisfies (RailList & { count: number })[]
   ).filter((l) => l.id === "all" || l.count > 0 || l.id === openList);
 
+  // Whether the list is at its end, past which nothing blurs out over the footer (0114).
+  const scroller = useRef<HTMLDivElement>(null);
+  const [atEnd, setAtEnd] = useState(true);
+  const measureEnd = () => {
+    const el = scroller.current;
+    if (el) setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < 12);
+  };
+  useLayoutEffect(measureEnd);
+
   // The full sidebar's content over its footer.
   const full = (
     <>
@@ -2403,21 +2669,7 @@ export function ThreadList({
             <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
             {searchInput(searchInputLook)}
           </label>
-          {scopeMenu}
-          {/* The Projects page, which Inbox has instead of a Projects drawer; pressed while open. */}
-          {projectsOn && (
-            <IconButton
-              label={t("Projects")}
-              aria-pressed={page === "projects"}
-              onClick={() => onOpenPage("projects")}
-            >
-              <LayoutGrid />
-            </IconButton>
-          )}
-          <IconButton
-            label={projectsOn ? t("New project or repository") : t("Add repository")}
-            onClick={onAdd}
-          >
+          <IconButton label={t("Add project")} onClick={onAdd}>
             <FolderPlus />
           </IconButton>
           <IconButton label={t("New thread")} command="newThread" onClick={onNewThread}>
@@ -2442,9 +2694,13 @@ export function ThreadList({
         />
       )}
       <div
-        onScroll={hideCard}
+        onScroll={() => {
+          hideCard();
+          measureEnd();
+        }}
         data-flip-scroll
-        className={`mt-2 flex min-h-0 flex-col overflow-y-auto px-2 *:shrink-0 ${onlyDrawers && !nothingShown ? "" : `flex-1 ${fadeBottom}`}`}
+        ref={scroller}
+        className="sidebar-list mt-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 *:shrink-0"
       >
         {words.length > 0 && nothingShown && !searching ? (
           <EmptyCard
@@ -2462,34 +2718,36 @@ export function ThreadList({
         ) : (
           list
         )}
+        <div className="mt-auto pt-3">
+          <Drawer
+            label={t("Working")}
+            icon={<WorkingSpokes />}
+            items={workingTops}
+            row={(item) => rowOf(item)}
+            open={workingOpen}
+            onOpenChange={(o) => toggleSection("working", o)}
+          />
+          <Drawer
+            label={t("Snoozed")}
+            icon={<Moon />}
+            items={snoozedItems}
+            row={(i) => rowOf(i)}
+            open={sections.snoozed}
+            onOpenChange={(o) => toggleSection("snoozed", o)}
+            onDrop={dropOn("snoozed")}
+          />
+          <Drawer
+            label={t("Archived")}
+            icon={<Archive />}
+            items={archived}
+            row={(i) => rowOf(i)}
+            open={sections.archived}
+            onOpenChange={(o) => toggleSection("archived", o)}
+            onDrop={dropOn("archived")}
+            pageSize={pageArchived ? archivePageSize : undefined}
+          />
+        </div>
       </div>
-      <Drawer
-        label={t("Working")}
-        // What a search finds there is as much its result as the rest.
-        quiet={!words.length}
-        items={workingTops}
-        row={(item) => rowOf(item)}
-        open={workingOpen}
-        onOpenChange={(o) => toggleSection("working", o)}
-      />
-      <Drawer
-        label={t("Snoozed")}
-        items={snoozedItems}
-        row={(i) => rowOf(i)}
-        open={sections.snoozed}
-        onOpenChange={(o) => toggleSection("snoozed", o)}
-        onDrop={dropOn("snoozed")}
-      />
-      <Drawer
-        label={t("Archived")}
-        items={archived}
-        row={(i) => rowOf(i)}
-        open={sections.archived}
-        onOpenChange={(o) => toggleSection("archived", o)}
-        onDrop={dropOn("archived")}
-        pageSize={pageArchived ? archivePageSize : undefined}
-      />
-      {onlyDrawers && !nothingShown && <div className="flex-1" />}
     </>
   );
 
@@ -2605,7 +2863,8 @@ export function ThreadList({
         })}
       </ConfirmDialog>
       {!rail && (
-        <div className="p-2">
+        <div className="relative px-2 pt-1 pb-2">
+          <div aria-hidden className="sidebar-veil" data-end={atEnd || undefined} />
           <ConnectionStatus hostId={host.id} />
           <Footer
             listed={hosts}
@@ -2623,17 +2882,6 @@ const searchInputLook =
 
 /** A section a dragged row is over and would drop into. */
 const dropLook = "bg-hover outline-1 outline-border outline-dashed";
-
-/**
- * Rows that scroll past a list's bottom edge fade out in place of a line. Padding the fade's height
- * lets the last row clear it, and scroll padding stops a row stepped to by key above it. A mask,
- * since glass shows through the sidebar.
- */
-const fadeBottom =
-  "pb-4 scroll-pb-4 [mask-image:linear-gradient(to_bottom,#000_calc(100%-1rem),transparent)]";
-
-const quietRows =
-  "[&>li:not(:hover,:focus-within,:has([aria-current]))]:opacity-55 [&>li:not(:hover,:focus-within,:has([aria-current]))]:grayscale";
 
 const cardButton =
   "mx-auto mt-3 flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 text-body font-medium text-foreground hover:bg-hover";
@@ -2810,7 +3058,7 @@ export function useMinute() {
  */
 function Drawer<T>({
   label,
-  quiet = false,
+  icon,
   items,
   row,
   pageSize,
@@ -2819,7 +3067,8 @@ function Drawer<T>({
   onDrop,
 }: {
   label: string;
-  quiet?: boolean;
+  /** Stands for its name while it's closed. */
+  icon: ReactNode;
   items: T[];
   row: (item: T) => ReactNode;
   pageSize?: number;
@@ -2855,7 +3104,7 @@ function Drawer<T>({
           onDrop();
         })
       }
-      className={`group/drawer mx-2 flex max-h-[40%] min-h-0 shrink-0 flex-col transition-colors details-content:flex details-content:min-h-0 details-content:flex-col ${over ? `rounded-lg ${dropLook}` : ""}`}
+      className={`group/drawer flex shrink-0 flex-col transition-colors ${over ? `rounded-lg ${dropLook}` : ""}`}
     >
       {/* Space sets a drawer's rows apart from the list's and the next drawer's; an open drawer's
           heading reads brighter, so it's clear which rows are under it. */}
@@ -2865,9 +3114,14 @@ function Drawer<T>({
           setOpened(!open);
           onOpenChange(!open);
         }}
-        className="group/summary flex shrink-0 cursor-default list-none items-center gap-1.5 px-2 pt-2 pb-1.5 text-meta font-medium text-muted-foreground select-none group-open/drawer:text-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
+        title={open ? undefined : label}
+        className="group/summary flex shrink-0 cursor-default list-none items-center gap-1.5 rounded-md pt-2 pr-2 pb-1.5 pl-2.5 text-meta font-medium text-muted-foreground select-none group-open/drawer:text-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
       >
-        {label}
+        <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4">
+          {icon}
+        </span>
+        {/* Closed, the icon says which it is, and the name is its tooltip. */}
+        <span className={open ? "rise-in" : "sr-only"}>{label}</span>
         <span className="ml-auto text-faint-foreground tabular-nums group-hover/summary:text-muted-foreground">
           <Tick value={items.length} />
         </span>
@@ -2877,13 +3131,13 @@ function Drawer<T>({
         />
       </summary>
       {/* Only the rows scroll, so none pass under the heading, which has no fill of its own. */}
-      <div data-flip-scroll className={`min-h-0 overflow-y-auto ${open ? fadeBottom : ""}`}>
+      <div className={open ? "pb-1.5" : ""}>
         {open && (
           <PagedRows
             items={items}
             row={row}
             pageSize={pageSize}
-            className={`${opened ? "rise-in" : ""} ${quiet ? quietRows : ""}`}
+            className={opened ? "rise-in" : ""}
           />
         )}
       </div>
@@ -3131,7 +3385,7 @@ function ScopeMenu({
           {!q && fixedRow("all", <Layers aria-hidden />, t("All threads"))}
           {(repos.length > 0 || !q) && heading(t("Repos"))}
           {repos.map(row)}
-          {!q && fixedRow("none", <SquareDashed aria-hidden />, t("No repo"))}
+          {!q && fixedRow("none", <SquareDashed aria-hidden />, t("No project"))}
           {q && repos.length === 0 && (
             <p className="px-2 py-1.5 text-body text-faint-foreground">{t("No repos match")}</p>
           )}
@@ -3411,7 +3665,7 @@ export const backendLogo = (backend: string) => backendLogos[backend] ?? instanc
  * name says that, its branch.
  */
 function stackLook(
-  { orchestrator, own, open }: Orchestration,
+  { orchestrator, own, open, runs }: Orchestration,
   {
     repo,
     nested,
@@ -3428,12 +3682,30 @@ function stackLook(
     later?: Pick<StackState, "mark" | "first" | "brief"> | undefined;
   },
 ) {
-  const name = repo && !repo.scratch ? repo.name : t("No repo");
+  const name = repo && !repo.scratch ? fullName(repo) : t("No project");
   const branch = orchestrator.integrationBranch ?? orchestrator.branch;
   const place =
     branch && (nested || name.toLowerCase() === orchestrator.name.toLowerCase()) ? branch : name;
+  const providers = [
+    ...new Set(
+      runs.flatMap((r) =>
+        r.id === orchestrator.run || open.some((o) => o.run.id === r.id) ? [r.backend] : [],
+      ),
+    ),
+  ].slice(0, 3);
   return {
     icon: <ProjectIcon icon={orchestrator.icon} />,
+    // Its repo, unless its name says that already.
+    place: (
+      <Marked
+        text={name.toLowerCase() === orchestrator.name.toLowerCase() ? t("Orchestrator") : name}
+        words={words}
+      />
+    ),
+    logos: providers.map((backend) => {
+      const Logo = backendLogo(backend);
+      return Logo && <Logo key={backend} aria-hidden className="size-3.5 shrink-0" />;
+    }),
     open: open.length,
     state: stackState({
       own,
@@ -3448,6 +3720,24 @@ function stackLook(
         : { first: <Marked text={place} words={words} />, tone: "quiet" },
     }),
   };
+}
+
+/** A card's computer, by its icon and name. */
+const deviceLine = (device: Host) => (
+  <span className="flex min-w-0 items-center gap-1.5">
+    <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-3.5">
+      {hostIcon(device)}
+    </span>
+    <span className="truncate">{device.name}</span>
+  </span>
+);
+
+/** A card's part in a thread's drag onto it: how it shows, and what its row listens for. */
+interface HandZone {
+  drop?: HandDrop | undefined;
+  onDragOver: (e: ReactDragEvent<HTMLElement>, pin?: PinDrag) => boolean;
+  onDragLeave: (e: ReactDragEvent<HTMLElement>) => void;
+  onDrop: (e: ReactDragEvent<HTMLElement>, pin?: PinDrag) => boolean;
 }
 
 /**
@@ -3471,7 +3761,11 @@ function OrchestratorRow({
   onRest,
   onLeave,
   onUnpin,
+  host,
+  hand,
 }: {
+  host: Host;
+  hand?: HandZone | undefined;
   /** Its key in the list, for keyboard moves and sliding when the list moves. */
   rowKey: string;
   /** Today's one-line look (pins.ts), or Traditional's dense card, as a thread's. */
@@ -3513,7 +3807,15 @@ function OrchestratorRow({
       badge={badge}
       dim={shown.state.tone === "quiet"}
       selected={selected}
-      li={{ onMouseEnter: (e) => onRest(e.currentTarget), onMouseLeave: onLeave }}
+      device={deviceLine(host)}
+      drop={hand?.drop}
+      li={{
+        onMouseEnter: (e) => onRest(e.currentTarget),
+        onMouseLeave: onLeave,
+        onDragOver: (e) => void hand?.onDragOver(e),
+        onDragLeave: hand?.onDragLeave,
+        onDrop: (e) => void hand?.onDrop(e),
+      }}
       main={{
         onClick: onOpen,
         onKeyDown: onKeys,
@@ -3589,6 +3891,9 @@ function OrchestratorRow({
   );
 }
 
+/** A repo by its owner and name, where its host says (prototype: the sample's own field). */
+const fullName = (repo: Repo) => (repo as Repo & { fullName?: string }).fullName ?? repo.name;
+
 /**
  * Where a row is, as a card's first line shows it: its repo's icon and name, or No repo. `label`
  * names it otherwise, as a Project's card says "Project".
@@ -3606,7 +3911,10 @@ export function RowPlace({
     <span className="flex min-w-0 items-center gap-1.5">
       <RepoIcon repo={repo} />
       <span className="min-w-0 truncate">
-        <Marked text={label ?? (repo && !repo.scratch ? repo.name : t("No repo"))} words={words} />
+        <Marked
+          text={label ?? (repo && !repo.scratch ? fullName(repo) : t("No project"))}
+          words={words}
+        />
       </span>
     </span>
   );
@@ -3644,7 +3952,7 @@ function useRowDetails({
   onOpenPr?: (url?: string) => void;
   /** A thread with no repo, whose git status isn't read. */
   noRepo?: boolean;
-}): { aside?: ReactNode; line?: ReactNode } {
+}): { line?: ReactNode; corner?: ReactNode } {
   const providers = [
     ...new Set([...(run?.backends ?? []), ...(run?.backend ? [run.backend] : [])]),
   ].flatMap((backend) => {
@@ -3653,115 +3961,63 @@ function useRowDetails({
   });
   // Read once, not polled: a row's state is as of when the sidebar loaded it.
   const prs = usePullRequests(hostId, run?.id, run?.pullRequests ?? [], false, false);
-  // A worktree's or checkout's status is read, for what's unpushed and uncommitted, again as its
-  // run's status changes. A plxd without `git` leaves it out, and a thread with no repo skips it.
-  const [git, setGit] = useState<GitStatus | null>(null);
-  const statusRun = (run?.checkout || run?.branch) && !noRepo ? run.id : undefined;
-  const runStatus = run?.status;
-  useEffect(() => {
-    if (!statusRun) return;
-    let live = true;
-    void window.parallax
-      .request(hostId, "agent/gitStatus", { runId: statusRun })
-      .then((answer) => live && setGit("result" in answer ? answer.result : null));
-    return () => {
-      live = false;
-    };
-  }, [hostId, statusRun, runStatus]);
   if (compact) return {};
-  const prLook = majorityLook(prs);
-  // The open pull requests' checks, as one: failed if any failed, else running if any are, else
-  // passed once all have.
-  const checks = prs.urls.flatMap((url) => {
-    const pr = prs.get(url)?.pr;
-    return pr?.state === "open" && pr.checksState ? [pr.checksState] : [];
-  });
-  const checksState = checks.includes("failed")
-    ? "failed"
-    : checks.includes("pending")
-      ? "pending"
-      : checks.length && checks.every((c) => c === "passed")
-        ? "passed"
-        : undefined;
-  const changed = !!git && !!(git.ahead || git.changes);
-  // A pin isn't a detail: it sits in the row's top-right, so pinning doesn't change its height.
-  const hasDetails = changed || prs.urls.length > 0 || providers.length > 0 || !!device?.icon;
-  // Its computer, then its provider's logo: in gray, so a list isn't striped with providers' colors,
-  // but in color while open.
-  const marks = (
-    <>
-      {device?.icon && (
-        <span title={device.name} role="img" aria-label={device.name} className="flex shrink-0">
-          <DeviceIcon icon={device.icon} className="size-3.5" />
-        </span>
-      )}
-      {providers.length > 0 && (
-        <span
-          role="img"
-          aria-label={t("Providers: {{names}}", {
-            names: providers.map(({ backend }) => instanceName(backend) ?? backend).join(", "),
-          })}
-          title={providers.map(({ backend }) => instanceName(backend) ?? backend).join(", ")}
-          className={`flex shrink-0 items-center gap-1 ${selected ? "" : "opacity-80 grayscale"}`}
-        >
-          {providers.map(({ backend, Logo }) => (
-            <Logo key={backend} aria-hidden className="size-3.5 shrink-0" />
-          ))}
-        </span>
-      )}
-    </>
-  );
-  if (!branch && !changed && !prs.urls.length && !isRemoteControl(run))
-    return { aside: hasDetails ? marks : undefined };
-  const first = prs.urls[0]!;
   return {
-    line: (
-      <span className="flex w-full items-center gap-2 text-meta text-faint-foreground">
-        <span className="flex min-w-0 flex-1 items-center gap-1">
-          {branch && (
-            <>
-              <GitBranch aria-hidden className="size-3 shrink-0" />
-              <BranchName branch={branch} words={words} />
-            </>
-          )}
-          {git && <GitCounts git={git} />}
-        </span>
-        {prs.urls.length > 0 && (
-          <span
-            title={t("{{count}} linked pull requests", {
-              count: prs.urls.length,
-              defaultValue_one: "{{count}} linked pull request",
-            })}
-            className={`flex shrink-0 items-center gap-0.5 tabular-nums ${prLook.color}`}
-          >
-            <prLook.Icon aria-hidden className="size-3.5" />
-            {/* Inside the row's button, so a span: clicking it opens the row with the PR, or several
-                PRs' list, in its side panel, not GitHub. */}
-            <span
-              className={onOpenPr ? "hover:underline" : undefined}
-              onClick={
-                onOpenPr &&
-                ((e) => {
-                  e.stopPropagation();
-                  onOpenPr(prs.urls.length > 1 ? undefined : first);
-                })
-              }
-            >
-              {prs.urls.length > 1 ? (
-                `+${prs.urls.length - 1}`
-              ) : (
-                <Marked text={`#${numberOf(first)}`} words={words} />
-              )}
-            </span>
-            {checksState && <ChecksMark state={checksState} />}
-          </span>
-        )}
-        {/* A Claude Remote Control thread (PLX-1140): its session runs on another computer. */}
-        {isRemoteControl(run) && <RemoteControlBadge />}
-        {marks}
+    // Where it runs (0114): its computer, by its icon and name.
+    line: device && (
+      <span className="flex w-full items-center pr-24 text-meta text-muted-foreground">
+        {deviceLine(device)}
       </span>
     ),
+    corner: (
+      <>
+        {isRemoteControl(run) && <RemoteControlBadge />}
+        {prs.urls.length > 0 && <CardPrs urls={prs.urls} prs={prs} onOpen={onOpenPr} />}
+        {providers.length > 0 && (
+          <span
+            role="img"
+            aria-label={t("Providers: {{names}}", {
+              names: providers.map(({ backend }) => instanceName(backend) ?? backend).join(", "),
+            })}
+            className="flex shrink-0 items-center gap-[5px]"
+          >
+            {providers.map(({ backend, Logo }) => (
+              <Logo key={backend} aria-hidden className="size-3.5 shrink-0" />
+            ))}
+          </span>
+        )}
+      </>
+    ),
   };
+}
+
+/** A card's pull requests: the number of one, or how many, whose list opens on hover. */
+function CardPrs({
+  urls,
+  prs,
+  onOpen,
+}: {
+  urls: readonly string[];
+  prs: ReturnType<typeof usePullRequests>;
+  onOpen?: (url?: string) => void;
+}) {
+  if (urls.length > 1)
+    return (
+      <span className="card-prs pointer-events-auto flex">
+        <PullRequestsMenu urls={urls} prs={prs} onOpen={onOpen} />
+      </span>
+    );
+  const { Icon, color } = lookOf(prs.get(urls[0]!)?.pr);
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen?.(urls[0])}
+      title={prs.get(urls[0]!)?.pr?.title}
+      className={`pointer-events-auto flex items-center gap-[3px] rounded-sm tabular-nums hover:underline ${color}`}
+    >
+      <Icon aria-hidden className="size-3.5" />#{numberOf(urls[0]!)}
+    </button>
+  );
 }
 
 // Measures text for `BranchName`, made once.
@@ -3798,8 +4054,65 @@ function BranchName({ branch, words }: { branch: string; words: readonly string[
   );
 }
 
+/**
+ * Working's icon: eight spokes that turn one at a time, about six steps a second on one timer,
+ * which a CSS animation can't do without waking the browser every frame. It stops out of view, with
+ * the window hidden, and with less motion.
+ */
+function WorkingSpokes() {
+  const ref = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let seen = false;
+    let step = 0;
+    let timer: number | undefined;
+    const still = () =>
+      document.documentElement.classList.contains("reduce-motion") ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const run = () => {
+      const on = seen && !document.hidden && !still();
+      if (on && timer === undefined)
+        timer = window.setInterval(() => {
+          el.style.rotate = `${(step = (step + 1) % 8) * 45}deg`;
+        }, 160);
+      if (!on) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      seen = !!entry?.isIntersecting;
+      run();
+    });
+    observer.observe(el);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      window.clearInterval(timer);
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, []);
+  return (
+    <svg
+      ref={ref}
+      aria-hidden
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      style={{ willChange: "rotate" }}
+    >
+      {[1, 0.18, 0.24, 0.32, 0.42, 0.54, 0.68, 0.84].map((opacity, i) => (
+        <path key={opacity} d="M8 2v2.6" opacity={opacity} transform={`rotate(${i * 45} 8 8)`} />
+      ))}
+    </svg>
+  );
+}
+
 /** The space between cards in a list. */
-const cardGap = "flex flex-col gap-1";
+const cardGap = "flex flex-col gap-0.5";
 
 /** The thin line under the drafts and under the pins (0094). */
 function Rule() {
@@ -3937,7 +4250,10 @@ function ThreadRow({
   onRest,
   onLeave,
   pinDrag,
+  hand,
 }: {
+  /** For an orchestrator's: how it takes in threads dropped on it (0114). */
+  hand?: HandZone | undefined;
   /** Orchestrator-only actions alongside the shared thread menu (0093). */
   orchestration?: FavoriteAction[];
   /** For an orchestrator's chat: it and its open threads, which its row stacks (0113). */
@@ -4060,7 +4376,7 @@ function ThreadRow({
   // in its repository.
   const branch = repo && !repo.scratch && !repo.project ? run?.branch : undefined;
   // A stack has no details line, so none of it is read: its hover card says what's left off.
-  const { aside, line } = useRowDetails({
+  const { line, corner } = useRowDetails({
     hostId,
     run: stack ? undefined : run,
     branch,
@@ -4110,6 +4426,8 @@ function ThreadRow({
       ) : (
         age(at)
       )
+    ) : attention === "working" && !thread.pinned ? (
+      age(lastUserPrompt(thread) ?? at)
     ) : (
       <AttentionBadge attention={attention} since={lastUserPrompt(thread)} />
     ));
@@ -4176,10 +4494,20 @@ function ThreadRow({
   const li = {
     onMouseEnter: (e) => onRest(e.currentTarget),
     onMouseLeave: onLeave,
-    ...(pinDrag && {
-      onDragOver: pinDrag.onDragOver,
-      onDragLeave: pinDrag.onDragLeave,
-      onDrop: pinDrag.onDrop,
+    ...((pinDrag || hand) && {
+      onDragOver: (e: ReactDragEvent<HTMLElement>) => {
+        if (hand?.onDragOver(e, pinDrag))
+          pinDrag?.onDragLeave({ ...e, relatedTarget: null } as never);
+        else pinDrag?.onDragOver(e);
+      },
+      onDragLeave: (e: ReactDragEvent<HTMLElement>) => {
+        hand?.onDragLeave(e);
+        pinDrag?.onDragLeave(e);
+      },
+      onDrop: (e: ReactDragEvent<HTMLElement>) => {
+        if (!hand?.onDrop(e, pinDrag)) pinDrag?.onDrop(e);
+        else pinDrag?.onDragEnd();
+      },
     }),
   } satisfies ComponentProps<typeof RowCard>["li"];
   const main = {
@@ -4201,12 +4529,6 @@ function ThreadRow({
     onDragStart: (e) => {
       onLeave();
       dragThread(e.dataTransfer, hostId, thread.id);
-      // The button is what's dragged, which leaves out the cards under a stack's.
-      const whole = stack && e.currentTarget.closest("li");
-      if (whole) {
-        const { left, top } = whole.getBoundingClientRect();
-        e.dataTransfer.setDragImage?.(whole, e.clientX - left, e.clientY - top);
-      }
       pinDrag?.onDragStart(e);
     },
     onDragEnd: pinDrag?.onDragEnd,
@@ -4237,15 +4559,10 @@ function ThreadRow({
           onArchive();
         }}
         // A stack's name shares this line, so there it's the icon alone.
-        {...(stack && { "aria-label": archiveLabel })}
-        className={
-          stack
-            ? `${rowTool} [&_svg]:size-3.5`
-            : "flex h-5.5 items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground hover:bg-hover hover:text-foreground [&_svg]:size-3.5"
-        }
+        aria-label={archiveLabel}
+        className={`${rowTool} [&_svg]:size-3.5`}
       >
         {thread.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
-        {!stack && archiveLabel}
       </button>
       <button
         ref={actions}
@@ -4534,6 +4851,8 @@ function ThreadRow({
       <StackCard
         {...row}
         {...shown}
+        device={device && deviceLine(device)}
+        drop={hand?.drop}
         look={look}
         age={age(at)}
         badge={badge}
@@ -4551,6 +4870,7 @@ function ThreadRow({
     <RowCard
       {...row}
       kind="thread"
+      pair={hand?.drop === "over" || hand?.drop === "no" ? hand.drop : undefined}
       compact={compact}
       dense={look === "dense"}
       place={
@@ -4559,7 +4879,7 @@ function ThreadRow({
           : !nested && <RowPlace repo={project ?? repo} words={words} />
       }
       status={status}
-      aside={aside}
+      corner={corner}
       dim={attention === "settled"}
       details={
         <>
@@ -4751,7 +5071,7 @@ function ThreadCard({
         el.style.top = `${Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8))}px`;
       }}
       style={{ left }}
-      className="card-in pointer-events-none fixed inset-auto z-50 m-0 w-64 rounded-lg border border-border bg-surface p-3 text-foreground shadow-composer transition-[top] duration-150 ease-out motion-reduce:transition-none"
+      className="thread-card card-in pointer-events-none fixed inset-auto z-50 m-0 w-64 rounded-lg border border-border bg-surface p-3 text-foreground shadow-composer transition-[top] duration-150 ease-out motion-reduce:transition-none"
     >
       <p className="line-clamp-2 text-body font-medium">{title}</p>
       {named.length > 0 && (

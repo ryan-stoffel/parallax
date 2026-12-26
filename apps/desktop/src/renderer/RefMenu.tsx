@@ -4,13 +4,11 @@ import { useCallback, useEffect, useId, useRef, useState, type ToggleEvent } fro
 
 import type { RepoRef } from "../protocol/generated/protocol";
 import { describeError } from "./errors";
+import { BranchName } from "./BranchName";
 import { MenuOption, menuButton, menuPanel, moveFocus } from "./ui";
 
 /** The most rows the menu draws. A search filters every ref, not just these. */
 const maxRows = 100;
-
-/** The most of a label's end that stays visible when it is cut in the middle. */
-const tailLength = 12;
 
 /**
  * The refs a new worktree starts from until one is picked, the first that exists: `develop`, else
@@ -96,12 +94,6 @@ export function RefMenu({
         ? (value ?? t("Select ref"))
         : (value ?? base ?? list.find((r) => r.current)?.name ?? "HEAD");
   if (label !== last) setLast(label);
-  // Where the label's visible end starts: its last word, after a `-`, `/`, or space, up to
-  // `tailLength` characters of it.
-  const tail = Math.max(
-    label.length - tailLength,
-    Math.max(label.lastIndexOf("-"), label.lastIndexOf("/"), label.lastIndexOf(" ")) + 1,
-  );
 
   const choose = (r: RepoRef) => {
     menu.current?.hidePopover();
@@ -110,25 +102,20 @@ export function RefMenu({
 
   return (
     <>
-      <button
-        type="button"
-        popoverTarget={id}
-        aria-haspopup="menu"
-        // The icon says it's a branch. A new worktree starts from it, which the title spells out.
-        title={checkout ? label : t("From {{ref}}", { ref: label })}
-        className={`${menuButton} min-w-0 max-w-72`}
-      >
-        <GitBranch />
-        {/* Cut in the middle, so a long branch keeps its end: `bug/PLX-781-sweep…worktrees`. */}
-        <span className="flex min-w-0">
-          {/* `whitespace-pre` keeps a space the cut lands after, as in `Select ref`. */}
-          <span className="overflow-hidden text-ellipsis whitespace-pre">
-            {label.slice(0, tail)}
-          </span>
-          <span className="shrink-0">{label.slice(tail)}</span>
-        </span>
-        <ChevronDown aria-hidden className="opacity-70" />
-      </button>
+      <span className="composer-branch-room">
+        <button
+          type="button"
+          popoverTarget={id}
+          aria-haspopup="menu"
+          // The icon says it's a branch. A new worktree starts from it, which the title spells out.
+          title={checkout ? label : t("From {{ref}}", { ref: label })}
+          className={`composer-branch ${menuButton} min-w-0`}
+        >
+          <GitBranch />
+          <BranchName name={label} />
+          <ChevronDown aria-hidden className="opacity-70" />
+        </button>
+      </span>
       <div
         ref={menu}
         id={id}
@@ -141,7 +128,7 @@ export function RefMenu({
           void load();
         }}
         onKeyDown={moveFocus}
-        className={`${menuPanel("end")} w-72 overflow-hidden p-0`}
+        className={`${menuPanel()} w-72 overflow-hidden p-0`}
       >
         <label className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:border-ring">
           <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
@@ -153,7 +140,11 @@ export function RefMenu({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && shown[0]) choose(shown[0]);
+              if (e.key !== "Enter") return;
+              // The focus goes back to the button as the menu closes, and the rest of this key press
+              // would open it again.
+              e.preventDefault();
+              if (shown[0]) choose(shown[0]);
             }}
             className="min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none"
           />

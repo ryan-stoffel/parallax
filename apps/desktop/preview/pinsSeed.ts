@@ -3,7 +3,7 @@
 // renderer. A newer seed replaces an older one, so a change here shows on the next load.
 import { ids } from "./fixtures";
 
-const seed = "7";
+const seed = "9";
 const key = (id: string) => `local/${id}`;
 if (localStorage.getItem("parallax:pinSeed") !== seed) {
   localStorage.setItem("parallax:pinSeed", seed);
@@ -19,26 +19,13 @@ if (localStorage.getItem("parallax:pinSeed") !== seed) {
   localStorage.setItem(
     "parallax:pinLayout",
     JSON.stringify({
-      order: [
-        key(ids.homework),
-        key(ids.physics),
-        key(ids.essay),
-        key(ids.cart),
-        key(ids.pricing),
-        key(ids.names),
-        key(ids.updater),
-      ],
+      order: [key(ids.homework), key(ids.cart)],
     }),
   );
-  // Pinned projects (0090): an orchestrator and a Project.
-  localStorage.setItem(
-    "parallax.pinnedProjects",
-    JSON.stringify([
-      key(ids.orchestratorParallax),
-      key(ids.projectCoursework),
-      key(ids.orchestratorDocs),
-    ]),
-  );
+  // No orchestrator is pinned, so they show in their own place under the pins (0114).
+  localStorage.setItem("parallax.pinnedProjects", "[]");
+  // Projects are off by default in the refined design.
+  localStorage.setItem("parallax.beta.projects", "false");
   localStorage.setItem(
     "parallax:pinIcons",
     JSON.stringify({

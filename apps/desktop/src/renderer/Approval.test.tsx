@@ -155,7 +155,10 @@ async function renderChat() {
 
 const pinned = () => document.querySelector('section[aria-label="Approval requests"]');
 const card = () => pinned()?.querySelector('[role="group"]');
-const buttons = () => [...(pinned()?.querySelectorAll("button") ?? [])];
+// The card's buttons, without the pill's own that opens it.
+const buttons = () => [
+  ...(pinned()?.querySelectorAll<HTMLButtonElement>("[popover] button") ?? []),
+];
 const inCard = (name: string) => buttons().find((b) => b.textContent === name);
 const click = async (element: Element | undefined | null) => {
   await act(async () => (element as HTMLElement).click());
@@ -511,7 +514,7 @@ const seen = async () => {
   });
 };
 
-test("a question leads the composer's bar, not the approval cards, and Send answers every question", async () => {
+test("a question gets a pill of its own, not the approval cards, and Send answers every question", async () => {
   output(questionItem("q1"));
   await renderChat();
   expect(pinned()).toBeNull();

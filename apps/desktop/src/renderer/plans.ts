@@ -1,4 +1,4 @@
-// The agent's plan as the transcript and the strip over the composer read it (PLX-220): a turn's
+// The agent's plan as the transcript and the pill over the composer read it (PLX-220): a turn's
 // checklist from TodoWrite or Claude Code's task tools (PLX-248), its updates, and Claude Code's
 // proposed plan. Pure, so the mobile app shares it; Plan.tsx draws them.
 import { t } from "i18next";

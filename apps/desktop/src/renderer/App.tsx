@@ -1,5 +1,6 @@
 import { t } from "i18next";
 import {
+  Ellipsis,
   ChevronLeft,
   Cloud,
   ChevronRight,
@@ -36,6 +37,7 @@ import { Trans } from "react-i18next";
 import { flushSync } from "react-dom";
 
 import type { InboxItem, PreviewTab, Repo, RepoId, Thread } from "../protocol/generated/protocol";
+import { notify } from "./notifications";
 import { type RepoAction } from "./Actions";
 import { AddDialog, type AddDialogHandle } from "./AddDialog";
 import { CrashScreen } from "./Crash";
@@ -43,9 +45,10 @@ import { CommandMenu, type CommandMenuHandle, type MenuItem } from "./CommandMen
 import { AgentChat } from "./AgentChat";
 import { AccountPrompts } from "./AccountPrompts";
 import { ChangesPanel, type ChangesRequest } from "./ChangesPanel";
-import { ChildStrip } from "./ChildStrip";
+import { ChildPill } from "./ChildPill";
 import { ClaudeLogo } from "./logos";
-import type { Asked } from "./Approval";
+import { useAnswers } from "./Approval";
+import { AskCard, type Ask } from "./AskCard";
 import {
   offlineReason,
   useRealConnections,
@@ -55,8 +58,9 @@ import {
 import { FileTabs } from "./FileEditor";
 import { FilesPanel } from "./FilesPanel";
 import { openFilesOf } from "./openFiles";
-import { useInbox, waitsOnAnswer } from "./Inbox";
-import { PanelThread, ThreadStatus } from "./PanelThread";
+import { askedBy, useInbox, waitsOnAnswer } from "./Inbox";
+import { fill, isQuestion, questionsOf } from "./questions";
+import { PanelThread } from "./PanelThread";
 import { NewThread } from "./NewThread";
 import { DevicePanel } from "./DevicePanel";
 import { DocumentView } from "./DocumentView";
@@ -116,6 +120,7 @@ import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
 import type { NativeSubagent } from "./Subagents";
 import { attentionOf } from "./attention";
+import { runState } from "./RunState";
 import { WorkingMark } from "./AttentionMark";
 import { plainTitle } from "./childThreads";
 import {
@@ -656,6 +661,11 @@ export function App() {
   // With the threads in the orchestrator, as its sidebar row counts them.
   const inOrchestrator = useMemo(() => threadOrchestrators(threads.state), [threads.state]);
   const agents = useOrchestratorAgents(orchestrator?.id, threads.state, inOrchestrator);
+  // Without the threads it's done with: archived ones are in neither its list nor its counts.
+  const current = useMemo(() => {
+    const gone = new Set(threads.state.threads.flatMap((th) => (th.archived ? [th.id] : [])));
+    return { ...agents, runs: agents.runs.filter((r) => !gone.has(r.id)) };
+  }, [agents, threads.state.threads]);
   // The thread its side panel has open, beside its own chat (0112), until it's deleted.
   const agentId =
     selection.kind === "orchestrator" &&
@@ -794,6 +804,33 @@ export function App() {
     else setPanelExpanded(false);
     setCompose(message);
   };
+  // An agent made an orchestrator (0114): out of the open thread, whose chat goes on there, or for a
+  // group of threads, which it says and offers to open.
+  const onMade = useRef<(e: Event) => void>(() => {});
+  useEffect(() => {
+    onMade.current = (e) => {
+      const made = (
+        e as CustomEvent<{ orchestrator: string; name: string; from?: string; fork?: boolean }>
+      ).detail;
+      const open = () => setSelection({ kind: "orchestrator", orchestratorId: made.orchestrator });
+      if (made.fork) open();
+      else if (made.from && selection.kind === "thread" && selection.threadId === made.from) {
+        open();
+        setPanelOpen(true);
+      } else
+        notify({
+          tone: "success",
+          title: t("{{name}} is ready", { name: made.name }),
+          body: t("It manages those threads for you now."),
+          action: { label: t("Open"), run: open },
+        });
+    };
+  });
+  useEffect(() => {
+    const listen = (e: Event) => onMade.current(e);
+    window.addEventListener("parallax:orchestrator-made", listen);
+    return () => window.removeEventListener("parallax:orchestrator-made", listen);
+  }, []);
   // Its threads in its own chat, such as a card or a mention, open in the panel too.
   const openLinked = useRef<(threadId: string) => void>(() => {});
   useEffect(() => {
@@ -812,7 +849,7 @@ export function App() {
     };
   });
   // Named in one string, so the links change only when the threads they're about do.
-  const asking = agents.runs
+  const asking = current.runs
     .filter(
       (r) =>
         agents.asks[r.id]?.length ||
@@ -821,38 +858,152 @@ export function App() {
     .map((r) => r.id)
     .join(" ");
   const asked = useMemo(() => new Set(asking ? asking.split(" ") : []), [asking]);
-  const working = agents.runs.filter(
+  const working = current.runs.filter(
     (r) => r.id !== orchestrator?.run && isRunning(r.status) && !asked.has(r.id),
   ).length;
   const openInPanel = sidePanelOpen ? agentId : undefined;
+  // Whether the thread open in the side panel is on screen: its tab in front, and no Settings.
+  const [threadInFront, setThreadInFront] = useState(false);
+  // Whether its Threads tab is in front, so its list, or the one open over it, is on screen.
+  const [tabInFront, setTabInFront] = useState(false);
+  const agentShown = !!agentId && sidePanelOpen && threadInFront && !settings;
+  // What its threads wait on the user for, in the card over its chat's composer (0114). The one on
+  // screen in the side panel has its own there, and one put off is left to the chat and the list.
+  const { answer: answerRequest } = useAnswers(host.id);
+  const [putOff, setPutOff] = useState<ReadonlySet<string>>(new Set());
+  const allAsks: Ask[] = !orchestrator
+    ? []
+    : current.runs.flatMap((run): Ask[] => {
+        if (run.id === orchestrator.run) return [];
+        const from = {
+          run: run.id,
+          title: plainTitle(threads.state.titles[run.id] ?? titleOf(run)),
+          open: () => openAgent(run.id),
+        };
+        const openIt = { label: t("Open the thread"), run: from.open };
+        const found: Ask[] = [];
+        const asked = answerable ? askedBy(run.id, inbox) : undefined;
+        if (asked) {
+          const { item, question } = asked;
+          const send = (text: string) =>
+            void inbox
+              .answer(item, question, text)
+              .then(
+                (failed) =>
+                  failed &&
+                  notify({ tone: "error", title: t("Couldn't send your answer"), body: failed }),
+              );
+          // The choices plxd's `ask` would take beside the one it went on with (0114).
+          const { choices = [question.assumption] } = question as { choices?: string[] };
+          found.push({
+            ...from,
+            key: question.id,
+            text: question.question,
+            options: choices.map((label) => ({ label, run: () => send(label) })),
+            other: { placeholder: t("Or type another answer"), run: send },
+          });
+        }
+        for (const approval of agents.waiting[run.id] ?? []) {
+          const { request } = approval;
+          const waiting = { runId: run.id, approval };
+          const questions = isQuestion(request) ? questionsOf(request) : [];
+          const [only] = questions;
+          if (only && (questions.length > 1 || only.multiple || only.secret)) {
+            found.push({
+              ...from,
+              key: request.approvalId,
+              text: only.text,
+              options: [openIt],
+            });
+          } else if (only) {
+            const reply = (picked: string[], typed: string) =>
+              void answerRequest(
+                waiting,
+                "allow",
+                undefined,
+                fill(request, questions, [{ picked, typed }]),
+              );
+            found.push({
+              ...from,
+              key: request.approvalId,
+              text: only.text,
+              options: only.options.map((o) => ({
+                label: o.label,
+                run: () => reply([o.value], ""),
+              })),
+              other: {
+                placeholder: t("Or type another answer"),
+                run: (text) => reply([], text),
+              },
+            });
+          } else {
+            const { input, toolName } = request;
+            const command =
+              input && typeof input === "object" && !Array.isArray(input) && input["command"];
+            found.push({
+              ...from,
+              key: request.approvalId,
+              text: command
+                ? t("Can it run this command?")
+                : t("Can it use {{tool}}?", { tool: toolName }),
+              ...(typeof command === "string" && { code: command }),
+              options: [
+                { label: t("Allow once"), run: () => void answerRequest(waiting, "allow") },
+                {
+                  label: t("Always allow in this thread"),
+                  run: () => void answerRequest(waiting, "always"),
+                },
+                { label: t("Don't allow"), run: () => void answerRequest(waiting, "deny") },
+              ],
+              other: {
+                placeholder: t("Or tell it what to do instead"),
+                run: (text) => void answerRequest(waiting, "deny", text),
+              },
+            });
+          }
+        }
+        for (const item of agents.asks[run.id] ?? [])
+          if (item.kind === "secret")
+            found.push({
+              ...from,
+              key: item.key,
+              text: t("It needs a secret from you: {{label}}", { label: item.request.label }),
+              options: [{ ...openIt, label: t("Open the thread to add it") }],
+            });
+        return found;
+      });
+  // The thread open in the panel asks there, so it isn't asked here as well.
+  const inPanel = (ask: Ask) => ask.run === agentId && agentShown;
+  const asks = allAsks.filter((ask) => !putOff.has(ask.key) && !inPanel(ask));
+  const answerAsk = useRef<(run: string, text: string) => boolean>(() => false);
+  useEffect(() => {
+    answerAsk.current = (run, text) => {
+      const other = allAsks.find((ask) => ask.run === run)?.other;
+      other?.run(text);
+      return !!other;
+    };
+  });
+  const heldRuns = allAsks
+    .filter((ask) => !putOff.has(ask.key) || inPanel(ask))
+    .map((ask) => ask.run)
+    .join(" ");
+  const held = useMemo(() => new Set(heldRuns ? heldRuns.split(" ") : []), [heldRuns]);
   const agentLinks = useMemo<ThreadLinks>(
     () => ({
       ...threadLinks,
       open: (threadId) => openLinked.current(threadId),
       own: {
-        working,
+        // The list beside the chat already shows them at it.
+        working: sidePanelOpen && tabInFront ? 0 : working,
         asking: asked,
         open: openInPanel,
+        held,
+        answer: (run, text) => answerAsk.current(run, text),
         showAll: () => showThreads.current(),
       },
     }),
-    [threadLinks, working, asked, openInPanel],
+    [threadLinks, working, sidePanelOpen, tabInFront, asked, openInPanel, held],
   );
-  // Whether the thread open in the side panel is on screen: its tab in front, and no Settings.
-  const [threadInFront, setThreadInFront] = useState(false);
-  const agentShown = !!agentId && sidePanelOpen && threadInFront && !settings;
-  // The permission requests its threads wait on, pinned in its chat, each named and with a way to
-  // its thread (PLX-196). The one on screen in the side panel has its own there.
-  const childrenAsked: Asked[] = agents.runs.flatMap((run) => {
-    if (!orchestrator || run.id === orchestrator.run) return [];
-    if (run.id === agentId && agentShown) return [];
-    const from = {
-      label: t("Thread: {{title}}", { title: threads.state.titles[run.id] ?? titleOf(run) }),
-      open: () => openAgent(run.id),
-    };
-    return (agents.waiting[run.id] ?? []).map((approval) => ({ runId: run.id, approval, from }));
-  });
-
   const openThread =
     selection.kind === "thread"
       ? threads.state.threads.find((t) => t.id === selection.threadId)
@@ -1243,8 +1394,8 @@ export function App() {
     },
     {
       id: "noRepoThread",
-      label: t("New thread without a repo"),
-      text: t("New thread without a repo"),
+      label: t("New thread without a project"),
+      text: t("New thread without a project"),
       icon: <SquareDashed />,
       command: "noRepoThread",
       run: () => newThread(noRepo),
@@ -1294,8 +1445,8 @@ export function App() {
     },
     {
       id: "addRepo",
-      label: t("Add repository"),
-      text: t("Add repository"),
+      label: t("Add project"),
+      text: t("Add project"),
       keywords: "folder clone github new",
       icon: <FolderGit2 />,
       run: () => addDialog.current?.open(),
@@ -1839,7 +1990,22 @@ export function App() {
           updateOrchestrator={threads.updateOrchestrator}
           host={host}
           repo={threads.state.repos.find((r) => r.path === orchestrator.repoPath)?.id}
-          others={childrenAsked}
+          asks={
+            asks.length > 0 && (
+              <AskCard
+                asks={asks}
+                onDismiss={(ask) => setPutOff((all) => new Set(all).add(ask.key))}
+              />
+            )
+          }
+          onFork={
+            orchestrator.run && "threadFork" in threads.capabilities
+              ? async (turnId, choice) => {
+                  const forked = await threads.fork(orchestrator.run!, turnId, choice);
+                  return typeof forked === "string" ? undefined : forked;
+                }
+              : undefined
+          }
           threadLinks={agentLinks}
           settingsClosed={settingsClosed.count}
           given={
@@ -2142,7 +2308,10 @@ export function App() {
                 {!tabsOn && (
                   <TopBar className={`@container ${topBarInset}`}>
                     {showSidebar}
-                    <Breadcrumb items={crumbs} />
+                    <div className="group/title flex min-w-0 items-center gap-0.5">
+                      <Breadcrumb items={crumbs} />
+                      {selection.kind === "thread" && <TitleMenu />}
+                    </div>
                     <div className="ml-auto flex shrink-0 items-center gap-2">{panelButtons}</div>
                   </TopBar>
                 )}
@@ -2229,7 +2398,7 @@ export function App() {
                               ? lineageOf(view.state, paneThread)?.parent?.id
                               : undefined;
                           const title = threadId ? view.state.titles[threadId] : undefined;
-                          // A repository thread's bar under its composer: where it runs, its branch,
+                          // Under a repository thread's composer: where it runs, its branch,
                           // and its pull requests (PLX-1459). Chat, a Project, and Remote Control have none.
                           const paneRun = threadId ? view.state.runs[threadId] : undefined;
                           const paneRepo = view.state.repos.find((r) => r.id === paneThread?.repo);
@@ -2253,11 +2422,6 @@ export function App() {
                                 }
                                 onPrOpened={(url) =>
                                   linksPrs ? openPr(url) : void window.open(url, "_blank")
-                                }
-                                onOpenPrs={() =>
-                                  linksPrs
-                                    ? openPr()
-                                    : void window.open(paneRun.pullRequests![0], "_blank")
                                 }
                                 onSetUpGithub={setUpGithub}
                               />
@@ -2294,6 +2458,10 @@ export function App() {
                                   // Never reaching the link's own handler, which opens the browser.
                                   e.preventDefault();
                                   e.stopPropagation();
+                                  // The menu it was in, such as the composer's list of them.
+                                  (e.target as Element)
+                                    .closest<HTMLElement>('[popover="auto"]')
+                                    ?.hidePopover();
                                   openPr(pr);
                                 }}
                                 // Not focus the window or the app gives with nothing focused before, such as a
@@ -2315,7 +2483,6 @@ export function App() {
                                     tab.selection.kind === "thread" &&
                                     tab.selection.started
                                   }
-                                  quiet={tiled && !focused}
                                   voiceFocused={focused}
                                   listed={view.state.runs[threadId]}
                                   compose={focused ? compose : undefined}
@@ -2333,23 +2500,16 @@ export function App() {
                                   onDevice={(runId, deviceId) =>
                                     void showAgentDevice(runId, deviceId)
                                   }
-                                  strip={
-                                    paneParent
-                                      ? {
-                                          key: "parent",
-                                          node: (
-                                            <ChildStrip
-                                              name={view.state.titles[paneParent] ?? t("Thread")}
-                                              onOpenName={() => openThreadId(paneParent)}
-                                              onBack={() => openThreadId(paneParent)}
-                                            />
-                                          ),
-                                        }
-                                      : undefined
+                                  parent={
+                                    paneParent && (
+                                      <ChildPill
+                                        name={view.state.titles[paneParent] ?? t("Thread")}
+                                        onOpen={() => openThreadId(paneParent)}
+                                      />
+                                    )
                                   }
                                   forked={!!paneThread?.forkedFrom}
                                   tab={threadBar || undefined}
-                                  barShowsPrs={!!threadBar && !!paneRun?.pullRequests?.length}
                                   // The open thread's, the one App reads; another pane's chips stay neutral.
                                   pullRequests={threadRun?.id === threadId ? prs : undefined}
                                   onOpenChanges={(turn, path) => {
@@ -2451,16 +2611,20 @@ export function App() {
           }}
           orchestrator={
             orchestrator && {
-              waiting: waitingCount(orchestrator, agents, inbox),
+              waiting: waitingCount(orchestrator, current, inbox),
+              back: agentId ? () => openAgent() : undefined,
               threads: (shown) => (
                 <>
                   <ThreadsPanel
                     key={`${host.id}/${orchestrator.id}`}
                     orchestrator={orchestrator}
-                    agents={agents}
+                    agents={current}
                     titles={threads.state.titles}
                     inbox={inbox}
                     answerable={answerable}
+                    held={held}
+                    inFront={shown}
+                    onInFront={setTabInFront}
                     loading={!offline && threads.loading}
                     openId={agentId}
                     reveal={revealThreads}
@@ -2471,9 +2635,8 @@ export function App() {
                     <PanelThread
                       key={`${host.id}/${agentId}`}
                       title={plainTitle(agentTitle ?? "")}
-                      status={
-                        agent && <ThreadStatus run={agent} asks={asked.has(agentId) ? 1 : 0} />
-                      }
+                      state={agent && runState(agent, asked.has(agentId) ? 1 : 0)}
+                      branch={agent?.branch ?? undefined}
                       shown={shown}
                       onShown={setThreadInFront}
                       news={inbox.items.flatMap((i) =>
@@ -2486,12 +2649,7 @@ export function App() {
                       onRead={(ids) => void inbox.seen(ids)}
                       onBack={() => openAgent()}
                       onOpenMain={() => openThreadId(agentId)}
-                      buttons={
-                        <ThreadDetailsButton
-                          open={agentDetails.mode !== "hidden"}
-                          onToggle={() => agentDetails.toggle()}
-                        />
-                      }
+                      onDetails={() => agentDetails.toggle()}
                       bodyRef={agentDetails.ref}
                     >
                       <div
@@ -2678,4 +2836,46 @@ function HostLoader({
   );
   useEffect(() => onView(hostId, view), [hostId, view, onView]);
   return null;
+}
+
+/** The open thread's menu, as its card in the sidebar has: it shows beside the title on hover. */
+function TitleMenu() {
+  return (
+    <button
+      type="button"
+      aria-label={t("Thread actions")}
+      title={t("More")}
+      aria-haspopup="menu"
+      onClick={(e) => {
+        const at = e.currentTarget.getBoundingClientRect();
+        const open = () => {
+          const row = document.querySelector('#sidebar [data-row][aria-current="page"]');
+          const button = row?.parentElement?.querySelector<HTMLElement>("[data-row-actions]");
+          const menu = document.getElementById(button?.getAttribute("popovertarget") ?? "");
+          if (!button || !menu) return false;
+          button.click();
+          // Under the title rather than the card.
+          Object.assign(menu.style, {
+            positionAnchor: "none",
+            positionArea: "none",
+            inset: `${at.bottom + 6}px auto auto ${at.left}px`,
+            margin: "0",
+          });
+          menu.addEventListener("toggle", (t) => {
+            if ((t as ToggleEvent).newState === "closed") menu.removeAttribute("style");
+          });
+          return true;
+        };
+        if (open()) return;
+        // A working thread's card is in its section, which may be closed.
+        document
+          .querySelectorAll<HTMLElement>("#sidebar details:not([open]) > summary")
+          .forEach((summary) => summary.click());
+        window.setTimeout(open, 80);
+      }}
+      className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-100 group-hover/title:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100"
+    >
+      <Ellipsis aria-hidden className="size-4" />
+    </button>
+  );
 }

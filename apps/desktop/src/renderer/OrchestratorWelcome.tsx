@@ -14,6 +14,7 @@ import {
 
 import { msg } from "../i18n";
 import type { ContextFile, Orchestrator } from "../protocol/generated/protocol";
+import { bubble } from "./ChatRows";
 import { dayLabel, locale } from "./locale";
 import { clockOptions } from "./prefs";
 import { useProfile } from "./profile";
@@ -205,12 +206,12 @@ export function OrchestratorWelcome({
             </time>
           </p>
         )}
-        <p className="mt-5.5 text-reading text-balance wrap-anywhere select-text">
+        <p className={`${bubble} mt-5.5 w-fit select-text`}>
           {before}
           <span className="font-medium">{name}</span>
           {after}
         </p>
-        <ul className="mt-3 flex flex-wrap gap-1.5">
+        <ul className="mt-2 flex flex-wrap gap-1.5">
           {suggestionsFor(given).map((s) => (
             <li key={s.label}>
               <Button

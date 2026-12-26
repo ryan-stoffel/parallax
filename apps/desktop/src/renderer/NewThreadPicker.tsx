@@ -245,7 +245,7 @@ export function NewThreadPicker({
       ? [
           {
             value: noRepo,
-            name: t("No repo"),
+            name: t("No project"),
             icon: <RepoIcon repo={undefined} />,
             pick: () => onPick(noRepo),
           },
@@ -443,9 +443,9 @@ export function NewThreadPicker({
             aria-expanded
             aria-controls={listId}
             aria-activedescendant={current && `${listId}-${current.value}`}
-            aria-label={t("Search repositories and orchestrator threads")}
+            aria-label={t("Search projects and orchestrator threads")}
             placeholder={
-              prefs.orchestrators ? t("Search repositories and orchestrator threads") : t("Search…")
+              prefs.orchestrators ? t("Search projects and orchestrator threads") : t("Search…")
             }
             value={query}
             onChange={(e) => {
@@ -462,7 +462,7 @@ export function NewThreadPicker({
         >
           <div id={listId} role="listbox" aria-label={t("Where it starts")}>
             {shownRepos.length > 0 && (
-              <Section label={t("Repositories")}>{shownRepos.map((row) => option(row))}</Section>
+              <Section label={t("Projects")}>{shownRepos.map((row) => option(row))}</Section>
             )}
             {shownOrchestrators.length > 0 && (
               <Section label={t("Orchestrator threads")}>

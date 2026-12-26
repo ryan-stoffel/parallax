@@ -102,6 +102,8 @@ export const ids = {
   orchestratorMobile: uuid(12),
   orchestratorInfra: uuid(13),
   orchestratorLanding: uuid(14),
+  orchestratorChats: uuid(15),
+  orchestratorRefresh: uuid(16),
   orchestratorRun: uuid(20),
   retry: uuid(21),
   palette: uuid(22),
@@ -129,6 +131,8 @@ export const ids = {
   groceries: uuid(86),
   approvalNotes: uuid(87),
   approvalReminders: uuid(88),
+  approvalCheckout: uuid(89),
+  approvalCheckoutPlan: uuid(93),
   rateLimit: uuid(120),
   homework: uuid(121),
   pricing: uuid(122),
@@ -155,35 +159,43 @@ export function createFixtures(now = Date.now()): Fixtures {
   const ahead = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
   const today = new Date(now).toISOString().slice(0, 10);
 
-  const repos: Repo[] = [
+  const repos: (Repo & { fullName?: string })[] = [
     {
       id: ids.repoParallax,
       name: "parallax",
+      fullName: "ryan-stoffel/parallax",
       path: PARALLAX_PATH,
-      icon: { name: "orbit", color: "violet" },
+      icon: {
+        name: "orbit",
+        color: "violet",
+      },
       createdAt: ago(60 * 24 * 40),
     },
     {
       id: ids.repoDocs,
       name: "docs-site",
+      fullName: "acme/docs-site",
       path: DOCS_PATH,
       createdAt: ago(60 * 24 * 12),
     },
     {
       id: ids.repoAcmeWeb,
       name: "acme-web",
+      fullName: "acme/web",
       path: `${HOME}/Developer/clients/acme-web`,
       createdAt: ago(60 * 24 * 9),
     },
     {
       id: ids.repoAcmeApi,
       name: "acme-api",
+      fullName: "acme/api",
       path: `${HOME}/Developer/clients/acme-api`,
       createdAt: ago(60 * 24 * 9),
     },
     {
       id: ids.repoLearnRust,
       name: "learn-rust",
+      fullName: "ryan-stoffel/learn-rust",
       path: `${HOME}/Developer/learn-rust`,
       createdAt: ago(60 * 24 * 3),
     },
@@ -226,7 +238,7 @@ export function createFixtures(now = Date.now()): Fixtures {
   const orchestrators: Orchestrator[] = [
     {
       id: ids.orchestratorParallax,
-      name: "parallax",
+      name: "Parallax app",
       icon: { name: "orbit", color: "violet" },
       repoPath: PARALLAX_PATH,
       branch: "develop",
@@ -236,7 +248,7 @@ export function createFixtures(now = Date.now()): Fixtures {
       baseBranch: "develop",
       integrationBranch: "parallax/parallax",
       maxChildren: 5,
-      createdAt: ago(60 * 24 * 6),
+      createdAt: ago(60 * 24),
       updatedAt: ago(3),
     },
     {
@@ -254,9 +266,11 @@ export function createFixtures(now = Date.now()): Fixtures {
     // More orchestrators, for how the sidebar holds a handful.
     ...(
       [
-        [ids.orchestratorMobile, "mobile-app", "smartphone", "sky"],
-        [ids.orchestratorInfra, "infra", "server", "orange"],
-        [ids.orchestratorLanding, "landing-page", "rocket", "pink"],
+        [ids.orchestratorChats, "Orchestrator threads", "messages-square", "teal"],
+        [ids.orchestratorRefresh, "UI refresh", "palette", "pink"],
+        [ids.orchestratorMobile, "Mobile app", "smartphone", "sky"],
+        [ids.orchestratorInfra, "Infra and deploys", "server", "orange"],
+        [ids.orchestratorLanding, "Landing page", "rocket", "pink"],
       ] as const
     ).map(([id, name, icon, color], n): Orchestrator => ({
       id,
@@ -265,8 +279,15 @@ export function createFixtures(now = Date.now()): Fixtures {
         id === ids.orchestratorLanding
           ? { name: icon, image: { mediaType: "image/png", data: LANDING_ICON } }
           : { name: icon, color },
-      repoPath: DOCS_PATH,
-      branch: "main",
+      repoPath:
+        id === ids.orchestratorInfra
+          ? `${HOME}/Developer/clients/acme-api`
+          : id === ids.orchestratorMobile
+            ? `${HOME}/Developer/clients/acme-web`
+            : id === ids.orchestratorLanding
+              ? DOCS_PATH
+              : PARALLAX_PATH,
+      branch: id === ids.orchestratorChats || id === ids.orchestratorRefresh ? "develop" : "main",
       permission: "auto",
       autonomy: "ask",
       maxChildren: 5,
@@ -531,6 +552,15 @@ export function createFixtures(now = Date.now()): Fixtures {
         branch: run.branch,
       }),
     );
+  /** A message to the user, with replies to pick from (0114). */
+  const say = (text: string, about?: AgentRun, ...replies: string[]) =>
+    tool(
+      "mcp__plxd__message_user",
+      { text, ...(about && { about: about.id }), ...(replies.length > 0 && { replies }) },
+      JSON.stringify({ delivered: true }),
+    );
+  /** One of its threads by name, as it names one in a message. */
+  const named = (run: AgentRun, title: string) => `[${title}](thread:${run.id})`;
   log(orchestratorRun)
     .out(
       ago(185),
@@ -555,10 +585,12 @@ export function createFixtures(now = Date.now()): Fixtures {
         "PLX-488  Inbox read state                       feature  app\nPLX-489  Memory proposals from child threads    feature  daemon\nPLX-490  Brief editor                           feature  app\nPLX-491  Retry failed update downloads          bug      app\nPLX-492  Command palette for orchestrator actions    feature  app\nPLX-493  Icon picker swatches fail in light     bug      app\nPLX-497  Scheduler: spill to devbox when capped feature  daemon",
       ),
     )
-    .out(ago(184), {
-      kind: "text",
-      text: "Seven open M4 issues, and none of them overlap much. I'll run them as separate children, all in auto mode on the integration branch `parallax/parallax`:\n\n- **Inbox read state**, **Memory proposals**, and **Brief editor** for the inbox work\n- **Scheduler: spill to devbox** for the scheduler\n- **Retry failed update downloads**, **Command palette**, and the **icon picker** contrast fix, since they're small and independent\n\nI'll answer routine questions myself and only bring you the ones that change behavior you'd notice.",
-    })
+    .out(
+      ago(184),
+      ...say(
+        "On it. That's seven issues and they barely overlap, so I'm running them side by side. I'll answer the routine questions myself and only bring you the ones you'd notice.",
+      ),
+    )
     .out(ago(183), ...launch(retry, "Retry failed update downloads"))
     .out(ago(182), ...launch(palette, "Command palette for orchestrator actions"))
     .out(ago(181), ...launch(proposals, "Memory proposals from child threads"))
@@ -573,10 +605,6 @@ export function createFixtures(now = Date.now()): Fixtures {
         { path: "notes.md", content: "# parallax\n\n## Now\n…" },
         "Wrote notes.md (1.4 KB)",
       ),
-      {
-        kind: "text",
-        text: "All seven are running. The status board is `notes.md` in shared context, and I'll keep it current as they report back. You'll hear from me when something needs a decision.",
-      },
       usageItem(48_200, 3_900),
       { kind: "turnFinished" },
     )
@@ -627,15 +655,56 @@ Review them with thread_read, message them with thread_send or launch more if ne
         },
         "Saved memory/convention/shortcuts-wait-for-dialogs.md",
       ),
-      {
-        kind: "text",
-        text: "**Retry failed update downloads** is done: 4 files, +142 −37, with retries at 2s, 8s, and 30s and range resumes. Tests pass; it's ready to land when you are.\n\nI answered the palette's question myself (Mod+K waits for an open dialog, like Mod+N) and saved that as a convention.\n\nOne thing does need you: **Inbox read state** is asking whether scrolling past an item should mark it seen. It's waiting for you in the inbox.",
-      },
+      ...say(
+        `${named(retry, "Retry failed update downloads")} is done. Downloads pick up where they stopped now, and tests pass, so it's ready to land when you are.`,
+      ),
+      ...say(
+        `${named(palette, "Command palette")} asked if ⌘K should open over a dialog. I told it to wait for the dialog to close, same as ⌘N.`,
+      ),
+      ...say(
+        `${named(brief, "Brief editor")} is done too. I wrote up how both work, if you want to skim them.`,
+      ),
+      ...tool(
+        "mcp__plxd__present_files",
+        { files: ["docs/brief-editor.md", "docs/update-retries.md"] },
+        JSON.stringify({
+          presentedFiles: [
+            { path: "docs/brief-editor.md", name: "brief-editor.md", kind: "file" },
+            { path: "docs/update-retries.md", name: "update-retries.md", kind: "file" },
+          ],
+        }),
+      ),
+      ...say(
+        `${named(inboxRead, "Inbox read state")} has a question for you: should scrolling past an item mark it as read, or only opening it?`,
+        inboxRead,
+        "Only opening it",
+        "Scrolling past counts",
+      ),
       usageItem(31_800, 1_250),
       { kind: "turnFinished" },
     )
     .update(ago(40), { status: "completed" })
     .finish(ago(40), { status: "completed" })
+    .update(ago(7), { status: "running" })
+    .out(ago(7), {
+      kind: "turnStarted",
+      turnId: uuid(94),
+      text: "nice. how's the rest looking?",
+    })
+    .out(
+      ago(6),
+      ...say(
+        `Good. ${named(proposals, "Memory proposals")} and ${named(palette, "Command palette")} are still going, no problems there.`,
+      ),
+      ...say(
+        `${named(iconPicker, "Icon picker")} is stuck on yellow. It's too light to see on white, and any darker it looks orange. I'd drop it from light mode. Okay with you?`,
+        undefined,
+        "Drop it",
+        "Try another yellow",
+      ),
+      { kind: "turnFinished" },
+    )
+    .finish(ago(6), { status: "completed" })
     .update(ago(6), { status: "completed", updatedAt: ago(6) });
 
   // ---- The children's transcripts -----------------------------------------------------------
@@ -1045,7 +1114,10 @@ Review them with thread_read, message them with thread_send or launch more if ne
     updated: 60 * 25,
     seen: 60 * 24,
     diff: { files: 2, insertions: 31, deletions: 44 },
-    pullRequests: ["https://github.com/ryan-stoffel/parallax/pull/591"],
+    // Several, for the list the composer's `+4` opens.
+    pullRequests: [588, 590, 612, 591].map(
+      (n) => `https://github.com/ryan-stoffel/parallax/pull/${n}`,
+    ),
   });
   log(onboarding)
     .out(
@@ -1223,7 +1295,7 @@ Review them with thread_read, message them with thread_send or launch more if ne
       name: "Bash",
       input: { command: "pnpm exec icon-preview --sizes 32,128 build/icon/Assets.car" },
     },
-    // A secret the agent waits on (request_secret, 0063): the card pinned over the composer.
+    // A secret the agent waits on (request_secret, 0063): the pill over the composer.
     {
       kind: "secretRequested",
       requestId: uuid(47),
@@ -1350,7 +1422,41 @@ Review them with thread_read, message them with thread_send or launch more if ne
     started: 95,
     updated: 0,
   });
-  log(checkout).out(ago(4), session(), { kind: "turnStarted" });
+  log(checkout).out(
+    ago(4),
+    session(),
+    { kind: "turnStarted" },
+    ...tool("Read", { file_path: "app/checkout/page.tsx" }, "…"),
+    {
+      kind: "text",
+      text: "The frames pin the totals on desktop, but don't show them on a phone, where the keyboard covers half the page. I'll ask before I plan it.",
+    },
+    // Answering it brings the plan to approve (mockBridge.ts).
+    {
+      kind: "approvalRequested",
+      approvalId: ids.approvalCheckout,
+      toolName: "AskUserQuestion",
+      input: {
+        questions: [
+          {
+            question: "Where should the totals go on a phone?",
+            header: "Totals",
+            multiSelect: false,
+            options: [
+              {
+                label: "A bar at the bottom (Recommended)",
+                description: "Always in view, and hides while the keyboard is up",
+              },
+              { label: "Above the form", description: "Scrolls away with the page" },
+              { label: "On the last step only" },
+            ],
+          },
+        ],
+      },
+      callId: callId(),
+      expiresAt: ahead(60),
+    },
+  );
   const webhooks = thread({
     id: ids.webhooks,
     repo: ids.repoAcmeApi,
@@ -1623,7 +1729,6 @@ Review them with thread_read, message them with thread_send or launch more if ne
       expiresAt: ahead(60),
     },
   );
-  threads.find((t) => t.id === ids.updater)!.pinned = true;
   threads.find((t) => t.id === ids.cart)!.pinned = true;
 
   // ---- A task that just finished, and chats that go on for days (sidebar pins) ---------------
@@ -1654,7 +1759,7 @@ Review them with thread_read, message them with thread_send or launch more if ne
       )
       .update(ago(c.updated), { status: "completed" })
       .finish(ago(c.updated), { status: "completed" });
-    threads.find((t) => t.id === c.id)!.pinned = true;
+    if (c.id === ids.homework) threads.find((t) => t.id === c.id)!.pinned = true;
   };
   const rateLimit = thread({
     id: ids.rateLimit,
@@ -1754,7 +1859,9 @@ Review them with thread_read, message them with thread_send or launch more if ne
       assumption: "Only opening it marks it seen",
       status: "escalated",
       createdAt: ago(38),
-    },
+      // What plxd's `ask` would take beside the assumption (0114).
+      choices: ["Only opening it", "Scrolling past it counts too", "Let people choose in Settings"],
+    } as Question,
   ];
 
   const inbox: InboxItem[] = [
@@ -1883,6 +1990,8 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       contextFile("scheduler.md", scheduler_md, 140, ids.scheduler),
     ],
     [ids.orchestratorDocs]: [],
+    [ids.orchestratorChats]: [],
+    [ids.orchestratorRefresh]: [],
     [ids.orchestratorMobile]: [],
     [ids.orchestratorInfra]: [],
     [ids.orchestratorLanding]: [],
@@ -2064,6 +2173,8 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       ),
     ],
     [`orchestrator:${ids.orchestratorDocs}`]: [],
+    [`orchestrator:${ids.orchestratorChats}`]: [],
+    [`orchestrator:${ids.orchestratorRefresh}`]: [],
     [`orchestrator:${ids.orchestratorMobile}`]: [],
     [`orchestrator:${ids.orchestratorInfra}`]: [],
     [`orchestrator:${ids.orchestratorLanding}`]: [],
@@ -2086,7 +2197,8 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
     path: "/opt/homebrew/bin/claude",
     version: "2.1.286",
     signedIn: true,
-    account: "Claude Max",
+    account: "you@example.test",
+    plan: "max",
     models: [],
     permissions: ["manual", "edit", "auto", "plan", "bypass"],
     efforts: true,
@@ -2110,6 +2222,7 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       version: "0.159.3",
       signedIn: true,
       account: "personal@example.test",
+      plan: "plus",
       // The first is this account's alone, and Work offers the rest too, so `@` says whose (0110).
       models: [
         { id: "gpt-6.3-astra", name: "GPT 6.3 Astra" },
@@ -2151,6 +2264,7 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       home: "/Users/ryan/.codex-work",
     },
     account: "work@example.test",
+    plan: "business",
     models: [],
   });
   const clis: DetectedCli[] = [
@@ -2346,6 +2460,8 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
   const withChat = (
     orchestrator: string,
     work: { title: string; status: AgentRun["status"]; updated: number; unread?: boolean }[],
+    /** What's been said so far, by the user and it in turn, with when. */
+    chat: { ago: number; user?: string; says: AgentOutputItem[][] }[] = [],
   ) => {
     const found = orchestrators.find((o) => o.id === orchestrator)!;
     const own: AgentRun = {
@@ -2367,7 +2483,17 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
       lastPromptAt: own.updatedAt,
       seenAt: ago(0),
     });
-    log(own);
+    const entry = log(own);
+    chat.forEach((turn, i) => {
+      entry
+        .out(ago(turn.ago), {
+          kind: "turnStarted",
+          turnId: uuid(extra++),
+          ...(turn.user ? { text: turn.user } : { wake: true, text: "Parallax, not the user." }),
+        })
+        .out(ago(turn.ago - 1), ...turn.says.flat(), { kind: "turnFinished" });
+      if (i === chat.length - 1) own.updatedAt = found.updatedAt = ago(turn.ago - 1);
+    });
     others[orchestrator] = work.flatMap(({ title, status, updated, unread }): InboxItem[] => {
       const { project: _, ...rest } = child({
         id: uuid(extra++),
@@ -2401,6 +2527,29 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
         : [];
     });
   };
+  /** Files it presents, as `present_files` answers. */
+  const present = (...paths: string[]) =>
+    tool(
+      "mcp__plxd__present_files",
+      { files: paths },
+      JSON.stringify({
+        presentedFiles: paths.map((path) => ({
+          path,
+          name: path.split("/").at(-1)!,
+          kind: path.split(".").at(-1)!,
+        })),
+      }),
+    );
+  withChat(ids.orchestratorChats, [
+      { title: "Message tool for orchestrators", status: "running", updated: 3 },
+      { title: "Design round with GPT 6.3 Astra", status: "completed", updated: 70 },
+      { title: "Review the stacked cards", status: "completed", updated: 160 },
+    ]);
+  withChat(ids.orchestratorRefresh, [
+      { title: "Dark gray theme", status: "running", updated: 5 },
+      { title: "Audit with Opus 5.6", status: "completed", updated: 400 },
+      { title: "Audit with GPT 6.3 Astra", status: "completed", updated: 380 },
+    ]);
   withChat(ids.orchestratorMobile, [
     { title: "Offline drafts", status: "running", updated: 4 },
     { title: "Haptics on send", status: "completed", updated: 900 },
@@ -2416,6 +2565,26 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
     { title: "Compress the hero video", status: "completed", updated: 60 * 26 },
   ]);
 
+  // The one with no chat stays out of the prototype's list (0114).
+  orchestrators.splice(
+    orchestrators.findIndex((o) => o.id === ids.orchestratorDocs),
+    1,
+  );
+  // Something in each of the sidebar's sections, and a thread with several pull requests (0114).
+  for (const [id, hours] of [
+    [ids.physics, 9],
+    [ids.essay, 34],
+  ] as const) {
+    const t = threads.find((x) => x.id === id);
+    if (t) t.snoozedUntil = ahead(60 * hours);
+  }
+  for (const id of [ids.pricing, ids.names]) {
+    const t = threads.find((x) => x.id === id);
+    if (t) t.archived = true;
+  }
+  tahoe.pullRequests = [588, 590, 591, 612].map(
+    (n) => `https://github.com/ryan-stoffel/parallax/pull/${n}`,
+  );
   return {
     repos,
     orchestrators,
@@ -2430,6 +2599,8 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
     questions: {
       [ids.orchestratorParallax]: questions,
       [ids.orchestratorDocs]: [],
+      [ids.orchestratorChats]: [],
+      [ids.orchestratorRefresh]: [],
       [ids.orchestratorMobile]: [],
       [ids.orchestratorInfra]: [],
       [ids.orchestratorLanding]: [],

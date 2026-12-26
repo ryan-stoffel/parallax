@@ -71,7 +71,7 @@ const pageTitles: Record<Exclude<MenuPage, "root">, string> = {
 };
 const placeholders: Record<MenuPage, string> = {
   root: msg("Search commands, orchestrators, and threads…"),
-  repos: msg("Search repositories…"),
+  repos: msg("Search projects…"),
   theme: msg("Search themes…"),
   appearance: msg("Search…"),
   files: msg("Search files by name…"),
@@ -242,7 +242,7 @@ export function CommandMenu({
             title: view.state.titles[thread.id] ?? t("Thread"),
             repo,
             place: [
-              repo && !repo.scratch ? repo.name : t("No repo"),
+              repo && !repo.scratch ? repo.name : t("No project"),
               run?.branch,
               ...(run?.pullRequests ?? []).map((url) => `#${url.split("/").pop()}`),
               hosts.length > 1 ? host.name : undefined,
@@ -316,7 +316,7 @@ export function CommandMenu({
       const inMessages = threadRows.filter((r) => !titled.has(r.key) && messageHits?.has(r.key));
       const groups = [
         { name: t("Actions"), found: ranked(actions) },
-        { name: t("Repositories"), found: ranked(repos).slice(0, 6) },
+        { name: t("Projects"), found: ranked(repos).slice(0, 6) },
         { name: t("Orchestrators"), found: ranked(orchestrators).slice(0, 6) },
         {
           name: t("Threads"),
@@ -343,7 +343,7 @@ export function CommandMenu({
     }
   } else if (listed === "repos") {
     add(
-      t("Repositories"),
+      t("Projects"),
       ranked(repos).map((r) => r.item),
     );
   } else if (listed === "theme") {

@@ -12,8 +12,6 @@ import {
   FilePlus,
   FileText,
   FoldVertical,
-  Folder,
-  FolderGit2,
   Globe,
   Hammer,
   ImageOff,
@@ -21,6 +19,7 @@ import {
   ListChecks,
   LoaderCircle,
   MousePointerClick,
+  MessageSquare,
   Pencil,
   Plug,
   RotateCcw,
@@ -83,12 +82,11 @@ import {
 } from "./Approval";
 import { duration, useSeconds } from "./AttentionMark";
 import { CiteSelection, type Citation } from "./Cite";
-import { Composer, listCommands, tabItem, type ComposerProps, type Unanswered } from "./Composer";
+import { Composer, listCommands, type ComposerProps, type Unanswered } from "./Composer";
 import { offlineReason, useShownConnection } from "./ConnectionStatus";
 import { isEmpty, threadDrafts, type ComposerContents } from "./drafts";
 import { dismiss as dismissNotice, notify } from "./notifications";
 import { ForkButton, ForkContext, type ForkTarget } from "./Fork";
-import type { Host } from "./hosts";
 import { download, readAttachment } from "./documents";
 import { DownloadButton, FileCards } from "./FileCards";
 import { FileImage, FileRunContext, linkedPath, useOpenFile } from "./FileLink";
@@ -99,7 +97,9 @@ import { FileCard } from "./FileCard";
 import { Lightbox } from "./Lightbox";
 import { fromBase64 } from "./ooxml";
 import { encodedImage, isImagePath, splitFiles, withFiles, withoutImages } from "./attachments";
-import { uploadBytes, uploadFiles } from "./uploads";
+import { readUpload, uploadBytes, uploadFiles } from "./uploads";
+import { describeError } from "./errors";
+import { EditFromHere } from "./EditFromHere";
 import {
   Trace,
   TraceCollapsible,
@@ -119,7 +119,7 @@ import { isHttps, prNumber } from "./github";
 import { dollarMath, mathSource } from "./math";
 import { stillNamed, useCatalog, type Provider, type RunOptions } from "./models";
 import { kinds } from "./providers";
-import { PlanStrip, PlanLine, ProposedPlan } from "./Plan";
+import { PlanPill, PlanLine, ProposedPlan } from "./Plan";
 import { latestPlan, withPlans, type PlanRow, type ProposedPlanRow } from "./plans";
 import { searchText, useFind } from "./Find";
 import { plainText, PromptRail, ScrollToEnd, type Prompt } from "./PromptRail";
@@ -127,20 +127,20 @@ import {
   attachThreads,
   SentText,
   ThreadLinksContext,
+  ThreadNameChip,
   type Mentions,
   type ThreadLinks,
 } from "./threadContext";
-import { GoalStrip } from "./Goal";
-import { QueueStrip } from "./QueueStrip";
+import { GoalPill } from "./Goal";
+import { QueuePill } from "./QueuePill";
 import { useGuestLink } from "./guestLinks";
 import { GuestSuggestions } from "./GuestSuggestions";
-import { ComposerTabs, type ComposerTab } from "./ComposerTabs";
 import { isQuestion, questionsOf } from "./questions";
 import { QuestionQueue } from "./Question";
 import { useShortcutLabel } from "./keybindings";
 import { ResumeCard } from "./ResumeCard";
-import { SecretCard, SecretLine } from "./Secret";
-import { hostIcon } from "./RunTargetMenu";
+import { SecretPill, SecretLine } from "./Secret";
+import { Pills } from "./Pill";
 import {
   knownModel,
   modelName,
@@ -170,8 +170,38 @@ import {
   type Subagent,
   type Work,
 } from "./transcript";
-import { conversation, type ConversationRow, type TurnKeys, type TurnSteps } from "./conversation";
+import {
+  conversation,
+  startedBy,
+  type ConversationRow,
+  type TurnKeys,
+  type TurnSteps,
+} from "./conversation";
 import { DoingRow, NewsRow, StepsButton, ThreadsRow, ThreadsWorking } from "./ConversationRows";
+import {
+  chatRows,
+  asReply,
+  roomAbove,
+  sideOf,
+  suggestedIn,
+  unmarked,
+  type ChatRow,
+  type MineExtras,
+} from "./chat";
+import {
+  bubble,
+  ChatActionsContext,
+  JumpContext,
+  Quote,
+  ReplyTray,
+  SuggestionsTray,
+  whenSaid,
+  type ChatActions,
+  SaidRow,
+  TimeRow,
+  ToThread,
+  TypingRow,
+} from "./ChatRows";
 import { TurnChanges, TurnChangesContext, type TurnChangesTarget } from "./TurnChanges";
 import {
   activity,
@@ -187,11 +217,10 @@ import {
 } from "./steps";
 import type { PullRequests } from "./PullRequests";
 import { useAgentRun, type SentMessage } from "./useAgentRun";
-import { presentWaiting } from "./waiting";
-import { WaitingBar } from "./WaitingBar";
+import { WaitingPill } from "./WaitingPill";
 import { behaviorPrefs, chatPrefs, clockOptions } from "./prefs";
 import { askSiteIcon, linkSite, siteIcons } from "./siteIcons";
-import { RemoteControlTab } from "./ClaudeRemoteControl";
+import { RemoteControlPill } from "./ClaudeRemoteControl";
 import {
   isRemoteControl,
   needsAttention,
@@ -213,6 +242,10 @@ type Row =
       models?: ModelRef[];
       turnId?: string;
     };
+/** A message of the user's, sent or on its way. */
+type PromptRow = Extract<Row, { kind: "user" | "pending" }>;
+/** Asks to go back to before a message, where the chat can (0062). */
+const RewindContext = createContext<((row: PromptRow) => void) | undefined>(undefined);
 /**
  * What the list shows: a turn's activity is folded into one `Work` row, its plan apart. While a
  * turn goes, a `working` row under its prompt says how long it has gone, and a `musing` row, a
@@ -226,6 +259,7 @@ type ViewRow =
   | { kind: "working"; key: string; since?: string }
   | { kind: "musing"; key: string }
   | ConversationRow
+  | ChatRow
   | { kind: "threadsWorking"; key: string; working: number; asking: number };
 
 /**
@@ -240,7 +274,7 @@ const RowContext = createContext<{
 }>({ known: () => false });
 
 /**
- * Focuses the composer's editor (Composer.tsx), as when the plan strip goes with focus in it: the
+ * Focuses the composer's editor (Composer.tsx), as when the plan's pill goes with focus in it: the
  * focused tile's, while threads are tiled side by side.
  */
 const focusComposer = () =>
@@ -248,21 +282,18 @@ const focusComposer = () =>
     document.querySelector<HTMLElement>("[data-focused] .composer-input") ??
     document.getElementById("composer-input")
   )?.focus();
-/** A pinned plan's Markdown, rendered as the transcript renders the agent's. */
+/** A proposed plan's Markdown, rendered as the transcript renders the agent's. */
 const markdown = (text: string) => <MarkdownText text={text} />;
 
 /**
- * The permission requests waiting on the user, pinned over the composer (PLX-196): tools named as
- * the transcript names them, and focus back to the composer once the last one goes.
+ * What an agent waits on the user for, as pills over the composer: its questions, then its
+ * permission requests (PLX-196), the tools named as the transcript names them. Focus goes back to
+ * the composer once the last one goes.
  */
-export function PinnedApprovals({
+export function RequestPills({
   asked,
-  questionsOnBar = false,
   ...props
-}: Omit<ComponentProps<typeof ApprovalQueue>, "describe" | "markdown" | "returnFocus"> & {
-  /** The composer's bar shows the questions (`QuestionQueue`), so only their status goes here. */
-  questionsOnBar?: boolean;
-}) {
+}: Omit<ComponentProps<typeof ApprovalQueue>, "describe" | "markdown" | "returnFocus">) {
   const requests = asked.filter((a) => !isQuestion(a.approval.request));
   const questions = asked.filter((a) => isQuestion(a.approval.request));
   const head = questions[0] && questionsOf(questions[0].approval.request)[0];
@@ -272,6 +303,7 @@ export function PinnedApprovals({
       <p aria-live="polite" aria-atomic="true" className="sr-only">
         {head && t("Question from the agent: {{question}}", { question: head.text })}
       </p>
+      <QuestionQueue {...props} asked={questions} returnFocus={focusComposer} />
       <ApprovalQueue
         {...props}
         asked={requests}
@@ -279,11 +311,6 @@ export function PinnedApprovals({
         markdown={markdown}
         returnFocus={focusComposer}
       />
-      {!questionsOnBar && questions.length > 0 && (
-        <section aria-label={t("Questions")} className="mb-3 flex min-h-0 flex-col">
-          <QuestionQueue {...props} asked={questions} returnFocus={focusComposer} inline />
-        </section>
-      )}
     </>
   );
 }
@@ -299,8 +326,7 @@ export function AgentChat({
   going,
   listed,
   tab,
-  barShowsPrs,
-  strip,
+  parent,
   others,
   orchestratorMode,
   compose,
@@ -318,7 +344,6 @@ export function AgentChat({
   onFork,
   onOpenChanges,
   pullRequests,
-  quiet,
   voiceFocused = true,
   orchestrator,
   placeholder,
@@ -340,16 +365,14 @@ export function AgentChat({
   /** The run as the thread list has it, which the composer shows until the transcript loads. */
   listed?: AgentRun;
   /**
-   * The bar under the composer: a repository thread's `ThreadBar`, or an orchestrator's
-   * repository.
+   * Where the thread runs, at the start of the line under the composer: a repository thread's
+   * `ThreadBar`, or an orchestrator's repository.
    */
   tab?: ReactNode;
-  /** Whether `tab` shows the thread's pull requests, so the waiting line over the box doesn't. */
-  barShowsPrs?: boolean;
-  /** The composer's back tab, behind the plan's, such as an orchestrator's agents. */
-  strip?: ComposerTab;
+  /** A child thread's way back to its parent, over the composer. */
+  parent?: ReactNode;
   /**
-   * Permission requests other runs wait on, pinned here with this run's own, as an orchestrator's
+   * Permission requests other runs wait on, shown here with this run's own, as an orchestrator's
    * other runs' are in each of its chats (PLX-196).
    */
   others?: readonly Asked[];
@@ -393,7 +416,7 @@ export function AgentChat({
   onDevice?: (runId: string, deviceId?: string) => void;
   /** Whether the thread is a fork (0050), whose history copied from the original shows muted. */
   forked?: boolean;
-  /** The thread's linked pull requests as the app reads them, for the waiting bar's chips. */
+  /** The thread's linked pull requests as the app reads them, for the waiting pill's chips. */
   pullRequests?: PullRequests;
   /**
    * Forks the thread at a turn, or at its latest with none, and opens the fork (0050). Its
@@ -402,8 +425,6 @@ export function AgentChat({
   onFork?: (turnId: string | undefined, choice: ForkChoice) => Promise<RpcError | undefined>;
   /** Opens the side panel's Changes view on a turn, by its ordinal, scrolled to `path` if given. */
   onOpenChanges?: (ordinal: number, path?: string) => void;
-  /** In a split's tile that isn't focused: its composer steps back to one line, as scrolled up. */
-  quiet?: boolean;
   /** Only the selected split tile owns voice input and the Fn hold gesture. */
   voiceFocused?: boolean;
   /** Whether the run is an orchestrator's own, whose chat can keep to the conversation (0112). */
@@ -529,6 +550,25 @@ export function AgentChat({
     mentions?: Mentions,
   ) => (await send(text, options, images, threads, delivery, mentions))?.message;
 
+  const say = useCallback(
+    (text: string) =>
+      void send(text, undefined, [], [], "steer").then((failed) => sendFailed(failed?.message)),
+    [send, sendFailed],
+  );
+  // In an orchestrator's chat (0114): what it said that the user replies to.
+  const [replyTo, setReplyTo] = useState<{ key: string; text: string }>();
+  const chatActions = useMemo<ChatActions | undefined>(
+    () =>
+      orchestrator
+        ? {
+            reply: (to) => {
+              setReplyTo(to);
+              focusComposer();
+            },
+          }
+        : undefined,
+    [orchestrator],
+  );
   // Sent from here, but no turnStarted (or followUpDropped) for it yet.
   const rows = useMemo<Row[]>(() => {
     const seen = new Set(items.flatMap((i) => ("turnId" in i && i.turnId ? [i.turnId] : [])));
@@ -555,7 +595,7 @@ export function AgentChat({
     // Before the transcript loads, only a run just started shows its prompt: an older one's
     // alone would show as all it holds.
     const listed: Row[] =
-      all.length > 0 || !prompt || !(going || run)
+      all.length > 0 || !prompt || transcript.emptied || !(going || run)
         ? all
         : [
             going
@@ -568,21 +608,52 @@ export function AgentChat({
     const { turnId } = editing.row;
     const at = turnId ? -1 : listed.findLastIndex((r) => r.kind === "user" || r.kind === "pending");
     return listed.filter((r, i) => i !== at && !(turnId && "turnId" in r && r.turnId === turnId));
-  }, [items, sent, prompt, going, run, queue, cancelled, editing]);
+  }, [items, sent, prompt, going, run, queue, cancelled, editing, transcript.emptied]);
   // The user's prompts, for the composer's Up: not Parallax's wake-ups or other threads' messages.
   const history = useMemo(
     () =>
       rows.flatMap((row) => {
-        if (row.kind === "pending") return [row.text];
+        if (row.kind === "pending") return [unmarked(row.text).text];
         if (row.kind !== "user" || notTheUsers(row)) return [];
         const text = row.text ?? (row.turnId && sent.get(row.turnId)?.text);
-        return text ? [text] : [];
+        return text ? [unmarked(text).text] : [];
       }),
     [rows, sent],
   );
+  // A message of the user's as the box takes it back: its text, its attached threads, and its
+  // images: at hand when sent from here, or fetched from plxd by id.
+  const backOf = useCallback(
+    (row: PromptRow): Unanswered | undefined => {
+      const mine = row.kind === "user" && row.turnId ? sent.get(row.turnId) : undefined;
+      const said = row.text ?? mine?.text;
+      if (said == null) return undefined;
+      const atHand = (row.kind === "pending" ? row.images : mine?.images) ?? [];
+      const ids = row.kind === "user" && !mine ? (row.images ?? []) : [];
+      const images = async () => {
+        const got = await Promise.all(
+          ids.map((imageId) =>
+            window.parallax
+              .request(hostId, "agent/image", { runId, imageId })
+              .catch(() => undefined),
+          ),
+        );
+        return [...atHand, ...got.flatMap((a) => (a && "result" in a ? [a.result] : []))];
+      };
+      return {
+        text: withoutImages(unmarked(said).text),
+        images,
+        threads: row.threads ?? mine?.threads,
+        mentions: {
+          computers: row.computers ?? mine?.computers,
+          remoteThreads: row.remoteThreads ?? mine?.remoteThreads,
+          models: row.models ?? stillNamed(said, mine?.models),
+        },
+      };
+    },
+    [sent, hostId, runId],
+  );
   // The latest prompt while nothing from the agent follows it, which the pencil edits in place
-  // and Stop puts back in the box: its text, its attached threads, and its images: at hand when
-  // sent from here, or fetched from plxd by id.
+  // and Stop puts back in the box.
   // `row` is the message's row, which the pencil edits; a queued one has its own edit.
   const unanswered = useMemo<
     (Unanswered & { turnId?: string; row?: { key: string; turnId?: string } }) | undefined
@@ -604,36 +675,16 @@ export function AgentChat({
       !rows.slice(at + 1).every((r) => ["notice", "end", "session", "modelSwitch"].includes(r.kind))
     )
       return undefined;
-    const mine = row.kind === "user" && row.turnId ? sent.get(row.turnId) : undefined;
-    const said = row.text ?? mine?.text;
-    if (said == null) return undefined;
-    const text = withoutImages(said);
-    const atHand = (row.kind === "pending" ? row.images : mine?.images) ?? [];
-    const ids = row.kind === "user" && !mine ? (row.images ?? []) : [];
-    const images = async () => {
-      const got = await Promise.all(
-        ids.map((imageId) =>
-          window.parallax.request(hostId, "agent/image", { runId, imageId }).catch(() => undefined),
-        ),
-      );
-      return [...atHand, ...got.flatMap((a) => (a && "result" in a ? [a.result] : []))];
-    };
-    const threads = row.threads ?? mine?.threads;
-    const mentions = {
-      computers: row.computers ?? mine?.computers,
-      remoteThreads: row.remoteThreads ?? mine?.remoteThreads,
-      models: row.models ?? stillNamed(said, mine?.models),
-    };
+    const back = backOf(row);
     // Only one still on its way can be dropped, and so offer Send again.
-    return {
-      text,
-      images,
-      threads,
-      mentions,
-      turnId: row.kind === "pending" ? row.turnId : undefined,
-      row: { key: row.key, turnId: row.turnId },
-    };
-  }, [rows, sent, queue, hostId, runId]);
+    return (
+      back && {
+        ...back,
+        turnId: row.kind === "pending" ? row.turnId : undefined,
+        row: { key: row.key, turnId: row.turnId },
+      }
+    );
+  }, [rows, sent, queue, backOf]);
   // Stop holds what waits until Resume (0060), a follow-up the agent hasn't started included, so
   // only a prompt whose turn it stopped goes back in the box.
   const stop = () => cancel();
@@ -709,6 +760,102 @@ export function AgentChat({
       setEditing({ ...was, ready: false });
     })();
   }, [editing, stopped]);
+
+  // Edit from here (0062): the pencil asks at once, then the chat goes back to before that message,
+  // which returns to the box with what it had.
+  const rewindDialog = useRef<HTMLDialogElement>(null);
+  const [rewind, setRewind] = useState<{ row: PromptRow; started: string[] }>();
+  const [reverting, setReverting] = useState(false);
+  const [revertError, setRevertError] = useState<string>();
+  const [restore, setRestore] = useState<Unanswered>();
+  // Taken once, as `cite` is.
+  useEffect(() => {
+    if (restore) setRestore(undefined);
+  }, [restore]);
+  const kind = catalog.instances.find((i) => i.id === run?.backend)?.kind ?? run?.backend;
+  const rewinds =
+    connection?.status === "connected" &&
+    "checkpoints" in connection.capabilities &&
+    ["claude", "codex", "fake"].includes(kind ?? "");
+  // Read as the pencil is clicked, so the rows don't draw again with every event.
+  const now = useRef({ rows, threadLinks });
+  useEffect(() => {
+    now.current = { rows, threadLinks };
+  });
+  const askRewind = useCallback(
+    (row: PromptRow) => {
+      const { rows, threadLinks } = now.current;
+      // The threads an orchestrator started since, which can stop too.
+      const since = rows.slice(rows.findIndex((r) => r.key === row.key) + 1);
+      const listed = new Map(threadLinks?.state.threads.map((thread) => [thread.id, thread]));
+      const started = orchestrator
+        ? since
+            .flatMap(startedBy)
+            .map((thread) => thread.run)
+            .filter((id) => listed.has(id) && !listed.get(id)!.archived)
+        : [];
+      setRevertError(undefined);
+      setRewind({ row, started });
+      rewindDialog.current?.showModal();
+    },
+    [orchestrator],
+  );
+  /** Goes back to before `rewind.row`, and says why it couldn't. */
+  const goBack = async (too: boolean): Promise<string | undefined> => {
+    const { row, started } = rewind!;
+    const back = backOf(row);
+    if (!back) return t("This message can't be edited.");
+    const ask: typeof window.parallax.request = (...args) => window.parallax.request(...args);
+    // What it had is read first, while it's all still there. A file that's gone stays as its path.
+    const { text, paths } = splitFiles(back.text);
+    const [images, files] = await Promise.all([
+      back.images(),
+      Promise.all(
+        paths.map((path) =>
+          readUpload(hostId, path).then(
+            (bytes) => new File([bytes as BlobPart], path.split(/[/\\]/).at(-1)!),
+            () => path,
+          ),
+        ),
+      ),
+    ]);
+    if (isRunning(run?.status)) {
+      const failed = await cancel(true);
+      if (failed) return failed;
+    }
+    const answer = await ask(hostId, "orchestration/threadRuns", { threadId: runId });
+    if ("error" in answer) return describeError(answer.error);
+    const turns = answer.result.runs.filter((r) => r.status !== "rolledBack" && r.ordinal != null);
+    // The first message's row has no turn id.
+    const at = row.turnId ? turns.findIndex((turn) => turn.id === row.turnId) : 0;
+    if (at < 0) return t("This message can't be edited.");
+    const done = await ask(hostId, "orchestration/dispatch", {
+      type: "checkpoint.rollback",
+      threadId: runId,
+      ordinal: turns[at - 1]?.ordinal ?? 0,
+      ...(too && !started.length && { restoreFiles: true }),
+    });
+    if ("error" in done) return describeError(done.error);
+    if (too)
+      for (const id of started) {
+        // Archived first, so stopping it notifies no one.
+        await ask(hostId, "thread/archive", { runId: id, archived: true });
+        if (isRunning(threadLinks?.state.runs[id]?.status))
+          await ask(hostId, "agent/cancel", { runId: id });
+      }
+    rewindDialog.current?.close();
+    setReplyTo((row as MineExtras).quote);
+    setRestore({
+      ...back,
+      text: withFiles(
+        text,
+        files.filter((file) => typeof file === "string"),
+      ),
+      images: async () => images,
+      files: files.filter((file) => typeof file !== "string"),
+    });
+    return undefined;
+  };
 
   // A loaded transcript that stopped updating says why in a notification, gone once it updates
   // again or the thread closes. One that couldn't load says so in its place.
@@ -844,12 +991,10 @@ export function AgentChat({
   // whose row has none, by `undefined`. A fork's first run is its copied prompt's, which has no
   // checkpoint, so its copied first reply shows no changes.
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
-  // Whether the transcript is scrolled up from its end, where the composer steps back.
-  const [away, setAway] = useState(false);
-  // Whether the composer stepped back for it, which shrinks its tabs too.
-  const [back, setBack] = useState(false);
   // The height of the composer's column, which the transcript leaves free past its end.
   const [docked, setDocked] = useState(0);
+  // The height of a request's card open over that, which the transcript keeps its end above too.
+  const [room, setRoom] = useState(0);
   const dockRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     const observer = new ResizeObserver(() => setDocked(el.offsetHeight));
@@ -875,23 +1020,24 @@ export function AgentChat({
     () => (run && onFork && connected ? { hostId, run, onFork } : undefined),
     [hostId, run, onFork, connected],
   );
-  const pinned = (
+  // What waits on the user's answer, first of the pills over the composer.
+  const requests = (
     <>
-      <PinnedApprovals
+      <RequestPills
         asked={asked}
         answers={answers}
         onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
         onDismiss={dismiss}
         disabledReason={offlineReason(connection)}
-        questionsOnBar={!subagent}
       />
       {secret && (
-        <SecretCard
+        <SecretPill
           key={secret.key}
           hostId={hostId}
           runId={runId}
           secret={secret}
           disabledReason={offlineReason(connection)}
+          returnFocus={focusComposer}
         />
       )}
     </>
@@ -913,177 +1059,150 @@ export function AgentChat({
             {error ?? (run ? t("This subagent isn't in the transcript") : t("Loading…"))}
           </div>
         )}
-        <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5">{pinned}</div>
+        <div className="mx-auto w-full max-w-3xl px-6 pb-5">
+          <Pills>{requests}</Pills>
+        </div>
       </SubagentsContext>
     );
 
-  // The tabs over the composer, in order along their line: the first shows in full.
   const running = isRunning(run?.status);
-  const tabs: ComposerTab[] = [];
-  if (strip) tabs.push(strip);
-  // Once its turn settles, as T3 Code's strip: a turn's own work shows in the transcript.
-  if (!running && presentWaiting(background, watching)) {
-    const bar = (compact: boolean) => (
-      <WaitingBar
-        hostId={hostId}
-        runId={runId}
-        background={background}
-        watching={watching}
-        compact={compact}
-        pullRequests={pullRequests}
-        barShowsPrs={barShowsPrs}
-      />
-    );
-    tabs.push({ key: "waiting", node: bar(false), compact: bar(true) });
-  }
-  if (goal && running && !stalled)
-    tabs.push({
-      key: "goal",
-      node: <GoalStrip objective={goal} />,
-      compact: <GoalStrip objective={goal} compact />,
-    });
-  // The latest turn's plan, while the run works on it.
-  if (plan && running && !stalled) {
-    const strip = (compact: boolean) => (
-      <PlanStrip
-        items={plan.items}
-        active={plan.active}
-        returnFocus={focusComposer}
-        compact={compact}
-      />
-    );
-    tabs.push({ key: "plan", node: strip(false), compact: strip(true) });
-  }
-  if (queueEnabled && queue.length > 0) {
-    const strip = (compact: boolean) => (
-      <QueueStrip
-        hostId={hostId}
-        runId={runId}
-        messages={queue}
-        held={held}
-        running={running}
-        disabledReason={disabledReason}
-        onCancelled={(id) => setCancelled((prev) => new Set(prev).add(id))}
-        compact={compact}
-      />
-    );
-    tabs.push({ key: "queue", node: strip(false), compact: strip(true) });
-  }
-  // Messages the thread's guest suggested lead the line: each waits on the user's Send or Dismiss.
-  if (guestLink?.suggestions?.length) {
-    const strip = (compact: boolean) => (
-      <GuestSuggestions hostId={hostId} link={guestLink} compact={compact} />
-    );
-    tabs.unshift({ key: "guest", node: strip(false), compact: strip(true) });
-  }
-  // Leads the line while it asks something of the user, and otherwise sits at its end.
-  if (remote) {
-    const tab: ComposerTab = {
-      key: "remoteControl",
-      node: <RemoteControlTab session={remoteSession} />,
-      compact: <RemoteControlTab session={remoteSession} compact />,
-    };
-    if (needsAttention(remoteSession?.state)) tabs.unshift(tab);
-    else tabs.push(tab);
-  }
-  // The agent's questions lead the line, and open above it.
-  const questions = asked.filter((a) => isQuestion(a.approval.request));
-  if (questions.length > 0)
-    tabs.unshift({
-      key: "question",
-      node: (
-        <QuestionQueue
-          asked={questions}
-          answers={answers}
-          onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
-          onDismiss={dismiss}
-          disabledReason={offlineReason(connection)}
-          returnFocus={focusComposer}
+  const remotePill = remote && <RemoteControlPill session={remoteSession} />;
+  const pills = (
+    <Pills onRoom={setRoom}>
+      {requests}
+      {/* Each message the thread's guest suggested waits on the user's Send or Dismiss. */}
+      {guestLink && <GuestSuggestions hostId={hostId} link={guestLink} />}
+      {/* Before the rest while it asks something of the user, and after it otherwise. */}
+      {needsAttention(remoteSession?.state) && remotePill}
+      {parent}
+      {/* Once its turn settles, as T3 Code does: a turn's own work shows in the transcript. */}
+      {!running && (
+        <WaitingPill
+          hostId={hostId}
+          runId={runId}
+          background={background}
+          watching={watching}
+          pullRequests={pullRequests}
         />
-      ),
-    });
+      )}
+      {goal && running && !stalled && <GoalPill objective={goal} />}
+      {/* The latest turn's plan, while the run works on it. */}
+      {plan && running && !stalled && (
+        <PlanPill items={plan.items} active={plan.active} returnFocus={focusComposer} />
+      )}
+      {queueEnabled && (
+        <QueuePill
+          hostId={hostId}
+          runId={runId}
+          messages={queue}
+          held={held}
+          running={running}
+          disabledReason={disabledReason}
+          onCancelled={(id) => setCancelled((prev) => new Set(prev).add(id))}
+        />
+      )}
+      {!needsAttention(remoteSession?.state) && remotePill}
+    </Pills>
+  );
+
+  // On top of the composer: what the user replies to, or what they could answer.
+  const suggested =
+    orchestrator && !live && !asks && rows.at(-1)?.kind !== "pending"
+      ? suggestedIn(rows)
+      : undefined;
+  const tray = (replyTo || suggested) && (
+    <ThreadLinksContext value={threadLinks}>
+      {replyTo ? (
+        <ReplyTray text={replyTo.text} onClose={() => setReplyTo(undefined)} />
+      ) : (
+        suggested && <SuggestionsTray key={suggested.key} suggested={suggested} onSend={say} />
+      )}
+    </ThreadLinksContext>
+  );
+  const replying = (text: string) => {
+    if (!replyTo) return text;
+    setReplyTo(undefined);
+    return asReply(replyTo.key, text);
+  };
 
   const dock = (
-    // A column the window bounds, so a pinned card's preview gives way to a grown composer. Only
-    // what's in it takes the pointer, so the transcript under its margins still scrolls.
-    <div className="pointer-events-none mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5 *:pointer-events-auto @max-lg:px-3 @max-lg:pb-3">
-      {/* Requests waiting on the user, pinned so they can't scroll away. */}
-      {pinned}
+    // Only what's in it takes the pointer, so the transcript under its margins still scrolls.
+    <div className="pointer-events-none mx-auto w-full max-w-3xl px-6 pb-5 @max-lg:px-3 @max-lg:pb-3">
       {asks?.(focusComposer)}
-      {/* Narrows with a composer that steps back, its tabs with it. */}
-      <div
-        className={`transition-[margin] duration-200 ease-out motion-reduce:transition-none ${back ? "mx-10 @max-lg:mx-2" : ""}`}
-      >
-        <Composer
-          top={<ComposerTabs tabs={tabs} short={back} />}
-          placeholder={placeholder}
-          label={label}
-          voiceFocused={voiceFocused}
-          // One sent before the transcript loads stays in the box.
-          onSend={(text, options, images, threads, mentions) =>
-            run
-              ? sendText(
-                  text,
-                  options,
-                  images,
-                  threads,
-                  queueEnabled ? "queue" : undefined,
-                  mentions,
-                )
-              : Promise.resolve("")
-          }
-          onSteer={
-            queueEnabled && running && !remote
-              ? (text, options, images, threads, mentions) =>
-                  sendText(text, options, images, threads, "steer", mentions)
-              : undefined
-          }
-          history={history}
-          onStop={isRunning(box?.status) ? stop : undefined}
-          onPermission={
-            running
-              ? (permission) =>
-                  void window.parallax.request(hostId, "agent/setPermission", { runId, permission })
-              : undefined
-          }
-          unanswered={stopBack}
-          disabledReason={disabledReason}
-          tab={tab}
-          backend={remote ? undefined : (next?.backend ?? box?.backend)}
-          started={
-            box && next
-              ? { ...box, backend: next.backend, model: next.model, effort: next.effort }
-              : box
-          }
-          waiting={!!next}
-          accountId={next ? undefined : box?.accountId}
-          requestUsage={transcript.requestUsage}
-          threadUsage={transcript.threadUsage}
-          onUsage={reportUsage}
-          connected={connected}
-          hostId={hostId}
-          contextAndFast={connected && "contextAndFast" in connection.capabilities}
-          unavailable={unavailable}
-          optionsDisabled={optionsDisabled}
-          imageCaps={imageCaps(connection)}
-          uploadBytes={uploadBytes(connection)}
-          inlineFiles={remote}
-          manualDenied={manualDenied}
-          orchestratorMode={orchestratorMode}
-          insert={compose && !compose.send ? compose.text : undefined}
-          suggest={suggest}
-          cite={cite}
-          menus={
-            connected && "composerMenus" in connection.capabilities ? { hostId, runId } : undefined
-          }
-          attach={attachThreads(connection, threadLinks, runId)}
-          // What the box last held, where a subagent's view took it away, else the saved draft.
-          initial={contents.current ?? draft}
-          contents={contents}
-          away={away || quiet}
-          onBack={setBack}
-        />
-      </div>
+      <Composer
+        top={
+          <>
+            {pills}
+            {tray}
+          </>
+        }
+        placeholder={placeholder}
+        label={label}
+        voiceFocused={voiceFocused}
+        // One sent before the transcript loads stays in the box.
+        onSend={(text, options, images, threads, mentions) =>
+          run
+            ? sendText(
+                replying(text),
+                options,
+                images,
+                threads,
+                // An orchestrator reads every message as it comes, as a person would (0114).
+                queueEnabled ? (orchestrator ? "steer" : "queue") : undefined,
+                mentions,
+              )
+            : Promise.resolve("")
+        }
+        onSteer={
+          queueEnabled && running && !remote
+            ? (text, options, images, threads, mentions) =>
+                sendText(replying(text), options, images, threads, "steer", mentions)
+            : undefined
+        }
+        history={history}
+        onStop={isRunning(box?.status) ? stop : undefined}
+        onPermission={
+          running
+            ? (permission) =>
+                void window.parallax.request(hostId, "agent/setPermission", { runId, permission })
+            : undefined
+        }
+        unanswered={stopBack}
+        restore={restore}
+        disabledReason={disabledReason}
+        tab={tab}
+        backend={remote ? undefined : (next?.backend ?? box?.backend)}
+        started={
+          box && next
+            ? { ...box, backend: next.backend, model: next.model, effort: next.effort }
+            : box
+        }
+        waiting={!!next}
+        accountId={next ? undefined : box?.accountId}
+        requestUsage={transcript.requestUsage}
+        threadUsage={transcript.threadUsage}
+        onUsage={reportUsage}
+        connected={connected}
+        hostId={hostId}
+        contextAndFast={connected && "contextAndFast" in connection.capabilities}
+        unavailable={unavailable}
+        optionsDisabled={optionsDisabled}
+        imageCaps={imageCaps(connection)}
+        uploadBytes={uploadBytes(connection)}
+        inlineFiles={remote}
+        manualDenied={manualDenied}
+        orchestratorMode={orchestratorMode}
+        insert={compose && !compose.send ? compose.text : undefined}
+        suggest={suggest}
+        cite={cite}
+        menus={
+          connected && "composerMenus" in connection.capabilities ? { hostId, runId } : undefined
+        }
+        attach={attachThreads(connection, threadLinks, runId)}
+        // What the box last held, where a subagent's view took it away, else the saved draft.
+        initial={contents.current ?? draft}
+        contents={contents}
+      />
     </div>
   );
 
@@ -1098,48 +1217,55 @@ export function AgentChat({
             <ThreadLinksContext value={threadLinks}>
               <ForkContext value={forkTarget}>
                 <TurnChangesContext value={turnChanges}>
-                  <TranscriptView
-                    rows={rows}
-                    sent={unsent}
-                    live={running}
-                    stalled={stalled}
-                    turnDone={transcript.turnDone}
-                    root={run?.worktreePath}
-                    runId={runId}
-                    backend={run?.backend}
-                    // plxd logs a fork's copied history with its agent.started, at its creation (0050).
-                    copiedAt={forked ? run?.createdAt : undefined}
-                    onResend={resend}
-                    loadImage={showImage}
-                    onCite={setCite}
-                    onNearTop={older ? loadOlder : undefined}
-                    onScrolledUp={setAway}
-                    docked={docked}
-                    focused={voiceFocused}
-                    orchestrator={orchestrator}
-                    onEdit={
-                      live && !editing && unanswered?.row
-                        ? { key: unanswered.row.key, edit: () => void edit() }
-                        : undefined
-                    }
-                    end={
-                      editing ? (
-                        <EditMessage
-                          editing={editing}
-                          loadImage={showImage}
-                          disabledReason={disabledReason}
-                          onSend={(text, images) =>
-                            setEditing({ ...editing, text, images, ready: true })
-                          }
-                          onCancel={cancelEdit}
-                        />
-                      ) : (
-                        run?.status === "waiting" && (
-                          <ResumeCard hostId={hostId} run={run} disabledReason={disabledReason} />
-                        )
-                      )
-                    }
-                  />
+                  <RewindContext value={rewinds ? askRewind : undefined}>
+                    <ChatActionsContext value={chatActions}>
+                      <TranscriptView
+                        rows={rows}
+                        sent={unsent}
+                        live={running}
+                        stalled={stalled}
+                        turnDone={transcript.turnDone}
+                        root={run?.worktreePath}
+                        runId={runId}
+                        backend={run?.backend}
+                        // plxd logs a fork's copied history with its agent.started, at its creation (0050).
+                        copiedAt={forked ? run?.createdAt : undefined}
+                        onResend={resend}
+                        loadImage={showImage}
+                        onCite={setCite}
+                        onNearTop={older ? loadOlder : undefined}
+                        docked={docked + room}
+                        focused={voiceFocused}
+                        orchestrator={orchestrator}
+                        onEdit={
+                          live && !editing && unanswered?.row
+                            ? { key: unanswered.row.key, edit: () => void edit() }
+                            : undefined
+                        }
+                        end={
+                          editing ? (
+                            <EditMessage
+                              editing={editing}
+                              loadImage={showImage}
+                              disabledReason={disabledReason}
+                              onSend={(text, images) =>
+                                setEditing({ ...editing, text, images, ready: true })
+                              }
+                              onCancel={cancelEdit}
+                            />
+                          ) : (
+                            run?.status === "waiting" && (
+                              <ResumeCard
+                                hostId={hostId}
+                                run={run}
+                                disabledReason={disabledReason}
+                              />
+                            )
+                          )
+                        }
+                      />
+                    </ChatActionsContext>
+                  </RewindContext>
                 </TurnChangesContext>
               </ForkContext>
             </ThreadLinksContext>
@@ -1150,6 +1276,8 @@ export function AgentChat({
                   <p className="font-medium text-foreground">{t("This chat couldn't load")}</p>
                   <p className="text-muted-foreground">{error}</p>
                 </>
+              ) : transcript.emptied ? (
+                <NoMessages />
               ) : (
                 connected && t("Loading…")
               )}
@@ -1162,9 +1290,46 @@ export function AgentChat({
           >
             {dock}
           </div>
+          <EditFromHere
+            ref={rewindDialog}
+            also={
+              orchestrator
+                ? rewind?.started.length
+                  ? { threads: rewind.started.length }
+                  : undefined
+                : run?.worktreePath
+                  ? { files: true }
+                  : undefined
+            }
+            busy={reverting}
+            error={revertError}
+            onRevert={(too) => {
+              setReverting(true);
+              setRevertError(undefined);
+              void goBack(too).then((failed) => {
+                setReverting(false);
+                setRevertError(failed);
+              });
+            }}
+          />
         </div>
       </SubagentsContext>
     </PullRequestsContext>
+  );
+}
+
+/** A chat gone back to before its first message (0062). */
+function NoMessages() {
+  return (
+    <>
+      <span aria-hidden className="no-messages">
+        <i />
+        <i />
+        <MessageSquare />
+      </span>
+      <p className="text-reading font-semibold text-foreground">{t("No messages yet")}</p>
+      <p className="text-muted-foreground">{t("Send a message to start the conversation.")}</p>
+    </>
   );
 }
 
@@ -1309,7 +1474,6 @@ export function TranscriptView({
   backend,
   onEdit,
   onCite,
-  onScrolledUp,
   docked = 0,
   focused = true,
   orchestrator = false,
@@ -1340,11 +1504,6 @@ export function TranscriptView({
   onEdit?: { key: string; edit: () => void };
   /** Offers Cite over agent text the user selects, which hands it here with their comment. */
   onCite?: (citation: Citation) => void;
-  /**
-   * Told whether it's scrolled well up from the end, and `false` as it unmounts. It turns on past
-   * `awayGap` and off at the end, so a composer that shrinks for it can't flip it back.
-   */
-  onScrolledUp?: (up: boolean) => void;
   /** The height of what floats over the list's bottom, such as the composer, left free past its end. */
   docked?: number;
   /** Whether its chat was used last, of those on screen, so Find opens over it. */
@@ -1410,6 +1569,7 @@ export function TranscriptView({
   const quiet = orchestrator && quietOrchestrators;
   const threadsWorking = (quiet && links?.own?.working) || 0;
   const threadsAsking = (quiet && links?.own?.asking.size) || 0;
+  const inCard = links?.own?.held;
   // While a turn goes, as T3 Code shows one (PLX-584): a working line under its prompt with how
   // long it has gone, its work as steps, and a musing row at the end whenever the agent has
   // nothing in flight, as after a message or a call that finished, or while a reply's text is
@@ -1420,6 +1580,15 @@ export function TranscriptView({
     const talk = quiet
       ? conversation(all, !stalled && (going || rows.at(-1)?.kind === "pending"), openTurns)
       : undefined;
+    // As a chat with a person (0114): bubbles, news, and that it's typing.
+    if (quiet) {
+      const typing = !stalled && (going || rows.at(-1)?.kind === "pending");
+      return {
+        view: chatRows(all, typing, { held: inCard, working: threadsWorking }) as ViewRow[],
+        steps: undefined,
+        turns: undefined,
+      };
+    }
     const grouped: ViewRow[] = talk?.rows ?? shownRows(all, toolCalls, going);
     const done = (view: ViewRow[]) => ({ view, steps: talk?.steps, turns: talk?.turns });
     const tail = grouped.findLastIndex((r) => r.kind !== "notice");
@@ -1470,7 +1639,18 @@ export function TranscriptView({
     const since = shown[prompt]?.kind === "user" ? (shown[prompt] as Item).at : undefined;
     if (prompt >= 0) shown.splice(prompt + 1, 0, { kind: "working", key: "working", since });
     return done(shown);
-  }, [rows, going, stalled, streaming, toolCalls, quiet, threadsWorking, threadsAsking, openTurns]);
+  }, [
+    rows,
+    going,
+    stalled,
+    streaming,
+    toolCalls,
+    quiet,
+    inCard,
+    threadsWorking,
+    threadsAsking,
+    openTurns,
+  ]);
   // The work the agent is doing now: the last row's, while a call in it runs.
   const tail = view.findLastIndex((r) => r.kind !== "notice" && r.kind !== "musing");
   const tailRow = view[tail];
@@ -1522,11 +1702,6 @@ export function TranscriptView({
   const total = virtualizer.getTotalSize();
   // Whether it's scrolled up from the end, which offers Scroll to end.
   const [scrolledUp, setScrolledUp] = useState(false);
-  const [away, setAway] = useState(false);
-  useEffect(() => {
-    onScrolledUp?.(away);
-    return () => onScrolledUp?.(false);
-  }, [away, onScrolledUp]);
   // The user's prompts, for the rail, and which one is being read.
   const prompts = useMemo(() => promptsOf(view, sent), [view, sent]);
   const [reading, setReading] = useState(-1);
@@ -1567,7 +1742,6 @@ export function TranscriptView({
     ending.current = true;
     scrolled(false);
     setScrolledUp(false);
-    setAway(false);
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
   // Steps open above the answer that offers them, so an answer at the top of the view hides them
@@ -1609,6 +1783,25 @@ export function TranscriptView({
     ending.current = false;
     virtualizer.scrollToIndex(prompt.index, { align: "start" });
   };
+  // To a message a reply names, which lights up for a moment (0114).
+  const jumpTo = useCallback(
+    (key: string) => {
+      const index = view.findIndex(
+        (row) => row.key === key || (row.kind === "said" && row.parts.some((p) => p.key === key)),
+      );
+      if (index < 0) return;
+      ending.current = false;
+      way.current = "up";
+      atBottom.current = false;
+      virtualizer.scrollToIndex(index, { align: "center" });
+      setTimeout(() => {
+        const el = scrollRef.current?.querySelector(`[data-message="${CSS.escape(key)}"]`);
+        el?.scrollIntoView({ block: "nearest" });
+        el?.animate([{ filter: "brightness(1.35)" }, { filter: "none" }], { duration: 1100 });
+      }, 80);
+    },
+    [view, virtualizer],
+  );
   // What each row says, for Find: the messages, as they read rendered. Read only while it's open.
   const texts = useCallback(
     () =>
@@ -1634,116 +1827,113 @@ export function TranscriptView({
 
   const transcript = (
     // Bounds the rail and Scroll to end, which stay put while the list scrolls under them.
-    <RowContext value={rowContext}>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div
-          ref={scrollRef}
-          role="log"
-          aria-label={t("Transcript")}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-            atBottom.current = follows(gap, way.current);
-            if (atBottom.current) ending.current = false;
-            // Scroll to end's smooth scroll passes through the middle, where it stays hidden.
-            if (!ending.current) {
-              setScrolledUp(!atBottom.current);
-              if (atBottom.current || gap > awayGap) setAway(!atBottom.current);
-            }
-            if (onNearTop && el.scrollTop < el.clientHeight) onNearTop();
-            follow();
-          }}
-          // Scrolling by hand cuts Scroll to end's scroll short. Only a scroll that moves the list
-          // itself sets the way it was scrolled: not one a box in it takes, a sideways swipe, keys
-          // typed in a field such as the message editor, or a scroll up with nowhere to go.
-          onWheel={(e) => {
-            ending.current = false;
-            const el = e.currentTarget;
-            if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || takenInside(e.target, el, e.deltaY))
-              return;
-            if (e.deltaY > 0 || el.scrollTop > 0) scrolled(e.deltaY < 0);
-          }}
-          onPointerDown={() => (ending.current = false)}
-          onFocus={(e) => {
-            const at = e.target.closest<HTMLElement>("[data-index]")?.dataset["index"];
-            focusedRow.current = view[Number(at)]?.key;
-          }}
-          // Leaving the window blurs the row too, but it still has the focus on coming back.
-          onBlur={(e) => {
-            if (document.activeElement !== e.target) focusedRow.current = undefined;
-          }}
-          onKeyDown={(e) => {
-            ending.current = false;
-            if (editable(e.target)) return;
-            // Project pages down, and up with Shift.
-            const key = e.key === " " ? (e.shiftKey ? "PageUp" : "PageDown") : e.key;
-            if (upKeys.has(key) && e.currentTarget.scrollTop > 0) scrolled(true);
-            else if (downKeys.has(key)) scrolled(false);
-          }}
-          // The composer's height, which the transcript fades out above on glass (index.css).
-          data-docked={docked > 0 || undefined}
-          style={{ "--docked": `${docked}px` } as CSSProperties}
-          className="min-h-0 flex-1 overflow-y-auto select-text"
-        >
-          <div className="relative w-full" style={{ height: total }}>
-            {virtualizer.getVirtualItems().map((v) => {
-              const row = view[v.index]!;
-              const muted = copied(row);
-              return (
-                <div
-                  key={v.key}
-                  data-index={v.index}
-                  ref={virtualizer.measureElement}
-                  className="absolute top-0 left-0 w-full"
-                  style={{ transform: `translateY(${v.start}px)` }}
-                >
-                  {!(row.kind === "user" && row.hidden) && (
-                    <div
-                      data-copied={muted || undefined}
-                      className={`mx-auto max-w-3xl px-10 @max-lg:px-5 ${listKinds.has(row.kind) ? "py-1" : "py-2"} ${muted ? "opacity-60" : ""}`}
-                    >
-                      <RowView
-                        row={row}
-                        sent={"turnId" in row && row.turnId ? sent.get(row.turnId) : undefined}
-                        live={going}
-                        open={open.has(row.key)}
-                        openKeys={row.kind === "work" ? open : undefined}
-                        active={v.index === activeIndex}
-                        onToggle={toggle}
-                        onResend={onResend}
-                        loadImage={loadImage}
-                        sender={"from" in row && row.from ? titles?.[row.from] : undefined}
-                        copied={muted}
-                        forkable={!muted && !(live && v.index >= latest)}
-                        reply={replies.has(v.index)}
-                        replyTurn={replies.get(v.index)}
-                        onEdit={onEdit?.key === row.key ? onEdit.edit : undefined}
-                        steps={steps?.get(row.key)}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+    <JumpContext value={jumpTo}>
+      <RowContext value={rowContext}>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            role="log"
+            aria-label={t("Transcript")}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+              atBottom.current = follows(gap, way.current);
+              if (atBottom.current) ending.current = false;
+              // Scroll to end's smooth scroll passes through the middle, where it stays hidden.
+              if (!ending.current) setScrolledUp(!atBottom.current);
+              if (onNearTop && el.scrollTop < el.clientHeight) onNearTop();
+              follow();
+            }}
+            // Scrolling by hand cuts Scroll to end's scroll short. Only a scroll that moves the list
+            // itself sets the way it was scrolled: not one a box in it takes, a sideways swipe, keys
+            // typed in a field such as the message editor, or a scroll up with nowhere to go.
+            onWheel={(e) => {
+              ending.current = false;
+              const el = e.currentTarget;
+              if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || takenInside(e.target, el, e.deltaY))
+                return;
+              if (e.deltaY > 0 || el.scrollTop > 0) scrolled(e.deltaY < 0);
+            }}
+            onPointerDown={() => (ending.current = false)}
+            onFocus={(e) => {
+              const at = e.target.closest<HTMLElement>("[data-index]")?.dataset["index"];
+              focusedRow.current = view[Number(at)]?.key;
+            }}
+            // Leaving the window blurs the row too, but it still has the focus on coming back.
+            onBlur={(e) => {
+              if (document.activeElement !== e.target) focusedRow.current = undefined;
+            }}
+            onKeyDown={(e) => {
+              ending.current = false;
+              if (editable(e.target)) return;
+              // Project pages down, and up with Shift.
+              const key = e.key === " " ? (e.shiftKey ? "PageUp" : "PageDown") : e.key;
+              if (upKeys.has(key) && e.currentTarget.scrollTop > 0) scrolled(true);
+              else if (downKeys.has(key)) scrolled(false);
+            }}
+            // The composer's height, which the transcript fades out above on glass (index.css).
+            data-docked={docked > 0 || undefined}
+            style={{ "--docked": `${docked}px` } as CSSProperties}
+            className="min-h-0 flex-1 overflow-y-auto select-text"
+          >
+            <div className="relative w-full" style={{ height: total }}>
+              {virtualizer.getVirtualItems().map((v) => {
+                const row = view[v.index]!;
+                const muted = copied(row);
+                return (
+                  <div
+                    key={v.key}
+                    data-index={v.index}
+                    ref={virtualizer.measureElement}
+                    className="absolute top-0 left-0 w-full"
+                    style={{ transform: `translateY(${v.start}px)` }}
+                  >
+                    {!(row.kind === "user" && row.hidden) && (
+                      <div
+                        data-copied={muted || undefined}
+                        className={`mx-auto max-w-3xl px-10 @max-lg:px-5 ${quiet ? `${sideOf(row) === "me" && v.index + 1 < view.length && sideOf(view[v.index + 1]!) === "me" ? "chat-more" : ""} ${sideOf(row) === "me" && v.index > 0 && sideOf(view[v.index - 1]!) === "me" ? "chat-after" : ""} ${roomAbove(row, view[v.index - 1])}` : listKinds.has(row.kind) ? "py-1" : "py-2"} ${muted ? "opacity-60" : ""}`}
+                      >
+                        <RowView
+                          row={row}
+                          sent={"turnId" in row && row.turnId ? sent.get(row.turnId) : undefined}
+                          live={going}
+                          open={open.has(row.key)}
+                          openKeys={row.kind === "work" ? open : undefined}
+                          active={v.index === activeIndex}
+                          onToggle={toggle}
+                          onResend={onResend}
+                          loadImage={loadImage}
+                          sender={"from" in row && row.from ? titles?.[row.from] : undefined}
+                          copied={muted}
+                          forkable={!muted && !(live && v.index >= latest)}
+                          reply={replies.has(v.index)}
+                          replyTurn={replies.get(v.index)}
+                          onEdit={onEdit?.key === row.key ? onEdit.edit : undefined}
+                          steps={steps?.get(row.key)}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {end && <div className="mx-auto max-w-3xl px-10 pb-6 @max-lg:px-5">{end}</div>}
+            {/* Room for the composer, and on glass for the fade above it. */}
+            <div aria-hidden className="dock-room" />
           </div>
-          {end && <div className="mx-auto max-w-3xl px-10 pb-6 @max-lg:px-5">{end}</div>}
-          {/* Room for the composer, and on glass for the fade above it. */}
-          <div aria-hidden className="dock-room" />
+          {/* One prompt is no choice of where to go, so there's no rail for it. */}
+          {prompts.length > 1 && !quiet && (
+            <PromptRail prompts={prompts} current={reading} onJump={jump} />
+          )}
+          {scrolledUp && <ScrollToEnd onClick={scrollToEnd} bottom={docked} />}
+          {findBar}
+          {onCite && <CiteSelection log={scrollRef} onCite={onCite} />}
         </div>
-        {/* One prompt is no choice of where to go, so there's no rail for it. */}
-        {prompts.length > 1 && <PromptRail prompts={prompts} current={reading} onJump={jump} />}
-        {scrolledUp && <ScrollToEnd onClick={scrollToEnd} bottom={docked} />}
-        {findBar}
-        {onCite && <CiteSelection log={scrollRef} onCite={onCite} />}
-      </div>
-    </RowContext>
+      </RowContext>
+    </JumpContext>
   );
   return <FileRunContext value={fileRun}>{transcript}</FileRunContext>;
 }
-
-// How far up from the end, in pixels, the transcript tells `onScrolledUp`: past what a composer
-// that shrinks for it gives back, so the shrink can't bring the end into reach.
-const awayGap = 160;
 
 // How much of an opened step must be in view, in pixels, to count as showing: its padding and a line
 // of its text.
@@ -1762,6 +1952,7 @@ const listKinds = new Set([
   "news",
   "doing",
   "threadsWorking",
+  "chatNews",
 ]);
 
 // The keys that scroll the transcript up, and down.
@@ -2036,6 +2227,8 @@ export const RowView = memo(function RowView({
   steps,
 }: RowProps) {
   const { known } = useContext(RowContext);
+  const chat = useContext(ChatActionsContext);
+  const rewind = useContext(RewindContext);
   switch (row.kind) {
     case "work":
       if (row.subagents)
@@ -2086,6 +2279,14 @@ export const RowView = memo(function RowView({
       return <StepsButton steps={row.steps} onToggle={onToggle} />;
     case "doing":
       return <DoingRow row={row} onToggle={onToggle} />;
+    case "said":
+      return <SaidRow row={row} forkable={forkable} />;
+    case "chatNews":
+      return <NewsRow threads={row.threads} />;
+    case "typing":
+      return <TypingRow threads={row.threads} />;
+    case "chatTime":
+      return <TimeRow at={row.at} />;
     case "threadsWorking":
       return <OwnThreadsWorking working={row.working} asking={row.asking} />;
     case "epoch":
@@ -2142,6 +2343,7 @@ export const RowView = memo(function RowView({
           </Disclosure>
         );
       const text = row.text ?? sent?.text;
+      const { quote, answer } = row as MineExtras;
       // Files sent with it are listed after the user's own text (0071), and show as cards. Its
       // images are listed too (PLX-799), but show as their thumbnails.
       const { text: said, paths } = text === undefined ? { text, paths: [] } : splitFiles(text);
@@ -2155,6 +2357,8 @@ export const RowView = memo(function RowView({
       const models = row.models ?? stillNamed(text, sent?.models);
       return (
         <div className="group/prompt flex flex-col items-end gap-1.5">
+          {"about" in row && typeof row.about === "string" && <ToThread run={row.about} />}
+          {quote && <Quote quote={quote} />}
           {files.length > 0 && (
             <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
               {files.map((path) => (
@@ -2176,7 +2380,11 @@ export const RowView = memo(function RowView({
             !!computers?.length ||
             !!remoteThreads?.length ||
             !!models?.length) && (
-            <div className="max-w-[85%] rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap">
+            <div
+              data-message={row.key}
+              data-fresh={(chat && row.kind === "pending") || undefined}
+              className={`chat-bubble ${bubble} whitespace-pre-wrap`}
+            >
               {/* A follow-up from an older log, which has no text for it. */}
               {said !== undefined ? (
                 <SentText
@@ -2194,9 +2402,17 @@ export const RowView = memo(function RowView({
           )}
           <PromptMeta
             at={row.kind === "user" && !copied ? row.at : undefined}
+            when={chat && row.kind === "user" && row.at ? whenSaid(row.at) : undefined}
             text={text}
             fork={forkable && row.kind === "user" && <ForkButton turnId={row.turnId} />}
-            onEdit={onEdit}
+            // What a fork copied has no turns of its own to go back to.
+            onEdit={
+              rewind && row.kind === "user"
+                ? copied || answer
+                  ? undefined
+                  : () => rewind(row)
+                : onEdit
+            }
           />
         </div>
       );
@@ -2257,7 +2473,7 @@ export const RowView = memo(function RowView({
       return <ScriptRow script={row} open={open} onToggle={onToggle} />;
     case "plan":
     case "todo":
-      // The turn's plan and its later updates, as lines: the strip shows the whole list.
+      // The turn's plan and its later updates, as lines: the pill shows the whole list.
       return <PlanLine item={row} />;
     case "proposedPlan":
       return (
@@ -2343,6 +2559,8 @@ export const RowView = memo(function RowView({
           </div>
         );
       }
+      // A turn that went well ends with its answer, not a line that says so (0114).
+      if (outcome.status === "completed") return null;
       const label = t(endLabels[outcome.status] ?? msg("Ended"));
       return (
         <div className="flex items-center gap-3 text-meta text-faint-foreground">
@@ -2880,8 +3098,8 @@ const markdownStyle: MarkdownStyle = (() => {
       fontSize: 12,
       // The text's color, so code that's a link's text is the link's.
       color: "inherit",
-      backgroundColor: "var(--code-fill, var(--code))",
-      borderColor: "var(--border)",
+      backgroundColor: "var(--code-inline)",
+      borderColor: "transparent",
     },
     codeBlock: {
       ...body,
@@ -2979,6 +3197,8 @@ function linkContent({ url, children }: { url: string; children: ReactNode }) {
       </span>
     );
   const site = linkSite(url);
+  if (url.startsWith("thread:"))
+    return <ThreadNameChip run={url.slice("thread:".length)} saved={children} />;
   if (!site) return children;
   return (
     <>
@@ -3012,6 +3232,7 @@ function SiteIcon({ site }: { site: string }) {
 /** Markdown between code blocks, drawn by Enriched Markdown's web renderer. */
 const EnrichedRun = memo(function EnrichedRun({ text, images }: { text: string; images: Images }) {
   const openFile = useOpenFile();
+  const links = useContext(ThreadLinksContext);
   // Settings > Appearance > Chat's Render math (PLX-1519). Off, the renderer reads no math, and
   // the math `dollarMath` left in `text` is plain text, which shows as its source (`mathSource`).
   const { math } = chatPrefs.use();
@@ -3033,7 +3254,11 @@ const EnrichedRun = memo(function EnrichedRun({ text, images }: { text: string; 
       md4cFlags={{ latexMath: math }}
       linkRecognition={openFile ? recognition : undefined}
       enableTaskListItemToggle={false}
-      onLinkPress={({ url }) => follow(url, openFile)}
+      onLinkPress={({ url }) => {
+        // A thread an orchestrator names (0114).
+        if (url.startsWith("thread:")) links?.open(url.slice("thread:".length));
+        else follow(url, openFile);
+      }}
       renderLinkContent={linkContent}
       // An empty source keeps an image unrequested: a URL an agent writes can carry what it read.
       resolveImageSource={({ url }) => (remote(url) ? undefined : { uri: "" })}
@@ -3174,15 +3399,21 @@ export function useCopy() {
  * Under a prompt or a turn's reply, on hover or focus: when it was sent, Copy for its text, Edit,
  * and `fork`.
  */
-function PromptMeta({
+export function PromptMeta({
   at,
   text,
   fork,
   onEdit,
   steps,
   shown,
+  when,
+  children,
 }: {
   at?: string;
+  /** When it was sent, in words other than `sentAt`'s. */
+  when?: string;
+  /** Buttons after the rest. */
+  children?: ReactNode;
   text?: string;
   fork?: ReactNode;
   onEdit?: () => void;
@@ -3195,7 +3426,11 @@ function PromptMeta({
     <div
       className={`flex h-6 items-center gap-1 text-meta text-faint-foreground group-focus-within/prompt:opacity-100 group-hover/prompt:opacity-100 ${shown ? "" : "opacity-0"}`}
     >
-      {at && <time dateTime={at}>{sentAt(at)}</time>}
+      {at && (
+        <time dateTime={at} className="whitespace-nowrap">
+          {when ?? sentAt(at)}
+        </time>
+      )}
       {text && (
         <button
           type="button"
@@ -3206,6 +3441,7 @@ function PromptMeta({
           {copied ? <Check /> : <Copy />}
         </button>
       )}
+      {fork}
       {onEdit && (
         <button
           type="button"
@@ -3217,9 +3453,32 @@ function PromptMeta({
           <Pencil />
         </button>
       )}
-      {fork}
+      {children}
       {steps}
     </div>
+  );
+}
+
+/** One of the buttons under a message. */
+export function MetaButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground [&_svg]:size-3.5"
+    >
+      {children}
+    </button>
   );
 }
 
@@ -3391,22 +3650,6 @@ function DiffLines({ text }: { text: string }) {
           );
         })}
     </div>
-  );
-}
-
-/**
- * Where an orchestrator works, in its composer's tab, as icons: the host's, then the
- * checkout's or worktree's. The hover title and accessible name read `{host} · Local checkout` or
- * `{host} · Worktree`.
- */
-export function CheckoutLabel({ host, checkout }: { host?: Host; checkout: boolean }) {
-  const place = checkout ? t("Local checkout") : t("Worktree");
-  const label = host ? `${host.name} · ${place}` : place;
-  return (
-    <span role="img" aria-label={label} title={label} className={`${tabItem} shrink-0`}>
-      {host && hostIcon(host)}
-      {checkout ? <Folder aria-hidden /> : <FolderGit2 aria-hidden />}
-    </span>
   );
 }
 

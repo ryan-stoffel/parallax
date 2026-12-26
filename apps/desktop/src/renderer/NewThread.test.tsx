@@ -465,6 +465,10 @@ describe("with plxd's run options", () => {
     answers["thread/start"] = started;
   });
 
+  const access = () =>
+    document.querySelector<HTMLElement>('main [data-access][aria-checked="true"]')?.dataset[
+      "access"
+    ];
   test("New Thread sends the model, effort, and access it shows, and a changed one is a new start", async () => {
     // Refused at Max, then started at Extra high.
     answers["thread/start"] = (p) =>
@@ -480,16 +484,10 @@ describe("with plxd's run options", () => {
     await renderApp();
     // No worker default yet, so Claude's choices, as the account chooser only offers Claude.
     expect(document.querySelector('main [aria-label^="Model: Claude Opus 5.5"]')).not.toBeNull();
-    expect(control("Access: Auto-accept edits")).not.toBeNull();
+    expect(access()).toBe("edit");
 
-    // Plan is a legacy level, so the picker lists it only once Settings turns it on.
-    const levels = () =>
-      [...document.querySelectorAll('[role="menu"][aria-label="Access"] [role="menuitemradio"]')]
-        .map((o) => o.textContent)
-        .join("|");
-    await act(async () => (control("Access: Auto-accept edits") as HTMLElement).click());
-    expect(levels()).not.toContain("Plan");
-    await act(async () => (control("Access: Auto-accept edits") as HTMLElement).click());
+    // Plan is a legacy level, so the model's menu lists it only once Settings turns it on.
+    expect(document.querySelector('main [data-access="plan"]')).toBeNull();
     act(() => accessPrefs.set({ legacyPlan: true }));
     await pick("Claude Fable 5.1");
     await pick("Plan");
@@ -535,7 +533,7 @@ describe("with plxd's run options", () => {
     await act(async () => row?.click());
     await settle();
 
-    expect(control("Access: Full access")).not.toBeNull();
+    expect(access()).toBe("bypass");
     expect(document.querySelector("main .ProseMirror")?.textContent).toContain(
       "npx -y plx-cli@latest doctor",
     );

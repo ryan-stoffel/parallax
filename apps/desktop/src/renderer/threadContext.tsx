@@ -14,6 +14,7 @@ import {
 import type { ConnectionState } from "../preload/bridge";
 import type { ModelRef, RemoteThreadRef } from "../protocol/generated/protocol";
 import { lastPrompt } from "./attention";
+import { plainTitle } from "./childThreads";
 import type { Host } from "./hosts";
 import { Chip, withMentions } from "./Mention";
 import { logoOf, useProviders } from "./providers";
@@ -55,6 +56,10 @@ export interface OwnThreads {
   working: number;
   asking: ReadonlySet<string>;
   open?: string;
+  /** Those whose question is in the card over the composer (AskCard.tsx). */
+  held?: ReadonlySet<string>;
+  /** Answers what thread `run` waits on, and says whether it waited on anything. */
+  answer?: (run: string, text: string) => boolean;
   showAll: () => void;
 }
 
@@ -148,6 +153,8 @@ export const ThreadLinksContext = createContext<ThreadLinks | undefined>(undefin
 interface ThreadLook {
   title: string;
   Logo: ComponentType<SVGProps<SVGSVGElement>>;
+  /** Its provider's logo, when that's known. */
+  Provider?: ComponentType<SVGProps<SVGSVGElement>>;
   /** How long ago its newest message was sent, as the sidebar writes it: "3h". */
   age?: string;
   known: boolean;
@@ -160,6 +167,7 @@ export function lookOf(state: ThreadsState | undefined, runId: string): ThreadLo
   return {
     title: state?.titles[runId] ?? thread?.title ?? (thread ? t("Untitled") : t("Unavailable")),
     Logo: (backend && backendLogos[backend]) || MessagesSquare,
+    Provider: backend ? backendLogos[backend] : undefined,
     age: thread && age(lastPrompt(thread)),
     known: !!thread,
   };
@@ -167,7 +175,7 @@ export function lookOf(state: ThreadsState | undefined, runId: string): ThreadLo
 
 /**
  * An attached thread as a chip, in the composer and in sent messages: its title, as `state` has it
- * now or else `saved`, then muted the other computer it's `on`. Its repository is in its tooltip.
+ * now or else `saved`, then muted the other computer it's `on`, then its provider's logo. Its repository is in its tooltip.
  * With `onOpen` it's a button that opens the thread.
  */
 export function ThreadRefChip({
@@ -207,8 +215,37 @@ export function ThreadRefChip({
       icon={<MessagesSquare aria-hidden />}
       onOpen={onOpen}
       end={on && <span>{t("on {{computer}}", { computer: on.name })}</span>}
+      mark={look.Provider && <look.Provider aria-hidden />}
     >
       {shown}
+    </Chip>
+  );
+}
+
+/**
+ * A thread an agent names in its words (0114), as the same chip: the thread icon, its title, and its
+ * provider's logo.
+ * In a link, which opens it, it has no `onOpen` of its own.
+ */
+export function ThreadNameChip({
+  run,
+  saved,
+  onOpen,
+}: {
+  run: string;
+  saved: ReactNode;
+  onOpen?: () => void;
+}) {
+  const look = lookOf(useContext(ThreadLinksContext)?.state, run);
+  return (
+    <Chip
+      tone="thread"
+      title={look.known ? t("Open {{title}}", { title: look.title }) : undefined}
+      icon={<MessagesSquare aria-hidden />}
+      onOpen={onOpen}
+      mark={look.Provider && <look.Provider aria-hidden />}
+    >
+      {look.known ? plainTitle(look.title) : saved}
     </Chip>
   );
 }

@@ -57,6 +57,7 @@ import {
   type ThreadGroup,
   type ThreadSnapshot,
 } from "../src/protocol/generated/protocol";
+import { unmarked } from "../src/renderer/chat";
 import { createFixtures, HOME, ids, PARALLAX_PATH, uploadSeeds, type RunEvent } from "./fixtures";
 
 const LOCAL = "local";
@@ -109,6 +110,14 @@ const mockFiles = new Map<string, string>([
     '[workspace]\nmembers = ["crates/*", "daemon"]\nresolver = "2"\n\n[workspace.package]\nversion = "0.1.0"\nedition = "2024"\n',
   ],
   ["README.md", "# Parallax\n\nA host daemon and a desktop app for running agents.\n"],
+  [
+    "docs/brief-editor.md",
+    "# Brief editor\n\nThe brief is the note every thread reads before it starts.\n\n## How it works\n\n- Open it from the **Context** tab. It edits in the same box you write messages in.\n- It saves as you type. There is no Save button.\n- Its row shows who wrote it last, and when.\n\n## If you and an agent edit it at once\n\nThe later edit wins, and the earlier one stays in the history.\n",
+  ],
+  [
+    "docs/update-retries.md",
+    "# Update retries\n\nA failed download tries again after 2, 8 and 30 seconds.\n\n- It picks up where it stopped.\n- The button says **Retrying…**\n",
+  ],
   [
     "apps/desktop/electron-builder.yml",
     "appId: codes.parallax.app\npublish:\n  provider: github\n  releaseType: ${env.RELEASE_TYPE}\n  channel: ${env.CHANNEL}\n",
@@ -172,6 +181,7 @@ async fn main() -> ExitCode {
     "# Release channels\n\nA build's channel is in its own metadata, not a setting.\n",
   ],
 ]);
+const binaryFiles: Record<string, string> = {};
 // So a preview session can change a file "on disk", as an agent would.
 Object.assign(window, { previewFiles: mockFiles });
 /** Not SHA-256, which is only for telling content apart here. */
@@ -368,7 +378,7 @@ const background = new Map<string, AgentBackgroundTask[]>([
   ],
 ]);
 const watching = new Map([[ids.updater, ["https://github.com/ryan-stoffel/parallax/pull/588"]]]);
-// "Tahoe icon variants" has a message queued behind its turn, which its composer's tab lists.
+// "Tahoe icon variants" has a message queued behind its turn, which its composer's pill lists.
 const queued = new Map<string, ThreadRun[]>([
   [
     ids.tahoe,
@@ -393,7 +403,7 @@ function emit(event: ParallaxEvent, orchestrator?: string) {
     ...(orchestrator && { project: orchestrator }),
     event,
   };
-  if ("runId" in event && event.kind.startsWith("agent.")) {
+  if ("runId" in event && (event.kind.startsWith("agent.") || event.kind === "thread.reverted")) {
     const list = logs.get(event.runId) ?? [];
     list.push(logged);
     logs.set(event.runId, list);
@@ -445,6 +455,17 @@ function waiting(runIds: string[]): LoggedEvent[] {
 
 const now = () => new Date().toISOString();
 
+const checkoutPlan: AgentOutputItem = {
+  kind: "approvalRequested",
+  approvalId: ids.approvalCheckoutPlan,
+  toolName: "ExitPlanMode",
+  input: {
+    plan: "## Checkout in one column\n\n1. Move the address, delivery, and payment steps into one form in `app/checkout/page.tsx`.\n2. Pin the totals beside it, and in a bar at the bottom on a phone.\n3. Hide the bar while the keyboard is up.\n4. Update the checkout tests and add one for the bar.\n\nThe cart's rounding stays as it is: another thread has it.",
+  },
+  callId: "toolu_checkout_plan",
+  expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+};
+
 const computer = {
   accessibility: true,
   screenRecording: false,
@@ -493,20 +514,23 @@ diff --git a/apps/desktop/src/renderer/Update.tsx b/apps/desktop/src/renderer/Up
      <button type="button" onClick={install}>
 `;
 
-/** Each thread's turns with their checkpoints: the updater thread's, from its log. */
-const checkpointRuns = new Map<string, ThreadRun[]>();
+/** Each thread's turns with their checkpoints, from its log. */
 const sessionOf = (threadId: string) => runOf(threadId)?.sessionId;
 function turnsOf(threadId: string): ThreadRun[] {
-  if (db.threads.find((t) => t.id === threadId)?.title !== "Rework the updater") return [];
-  if (!checkpointRuns.has(threadId)) {
-    const started = (logs.get(threadId) ?? []).flatMap(({ event }) =>
+  const events = (logs.get(threadId) ?? []).map((l) => l.event);
+  const updater = db.threads.find((t) => t.id === threadId)?.title === "Rework the updater";
+  const undone = new Set<string>(
+    events.flatMap((event) => (event.kind === "thread.reverted" ? event.turns : [])),
+  );
+  return events
+    .flatMap((event) =>
       event.kind === "agent.output" ? event.items.filter((i) => i.kind === "turnStarted") : [],
-    );
-    checkpointRuns.set(
-      threadId,
-      started.map((turn, i) => ({
-        id: turn.turnId ?? `${threadId}-1`,
-        status: "completed",
+    )
+    .map((turn, i) => {
+      const id = turn.turnId ?? `${threadId}-${i + 1}`;
+      return {
+        id,
+        status: undone.has(id) ? "rolledBack" : "completed",
         ordinal: i + 1,
         ...(turn.text && { text: turn.text }),
         images: 0,
@@ -514,21 +538,21 @@ function turnsOf(threadId: string): ThreadRun[] {
         // Where Claude's session stood after the turn, which Edit from here goes back to.
         cursor: `entry-${i + 1}`,
         ...(sessionOf(threadId) && { sessionId: sessionOf(threadId) }),
-        checkpoint: {
-          status: "ready",
-          files:
-            i === 0
-              ? [
-                  { path: ".github/workflows/release.yml", additions: 3, deletions: 0 },
-                  { path: "apps/desktop/src/main/updater.ts", additions: 4, deletions: 2 },
-                  { path: "apps/desktop/src/renderer/Update.tsx", additions: 0, deletions: 3 },
-                ]
-              : [],
-        },
-      })),
-    );
-  }
-  return checkpointRuns.get(threadId)!;
+        checkpoint: undone.has(id)
+          ? { status: "stale" }
+          : {
+              status: "ready",
+              files:
+                i === 0 && updater
+                  ? [
+                      { path: ".github/workflows/release.yml", additions: 3, deletions: 0 },
+                      { path: "apps/desktop/src/main/updater.ts", additions: 4, deletions: 2 },
+                      { path: "apps/desktop/src/renderer/Update.tsx", additions: 0, deletions: 3 },
+                    ]
+                  : [],
+            },
+      };
+    });
 }
 const later = (ms: number, f: () => void) => setTimeout(f, ms);
 
@@ -594,6 +618,14 @@ const previewReply = [
 ].join("\n\n");
 
 let fakeCall = 0;
+/** The faked turn each run is on. */
+const going = new Map<string, object>();
+/** Ends what a run is at, whether a faked turn or an orchestrator's talk. */
+function halt(runId: string) {
+  going.delete(runId);
+  clearTimeout(talks.get(runId)?.timer);
+  talks.delete(runId);
+}
 
 /**
  * Runs a faked turn on `runId`: its message, then a few seconds of work as an agent's would come
@@ -607,6 +639,11 @@ function fakeTurn(
   models?: ModelRef[],
 ) {
   patchRun(runId, { status: "running" });
+  // Stopping it, or going back before it, ends what's left of it.
+  const turn = {};
+  going.set(runId, turn);
+  const later = (ms: number, f: () => void) =>
+    setTimeout(() => going.get(runId) === turn && f(), ms);
   output(runId, {
     kind: "turnStarted",
     ...(turnId && { turnId }),
@@ -680,6 +717,510 @@ function fakeTurn(
   });
 }
 
+// ---- Orchestrators that talk like a person (0114, prototype) ---------------------------------
+//
+// plxd isn't here, so these are made-up answers that show the behavior: messages sent in a row are
+// read together after a pause, tasks in them go off to threads, and answers come as short messages
+// through a `message_user` tool. What they say about threads is read from the preview's data.
+
+const orchestratorOf = (runId: string) => db.orchestrators.find((o) => o.run === runId);
+const titled = (runId: string) => {
+  const thread = db.threads.find((t) => t.id === runId);
+  return thread?.title ?? runOf(runId)?.prompt.split("\n")[0] ?? "Thread";
+};
+/** A thread by name, as an orchestrator names one in a message. */
+const linked = (runId: string) => `[${titled(runId)}](thread:${runId})`;
+const childrenIn = (runId: string) => db.threads.filter((t) => t.parent === runId && !t.archived);
+const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const listOf = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/** Logs a plxd tool call and its answer at once. */
+const plxdTool = (runId: string, name: string, input: JsonValue, answer: JsonValue) => {
+  const callId = `toolu_preview_${++fakeCall}`;
+  output(
+    runId,
+    { kind: "toolCall", callId, name: `mcp__plxd__${name}`, input },
+    { kind: "toolResult", callId, status: "ok", output: JSON.stringify(answer) },
+  );
+};
+
+type Line =
+  | { say: string; about?: string; replies?: string[] }
+  | { start: string[] }
+  | { act: () => void };
+const talks = new Map<
+  string,
+  { heard: string[]; saying: Line[]; timer?: ReturnType<typeof setTimeout> }
+>();
+const talkOf = (runId: string) => {
+  const talk = talks.get(runId) ?? { heard: [], saying: [] };
+  talks.set(runId, talk);
+  return talk;
+};
+
+/** The user's message arrives. It answers once they pause, so messages in a row are read together. */
+function hear(runId: string, messageId: string | undefined, text: string) {
+  patchRun(runId, { status: "running" });
+  output(runId, { kind: "turnStarted", ...(messageId && { turnId: messageId }), text });
+  const talk = talkOf(runId);
+  const { text: said, to } = unmarked(text);
+  if (to && !taskish.test(said) && !said.endsWith("?")) {
+    const about = threadsIn(runId, to);
+    talk.heard.push(about.length ? `[to ${about.join(" ")}]` : said);
+  } else talk.heard.push(said);
+  if (talk.saying.length) return;
+  clearTimeout(talk.timer);
+  talk.timer = setTimeout(() => {
+    talk.saying = answersTo(runId, talk.heard.splice(0));
+    speak(runId, 900);
+  }, 1600);
+}
+
+/** The threads named in the message a reply is to. */
+function threadsIn(runId: string, key: string): string[] {
+  const [seq, i] = key.split(":").map(Number);
+  const event = logs.get(runId)?.find((l) => l.seq === seq)?.event;
+  const item = event?.kind === "agent.output" ? event.items[i ?? 0] : undefined;
+  return [...JSON.stringify(item ?? "").matchAll(/\(thread:([\w-]+)\)/g)].map((m) => m[1]!);
+}
+
+/** Says the next line, as long after the last as it takes to type. */
+function speak(runId: string, wait: number) {
+  const talk = talkOf(runId);
+  const line = talk.saying[0];
+  if (!line) {
+    if (talk.heard.length) {
+      talk.saying = answersTo(runId, talk.heard.splice(0));
+      return speak(runId, 900);
+    }
+    output(runId, { kind: "turnFinished" });
+    const run = patchRun(runId, { status: "completed" });
+    if (run) emit({ kind: "agent.finished", runId, outcome: { status: "completed" } }, run.project);
+    return;
+  }
+  talk.timer = setTimeout(() => {
+    talk.saying.shift();
+    if ("say" in line)
+      plxdTool(
+        runId,
+        "message_user",
+        {
+          text: line.say,
+          ...(line.about && { about: line.about }),
+          ...(line.replies && { replies: line.replies }),
+        },
+        { delivered: true },
+      );
+    else if ("start" in line) for (const title of line.start) startChild(runId, title);
+    else line.act();
+    const next = talk.saying[0];
+    speak(runId, next && "say" in next ? Math.min(2200, 500 + next.say.length * 14) : 350);
+  }, wait);
+}
+
+/** Queues lines after what it's saying, waking it when it isn't. */
+function tell(runId: string, lines: Line[], wait = 1200) {
+  const talk = talkOf(runId);
+  const idle = !talk.saying.length && !talk.heard.length;
+  talk.saying.push(...lines);
+  if (!idle) return;
+  patchRun(runId, { status: "running" });
+  speak(runId, wait);
+}
+
+/** One of its threads, started: it works for a while, finishes, and the orchestrator says so. */
+function startChild(parent: string, title: string) {
+  const orchestrator = orchestratorOf(parent)!;
+  const id = crypto.randomUUID();
+  const own = runOf(parent)!;
+  const run: AgentRun = {
+    ...own,
+    id,
+    project: orchestrator.id,
+    prompt: title,
+    policy: "workspaceWrite",
+    status: "running",
+    orchestratorThread: parent,
+    branch: `parallax/${title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 28)}`,
+    createdAt: now(),
+    updatedAt: now(),
+  } as AgentRun;
+  const thread = {
+    id,
+    repo: orchestrator.id,
+    parent,
+    title,
+    createdAt: now(),
+    lastPromptAt: now(),
+  } as Thread;
+  db.runs.push(run);
+  db.threads.push(thread);
+  logs.set(id, []);
+  emit({ kind: "agent.started", runId: id, run }, orchestrator.id);
+  emit({ kind: "thread.started", thread });
+  output(id, { kind: "turnStarted", text: title });
+  plxdTool(
+    parent,
+    "thread_launch",
+    { title, prompt: title },
+    { runId: id, title, status: "starting" },
+  );
+  later(22_000 + Math.random() * 9000, () => finishChild(parent, id));
+}
+
+function finishChild(parent: string, id: string) {
+  if (runOf(id)?.status !== "running") return;
+  output(
+    id,
+    { kind: "text", text: `Finished: ${lower(titled(id))}. This is preview data, so nothing ran.` },
+    { kind: "turnFinished" },
+  );
+  patchRun(id, { status: "completed" });
+  emit({ kind: "agent.finished", runId: id, outcome: { status: "completed" } }, scopeOf(id));
+  unreadItem(parent, id, `${titled(id)}: done`);
+  wake(parent, `- Run ${id} (${titled(id)}): completed`);
+  tell(parent, [{ say: `${linked(id)} is done. Have a look when you get a minute.` }]);
+}
+
+function unreadItem(parent: string, run: string, text: string) {
+  const orchestrator = orchestratorOf(parent)!;
+  const item = { id: crypto.randomUUID(), kind: "done" as const, run, text, createdAt: now() };
+  (db.inbox[orchestrator.id] ??= []).push(item);
+  emit({ kind: "inbox.added", item }, orchestrator.id);
+}
+
+/** What plxd tells it on its own, which its chat shows as a line of news. */
+const wake = (runId: string, text: string) =>
+  output(runId, { kind: "turnStarted", turnId: crypto.randomUUID(), wake: true, text });
+
+const taskish =
+  /^(?:(?:can|could|would) you |please |pls |also |and |then |oh and |let'?s |go |i want (?:you )?to |we (?:need|should) (?:to )?)*(add|build|make|fix|change|update|write|create|remove|delete|clean|refactor|move|rename|ship|test|check|look into|investigate|find|speed|improve|redesign|polish|implement|set up|migrate|upgrade|bump|land|merge|review|figure out|try)\b(.*)$/i;
+
+/** What it says to messages read together: one answer for the tasks in them, then the rest. */
+function answersTo(runId: string, heard: string[]): Line[] {
+  const noted: Line[] = heard.flatMap((m) => {
+    const to = /^\[to ([\w -]+)\]$/.exec(m)?.[1]?.split(" ");
+    return to ? [{ say: `Got it, I'll pass that on to ${listOf(to.map(linked))}.` }] : [];
+  });
+  const said = heard
+    .filter((m) => !/^\[to [\w -]+\]$/.test(m))
+    .flatMap((m) => m.split(/\n+|(?<=[.!?])\s+/))
+    .map((m) => m.trim())
+    .filter(Boolean);
+  const tasks: string[] = [];
+  const lines: Line[] = [];
+  let greeted = false;
+  let asked = false;
+  let thanked = false;
+  const other: string[] = [];
+  for (const m of said) {
+    const task = taskish.exec(m.replace(/[.!?]+$/, ""));
+    if (/^(hi|hey|hello|yo|sup|morning|gm)\b/i.test(m) && m.length < 24) greeted = true;
+    else if (
+      /\b(status|progress|going on|how'?s|how are|where are we|update me|what'?s (up|left|next|happening))\b/i.test(
+        m,
+      )
+    )
+      asked = true;
+    else if (
+      /^(thanks|thank you|ty|thx|nice|great|perfect|awesome|cool|ok|okay|sounds good|good)\b/i.test(
+        m,
+      ) &&
+      m.length < 32
+    )
+      thanked = true;
+    else if (task) tasks.push(upper(`${task[1]!}${task[2]!}`).slice(0, 60).trim());
+    else other.push(m);
+  }
+  if (greeted) lines.push({ say: tasks.length ? "Hey!" : "Hey! What do you need?" });
+  if (tasks.length === 1)
+    lines.push({ say: "On it. I'll message you when it's done." }, { start: tasks });
+  if (tasks.length > 1)
+    lines.push(
+      {
+        say: `${tasks.length === 2 ? "Got both" : `Got all ${tasks.length}`}, and they don't depend on each other, so I'll run them side by side. I'll message you as they finish.`,
+      },
+      { start: tasks },
+    );
+  if (asked) lines.push(...statusOf(runId));
+  if (other.length)
+    lines.push({
+      say: other.some((m) => m.endsWith("?"))
+        ? "Good question. I'd have to look before I give you a real answer, and there's no agent behind this preview. In the app I'd check and come back to you here."
+        : "Got it, I'll keep that in mind for everything I start from here.",
+    });
+  if (thanked && !lines.length && !noted.length) lines.push({ say: "Anytime." });
+  return [...noted, ...lines];
+}
+
+function statusOf(runId: string): Line[] {
+  const kids = childrenIn(runId).flatMap((t) => runOf(t.id) ?? []);
+  const by = (status: AgentRun["status"]) => kids.filter((r) => r.status === status);
+  const [going, failed, done] = [by("running"), by("failed"), by("completed")];
+  const parts = [
+    going.length ? `${going.length} ${going.length > 1 ? "are" : "is"} still going` : "",
+    done.length ? `${done.length} ${done.length > 1 ? "are" : "is"} done` : "",
+    failed.length ? `${failed.length} failed` : "",
+  ].filter(Boolean);
+  return [
+    { say: parts.length ? `${listOf(parts)}.` : "Nothing's running right now." },
+    ...failed.slice(0, 1).map((run) => ({
+      say: `${linked(run.id)} failed its last test run. Want me to take another go at it?`,
+      replies: ["Yes, try again", "Leave it for now"],
+    })),
+  ];
+}
+
+/** The user answered one of its threads from its chat, which says so, then what comes of it. */
+function answered(run: string, text: string, then?: string) {
+  const parent = db.threads.find((t) => t.id === run)?.parent;
+  if (!parent || !orchestratorOf(parent)) return;
+  output(parent, {
+    kind: "turnStarted",
+    turnId: crypto.randomUUID(),
+    text,
+    threads: [run],
+  });
+  if (then) tell(parent, [{ say: then }], 1500);
+  else output(parent, { kind: "turnFinished" });
+}
+
+/** Threads as they were before an orchestrator took them in, for Undo. */
+const beforeAdopt = new Map<string, Partial<Thread>>();
+let groupsBefore: ThreadGroup[] | undefined;
+function adopt(parent: string, threads: string[]) {
+  const orchestrator = orchestratorOf(parent)!;
+  groupsBefore = threadGroups;
+  setThreadGroups(ungrouped(threads));
+  for (const id of threads) {
+    const thread = db.threads.find((t) => t.id === id);
+    if (!thread) continue;
+    beforeAdopt.set(id, { parent: thread.parent, repo: thread.repo, pinned: thread.pinned });
+    Object.assign(thread, { parent, pinned: false });
+    emit({ kind: "thread.updated", thread: { ...thread } });
+    // So it counts among the open ones, as one the orchestrator hasn't dealt with yet.
+    if (runOf(id)?.status === "completed") unreadItem(parent, id, `${titled(id)}: handed over`);
+  }
+  return orchestrator;
+}
+
+/** Tells the app to open or point out something an agent did, as plxd's event would. */
+const announce = (detail: {
+  orchestrator: string;
+  name: string;
+  from?: string;
+  threads: number;
+  fork?: boolean;
+}) => window.dispatchEvent(new CustomEvent("parallax:orchestrator-made", { detail }));
+
+const areaNames: [RegExp, string, string, string][] = [
+  [/rust|clap|lifetime|parser|token|json/i, "Learn Rust", "wrench", "orange"],
+  [/updat|release|installer/i, "Updates and releases", "refresh-cw", "sky"],
+  [/icon|tahoe|glyph|design/i, "Icons and design", "palette", "pink"],
+  [/attach|rate|limit|socket|sse/i, "Connections", "plug", "teal"],
+  [/docs|link/i, "Docs", "book-open", "green"],
+  [/checkout|cart|stripe|webhook/i, "Checkout", "credit-card", "orange"],
+];
+const areaOf = (text: string): [string, string, string] => {
+  const found = areaNames.find(([words]) => words.test(text));
+  return found ? [found[1], found[2], found[3]] : ["New area", "layers", "violet"];
+};
+
+/** The threads a request means: those it names, else others on the same repo. */
+function threadsFor(runId: string, text: string): string[] {
+  const own = db.threads.find((t) => t.id === runId)!;
+  const free = db.threads.filter(
+    (t) =>
+      t.id !== runId && !t.parent && !t.archived && !db.orchestrators.some((o) => o.run === t.id),
+  );
+  const words = new Set(text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []);
+  const generic = new Set([
+    "thread",
+    "threads",
+    "group",
+    "these",
+    "those",
+    "orchestrator",
+    "manage",
+    "create",
+    "about",
+    "together",
+    "anymore",
+    "please",
+    "there",
+    "their",
+    ..."them this that take over area make want have from into your turn with dont when what some work".split(
+      " ",
+    ),
+  ]);
+  const named = free.filter((t) =>
+    (
+      titled(t.id)
+        .toLowerCase()
+        .match(/[a-z0-9]{4,}/g) ?? []
+    ).some((w) => words.has(w) && !generic.has(w)),
+  );
+  return (named.length ? named : free.filter((t) => t.repo === own.repo))
+    .slice(0, 4)
+    .map((t) => t.id);
+}
+
+function makeOrchestrator(
+  name: string,
+  icon: string,
+  color: string,
+  repoPath: string,
+  like: AgentRun,
+) {
+  const id = crypto.randomUUID();
+  const run: AgentRun = {
+    ...like,
+    id: crypto.randomUUID(),
+    project: id,
+    prompt: `Look after ${name}.`,
+    policy: "noWrite",
+    status: "completed",
+    pullRequests: [],
+    createdAt: now(),
+    updatedAt: now(),
+  } as AgentRun;
+  delete run.branch;
+  delete run.orchestratorThread;
+  const orchestrator = {
+    id,
+    name,
+    icon: { name: icon, color },
+    repoPath,
+    branch: "develop",
+    permission: "auto",
+    autonomy: "ask",
+    maxChildren: 5,
+    run: run.id,
+    createdAt: now(),
+    updatedAt: now(),
+  } as unknown as (typeof db.orchestrators)[number];
+  const thread = {
+    id: run.id,
+    repo: id,
+    title: name,
+    createdAt: now(),
+    lastPromptAt: now(),
+    seenAt: now(),
+  } as Thread;
+  db.orchestrators.push(orchestrator);
+  db.inbox[id] = [];
+  db.questions[id] = [];
+  db.context[id] = [];
+  db.runs.push(run);
+  db.threads.push(thread);
+  logs.set(run.id, []);
+  return { orchestrator, run, thread };
+}
+const publish = ({ orchestrator, run, thread }: ReturnType<typeof makeOrchestrator>) => {
+  emit({ kind: "orchestrator.created", orchestrator });
+  emit({ kind: "agent.started", runId: run.id, run }, orchestrator.id);
+  emit({ kind: "thread.started", thread });
+};
+
+/** Whether a message to an ordinary thread asks it to manage threads, itself or in a new one. */
+function managing(text: string): "self" | "group" | undefined {
+  if (
+    /\b(group|separate|new|another|create|make)\b.*\b(orchestrator|threads?)\b/i.test(text) &&
+    !/\b(yourself|you into|this thread into|turn (this|into))\b/i.test(text)
+  )
+    return "group";
+  if (/\btake\b.*\bover\b|\bmanage (these|them|this|those|it|my)\b|\borchestrat/i.test(text))
+    return "self";
+  return undefined;
+}
+
+/** A thread that makes an orchestrator: of itself, or for a group of other threads. */
+function manage(runId: string, turnId: string | undefined, text: string, how: "self" | "group") {
+  const own = runOf(runId)!;
+  const thread = db.threads.find((t) => t.id === runId)!;
+  patchRun(runId, { status: "running" });
+  output(runId, { kind: "turnStarted", ...(turnId && { turnId }), text });
+  const others = threadsFor(runId, text);
+  const [name, icon, color] = areaOf(
+    `${text} ${[...(how === "self" ? [runId] : []), ...others].map(titled).join(" ")}`,
+  );
+  const first = how === "group" ? db.threads.find((t) => t.id === others[0]) : undefined;
+  const repoPath = db.repos.find((r) => r.id === (first ?? thread).repo)?.path ?? "";
+  later(1300, () =>
+    output(runId, {
+      kind: "text",
+      text:
+        how === "self"
+          ? `Sure, I'll take this over. That's this thread and ${others.length ? listOf(others.map((id) => `“${titled(id)}”`)) : "whatever comes next"}.`
+          : `I'll put ${listOf(others.map((id) => `“${titled(id)}”`))} together and give them an orchestrator.`,
+    }),
+  );
+  later(2900, () => {
+    const made = makeOrchestrator(name, icon, color, repoPath, own);
+    const parent = made.run.id;
+    // Taking over, it goes on from this conversation: the same messages, then its first as one.
+    if (how === "self")
+      logs.set(
+        parent,
+        (logs.get(runId) ?? []).map((l) => ({
+          ...l,
+          event: { ...l.event, runId: parent } as typeof l.event,
+        })),
+      );
+    publish(made);
+    const threads = how === "self" ? [runId, ...others] : others;
+    plxdTool(
+      runId,
+      how === "self" ? "take_over" : "orchestrator_create",
+      { name, threads },
+      { orchestrator: made.orchestrator.id },
+    );
+    if (how === "group")
+      output(runId, {
+        kind: "text",
+        text: `Done. **${name}** is at the top of your sidebar, and it has those ${others.length} threads now.`,
+      });
+    output(runId, { kind: "turnFinished" });
+    patchRun(runId, { status: "completed" });
+    emit({ kind: "agent.finished", runId, outcome: { status: "completed" } }, own.project);
+    later(60, () => {
+      adopt(parent, threads);
+      announce({
+        orchestrator: made.orchestrator.id,
+        name,
+        threads: threads.length,
+        ...(how === "self" && { from: runId }),
+      });
+      tell(
+        parent,
+        how === "self"
+          ? [
+              {
+                say: "Okay, I'm running this area now, so you can just talk to me here. You won't need to open those threads unless you want to.",
+              },
+              {
+                say: "What matters most right now?",
+                replies: ["Get them all finished", "Just tell me the status"],
+              },
+            ]
+          : [
+              { say: `Hi! I've got ${listOf(threads.map(titled))} now.` },
+              {
+                say: "I'll go through where each one stands and only bring you what needs a decision.",
+                replies: ["Sounds good", "What's the status?"],
+              },
+            ],
+        1400,
+      );
+    });
+  });
+}
+
 function startRun(run: AgentRun, thread?: Thread, models?: ModelRef[]) {
   db.runs.push(run);
   logs.set(run.id, []);
@@ -688,7 +1229,34 @@ function startRun(run: AgentRun, thread?: Thread, models?: ModelRef[]) {
     db.threads.push(thread);
     emit({ kind: "thread.started", thread });
   }
+  if (orchestratorOf(run.id)) {
+    const talk = talkOf(run.id);
+    output(run.id, { kind: "turnStarted" });
+    talk.heard.push(run.prompt);
+    talk.timer = setTimeout(() => {
+      talk.saying = answersTo(run.id, talk.heard.splice(0));
+      speak(run.id, 900);
+    }, 1600);
+    patchRun(run.id, { status: "running" });
+    return;
+  }
   later(300, () => fakeTurn(run.id, undefined, undefined, models));
+}
+
+/** A message to `runId`, from either way the app sends one. */
+function receive(runId: string, turnId: string | undefined, text: string, models?: ModelRef[]) {
+  const how = managing(text);
+  if (orchestratorOf(runId)) hear(runId, turnId, text);
+  else if (how) manage(runId, turnId, text, how);
+  else fakeTurn(runId, turnId, text, models);
+}
+
+/** Stops a run, as Stop does. */
+function halted(runId: string) {
+  halt(runId);
+  const run = patchRun(runId, { status: "cancelled" });
+  if (run) emit({ kind: "agent.finished", runId, outcome: { status: "cancelled" } }, run.project);
+  return run;
 }
 
 const scopeKey = (scope: MemoryScope) =>
@@ -783,13 +1351,13 @@ const answerGuest = (p: { link: string; suggestion: string }) => {
 let relayHosts: RelayHost[] = [
   {
     hostId: "tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE",
-    name: "macbook",
+    name: "MacBook Pro",
     online: true,
     thisComputer: true,
   },
   {
     hostId: "alfEbFC1hWlmHpbBo55sMKZ0PQ_RqGqTzdoMYJy-m6o",
-    name: "macbook",
+    name: "MacBook Pro",
     online: false,
     thisComputer: false,
   },
@@ -1081,7 +1649,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
     return {
       code: "7KQ-4M2",
       expiresAt: new Date(Date.now() + 300_000).toISOString(),
-      name: "macbook",
+      name: "MacBook Pro",
       addresses: ["192.168.1.20", "100.87.92.42"],
     };
   },
@@ -1097,7 +1665,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
     listening: !!connect.on,
     self: {
       id: "nBook3Vd8",
-      hostName: "macbook",
+      hostName: "MacBook Pro",
       dnsName: "macbook.tail1a2b3.ts.net",
       os: "macOS",
       ip: "100.87.92.42",
@@ -1140,6 +1708,83 @@ const handlers: { [M in Method]?: Handler<M> } = {
     emit({ kind: "orchestrator.updated", orchestrator });
     return { orchestrator };
   },
+  // Hands threads to an orchestrator, and takes them back (0114, prototype).
+  ...({
+    "orchestrator/adopt": (p: { orchestrator: string; threads: string[] }) => {
+      const parent = db.orchestrators.find((o) => o.id === p.orchestrator)?.run;
+      if (!parent) return fail("Send it a first message, then hand it threads.");
+      adopt(parent, p.threads);
+      wake(parent, p.threads.map((id) => `- Run ${id} (${titled(id)}): handed over`).join("\n"));
+      const one = p.threads.length === 1 ? p.threads[0]! : undefined;
+      const prs = p.threads.flatMap((id) => runOf(id)?.pullRequests ?? []);
+      const watch = !prs.length
+        ? "I'll read through it and tell you if anything needs you."
+        : `I'll watch ${prs.length === 1 ? `#${prs[0]!.split("/").at(-1)}` : `the ${prs.length} pull requests`} too and tell you when there's something to decide.`;
+      tell(parent, [
+        one
+          ? { say: `Got it, I'll look after ${linked(one)} from here. ${watch}` }
+          : {
+              say: `Got them. I'll look after ${listOf(p.threads.map(linked))} from here. ${watch}`,
+            },
+      ]);
+      return { threads: p.threads };
+    },
+    // Makes an orchestrator from threads, as plxd's own does, named for what they share.
+    "orchestrator/fromThreads": (p: { name: string; threads: string[] }) => {
+      const own = runOf(p.threads[0]!)!;
+      const repo = db.threads.find((t) => t.id === p.threads[0])!.repo;
+      const titles = p.threads.map(titled);
+      const [name, icon, color] = areaOf(titles.join(" "));
+      const made = makeOrchestrator(
+        name === "New area" ? p.name : name,
+        icon,
+        color,
+        db.repos.find((r) => r.id === repo)?.path ?? "",
+        own,
+      );
+      publish(made);
+      adopt(made.run.id, p.threads);
+      tell(
+        made.run.id,
+        [
+          {
+            say: `I've got ${listOf(p.threads.map(linked))} now, and I'll keep them from stepping on each other.`,
+          },
+          {
+            say: "What are you trying to get done with them?",
+            replies: ["Finish them and land them together", "Just keep them in sync"],
+          },
+        ],
+        1100,
+      );
+      return { orchestrator: { ...made.orchestrator, run: made.run.id }, run: made.run };
+    },
+    "orchestrator/release": (p: { orchestrator: string; threads: string[]; quiet?: boolean }) => {
+      const parent = db.orchestrators.find((o) => o.id === p.orchestrator)?.run;
+      for (const id of p.threads) {
+        const thread = db.threads.find((t) => t.id === id);
+        if (thread)
+          emit({
+            kind: "thread.updated",
+            thread: { ...Object.assign(thread, { parent: undefined }, beforeAdopt.get(id)) },
+          });
+      }
+      if (groupsBefore) setThreadGroups(groupsBefore);
+      groupsBefore = undefined;
+      if (parent) {
+        talkOf(parent).saying = [];
+        clearTimeout(talkOf(parent).timer);
+        // Undone, one made for them goes too.
+        if (p.quiet) {
+          db.threads = db.threads.filter((x) => x.id !== parent);
+          emit({ kind: "thread.deleted", runId: parent, repo: p.orchestrator });
+          return { threads: p.threads };
+        }
+        tell(parent, [{ say: "No problem, it's back in your list." }], 600);
+      }
+      return { threads: p.threads };
+    },
+  } as object),
   "orchestrator/delete": (p) => {
     db.orchestrators = db.orchestrators.filter((x) => x.id !== p.orchestrator);
     emit({ kind: "orchestrator.deleted", orchestrator: p.orchestrator });
@@ -1301,8 +1946,25 @@ const handlers: { [M in Method]?: Handler<M> } = {
   },
   "thread/fork": (p) => {
     const parent = runOf(p.runId);
+    if (!parent) return fail("no such thread", "threadNotFound");
+    // An orchestrator's chat forks into one of its own, with the talk up to there and no threads.
+    const orchestrator = orchestratorOf(p.runId);
+    if (orchestrator) {
+      const name = `${orchestrator.name} (fork)`;
+      const made = makeOrchestrator(name, "", "", orchestrator.repoPath, parent);
+      logs.delete(made.run.id);
+      made.orchestrator.icon = orchestrator.icon;
+      made.run.prompt = parent.prompt;
+      made.run.id = made.thread.id = made.orchestrator.run = p.newRunId;
+      logs.set(p.newRunId, upTo(logs.get(p.runId) ?? [], p.runId, p.turnId, made.run));
+      publish(made);
+      later(80, () =>
+        announce({ orchestrator: made.orchestrator.id, name, threads: 0, fork: true }),
+      );
+      return { thread: made.thread, run: made.run };
+    }
     const from = db.threads.find((t) => t.id === p.runId);
-    if (!parent || !from) return fail("no such thread", "threadNotFound");
+    if (!from) return fail("no such thread", "threadNotFound");
     const run: AgentRun = {
       ...parent,
       id: p.newRunId,
@@ -1505,17 +2167,17 @@ const handlers: { [M in Method]?: Handler<M> } = {
     for (const [k, v] of Object.entries(options))
       if (v !== undefined && k !== "account") Object.assign(change, { [k]: v });
     patchRun(p.runId, change);
-    later(150, () => fakeTurn(p.runId, turnId, text, models));
+    later(150, () => receive(p.runId, turnId, text, models));
     return { run: { ...run } };
   },
   // Only a message runs here, as agent/send does, and a revert (0062), which undoes the turns
   // after its target and says so, as plxd does. The queue and its other commands aren't faked.
   "orchestration/dispatch": (p) => {
+    if (p.type === "run.interrupt") return halted(p.threadId) ? { seq } : fail("no such run");
     if (p.type === "checkpoint.rollback") {
       const runs = turnsOf(p.threadId);
       const undone = runs.filter((r) => r.ordinal! > p.ordinal && r.status !== "rolledBack");
-      for (const r of undone)
-        Object.assign(r, { status: "rolledBack", checkpoint: { status: "stale" } });
+      halt(p.threadId);
       const turns = undone.map((r) => r.id);
       emit(
         {
@@ -1527,20 +2189,19 @@ const handlers: { [M in Method]?: Handler<M> } = {
         },
         scopeOf(p.threadId),
       );
+      patchRun(p.threadId, { status: "completed" });
       return { seq };
     }
     if (p.type !== "message.dispatch") return fail(`The preview doesn't fake ${p.type}.`);
     const run = runOf(p.threadId);
     if (!run) return fail("no such run", "runNotFound");
     patchRun(run.id, { status: "running" });
-    later(150, () => fakeTurn(run.id, p.messageId, p.text));
+    later(150, () => receive(run.id, p.messageId, p.text));
     return { seq: 0 };
   },
   "agent/cancel": (p) => {
-    const run = patchRun(p.runId, { status: "cancelled" });
-    if (!run) return fail("no such run", "runNotFound");
-    emit({ kind: "agent.finished", runId: p.runId, outcome: { status: "cancelled" } }, run.project);
-    return { run };
+    const run = halted(p.runId);
+    return run ? { run } : fail("no such run", "runNotFound");
   },
   "agent/resumeNow": (p) => runResult(p.runId),
   "agent/stopTask": (p) => {
@@ -1567,6 +2228,14 @@ const handlers: { [M in Method]?: Handler<M> } = {
   ...issueHandlers,
   "agent/approve": (p) => {
     const decision = p.decision === "allow" ? "allowed" : "denied";
+    answered(
+      p.runId,
+      p.message ??
+        (decision === "denied" ? "Don't allow it" : p.always ? "Always allow it" : "Allow it"),
+      p.message || decision === "denied"
+        ? "Okay, I told it. It'll find another way."
+        : "Thanks, it's moving again.",
+    );
     output(p.runId, {
       kind: "approvalResolved",
       approvalId: p.approvalId,
@@ -1575,6 +2244,8 @@ const handlers: { [M in Method]?: Handler<M> } = {
       ...(p.always && { always: true }),
       ...(p.message && { message: p.message }),
     });
+    // The checkout thread's question leads to its plan.
+    if (p.approvalId === ids.approvalCheckout) later(600, () => output(p.runId, checkoutPlan));
     return { decision, by: "user", ...(p.always && { always: true }) };
   },
   // The value goes nowhere: only how the request ended is logged, as plxd logs it (0063).
@@ -1637,6 +2308,19 @@ const handlers: { [M in Method]?: Handler<M> } = {
     return { entries: [...seen.values()], truncated: false, folder: "/Users/ryan/parallax" };
   },
   "agent/file": (p) => {
+    // A document's or picture's bytes (0114).
+    const binary = binaryFiles[p.path];
+    if (binary) {
+      const size = atob(binary).length;
+      return {
+        path: p.path,
+        side: p.side,
+        exists: true,
+        size,
+        ...(!p.sizeOnly && { content: binary }),
+        tooLarge: false,
+      };
+    }
     const text = mockFiles.get(p.path);
     if (text === undefined && p.path.includes("/")) {
       if (![...mockFiles.keys()].some((k) => k.startsWith(`${p.path}/`)))
@@ -1832,6 +2516,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
     if (!question) return fail("no such question", "invalidParams");
     question.answer = p.text;
     question.status = p.from ? "decided" : "answered";
+    if (!p.from) answered(question.run, p.text, "Passed that on. It's carrying on now.");
     return { question };
   },
 
@@ -1924,6 +2609,30 @@ const handlers: { [M in Method]?: Handler<M> } = {
     checkedAt: now(),
   }),
 };
+
+/** A log up to the end of turn `turnId`, moved onto `run`. */
+function upTo(
+  log: LoggedEvent[],
+  of: string,
+  turnId: string | undefined,
+  run: AgentRun,
+): LoggedEvent[] {
+  let found = false;
+  let over = false;
+  return log.flatMap((entry): LoggedEvent[] => {
+    if (over) return [];
+    const event = retarget(entry.event, run);
+    if (event.kind !== "agent.output") return [{ ...entry, event }];
+    const items = event.items.filter((item) => {
+      if (item.kind === "turnStarted") {
+        if (found) over = true;
+        else found = (item.turnId ?? of) === turnId;
+      }
+      return !over;
+    });
+    return items.length ? [{ ...entry, event: { ...event, items } }] : [];
+  });
+}
 
 /** A logged event moved onto `run`, for a fork's copied transcript. */
 function retarget(event: ParallaxEvent, run: AgentRun): ParallaxEvent {
@@ -2078,7 +2787,15 @@ const accounts: DeviceHost[] = accountsShown
 let accessRequests: AccessPrompt[] = accountsShown
   ? [{ id: "req-1", name: "Ryan's iPhone", code: "731905", host: "studio" }]
   : location.hash.includes("guestallow")
-    ? [{ id: "req-web", name: "Chrome on Windows", code: "204817", host: "macbook", hosted: true }]
+    ? [
+        {
+          id: "req-web",
+          name: "Chrome on Windows",
+          code: "204817",
+          host: "MacBook Pro",
+          hosted: true,
+        },
+      ]
     : [];
 const accessListeners = new Set<(requests: AccessPrompt[]) => void>();
 const setupApprovedListeners = new Set<(name: string) => void>();
@@ -2360,7 +3077,7 @@ const delay = <T>(value: T, ms = 40) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 const noop = () => {};
 
-let localName = "macbook";
+let localName = "MacBook Pro";
 const localNameListeners = new Set<(name: string) => void>();
 const connectionListeners = new Set<(hostId: string, state: ConnectionState) => void>();
 
@@ -2397,13 +3114,19 @@ const moveSteps: Record<string, AccountMove> = {
 // check takes a second and finds nothing. `#update=available` finds a release, which the next
 // press downloads; `#update=failed` fails the check; `#update=unsupported` is a build that can't
 // update; `#update=dev` is a `pnpm dev` checkout behind main, which Update refuses to move.
-const updateDemo = new URLSearchParams(location.hash.slice(1)).get("update");
+const updateDemo = new URLSearchParams(location.hash.slice(1)).get("update") ?? "available";
 let updateState: UpdateState =
   updateDemo === "unsupported"
     ? { note: "Updates work only in the AppImage.", unsupported: true }
     : updateDemo === "dev"
       ? { ready: "3 commits to apply" }
-      : {};
+      : {
+          available: {
+            version: "2612.12322.10000-nightly",
+            notes: "• Orchestrators that read like a conversation\n• A calmer dark theme",
+            url: "https://github.com/ryan-stoffel/parallax/releases",
+          },
+        };
 const updateListeners = new Set<(state: UpdateState) => void>();
 function setUpdateState(state: UpdateState) {
   updateState = state;
@@ -2705,7 +3428,7 @@ export const mockBridge: ParallaxBridge = {
     return () => localNameListeners.delete(listener);
   },
   renameLocal: (name) => {
-    localName = name.trim() || "macbook";
+    localName = name.trim() || "MacBook Pro";
     for (const l of localNameListeners) l(localName);
     return delay(undefined);
   },

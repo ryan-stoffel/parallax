@@ -7,7 +7,8 @@ import { useConnectedNow } from "./ConnectionStatus";
 import { describeError } from "./errors";
 import { ChangesDiff } from "./ChangesDiff";
 import { useProviders } from "./providers";
-import { ConfirmDialog, EmptyState, Picker } from "./ui";
+import { EditFromHere } from "./EditFromHere";
+import { EmptyState, Picker } from "./ui";
 
 /** Open the Changes view, on `runId`'s turn `turn` if given, scrolled to the file at `path`. */
 export type ChangesRequest = { runId?: string; turn?: number; path?: string };
@@ -285,23 +286,13 @@ export function ChangesPanel({
           focus={!gitScope && asked?.turn === ordinal ? asked : undefined}
         />
       )}
-      <ConfirmDialog
+      <EditFromHere
         ref={dialog}
-        title={t("Edit from here?")}
-        action={t("Revert files too")}
-        busy={reverting ? t("Reverting…") : undefined}
+        also={{ files: true }}
+        busy={reverting}
         error={refusal ?? revertError}
-        onConfirm={() => void editFromHere(true)}
-        alternate={{
-          action: t("Revert and keep changes"),
-          onConfirm: () => void editFromHere(false),
-        }}
-      >
-        {t(
-          "Revert chat to before turn {{ordinal}}. Its prompt returns to the composer. Revert files too replaces the files in this thread’s worktree. Revert and keep changes leaves them as they are.",
-          { ordinal: turn?.ordinal },
-        )}
-      </ConfirmDialog>
+        onRevert={(files) => void editFromHere(files)}
+      />
     </div>
   );
 }

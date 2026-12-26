@@ -12,17 +12,17 @@ export const PullRequestsContext = createContext<Pick<PullRequests, "urls" | "ge
   undefined,
 );
 
-// Each kind of mention's colors: a skill in violet, a file in the accent, and a thread, a computer,
-// an image, a model, or a pull request faintly filled and outlined. A thread's, a computer's, an
-// image's, and a model's text is the text's own color, with a thread's and a computer's icon muted
-// and a model's logo in its brand's color or the text's, and a pull request's number takes its
-// state's.
+// Each kind of mention's colors: a skill in violet, a file in the accent, a thread or a computer
+// filled, and an image, a model, or a pull request faintly filled and outlined. A thread's, a
+// computer's, an image's, and a model's text is the text's own color, with a thread's and a
+// computer's icon muted and a model's logo in its brand's color or the text's, and a pull request's
+// number takes its state's.
 const tones = {
   pullRequest: "bg-foreground/[0.06] ring-1 ring-foreground/10 ring-inset",
   skill: "bg-project-violet/12 text-project-violet",
   file: "bg-accent/10 text-foreground",
-  thread:
-    "bg-foreground/[0.06] text-foreground ring-1 ring-foreground/10 ring-inset [&>svg]:text-muted-foreground",
+  // Its fill, icon, and provider's tile are in index.css, all from the text's own color.
+  thread: "chip-thread",
   image: "bg-foreground/[0.06] text-foreground ring-1 ring-foreground/10 ring-inset",
   model: "bg-foreground/[0.06] text-foreground ring-1 ring-foreground/10 ring-inset",
 };
@@ -36,6 +36,7 @@ export function Chip({
   tone = "skill",
   title,
   end,
+  mark,
   onOpen,
   children,
 }: {
@@ -43,6 +44,8 @@ export function Chip({
   tone?: keyof typeof tones;
   title?: string;
   end?: ReactNode;
+  /** A logo that closes the chip, which a long name never pushes out: a thread's provider. */
+  mark?: ReactNode;
   onOpen?: () => void;
   children: ReactNode;
 }) {
@@ -54,8 +57,9 @@ export function Chip({
       {...(onOpen ? { type: "button" as const, onClick: onOpen } : { contentEditable: false })}
       title={title}
       // Baseline-aligned items make the chip's baseline its text's. Icons, which have none, sit a
-      // little below it, as glyphs do. Its padding stays inside the line's height.
-      className={`group/chip mx-[0.1em] inline-flex max-w-[24em] items-baseline gap-[0.3em] rounded-sm py-[0.12em] leading-none whitespace-nowrap [&_img]:relative [&_img]:top-[0.14em] [&_img]:size-3.5 [&_img]:shrink-0 [&_svg]:relative [&_svg]:top-[0.14em] [&_svg]:size-3.5 [&_svg]:shrink-0 px-[0.35em] ${onOpen ? "cursor-pointer hover:bg-foreground/10" : ""} ${tones[tone]}`}
+      // little below it, as glyphs do. Its padding stays inside the line's height. The
+      // editor wraps text in anything uneditable, which `!` overrides.
+      className={`group/chip mx-[0.1em] inline-flex max-w-[24em] items-baseline gap-[0.3em] rounded-sm py-[0.12em] leading-none whitespace-nowrap! [&_img]:relative [&_img]:top-[0.14em] [&_img]:size-3.5 [&_img]:shrink-0 [&_svg]:relative [&_svg]:top-[0.14em] [&_svg]:size-3.5 [&_svg]:shrink-0 px-[0.35em] ${onOpen ? `cursor-pointer ${tone === "thread" ? "" : "hover:bg-foreground/10"}` : ""} ${tones[tone]}`}
     >
       {icon}
       {/* Clipped only across, since `leading-none` leaves descenders outside the line. */}
@@ -68,6 +72,7 @@ export function Chip({
           {end}
         </span>
       )}
+      {mark && <span className="chip-mark">{mark}</span>}
     </Box>
   );
 }

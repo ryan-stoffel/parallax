@@ -44,7 +44,7 @@ function EffortGauge({ value }: { value: AgentEffort }) {
       strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={lit ? "lucide effort-lit" : "lucide"}
+      className={`lucide effort-gauge ${lit ? "effort-lit" : ""}`}
       style={{ "--needle": `${needle[value]}deg` } as CSSProperties}
     >
       <path d="M5.46 19.54a9.25 9.25 0 1 1 13.08 0" />
@@ -66,7 +66,8 @@ const fastNames: Partial<Record<string, { label: string; on: string; off: string
 
 /**
  * The reasoning picker: a button showing a gauge that points at the effort, the effort, and a bolt
- * in fast mode, that opens a slider with a stop for each level. A soft sheen sweeps through the
+ * in fast mode, that opens a slider with a stop for each level. Under the composer it has no gauge
+ * (index.css). A soft sheen sweeps through the
  * fill, faster the harder it thinks, and at Max the track breathes (index.css). Below it, the
  * context window is a choice when the model offers more than one, and fast mode when the model has
  * it (`fastMode`, by its instance kind's name for it).

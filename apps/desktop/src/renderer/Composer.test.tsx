@@ -253,51 +253,10 @@ test("with Rich text composer off, the formatting shortcuts do nothing (PLX-1519
   expect(box.innerHTML).toBe("<p>plain@</p>");
 });
 
-test("scrolling up steps back with the caret in an empty box, until the text is pressed", () => {
-  const { box, rerender } = render(async () => undefined, caps);
-  const shell = box.closest<HTMLElement>(".composer-shell")!;
-  act(() => box.focus());
-  rerender({ away: true });
-  expect(shell.dataset["back"]).toBe("true");
-  // A shortcut's keys don't bring it back, only pressing or typing in the text does.
-  act(() => void box.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })));
-  expect(shell.dataset["back"]).toBe("true");
-  act(() => void box.dispatchEvent(new Event("pointerdown", { bubbles: true })));
-  expect(shell.dataset["back"]).toBeUndefined();
-});
-
-test("pressing a tab over the box doesn't fold it out from under the click", () => {
-  const { box } = render(async () => undefined, caps, {
-    away: true,
-    top: <button aria-label="Plan" />,
-  });
-  const shell = box.closest<HTMLElement>(".composer-shell")!;
-  act(() => box.focus());
-  const tab = document.querySelector('[aria-label="Plan"]')!;
-  act(
-    () => void box.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: tab })),
-  );
-  expect(shell.dataset["back"]).toBeUndefined();
-  // Leaving it folds the box.
-  act(() => void tab.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(shell.dataset["back"]).toBe("true");
-});
-
-test("coming back to the window doesn't bring a stepped-back box back", () => {
-  const { box } = render(async () => undefined, caps, { away: true });
-  const shell = box.closest<HTMLElement>(".composer-shell")!;
-  act(() => box.focus());
-  expect(shell.dataset["back"]).toBeUndefined();
-  // Leaving the window leaves the element active, unlike a blur to something else.
-  act(() => void box.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-  expect(shell.dataset["back"]).toBe("true");
-  act(() => void box.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
-  expect(shell.dataset["back"]).toBe("true");
-});
-
 test("dragging files over the box marks it, until they leave", () => {
-  const { box } = render(async () => undefined, caps);
+  const { box } = render(async () => undefined, caps, { tab: "macbook" });
   const shell = box.closest<HTMLElement>(".composer-shell")!;
+  const line = document.querySelector(".composer-settings")!;
   const drag = (type: string) =>
     Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
       dataTransfer: { types: ["Files"] },
@@ -307,41 +266,64 @@ test("dragging files over the box marks it, until they leave", () => {
   expect(shell.className).toContain("border-ring");
   act(() => void shell.dispatchEvent(drag("dragleave")));
   expect(shell.className).not.toContain("border-ring");
+  // The line under it takes them too.
+  act(() => void line.dispatchEvent(drag("dragover")));
+  expect(shell.className).toContain("border-ring");
+  act(() => void line.dispatchEvent(drag("dragleave")));
+  expect(shell.className).not.toContain("border-ring");
 });
 
-test("focus moving to the bar under the box keeps it from stepping back, and leaving both does", () => {
+test("the box holds only the text and its actions, and the line under it says where and on what", () => {
   const { box } = render(async () => undefined, caps, {
-    away: true,
-    tab: <button aria-label="Runs on" />,
+    backend: "claude",
+    started: { model: "claude-opus-5-5", effort: "xhigh", permission: "plan" },
+    tab: <span>macbook</span>,
+    top: <button aria-label="Plan" />,
   });
   const shell = box.closest<HTMLElement>(".composer-shell")!;
-  const picker = document.querySelector('[aria-label="Runs on"]')!;
-  act(() => box.focus());
-  expect(shell.dataset["back"]).toBeUndefined();
-  const leaving = (from: Element, to: Element | null) =>
-    act(
-      () =>
-        void from.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: to })),
-    );
-  leaving(box, picker);
-  expect(shell.dataset["back"]).toBeUndefined();
-  leaving(picker, null);
-  expect(shell.dataset["back"]).toBe("true");
+  const line = document.querySelector<HTMLElement>(".composer-settings")!;
+  expect(shell.contains(line)).toBe(false);
+  expect(shell.querySelector(".composer-model, .composer-effort")).toBeNull();
+  // Attach is before the text, and the rest after it.
+  expect([...shell.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Attach files",
+    "Voice input",
+    "Send",
+  ]);
+  expect(
+    shell.querySelector(".composer-attach")!.compareDocumentPosition(box) & 4 /* following */,
+  ).toBeTruthy();
+  // Where it runs comes first, then the model and reasoning. The access is in the model's menu, and
+  // its button's tooltip.
+  expect(line.firstElementChild!.textContent).toBe("macbook");
+  const buttons = [...line.querySelectorAll<HTMLElement>("button[popovertarget]")].filter(
+    (b) => !b.closest("[popover]"),
+  );
+  expect(buttons.map((b) => b.textContent)).toEqual(["Opus 5.5", "Extra high"]);
+  expect(buttons[0]!.title).toBe("Claude Opus 5.5 · Access: Plan");
+  // What floats over the box is outside it.
+  expect(shell.contains(document.querySelector('[aria-label="Plan"]'))).toBe(false);
 });
 
-test("recording takes the box's focus without stepping it back, so it keeps its height under the pill", async () => {
+test("recording takes the box and the line under it out of reach, but not what floats over the box", async () => {
   // Without motion, the pill takes its end state at once.
   document.documentElement.classList.add("reduce-motion");
   onTestFinished(() => document.documentElement.classList.remove("reduce-motion"));
-  const { box } = render(async () => undefined, caps, { away: true });
-  const shell = box.closest<HTMLElement>(".composer-shell")!;
+  const { box } = render(async () => undefined, caps, {
+    tab: "macbook",
+    top: <button aria-label="Plan" />,
+  });
+  const parts = [".composer-shell", ".composer-settings"].map((part) =>
+    document.querySelector<HTMLElement>(part)!,
+  );
   await act(async () => box.focus());
-  expect(shell.dataset["back"]).toBeUndefined();
+  expect(parts.map((part) => part.inert)).toEqual([false, false]);
   await act(async () => document.querySelector<HTMLElement>('[aria-label="Voice input"]')!.click());
-  // As `inert` does when the pill takes over.
-  await act(async () => box.blur());
-  expect(shell.inert).toBe(true);
-  expect(shell.dataset["back"]).toBeUndefined();
+  expect(parts.map((part) => part.inert)).toEqual([true, true]);
+  expect(parts.every((part) => "voice" in part.dataset)).toBe(true);
+  expect(
+    document.querySelector('[aria-label="Plan"]')!.closest("[inert], [data-voice]"),
+  ).toBeNull();
 });
 
 test("a footer search cannot implicitly send the draft, while Send still can", async () => {
@@ -1071,32 +1053,4 @@ test("a message names at most eight models (0110)", async () => {
   }
   expect(modelChips()).toHaveLength(8);
   expect(notices.textContent).toContain("A message names at most 8 models.");
-});
-
-test("scrolled up from the end, an empty box steps back until it's focused or holds text", async () => {
-  const { box, type, rerender } = render(async () => undefined, caps, { away: true });
-  const form = () => box.closest<HTMLElement>(".composer-shell")!;
-  expect(form().dataset["back"]).toBe("true");
-  // A press on Attach focuses it, which leaves the box stepped back so the click lands.
-  act(() => document.querySelector<HTMLButtonElement>('[aria-label="Attach files"]')!.focus());
-  expect(form().dataset["back"]).toBe("true");
-  act(() => box.focus());
-  expect(form().dataset["back"]).toBeUndefined();
-  type("Draft");
-  act(() => box.blur());
-  expect(form().dataset["back"]).toBeUndefined();
-  rerender({ away: false });
-  expect(form().dataset["back"]).toBeUndefined();
-});
-
-test("a suggestion takes the last one's place until the user edits it, then goes under what they typed", () => {
-  const { box, type, rerender } = render(async () => undefined);
-  const text = () => box.editor!.getText({ blockSeparator: "\n" });
-  rerender({ suggest: { text: "Make a plan." } });
-  expect(text()).toBe("Make a plan.");
-  rerender({ suggest: { text: "Map the repo." } });
-  expect(text()).toBe("Map the repo.");
-  type(" Skip the docs.");
-  rerender({ suggest: { text: "Make a plan." } });
-  expect(text()).toBe("Map the repo. Skip the docs.\n\nMake a plan.");
 });
