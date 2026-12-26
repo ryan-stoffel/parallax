@@ -1112,6 +1112,9 @@ jobs:
       - name: Test publishing a build
         run: scripts/ci/publish-build.test
 
+      - name: Test which plxd a release ships
+        run: scripts/ci/release-plxd.test
+
       - name: Require ci to need every other job
         run: |
           workflow_jobs=$(yq -o=json '.jobs' .github/workflows/ci.yml)
