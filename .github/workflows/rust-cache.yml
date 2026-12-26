@@ -160,7 +160,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -206,7 +206,7 @@ jobs:
           enableCrossOsArchive: true
           lookup-only: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           node-version-file: apps/desktop/.node-version
@@ -240,7 +240,7 @@ jobs:
           key: gradle-android-${{ hashFiles('apps/mobile/pnpm-lock.yaml', 'apps/mobile/plugins/withAndroidMinSdk.js', 'apps/mobile/modules/*/android/build.gradle', 'scripts/ci/android-build', 'scripts/ci/android-ccache') }}
           lookup-only: true
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           node-version-file: apps/desktop/.node-version
