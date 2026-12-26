@@ -45,6 +45,8 @@ test.beforeAll(async () => {
       PLXD_FAKE_BACKEND: path.join(import.meta.dirname, "web.json"),
       PLXD_WEB_DIR: path.join(desktop, "dist/renderer"),
       PLXD_REMOTE_PORT: String(port),
+      // Its serve would otherwise outlive a run whose afterAll doesn't get to stop it (PLX-1510).
+      PLXD_EXIT_WITH: String(process.pid),
     },
   });
   const waiting = new Map<number, (message: Record<string, unknown>) => void>();

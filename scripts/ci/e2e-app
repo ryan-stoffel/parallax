@@ -1,12 +1,33 @@
 #!/bin/sh
 # Runs the desktop app's end-to-end tests (PLX-16): builds the app, then runs Playwright in
 # apps/desktop/e2e against the plxd at PLXD_PATH. With PLXD_PATH unset it builds plxd with its
-# fake backend first (CI passes the plxd job's build instead, PLX-25). PLX_E2E_SHARD=2/3 runs the
-# second of three shards (PLX-1817), and unset runs every test.
+# fake backend first (CI passes the plxd job's build instead, PLX-25). PLX_E2E_SHARD=2/4 runs the
+# second of four shards (PLX-1817), and unset runs every test.
+#
+# `e2e-app install` only installs the app's packages. On macOS and Linux, CI starts it in the
+# background, beside its downloads, with its output in $RUNNER_TEMP/e2e-install.log (PLX-1882).
 set -eu
 
 cd "$(dirname "$0")/../.."
 set -x
+
+install_packages() {
+  # On a fresh Mac runner the build waits 5 s for clang and AppKit's headers to come off the disk, to
+  # compile the Fn key add-on. Reading them once while pnpm installs gets that out of the way.
+  if [ "$(uname)" = Darwin ]; then
+    echo '#import <AppKit/AppKit.h>' |
+      xcrun clang++ -x objective-c++ - -bundle -framework AppKit -o "$(mktemp)" &
+  fi
+  pnpm install --frozen-lockfile
+}
+
+started=${RUNNER_TEMP:-}/e2e-install
+if [ "${1:-}" = install ]; then
+  trap 'echo $? > "$started.status"' EXIT
+  cd apps/desktop
+  install_packages
+  exit
+fi
 
 if [ -z "${PLXD_PATH:-}" ]; then
   cargo build -p plxd --locked --features fake-backend
@@ -14,11 +35,26 @@ if [ -z "${PLXD_PATH:-}" ]; then
 fi
 
 cd apps/desktop
-pnpm install --frozen-lockfile
-pnpm build
+if [ -f "$started.log" ]; then
+  # It takes 5 to 20 s in all. One that isn't done 5 minutes from here has died.
+  (set +x; n=0; until [ -f "$started.status" ] || [ $((n += 1)) -gt 1500 ]; do sleep 0.2; done)
+  cat "$started.log"
+fi
+# When nothing started it earlier, and as a second try when that one failed.
+[ "$(cat "$started.status" 2>/dev/null)" = 0 ] || install_packages
+# Electron downloads itself the first time it's needed, and on a fresh runner its first start takes
+# up to 3 s longer than the next: all that would be in the first test. It's done beside the build
+# instead, starting it as plain Node so no window opens. The download gets a second try (PLX-1882).
+{
+  node_modules/.bin/install-electron
+  ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron -e 0
+} &
+electron=$!
+node --run build
+wait "$electron" || node_modules/.bin/install-electron
 # Electron needs a display; a Linux runner has none.
 if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-  xvfb-run -a pnpm e2e
+  xvfb-run -a node --run e2e
 else
-  pnpm e2e
+  node --run e2e
 fi

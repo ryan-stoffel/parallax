@@ -2,8 +2,9 @@
 # Points the AUR's parallax-nightly-bin at the nightly TAG (release.yml's aur job, PLX-889), so
 # `yay -S parallax-nightly-bin` installs it and `yay` updates to it: sets packaging/aur/PKGBUILD's
 # pkgver and sha256sums from the digests GitHub keeps for the release's two AppImages, writes
-# .SRCINFO with makepkg in an Arch container, and pushes both to the AUR. A release missing an
-# AppImage, because its Linux build failed, leaves the AUR on the last nightly.
+# .SRCINFO with makepkg in an Arch container, and pushes both to the AUR. The job runs only when both
+# Linux builds succeeded, so a release missing an AppImage fails it and leaves the AUR on the last
+# nightly.
 #
 # Environment: TAG, GH_TOKEN and GH_REPO for gh, and AUR_SSH_PRIVATE_KEY, the SSH key of the AUR
 # account that maintains the package; without it, nothing is pushed. DRY_RUN=1 uses placeholder
@@ -19,8 +20,8 @@ if [ "${DRY_RUN:-}" = 1 ]; then
   x86_64=$(printf '0%.0s' {1..64})
   aarch64=$x86_64
 else
-  # A release whose builds all failed stays a draft, which this job's token can't read.
-  assets=$(gh api "repos/$GH_REPO/releases/tags/$TAG") || assets='{"assets": []}'
+  # Through gh-retry, since the release may have been published seconds ago.
+  assets=$("$(dirname "$0")/gh-retry" api "repos/$GH_REPO/releases/tags/$TAG")
   digest() {
     jq -r --arg name "parallax-$version-linux-$1.AppImage" \
       '.assets[] | select(.name == $name) | .digest | ltrimstr("sha256:")' <<< "$assets"
@@ -28,8 +29,8 @@ else
   x86_64=$(digest x86_64)
   aarch64=$(digest arm64)
   if ! [[ $x86_64 =~ ^[0-9a-f]{64}$ && $aarch64 =~ ^[0-9a-f]{64}$ ]]; then
-    echo "::notice::$TAG is missing a Linux AppImage, so the AUR stays on the last nightly."
-    exit 0
+    echo "::error::$TAG is missing a Linux AppImage or its digest, so the AUR stays on the last nightly."
+    exit 1
   fi
 fi
 

@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { close, launch, printFailure, type Launched } from "./launch";
+import { close, closeNotices, launch, printFailure, type Launched } from "./launch";
 
 // Starting over with a new key (0091) on real connections: two apps, each with its own plxd. The
 // laptop is an account device of the mini's. The mini removes it, then makes its next key
@@ -235,6 +235,7 @@ test("a removed device, then a read-only one, starts over with a new key and get
   expect((await lists()).removedClients).toEqual([firstKey]);
 
   // Starting over says what goes, and what comes next.
+  await closeNotices(device);
   await startOver.click();
   await expect(device.getByText(/It shows there as a new device/)).toBeVisible();
   await shot(device, "confirm");

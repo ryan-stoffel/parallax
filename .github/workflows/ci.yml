@@ -186,6 +186,12 @@ jobs:
       - name: Lint and type-check
         run: scripts/ci/check-rust lint
 
+      # Fails when a test is in neither of macOS's two test jobs, or in both (PLX-1816). It builds
+      # nothing. Here because this job finishes long before they do.
+      - name: Check that macOS's two test jobs run every test
+        if: runner.os == 'macOS'
+        run: scripts/ci/check-rust-halves
+
   # plxd on every OS and arch its hosts run (0023): macOS arm64, Linux x86_64 and arm64 (PLX-17),
   # and Windows x86_64 and arm64 (PLX-21). Only when the PR changes Rust.
   rust:
@@ -194,7 +200,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+        include:
+          # macOS takes longest, over half of it building, and plxd compiled twice: as the library
+          # its integration tests use, and with its unit tests inside. So it has two jobs, and each
+          # compiles one (PLX-1816). The longer one is first, to get a runner first.
+          - { os: macos-26, tests: rest }
+          - { os: macos-26, tests: lib }
+          - { os: ubuntu-24.04 }
+          - { os: ubuntu-24.04-arm }
+          - { os: windows-2025 }
+          - { os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -299,7 +314,7 @@ jobs:
           printf 'TMP=%s\nTEMP=%s\n' "$temp" "$temp" >> "$GITHUB_ENV"
 
       - name: Build and test
-        run: scripts/ci/check-rust test
+        run: scripts/ci/check-rust ${{ matrix.tests || 'test' }}
 
       - name: Test the Claude Agent SDK sidecar against the process supervisor
         if: runner.os == 'Linux'
@@ -336,8 +351,9 @@ jobs:
 
       # scripts/ci/ssh-localhost sets up key-based ssh to localhost; check-ssh-attach runs
       # `plxd attach` through it (#95). On a runner, "ssh not ready" fails instead of skipping.
+      # The libraries' unit tests don't build the plxd it runs.
       - name: Check plxd attach over ssh
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.tests != 'lib'
         env:
           PLX_E2E_REQUIRE_SSH: "1"
         run: |
@@ -918,25 +934,51 @@ jobs:
 
   # The app against a plxd running its fake backend, with Playwright (PLX-16), on the OSes the app
   # job covers, with the plxd the plxd job built for that OS (PLX-25). Each OS's tests are in shards
-  # of about equal length (PLX-1817, apps/desktop/e2e/shards.ts). A fourth wouldn't help: the account
-  # runs 5 macOS jobs at once, so PRs would wait longer for each other, and on Linux and Windows one
-  # file takes a third of the time or more and stays whole.
+  # of about equal length (PLX-1817, apps/desktop/e2e/shards.ts). The account runs 5 macOS jobs at
+  # once, so a PR's four and its app job just fit. Linux and Windows are as quick in two (PLX-1882).
   e2e:
     needs: [changes, plxd]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04, windows-2025]
-        shard: [1/3, 2/3, 3/3]
+        include:
+          - { os: macos-26, shard: 1/4 }
+          - { os: macos-26, shard: 2/4 }
+          - { os: macos-26, shard: 3/4 }
+          - { os: macos-26, shard: 4/4 }
+          - { os: ubuntu-24.04, shard: 1/2 }
+          - { os: ubuntu-24.04, shard: 2/2 }
+          - { os: windows-2025, shard: 1/2 }
+          - { os: windows-2025, shard: 2/2 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
     steps:
+      # Only what e2e-app and the tests read, since most of the rest is screenshots and docs
+      # (PLX-1882). start-over.spec.ts signs in with a key from daemon's fixtures.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            apps/desktop
+            daemon/tests/fixtures
+            scripts/ci
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Install pnpm
+        run: corepack enable
+
+      # Beside the downloads below, and e2e-app waits for it. There's no store to restore first: that
+      # and installing from it take longer than downloading. Not on Windows, where leaving a process
+      # running between steps is untried, and whose shards end first without it (PLX-1882).
+      - name: Start installing the app's packages
+        if: runner.os != 'Windows'
+        run: scripts/ci/e2e-app install > "$RUNNER_TEMP/e2e-install.log" 2>&1 < /dev/null &
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -953,24 +995,6 @@ jobs:
             echo "PLXD_PATH=$RUNNER_TEMP/plxd/plxd" >> "$GITHUB_ENV"
           fi
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: apps/desktop/.node-version
-
-      - name: Install pnpm
-        id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/pnpm-lock.yaml') }}
-          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
-
       # As in the app job.
       - name: Find the Whistle model's hash
         id: whistle
@@ -986,15 +1010,26 @@ jobs:
           key: whistle-${{ steps.whistle.outputs.sha }}
           enableCrossOsArchive: true
 
+      # As in the rust job. With %TEMP%, on C:, the tests took a fifth longer (PLX-1882).
+      - name: Put the tests' temporary files on the workspace's drive
+        if: runner.os == 'Windows'
+        run: |
+          fsutil 8dot3name set "${RUNNER_TEMP%%\\*}" 0
+          mkdir "$RUNNER_TEMP/e2e-test-files"
+          temp=$(cygpath -d "$RUNNER_TEMP/e2e-test-files")
+          if [[ $temp != *~* ]]; then
+            echo "::error::Windows gave the tests' folder no short name: $temp"
+            exit 1
+          fi
+          printf 'TMP=%s\nTEMP=%s\n' "$temp" "$temp" >> "$GITHUB_ENV"
+
       # As in the app job.
       - name: Allow Chromium's sandbox
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # Electron downloads itself on first use. Restoring it from a cache took as long (PLX-1818).
       - name: Run the end-to-end tests
         env:
-          electron_config_cache: ${{ runner.temp }}/electron
           PLX_E2E_SHARD: ${{ matrix.shard }}
         run: scripts/ci/e2e-app
 
@@ -1089,6 +1124,21 @@ jobs:
           workflow_jobs=$(yq -o=json '.jobs' .github/workflows/ci.yml)
           if ! jq -e '(keys - ["ci"]) == (.ci.needs | sort)' <<< "$workflow_jobs" > /dev/null; then
             echo "::error file=.github/workflows/ci.yml::ci.needs must list exactly the other jobs: $(jq -c 'keys - ["ci"]' <<< "$workflow_jobs")"
+            exit 1
+          fi
+
+      # Without one of the two rows, that half of macOS's tests would stop running and nothing else
+      # would fail (PLX-1816). The matrix may hold only `include`: with an `os` list too, GitHub adds
+      # both rows to that list's one macOS job, where the second row's half replaces the first's.
+      - name: Require both of macOS's Rust test jobs
+        run: |
+          rust=$(yq -o=json '.jobs.rust' .github/workflows/ci.yml)
+          if ! jq -e '
+            (.strategy.matrix | keys) == ["include"]
+            and ([.strategy.matrix.include[] | select(.os | startswith("macos")) | .tests] | sort) == ["lib", "rest"]
+            and any(.steps[]; .if == null and (.run // "" | test("^scripts/ci/check-rust .*matrix\\.tests")))
+          ' <<< "$rust" > /dev/null; then
+            echo "::error file=.github/workflows/ci.yml::The rust job's matrix must hold only include, with macOS twice, as tests: rest and tests: lib, and the job must pass matrix.tests to check-rust."
             exit 1
           fi
 
