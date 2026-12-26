@@ -1,5 +1,5 @@
-# The installer for the current OS and arch (0029). scripts/ci/package-app builds plxd and the
-# app's dist/ first, and passes the arch and version on the command line.
+# The installer for the current OS and arch (0029). scripts/ci/package-app builds plxd first, and
+# passes the arch and version on the command line.
 appId: dev.parallax.desktop
 productName: Parallax
 directories:
@@ -16,10 +16,12 @@ publish:
   owner: ryan-stoffel
   repo: parallax
   channel: ${channel}
-# Says there is nothing in node_modules to rebuild or to package, so electron-builder doesn't run
-# pnpm to look (PLX-1881). The app-local Fn monitor uses stable Node-API and is built by
-# voice-assets.mjs, and @electron/rebuild would fetch unnecessary Electron headers on some runners.
-beforeBuild: scripts/before-build.mjs
+# These build the app's dist/ while electron-builder unpacks Electron, and say there is nothing in
+# node_modules to rebuild or to package, so it doesn't run pnpm to look (PLX-1881). The app-local Fn
+# monitor uses stable Node-API and is built by voice-assets.mjs, and @electron/rebuild would fetch
+# unnecessary Electron headers on some runners.
+beforeBuild: scripts/pack-hooks.mjs
+afterExtract: scripts/pack-hooks.mjs
 # Only Chromium's en-US locale ships: the rest are about 50 MiB of the installed app. The UI is
 # English only, and the renderer formats dates, numbers, and sort order in the OS's locale itself
 # (src/renderer/locale.ts), since Chromium's default locale is then en-US on every system (PLX-613).
