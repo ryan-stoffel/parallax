@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Temporary (PLX-1910), dropped before review: says what a job's emulator showed, and fails the job
+when a test or the app's drive failed, or the drive opened Chrome before Play services restarted.
+measure-check <hit|miss|crash> <measure's folder> <android-e2e's folder> <the JVM tests' output> <saved-android>"""
+import datetime
+import pathlib
+import re
+import sys
+
+kind, measure, e2e, jvm, saved = sys.argv[1], *map(pathlib.Path, sys.argv[2:])
+bad = 0
+
+
+def say(right, text):
+    global bad
+    bad += not right
+    print(f">>> {'' if right else 'BAD: '}{text}")
+
+
+def read(path):
+    return path.read_text(errors="replace") if path.exists() else ""
+
+
+tests = read(e2e / "pin-tests.txt")
+total = int((re.search(r"^INSTRUMENTATION_STATUS: numtests=(\d+)", tests, re.M) or [0, 0])[1])
+passed = len(re.findall(r"^INSTRUMENTATION_STATUS_CODE: 0$", tests, re.M))
+say(total == passed == 26, f"{passed} of {total} emulator tests passed, and there should be 26")
+
+gradle = sum(int(line.split()[1]) for line in read(saved / "jvm-tests/classes").splitlines())
+alone = int((re.search(r"^OK \((\d+) tests?\)$", read(jvm), re.M) or [0, 0])[1])
+if kind != "miss":
+    say(gradle == alone == 21, f"{alone} JVM tests passed without Gradle and {gradle} in develop's build, and there should be 21")
+else:
+    say(gradle == 21, f"{gradle} JVM tests passed for Gradle, and there should be 21")
+
+failed = read(e2e / "ui-drive-failed.txt")
+say(not failed and (e2e / "6-relay-box-ready.png").exists(),
+    f"the app's drive failed: {failed.splitlines()[:1]}" if failed else "the app's drive reached lan-box over the LAN and relay-box over the relay")
+
+log = read(measure / "logcat.txt").splitlines()
+
+
+def times(pattern, pids=None):
+    found = []
+    for line in log:
+        match = re.search(pattern, line)
+        if match and (pids is None or match[1] in pids):
+            found.append(datetime.datetime.strptime(f"2026-{line[:18]}", "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=datetime.timezone.utc))
+    return found
+
+
+boot = times(r" wm_boot_animation_done")
+# Play services ends itself to load its modules, and says so. Android can end it too, for a crash or for hanging.
+itself = {line.split()[2] for line in log if "ChimeraModuleLdr: Module config changed, forcing restart" in line}
+restart = times(r"Process com\.google\.android\.gms\.persistent \(pid (\d+)\) has died", itself)
+chrome = times(r"START u0 \{act=android\.intent\.action\.VIEW dat=http://10\.0\.2\.2:.*cmp=com\.android\.chrome/com\.google\.android\.apps\.chrome\.IntentDispatcher")
+lost = times(r"Killing \d+:com\.android\.chrome/.*depends on provider")
+start = float(read(measure / "start"))
+if len(boot) == len(restart) == len(chrome) == 1:
+    after = (chrome[0] - restart[0]).total_seconds()
+    say(after > 0,
+        f"Play services restarted {(restart[0] - boot[0]).total_seconds():.1f}s after the boot, and the drive opened Chrome "
+        f"{abs(after):.1f}s {'after' if after > 0 else 'before'} that, {chrome[0].timestamp() - start:.0f}s after this job began")
+else:
+    say(False, f"the emulator's log has {len(boot)} boots, {len(restart)} restarts of Play services, and Chrome opened {len(chrome)} times")
+say(not [at for at in lost if chrome and at > chrome[0]], f"Android ended Chrome with Play services {len(lost)} times")
+
+info = [line.strip() for line in read(measure / "exit-info.txt").splitlines() if " process=com.google.android.gms" in line]
+main = [line for line in info if line.startswith("process=com.google.android.gms.persistent ")]
+own = [line for line in main if " reason=2 (SIGNALED) " in line]
+say(len(own) == 1, f"Android's list names {len(main)} endings of Play services' main process, and {len(own)} by a signal, where there should be 1")
+if kind == "crash":
+    say(len(main) > len(own), "it had ended for another reason first, as this job crashed it on purpose")
+for line in info:
+    print("   ", line[:230])
+sys.exit(1 if bad else 0)
