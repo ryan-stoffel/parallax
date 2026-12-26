@@ -7,7 +7,10 @@
   "main": "dist/main/main.cjs",
   "scripts": {
     "dev": "node scripts/voice-assets.mjs && node scripts/dev.mjs",
-    "build": "node scripts/voice-assets.mjs && vp build && vp pack",
+    "build": "pnpm run \"/^bundle:/\"",
+    "bundle:fn-key": "node scripts/voice-assets.mjs fn-key",
+    "bundle:main": "vp pack",
+    "bundle:renderer": "vp build",
     "build:hosted": "node scripts/voice-assets.mjs && node scripts/build-hosted.mjs",
     "check": "vp check",
     "e2e": "playwright test -c e2e",

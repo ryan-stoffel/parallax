@@ -16,9 +16,10 @@ publish:
   owner: ryan-stoffel
   repo: parallax
   channel: ${channel}
-# The app-local Fn monitor uses stable Node-API and is built by voice-assets.mjs.
-# @electron/rebuild would fetch unnecessary Electron headers on some runners.
-npmRebuild: false
+# Says there is nothing in node_modules to rebuild or to package, so electron-builder doesn't run
+# pnpm to look (PLX-1881). The app-local Fn monitor uses stable Node-API and is built by
+# voice-assets.mjs, and @electron/rebuild would fetch unnecessary Electron headers on some runners.
+beforeBuild: scripts/before-build.mjs
 # Only Chromium's en-US locale ships: the rest are about 50 MiB of the installed app. The UI is
 # English only, and the renderer formats dates, numbers, and sort order in the OS's locale itself
 # (src/renderer/locale.ts), since Chromium's default locale is then en-US on every system (PLX-613).
@@ -59,17 +60,26 @@ mac:
     NSMicrophoneUsageDescription: Parallax uses your microphone to transcribe voice into your message. Audio stays on this device.
   entitlements: entitlements.mac.plist
   entitlementsInherit: entitlements.mac.plist
-  # Chromium's .pak files (its locale and resources) aren't code, so they aren't signed one by one
-  # (each a codesign run and a trip to Apple's timestamp server): Electron Framework's own
-  # signature seals them as resources, like every other data file (PLX-211).
-  # The renderer build unpacked for plxd's web client (PLX-651) is fonts, scripts, and styles, so
-  # it isn't signed file by file either.
-  signIgnore: ['\.pak$', 'app\.asar\.unpacked/dist/renderer/']
+  # Signing takes a codesign run and a trip to Apple's timestamp server per file, and osx-sign
+  # offers every file that isn't text, so these are left out and each binary is signed once
+  # (PLX-211, PLX-1881). package-app checks that none was missed.
+  signIgnore:
+    # A framework's main binary, which signing the framework signs, and its files seen again
+    # through its symlinks. That leaves the binaries in the folders of Versions/A.
+    - '\.framework/(?!Versions/A/.+/)'
+    # An app's main binary, which signing the app signs.
+    - "/Contents/MacOS/"
+    # Data, which the signature of the bundle around it seals: Chromium's, app.asar, the icon, and
+    # the renderer build unpacked for plxd's web client (PLX-651).
+    - '\.(asar|bin|dat|icns|nib|pak)$'
+    - 'app\.asar\.unpacked/dist/renderer/'
 # Signed with the app's identity when there is one. The updater reads the zip, so the dmg stays out
-# of the update metadata.
+# of the update metadata. ULFO (lzfse) opens on macOS 10.11 and newer, and Electron needs 13. It
+# packs faster than UDZO (zlib), electron-builder's default, and smaller (PLX-1881).
 dmg:
   sign: true
   writeUpdateInfo: false
+  format: ULFO
 # The exe's company, Apps & features' publisher, and the copyright are package.json's `author`,
 # without which the exe keeps Electron's own "GitHub, Inc.".
 win:

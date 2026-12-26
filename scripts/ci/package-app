@@ -56,10 +56,15 @@ esac
 exe=
 case $host in *-windows-*) exe=.exe ;; esac
 
-# Linux's plxd carries static bwrap and socat for Claude Code's worker sandbox (PLX-895). Built
-# even when PLXD_BIN is cached, since the release attaches their sources below.
+# Linux's plxd carries static bwrap and socat for Claude Code's worker sandbox (PLX-895). With
+# PLXD_BIN cached they are in it already, and only their sources are needed, which the release
+# attaches below (PLX-1881).
 if [ "$(uname -s)" = Linux ]; then
-  scripts/ci/build-sandbox-tools target/sandbox-tools
+  if [ -n "${PLXD_BIN:-}" ] && [ -f "$PLXD_BIN" ]; then
+    scripts/ci/build-sandbox-tools --sources target/sandbox-tools
+  else
+    scripts/ci/build-sandbox-tools target/sandbox-tools
+  fi
 fi
 
 if [ -n "${PLXD_BIN:-}" ] && [ -f "$PLXD_BIN" ]; then
@@ -99,6 +104,15 @@ node --version
 pnpm --version
 pnpm install --frozen-lockfile
 pnpm build
+# How hard 7-Zip packs the macOS zip and the Windows installer. electron-builder's own 7 and 9 take
+# about twice as long on the release runners for files less than 1% smaller, and 4 and below make
+# them 4 to 6% bigger (PLX-1881).
+export ELECTRON_BUILDER_COMPRESSION_LEVEL=5
+# electron-builder brings Windows the 32-bit x86 7-Zip, even to arm64, which has to emulate it. The
+# runners have one built for their own processor (PLX-1881).
+if [ -n "$exe" ] && [ -f "$PROGRAMFILES\\7-Zip\\7z.exe" ]; then
+  export ELECTRON_BUILDER_7ZIP_PATH="$PROGRAMFILES\\7-Zip\\7z.exe"
+fi
 # electron-builder downloads its packaging tools without retrying, so one 5xx there failed
 # a whole build (PLX-1489). Runs it up to three times, again only after a 5xx.
 log=$(mktemp)
@@ -110,6 +124,17 @@ for attempt in 1 2 3; do
   if [ "$attempt" = 3 ] || ! grep -q 'Response code 5[0-9][0-9]' "$log"; then exit "$status"; fi
   sleep 30
 done
+
+# electron-builder.yml's signIgnore names the files that need no signature of their own. A binary it
+# named by mistake would keep Electron's, which has no team: `codesign --verify` accepts that, but
+# macOS won't load it into an app that has one, so the update wouldn't start (PLX-1881).
+if [ "$(uname -s)" = Darwin ] && [ -n "${CSC_KEYCHAIN:-}${CSC_LINK:-}" ]; then
+  find release/mac*/*.app -type f -exec file --no-pad --separator '|' {} + | sed -n 's/| *Mach-O .*//p' |
+    tr '\n' '\0' | xargs -0 codesign --display --verbose > "$log" 2>&1 || { cat "$log" >&2; exit 1; }
+  awk -F= '/^Executable=/ { file = $2 } /^TeamIdentifier=/ { signed++ }
+    /^TeamIdentifier=not set/ { print "package-app: signIgnore left out " file; bad = 1 }
+    END { print signed + 0 " binaries checked"; exit bad || !signed }' "$log" >&2
+fi
 rm -f "$log" "$log.status"
 
 # plxd on its own, which the app installs on an SSH host (PLX-642) and plx

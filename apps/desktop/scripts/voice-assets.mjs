@@ -43,12 +43,17 @@ async function downloadModel() {
   }
 }
 
-export async function prepareVoice() {
+/** Downloads the voice model, which the renderer bundles, unless it's here already. */
+export async function prepareModel() {
   if (!existsSync(model) || hash(readFileSync(model)) !== modelSha256) {
     const bytes = await downloadModel();
     mkdirSync(new URL("../src/renderer/voice-assets/", import.meta.url), { recursive: true });
     writeFileSync(model, bytes);
   }
+}
+
+/** Compiles the Fn key add-on, which the main process loads on macOS, unless it's here already. */
+function buildFnKey() {
   if (process.platform === "darwin") {
     const source = new URL("../native/fn-key.mm", import.meta.url);
     const output = new URL("../native/fn-key.node", import.meta.url);
@@ -80,4 +85,9 @@ export async function prepareVoice() {
     }
   }
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) await prepareVoice();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  // `pnpm build` runs `fn-key` alone, beside the bundles: clang takes 7 s on a fresh macOS runner,
+  // and no bundle reads the add-on (PLX-1881).
+  if (process.argv[2] !== "fn-key") await prepareModel();
+  buildFnKey();
+}
