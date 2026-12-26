@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Runs pinned-tls's tests on the JVM as android-build's Gradle run did, but without Gradle (PLX-1910):
+# the same classes, class path, and arguments, from saved-android. Fails unless at least as many pass
+# as passed for Gradle. A PR that restores develop's build runs them this way, in seconds.
+set -euo pipefail
+
+cd "$(dirname "$0")/../../saved-android/jvm-tests"
+
+java=${JAVA_HOME_17_X64:-${JAVA_HOME:?}}/bin/java
+output=${RUNNER_TEMP:-/tmp}/android-jvm-tests.txt
+expected=$(awk '{ tests += $2 } END { print tests + 0 }' classes)
+classpath=$(printf '%s:' classpath/*)
+
+# At the lowest priority, as the emulator can be booting beside this. What the tests say decides below,
+# whatever java exits with.
+# shellcheck disable=SC2046 # One class a word.
+nice -n 19 "$java" @jvm-args -cp "${classpath%:}" org.junit.runner.JUnitCore $(cut -d ' ' -f 1 classes) 2>&1 |
+  tee "$output" || true
+
+# JUnit writes this line only when none failed.
+passed=$(sed -nE 's/^OK \(([0-9]+) tests?\)$/\1/p' "$output")
+if [ "$expected" -eq 0 ] || [ "${passed:-0}" -lt "$expected" ]; then
+  echo "::error title=pinned-tls's tests failed on the JVM::$expected passed for Gradle, and here ${passed:-not all of them}. The lines above say what happened."
+  exit 1
+fi

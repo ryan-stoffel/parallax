@@ -3,9 +3,10 @@ name: Rust cache
 # Saves the Rust caches ci.yml's Rust jobs restore (PLX-961). A PR can read its base
 # branch's caches but not another PR's, so they're saved here, on develop, and ci.yml saves none.
 # rust-cache keeps dependencies only and keys on Cargo.lock, so a push that hits the saved key
-# builds nothing. It also saves the fake-backend plxd, which it builds only when something that goes
-# into it changed, and the mobile app's pnpm store (PLX-1818), the Android build's Gradle and C++
-# caches (PLX-1819), and the Whistle voice model ci.yml and release.yml restore (PLX-1640).
+# builds nothing. It also saves the fake-backend plxd and the mobile app's Android build, each of
+# which it builds only when something that goes into it changed (PLX-1818, PLX-1910), the mobile app's
+# pnpm store, Metro cache, and Gradle's and ccache's caches for that build (PLX-1819), and the Whistle
+# voice model ci.yml and release.yml restore (PLX-1640).
 on:
   push:
     branches: [develop]
@@ -216,8 +217,9 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: node apps/desktop/scripts/voice-assets.mjs
 
-  # The Gradle and C++ caches ci.yml's android job restores (PLX-1819), from the build that job runs. A
-  # push that hits the saved key builds nothing.
+  # What ci.yml's android job restores. For a PR that changes nothing native, the Android build itself
+  # (PLX-1910). For the others, Gradle's and ccache's caches, from the same build (PLX-1819). For both,
+  # Metro's cache. A push that hits all three saved keys builds nothing.
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -229,28 +231,61 @@ jobs:
         with:
           persist-credentials: false
 
-      # The path and key ci.yml restores with. A cache is found only by the same list of paths.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
+      - name: Find the key for this commit's Android build
+        id: key
+        run: |
+          key=$(scripts/ci/android-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      # The paths and keys ci.yml restores with. A cache is found only by the same list of paths. The
+      # first two only look here, and save at the end of the job when they found none.
+      - name: Look for this commit's Android build
+        id: build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: saved-android
+          key: android-build-${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - name: Look for Metro's cache
+        id: metro
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/metro-cache
+          key: metro-android-${{ hashFiles('apps/mobile/pnpm-lock.yaml', 'apps/mobile/metro.config.js', 'apps/mobile/e2e/metro.mjs') }}
+          lookup-only: true
+
+      # Most changes to the build leave this key alone, and it then builds from these caches.
+      - name: Look for Gradle's and ccache's caches, and restore them for a build
+        id: gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
             ~/.cache/ccache
           key: gradle-android-${{ hashFiles('apps/mobile/pnpm-lock.yaml', 'apps/mobile/plugins/withAndroidMinSdk.js', 'apps/mobile/modules/*/android/build.gradle', 'scripts/ci/android-build', 'scripts/ci/android-ccache') }}
-          lookup-only: true
+          lookup-only: ${{ steps.build.outputs.cache-hit == 'true' }}
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.build.outputs.cache-hit != 'true' || steps.gradle.outputs.cache-hit != 'true' || steps.metro.outputs.cache-hit != 'true'
         with:
           node-version-file: apps/desktop/.node-version
 
-      - name: Build
-        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Install pnpm
+        if: steps.build.outputs.cache-hit != 'true' || steps.gradle.outputs.cache-hit != 'true' || steps.metro.outputs.cache-hit != 'true'
+        run: scripts/ci/install-pnpm apps/mobile
+
+      - name: Build the APKs and test pinned-tls on the JVM
+        if: steps.build.outputs.cache-hit != 'true' || steps.gradle.outputs.cache-hit != 'true'
+        run: scripts/ci/android-build
+
+      - name: Fill Metro's cache
+        if: steps.metro.outputs.cache-hit != 'true'
+        working-directory: apps/mobile
         run: |
-          scripts/ci/install-pnpm apps/mobile
-          export JAVA_HOME=$JAVA_HOME_17_X64
-          scripts/ci/android-build
+          pnpm install --frozen-lockfile
+          node e2e/metro.mjs
 
       # Gradle's transforms, such as the libraries it unpacks, are a third of the cache, and a build
       # makes them again in about 20 seconds. `gradlew --stop` returns while Gradle still closes its
@@ -258,7 +293,7 @@ jobs:
       # to exit, for a minute at most. Transforms left behind only make the cache bigger, so they don't
       # fail the job, which would save nothing (PLX-1890).
       - name: Leave out what Gradle can make again
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.gradle.outputs.cache-hit != 'true'
         run: |
           for _ in {1..60}; do
             pgrep -x java > /dev/null || break

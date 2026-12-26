@@ -2,8 +2,8 @@ name: CI
 
 # Pull requests only: develop and main take changes only through PRs that passed these checks, so a
 # push to develop runs just rust-cache.yml, which saves what these jobs restore: the Rust caches, the
-# fake-backend plxd, the mobile app's pnpm store, the Android build's Gradle and C++ caches, and the
-# Whistle voice model.
+# fake-backend plxd, the mobile app's pnpm store and Metro cache, its Android build with Gradle's and
+# ccache's caches, and the Whistle voice model.
 on:
   pull_request:
 
@@ -828,10 +828,11 @@ jobs:
       - name: Install, type check, and test
         run: scripts/ci/check-mobile
 
-  # The mobile app on Android (PLX-1370): its debug APK, pinned-tls's tests on the JVM, and on an
-  # emulator those tests and the real app. Slow, so only when the PR changes the mobile app. A failed
-  # test fails it. The app's drive only reports, as the emulator is too slow to be sure of. The
-  # emulator installs and boots in the background while Gradle builds (PLX-1819).
+  # The mobile app on Android (PLX-1370): pinned-tls's tests on the JVM, and on an emulator those tests
+  # and the real app. Slow, so only when the PR changes the mobile app. A failed test fails it. The
+  # app's drive only reports, as the emulator is too slow to be sure of. The emulator installs and
+  # boots in the background (PLX-1819). A PR that changes nothing native tests develop's APKs: they
+  # hold none of the app's TypeScript, which Metro serves here from the PR (PLX-1910).
   android:
     needs: [changes, plxd]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.mobile == 'true' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
@@ -856,9 +857,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Use JDK 17
-        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -867,6 +865,47 @@ jobs:
 
       - name: Start the emulator in the background
         run: scripts/ci/android-emulator start
+
+      # rust-cache.yml saves what android-build makes from develop, under a key that covers all it's
+      # built from, so a match is what this PR would build (PLX-1910).
+      - name: Find the key for this PR's Android build
+        id: key
+        run: |
+          key=$(scripts/ci/android-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore develop's Android build
+        id: restored
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: saved-android
+          key: android-build-${{ steps.key.outputs.key }}
+
+      # Only an exact match, and only if it's whole: the files android-build listed and no others. For a
+      # key cut short, the cache returns one whose name starts the same, with cache-hit false.
+      - name: Check develop's Android build
+        id: saved
+        env:
+          RESTORED: ${{ steps.restored.outputs.cache-hit }}
+        run: |
+          if [ "$RESTORED" = true ]; then
+            if (cd saved-android && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum | diff SHA256SUMS -); then
+              echo "whole=true" >> "$GITHUB_OUTPUT"
+              echo "develop's Android build is what this PR would build, so this job tests that."
+              exit
+            fi
+            echo "::warning title=develop's Android build is damaged::So this job builds its own, and so will every mobile PR. Delete the cache android-build-${{ steps.key.outputs.key }} and re-run develop's last Rust cache run."
+          fi
+          rm -rf saved-android
+          echo "This job builds the app."
+
+      - name: Test pinned-tls on the JVM
+        if: steps.saved.outputs.whole == 'true'
+        run: scripts/ci/android-jvm-tests
+
+      - name: Start installing the NDK in the background
+        if: steps.saved.outputs.whole != 'true'
+        run: scripts/ci/android-emulator start ndk
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -884,8 +923,18 @@ jobs:
           key: pnpm-mobile-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/pnpm-lock.yaml') }}
           restore-keys: pnpm-mobile-${{ runner.os }}-${{ runner.arch }}-
 
+      # So that Metro transforms only the files this PR changed (PLX-1910). Metro looks a file up by its
+      # contents, but not by the versions of all the packages that transform it, so only a cache made
+      # with the same lockfile will do.
+      - name: Restore Metro's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/metro-cache
+          key: metro-android-${{ hashFiles('apps/mobile/pnpm-lock.yaml', 'apps/mobile/metro.config.js', 'apps/mobile/e2e/metro.mjs') }}
+
       # rust-cache.yml saves these on develop, as a PR can't read another PR's caches (PLX-1819).
       - name: Restore Gradle's and ccache's caches
+        if: steps.saved.outputs.whole != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -899,14 +948,9 @@ jobs:
       - *download-plxd
       - *check-plxd
 
-      - name: Wait for the NDK
-        run: scripts/ci/android-emulator wait ndk
-
       - name: Build the APKs and test pinned-tls on the JVM
+        if: steps.saved.outputs.whole != 'true'
         run: scripts/ci/android-build
-
-      - name: Wait for the emulator
-        run: scripts/ci/android-emulator wait booted
 
       - name: Test on an emulator
         timeout-minutes: 30
@@ -921,6 +965,7 @@ jobs:
           name: android-e2e
           path: |
             ${{ runner.temp }}/android-e2e
+            ${{ runner.temp }}/android-jvm-tests.txt
             apps/mobile/android/pinned-tls/build/reports
             apps/mobile/modules/pinned-tls/android/build/reports
           if-no-files-found: warn
@@ -1163,6 +1208,22 @@ jobs:
           if [ -n "$differ" ]; then
             echo "$differ"
             echo "::error file=.github/workflows/ci.yml::ci.yml and rust-cache.yml must use the same names for each OS's plxd, or PRs stop finding it. This step's log lists the ones that differ."
+            exit 1
+          fi
+
+      # The same for the Android job's caches: with other names, every mobile PR would build the app, or
+      # bundle it from nothing, and none would fail (PLX-1910).
+      - name: Require the same names for the Android job's caches
+        run: |
+          names() {
+            yq -o=json '[.jobs.android.steps[] | select(.uses == "actions/cache*") | .with | {"path": .path, "key": .key}]' ".github/workflows/$1.yml"
+          }
+          if ! jq -e --argjson saved "$(names rust-cache)" '($saved | length == 3) and ($saved - . == [])' <<< "$(names ci)" > /dev/null; then
+            echo "rust-cache.yml saves:"
+            names rust-cache
+            echo "ci.yml restores:"
+            names ci
+            echo "::error file=.github/workflows/ci.yml::ci.yml's android job must restore each cache that rust-cache.yml's saves, by the same path and key. This step's log lists both."
             exit 1
           fi
 

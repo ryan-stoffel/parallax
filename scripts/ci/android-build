@@ -4,7 +4,12 @@ set -euo pipefail
 # The phone app's Android build (PLX-1370), all in one Gradle run (PLX-1819): pinned-tls's tests on
 # the JVM and, for an x86_64 emulator, the app's debug APK and pinned-tls's tests as an APK. The
 # emulator's half is android-e2e. Arguments go to Gradle, such as --profile.
+#
+# It leaves the APKs and what the JVM ran in saved-android, which rust-cache.yml saves on develop, so
+# that a PR that changes nothing native builds none of it (PLX-1910). What this builds from has to be
+# in android-key's list.
 root=$(cd "$(dirname "$0")/../.." && pwd)
+saved=$root/saved-android
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$root/apps/mobile"
@@ -23,6 +28,7 @@ only_downloads_failed() {
 # Over half of the build is C++, which Gradle doesn't cache, so ccache does. It stays off the PATH,
 # where React Native would find it and wrap the app's own files a second time.
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  export JAVA_HOME=$JAVA_HOME_17_X64
   version=4.14.4 sha256=fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
   curl -fsSL --retry 5 --retry-all-errors -o "$work/ccache.tar.xz" \
     "https://github.com/ccache/ccache/releases/download/v$version/ccache-$version-linux-x86_64-musl-static.tar.xz"
@@ -32,10 +38,24 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   export PLX_CCACHE=$work/ccache PLX_CCACHE_SLOTS=$work/slots CCACHE_DIR=$HOME/.cache/ccache
   export CMAKE_C_COMPILER_LAUNCHER=$root/scripts/ci/android-ccache CMAKE_CXX_COMPILER_LAUNCHER=$root/scripts/ci/android-ccache
   "$PLX_CCACHE" --zero-stats
+  "$root/scripts/ci/android-key" --watch
 fi
 
 pnpm install --frozen-lockfile
-CI=1 pnpm exec expo prebuild --platform android --no-install
+
+# This library downloads the C++ of its code highlighting when it's installed. If it can't, it only
+# warns, and the app builds without. That mustn't be saved for every PR to test (PLX-1910).
+highlighting=node_modules/react-native-enriched-markdown
+if [ ! -e "$highlighting/cpp/highlight/vendor/grammars/.stamp" ]; then
+  node "$highlighting/postinstall.mjs"
+  if [ ! -e "$highlighting/cpp/highlight/vendor/grammars/.stamp" ]; then
+    echo "::error title=No code highlighting::react-native-enriched-markdown couldn't download it. The lines above say why."
+    exit 1
+  fi
+fi
+
+CI=1 EXPO_NO_GIT_STATUS=1 pnpm exec expo prebuild --platform android --no-install
+if [ "${GITHUB_ACTIONS:-}" = true ]; then "$root/scripts/ci/android-emulator" wait ndk; fi
 cd android
 
 # The native libraries come first: Gradle otherwise starts their C++ once all the Kotlin is done. In
@@ -44,11 +64,15 @@ cd android
 # connected...AndroidTest: that changes expo-modules-core's flags, so its C++ compiles again.
 gradle=(
   ./gradlew --console=plain --build-cache -PreactNativeArchitectures=x86_64
+  --init-script "$root/scripts/ci/android-jvm-tests.gradle"
   :app:mergeDebugNativeLibs
   :pinned-tls:testDebugUnitTest --rerun
   :app:assembleDebug
   :pinned-tls:assembleDebugAndroidTest
 )
+
+export PLX_JVM_TESTS=$work/jvm-tests
+mkdir "$PLX_JVM_TESTS"
 
 # A download can fail once on a runner (PLX-1774). A failed build or test isn't run again.
 try=1
@@ -68,4 +92,39 @@ done
 
 # The daemons hold gigabytes the emulator and Metro can use.
 ./gradlew --stop
-if [ -n "${PLX_CCACHE:-}" ]; then "$PLX_CCACHE" --show-stats; fi
+if [ -n "${PLX_CCACHE:-}" ]; then
+  "$PLX_CCACHE" --show-stats
+  "$root/scripts/ci/android-key" --check
+fi
+
+# What ci.yml's android job tests, whether from this build or from develop's (PLX-1910).
+pinned_tls=$root/apps/mobile/modules/pinned-tls/android/build
+rm -rf "$saved"
+mkdir -p "$saved/jvm-tests/classpath"
+cp app/build/outputs/apk/debug/app-debug.apk "$saved/app.apk"
+cp "$pinned_tls/outputs/apk/androidTest/debug/pinned-tls-debug-androidTest.apk" "$saved/pinned-tls-tests.apk"
+
+# For the JVM, what android-jvm-tests.gradle wrote down: the class path, copied in its order, as most
+# of it is in Gradle's caches, and the arguments.
+entry=1000
+while IFS= read -r path; do
+  cp -R "$path" "$saved/jvm-tests/classpath/$entry-$(basename "$path")"
+  entry=$((entry + 1))
+done < "$PLX_JVM_TESTS/classpath"
+cp "$PLX_JVM_TESTS/jvm-args" "$saved/jvm-tests/"
+
+# Each class whose tests Gradle ran, and how many ran.
+results=("$pinned_tls"/test-results/testDebugUnitTest/TEST-*.xml)
+awk -F '"' '/^<testsuite name="[^"]+" tests="[0-9]+" skipped="[0-9]+"/ { print $2, $4 - $6 }' "${results[@]}" \
+  > "$saved/jvm-tests/classes"
+if [ "$(wc -l < "$saved/jvm-tests/classes")" -ne "${#results[@]}" ]; then
+  echo "::error title=Can't read the JVM tests' results::Gradle left ${#results[@]} files, and these lines came from them:"
+  cat "$saved/jvm-tests/classes"
+  exit 1
+fi
+
+# ci.yml's android job makes this list again from what it restored, and builds if the two differ.
+(cd "$saved" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$work/SHA256SUMS"
+mv "$work/SHA256SUMS" "$saved/"
+# They run from there too, so that nothing is saved that a PR couldn't run.
+"$root/scripts/ci/android-jvm-tests"

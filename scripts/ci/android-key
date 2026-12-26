@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Prints the key for this commit's Android build (PLX-1910): rust-cache.yml saves what android-build
+# leaves in saved-android under it on develop, and ci.yml looks for it by it. The key covers all that
+# goes into the build: git's ids for the files it's built from, both workflows' android jobs, and the
+# JDK and Android SDK of the runner. So a PR that changes any of them finds nothing saved and builds
+# its own. The ids are those in git's index, so in CI the commit's. It needs yq.
+#
+# A debug APK holds none of the app's TypeScript. Metro serves it while the app runs, so a PR that
+# changes only that is tested whole on develop's APKs.
+#
+# android-build runs `android-key --watch` before a build and `android-key --check` after it, which
+# fails when the build read a file of this repo that the key doesn't cover.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+
+# Raise this so that no build saved before matches.
+version=1
+
+# In apps/mobile everything counts but what's excluded here, so a new kind of file does until someone
+# lists it.
+inputs=(
+  apps/mobile
+  # app.json's icons, and the Node that runs Expo's and React Native's parts of the build.
+  design/icon/masters
+  apps/desktop/.node-version
+  # android-emulator names the NDK and CMake.
+  'scripts/ci/android-*'
+  scripts/ci/install-pnpm
+
+  # What Metro bundles.
+  ':(exclude,glob)apps/mobile/index.ts'
+  ':(exclude,glob)apps/mobile/src/**/*.ts'
+  ':(exclude,glob)apps/mobile/src/**/*.tsx'
+  ':(exclude,glob)apps/mobile/modules/*/index.ts'
+  # iOS alone.
+  ':(exclude,glob)apps/mobile/modules/*/ios/**'
+  ':(exclude,glob)apps/mobile/plugins/notification-service/**'
+  ':(exclude,glob)apps/mobile/plugins/thread-widget/**'
+  # Tests that aren't built, and docs.
+  ':(exclude,glob)apps/mobile/e2e/**'
+  ':(exclude,glob)apps/mobile/modules/*/test/**'
+  ':(exclude,glob)apps/mobile/store/**'
+  ':(exclude,glob)apps/mobile/**/*.md'
+)
+
+fail() {
+  echo "::error::android-key: $*" >&2
+  exit 1
+}
+
+if [ "${1:-}" = --watch ]; then
+  # Linux notes when a file is read only if it has changed since the last read, so this makes every
+  # read look long ago. Git reads each file again after this if asked for a status, so don't ask.
+  git ls-files -z | xargs -0 touch -c -a -d @0 --
+  exit
+fi
+
+if [ "${1:-}" = --check ]; then
+  read=$(git ls-files -z | xargs -0 stat -c '%X %n' -- | sed -n 's/^[1-9][0-9]* //p' | sort)
+  # A disk that doesn't note reads would pass otherwise.
+  grep -qx apps/mobile/app.json <<< "$read" ||
+    fail "can't tell what the build read: it must have read apps/mobile/app.json, and that shows as unread"
+  missed=$(comm -23 <(echo "$read") <(git ls-files -- "${inputs[@]}" | sort))
+  if [ -n "$missed" ]; then
+    fail "the Android build reads files its key doesn't cover, so a PR that changes only those would" \
+      "test an old build. Add them to inputs here, or take them off its excluded ones:" \
+      "${missed//$'\n'/ }"
+  fi
+  echo "The key covers all $(wc -l <<< "$read" | tr -d ' ') files of this repo that the Android build read."
+  exit
+fi
+
+# The env a workflow's android job builds with, at any level, and its command.
+build() {
+  yq -o=json -I=0 '[.env, (.jobs.android.env | del(.PLXD_OS)), (.jobs.android.steps[] |
+    select(.run == "*scripts/ci/android-build*") | (.env, .run))] | sort_keys(..)' ".github/workflows/$1.yml"
+}
+build=$(build ci)
+[[ $build == *scripts/ci/android-build* ]] || fail "ci.yml's android job doesn't run android-build"
+[ "$build" = "$(build rust-cache)" ] ||
+  fail "the android jobs in ci.yml and rust-cache.yml build differently, so no PR could reuse develop's"
+
+# Both jobs whole, as in plxd-key: develop's build would hide a step that a PR broke.
+jobs=$(yq -o=json -I=0 '[.env, .defaults, .jobs.android] | sort_keys(..)' \
+  .github/workflows/ci.yml .github/workflows/rust-cache.yml)
+
+files=$(git ls-files -s -- "${inputs[@]}")
+[[ $files == *$'\t'apps/mobile/app.json* ]] || fail "git lists no apps/mobile/app.json"
+
+# The JDK, and the SDK's platforms and build tools, come with the runner's image.
+tools=$(cat "${JAVA_HOME_17_X64:?}/release" "${ANDROID_HOME:?}"/{build-tools,platforms}/*/source.properties) ||
+  fail "can't read the versions of the JDK in $JAVA_HOME_17_X64 or the SDK in $ANDROID_HOME"
+
+# Logged, to tell what made two keys differ.
+printf '%s\n' "$version" "$jobs" "$files" "$tools" >&2
+printf '%s\n' "$version" "$jobs" "$files" "$tools" | git hash-object --stdin

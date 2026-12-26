@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# An Android emulator that installs and boots in the background while Gradle builds (PLX-1819), and
-# the NDK and CMake that build needs, which Gradle would otherwise stop to download.
+# An Android emulator that installs and boots in the background while the rest gets ready (PLX-1819),
+# and the NDK and CMake that a build needs, which Gradle would otherwise stop to download.
 #
-#   android-emulator start         returns at once
-#   android-emulator wait ndk      waits for the NDK and CMake
+#   android-emulator start         installs an emulator and boots it, and returns at once
+#   android-emulator start ndk     installs the NDK and CMake, and returns at once
 #   android-emulator wait booted   waits for the emulator
+#   android-emulator wait ndk      waits for the NDK and CMake
 #
-# A wait prints what it waited for's log. It fails, with both logs, as soon as either part has.
+# A wait prints what it waited for's log. It fails, with every log, as soon as either part has. It
+# returns at once when that part wasn't started here.
 state=${RUNNER_TEMP:-/tmp}/android-emulator
 image='system-images;android-34;google_apis;x86_64'
 # What Expo and the Android Gradle plugin name. If they move on, Gradle still installs its own.
@@ -38,24 +40,68 @@ native_tools() {
   say "installed the NDK and CMake"
 }
 
+# Unpacks one zip of Google's while it downloads. sdkmanager downloads it, checks it, unpacks it, and
+# moves it, one after the other and one package at a time, which took 40 seconds (PLX-1910). jar can
+# read a zip from a pipe, which unzip can't. It leaves the end of the zip, which cat takes. A download
+# that breaks off or slows to a crawl fails this, and can't be resumed.
+unpack() {
+  local zip=$1 sha1=$2 to=$3 pipe=$state/${1##*/}
+  mkdir -p "$to" && mkfifo "$pipe" || return 1
+  sha1sum < "$pipe" > "$pipe.sha1" &
+  curl -fsSL --connect-timeout 10 --speed-limit 1000000 --speed-time 15 \
+    "https://dl.google.com/android/repository/$zip" | tee "$pipe" |
+    (cd "$to" && "$JAVA_HOME_17_X64/bin/jar" x && cat > /dev/null) || return 1
+  wait $! && grep -q "^$sha1 " "$pipe.sha1" || return 1
+  say "unpacked ${1##*/}"
+}
+
+# The same two packages as sdkmanager's, by the names and checksums in Google's own lists:
+# https://dl.google.com/android/repository/repository2-3.xml and .../sys-img/google_apis/sys-img2-3.xml
+unpack_emulator() {
+  local emulator unpacked=
+  rm -rf "$ANDROID_HOME/emulator"
+  unpack emulator-linux_x64-16970787.zip 5f7314368fc6c05c937f6991bb4106214dc389e7 "$ANDROID_HOME" &
+  emulator=$!
+  unpack sys-img/google_apis/x86_64-34_r14.zip e0f6c9a0691aa27bd597d0deb1bcfdc943ac8ca7 \
+    "$ANDROID_HOME/system-images/android-34/google_apis" && unpacked=image
+  # jar leaves out which files are programs.
+  wait "$emulator" && [ "$unpacked" = image ] && chmod -R u+x "$ANDROID_HOME/emulator"
+}
+
+create_avd() { echo no | avdmanager create avd --force --name test --package "$image"; }
+
 # Every adb call has a limit, as one with none can hang.
-device() { timeout 30 adb -s emulator-5554 shell "$@"; }
+device() { timeout 30 adb -s emulator-5554 "$@"; }
+
+# android-e2e needs root to block an address. adbd restarts for it, which takes seconds, and once
+# failed a run right after a boot. So it's while the device still boots (PLX-1910).
+become_root() {
+  timeout 300 adb -s emulator-5554 wait-for-device
+  device root
+  timeout 60 adb -s emulator-5554 wait-for-device
+  say "adb is up, as root"
+}
 
 boot() {
-  local emulator deadline scale
-  install emulator "$image"
-  say "installed the emulator"
-
+  local emulator root deadline
   export ANDROID_AVD_HOME=$HOME/.android/avd
   mkdir -p "$ANDROID_AVD_HOME"
-  echo no | avdmanager create avd --force --name test --package "$image"
+  if ! unpack_emulator || ! create_avd; then
+    say "that didn't work, so sdkmanager installs them"
+    rm -rf "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-34/google_apis"
+    install emulator "$image"
+    create_avd
+  fi
   printf '%s\n' hw.cpu.ncore=4 hw.ramSize=4096M disk.dataPartition.size=6G >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+  say "installed the emulator"
   "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-window -skin 412x892 \
     -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-metrics &
   emulator=$!
+  become_root &
+  root=$!
 
   deadline=$((SECONDS + 600))
-  until [ "$(device getprop sys.boot_completed 2> /dev/null)" = 1 ]; do
+  until [ "$(device shell getprop sys.boot_completed 2> /dev/null)" = 1 ]; do
     if ! kill -0 "$emulator" 2> /dev/null && ! pgrep qemu-system > /dev/null; then
       say "the emulator ended before it booted"
       return 1
@@ -64,36 +110,39 @@ boot() {
       say "the emulator didn't boot in 10 minutes"
       return 1
     fi
-    sleep 2
+    sleep 1
   done
-  device input keyevent 82
-  for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
-    device settings put global "$scale" 0.0
-  done
+  wait "$root" || say "adb isn't root yet, so android-e2e tries again"
+  device shell "input keyevent 82
+    settings put global window_animation_scale 0.0
+    settings put global transition_animation_scale 0.0
+    settings put global animator_duration_scale 0.0"
   say "booted"
 }
 
-# Runs a function in the background, and leaves a file named for the part when it's done.
+# Runs a function in the background. Its log is there from the start, and <part>.done or <part>.failed
+# at the end.
 part() {
   local name=$1 run=$2
+  mkdir -p "$state"
+  rm -f "$state/$name".*
+  touch "$state/$name.log"
   (
-    trap '[ -e "$state/$name" ] || touch "$state/failed"' EXIT
+    trap '[ -e "$state/$name.done" ] || touch "$state/$name.failed"' EXIT
     "$run"
-    touch "$state/$name"
+    touch "$state/$name.done"
   ) > "$state/$name.log" 2>&1 < /dev/null &
 }
 
 case "${1:-} ${2:-}" in
-  "start ")
+  "start " | "start ndk")
     export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-    rm -rf "$state"
-    mkdir -p "$state"
-    part ndk native_tools
-    part booted boot
+    if [ "${2:-}" = ndk ]; then part ndk native_tools; else part booted boot; fi
     ;;
   "wait ndk" | "wait booted")
-    until [ -e "$state/$2" ]; do
-      if [ -e "$state/failed" ] || [ "$SECONDS" -gt 900 ]; then
+    [ -e "$state/$2.log" ] || exit 0
+    until [ -e "$state/$2.done" ]; do
+      if compgen -G "$state/*.failed" > /dev/null || [ "$SECONDS" -gt 900 ]; then
         tail -n +1 "$state"/*.log
         echo "::error title=No emulator::The emulator or the NDK isn't ready after ${SECONDS}s. Their logs are above."
         exit 1
@@ -104,7 +153,7 @@ case "${1:-} ${2:-}" in
     echo "waited ${SECONDS}s"
     ;;
   *)
-    echo "usage: android-emulator start | wait ndk | wait booted" >&2
+    echo "usage: android-emulator start [ndk] | wait ndk | wait booted" >&2
     exit 2
     ;;
 esac

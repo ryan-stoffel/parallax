@@ -10,6 +10,9 @@ node_modules/
 apps/desktop/dist/
 apps/desktop/release/
 
+# The phone app's Android build, for its tests (scripts/ci/android-build)
+saved-android/
+
 # The hosted browser client's builds (0108)
 web/dist/
 web/dist-staging/

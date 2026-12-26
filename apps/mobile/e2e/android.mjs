@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// The phone app on an Android emulator (PLX-1370), run by scripts/ci/android-e2e once the APKs are
-// built and an emulator is up. It starts two fake-backend plxds, Parallax Relay under `wrangler
-// dev`, and a stand-in for Clerk, all on this machine, which the emulator reaches at 10.0.2.2. Then:
+// The phone app on an Android emulator (PLX-1370), run by scripts/ci/android-e2e on the APKs in
+// saved-android. It starts two fake-backend plxds, Parallax Relay under `wrangler dev`, and a stand-in
+// for Clerk, all on this machine, which the emulator reaches at 10.0.2.2. In CI the emulator still
+// boots meanwhile, and this waits for it (PLX-1910). Then:
 //
 // - pinned-tls's tests run on the emulator, against both a stand-in and a real plxd.
 // - The real app, on a Metro bundle naming those stand-ins, signs in and sets up `relay-box`, an
@@ -22,13 +23,14 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { APP, startMetro } from "./metro.mjs";
 
 const mobile = dirname(dirname(fileURLToPath(import.meta.url)));
 const relayDir = join(mobile, "../../relay");
+const built = join(mobile, "../../saved-android");
 const out = process.env.ANDROID_E2E_OUT ?? join(mobile, "e2e/out");
 mkdirSync(out, { recursive: true });
 const scratch = mkdtempSync(join(tmpdir(), "plx-android-e2e-"));
-const APP = "dev.parallax.mobile";
 const RUNNER = "10.0.2.2";
 const plxd = process.env.PLXD_PATH;
 if (!plxd) throw new Error("PLXD_PATH must name a plxd built with the fake backend");
@@ -42,6 +44,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const adbWithin = (timeout, ...args) =>
   execFileSync("adb", args, { maxBuffer: 64 << 20, timeout, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"] });
 const adb = (...args) => adbWithin(30_000, ...args);
+/** The same for a slow call, without blocking this process, whose connections to plxd need their heartbeats. */
+const adbMeanwhile = (timeout, ...args) =>
+  promisify(execFile)("adb", args, { maxBuffer: 64 << 20, timeout, killSignal: "SIGKILL" });
 const cleanups = [];
 
 /** The app, the browser, or whatever else has the screen, for a failure to name. */
@@ -113,39 +118,16 @@ const clerk = createServer((request, response) => {
 await new Promise((resolve) => clerk.listen(clerkPort, "127.0.0.1", resolve));
 cleanups.push(() => clerk.close());
 
-// --- Metro, on a bundle naming the stand-ins. It starts here, and makes that bundle while the pin
-// tests run, as the app would wait half a minute for it (PLX-1819). At the lowest priority, so it
-// takes only what the emulator leaves.
+// --- Metro, on a bundle naming the stand-ins.
 
 const relayPort = await freePort();
-const metro = spawn("nice", ["-n", "19", "pnpm", "exec", "expo", "start", "--port", "8081"], {
-  cwd: mobile,
-  stdio: "inherit",
-  detached: true,
-  env: {
-    ...process.env,
-    CI: "1",
-    EXPO_NO_TELEMETRY: "1",
-    EXPO_PUBLIC_RELAY_URL: `http://${RUNNER}:${relayPort}`,
-    EXPO_PUBLIC_CLERK_API: `http://${RUNNER}:${clerkPort}`,
-  },
+const { bundle, stop: stopMetro } = startMetro({
+  EXPO_PUBLIC_RELAY_URL: `http://${RUNNER}:${relayPort}`,
+  EXPO_PUBLIC_CLERK_API: `http://${RUNNER}:${clerkPort}`,
 });
-cleanups.push(() => process.kill(-metro.pid, "SIGTERM"));
-const bundle = (async () => {
-  await until("Metro", async () => {
-    const answer = await fetch("http://127.0.0.1:8081/status", { signal: AbortSignal.timeout(5000) }).catch(() => null);
-    return (await answer?.text())?.includes("packager-status:running");
-  }, 120_000);
-  // What the app will ask for: React Native's DevServerHelper writes this query.
-  const answer = await fetch(
-    `http://127.0.0.1:8081/.expo/.virtual-metro-entry.bundle?platform=android&dev=true&lazy=true&minify=false&app=${APP}&modulesOnly=false&runModule=true`,
-    { signal: AbortSignal.timeout(5 * 60_000) },
-  );
-  const body = await answer.text();
-  if (!answer.ok) throw new Error(`Metro couldn't bundle the app: ${body.slice(0, 2000)}`);
-  log("the app's bundle is ready");
-})();
-bundle.catch(() => {}); // The app's drive waits for it, and reports this then.
+cleanups.push(stopMetro);
+// The app's drive waits for it, and reports a failure then.
+bundle.then(() => log("the app's bundle is ready"), () => {});
 
 // --- Parallax Relay under `wrangler dev`, as relay/scripts/e2e.mjs runs it, trusting that key.
 
@@ -226,22 +208,30 @@ async function computer(name, relay) {
 
 // --- Driving the emulator.
 
+/** How often the drive read the screen, and how long that took. */
+const reads = { count: 0, ms: 0 };
+
+/** Waits for the emulator scripts/ci/android-emulator started. Without one, as in a local run, it's up already. */
+function emulator() {
+  log("waiting for the emulator");
+  return new Promise((resolve, reject) => {
+    spawn(join(mobile, "../../scripts/ci/android-emulator"), ["wait", "booted"], { stdio: ["ignore", "inherit", "inherit"] })
+      .on("error", reject)
+      .on("exit", (code) => (code === 0 ? resolve() : reject(new Error("the emulator didn't boot"))));
+  });
+}
+
 /**
- * Runs pinned-tls's tests on the emulator, from the APK android-build made, with `values` as their
- * arguments. Anything but every test passing fails this: a skipped one never reached plxd. It doesn't
- * block this process, whose connections to plxd need their heartbeats.
+ * Runs pinned-tls's tests on the emulator with `values` as their arguments. Anything but every test
+ * passing fails this: a skipped one never reached plxd.
  */
 async function pinTests(values) {
-  const built = "modules/pinned-tls/android/build/outputs/apk/androidTest/debug/pinned-tls-debug-androidTest.apk";
-  log("installing pinned-tls's tests");
-  adbWithin(3 * 60_000, "install", "-r", "-t", join(mobile, built));
   log("running pinned-tls's tests");
-  const { stdout = "" } = await promisify(execFile)(
-    "adb",
-    ["shell", "am", "instrument", "-w", "-r",
-      ...Object.entries(values).flatMap(([name, value]) => ["-e", name, String(value)]),
-      "dev.parallax.pinnedtls.test/androidx.test.runner.AndroidJUnitRunner"],
-    { timeout: 5 * 60_000, killSignal: "SIGKILL", maxBuffer: 64 << 20 },
+  const { stdout = "" } = await adbMeanwhile(
+    5 * 60_000,
+    "shell", "am", "instrument", "-w", "-r",
+    ...Object.entries(values).flatMap(([name, value]) => ["-e", name, String(value)]),
+    "dev.parallax.pinnedtls.test/androidx.test.runner.AndroidJUnitRunner",
   ).catch((e) => e); // Out of time or ended early, it has what the tests said until then.
   writeFileSync(join(out, "pin-tests.txt"), stdout);
   const total = Number(stdout.match(/^INSTRUMENTATION_STATUS: numtests=(\d+)/m)?.[1] ?? 0);
@@ -257,9 +247,18 @@ async function pinTests(values) {
 /**
  * The screen's elements now: each one's text, description, whether it's a text field, and its center.
  * An empty field reports its placeholder as its text, so `label` alone can hide what it's labelled.
+ * It takes 2 seconds, as uiautomator waits for a second in which nothing changes, so the drive gets as
+ * much as it can from each (PLX-1910).
  */
 function screen() {
-  const xml = adbWithin(20_000, "exec-out", "uiautomator", "dump", "/dev/tty").toString();
+  reads.count++;
+  const asked = Date.now();
+  let xml;
+  try {
+    xml = adbWithin(20_000, "exec-out", "uiautomator", "dump", "/dev/tty").toString();
+  } finally {
+    reads.ms += Date.now() - asked;
+  }
   return [...xml.matchAll(/<node [^>]*?>/g)].map(([node]) => {
     const attribute = (name) => node.match(new RegExp(` ${name}="([^"]*)"`))?.[1] ?? "";
     const [, x1, y1, x2, y2] = attribute("bounds").match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/) ?? [];
@@ -278,18 +277,35 @@ function screen() {
 const shot = (name) => writeFileSync(join(out, `${name}.png`), adb("exec-out", "screencap", "-p"));
 
 /**
- * Waits for an element whose label is `wanted` or matches it, and returns it, tapping any of
- * `dismiss` it sees meanwhile. With `field`, only a text field counts, as a dialog's title can share
- * its field's label. With `toast`, it closes a warning toast first, once.
+ * A text field labelled `label`, with `text` in it if that's given. Only a text field, as a dialog's
+ * title can share its field's label.
  */
-async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [], field = false, toast = false } = {}) {
-  const matches = (element) =>
-    (!field || element.field) &&
-    [element.label, element.description].some((label) =>
-      typeof wanted === "string" ? label === wanted : wanted.test(label),
-    );
-  log(`waiting for ${wanted} on screen, up to ${timeoutMs / 1000}s`);
+const field = (label, text) =>
+  Object.assign(
+    (element) =>
+      element.field &&
+      (element.description === label || (text === undefined && element.label === label)) &&
+      (text === undefined || element.label === text),
+    { toString: () => (text === undefined ? `the field ${label}` : `${text} in the field ${label}`) },
+  );
+
+/** Whether an element is what a drive's step wants: a label, a pattern for one, or a `field`. */
+const matches = (wanted, element) =>
+  typeof wanted === "function"
+    ? wanted(element)
+    : [element.label, element.description].some((label) =>
+        typeof wanted === "string" ? label === wanted : wanted.test(label),
+      );
+
+/**
+ * Waits until one read of the screen has everything in `wanted`, and returns those elements, tapping
+ * any of `dismiss` it sees meanwhile. It closes a warning toast first, once, as that covers what's next
+ * to be tapped.
+ */
+async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [] } = {}) {
+  log(`waiting for ${wanted.join(" and ")} on screen, up to ${timeoutMs / 1000}s`);
   const deadline = Date.now() + timeoutMs;
+  let toast = true;
   let last = [];
   let problem;
   for (;;) {
@@ -300,8 +316,8 @@ async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [], field = false
         toast = false;
         continue;
       }
-      const found = last.find(matches);
-      if (found) return found;
+      const found = wanted.map((one) => last.find((element) => matches(one, element)));
+      if (found.every(Boolean)) return found;
       // A busy emulator can leave a system "isn't responding" dialog over everything. Wait leaves another
       // app's window stuck, and the dialog comes back.
       const stuck = last.find((element) => element.label.endsWith("isn't responding"));
@@ -320,7 +336,7 @@ async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [], field = false
     }
     if (Date.now() > deadline)
       throw new Error(
-        `no ${wanted} on screen after ${timeoutMs / 1000}s. In front: ${focused()}. Last read${problem ? ` failed: ${problem}` : ""}: ${last.map((e) => e.label).filter(Boolean).join(" | ")}`,
+        `no ${wanted.join(" and ")} on screen after ${timeoutMs / 1000}s. In front: ${focused()}. Last read${problem ? ` failed: ${problem}` : ""}: ${last.map((e) => e.label).filter(Boolean).join(" | ")}`,
       );
     await sleep(1000);
   }
@@ -346,10 +362,9 @@ function closeToast(elements) {
   return Boolean(toast);
 }
 
-/** Taps an element, off the same read of the screen that finds it, as each takes the emulator 2 seconds. */
-async function tap(wanted, options) {
-  const { x, y } = await waitFor(wanted, { ...options, toast: true });
-  log(`tapping ${wanted}`);
+/** Taps an element where the last read of the screen had it. */
+function tap({ label, description, x, y }) {
+  log(`tapping ${description || label}`);
   adb("shell", "input", "tap", String(x), String(y));
 }
 
@@ -357,10 +372,13 @@ async function tap(wanted, options) {
  * Waits until `box` has a session named for this phone, which only reaching it can make. The app's
  * own refusal, a notice gone in 5 seconds, fails this at once with its words.
  */
-const phoneSession = (box) =>
-  until(`${box.name} to report this phone's session`, async () => {
+async function phoneSession(box) {
+  const tapped = Date.now();
+  await until(`${box.name} to report this phone's session`, async () => {
     const { sessions } = await box.call("remote/sessions");
     if (sessions.some((session) => session.name === "Android phone")) return true;
+    // It's mostly there within this time, and reading the screen would take longer.
+    if (Date.now() - tapped < 1500) return false;
     const elements = readScreen();
     const refusal = elements.findIndex((element) => /^(Couldn't|Parallax couldn't)/.test(element.label));
     if (refusal >= 0) {
@@ -369,21 +387,42 @@ const phoneSession = (box) =>
     }
     return false;
   }, 120_000);
+}
 
 /**
- * Replaces what's in the field labelled `label` with `text`, waits to see it in that field, then puts
- * the keyboard away, as it covers the rest of the form and takes taps meant for what's under it.
+ * Replaces what's in `element`, the field labelled `label`, with `text`, then puts the keyboard away, as
+ * it covers the rest of the form and takes taps meant for what's under it. Returns `next`, once one read
+ * of the screen has both that and the text in that field.
  */
-async function type(label, text) {
-  await tap(label, { field: true });
+async function type(label, element, text, next) {
+  tap(element);
   await sleep(500);
   adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", ...Array(40).fill("KEYCODE_DEL"));
   adb("shell", "input", "text", text);
-  await until(`${text} in the field ${label}`, () =>
-    readScreen().some((element) => element.field && element.description === label && element.label === text),
-  15_000);
   adb("shell", "input", "keyevent", "KEYCODE_ESCAPE");
-  await sleep(500);
+  const [, found] = await waitFor([field(label, text), next], { timeoutMs: 15_000 });
+  return found;
+}
+
+/**
+ * Installs the app and gets the emulator ready for its drive. It runs beside pinned-tls's tests, which
+ * leave the emulator mostly idle (PLX-1910).
+ */
+async function installApp() {
+  log("installing the app");
+  await adbMeanwhile(3 * 60_000, "install", "-r", join(built, "app.apk"));
+  adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS");
+  adb("reverse", "tcp:8081", "tcp:8081");
+  // Past Chrome's first-run pages, for the sign-in's Custom Tab.
+  adb("shell", "am", "set-debug-app", "--persistent", "com.android.chrome");
+  adb("shell", "echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line");
+
+  // relay-box's LAN address is this machine's own, which the emulator could reach. Only the relay
+  // is left once it can't. 10.0.2.2, where lan-box and the relay are, stays open.
+  for (const address of Object.values(networkInterfaces()).flat())
+    if (address?.family === "IPv4" && !address.internal)
+      adb("shell", "iptables", "-A", "OUTPUT", "-d", address.address, "-j", "REJECT");
+  log("installed the app");
 }
 
 // The pin tests' failure fails the job. The app's, past them, leaves ui-drive-failed.txt for the CI step
@@ -402,9 +441,21 @@ const watchdog = setTimeout(() => {
 try {
   const relayBox = await computer("relay-box", true);
   const lanBox = await computer("lan-box", false);
+  await emulator();
 
   // An unresponsive app is closed, not asked about in a dialog that takes every tap.
   adb("shell", "settings", "put", "global", "hide_error_dialogs", "1");
+  // Root, to block an address below. CI's emulator has it already. adbd restarts for it.
+  if (adb("shell", "id", "-u").toString().trim() !== "0") {
+    adb("root");
+    await sleep(3000);
+    adb("wait-for-device");
+  }
+
+  log("installing pinned-tls's tests");
+  adbWithin(3 * 60_000, "install", "-r", "-t", join(built, "pinned-tls-tests.apk"));
+  const installed = installApp();
+  installed.catch(() => {}); // The drive waits for it, and reports a failure then.
 
   // The pin check on the emulator's own TLS, Conscrypt as a phone has, not the JVM's.
   await pinTests({
@@ -415,33 +466,17 @@ try {
   });
 
   phase = "app";
-  log("installing the app");
-  adbWithin(3 * 60_000, "install", "-r", join(mobile, "android/app/build/outputs/apk/debug/app-debug.apk"));
-  adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS");
-  adb("reverse", "tcp:8081", "tcp:8081");
-  // Past Chrome's first-run pages, for the sign-in's Custom Tab.
-  adb("shell", "am", "set-debug-app", "--persistent", "com.android.chrome");
-  adb("shell", "echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line");
-
-  // relay-box's LAN address is this machine's own, which the emulator could reach. Only the relay
-  // is left once it can't. 10.0.2.2, where lan-box and the relay are, stays open.
-  adb("root");
-  await sleep(3000);
-  adb("wait-for-device");
-  for (const address of Object.values(networkInterfaces()).flat())
-    if (address?.family === "IPv4" && !address.internal)
-      adb("shell", "iptables", "-A", "OUTPUT", "-d", address.address, "-j", "REJECT");
-
+  await installed;
   // An app that starts before Metro answers looks for a bundle in its assets, and a debug APK has none.
   await bundle;
 
   // The launcher can be stuck from a slow boot, with its dialog up from before the setting above.
   adb("shell", "am", "force-stop", "com.google.android.apps.nexuslauncher");
   adb("shell", "am", "start", "-n", `${APP}/.MainActivity`);
-  await waitFor("Sign in", { timeoutMs: 300_000 });
+  const [signIn] = await waitFor(["Sign in"], { timeoutMs: 300_000 });
   shot("1-sign-in");
-  await tap("Sign in");
-  await waitFor("Your computers", {
+  tap(signIn);
+  const [, pairOne] = await waitFor(["Your computers", /^Pair a computer on this/], {
     timeoutMs: 120_000,
     dismiss: ["Use without an account", "No thanks", "Accept & continue", "Got it"],
   });
@@ -450,29 +485,30 @@ try {
   // code. When the phone's look ends, one computer found fills the address: its real one, which is
   // blocked here, so 10.0.2.2 replaces it.
   const { code: pairing } = await lanBox.call("remote/pair");
-  await tap(/^Pair a computer on this/);
-  await waitFor("Look again");
+  tap(pairOne);
+  const [, address] = await waitFor(["Look again", field("Address")]);
   shot("2-found-on-this-network");
-  await type("Address", `${RUNNER}:${lanBox.port}`);
-  await type("Code", pairing.replaceAll("-", ""));
+  const pairingCode = await type("Address", address, `${RUNNER}:${lanBox.port}`, field("Code"));
+  const pair = await type("Code", pairingCode, pairing.replaceAll("-", ""), "Pair");
   shot("3-pair-lan-box");
-  await tap("Pair");
+  tap(pair);
   await phoneSession(lanBox);
   log("the LAN path reached lan-box");
-  await waitFor("lan-box");
-  shot("4-lan-box-paired");
 
   // An account computer: the code its Settings or `plx connect` shows, typed here, through the relay.
-  await waitFor("relay-box");
+  const [, , enterCode] = await waitFor(["lan-box", "relay-box", "Enter a code from plx connect"]);
+  shot("4-lan-box-paired");
   const { code } = await relayBox.call("access/setupCode");
-  await tap("Enter a code from plx connect");
-  await type("Set up relay-box", code);
+  tap(enterCode);
+  const [setupCode] = await waitFor([field("Set up relay-box")]);
+  const setUp = await type("Set up relay-box", setupCode, code, "Set Up");
   shot("5-setup-code");
-  await tap("Set Up");
+  tap(setUp);
   await phoneSession(relayBox);
   log("the relay path reached relay-box");
-  await waitFor("Ready");
+  await waitFor(["Ready"]);
   shot("6-relay-box-ready");
+  log(`read the screen ${reads.count} times, in ${Math.round(reads.ms / 1000)}s`);
 } catch (e) {
   failure = e;
 } finally {
