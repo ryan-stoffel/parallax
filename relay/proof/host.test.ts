@@ -112,3 +112,43 @@ it("answers plxd's join or fin of a stream that already ended with fin", async (
     expect(JSON.parse(await f.carrier.next() as string)).toEqual(fin);
   } finally { await closeThenUnregister(f); }
 });
+// The native proof reads these before its clients and once they're gone (PLX-1886).
+it("counts what it holds for a client, and is back where it was once the client is gone", async () => {
+  const f = await fixture();
+  try {
+    const held = async () => (await f.stub.proofCarrier(f.user)).held;
+    const before = await held();
+    const response = socket(`/v1/hosts/${f.host.id}/proof-connect`, {authorization:`Bearer ${f.token}`});
+    const message = JSON.parse(await f.control.next() as string);
+    const client = opened(await response);
+    const open = {...before, streams:1, "carrier streams":1, "carrier sockets":1};
+    expect(await held()).toEqual({...open, "carrier joins awaited":1});
+    f.carrier.ws.send(JSON.stringify({t:"join",id:message.stream,token:message.token}));
+    expect(await client.next()).toBe("ready");
+    expect(await held()).toEqual(open);
+    client.ws.close();
+    await client.closed;
+    await expect.poll(held).toEqual(before);
+  } finally { await closeThenUnregister(f); }
+});
+// The native proof paces its clients by these, so a client that opens two streams, as each candidate
+// did before PLX-1605, counts twice (PLX-1886).
+it("counts opens on both routes, spares, and refusals as the relay's limiter does", async () => {
+  const f = await fixture();
+  try {
+    const limits = async () => (await f.stub.proofCarrier(f.user)).limits;
+    const before = await limits();
+    expect(before).toEqual({register:{all:1, fullest:1, limit:10}, hostConnect:{all:1, fullest:1, limit:12}});
+    const response = socket(`/v1/hosts/${f.host.id}/proof-connect`, {authorization:`Bearer ${f.token}`});
+    await f.control.next();
+    opened(await response).ws.close();
+    expect(await f.stub.open(f.user)).toHaveProperty("stream");
+    expect(await f.stub.open("another user")).toHaveProperty("status", 404);
+    expect(await limits()).toEqual({...before, opens:{all:2, fullest:2, limit:30}});
+    f.control.ws.send(JSON.stringify({t:"spare"}));
+    await expect.poll(async () => (await limits())?.spares).toEqual({all:1, fullest:1, limit:30});
+    for (let n = 3; n <= 30; n++) expect(await f.stub.ticket(f.user)).toHaveProperty("ticket");
+    expect(await f.stub.ticket(f.user)).toHaveProperty("status", 429);
+    expect((await limits())?.opens).toEqual({all:31, fullest:31, limit:30});
+  } finally { await closeThenUnregister(f); }
+});

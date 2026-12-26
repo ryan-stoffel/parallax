@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { expect, test } from "vite-plus/test";
 
-import { alive, close, quit } from "../e2e/launch";
+import { alive, close, closeNotices, quit } from "../e2e/launch";
 import { specs } from "../e2e/shards";
 
 // Not in e2e/, where Playwright would take this file for one of its tests.
@@ -61,4 +61,21 @@ test("an app that won't quit for its own test is killed too", async () => {
 test("no spec quits its app without that limit", () => {
   const read = (spec) => readFileSync(path.join(import.meta.dirname, "../e2e", spec), "utf8");
   expect(specs().filter((spec) => read(spec).includes("app.close("))).toEqual([]);
+});
+
+/** A page with a notice of each of these roles, and as much of Playwright as closeNotices uses. */
+const showing = (notices, role) => {
+  const found = () => notices.filter((n) => !role || n === role);
+  return {
+    getByRole: (next) => showing(notices, ["alert", "status"].includes(next) ? next : role),
+    count: async () => found().length,
+    first: () => ({ click: async () => notices.splice(notices.indexOf(found()[0]), 1) }),
+  };
+};
+
+// An error in the way has to block the next click, so that its test fails (PLX-1890).
+test("closing the notices leaves an error up", async () => {
+  const notices = ["status", "alert", "status"];
+  await closeNotices(showing(notices));
+  expect(notices).toEqual(["alert"]);
 });

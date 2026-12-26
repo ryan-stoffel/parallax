@@ -288,10 +288,11 @@ jobs:
           node e2e/metro.mjs
 
       # Gradle's transforms, such as the libraries it unpacks, are a third of the cache, and a build
-      # makes them again in about 20 seconds. `gradlew --stop` returns while Gradle still closes its
-      # caches. It writes to them then, which made this rm fail and could spoil the save, so wait for it
-      # to exit, for a minute at most. Transforms left behind only make the cache bigger, so they don't
-      # fail the job, which would save nothing (PLX-1890).
+      # makes them again in about 20 seconds. `gradlew --stop` returns while Gradle still writes to its
+      # caches, which could spoil the save, so wait for it to exit, for a minute at most. Then move the
+      # transforms out of the cached paths: a delete can stop halfway, and every build that restores
+      # half a transform fails. Any that can't be moved stay whole and only make the cache bigger, so
+      # they don't fail the job, which would save nothing (PLX-1890).
       - name: Leave out what Gradle can make again
         if: steps.gradle.outputs.cache-hit != 'true'
         run: |
@@ -299,5 +300,7 @@ jobs:
             pgrep -x java > /dev/null || break
             sleep 1
           done
-          rm -rf ~/.gradle/caches/*/transforms ||
-            echo "::warning title=A bigger Android cache::Some of Gradle's transforms couldn't be deleted, so they are saved too."
+          for transforms in ~/.gradle/caches/*/transforms; do
+            mv "$transforms" "$(mktemp -d ~/.gradle/left-out.XXXXXX)" ||
+              echo "::warning title=A bigger Android cache::Gradle's transforms couldn't be moved out of the cache, so they are saved too."
+          done

@@ -130,6 +130,17 @@ test("a notice goes by itself after its 8 seconds, and one that asks for somethi
   expect(titles()).toEqual(["Signed out"]);
 });
 
+// The end-to-end tests tell errors from the rest by this, and leave them up (PLX-1890).
+test("an error is an alert, and any other notice a status", () => {
+  render(<Notifications />);
+  for (const tone of ["success", "error", "attention", "info"] as const)
+    act(() => notify({ tone, title: tone }));
+  expect(titles()).toEqual(["info", "attention", "error", "success"]);
+  const toasts = [...document.querySelectorAll('[aria-label="Notifications"] > div')];
+  const roles = toasts.map((n) => n.getAttribute("role"));
+  expect(roles).toEqual(["status", "status", "alert", "status"]);
+});
+
 test("notices show inside the modal dialog on top, which makes everything outside it inert", async () => {
   // happy-dom has no :modal; an open dialog stands in for one.
   vi.spyOn(HTMLDialogElement.prototype, "matches").mockImplementation(function (

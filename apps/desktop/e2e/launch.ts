@@ -93,11 +93,13 @@ export function servePids(dataDir: string): number[] {
 
 /**
  * Closes the notices on screen, as a person would. One left alone stays 8 s over the window's top
- * right, and a click on what's under it waits for it to go (PLX-1882).
+ * right, and a click on what's under it waits for it to go (PLX-1882). Errors, the only ones with
+ * the role `alert`, stay up: one in the way has to block the next click and fail the test
+ * (PLX-1890).
  */
 export async function closeNotices(page: Page) {
   const notices = page.getByRole("region", { name: "Notifications", exact: true });
-  const close = notices.getByRole("button", { name: "Close" });
+  const close = notices.getByRole("status").getByRole("button", { name: "Close" });
   // One can go by itself between looking and clicking.
   await expect(async () => {
     while (await close.count()) await close.first().click({ timeout: 1000 });

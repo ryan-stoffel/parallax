@@ -2,7 +2,7 @@
 import worker, { type Env, network, StreamRelay, UserAccount } from "../src/index";
 import { HostRelay } from "../src/host";
 import { verifySession } from "../src/clerk";
-import { randomToken, same, sha256 } from "../src/crypto";
+import { type Limiter, randomToken, same, sha256 } from "../src/crypto";
 import { EARLY_BYTES, EARLY_FRAMES, JOIN_TIMEOUT, MIN_FRAME_BYTES, REPORT_BYTES, REPORT_AFTER } from "../src/stream";
 export { StreamRelay, UserAccount };
 
@@ -16,7 +16,23 @@ export class ProofHost extends HostRelay {
   private slots = new Map<string, Slot>();
   private carrier?: WebSocket;
   private token?: string;
+  /** What the limiter counted against each of this host's limits, refused ones too: all of it, and
+   *  its fullest minute. */
+  private counted: Record<string, { all: number; fullest: number; limit: number }> = {};
 
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Private to HostRelay, as what `counts` reads.
+    const { limits } = this as unknown as {
+      limits: { windows: Map<string, { count: number }>; allow: Limiter["allow"] } };
+    const allow = limits.allow.bind(limits);
+    limits.allow = (key, limit, now) => {
+      const allowed = allow(key, limit, now);
+      const { all = 0, fullest = 0 } = this.counted[key] ?? {};
+      this.counted[key] = { all: all + 1, fullest: Math.max(fullest, limits.windows.get(key)!.count), limit };
+      return allowed;
+    };
+  }
   protected override async armStream(object: Parameters<HostRelay["armStream"]>[0],
     armed: Parameters<HostRelay["armStream"]>[1], spare: boolean, proof = false) {
     if (!proof) return super.armStream(object, armed, spare);
@@ -116,7 +132,28 @@ export class ProofHost extends HostRelay {
     const status = await this.status(user);
     if (!status?.online) return { status: 404 };
     if (replace !== undefined) await this.replaceCarrier(replace, "carrier replaced");
-    return { status: 200, ready: this.carrier?.readyState === WebSocket.OPEN };
+    return { status: 200, ready: this.carrier?.readyState === WebSocket.OPEN, held: await this.counts(),
+      limits: this.counted };
+  }
+  /** What the relay holds for this host's clients, on both routes. Each count is back where it was
+   *  once they're gone (PLX-1886). */
+  private async counts() {
+    const streams = Object.values(
+      (await this.ctx.storage.get<Record<string, { spare?: true; pending?: true }>>("streams")) ?? {});
+    // Private to HostRelay, whose production code needn't change for the proof to count them.
+    const host = this as unknown as { tickets: Map<string, unknown>; arrivals: Set<unknown> };
+    const slots = [...this.slots.values()];
+    return {
+      streams: streams.filter(s => !s.spare).length,
+      spares: streams.filter(s => s.spare).length,
+      "pending opens": streams.filter(s => s.pending).length,
+      "carrier streams": slots.length,
+      "carrier joins awaited": slots.filter(s => !s.joined).length,
+      "carrier sockets": slots.filter(s => s.client?.readyState === WebSocket.OPEN).length,
+      tickets: host.tickets.size,
+      "opens awaiting plxd": host.arrivals.size,
+      "control sockets": this.ctx.getWebSockets().length,
+    };
   }
   private async replaceCarrier(replace: boolean, reason: string) {
     this.token = undefined;
