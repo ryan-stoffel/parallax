@@ -15,6 +15,8 @@ import {
   NoticeWatch,
   parseSignIn,
   relayOffline,
+  RelayRest,
+  REST_MS,
   RECHECK_MS,
   Routes,
   tokenSubject,
@@ -493,4 +495,21 @@ test("a setup code waits for the listener and the relay, and a listener alone is
     await waitForListener(async () => ({ listening: false, problem: "port in use" }), 5, 1),
   ).toBe("port in use");
   expect(await waitForListener(async () => "plxd went away", 5, 1)).toBe("plxd went away");
+});
+
+test("a resting relay is left out of a dial only while another route is left, so none is ever empty (PLX-1869)", () => {
+  vi.useFakeTimers();
+  const relay = `relay:${studio}`;
+  let list = ["192.168.1.20:7341", relay];
+  const rest = new RelayRest(() => list);
+  rest.failed();
+  vi.advanceTimersByTime(REST_MS);
+  expect(rest.dial()).toEqual(list);
+  expect(rest.dial()).toEqual(["192.168.1.20:7341"]);
+  expect(rest.holds).toBe(false);
+
+  // As when the LAN route waits out a failure of its own (`BENCH_MS`).
+  list = [relay];
+  expect(rest.holds).toBe(true);
+  expect(rest.dial()).toEqual([relay]);
 });

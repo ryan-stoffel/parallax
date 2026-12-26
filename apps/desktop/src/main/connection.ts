@@ -53,6 +53,7 @@ import {
   type DisconnectReason,
   type LogFields,
 } from "../protocol/connectionLog";
+import type { RelayRest } from "./accountHosts";
 import { writeConnectionLine } from "./connectionLogFile";
 import { RpcClient } from "./rpc";
 
@@ -207,6 +208,8 @@ export type ConnectionOptions = {
   ) => Promise<boolean>;
   /** More environment for plxd, asked on every attempt: a relay route's sign-in (PLX-652). */
   env?: () => Record<string, string> | undefined;
+  /** Slows the relay route of a computer that doesn't answer, whose routes `command` takes from it. */
+  rest?: RelayRest;
   /** Starts `plxd attach`. Tests pass a fake. */
   spawn?: (
     file: string,
@@ -318,6 +321,7 @@ export class Connection {
 
   /** Reconnects now if the connection failed, whether or not it would retry by itself. */
   retry(): void {
+    this.endRest();
     if (this.state.status !== "failed") return;
     this.failures = 0;
     this.connect();
@@ -331,8 +335,14 @@ export class Connection {
   reconnect(reason: DisconnectReason = "better_route"): void {
     this.log.disconnected(reason);
     this.teardown();
+    this.endRest();
     this.failures = 0;
     this.connect();
+  }
+
+  /** Lets the next dial take the relay route, as when the user is back, or on wake or a network change. */
+  endRest(): void {
+    this.options.rest?.end();
   }
 
   /**
@@ -734,6 +744,7 @@ export class Connection {
     this.logId = result.logId;
     this.legacy = isLegacy(result.capabilities);
     this.failures = 0;
+    this.endRest();
     this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_MS);
     this.log.connected(result.plxd, result.startId);
     this.setState({
@@ -924,7 +935,17 @@ export class Connection {
       error.reason !== "refused" &&
       error.exitCode !== 2;
     this.setState({ status: "failed", error, retrying });
-    if (retrying) this.retryTimer = setTimeout(() => this.connect(), backoffMs(this.failures++));
+    if (!retrying) return this.endRest();
+    this.options.rest?.failed();
+    this.retryLater();
+  }
+
+  /** Dials again after the backoff, or waits another while there's only a resting relay to dial. */
+  private retryLater(): void {
+    this.retryTimer = setTimeout(
+      () => (this.options.rest?.holds ? this.retryLater() : this.connect()),
+      backoffMs(this.failures++),
+    );
   }
 
   private teardown(): void {
