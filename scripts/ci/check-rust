@@ -1,21 +1,37 @@
 #!/bin/sh
 # `check-rust lint` checks the format and runs clippy, `check-rust test` builds and runs the tests,
-# and with no argument it does both. CI runs each half in its own job (PLX-1814).
+# and with no argument it does both. CI runs each half in its own job (PLX-1814). On macOS the tests
+# are in two jobs, so that each compiles plxd once (PLX-1816): `check-rust lib` runs the libraries'
+# unit tests, and `check-rust rest` all the others. More arguments go to `cargo test`.
 set -eu
 
 cd "$(dirname "$0")/../.."
 half=${1:-}
 case $half in
-  '' | lint | test) ;;
-  *) echo "usage: check-rust [lint|test]" >&2; exit 2 ;;
+  '' | lint | test | lib | rest) ;;
+  *) echo "usage: check-rust [lint|test|lib|rest] [<cargo test option>...]" >&2; exit 2 ;;
 esac
+[ $# -eq 0 ] || shift
 set -x
 
 cargo --version
-if [ "$half" != test ]; then
-  cargo fmt --all --check
-  cargo clippy --workspace --all-targets --locked -- -D warnings
-fi
-[ "$half" != lint ] || exit 0
+case $half in
+  '' | lint)
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    ;;
+esac
 
-cargo test --workspace --locked
+case $half in
+  '' | test) cargo test --workspace --locked "$@" ;;
+  lib) cargo test --workspace --locked --lib "$@" ;;
+  rest)
+    # Without the libraries' unit tests, only macros use unicode-ident, so cargo would build it with
+    # no debug info. The cached one has some. So it and every crate that uses it, tokio and serde
+    # among them, would compile again, and plxd twice, since the doc tests' build uses the cached
+    # ones. check-rust-halves fails when this no longer matches.
+    cargo test --workspace --locked --bins --examples --test '*' \
+      --config "profile.dev.package.unicode-ident.debug='${CARGO_PROFILE_DEV_DEBUG:-full}'" "$@"
+    cargo test --workspace --locked --doc "$@"
+    ;;
+esac

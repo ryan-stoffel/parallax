@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+'use strict';
+// macOS runs the Rust tests in two jobs, `check-rust lib` and `check-rust rest` (PLX-1816). This
+// fails when something `check-rust test` tests is in neither of them or in both, or when one of them
+// would build dependencies other than the full run's, which are the ones CI caches. It compares
+// cargo's plans for the three, so it takes seconds and builds nothing.
+
+const { spawnSync } = require('node:child_process');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+
+/** What `check-rust <half>` would test, and the dependencies it would build for that. */
+function plan(half) {
+  const { error, status, stdout } = spawnSync(
+    join(__dirname, 'check-rust'),
+    [half, '--unit-graph', '-Zunstable-options'],
+    {
+      env: {
+        ...process.env,
+        // Lets the pinned stable cargo take a -Z option.
+        RUSTC_BOOTSTRAP: '1',
+        // It also changes what rustc tells cargo, which cargo keeps in the target folder for the
+        // next build. It makes no folder to keep it in when this one doesn't exist.
+        CARGO_TARGET_DIR: join(tmpdir(), `check-rust-halves-${process.pid}`),
+      },
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  );
+  if (error || status !== 0) {
+    console.error(`check-rust-halves: cargo has no plan for check-rust ${half}${error ? `: ${error.message}` : ''}`);
+    process.exit(1);
+  }
+
+  // Each `cargo test` in check-rust prints its plan as one line of JSON.
+  const graphs = stdout.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+  const units = graphs.flatMap((graph) => graph.units).filter((unit) => !unit.pkg_id.startsWith('path+'));
+  return {
+    tests: graphs.flatMap((graph) => graph.roots.map((root) => testName(graph.units[root]))),
+    // Two builds of a crate are the same when all this is, for it and for everything it uses.
+    dependencies: new Map(units.map((unit) => [
+      JSON.stringify([unit.pkg_id, unit.target, unit.mode, unit.platform, unit.features, unit.profile]),
+      unit,
+    ])),
+  };
+}
+
+/** Such as `plxd: test server` or `plxd: doc tests`. */
+function testName({ pkg_id: id, target, mode }) {
+  // The id ends in `daemon#plxd@0.1.0`, or in `parallax-pin#0.1.0` where the folder has the crate's name.
+  const [, crate] = /([\w-]+)[@#][^@#]*$/.exec(id);
+  return `${crate}: ${mode === 'doctest' ? 'doc tests' : `${target.kind[0]} ${target.name}`}`;
+}
+
+const full = plan('test');
+const halves = { lib: plan('lib'), rest: plan('rest') };
+const split = [...halves.lib.tests, ...halves.rest.tests];
+
+const problems = [];
+if (full.tests.length === 0) problems.push('cargo found no tests at all');
+for (const test of full.tests) {
+  const times = split.filter((other) => other === test).length;
+  if (times === 0) problems.push(`${test}: neither check-rust lib nor check-rust rest runs it`);
+  if (times > 1) problems.push(`${test}: check-rust lib and check-rust rest run it ${times} times in all`);
+}
+for (const [half, { dependencies }] of Object.entries(halves)) {
+  for (const [build, { pkg_id: id, mode, profile }] of dependencies) {
+    if (full.dependencies.has(build)) continue;
+    const usual = [...full.dependencies.values()].find((other) => other.pkg_id === id && other.mode === mode);
+    problems.push(`${id.split('#').at(-1)}: check-rust ${half} would build it with debug info ${profile.debuginfo}, `
+      + `not ${usual?.profile.debuginfo} as in the full run, so it and every crate that uses it would compile again `
+      + 'instead of coming from the cache. Set its level in check-rust with --config');
+  }
+}
+
+if (problems.length > 0) {
+  for (const problem of problems) console.error(`check-rust-halves: ${problem}`);
+  process.exit(1);
+}
+console.log(`check-rust-halves: ${full.tests.length} sets of tests, each in one half`);
+for (const [half, { tests }] of Object.entries(halves)) console.log(`${half}: ${tests.join(', ')}`);
