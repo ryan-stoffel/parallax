@@ -460,7 +460,7 @@ export interface ThreadGroup {
 export function groupThreads({ repos }: ThreadsState): ThreadGroup[] {
   return [
     ...repos.filter((r) => !r.scratch).map((r) => ({ id: r.id, name: r.name, project: r.project })),
-    { id: noRepo, name: t("No repo") },
+    { id: noRepo, name: t("No project") },
   ];
 }
 

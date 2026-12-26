@@ -133,7 +133,7 @@ export const orchestrationOf = (item: Item): Orchestration | undefined =>
  */
 export function sidebarItems(hosts: readonly HostThreads[], unread: readonly string[]): Item[] {
   const untitled = t("Thread");
-  const noRepoName = t("No repo");
+  const noRepoName = t("No project");
   return hosts.flatMap(({ host: h, view }) => {
     const { state } = view;
     const repoOf = (id: string) => state.repos.find((r) => r.id === id);
@@ -299,7 +299,7 @@ export function todayGroups(
     const key = by === "repo" ? `${i.host.id}/${repo?.id ?? "none"}` : dayOf(i.at, now);
     const group = groups.get(key) ?? {
       key,
-      label: by === "repo" ? (repo?.name ?? t("No repo")) : t(key),
+      label: by === "repo" ? (repo?.name ?? t("No project")) : t(key),
       byRepo: by === "repo",
       repo,
       host: by === "repo" && many ? i.host.name : undefined,
@@ -324,7 +324,7 @@ export function folderGroups(rows: readonly Item[], many: boolean): Group[] {
     const key = `${i.host.id}/${repo?.id ?? "none"}`;
     const folder = folders.get(key) ?? {
       key,
-      label: repo?.name ?? t("No repo"),
+      label: repo?.name ?? t("No project"),
       byRepo: true,
       repo,
       host: many ? i.host.name : undefined,

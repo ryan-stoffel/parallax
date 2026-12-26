@@ -88,6 +88,8 @@ impl Wakes {
         self.since.get_or_insert(now);
         match (ended, self.state.woken) {
             (Some(ended), Some(woken)) if ended <= woken => {
+                // Once this one goes out, what the later wake-ups carried is delivered again too.
+                self.ended = self.ended.max(Some(woken));
                 self.state.woken = Some(ended - SignedDuration::from_nanos(1));
                 true
             }
@@ -892,4 +894,34 @@ fn message(summaries: &[String]) -> String {
          the user where things stand.",
         summaries.join("\n")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_end_delivered_later_leaves_the_newer_ones_delivered() {
+        let (old, new): (Timestamp, Timestamp) = (
+            "2026-12-26T04:24:00Z".parse().unwrap(),
+            "2026-12-26T04:54:00Z".parse().unwrap(),
+        );
+        let mut wakes = Wakes::default();
+        let push = |wakes: &mut Wakes, ended| {
+            wakes.push(
+                "a thread".to_owned(),
+                Vec::new(),
+                None,
+                Some(ended),
+                Instant::now(),
+            )
+        };
+        push(&mut wakes, new);
+        wakes.delivered();
+        // A thread that ended long ago is handed over: until that goes out, a restart rebuilds it.
+        assert!(push(&mut wakes, old));
+        assert!(wakes.state.woken.unwrap() < old);
+        wakes.delivered();
+        assert_eq!(wakes.state.woken, Some(new));
+    }
 }

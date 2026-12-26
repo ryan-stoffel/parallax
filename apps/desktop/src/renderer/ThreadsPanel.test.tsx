@@ -176,21 +176,20 @@ const type = (label: string, text: string) =>
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-test("the tab lists each child under what the user does about it, with the finished ones they opened folded", async () => {
+test("the tab lists each child under what the user does about it, the failed with those that need them", async () => {
   const { onOpen, seen, waiting } = await threads();
   // The failure isn't waiting on them, so the tab's count is what Needs you holds.
   expect(waiting).toBe(1);
   expect(section("Needs you")).toContain("asks");
-  expect(section("Failed")).toContain("tests failed");
-  expect(section("Working")).toContain("parallax/works");
+  expect(section("Needs you")).toContain("tests failed");
+  expect(section("Working")).toContain("works");
   expect(section("Working")).not.toContain("finished the first pass");
-  expect(section("To review")).toContain("+96 −12");
+  expect(section("Resolved")).toContain("+96 −12");
+  expect(section("Resolved")).toContain("#41");
   // The orchestrator starts its threads, so nothing here does.
   expect(document.querySelector('[aria-label="Start a thread"]')).toBeNull();
   // The orchestrator's own run isn't one of them.
-  expect(listed().toSorted()).toEqual(["asks", "broke", "unread", "works"]);
-  await click(document.querySelector<HTMLElement>('section[aria-label="Earlier"] h3 button')!);
-  expect(section("Earlier")).toContain("#41");
+  expect(listed()).toEqual(["asks", "broke", "works", "unread", "read"]);
 
   // Opening a finish marks what it reported read.
   await click(button("unread"));
@@ -281,30 +280,22 @@ test("an item plxd or another window marks seen is read here too", async () => {
   expect(document.body.textContent).toBe("i-2");
 });
 
-test("search and the filter narrow the list, opening every group, and Clear brings it back", async () => {
+test("search narrows the list, opening every group, and Clear brings it back", async () => {
   await threads();
+  const resolved = () => document.querySelector<HTMLElement>('[data-group="resolved"]')!;
+  await click(resolved());
+  expect(listed()).toEqual(["asks", "broke", "works"]);
   // A pull request's number finds a thread in the folded group.
   await type("Search threads", "#41");
   expect(listed()).toEqual(["read"]);
-  await type("Search threads", "nothing like this");
+  // A group folds here too, on its own: cleared, the list is as it was.
+  await click(resolved());
   expect(listed()).toEqual([]);
+  await type("Search threads", "nothing like this");
   await click(
     [...document.querySelectorAll("button")].find((b) => b.textContent === "Clear search")!,
   );
-  expect(listed()).toHaveLength(4);
-
-  const option = (name: string) =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((o) =>
-      o.textContent?.startsWith(name),
-    )!;
-  await click(option("Earlier"));
-  expect(listed()).toEqual(["read"]);
-  expect(button("Filter threads: Earlier")).toBeDefined();
-  // A group folds here too, on its own: cleared, the list is as it was.
-  await click(document.querySelector<HTMLElement>('[data-group="resolved"]')!);
-  expect(listed()).toEqual([]);
-  await click(option("All threads"));
-  expect(listed()).toEqual(["asks", "works", "broke", "unread"]);
+  expect(listed()).toEqual(["asks", "broke", "works"]);
 });
 
 test("a child's question is answered in place, with its own pick or the user's words", async () => {
@@ -349,7 +340,7 @@ test("arrow keys move through the threads, and the search box is over the first"
   act(() => document.querySelector<HTMLElement>("[data-thread]")!.focus());
   expect(focused()).toBe("asks");
   await press("ArrowDown");
-  expect(focused()).toBe("works");
+  expect(focused()).toBe("broke");
   await press("ArrowUp");
   await press("ArrowUp");
   expect(document.activeElement!.getAttribute("aria-label")).toBe("Search threads");
@@ -386,6 +377,7 @@ test("back from a thread, focus is on its row, or on its group once that folds i
   blur();
   await set({});
   expect(document.activeElement?.getAttribute("data-thread")).toBe("works");
+  await click(document.querySelector<HTMLElement>('[data-group="resolved"]')!);
   await set({ openId: "read" });
   blur();
   await set({});
@@ -394,11 +386,11 @@ test("back from a thread, focus is on its row, or on its group once that folds i
 
 test("the chat's count of threads shows those it counts, past a search and a fold", async () => {
   const { set } = await threads();
-  await click(document.querySelector<HTMLElement>('[data-group="waiting"]')!);
+  await click(document.querySelector<HTMLElement>('[data-group="needs"]')!);
   await type("Search threads", "broke");
   expect(listed()).toEqual(["broke"]);
   await set({ reveal: {} });
-  expect(listed()).toEqual(["asks", "works", "broke", "unread"]);
+  expect(listed()).toEqual(["asks", "broke", "works", "unread", "read"]);
   expect(document.activeElement?.getAttribute("data-thread")).toBe("asks");
 });
 
@@ -424,7 +416,7 @@ test("the chat's count takes focus once, not again when the list next shows", as
   expect(document.activeElement).toBe(document.body);
 });
 
-test("answering a finished thread's question leaves focus on the group it folds into", async () => {
+test("answering a finished thread's question leaves focus on its row, now under Resolved", async () => {
   const ended = [run("k"), run("asks")];
   function Panel() {
     const [read, setRead] = useState(false);
@@ -454,5 +446,6 @@ test("answering a finished thread's question leaves focus on the group it folds 
   act(() => document.querySelector<HTMLElement>('[aria-label="Send answer"]')!.focus());
   await click(document.querySelector<HTMLElement>('[aria-label="Send answer"]')!);
   await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  expect(document.activeElement?.getAttribute("data-group")).toBe("resolved");
+  expect(document.activeElement?.getAttribute("data-thread")).toBe("asks");
+  expect(document.activeElement?.closest("section")?.getAttribute("aria-label")).toBe("Resolved");
 });

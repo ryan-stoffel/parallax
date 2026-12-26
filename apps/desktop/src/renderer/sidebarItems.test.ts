@@ -130,7 +130,7 @@ test("folderGroups makes a folder per host and repo, by name, puts a Project's a
     ["local/r-alpha", "Alpha", undefined, ["local/t-3"]],
     ["local/s-essays", "Essays", undefined, ["local/t-4"]],
     ["local/r-zeta", "zeta", undefined, ["local/t-1", "local/t-5"]],
-    ["local/none", "No repo", undefined, ["local/t-2"]],
+    ["local/none", "No project", undefined, ["local/t-2"]],
   ]);
   // Newer work in a folder doesn't move it.
   const newer = sidebarItems(
