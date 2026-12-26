@@ -9,7 +9,9 @@ import { build } from "vite/rolldown";
 
 const out = fileURLToPath(new URL("../node_modules/.vite/test-packages/", import.meta.url));
 
-// Only packages with many files. One that's missing here still works, loaded file by file.
+// Packages with many files, and any that loads one of these or a part of one, as a Tiptap extension
+// does: by itself it would bring a second copy along, and test-packages-hook.mjs would fail the test.
+// Any other is loaded file by file.
 const packages = [
   "@tiptap/extension-blockquote",
   "@tiptap/extension-bold",
@@ -24,8 +26,11 @@ const packages = [
   "@tiptap/extension-strike",
   "@tiptap/extension-text",
   "@tiptap/extensions",
+  "@tiptap/pm/history",
   "@tiptap/pm/model",
   "@tiptap/pm/state",
+  "@tiptap/pm/transform",
+  "@tiptap/pm/view",
   "@tiptap/react",
   "happy-dom",
   "lowlight",
@@ -49,7 +54,7 @@ function save(file, text) {
   renameSync(`${file}.${process.pid}`, file);
 }
 
-export async function setup() {
+async function bundle() {
   const { output } = await build({
     cwd: fileURLToPath(new URL("../", import.meta.url)),
     input: Object.fromEntries(packages.map((name) => [name.replaceAll("/", "_"), name])),
@@ -73,10 +78,25 @@ export async function setup() {
   });
   mkdirSync(out, { recursive: true });
   for (const file of output) save(path.join(out, file.fileName), file.code ?? file.source);
-  // Each package's file, as Node resolves it, and its bundle.
-  const urls = output
-    .filter((file) => file.isEntry)
-    .map((file) => [file.facadeModuleId, path.join(out, file.fileName)])
-    .map((files) => files.map((file) => pathToFileURL(file).href));
-  save(path.join(out, "urls.json"), JSON.stringify(Object.fromEntries(urls), null, 2));
+  const url = (file) => pathToFileURL(file).href;
+  const bundleUrl = (chunk) => url(path.join(out, chunk.fileName));
+  const chunks = output.filter((file) => file.type === "chunk");
+  const urls = {
+    // Each package's file, as Node resolves it, and its bundle.
+    bundles: chunks
+      .filter((chunk) => chunk.isEntry)
+      .map((chunk) => [url(chunk.facadeModuleId), bundleUrl(chunk)]),
+    // Each bundle, and the package files in it.
+    contents: chunks.map((chunk) => [
+      bundleUrl(chunk),
+      chunk.moduleIds.filter((file) => path.isAbsolute(file)).map((file) => url(file)),
+    ]),
+  };
+  save(path.join(out, "urls.json"), JSON.stringify(urls));
 }
+
+export const setup = () =>
+  bundle().catch((error) => {
+    // Vitest crashes on the stack of an error from here, and then prints only its own error.
+    throw Object.assign(new Error(`scripts/test-packages.mjs: ${error.message}`), { stack: "" });
+  });
