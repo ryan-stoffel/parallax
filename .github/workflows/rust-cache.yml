@@ -166,10 +166,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/mobile
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/mobile
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
@@ -251,7 +248,7 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          corepack enable
+          scripts/ci/install-pnpm apps/mobile
           export JAVA_HOME=$JAVA_HOME_17_X64
           scripts/ci/android-build
 

@@ -337,7 +337,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         working-directory: relay
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
           node scripts/e2e.mjs cargo test --workspace --test server --locked relay::
 
@@ -428,7 +428,7 @@ jobs:
 
       - name: Install the relay's packages
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
 
       - name: Record the proof's sources
@@ -545,7 +545,7 @@ jobs:
 
       - name: Install, type-check, and test
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
           pnpm check
           pnpm test
@@ -673,10 +673,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/desktop
 
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -750,10 +747,7 @@ jobs:
       # corepack provides the pnpm pinned in package.json's packageManager.
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/desktop
 
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -809,10 +803,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/mobile
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/mobile
 
       # rust-cache.yml saves this on develop (PLX-1818).
       - name: Restore the pnpm store
@@ -870,10 +861,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/mobile
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/mobile
 
       # rust-cache.yml saves this on develop (PLX-1818).
       - name: Restore the pnpm store
@@ -985,7 +973,7 @@ jobs:
           node-version-file: apps/desktop/.node-version
 
       - name: Install pnpm
-        run: corepack enable
+        run: scripts/ci/install-pnpm apps/desktop
 
       # Beside the downloads below, and e2e-app waits for it. There's no store to restore first: that
       # and installing from it take longer than downloading. Not on Windows, where leaving a process
