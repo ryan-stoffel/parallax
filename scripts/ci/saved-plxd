@@ -35,8 +35,9 @@ json() {
   jq -Rnc '[inputs]'
 }
 
-# Why a release can't ship what run $1 built of $KEY for $TARGET. Prints nothing when it can.
-refusal() {
+# Prints ok when a release may ship what run $1 built of $KEY for $TARGET, and else why it may not.
+# Only the last check says ok, so an answer with nothing in it is never a yes.
+verdict() {
   local answer
   answer=$(api "actions/runs/$1" '
     if .path != env.WORKFLOW then "another workflow made it"
@@ -46,7 +47,7 @@ refusal() {
     elif .head_branch != env.BRANCH then "its run was not on \(env.BRANCH)"
     else "commit \(.head_sha)" end') || answer="GitHub gave no answer about its run"
   if [[ $answer != commit\ * ]]; then
-    echo "$answer"
+    echo "${answer:-GitHub gave an empty answer about its run}"
     return
   fi
 
@@ -57,28 +58,31 @@ refusal() {
     return
   fi
 
-  # GitHub's record of what the run built. plan names the jobs before any of the source's code runs,
-  # and that code can upload any artifact to its own run, but can't rename a job.
-  api "actions/runs/$1/jobs?filter=all&per_page=100" '
-    [.jobs[] | select(.name != "plan")]
+  # GitHub's record of what the run built, in every attempt. plan names the jobs before any of the
+  # source's code runs, and that code can upload any artifact to its own run, but can't rename a job.
+  # Running all of a run's jobs again skips the build job, whose name GitHub then never fills in.
+  answer=$(api "actions/runs/$1/jobs?filter=all&per_page=100" '
+    [.jobs[] | select(.name != "plan" and .conclusion != "skipped")]
     | if any(.[]; .name | endswith(" " + env.KEY) | not) then "its run built another source too"
-      elif any(.[]; .name == env.TARGET + " " + env.KEY and .conclusion == "success") then empty
-      else "no job of its run built this and passed" end' || echo "GitHub gave no answer about its jobs"
+      elif any(.[]; .name == env.TARGET + " " + env.KEY and .conclusion == "success") then "ok"
+      else "no job of its run built this and passed" end') || answer="GitHub gave no answer about its jobs"
+  echo "${answer:-GitHub gave an empty answer about its jobs}"
 }
 
 # Prints the id and digest of a build of $KEY for $TARGET that a release may ship.
 find_saved() {
   local list id run digest why
   list=$(api "actions/artifacts?name=release-plxd-$TARGET-$KEY&per_page=100" '
-    .artifacts[] | [.id, .workflow_run.id, .digest // "none",
-      if .expired then "it has expired"
+    .artifacts[] | select(.name == "release-plxd-\(env.TARGET)-\(env.KEY)")
+    | [.id, .workflow_run.id, .digest // "none",
+      if .expired != false then "it has expired"
       elif .workflow_run.head_repository_id != .workflow_run.repository_id then "a fork made it"
       elif .workflow_run.head_branch != env.BRANCH then "its run was not on \(env.BRANCH)"
       else empty end] | @tsv') || return 1
   while IFS=$'\t' read -r id run digest why; do
     if [ -z "$id" ]; then continue; fi
-    if [ -z "$why" ]; then why=$(refusal "$run"); fi
-    if [ -z "$why" ]; then
+    if [ -z "$why" ]; then why=$(verdict "$run"); fi
+    if [ "$why" = ok ]; then
       echo "$id $digest"
       return
     fi

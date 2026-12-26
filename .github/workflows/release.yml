@@ -155,9 +155,12 @@ jobs:
 
       # Built ahead of the release from this very source, by release-plxd.yml (0114). plxd reads its
       # version from a file the package step writes beside it (0030), so one build serves any version.
+      # gh waits for as long as GitHub sends nothing, so this has a limit, and then plxd is compiled.
       - name: Get the saved plxd
         id: plxd
         if: needs.plan.outputs.plxd_key != ''
+        timeout-minutes: 5
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -168,21 +171,35 @@ jobs:
           echo "saved=$saved" >> "$GITHUB_OUTPUT"
 
       - name: Build plxd
-        if: steps.plxd.outputs.saved == 'false'
+        if: needs.plan.outputs.plxd_key != '' && steps.plxd.outputs.saved != 'true'
         run: scripts/ci/build-plxd "$PLXD_BIN"
 
-      # These steps run the scripts of the commit being released. One from before release-plxd.yml, such
-      # as an earlier nightly's that gets promoted, has neither of the two above: its own package-app
-      # compiles plxd, and needs only this. Not needed once a nightly that has them is promoted
-      # (PLX-1913).
-      - name: Set up Rust for an older commit
-        if: needs.plan.outputs.plxd_key == ''
+      # The builds run the scripts of the commit being released. One from before release-plxd.yml, such
+      # as an earlier nightly's that gets promoted, has neither script above and no key. Its own
+      # package-app compiles plxd, with what the next three steps install. They can go once a nightly
+      # that has release-plxd.yml is promoted (PLX-1913).
+      # The Windows arm64 image may not ship rustup.
+      - name: Install rustup
+        if: needs.plan.outputs.plxd_key == '' && runner.os == 'Windows'
         run: |
-          rustup toolchain install --no-self-update
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends musl-tools
+          if ! command -v rustup > /dev/null; then
+            arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x86_64)
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/rustup-init.exe" \
+              "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe"
+            "$RUNNER_TEMP/rustup-init.exe" -y --default-toolchain none --profile minimal --no-modify-path
+            printf '%s\\.cargo\\bin\n' "$USERPROFILE" >> "$GITHUB_PATH"
           fi
+
+      - name: Install Rust toolchain
+        if: needs.plan.outputs.plxd_key == ''
+        run: rustup toolchain install --no-self-update
+
+      # The static musl plxd (0023) compiles bundled SQLite with musl-gcc.
+      - name: Install musl-tools
+        if: needs.plan.outputs.plxd_key == '' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

@@ -180,6 +180,10 @@ refused() {
 saved; accepted "a push's build"
 saved; change "$run" '.event = "workflow_dispatch"'; accepted "a pull request's build, started by hand"
 saved; change "$compare" '.status = "identical"'; accepted "a build of develop's newest commit"
+# All of the run's jobs were run again, and that attempt found every target saved. GitHub lists the
+# build job it skipped with its name not filled in.
+skipped='{name: "${{ matrix.os }} ${{ needs.plan.outputs.key }}", status: "completed", conclusion: "skipped"}'
+saved; change "$jobs" ".jobs += [.jobs[0], $skipped]"; accepted "a build whose run was run again"
 
 # A fork's pull request, whose CI run saves a file by this name, from a branch it calls develop.
 saved; change "$artifacts" '.artifacts[0].workflow_run.head_repository_id = 2'
@@ -215,8 +219,12 @@ saved; change "$jobs" '.jobs[1] |= (.status = "in_progress" | .conclusion = null
 refused "a build whose job hasn't ended" "no job of its run built this and passed"
 saved; change "$jobs" 'del(.jobs[1])'
 refused "a build no job made" "no job of its run built this and passed"
+saved; change "$jobs" ".jobs |= [.[0], $skipped]"
+refused "a build from a run that skipped its builds" "no job of its run built this and passed"
 saved; change "$artifacts" '.artifacts[0].expired = true'
 refused "an expired artifact" "it has expired"
+saved; change "$artifacts" 'del(.artifacts[0].expired)'
+refused "an artifact that doesn't say whether it has expired" "it has expired"
 # The file isn't what GitHub has the digest of, or GitHub has none.
 saved; echo "something else" | answer "$file"
 refused "a changed file" "isn't the file GitHub has a digest of"
@@ -231,6 +239,17 @@ for path in "$run" "$compare" "$jobs" "$file"; do
 done
 saved; touch "$ANSWERS/down"
 refused "a build while GitHub is down" "HTTP 404"
+# GitHub answers with nothing, which gh doesn't take for an error, or with what it wasn't asked for.
+saved; answer "$run" < /dev/null
+refused "a build with an empty answer about its run" "GitHub gave an empty answer about its run"
+saved; answer "$compare" < /dev/null
+refused "a build with an empty answer about its commit" "its run's commit is not in develop's history"
+saved; answer "$jobs" < /dev/null
+refused "a build with an empty answer about its jobs" "GitHub gave an empty answer about its jobs"
+saved; change "$artifacts" '.artifacts[0].name |= sub("macos-26"; "windows-11-arm")'
+refused "another target's artifact" "No saved plxd for macos-26"
+saved; change "$artifacts" '.artifacts[0].name |= sub("1{40}"; "3333333333333333333333333333333333333333")'
+refused "another source's artifact" "No saved plxd for macos-26"
 # Nothing was saved for this target.
 saved
 if get windows-2025; then fail "found a plxd nobody saved"; fi
@@ -393,7 +412,7 @@ if [ -e "$work/runner/README.md" ] || [ ! -f "$work/runner/daemon/src/main.rs" ]
 clone
 K=$start saved
 artifacts=${artifacts/$K/$start}
-sed 's/"develop"/"feature"/' "$ANSWERS/${artifacts//[^A-Za-z0-9.-]/_}" | answer "${artifacts/macos-26/ubuntu-24.04}"
+sed 's/"develop"/"feature"/; s/macos-26/ubuntu-24.04/' "$ANSWERS/${artifacts//[^A-Za-z0-9.-]/_}" | answer "${artifacts/macos-26/ubuntu-24.04}"
 answer "$running" <<< '{"workflow_runs": [{"id": 500, "status": "in_progress"}, {"id": 80, "status": "in_progress"}]}'
 answer "actions/runs/80/jobs?per_page=100" <<< "{\"jobs\": [{\"name\": \"windows-2025 $start\", \"status\": \"queued\"}]}"
 GITHUB_EVENT_NAME=push PR='' plan_plxd || fail "couldn't plan around saved builds"
@@ -566,17 +585,32 @@ jq -e "$uses | all(.[]; .concurrency.queue == \"max\" and (.concurrency.group |
   contains(\"format('release-plxd-{0}-{1}', matrix.os, needs.plan.outputs.plxd_key)\")))" <<< "$release" > /dev/null ||
   fail "a build job in release.yml doesn't wait for a running plxd build"
 
+# gh waits for as long as GitHub sends nothing, so getting the saved plxd has a limit. A step that ran
+# into it sets no output, and the next one compiles unless plxd was saved.
+newer="needs.plan.outputs.plxd_key != ''"
+jq -e --arg newer "$newer" "$uses"' | all(.[].steps; (map(.id == "plxd") | index(true)) as $get
+  | (.[$get] | .if == $newer and ."timeout-minutes" == 5 and ."continue-on-error" == true)
+    and (.[$get + 1] | .if == $newer + " && steps.plxd.outputs.saved != \u0027true\u0027"
+      and (.run | startswith("scripts/ci/build-plxd "))))' <<< "$release" > /dev/null ||
+  fail "a build in release.yml can wait forever for GitHub, or doesn't compile plxd after that"
+
 # The jobs that check out the commit being released run its scripts, and a promoted one can be older
 # than this workflow. So a step whose script it may lack is left out for it, and its own package-app
 # compiles plxd. A new script goes on this list once the last nightly has it.
 everywhere='["scripts/ci/package-app", "scripts/ci/publish-build"]'
-steps=$(jq '[.jobs[] | select(any(.steps[]?; .with.ref == "${{ needs.plan.outputs.sha }}")) | .steps[]] | unique' <<< "$release")
-new=$(jq -r --argjson everywhere "$everywhere" '[.[]
-  | select(.if != "needs.plan.outputs.plxd_key != \u0027\u0027" and .if != "steps.plxd.outputs.saved == \u0027false\u0027")
-  | .run // "" | scan("scripts/ci/[a-z-]+")] - $everywhere | unique | join(" ")' <<< "$steps")
+new=$(jq -r --arg newer "$newer" --argjson everywhere "$everywhere" '
+  [.jobs[] | select(any(.steps[]?; .with.ref == "${{ needs.plan.outputs.sha }}")) | .steps[]
+    | select(.if != $newer and (.if // "" | startswith($newer + " && ") | not))
+    | .run // "" | scan("scripts/ci/[a-z-]+")] - $everywhere | unique | join(" ")' <<< "$release")
 [ -z "$new" ] || fail "release.yml runs $new for every commit, but a promoted nightly from before it was added doesn't have it"
-jq -e '[.[] | select(.if == "needs.plan.outputs.plxd_key == \u0027\u0027").run]
-  | length == 1 and (.[0] | contains("rustup toolchain install") and contains("musl-tools"))' <<< "$steps" > /dev/null ||
+# Before its package-app they install what that compiles with. On Windows the image may lack rustup, and
+# only GITHUB_PATH puts it on the PATH of the steps after.
+jq -e --arg older "needs.plan.outputs.plxd_key == ''" "$uses"' | all(.[].steps;
+  .[:map(.run // "" | contains("scripts/ci/package-app")) | index(true)]
+  | map(select(.if // "" | startswith($older))) | length == 3
+    and (.[0] | .if == $older + " && runner.os == \u0027Windows\u0027" and (.run | contains("rustup-init.exe") and contains(">> \"$GITHUB_PATH\"")))
+    and (.[1] | .if == $older and .run == "rustup toolchain install --no-self-update")
+    and (.[2] | .if == $older + " && runner.os == \u0027Linux\u0027" and (.run | contains("musl-tools"))))' <<< "$release" > /dev/null ||
   fail "release.yml doesn't set up what an older commit's package-app compiles plxd with"
 
 # Every file the key covers is there. This one runs in the repository itself, so git writes the tree
