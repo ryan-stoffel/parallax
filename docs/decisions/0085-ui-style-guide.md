@@ -72,6 +72,16 @@ Outside these:
 - Checks inside tiny checkboxes draw at their box's 8 to 10px, with their own heavier stroke.
 - Brand logos, file-type icons, and Parallax's own marks keep their own drawing.
 
+### The composer
+
+The composer is one box, on every screen (PLX-1771): attach, a plus, before the text, and voice and send or stop after it. With several lines of text, all of them stay at the last one. Nothing is tucked over or under it, and it doesn't fold as the transcript scrolls.
+- Under it, on the page itself with no surface or border, is one line of `text-body`. At the start, in full-strength text, is where the thread runs: its computer, branch, and pull request, each a thin 15px icon and its word. At the end is the model with its provider's logo, then the reasoning as a muted word with no icon. There are no chevrons, and what can be pressed dims under the pointer, except the reasoning, which brightens. Only logos and a pull request's icon, for its state, have colors.
+- A new thread's computer also says worktree or local checkout, and its branch opens a list to pick from. A started thread's branch is text.
+- As the box narrows, worktree or local checkout keeps only its icon first, then the branch is cut from its start, since its end tells it apart, then the computer keeps only its icon, and last the branch goes. A pull request always shows whole.
+- A thread's several pull requests are one `+N`, all of them counted. Resting on it, a click, or Enter lists each one's icon, number, and title.
+- The model's button opens one column (`ModelMenu.tsx`), in the composer and in Settings: a search beside Favorites and a button per provider, the account it signs in as, the models in a list of a fixed height, and in the composer, below a line, Access. A click on a model or an access level leaves it open. Enter in the search picks the first match and closes it. What can't be picked is disabled, not hidden, and says why on hover. The access level isn't in the line, so the model's tooltip names it.
+- Over it float pills (`Pill.tsx`), only while they're relevant: what needs an answer first (a question, an approval, a secret), then what the thread is doing (what it waits on, its goal, plan, and queue). A pill opens its details in a card above the row, as wide as the box. A row has one open at a time, and Esc or the pill closes it. One that needs an answer opens by itself, or once the dialog, menu, or panel in its way closes, and stays through a click elsewhere, under any menu or dialog. Each time it opens, it ignores a pointer's clicks for 300 ms and until the pointer moves over it. The rest also close on a click elsewhere.
+
 ### Exempt
 
 These stay as they are:

@@ -172,7 +172,8 @@ export const segment =
 
 /**
  * A row of radios drawn as one segmented control, named by `label`. Disabled, it stays in place
- * but can't be changed. With `wrap`, options that don't fit take another line.
+ * but can't be changed. With `wrap`, options that don't fit take another line. A `plain` one, on a
+ * line of small text, wraps too, and has only its chosen option's fill.
  */
 export function Segmented<T extends string>({
   label,
@@ -181,6 +182,7 @@ export function Segmented<T extends string>({
   onChange,
   disabled,
   wrap,
+  plain,
 }: {
   label: string;
   options: { value: T; name: ReactNode; disabled?: boolean; title?: string }[];
@@ -188,6 +190,7 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
   disabled?: boolean;
   wrap?: boolean;
+  plain?: boolean;
 }) {
   // Its own radio group, even when another control on the page has the same label.
   const name = useId();
@@ -195,13 +198,13 @@ export function Segmented<T extends string>({
     <fieldset
       aria-label={label}
       disabled={disabled}
-      className={`flex gap-0.5 rounded-lg border border-border p-0.5 disabled:pointer-events-none disabled:opacity-50 ${wrap ? "min-w-0 flex-wrap" : "shrink-0"}`}
+      className={`flex gap-0.5 disabled:pointer-events-none disabled:opacity-50 ${plain ? "-ml-1.5" : "rounded-lg border border-border p-0.5"} ${wrap || plain ? "min-w-0 flex-wrap" : "shrink-0"}`}
     >
       {options.map((o) => (
         <label
           key={o.value}
           title={o.title}
-          className={`${segment} ${o.disabled ? "opacity-40 hover:text-muted-foreground" : ""}`}
+          className={`${segment} ${plain ? "px-1.5! py-0.5! text-meta!" : ""} ${o.disabled ? "opacity-40 hover:text-muted-foreground" : ""}`}
         >
           <input
             type="radio"
@@ -240,12 +243,6 @@ const panelAreas = {
  */
 export const menuPanel = (align: "start" | "end" | "center" = "start") =>
   `menu-motion inset-auto m-0 mt-2 rounded-lg border border-border bg-surface text-foreground shadow-composer [position-try-fallbacks:flip-block,flip-inline] ${panelAreas[align]} ${panelOrigins[align]}`;
-
-/**
- * Where a compact composer tab's card opens: above it, a fixed width, lined up with its right
- * edge, as it sits at the line's end.
- */
-export const popoverBeside = "w-[min(26rem,90vw)] [position-area:top_span-left]";
 
 /** A row in a menu panel, its icon 16px (0085). */
 export const menuItem =
@@ -325,7 +322,7 @@ export function openOnContextMenu(e: MouseEvent<HTMLElement>, trigger: HTMLEleme
 /** Up and Down move focus between a menu's items, wrapping at the ends and passing disabled ones. */
 export function moveFocus(e: KeyboardEvent<HTMLElement>) {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  // A popover nested in this one, such as the model picker's Access, moves its own focus.
+  // A popover nested in this one moves its own focus.
   const root = e.currentTarget;
   const nested = (el: Element) => {
     const popover = el.closest("[popover]");
@@ -763,14 +760,17 @@ export function Tooltips() {
   return (
     <div
       role="tooltip"
+      // In the top layer, so an element in an open menu or dialog has its tooltip over it.
+      popover="manual"
       // Centered on its element, but kept 8px inside the window.
       ref={(el) => {
         if (!el) return;
+        el.showPopover?.();
         const half = el.offsetWidth / 2;
         el.style.left = `${Math.min(Math.max(tip.left - half, 8), window.innerWidth - 8 - 2 * half)}px`;
       }}
       style={{ top: tip.top, left: tip.left }}
-      className={`pointer-events-none fixed z-tooltip flex animate-fade-in w-max max-w-80 items-center gap-2 rounded-md border border-border bg-surface px-2 py-1 text-meta text-foreground shadow-composer ${tip.above ? "-translate-y-full" : ""}`}
+      className={`pointer-events-none fixed inset-auto m-0 flex animate-fade-in w-max max-w-80 items-center gap-2 rounded-md border border-border bg-surface px-2 py-1 text-meta text-foreground shadow-composer ${tip.above ? "-translate-y-full" : ""}`}
     >
       <span className="line-clamp-3 break-words">{tip.text}</span>
       {tip.keys && <kbd className="font-sans text-muted-foreground">{tip.keys}</kbd>}

@@ -1,0 +1,94 @@
+[
+  {
+    "init": {
+      "sessionId": "e2e-requests",
+      "model": "fake-model"
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "AskUserQuestion",
+      "interactive": true,
+      "input": {
+        "questions": [
+          {
+            "question": "Start with the tests?",
+            "multiSelect": false,
+            "options": [
+              {
+                "label": "Yes"
+              },
+              {
+                "label": "No"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "pnpm test"
+      }
+    }
+  },
+  "awaitApproval",
+  "awaitApproval",
+  "awaitFollowUp",
+  {
+    "requestApproval": {
+      "toolName": "AskUserQuestion",
+      "interactive": true,
+      "input": {
+        "questions": [
+          {
+            "question": "And then the lint?",
+            "multiSelect": false,
+            "options": [
+              {
+                "label": "Yes"
+              },
+              {
+                "label": "No"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "pnpm lint"
+      }
+    }
+  },
+  "awaitApproval",
+  "awaitApproval",
+  "awaitFollowUp",
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "pnpm build"
+      }
+    }
+  },
+  "awaitApproval",
+  "awaitFollowUp",
+  {
+    "requestApproval": {
+      "toolName": "Bash",
+      "input": {
+        "command": "pnpm e2e"
+      }
+    }
+  },
+  "awaitApproval",
+  "hang"
+]

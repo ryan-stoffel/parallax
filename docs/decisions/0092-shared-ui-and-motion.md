@@ -78,7 +78,7 @@ Reduced motion is one rule: under `.reduce-motion`, every CSS animation and tran
 - `--radius-prompt` is 16px. PLX-1089 lowered it from 24px, which read too round, after 0085 was written.
 - Menu items draw their icons at 16px, as 0085's icon table says for menu items.
 - Text on a danger fill uses `--danger-foreground`, black or white as on the accent. `ui/` and `ui.tsx` use no raw palette classes. Two fixed colors are exempt, since they're the same in every theme: a dialog's black backdrop at 50% (`backdrop:bg-black/50`) and a switch's white thumb (`bg-white`).
-- The z-index scale: `z-raised` 10 (sticky headings), `z-overlay` 20 (a bar or card over a pane), `z-divider` 30 (resize handles), `z-popover` 50 (fixed cards over the window), `z-tooltip` 1000. Menus and dialogs are in the top layer and need none.
+- The z-index scale: `z-raised` 10 (sticky headings), `z-overlay` 20 (a bar or card over a pane), `z-divider` 30 (resize handles), and `z-popover` 50 (fixed cards over the window). Menus, dialogs, and tooltips are in the top layer and need none.
 
 ## Consequences
 

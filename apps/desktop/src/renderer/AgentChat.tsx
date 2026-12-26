@@ -12,8 +12,6 @@ import {
   FilePlus,
   FileText,
   FoldVertical,
-  Folder,
-  FolderGit2,
   Globe,
   Hammer,
   ImageOff,
@@ -82,12 +80,11 @@ import {
 } from "./Approval";
 import { duration, useSeconds } from "./AttentionMark";
 import { CiteSelection, type Citation } from "./Cite";
-import { Composer, listCommands, tabItem, type ComposerProps, type Unanswered } from "./Composer";
+import { Composer, listCommands, type ComposerProps, type Unanswered } from "./Composer";
 import { offlineReason, useShownConnection } from "./ConnectionStatus";
 import { isEmpty, threadDrafts, type ComposerContents } from "./drafts";
 import { dismiss as dismissNotice, notify } from "./notifications";
 import { ForkButton, ForkContext, type ForkTarget } from "./Fork";
-import type { Host } from "./hosts";
 import { download, readAttachment } from "./documents";
 import { DownloadButton, FileCards } from "./FileCards";
 import { FileImage, FileRunContext, linkedPath, useOpenFile } from "./FileLink";
@@ -118,7 +115,7 @@ import { isHttps, prNumber } from "./github";
 import { dollarMath, mathSource } from "./math";
 import { stillNamed, useCatalog, type Provider, type RunOptions } from "./models";
 import { kinds } from "./providers";
-import { PlanStrip, PlanLine, ProposedPlan } from "./Plan";
+import { PlanPill, PlanLine, ProposedPlan } from "./Plan";
 import { latestPlan, withPlans, type PlanRow, type ProposedPlanRow } from "./plans";
 import { searchText, useFind } from "./Find";
 import { plainText, PromptRail, ScrollToEnd, type Prompt } from "./PromptRail";
@@ -129,17 +126,16 @@ import {
   type Mentions,
   type ThreadLinks,
 } from "./threadContext";
-import { GoalStrip } from "./Goal";
-import { QueueStrip } from "./QueueStrip";
+import { GoalPill } from "./Goal";
+import { QueuePill } from "./QueuePill";
 import { useGuestLink } from "./guestLinks";
 import { GuestSuggestions } from "./GuestSuggestions";
-import { ComposerTabs, type ComposerTab } from "./ComposerTabs";
 import { isQuestion, questionsOf } from "./questions";
 import { QuestionQueue } from "./Question";
 import { useShortcutLabel } from "./keybindings";
 import { ResumeCard } from "./ResumeCard";
-import { SecretCard, SecretLine } from "./Secret";
-import { hostIcon } from "./RunTargetMenu";
+import { SecretPill, SecretLine } from "./Secret";
+import { Pills } from "./Pill";
 import {
   knownModel,
   modelName,
@@ -184,11 +180,10 @@ import {
 } from "./steps";
 import type { PullRequests } from "./PullRequests";
 import { useAgentRun, type SentMessage } from "./useAgentRun";
-import { presentWaiting } from "./waiting";
-import { WaitingBar } from "./WaitingBar";
+import { WaitingPill } from "./WaitingPill";
 import { behaviorPrefs, chatPrefs, clockOptions } from "./prefs";
 import { askSiteIcon, linkSite, siteIcons } from "./siteIcons";
-import { RemoteControlTab } from "./ClaudeRemoteControl";
+import { RemoteControlPill } from "./ClaudeRemoteControl";
 import {
   isRemoteControl,
   needsAttention,
@@ -235,7 +230,7 @@ const RowContext = createContext<{
 }>({ known: () => false });
 
 /**
- * Focuses the composer's editor (Composer.tsx), as when the plan strip goes with focus in it: the
+ * Focuses the composer's editor (Composer.tsx), as when the plan's pill goes with focus in it: the
  * focused tile's, while threads are tiled side by side.
  */
 const focusComposer = () =>
@@ -243,21 +238,18 @@ const focusComposer = () =>
     document.querySelector<HTMLElement>("[data-focused] .composer-input") ??
     document.getElementById("composer-input")
   )?.focus();
-/** A pinned plan's Markdown, rendered as the transcript renders the agent's. */
+/** A proposed plan's Markdown, rendered as the transcript renders the agent's. */
 const markdown = (text: string) => <MarkdownText text={text} />;
 
 /**
- * The permission requests waiting on the user, pinned over the composer (PLX-196): tools named as
- * the transcript names them, and focus back to the composer once the last one goes.
+ * What an agent waits on the user for, as pills over the composer: its questions, then its
+ * permission requests (PLX-196), the tools named as the transcript names them. Focus goes back to
+ * the composer once the last one goes.
  */
-export function PinnedApprovals({
+export function RequestPills({
   asked,
-  questionsOnBar = false,
   ...props
-}: Omit<ComponentProps<typeof ApprovalQueue>, "describe" | "markdown" | "returnFocus"> & {
-  /** The composer's bar shows the questions (`QuestionQueue`), so only their status goes here. */
-  questionsOnBar?: boolean;
-}) {
+}: Omit<ComponentProps<typeof ApprovalQueue>, "describe" | "markdown" | "returnFocus">) {
   const requests = asked.filter((a) => !isQuestion(a.approval.request));
   const questions = asked.filter((a) => isQuestion(a.approval.request));
   const head = questions[0] && questionsOf(questions[0].approval.request)[0];
@@ -267,6 +259,7 @@ export function PinnedApprovals({
       <p aria-live="polite" aria-atomic="true" className="sr-only">
         {head && t("Question from the agent: {{question}}", { question: head.text })}
       </p>
+      <QuestionQueue {...props} asked={questions} returnFocus={focusComposer} />
       <ApprovalQueue
         {...props}
         asked={requests}
@@ -274,11 +267,6 @@ export function PinnedApprovals({
         markdown={markdown}
         returnFocus={focusComposer}
       />
-      {!questionsOnBar && questions.length > 0 && (
-        <section aria-label={t("Questions")} className="mb-3 flex min-h-0 flex-col">
-          <QuestionQueue {...props} asked={questions} returnFocus={focusComposer} inline />
-        </section>
-      )}
     </>
   );
 }
@@ -294,8 +282,7 @@ export function AgentChat({
   going,
   listed,
   tab,
-  barShowsPrs,
-  strip,
+  parent,
   others,
   orchestratorMode,
   compose,
@@ -311,7 +298,6 @@ export function AgentChat({
   onFork,
   onOpenChanges,
   pullRequests,
-  quiet,
   voiceFocused = true,
 }: {
   hostId: string;
@@ -329,16 +315,14 @@ export function AgentChat({
   /** The run as the thread list has it, which the composer shows until the transcript loads. */
   listed?: AgentRun;
   /**
-   * The bar under the composer: a repository thread's `ThreadBar`, or an orchestrator's
-   * repository.
+   * Where the thread runs, at the start of the line under the composer: a repository thread's
+   * `ThreadBar`, or an orchestrator's repository.
    */
   tab?: ReactNode;
-  /** Whether `tab` shows the thread's pull requests, so the waiting line over the box doesn't. */
-  barShowsPrs?: boolean;
-  /** The composer's back tab, behind the plan's, such as an orchestrator's agents. */
-  strip?: ComposerTab;
+  /** A child thread's way back to its parent, over the composer. */
+  parent?: ReactNode;
   /**
-   * Permission requests other runs wait on, pinned here with this run's own, as an orchestrator's
+   * Permission requests other runs wait on, shown here with this run's own, as an orchestrator's
    * other runs' are in each of its chats (PLX-196).
    */
   others?: readonly Asked[];
@@ -375,7 +359,7 @@ export function AgentChat({
   onDevice?: (runId: string, deviceId?: string) => void;
   /** Whether the thread is a fork (0050), whose history copied from the original shows muted. */
   forked?: boolean;
-  /** The thread's linked pull requests as the app reads them, for the waiting bar's chips. */
+  /** The thread's linked pull requests as the app reads them, for the waiting pill's chips. */
   pullRequests?: PullRequests;
   /**
    * Forks the thread at a turn, or at its latest with none, and opens the fork (0050). Its
@@ -384,8 +368,6 @@ export function AgentChat({
   onFork?: (turnId: string | undefined, choice: ForkChoice) => Promise<RpcError | undefined>;
   /** Opens the side panel's Changes view on a turn, by its ordinal, scrolled to `path` if given. */
   onOpenChanges?: (ordinal: number, path?: string) => void;
-  /** In a split's tile that isn't focused: its composer steps back to one line, as scrolled up. */
-  quiet?: boolean;
   /** Only the selected split tile owns voice input and the Fn hold gesture. */
   voiceFocused?: boolean;
 }) {
@@ -816,12 +798,10 @@ export function AgentChat({
   // whose row has none, by `undefined`. A fork's first run is its copied prompt's, which has no
   // checkpoint, so its copied first reply shows no changes.
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
-  // Whether the transcript is scrolled up from its end, where the composer steps back.
-  const [away, setAway] = useState(false);
-  // Whether the composer stepped back for it, which shrinks its tabs too.
-  const [back, setBack] = useState(false);
   // The height of the composer's column, which the transcript leaves free past its end.
   const [docked, setDocked] = useState(0);
+  // The height of a request's card open over that, which the transcript keeps its end above too.
+  const [room, setRoom] = useState(0);
   const dockRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     const observer = new ResizeObserver(() => setDocked(el.offsetHeight));
@@ -847,23 +827,24 @@ export function AgentChat({
     () => (run && onFork && connected ? { hostId, run, onFork } : undefined),
     [hostId, run, onFork, connected],
   );
-  const pinned = (
+  // What waits on the user's answer, first of the pills over the composer.
+  const requests = (
     <>
-      <PinnedApprovals
+      <RequestPills
         asked={asked}
         answers={answers}
         onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
         onDismiss={dismiss}
         disabledReason={offlineReason(connection)}
-        questionsOnBar={!subagent}
       />
       {secret && (
-        <SecretCard
+        <SecretPill
           key={secret.key}
           hostId={hostId}
           runId={runId}
           secret={secret}
           disabledReason={offlineReason(connection)}
+          returnFocus={focusComposer}
         />
       )}
     </>
@@ -885,168 +866,107 @@ export function AgentChat({
             {error ?? (run ? t("This subagent isn't in the transcript") : t("Loading…"))}
           </div>
         )}
-        <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5">{pinned}</div>
+        <div className="mx-auto w-full max-w-3xl px-6 pb-5">
+          <Pills>{requests}</Pills>
+        </div>
       </SubagentsContext>
     );
 
-  // The tabs over the composer, in order along their line: the first shows in full.
   const running = isRunning(run?.status);
-  const tabs: ComposerTab[] = [];
-  if (strip) tabs.push(strip);
-  // Once its turn settles, as T3 Code's strip: a turn's own work shows in the transcript.
-  if (!running && presentWaiting(background, watching)) {
-    const bar = (compact: boolean) => (
-      <WaitingBar
-        hostId={hostId}
-        runId={runId}
-        background={background}
-        watching={watching}
-        compact={compact}
-        pullRequests={pullRequests}
-        barShowsPrs={barShowsPrs}
-      />
-    );
-    tabs.push({ key: "waiting", node: bar(false), compact: bar(true) });
-  }
-  if (goal && running && !stalled)
-    tabs.push({
-      key: "goal",
-      node: <GoalStrip objective={goal} />,
-      compact: <GoalStrip objective={goal} compact />,
-    });
-  // The latest turn's plan, while the run works on it.
-  if (plan && running && !stalled) {
-    const strip = (compact: boolean) => (
-      <PlanStrip
-        items={plan.items}
-        active={plan.active}
-        returnFocus={focusComposer}
-        compact={compact}
-      />
-    );
-    tabs.push({ key: "plan", node: strip(false), compact: strip(true) });
-  }
-  if (queueEnabled && queue.length > 0) {
-    const strip = (compact: boolean) => (
-      <QueueStrip
-        hostId={hostId}
-        runId={runId}
-        messages={queue}
-        held={held}
-        running={running}
-        disabledReason={disabledReason}
-        onCancelled={(id) => setCancelled((prev) => new Set(prev).add(id))}
-        compact={compact}
-      />
-    );
-    tabs.push({ key: "queue", node: strip(false), compact: strip(true) });
-  }
-  // Messages the thread's guest suggested lead the line: each waits on the user's Send or Dismiss.
-  if (guestLink?.suggestions?.length) {
-    const strip = (compact: boolean) => (
-      <GuestSuggestions hostId={hostId} link={guestLink} compact={compact} />
-    );
-    tabs.unshift({ key: "guest", node: strip(false), compact: strip(true) });
-  }
-  // Leads the line while it asks something of the user, and otherwise sits at its end.
-  if (remote) {
-    const tab: ComposerTab = {
-      key: "remoteControl",
-      node: <RemoteControlTab session={remoteSession} />,
-      compact: <RemoteControlTab session={remoteSession} compact />,
-    };
-    if (needsAttention(remoteSession?.state)) tabs.unshift(tab);
-    else tabs.push(tab);
-  }
-  // The agent's questions lead the line, and open above it.
-  const questions = asked.filter((a) => isQuestion(a.approval.request));
-  if (questions.length > 0)
-    tabs.unshift({
-      key: "question",
-      node: (
-        <QuestionQueue
-          asked={questions}
-          answers={answers}
-          onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
-          onDismiss={dismiss}
-          disabledReason={offlineReason(connection)}
-          returnFocus={focusComposer}
+  const remotePill = remote && <RemoteControlPill session={remoteSession} />;
+  const pills = (
+    <Pills onRoom={setRoom}>
+      {requests}
+      {/* Each message the thread's guest suggested waits on the user's Send or Dismiss. */}
+      {guestLink && <GuestSuggestions hostId={hostId} link={guestLink} />}
+      {/* Before the rest while it asks something of the user, and after it otherwise. */}
+      {needsAttention(remoteSession?.state) && remotePill}
+      {parent}
+      {/* Once its turn settles, as T3 Code does: a turn's own work shows in the transcript. */}
+      {!running && (
+        <WaitingPill
+          hostId={hostId}
+          runId={runId}
+          background={background}
+          watching={watching}
+          pullRequests={pullRequests}
         />
-      ),
-    });
+      )}
+      {goal && running && !stalled && <GoalPill objective={goal} />}
+      {/* The latest turn's plan, while the run works on it. */}
+      {plan && running && !stalled && (
+        <PlanPill items={plan.items} active={plan.active} returnFocus={focusComposer} />
+      )}
+      {queueEnabled && (
+        <QueuePill
+          hostId={hostId}
+          runId={runId}
+          messages={queue}
+          held={held}
+          running={running}
+          disabledReason={disabledReason}
+          onCancelled={(id) => setCancelled((prev) => new Set(prev).add(id))}
+        />
+      )}
+      {!needsAttention(remoteSession?.state) && remotePill}
+    </Pills>
+  );
 
   const dock = (
-    // A column the window bounds, so a pinned card's preview gives way to a grown composer. Only
-    // what's in it takes the pointer, so the transcript under its margins still scrolls.
-    <div className="pointer-events-none mx-auto flex min-h-0 w-full max-w-3xl flex-col px-6 pb-5 *:pointer-events-auto @max-lg:px-3 @max-lg:pb-3">
-      {/* Requests waiting on the user, pinned so they can't scroll away. */}
-      {pinned}
-      {/* Narrows with a composer that steps back, its tabs with it. */}
-      <div
-        className={`transition-[margin] duration-200 ease-out motion-reduce:transition-none ${back ? "mx-10 @max-lg:mx-2" : ""}`}
-      >
-        <Composer
-          top={<ComposerTabs tabs={tabs} short={back} />}
-          voiceFocused={voiceFocused}
-          // One sent before the transcript loads stays in the box.
-          onSend={(text, options, images, threads, mentions) =>
-            run
-              ? sendText(
-                  text,
-                  options,
-                  images,
-                  threads,
-                  queueEnabled ? "queue" : undefined,
-                  mentions,
-                )
-              : Promise.resolve("")
-          }
-          onSteer={
-            queueEnabled && running && !remote
-              ? (text, options, images, threads, mentions) =>
-                  sendText(text, options, images, threads, "steer", mentions)
-              : undefined
-          }
-          history={history}
-          onStop={isRunning(box?.status) ? stop : undefined}
-          onPermission={
-            running
-              ? (permission) =>
-                  void window.parallax.request(hostId, "agent/setPermission", { runId, permission })
-              : undefined
-          }
-          unanswered={stopBack}
-          disabledReason={disabledReason}
-          tab={tab}
-          backend={remote ? undefined : box?.backend}
-          started={box}
-          accountId={box?.accountId}
-          requestUsage={transcript.requestUsage}
-          threadUsage={transcript.threadUsage}
-          onUsage={reportUsage}
-          connected={connected}
-          hostId={hostId}
-          contextAndFast={connected && "contextAndFast" in connection.capabilities}
-          unavailable={unavailable}
-          optionsDisabled={optionsDisabled}
-          imageCaps={imageCaps(connection)}
-          uploadBytes={uploadBytes(connection)}
-          inlineFiles={remote}
-          manualDenied={manualDenied}
-          orchestratorMode={orchestratorMode}
-          insert={compose && !compose.send ? compose.text : undefined}
-          cite={cite}
-          menus={
-            connected && "composerMenus" in connection.capabilities ? { hostId, runId } : undefined
-          }
-          attach={attachThreads(connection, threadLinks, runId)}
-          // What the box last held, where a subagent's view took it away, else the saved draft.
-          initial={contents.current ?? draft}
-          contents={contents}
-          away={away || quiet}
-          onBack={setBack}
-        />
-      </div>
+    // Only what's in it takes the pointer, so the transcript under its margins still scrolls.
+    <div className="pointer-events-none mx-auto w-full max-w-3xl px-6 pb-5 @max-lg:px-3 @max-lg:pb-3">
+      <Composer
+        top={pills}
+        voiceFocused={voiceFocused}
+        // One sent before the transcript loads stays in the box.
+        onSend={(text, options, images, threads, mentions) =>
+          run
+            ? sendText(text, options, images, threads, queueEnabled ? "queue" : undefined, mentions)
+            : Promise.resolve("")
+        }
+        onSteer={
+          queueEnabled && running && !remote
+            ? (text, options, images, threads, mentions) =>
+                sendText(text, options, images, threads, "steer", mentions)
+            : undefined
+        }
+        history={history}
+        onStop={isRunning(box?.status) ? stop : undefined}
+        onPermission={
+          running
+            ? (permission) =>
+                void window.parallax.request(hostId, "agent/setPermission", { runId, permission })
+            : undefined
+        }
+        unanswered={stopBack}
+        disabledReason={disabledReason}
+        tab={tab}
+        backend={remote ? undefined : box?.backend}
+        started={box}
+        accountId={box?.accountId}
+        requestUsage={transcript.requestUsage}
+        threadUsage={transcript.threadUsage}
+        onUsage={reportUsage}
+        connected={connected}
+        hostId={hostId}
+        contextAndFast={connected && "contextAndFast" in connection.capabilities}
+        unavailable={unavailable}
+        optionsDisabled={optionsDisabled}
+        imageCaps={imageCaps(connection)}
+        uploadBytes={uploadBytes(connection)}
+        inlineFiles={remote}
+        manualDenied={manualDenied}
+        orchestratorMode={orchestratorMode}
+        insert={compose && !compose.send ? compose.text : undefined}
+        cite={cite}
+        menus={
+          connected && "composerMenus" in connection.capabilities ? { hostId, runId } : undefined
+        }
+        attach={attachThreads(connection, threadLinks, runId)}
+        // What the box last held, where a subagent's view took it away, else the saved draft.
+        initial={contents.current ?? draft}
+        contents={contents}
+      />
     </div>
   );
 
@@ -1076,8 +996,7 @@ export function AgentChat({
                     loadImage={showImage}
                     onCite={setCite}
                     onNearTop={older ? loadOlder : undefined}
-                    onScrolledUp={setAway}
-                    docked={docked}
+                    docked={docked + room}
                     onEdit={
                       live && !editing && unanswered?.row
                         ? { key: unanswered.row.key, edit: () => void edit() }
@@ -1270,7 +1189,6 @@ export function TranscriptView({
   backend,
   onEdit,
   onCite,
-  onScrolledUp,
   docked = 0,
 }: {
   rows: Row[];
@@ -1299,11 +1217,6 @@ export function TranscriptView({
   onEdit?: { key: string; edit: () => void };
   /** Offers Cite over agent text the user selects, which hands it here with their comment. */
   onCite?: (citation: Citation) => void;
-  /**
-   * Told whether it's scrolled well up from the end, and `false` as it unmounts. It turns on past
-   * `awayGap` and off at the end, so a composer that shrinks for it can't flip it back.
-   */
-  onScrolledUp?: (up: boolean) => void;
   /** The height of what floats over the list's bottom, such as the composer, left free past its end. */
   docked?: number;
 }) {
@@ -1439,11 +1352,6 @@ export function TranscriptView({
   const total = virtualizer.getTotalSize();
   // Whether it's scrolled up from the end, which offers Scroll to end.
   const [scrolledUp, setScrolledUp] = useState(false);
-  const [away, setAway] = useState(false);
-  useEffect(() => {
-    onScrolledUp?.(away);
-    return () => onScrolledUp?.(false);
-  }, [away, onScrolledUp]);
   // The user's prompts, for the rail, and which one is being read.
   const prompts = useMemo(() => promptsOf(view, sent), [view, sent]);
   const [reading, setReading] = useState(-1);
@@ -1484,7 +1392,6 @@ export function TranscriptView({
     ending.current = true;
     scrolled(false);
     setScrolledUp(false);
-    setAway(false);
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
   const jump = (prompt: Prompt) => {
@@ -1527,10 +1434,7 @@ export function TranscriptView({
             atBottom.current = follows(gap, way.current);
             if (atBottom.current) ending.current = false;
             // Scroll to end's smooth scroll passes through the middle, where it stays hidden.
-            if (!ending.current) {
-              setScrolledUp(!atBottom.current);
-              if (atBottom.current || gap > awayGap) setAway(!atBottom.current);
-            }
+            if (!ending.current) setScrolledUp(!atBottom.current);
             if (onNearTop && el.scrollTop < el.clientHeight) onNearTop();
             follow();
           }}
@@ -1612,10 +1516,6 @@ export function TranscriptView({
   );
   return <FileRunContext value={fileRun}>{transcript}</FileRunContext>;
 }
-
-// How far up from the end, in pixels, the transcript tells `onScrolledUp`: past what a composer
-// that shrinks for it gives back, so the shrink can't bring the end into reach.
-const awayGap = 160;
 
 // Rows of the agent's work, which sit closer to one another and to the messages around them, as
 // T3 Code's work log does (PLX-584, PLX-770).
@@ -2099,7 +1999,7 @@ export const RowView = memo(function RowView({
       return <ScriptRow script={row} open={open} onToggle={onToggle} />;
     case "plan":
     case "todo":
-      // The turn's plan and its later updates, as lines: the strip shows the whole list.
+      // The turn's plan and its later updates, as lines: the pill shows the whole list.
       return <PlanLine item={row} />;
     case "proposedPlan":
       return (
@@ -3219,22 +3119,6 @@ function DiffLines({ text }: { text: string }) {
           );
         })}
     </div>
-  );
-}
-
-/**
- * Where an orchestrator works, in its composer's tab, as icons: the host's, then the
- * checkout's or worktree's. The hover title and accessible name read `{host} · Local checkout` or
- * `{host} · Worktree`.
- */
-export function CheckoutLabel({ host, checkout }: { host?: Host; checkout: boolean }) {
-  const place = checkout ? t("Local checkout") : t("Worktree");
-  const label = host ? `${host.name} · ${place}` : place;
-  return (
-    <span role="img" aria-label={label} title={label} className={`${tabItem} shrink-0`}>
-      {host && hostIcon(host)}
-      {checkout ? <Folder aria-hidden /> : <FolderGit2 aria-hidden />}
-    </span>
   );
 }
 

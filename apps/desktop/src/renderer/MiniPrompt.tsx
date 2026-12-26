@@ -134,7 +134,7 @@ export function MiniPrompt({
         </button>
       </form>
       {model && (
-        // Tucked under the box, as the composer's tab is.
+        // Tucked under the box, on a tray of its own.
         <div
           className={`tucked -mt-4 flex items-center rounded-b-xl border border-t-0 border-border bg-surface pt-4 pb-0.5 ${large ? "mx-6 px-2" : "mx-4 px-1"}`}
         >

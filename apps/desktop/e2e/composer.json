@@ -1,0 +1,52 @@
+[
+  {
+    "init": {
+      "sessionId": "e2e-composer",
+      "model": "fake-model"
+    }
+  },
+  {
+    "emit": {
+      "kind": "toolCall",
+      "callId": "toolu_pr",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr create --fill"
+      }
+    }
+  },
+  {
+    "emit": {
+      "kind": "toolResult",
+      "callId": "toolu_pr",
+      "status": "ok",
+      "output": "https://github.com/me/app/pull/4567\n"
+    }
+  },
+  {
+    "endTurn": {}
+  },
+  "awaitFollowUp",
+  {
+    "emit": {
+      "kind": "toolCall",
+      "callId": "toolu_pr2",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr create --fill"
+      }
+    }
+  },
+  {
+    "emit": {
+      "kind": "toolResult",
+      "callId": "toolu_pr2",
+      "status": "ok",
+      "output": "https://github.com/me/app/pull/4568\n"
+    }
+  },
+  {
+    "endTurn": {}
+  },
+  "hang"
+]
