@@ -88,10 +88,12 @@ fn a_page_of_run_events_stops_at_its_byte_budget_but_never_comes_back_empty() {
     assert_eq!(seen, (1..=10).collect::<Vec<_>>());
 
     // Newest first, it pages the same way (PLX-490).
-    let (newest, more) = store.run_events_before(run, u64::MAX, 500, 2500).unwrap();
+    let (newest, more) = store
+        .run_events_before(run, u64::MAX, 500, 2500, None)
+        .unwrap();
     assert_eq!(newest.iter().map(|e| e.seq).collect::<Vec<_>>(), [10, 9]);
     assert!(more);
-    let (oldest, more) = store.run_events_before(run, 2, 500, 10).unwrap();
+    let (oldest, more) = store.run_events_before(run, 2, 500, 10, None).unwrap();
     assert_eq!(oldest.iter().map(|e| e.seq).collect::<Vec<_>>(), [1]);
     assert!(!more);
 }
@@ -108,12 +110,25 @@ fn a_before_page_inside_a_compacted_turn_carries_the_rewritten_row() {
     store.append_event(&compacted).unwrap();
     store.append_event(&event(6, Some(run))).unwrap();
 
-    let (page, more) = store.run_events_before(run, 4, 500, 10_000).unwrap();
+    let (page, more) = store.run_events_before(run, 4, 500, 10_000, None).unwrap();
     let seqs: Vec<u64> = page.iter().map(|e| e.seq).collect();
     assert_eq!(
         seqs,
         [5, 2, 1],
         "the compacted row leads a newest-first page"
+    );
+    assert!(!more);
+
+    // The covering row is extra. Skipping it must neither consume the page nor hide older rows.
+    let (known, more) = store.run_events_before(run, 4, 1, 10_000, Some(5)).unwrap();
+    assert_eq!(known, page[1..2]);
+    assert!(more);
+    let (other, more) = store
+        .run_events_before(run, 4, 500, 10_000, Some(2))
+        .unwrap();
+    assert_eq!(
+        other, page,
+        "a different seq cannot hide the rewrite or an ordinary row"
     );
     assert!(!more);
 }

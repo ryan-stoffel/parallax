@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { ParallaxBridge } from "../../preload/bridge";
+// Loaded before the tests, so the page's own import of it is quick.
+import "../AgentChat";
 import "../markdownTest";
 import { guestBridge } from "./guestBridge";
 import { GuestPage, type GuestConnector } from "./GuestPage";
@@ -65,16 +67,24 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   document.body.replaceChildren();
+  vi.restoreAllMocks();
 });
 
 /** Renders the page for `url`'s link, clicks Open, and lets the thread load. */
-async function open(url: string) {
+async function open(url: string, Page = GuestPage) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root!.render(<GuestPage link connector={connector(url)} />));
+  await act(async () => root!.render(<Page link connector={connector(url)} />));
   await act(async () => host.querySelector("button")!.click());
   for (let i = 0; i < 20; i++) await act(async () => {});
   return host;
+}
+
+/** Opens a new page whose import of AgentChat gets what `load` answers. */
+async function openWith(load: () => object) {
+  vi.resetModules();
+  vi.doMock("../AgentChat", load);
+  return open("https://example.com/docs", (await import("./GuestPage")).GuestPage);
 }
 
 test("a reply's https link shows on the guest page with its stand-in bridge", async () => {
@@ -120,4 +130,40 @@ test("the page deletes an expired link's key and one that only ended keeps it", 
     expect(forget).toHaveBeenCalledTimes(calls);
     act(() => root!.unmount());
   }
+});
+
+test("the page says it's opening the thread until the transcript's code is there", async () => {
+  let arrive = (_chat: object) => {};
+  const page = await openWith(() => new Promise<object>((resolve) => (arrive = resolve)));
+  expect(page.textContent).toBe("Opening the thread…");
+  await act(async () => arrive({ TranscriptView: () => "the transcript" }));
+  expect(page.textContent).toContain("the transcript");
+});
+
+test("Try again reloads the page when the transcript's code didn't load", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+  const page = await openWith(() => {
+    throw new Error("the file is gone");
+  });
+  expect(page.querySelector("h1")?.textContent).toBe("Shared");
+  const alert = page.querySelector("[role=alert]")!;
+  expect(alert.textContent).toContain("Part of this thread couldn't be shown.");
+  act(() => alert.querySelector("button")!.click());
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+test("Try again shows a transcript that threw again, without a reload", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+  let broken = true;
+  const TranscriptView = () => {
+    if (broken) throw new Error("broken");
+    return "the transcript";
+  };
+  const page = await openWith(() => ({ TranscriptView }));
+  broken = false;
+  act(() => page.querySelector<HTMLElement>("[role=alert] button")!.click());
+  expect(page.textContent).toContain("the transcript");
+  expect(reload).not.toHaveBeenCalled();
 });

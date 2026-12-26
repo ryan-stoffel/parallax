@@ -1,14 +1,14 @@
 //! Linked pull requests end to end (PLX-318): an agent's `gh pr create` links what it prints,
 //! the link survives a restart, `pr/view`, `pr/diff` (PLX-328), and `pr/act` reach only a
 //! linked one, `pr/view` serves the shared GraphQL read and `pr/act` sends each action through
-//! the paced queue (PLX-1151), and a merge through `pr/act` archives its thread (PLX-839),
-//! through `open_pr`'s fake `gh`.
+//! the paced queue (PLX-1151), a merge through `pr/act` archives its thread (PLX-839), and the
+//! sweep that does so reads only the newest open one (PLX-1837), through `open_pr`'s fake `gh`.
 
 use std::time::{Duration, Instant};
 
 use parallax_protocol::jsonrpc::INVALID_PARAMS;
 use parallax_protocol::methods::{
-    AgentList, AgentStart, PrAct, PrDiff, PrView, ThreadList, ThreadStart,
+    AgentList, AgentStart, PrAct, PrDiff, PrStatus, PrView, PrWatch, ThreadList, ThreadStart,
 };
 use parallax_protocol::{
     AgentListParams, AgentStatus, ErrorKind, ParallaxEvent, PrActParams, PrAction, PrDiffParams,
@@ -23,7 +23,7 @@ use crate::agents::{
     subscribe, until, updated_to,
 };
 use crate::open_pr::{Tools, start, thread};
-use crate::support::{kind, temp_dir};
+use crate::support::{eventually, kind, temp_dir};
 
 const FIRST: &str = "https://github.com/me/app/pull/1";
 const SECOND: &str = "https://github.com/me/app/pull/2";
@@ -57,8 +57,8 @@ async fn linked(client: &mut Conn) -> Vec<String> {
         .pull_requests
 }
 
-/// GitHub's answer to plxd's pull request read for pull request 1, in `state`, with a required
-/// failing Actions job and an open review thread.
+/// GitHub's answer to plxd's pull request read for pull request 1, in `state`, 2 commits behind
+/// its base, with a required failing Actions job and an open review thread.
 fn answer(state: &str) -> String {
     let merged_at = jiff::Timestamp::now();
     r#"{"data": {
@@ -70,6 +70,7 @@ fn answer(state: &str) -> String {
           "body": "", "state": "STATE", "isDraft": false, "updatedAt": "2026-10-02T12:00:00Z",
           "mergedAt": "MERGED_AT", "author": {"login": "me", "avatarUrl": "https://avatars/me"},
           "baseRefName": "main", "headRefName": "parallax/x", "headRefOid": "abc123",
+          "baseRef": {"compare": {"behindBy": 2, "headTarget": {"oid": "abc123"}}},
           "headRepository": {"nameWithOwner": "me/app"},
           "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
           "reviewDecision": "REVIEW_REQUIRED", "changedFiles": 1, "additions": 3, "deletions": 0,
@@ -341,12 +342,12 @@ async fn acts_reach_gh(client: &mut Conn, tools: &Tools, run_id: RunId) {
         let acted = client.call::<PrAct>(params).await.unwrap();
         assert_eq!(acted.number, 1, "the fresh read GitHub answered");
     }
-    let sent: Vec<String> = tools
+    let (reads, sent): (Vec<String>, Vec<String>) = tools
         .log()
         .into_iter()
         .skip(before)
-        .filter(|line| line != "api graphql")
-        .collect();
+        .partition(|line| line.starts_with("api graphql"));
+    assert_eq!(reads.len(), sent.len(), "one read after each act");
     assert_eq!(
         sent,
         [
@@ -380,6 +381,91 @@ async fn acts_reach_gh(client: &mut Conn, tools: &Tools, run_id: RunId) {
         ErrorKind::PrFailed,
         "an open pull request keeps its branch"
     );
+}
+
+/// PLX-1831: one read says how far a pull request is behind too, unless its head moved as GitHub
+/// answered. A comparison that fails costs one more read, and never reads as up to date. One that
+/// GitHub gave up on is asked for alone.
+#[tokio::test]
+async fn one_read_says_how_far_behind_a_pull_request_is() {
+    let tools = Tools::new();
+    let dir = temp_dir();
+    let params = orchestrator_params(dir.path());
+    let host = start(dir, opening(), &tools);
+    let mut client = host.client().await;
+    let project = create(&mut client, params).await;
+    subscribe(&mut client, project.id, 0).await;
+    let start = start_params(project.id, "Open a pull request");
+    let run_id = start.run_id;
+    client.call::<AgentStart>(start).await.unwrap();
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+
+    let read = |number: u64, compare: bool| {
+        format!(
+            "api graphql -f owner=me -f name=app -F number={number} \
+             -f head=refs/pull/{number}/head -F compare={compare}"
+        )
+    };
+    let mut seen = 0;
+    let mut calls = || {
+        let calls: Vec<String> = tools
+            .log()
+            .into_iter()
+            .filter(|line| line.starts_with("api graphql"))
+            .skip(seen)
+            .collect();
+        seen += calls.len();
+        calls
+    };
+
+    tools.graphql(&answer("OPEN"));
+    let viewed = client.call::<PrView>(view(run_id, FIRST)).await.unwrap();
+    assert_eq!(viewed.behind_by, Some(2));
+    assert_eq!(calls(), [read(1, true)]);
+
+    tools.graphql(&answer("OPEN").replace(r#""oid": "abc123""#, r#""oid": "pushed""#));
+    let viewed = client.call::<PrView>(view(run_id, SECOND)).await.unwrap();
+    assert_eq!(viewed.behind_by, Some(3), "compared at the head it shows");
+    let pinned = "api graphql -f owner=me -f name=app -f base=refs/heads/main -f head=abc123";
+    assert_eq!(calls(), [read(2, true), pinned.to_owned()]);
+
+    tools.mode("uncomparable");
+    let viewed = client
+        .call::<PrView>(view(run_id, SUBAGENT_S))
+        .await
+        .unwrap();
+    assert_eq!(viewed.behind_by, None);
+    let unknown = "couldn't tell how far it is behind main".to_owned();
+    assert!(viewed.reasons.contains(&unknown), "{:?}", viewed.reasons);
+    let refused = client
+        .call::<PrStatus>(view(run_id, SUBAGENT_S))
+        .await
+        .unwrap_err();
+    assert!(refused.message.contains("head ref"), "{refused:?}");
+    assert_eq!(calls(), [read(4, true), read(4, false)]);
+
+    tools.mode("too-slow");
+    let slow = "https://github.com/me/app/pull/6";
+    let judged = client.call::<PrStatus>(view(run_id, slow)).await.unwrap();
+    assert_eq!(judged.behind_by, 3);
+    assert_eq!(calls(), [read(6, true), read(6, false), pinned.to_owned()]);
+
+    tools.mode("signed-out");
+    let other = "https://github.com/me/app/pull/5";
+    client
+        .call::<PrStatus>(view(run_id, other))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        calls(),
+        [read(5, true)],
+        "nothing to gain from reading again"
+    );
+
+    tools.mode("");
+    client.call::<PrWatch>(view(run_id, other)).await.unwrap();
+    assert_eq!(calls(), [read(5, false)], "a watch doesn't ask");
+    host.server.stop().await;
 }
 
 #[tokio::test]
@@ -491,5 +577,40 @@ async fn pr_diff_answers_with_the_diff_plxd_keeps() {
     let both =
         format!("pr view {FIRST} --json=headRefOid,baseRefName --jq=.headRefOid,.baseRefName");
     assert_eq!(tools.log().split_off(before), [both, read]);
+    host.server.stop().await;
+}
+
+/// While all three of a thread's pull requests are open, each sweep reads only the newest.
+#[tokio::test]
+async fn a_sweep_reads_only_the_newest_of_a_thread_s_open_pull_requests() {
+    let tools = Tools::new();
+    let work = temp_dir();
+    let repo = real_repo(work.path());
+    let host = start(temp_dir(), opening(), &tools);
+    let mut client = host.client().await;
+    let entry = client.add(&repo).await;
+    subscribe(&mut client, scope(entry.id), 0).await;
+    let start = thread(Some(entry.id));
+    let run_id = start.run_id;
+    client.call::<ThreadStart>(start).await.unwrap();
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+
+    let states = || {
+        let mut log = tools.log();
+        log.retain(|line| line.ends_with("--jq=.state"));
+        log
+    };
+    // An act whose own read says merged wakes a sweep, whose state reads still say open.
+    tools.graphql(&answer("MERGED"));
+    for sweeps in 1..=2 {
+        client
+            .call::<PrAct>(act(run_id, FIRST, PrAction::Squash))
+            .await
+            .unwrap();
+        eventually("the sweep reads a state", || states().len() >= sweeps).await;
+    }
+    let newest = format!("pr view {SUBAGENT_S} --json=state --jq=.state");
+    let read = states();
+    assert!(read.iter().all(|line| *line == newest), "{read:?}");
     host.server.stop().await;
 }

@@ -4,7 +4,7 @@ import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_pro
 import { rmSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, networkInterfaces } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -47,6 +47,7 @@ import {
 } from "../preload/bridge";
 import { connectLink, guestLink } from "../preload/hostedClient";
 import { editRoutes, routeList, type RouteEdit } from "../preload/routeList";
+import { logLine } from "../protocol/connectionLog";
 import {
   accountId,
   coalesced,
@@ -93,6 +94,7 @@ import {
   sshCommand,
   type ConnectionOptions,
 } from "./connection";
+import { writeConnectionLine } from "./connectionLogFile";
 import { closeDeviceStream, openDeviceStream, sendDeviceStream } from "./devices";
 import { HostUpdater } from "./hostUpdate";
 import { installPlxd } from "./installPlxd";
@@ -270,7 +272,11 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   );
   // Connect on or off, so a `plxd connect on|off` run outside the app is followed too, and an
   // installed service is kept current either way.
-  setInterval(() => void refreshConnect().then(keepServing), DISCOVERY_MS);
+  setInterval(() => {
+    void refreshConnect().then(keepServing);
+    lookAtAddresses();
+  }, DISCOVERY_MS);
+  addresses = ownAddresses();
   try {
     settings = readSettings(settingsFile());
   } catch (error) {
@@ -305,7 +311,7 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:connectNotice", () => connectNotice());
   ipcMain.handle("parallax:accountMove", () => moveState());
   ipcMain.handle("parallax:relayUsage", () => relayUsage);
-  ipcMain.on("parallax:network", () => void networkChanged());
+  ipcMain.on("parallax:network", (_event, event: unknown) => void networkChanged(event));
   app.on("browser-window-focus", () => lookAgain());
   ipcMain.handle("parallax:enterSetupCode", (_event, hostId: unknown, code: unknown) =>
     enterSetupCode(hostId, code),
@@ -464,9 +470,13 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:watch", (event, hostId: unknown, key: unknown, params: unknown) => {
     if (typeof key !== "string") throw new Error("invalid subscription key");
     if (!isObject(params)) throw new Error("params must be an object");
-    const { shell, threadId } = params;
+    const { shell, threadId, chat } = params;
     const watched: WatchParams | undefined =
-      shell === true ? { shell } : typeof threadId === "string" ? { threadId } : undefined;
+      shell === true
+        ? { shell }
+        : typeof threadId === "string"
+          ? { threadId, ...(chat === true && { chat }) }
+          : undefined;
     if (!watched) throw new Error("params must be {shell: true} or {threadId}");
     const host = connection(hostId);
     const sender = event.sender;
@@ -2315,11 +2325,55 @@ function lookAgain(): void {
   for (const routes of accountRoutes.values()) void routes.recheck();
 }
 
-/** A network change: as `lookAgain`, with each account computer's routes read again first. */
-async function networkChanged(): Promise<void> {
-  void discoverAccounts();
+/** This computer's IPv4 addresses when last read. IPv6 ones are left out, since privacy ones rotate. */
+let addresses = "";
+
+const ownAddresses = () =>
+  Object.values(networkInterfaces())
+    .flatMap((each) => each ?? [])
+    .filter((each) => each.family === "IPv4" && !each.internal)
+    .map((each) => each.address)
+    .sort()
+    .join(" ");
+
+/**
+ * Finds a switch of network that no window heard of, every `DISCOVERY_MS`: this computer's
+ * addresses changed. While it has none at all, nothing is done, since the same network may come back.
+ * With one that Tailscale, a VPN or a bridge keeps, losing the network counts as a change, and so
+ * does getting it back.
+ */
+function lookAtAddresses(): void {
+  const now = ownAddresses();
+  if (now && now !== addresses) void networkChanged("address");
+}
+
+/**
+ * A network change: as `lookAgain`, with each account computer's routes read again first. `event` is
+ * what a window heard, `online` or the connection's `change`, or `address` from `lookAtAddresses`.
+ * An `address` asks the relay for the account's list only while someone is here, since an interface
+ * that comes and goes would ask all night (PLX-1839).
+ */
+async function networkChanged(event: unknown): Promise<void> {
+  if (event !== "address" || someoneHere()) void discoverAccounts();
+  if (event === "online" || event === "address") await networkBack(event);
   await Promise.all([...accountRoutes.keys()].map(readRoutes));
   for (const routes of accountRoutes.values()) void routes.recheck();
+}
+
+/**
+ * The network came back or is another one, which can leave connections dead without an error (0007):
+ * checks each one now, and dials now each that waits to retry. One that stopped retrying, as when
+ * it's refused, is left alone. The re-checks go before anything is asked over a connection that may
+ * be dead. The log line gives the time each computer's next `client_connect` took from here.
+ */
+async function networkBack(event: "online" | "address"): Promise<void> {
+  addresses = ownAddresses() || addresses;
+  writeConnectionLine(logLine(Date.now(), "network", { event }));
+  for (const each of connections.values()) {
+    each.heartbeat();
+    if (each.state.status === "failed" && each.state.retrying) each.retry();
+  }
+  await Promise.all([...accountRoutes.values()].map((routes) => routes.recheck()));
 }
 
 /**
@@ -3073,7 +3127,7 @@ function watchAccess(hostId: string): void {
       const answer = await host.request("access/get", params, ACCESS_WAIT_MS);
       // Only a wait that ran out is asked again; anything else ends with the connection.
       if ("error" in answer) {
-        if (/timed out/.test(answer.error.message)) continue;
+        if (answer.error.code === ErrorCodes.RequestCancelled) continue;
         break;
       }
       after = answer.result.version;

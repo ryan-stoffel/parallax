@@ -415,7 +415,7 @@ export function AgentChat({
     runs,
     older,
     loadOlder,
-  } = useAgentRun(hostId, runId, opening);
+  } = useAgentRun(hostId, runId, opening, "small");
   // Permission requests (PLX-196): those answered here read as answered at once.
   const { answers, answer, dismiss } = useAnswers(hostId);
   // The box's unsent prompt (PLX-887): out of the store while the thread is open, and back in as

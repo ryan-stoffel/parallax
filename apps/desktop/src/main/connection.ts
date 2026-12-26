@@ -551,7 +551,8 @@ export class Connection {
 
   /**
    * Sends `host/health`. If nothing is received in the next 10 s, the child is killed and the
-   * connection reconnects. Runs every 30 s, and the main process calls it on wake.
+   * connection reconnects. Runs every 30 s, and the main process calls it on wake and when the
+   * network comes back or changes to another.
    */
   heartbeat(): void {
     if (this.state.status !== "connected" || !this.client) return;
@@ -811,7 +812,7 @@ export class Connection {
       watch.listener({ type: "snapshot", snapshot });
     };
     if ("threadId" in watch.params) {
-      const params = { threadId: watch.params.threadId, ...after };
+      const params = { ...watch.params, ...after };
       client?.send("orchestration/subscribeThread", params, REQUEST_TIMEOUT_MS, answered);
     } else client?.send("orchestration/subscribeShell", after, REQUEST_TIMEOUT_MS, answered);
   }

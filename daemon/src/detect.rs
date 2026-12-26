@@ -88,9 +88,9 @@ impl CliDetector {
         self.refresh().await
     }
 
-    /// One CLI's status, from the cache while it's fresh, else a probe of that CLI alone. For a run
-    /// that starts on `cli`: [`Self::list`] would also wait on the other two, and Cursor's status
-    /// command takes seconds.
+    /// Where one CLI is and its version, from the cache while it's fresh, else from
+    /// [`Self::locate_one`]. For a run that starts on `cli`: [`Self::list`] would also wait on the
+    /// other two, and Cursor's status command takes seconds.
     pub async fn get(&self, cli: CliKind) -> DetectedCli {
         if let Some(found) = self.cached(cli).await {
             return found;
@@ -101,10 +101,11 @@ impl CliDetector {
         if let Some(found) = self.cached(cli).await {
             return found;
         }
-        self.refresh_one(cli).await
+        self.locate_one(cli).await
     }
 
-    /// `cli`'s status from either cache, while it's fresh.
+    /// `cli`'s status from either cache, while it's fresh. Claude's and Codex's sign-in is `None`
+    /// when only [`Self::locate_one`] read them.
     pub async fn cached(&self, cli: CliKind) -> Option<DetectedCli> {
         if let Some((checked, probe)) = &*self.cache.lock().await
             && checked.elapsed() < CACHE_TTL
@@ -120,7 +121,37 @@ impl CliDetector {
         None
     }
 
-    /// A fresh probe of `cli` alone. Updates what [`Self::get`] and [`Self::list`] serve for it.
+    /// Where `cli` is and its version, read fresh. Runs wait for it, so for Claude and Codex it
+    /// skips the sign-in and plan, which take longer: Codex's plan starts an `app-server`
+    /// (PLX-1867). [`Self::list`] keeps serving the ones it has.
+    pub async fn locate_one(&self, cli: CliKind) -> DetectedCli {
+        let program = match cli {
+            CliKind::Claude => "claude",
+            CliKind::Codex => "codex",
+            CliKind::Cursor | CliKind::Unknown => return self.refresh_one(cli).await,
+        };
+        let found = locate(&self.launcher, cli, program, self.timeout).await;
+        if let Some((_, probe)) = &mut *self.cache.lock().await
+            && let Some(entry) = probe.clis.iter_mut().find(|entry| entry.cli == cli)
+        {
+            if found.installed {
+                entry.installed = true;
+                entry.path.clone_from(&found.path);
+                entry.version.clone_from(&found.version);
+            } else {
+                // A CLI that's gone has no sign-in or plan to keep.
+                entry.clone_from(&found);
+            }
+        }
+        self.single
+            .lock()
+            .await
+            .insert(cli, (Instant::now(), found.clone()));
+        found
+    }
+
+    /// A fresh probe of `cli` alone, its sign-in and plan too, for a refresh the user asked for: they
+    /// may have just signed in. Updates what [`Self::get`] and [`Self::list`] serve for it.
     pub async fn refresh_one(&self, cli: CliKind) -> DetectedCli {
         let found = match cli {
             CliKind::Claude => probe_claude(&self.launcher, self.timeout).await,
@@ -346,6 +377,35 @@ fn parse_auth_kind(text: &str) -> AuthKind {
     }
 }
 
+/// Where `program` is and its version: all a run's version check needs (0013).
+async fn locate(
+    launcher: &Launcher,
+    cli: CliKind,
+    program: &str,
+    timeout: Duration,
+) -> DetectedCli {
+    let Some(path) = resolve(launcher, program) else {
+        return not_installed(cli);
+    };
+    DetectedCli {
+        version: read_version(launcher, program, timeout).await,
+        ..installed(cli, &path)
+    }
+}
+
+/// The version `program --version` prints: `2.1.281` in `2.1.281 (Claude Code)`, and `0.157.1` in
+/// `codex-cli 0.157.1`.
+async fn read_version(launcher: &Launcher, program: &str, timeout: Duration) -> Option<String> {
+    let ran = run(launcher, program, &["--version"], timeout).await.ok()?;
+    if ran.exit_code != Some(0) {
+        return None;
+    }
+    ran.stdout
+        .split_whitespace()
+        .find(|word| crate::backend::claude::parse_version(word).is_some())
+        .map(str::to_owned)
+}
+
 async fn probe_claude(launcher: &Launcher, timeout: Duration) -> DetectedCli {
     let Some(path) = resolve(launcher, "claude") else {
         return not_installed(CliKind::Claude);
@@ -356,39 +416,17 @@ async fn probe_claude(launcher: &Launcher, timeout: Duration) -> DetectedCli {
         Err(note) => detected.note = Some(note),
     }
     // #156 refuses a worker on a Claude Code older than the sandbox needs, so the version must be
-    // known; `auth status` doesn't always report it, and `--version` does ("2.1.281 (Claude
-    // Code)").
-    if detected.version.is_none()
-        && let Ok(ran) = run(launcher, "claude", &["--version"], timeout).await
-        && ran.exit_code == Some(0)
-    {
-        detected.version = version_from_banner(&ran.stdout);
+    // known; `auth status` doesn't always report it, and `--version` does.
+    if detected.version.is_none() {
+        detected.version = read_version(launcher, "claude", timeout).await;
     }
     detected
 }
 
-/// The version number that starts a `--version` banner, such as `2.1.281` in `2.1.281 (Claude
-/// Code)`.
-fn version_from_banner(stdout: &str) -> Option<String> {
-    let word = stdout.split_whitespace().next()?;
-    crate::backend::claude::parse_version(word).map(|_| word.to_owned())
-}
-
 async fn probe_codex(launcher: &Launcher, timeout: Duration) -> DetectedCli {
-    let Some(path) = resolve(launcher, "codex") else {
-        return not_installed(CliKind::Codex);
-    };
-    let mut detected = installed(CliKind::Codex, &path);
-    // A worker needs a Codex that knows its sandbox's settings (0013): `codex-cli 0.157.1`.
-    if let Ok(ran) = run(launcher, "codex", &["--version"], timeout).await
-        && ran.exit_code == Some(0)
-    {
-        detected.version = ran
-            .stdout
-            .split_whitespace()
-            .last()
-            .filter(|word| crate::backend::claude::parse_version(word).is_some())
-            .map(str::to_owned);
+    let mut detected = locate(launcher, CliKind::Codex, "codex", timeout).await;
+    if !detected.installed {
+        return detected;
     }
     match run(launcher, "codex", &["login", "status"], timeout).await {
         Ok(ran) => {

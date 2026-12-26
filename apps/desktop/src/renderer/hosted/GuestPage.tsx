@@ -16,8 +16,6 @@ import type {
   GuestSuggestion,
   GuestThread,
 } from "../../protocol/generated/protocol";
-// ponytail: this carries all of AgentChat's imports into the guest bundle. PLX-1660 splits it.
-import { TranscriptView } from "../AgentChat";
 import { ParallaxMark } from "../logos";
 import {
   applyEvents,
@@ -86,6 +84,34 @@ type Stage =
   | { kind: "thread" }
   | { kind: "stopped"; problem: GuestProblem };
 
+/**
+ * Loads the app's transcript, which only the thread needs and is most of the page's code. ponytail:
+ * this loads all of AgentChat's imports. PLX-1660 splits it.
+ */
+async function loadChat() {
+  // guest.html's tag for the file, which holds its hash (vite.config.ts).
+  const tag = document.querySelector<HTMLLinkElement>('link[fetchpriority="low"]');
+  try {
+    // `import` doesn't check the hash: once the browser refused the file, it would fetch it again
+    // and run whatever came. A copy of the tag shares its download and says how that went, so only
+    // a file that matched runs. Safari checks no such tag's hash.
+    if (tag?.relList.supports("modulepreload"))
+      await new Promise((resolve, reject) => {
+        const copy = tag.cloneNode() as HTMLLinkElement;
+        copy.addEventListener("load", resolve);
+        copy.addEventListener("error", () => reject(new Error(`${tag.href} didn't load`)));
+        tag.after(copy);
+      });
+    return await import("../AgentChat");
+  } catch (error) {
+    // Safari uses a tag's failed file again on every reload, until something else asks for it.
+    if (tag) void fetch(tag.href, { method: "HEAD" }).catch(() => {});
+    throw error;
+  }
+}
+/** What `loadChat` brought, or nothing when it failed. */
+type Chat = Partial<typeof import("../AgentChat")>;
+
 /** Consecutive failed connections after which the page stops trying on its own. */
 const MAX_RETRIES = 3;
 
@@ -113,6 +139,16 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
     },
     [],
   );
+
+  // Loads behind Open, not before it or after the click (PLX-1828). It's in state because React's
+  // `lazy` shows its fallback for 300 ms even when the code loaded long ago.
+  const [chat, setChat] = useState<Chat>();
+  useEffect(() => {
+    loadChat().then(setChat, (error: unknown) => {
+      console.error("The guest transcript didn't load", error);
+      setChat({});
+    });
+  }, []);
 
   // An expired link's key opens nothing anymore, so the browser stops keeping it (PLX-1674).
   const expired = stage.kind === "stopped" && stage.problem.kind === "expired";
@@ -256,14 +292,7 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
         />
       );
     case "opening":
-      return (
-        <Card>
-          <p className="flex items-center gap-2 text-body text-muted-foreground">
-            <Spinner />
-            {t("Opening the thread…")}
-          </p>
-        </Card>
-      );
+      return <Opening />;
     case "stopped":
       return (
         <Card
@@ -279,8 +308,10 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
         />
       );
     case "thread":
+      if (!chat) return <Opening />;
       return (
         <ThreadView
+          chat={chat}
           thread={thread}
           signedIn={signedIn!}
           transcript={transcript}
@@ -300,9 +331,14 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
 /**
  * Around the borrowed transcript: a part of it that throws shows a line and Try again, and the
  * page's header, connection, and message box stay. The app's parts assume a bridge and a host the
- * guest page has only in part (guestBridge.ts).
+ * guest page has only in part (guestBridge.ts). When its code didn't load (`loaded`), Try again
+ * reloads the page, since a deploy may have renamed the file. The link is still in the address bar
+ * and its key in IndexedDB.
  */
-class TranscriptBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+class TranscriptBoundary extends Component<
+  { loaded: boolean; children: ReactNode },
+  { failed: boolean }
+> {
   override state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -314,12 +350,16 @@ class TranscriptBoundary extends Component<{ children: ReactNode }, { failed: bo
   }
 
   override render() {
-    if (!this.state.failed) return this.props.children;
+    const { loaded, children } = this.props;
+    if (loaded && !this.state.failed) return children;
     return (
       <div role="alert" className="grid flex-1 place-items-center p-6 text-center">
         <div className="flex flex-col items-center gap-3 text-body text-muted-foreground">
           {t("Part of this thread couldn't be shown.")}
-          <Button variant="outline" onClick={() => this.setState({ failed: false })}>
+          <Button
+            variant="outline"
+            onClick={() => (loaded ? this.setState({ failed: false }) : location.reload())}
+          >
             {t("Try again")}
           </Button>
         </div>
@@ -353,10 +393,23 @@ function Card({
   );
 }
 
+/** From the click on Open until the thread shows. */
+function Opening() {
+  return (
+    <Card>
+      <p className="flex items-center gap-2 text-body text-muted-foreground">
+        <Spinner />
+        {t("Opening the thread…")}
+      </p>
+    </Card>
+  );
+}
+
 const noSent = new Map();
 
 /** The thread: its header, its transcript, and the message box when the link takes suggestions. */
 function ThreadView({
+  chat: { TranscriptView },
   thread,
   signedIn,
   transcript,
@@ -365,6 +418,7 @@ function ThreadView({
   onNearTop,
   suggest,
 }: {
+  chat: Chat;
   thread?: GuestThread;
   signedIn: GuestSignIn;
   transcript: Transcript;
@@ -425,32 +479,34 @@ function ThreadView({
         </div>
       )}
       <div className="@container flex min-h-0 flex-1 flex-col">
-        <TranscriptBoundary>
-          <TranscriptView
-            rows={transcript.items}
-            sent={noSent}
-            live={!!thread && isRunning(thread.status)}
-            stalled={!!down}
-            turnDone={transcript.turnDone}
-            {...(onNearTop && { onNearTop })}
-            end={
-              shown.length > 0 && (
-                <ul className="flex flex-col items-end gap-3" aria-label={t("Your messages")}>
-                  {shown.map((s) => (
-                    <li key={s.id} className="flex max-w-[85%] flex-col items-end gap-1">
-                      <p className="rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap opacity-70">
-                        {s.text}
-                      </p>
-                      <span className="text-caption text-muted-foreground">
-                        {/* plxd tells a guest nothing when the owner dismisses one. */}
-                        {t("Sent to the owner. They choose whether to send it.")}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )
-            }
-          />
+        <TranscriptBoundary loaded={!!TranscriptView}>
+          {TranscriptView && (
+            <TranscriptView
+              rows={transcript.items}
+              sent={noSent}
+              live={!!thread && isRunning(thread.status)}
+              stalled={!!down}
+              turnDone={transcript.turnDone}
+              {...(onNearTop && { onNearTop })}
+              end={
+                shown.length > 0 && (
+                  <ul className="flex flex-col items-end gap-3" aria-label={t("Your messages")}>
+                    {shown.map((s) => (
+                      <li key={s.id} className="flex max-w-[85%] flex-col items-end gap-1">
+                        <p className="rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap opacity-70">
+                          {s.text}
+                        </p>
+                        <span className="text-caption text-muted-foreground">
+                          {/* plxd tells a guest nothing when the owner dismisses one. */}
+                          {t("Sent to the owner. They choose whether to send it.")}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              }
+            />
+          )}
         </TranscriptBoundary>
       </div>
       {signedIn.canSuggest && (

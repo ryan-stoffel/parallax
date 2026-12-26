@@ -160,6 +160,60 @@ test("a phone watch opened during a refused initialize gets initialize's error, 
   }
 });
 
+/** How long after `silentMs` with nothing sent, then a wake's heartbeat, the phone dials again. */
+async function redialAfter(silentMs: number) {
+  const opened: number[] = [];
+  const close = vi.fn();
+  const sent: { id: number }[] = [];
+  const socket = {
+    readyState: WebSocket.OPEN,
+    send: (line: string) => sent.push(JSON.parse(line)),
+    close,
+  } as unknown as WebSocket;
+  const host = new WebHost(async () => {
+    opened.push(Date.now());
+    return socket;
+  });
+  await host.connect();
+  socket.onopen!({} as Event);
+  const handshake = JSON.parse(
+    readFileSync(
+      new URL("../../../../crates/parallax-protocol/samples/v1/handshake.json", import.meta.url),
+      "utf8",
+    ),
+  )[1].result;
+  const answer = { jsonrpc: "2.0", id: sent[0]!.id, result: handshake };
+  socket.onmessage!({ data: JSON.stringify(answer) } as MessageEvent);
+  const inFlight = vi.fn();
+  void host.request("thread/list", {}).then(inFlight);
+  // A sleep: the clock moves and no timer runs.
+  vi.setSystemTime(Date.now() + silentMs);
+  const woke = Date.now();
+  host.heartbeat();
+  const closedAtOnce = close.mock.calls.length > 0;
+  await vi.advanceTimersByTimeAsync(20_000);
+  host.close();
+  return { wait: opened[1]! - woke, closedAtOnce, inFlight };
+}
+
+test("a wake past plxd's 90 s idle limit dials again at once, and one before it keeps the connection (PLX-1887)", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  try {
+    const long = await redialAfter(10 * 60_000);
+    expect(long).toMatchObject({ wait: 0, closedAtOnce: true });
+    // A call in flight fails as it does when a heartbeat goes unanswered.
+    expect(long.inFlight).toHaveBeenCalledExactlyOnceWith({
+      error: { code: INTERNAL_ERROR, message: "Parallax stopped answering." },
+    });
+    // Kept: only the unanswered heartbeat's 10 s, then the 1 s backoff, end it.
+    expect(await redialAfter(80_000)).toMatchObject({ wait: 11_000, closedAtOnce: false });
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 // webBridge.ts copies these so the web chunk shares no module with the app's.
 test("the web bridge's protocol constants match the generated protocol", () => {
   expect(WEB_PROTOCOL).toBe(PROTOCOL_VERSION);

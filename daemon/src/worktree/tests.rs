@@ -223,6 +223,49 @@ async fn concurrent_creates_on_one_repo_all_succeed() {
     assert_eq!(worktree_count(&repo), 21, "main plus the 20 new worktrees");
 }
 
+/// Over 100 files, git's threshold for using workers (PLX-1891). Git's own trace shows the
+/// arguments it was run with.
+#[tokio::test]
+async fn a_checkout_sets_workers_unless_git_config_does() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let repo = init_repo(repo_dir.path()).canonicalize().unwrap();
+    for n in 0..150 {
+        std::fs::write(repo.join(format!("file-{n}")), format!("{n}\n")).unwrap();
+    }
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "files"]);
+
+    let data_dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let trace = home.path().join("trace");
+    let path = std::env::var("PATH").unwrap();
+    let base: Environment = [
+        ("PATH", path.as_str()),
+        ("HOME", home.path().to_str().unwrap()),
+        ("GIT_TRACE2_EVENT", trace.to_str().unwrap()),
+    ]
+    .into_iter()
+    .collect();
+    let launcher = Launcher::new(DataDir::new(data_dir.path()).unwrap(), base);
+    let mgr = WorktreeManager::new(launcher, data_dir.path());
+
+    for overridden in [true, false] {
+        if !overridden {
+            git(&repo, &["config", "checkout.workers", "1"]);
+            std::fs::remove_file(&trace).unwrap();
+        }
+        let created = mgr
+            .create_named(&repo, RunId::generate(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(git_output(&created.path, &["status", "--porcelain"]), "");
+        assert!(created.path.join("file-149").is_file());
+        let trace = std::fs::read_to_string(&trace).unwrap();
+        assert!(trace.contains(r#""reset","--hard","--quiet""#), "{trace}");
+        assert_eq!(trace.contains("checkout.workers="), overridden, "{trace}");
+    }
+}
+
 #[tokio::test]
 async fn commit_all_uses_an_identity_configured_only_in_a_global_gitconfig() {
     // Regression test (PR #172 review): most users' identity lives in `~/.gitconfig`, not the

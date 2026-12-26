@@ -233,7 +233,8 @@ impl Store {
     /// `max_bytes` of payload, but always at least one when any exists, as [`Store::run_events`]
     /// pages. The flag says whether older ones remain (PLX-372, PLX-490). Rows are read one at a
     /// time, so a reader that only wants the latest few never loads the rest. A page whose
-    /// `before` sits inside a compacted turn also carries that turn's rewritten row (0052).
+    /// `before` sits inside a compacted turn also carries that turn's rewritten row (0052),
+    /// unless `known_compacted` names that exact row as already received.
     ///
     /// # Errors
     ///
@@ -244,6 +245,7 @@ impl Store {
         before: u64,
         limit: usize,
         max_bytes: usize,
+        known_compacted: Option<u64>,
     ) -> Result<(Vec<StoredEvent>, bool), StoreError> {
         let (mut events, more) = {
             let mut stmt = self.conn.prepare(&format!(
@@ -253,7 +255,7 @@ impl Store {
             let rows = stmt.query_map(params![run_id.to_string(), cursor], RawEvent::from_row)?;
             page(rows, limit, max_bytes)?
         };
-        if let Some(compacted) = self.compacted_covering(run_id, before)? {
+        if let Some(compacted) = self.compacted_covering(run_id, before, known_compacted)? {
             events.insert(0, compacted);
         }
         Ok((events, more))
@@ -271,6 +273,7 @@ impl Store {
         &self,
         run_id: Uuid,
         before: u64,
+        known_compacted: Option<u64>,
     ) -> Result<Option<StoredEvent>, StoreError> {
         let before = i64::try_from(before).unwrap_or(i64::MAX);
         self.conn
@@ -281,10 +284,15 @@ impl Store {
                          SELECT MIN(seq) FROM events
                          WHERE thread_id = ?1 AND type = 'agent.output' AND seq >= ?2
                      )
+                       AND seq IS NOT ?3
                        AND json_valid(payload)
                        AND json_extract(payload, '$.compacted.from') < ?2"
                 ),
-                params![run_id.to_string(), before],
+                params![
+                    run_id.to_string(),
+                    before,
+                    known_compacted.and_then(|seq| i64::try_from(seq).ok())
+                ],
                 RawEvent::from_row,
             )
             .optional()?

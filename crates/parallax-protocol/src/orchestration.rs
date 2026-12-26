@@ -425,6 +425,9 @@ pub struct SubscribeThreadParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub after_seq: Option<u64>,
+    /// Return just queued runs and the fields needed for changed-file cards in chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 /// Result of `orchestration/subscribeThread`.
@@ -449,6 +452,7 @@ pub struct ThreadSnapshot {
     /// The thread's run, as `agent/list` has it.
     pub thread: AgentRun,
     /// Its runs: those that started, oldest first, then the queued ones, first to be sent first.
+    /// In chat mode, only the queue and turns with changed files are included.
     pub runs: Vec<ThreadRun>,
     /// Its newest events, oldest first, up to `seq`. A finished turn that left plxd's window is
     /// one compacted `agent.output` (0052).
@@ -476,6 +480,14 @@ pub struct ThreadHistoryParams {
     pub thread_id: RunId,
     /// The page is the events before this `seq`: the first one the client has.
     pub before: u64,
+    /// Keep the page as small as the opening snapshot so chat actions need not wait on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
+    /// The compacted output covering `before` that chat already has, by its rewritten row's
+    /// `seq`. Omit only that duplicate (0052). An unmodified output at the same `seq` does not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub known_compacted: Option<u64>,
 }
 
 /// Result of `orchestration/threadHistory`.
@@ -494,6 +506,9 @@ pub struct ThreadHistoryResult {
 pub struct ThreadRunsParams {
     /// The thread: its run id.
     pub thread_id: RunId,
+    /// Return the same reduced runs as a chat subscription.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 /// Result of `orchestration/threadRuns`.
