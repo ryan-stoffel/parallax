@@ -19,9 +19,10 @@
 //! A list costs the relay a billed request for each of the account's computers and a few more, so
 //! a pull takes one up to [`LISTED_PULLS`] pulls old, and asks for none while no computer but this
 //! one is approved here, since it could dial nobody (PLX-1825). A computer that comes online can
-//! then take that long to be noticed here, which delays only what was written on it. Its own first
-//! pull reaches this one at once: it has no list yet, or one too old by the wall clock if it slept.
-//! A computer whose dial failed waits [`FAILED_PULLS`] pulls before the next one.
+//! then take that long to be noticed here, which delays what was written on it. Its own first pull
+//! reaches this one if it has no list yet, or one too old by the wall clock, as after a long sleep,
+//! and if no dial to this one failed in its last [`FAILED_PULLS`] pulls: a computer whose dial
+//! failed waits that many before the next one.
 //!
 //! A machine's id in the version vectors is its tailnet node ID while Tailscale answers, else its
 //! relay id. Only that machine counts under either, so a clock stays right across a change.
