@@ -430,6 +430,24 @@ test("a watch starts from its snapshot, and resumes after its last seq on a reco
   expect(child().request("orchestration/subscribeThread").params).toEqual({ threadId: "t-1" });
 });
 
+test("chat and Changes keep separate run views of the same thread across reconnects", () => {
+  const connection = connect();
+  child().handshake();
+  const chat = { threadId: "t-1", chat: true };
+  const changes = { threadId: "t-1" };
+  connection.watch(chat, () => {});
+  connection.watch(changes, () => {});
+  const watches = () =>
+    child()
+      .sent.filter((m) => m.method === "orchestration/subscribeThread")
+      .map((m) => m.params);
+  expect(watches()).toEqual([chat, changes]);
+  child().emit("close", 0, null);
+  vi.advanceTimersByTime(1000);
+  child().handshake();
+  expect(watches()).toEqual([chat, changes]);
+});
+
 test("a disposed connection ends each watch with an error, so its owner opens it again", () => {
   const connection = connect();
   child().handshake();

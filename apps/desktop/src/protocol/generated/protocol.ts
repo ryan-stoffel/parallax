@@ -13456,6 +13456,10 @@ export type SubscribeThreadParams = {
 	 * Resume after this `seq`: the last one received.
 	 */
 	afterSeq?: number,
+	/**
+	 * Return just queued runs and the fields needed for changed-file cards in chat.
+	 */
+	chat?: boolean,
 };
 
 /**
@@ -13487,6 +13491,7 @@ export type ThreadSnapshot = {
 	thread: AgentRun,
 	/**
 	 * Its runs: those that started, oldest first, then the queued ones, first to be sent first.
+	 * In chat mode, only the queue and turns with changed files are included.
 	 */
 	runs: Array<ThreadRun>,
 	/**
@@ -13607,6 +13612,10 @@ export type ThreadHistoryParams = {
 	 * The page is the events before this `seq`: the first one the client has.
 	 */
 	before: number,
+	/**
+	 * Keep the page as small as the opening snapshot so chat actions need not wait on it.
+	 */
+	chat?: boolean,
 };
 
 /**
@@ -13631,6 +13640,10 @@ export type ThreadRunsParams = {
 	 * The thread: its run id.
 	 */
 	threadId: RunId,
+	/**
+	 * Return the same reduced runs as a chat subscription.
+	 */
+	chat?: boolean,
 };
 
 /**

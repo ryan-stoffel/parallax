@@ -93,6 +93,7 @@ pub(super) async fn subscribe(
         after_seq,
     } = params;
     let full = SubscribeThreadParams {
+        chat: false,
         thread_id,
         after_seq,
     };
@@ -117,7 +118,11 @@ pub(super) async fn history(
     params: GuestHistoryParams,
 ) -> Result<GuestHistoryResult, ErrorObject> {
     let GuestHistoryParams { thread_id, before } = params;
-    let full = ThreadHistoryParams { thread_id, before };
+    let full = ThreadHistoryParams {
+        thread_id,
+        before,
+        chat: false,
+    };
     let page = super::orchestration::thread_history(context, full).await?;
     Ok(GuestHistoryResult {
         entries: entries(&page.events, thread_id),

@@ -451,7 +451,11 @@ function watchedBridge() {
 test("opens from the thread's snapshot, appends its events, and a fresh snapshot rebuilds it", async () => {
   const { watch, stop, snapshot, emit } = watchedBridge();
   await renderChat();
-  expect(watch).toHaveBeenCalledWith("local", { threadId: runId }, expect.any(Function));
+  expect(watch).toHaveBeenCalledWith(
+    "local",
+    { threadId: runId, chat: true },
+    expect.any(Function),
+  );
   await snapshot(logged.slice(0, 2));
   expect(transcriptText()).toContain("Add a README");
 
@@ -544,6 +548,16 @@ test.each(["live", "snapshot"] as const)(
       await emit(reverted);
     }
     await settle();
+    if (mode === "live")
+      expect(request).toHaveBeenCalledWith("local", "orchestration/threadRuns", {
+        threadId: runId,
+        chat: true,
+      });
+    expect(request).toHaveBeenCalledWith("local", "orchestration/threadHistory", {
+      threadId: runId,
+      before: expect.any(Number),
+      chat: true,
+    });
     expect(transcriptText()).toContain("Keep this message");
     expect(transcriptText()).not.toContain("Undone output");
     expect(transcriptText()).not.toContain("Undo this message");

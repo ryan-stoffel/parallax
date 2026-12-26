@@ -2,11 +2,13 @@
 //! plxd whose backend is the fake CLI, which asks and prints the answer it gets as JSON.
 
 use parallax_protocol::jsonrpc::INVALID_PARAMS;
-use parallax_protocol::methods::{AgentApprove, AgentEvents, AgentStart};
+use parallax_protocol::methods::{
+    AgentApprove, AgentEvents, AgentStart, OrchestrationSubscribeThread,
+};
 use parallax_protocol::{
     AgentApprovalAnswer, AgentApprovalBy, AgentApprovalDecision, AgentApproveParams,
     AgentApproveResult, AgentEventsParams, AgentOutputItem, AgentStartParams, AgentStatus,
-    ApprovalId, ErrorKind, EventsEventParams, ParallaxEvent, RunId,
+    ApprovalId, ErrorKind, EventsEventParams, ParallaxEvent, RunId, SubscribeThreadParams,
 };
 use plxd::backend::fake::{AskedApproval, Step};
 use serde_json::{Value, json};
@@ -286,6 +288,35 @@ async fn an_answered_question_logs_its_answers() {
             answers: Some(answers),
         }]
     );
+}
+
+#[tokio::test]
+async fn a_chat_snapshot_keeps_the_pending_approval_without_the_waiting_turn() {
+    let host = host(asking(bash()));
+    let (_client, run_id, approval_id) = start(&host).await;
+    let mut chat = host.client().await;
+    let snapshot = chat
+        .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+            thread_id: run_id,
+            after_seq: None,
+            chat: true,
+        })
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap();
+    assert!(snapshot.runs.is_empty());
+    assert!(
+        matches!(&snapshot.requests[0].event, ParallaxEvent::AgentOutput { items, .. }
+        if matches!(items[0], AgentOutputItem::ApprovalRequested { approval_id: id, .. } if id == approval_id))
+    );
+    let approved = chat
+        .call::<AgentApprove>(answer(run_id, approval_id, AgentApprovalAnswer::Allow))
+        .await
+        .unwrap();
+    assert_eq!(approved.decision, AgentApprovalDecision::Allowed);
+    let events = until(&mut chat, updated_to(AgentStatus::Completed)).await;
+    assert_eq!(resolutions(&events).len(), 1);
 }
 
 #[tokio::test]

@@ -306,6 +306,7 @@ async fn a_fork_has_its_own_runs_and_leaves_its_sources_alone() {
     let mut runs = async |thread_id| {
         let snapshot = client
             .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+                chat: false,
                 thread_id,
                 after_seq: None,
             })

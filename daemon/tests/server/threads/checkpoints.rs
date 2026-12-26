@@ -7,8 +7,8 @@ use parallax_protocol::methods::{
 use parallax_protocol::{
     CheckpointFile, CheckpointStatus, DispatchMode, ErrorKind, EventsEventParams,
     FullThreadDiffParams, OrchestrationCommand, ParallaxEvent, ReviewCommitsParams,
-    ReviewDiffParams, ReviewScope, RunId, ThreadRunStatus, ThreadRunsParams, TurnCheckpoint,
-    TurnDiffParams, TurnId,
+    ReviewDiffParams, ReviewScope, RunId, ThreadRun, ThreadRunStatus, ThreadRunsParams,
+    TurnCheckpoint, TurnDiffParams, TurnId,
 };
 use plxd::backend::fake::Step;
 
@@ -70,6 +70,14 @@ async fn send(client: &mut Conn, thread_id: RunId, text: &str) {
         .unwrap();
 }
 
+async fn listed_runs(client: &mut Conn, thread_id: RunId, chat: bool) -> Vec<ThreadRun> {
+    client
+        .call::<OrchestrationThreadRuns>(ThreadRunsParams { thread_id, chat })
+        .await
+        .unwrap()
+        .runs
+}
+
 async fn diff(client: &mut Conn, thread_id: RunId, from: u32, to: u32) -> String {
     client
         .call::<OrchestrationGetTurnDiff>(TurnDiffParams {
@@ -114,6 +122,17 @@ async fn each_turn_is_checkpointed_diffed_and_revertible_with_its_files() {
     let second = checkpointed(&mut runs, thread, 2).await;
     assert_eq!(second.files, [file("README.md", 1, 0), file("b.txt", 1, 0)]);
 
+    let cards = listed_runs(&mut client, thread, true).await;
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0].ordinal, Some(1));
+    assert_eq!(cards[0].checkpoint.as_ref(), Some(&first));
+    assert_eq!(cards[1].checkpoint.as_ref(), Some(&second));
+    assert!(
+        cards
+            .iter()
+            .all(|r| r.text.is_none() && r.cursor.is_none() && r.session_id.is_none())
+    );
+
     let turn = diff(&mut client, thread, 1, 2).await;
     assert!(
         turn.contains("+++ b/b.txt") && !turn.contains("a.txt"),
@@ -148,11 +167,7 @@ async fn each_turn_is_checkpointed_diffed_and_revertible_with_its_files() {
         std::fs::read_to_string(worktree.join("README.md")).unwrap(),
         "hello\n"
     );
-    let listed = client
-        .call::<OrchestrationThreadRuns>(ThreadRunsParams { thread_id: thread })
-        .await
-        .unwrap()
-        .runs;
+    let listed = listed_runs(&mut client, thread, false).await;
     let statuses: Vec<_> = listed.iter().map(|run| run.status).collect();
     assert_eq!(
         statuses,
@@ -179,6 +194,12 @@ async fn each_turn_is_checkpointed_diffed_and_revertible_with_its_files() {
     send(&mut client, thread, "Carry on").await;
     let third = checkpointed(&mut runs, thread, 3).await;
     assert_eq!(third.status, CheckpointStatus::Ready);
+    let after = listed_runs(&mut client, thread, true).await;
+    assert_eq!(
+        after,
+        cards[..1],
+        "reverted and empty checkpoints have no card"
+    );
     assert_eq!(diff(&mut client, thread, 2, 3).await, "");
     assert!(!diff(&mut client, thread, 0, 3).await.contains("b.txt"));
 }
@@ -354,11 +375,7 @@ async fn failed_restore(restart: bool) {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(worktree.join("a.txt").exists());
     assert!(!worktree.join("b.txt").exists());
-    let runs = client
-        .call::<OrchestrationThreadRuns>(ThreadRunsParams { thread_id: thread })
-        .await
-        .unwrap()
-        .runs;
+    let runs = listed_runs(&mut client, thread, false).await;
     assert_eq!(runs[1].status, ThreadRunStatus::RolledBack);
 }
 

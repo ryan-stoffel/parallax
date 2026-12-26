@@ -29,7 +29,7 @@ interface AgentRunView {
   background: AgentBackgroundTask[];
   /** The URLs of the thread's pull requests plxd watches (PLX-777). */
   watching: string[];
-  /** The thread's runs, as `orchestration/threadRuns` has them, for each turn's checkpoint (0062). */
+  /** The runs with changed files for each turn's checkpoint card (0062), plus the queue. */
   runs: ThreadRun[];
   /**
    * Sends a message, its images, and the threads attached to it as the run's next turn, with a new
@@ -127,6 +127,7 @@ export function useAgentRun(hostId: string, runId: string, opening: boolean): Ag
       const page = await window.parallax.request(hostId, "orchestration/threadHistory", {
         threadId: runId,
         before: p.before,
+        chat: true,
       });
       p.loading = false;
       if (pages.current !== p) return false;
@@ -233,7 +234,7 @@ export function useAgentRun(hostId: string, runId: string, opening: boolean): Ag
       }
       if (readRuns)
         void window.parallax
-          .request(hostId, "orchestration/threadRuns", { threadId: runId })
+          .request(hostId, "orchestration/threadRuns", { threadId: runId, chat: true })
           .then((answer) => {
             if (!stopped && !("error" in answer)) setRuns(answer.result.runs);
           });

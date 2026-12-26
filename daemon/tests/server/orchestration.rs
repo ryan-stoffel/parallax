@@ -74,6 +74,7 @@ async fn subscribe(
 ) -> SubscribeThreadResult {
     client
         .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+            chat: false,
             thread_id,
             after_seq,
         })
@@ -173,6 +174,17 @@ async fn a_plain_threads_queue_waits_after_a_restart_until_resumed() {
         ],
         "the cut turn ended and the queue waits"
     );
+    let chat = client
+        .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+            thread_id: thread,
+            after_seq: None,
+            chat: true,
+        })
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap();
+    assert_eq!(chat.runs, seen.runs[1..], "chat keeps the full held queue");
     // A message sent now waits behind it, though no session is live.
     let newer = TurnId::generate();
     dispatch(&mut client, message(thread, newer, "And this")).await;
@@ -248,6 +260,7 @@ async fn a_resume_replays_a_short_gap_and_snapshots_a_long_one() {
     let first = seen.events.first().map_or(seen.seq + 1, |event| event.seq);
     let history = fresh
         .call::<OrchestrationThreadHistory>(ThreadHistoryParams {
+            chat: false,
             thread_id: thread,
             before: first,
         })
@@ -255,6 +268,45 @@ async fn a_resume_replays_a_short_gap_and_snapshots_a_long_one() {
         .unwrap();
     assert!(history.events.iter().all(|event| event.seq < first));
     assert!(!history.more);
+}
+
+#[tokio::test]
+async fn chat_history_limits_bytes_and_advances_past_an_oversized_event() {
+    let host = Host::start(temp_dir(), fake(busy()));
+    let mut client = host.client().await;
+    let thread = working_thread(&host, &mut client).await;
+    subscribe_working(&mut client, thread).await;
+    let turn = TurnId::generate();
+    dispatch(&mut client, message(thread, turn, "Later")).await;
+    for kib in [70, 150, 70, 71] {
+        dispatch(&mut client, edit(thread, turn, &"x".repeat(kib * 1024))).await;
+    }
+    let mut params = ThreadHistoryParams {
+        thread_id: thread,
+        before: snapshot(&mut client, thread).await.seq + 1,
+        chat: false,
+    };
+    let full = client
+        .call::<OrchestrationThreadHistory>(params.clone())
+        .await
+        .unwrap();
+    assert!(!full.more);
+    params.chat = true;
+    // Each pair of adjacent edits exceeds the budget, so the last three each come alone.
+    let mut seen = Vec::new();
+    for i in 0..4 {
+        let page = client
+            .call::<OrchestrationThreadHistory>(params.clone())
+            .await
+            .unwrap();
+        assert_eq!(page.more, i < 3);
+        if page.more {
+            assert_eq!(page.events.len(), 1);
+        }
+        params.before = page.events[0].seq;
+        seen.extend(page.events.iter().rev().map(|e| e.seq));
+    }
+    assert!(seen.into_iter().eq(full.events.iter().rev().map(|e| e.seq)));
 }
 
 /// The shell starts from every project, run, and thread, then gets what a sidebar shows: a run's

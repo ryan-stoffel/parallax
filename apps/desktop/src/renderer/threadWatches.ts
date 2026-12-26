@@ -65,7 +65,7 @@ function open(entries: Map<string, Entry>, hostId: string, threadId: string): En
     return found;
   }
   const e: Entry = { messages: [], listeners: new Set(), stop: () => {}, shown: false };
-  e.stop = window.parallax.watch(hostId, { threadId }, (message) => {
+  e.stop = window.parallax.watch(hostId, { threadId, chat: true }, (message) => {
     if (message.type === "snapshot") e.messages = [message];
     else e.messages.push(message);
     // An error ended it, as when its host's connection closed, so the next to show the thread
