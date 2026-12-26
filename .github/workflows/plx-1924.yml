@@ -1,0 +1,174 @@
+# Temporary, for PLX-1924, and gone before the pull request: what a busy disk does to the relay's
+# Miniflare tests, with develop's config and with this branch's.
+name: PLX-1924 measure (temporary)
+
+on:
+  push:
+    branches: [bug/PLX-1924-relay-proof-busy-disk]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plx-1924-measure
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: relay
+
+env:
+  # As in ci.yml. rust-cache keys on it.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  DEVELOP: 73bad864d81753f9306c1d35e175c723aec3a132
+
+jobs:
+  # The host-proof job's own steps up to its Worker tests, then the measuring.
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get develop's config
+        run: |
+          git fetch --no-tags --depth=1 origin "$DEVELOP"
+          git show "$DEVELOP:relay/proof/vitest.config.ts" > proof/vitest.develop.config.ts
+
+      - name: Cache Rust toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/*
+            !~/.rustup/toolchains/stable-*
+          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ runner.os }}-${{ runner.arch }}
+          save-if: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Install the relay's packages
+        run: |
+          ../scripts/ci/install-pnpm relay
+          pnpm install --frozen-lockfile
+
+      - name: Test the proof's scripts and type-check its Worker
+        run: |
+          node --test scripts/delay-duplex.test.mjs
+          node --test scripts/host-proof-check.test.mjs
+          pnpm exec tsc -p proof/tsconfig.json
+
+      - name: Measure
+        run: node plx1924/measure.mjs proof "$RUNNER_TEMP/raw"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: plx-1924-proof-${{ matrix.runner }}
+          path: ${{ runner.temp }}/raw
+          retention-days: 14
+
+  # The relay job's own steps up to its tests, then the measuring.
+  relay:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get develop's config
+        run: |
+          git fetch --no-tags --depth=1 origin "$DEVELOP"
+          git show "$DEVELOP:relay/vitest.config.ts" > vitest.develop.config.ts
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Install and type-check
+        run: |
+          ../scripts/ci/install-pnpm relay
+          pnpm install --frozen-lockfile
+          pnpm check
+
+      - name: Measure
+        run: node plx1924/measure.mjs relay "$RUNNER_TEMP/raw"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: plx-1924-relay-${{ matrix.runner }}
+          path: ${{ runner.temp }}/raw
+          retention-days: 14
+
+  # The limits: wrong counts still fail, and right ones that come late pass. Then both suites with a
+  # /dev/shm as small as Docker makes it.
+  limits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get develop's config
+        run: |
+          git fetch --no-tags --depth=1 origin "$DEVELOP"
+          git show "$DEVELOP:relay/proof/vitest.config.ts" > proof/vitest.develop.config.ts
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Install the relay's packages
+        run: |
+          ../scripts/ci/install-pnpm relay
+          pnpm install --frozen-lockfile
+
+      - name: One wrong count at a time
+        run: node plx1924/break.mjs .
+
+      - name: Right answers that come 1.3 s late
+        run: node plx1924/late.mjs . 1300
+
+      - name: Both suites with 64 MB of /dev/shm
+        run: |
+          git diff --exit-code -- src proof
+          sudo mount -o remount,size=64m /dev/shm
+          df -h /dev/shm
+          for config in proof/vitest.config.ts vitest.config.ts; do
+            pnpm exec vitest run --config "$config" --reporter=default > "$RUNNER_TEMP/small.txt" 2>&1 &
+            tests=$!
+            peak=0
+            while kill -0 "$tests" 2> /dev/null; do
+              used=$(df --output=used /dev/shm | tail -1)
+              if [ "$used" -gt "$peak" ]; then peak=$used; fi
+              sleep 0.1
+            done
+            wait "$tests" || { tail -60 "$RUNNER_TEMP/small.txt"; exit 1; }
+            grep -E 'Test Files|Tests |Duration' "$RUNNER_TEMP/small.txt"
+            echo "$config: at most $peak KB of /dev/shm in use. Left there: $(find /dev/shm -mindepth 1 | wc -l)"
+          done
