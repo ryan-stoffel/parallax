@@ -11,10 +11,9 @@ output=${RUNNER_TEMP:-/tmp}/android-jvm-tests.txt
 expected=$(awk '{ tests += $2 } END { print tests + 0 }' classes)
 classpath=$(printf '%s:' classpath/*)
 
-# At the lowest priority, as the emulator can be booting beside this. What the tests say decides below,
-# whatever java exits with.
+# What the tests say decides below, whatever java exits with.
 # shellcheck disable=SC2046 # One class a word.
-nice -n 19 "$java" @jvm-args -cp "${classpath%:}" org.junit.runner.JUnitCore $(cut -d ' ' -f 1 classes) 2>&1 |
+"$java" @jvm-args -cp "${classpath%:}" org.junit.runner.JUnitCore $(cut -d ' ' -f 1 classes) 2>&1 |
   tee "$output" || true
 
 # JUnit writes this line only when none failed.

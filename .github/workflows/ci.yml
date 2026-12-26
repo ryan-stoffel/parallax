@@ -1231,6 +1231,12 @@ jobs:
             exit 1
           fi
 
+      # And the same build. android-key fails when only one of the two workflows changed its env or its
+      # command. The android job runs it too, but a PR that changes only workflows skips that job, and
+      # would leave develop and every mobile PR after it failing (PLX-1910).
+      - name: Require the same Android build
+        run: scripts/ci/android-key > /dev/null
+
   # Branch protection requires this job's name, ci, as the only check (#6). Renaming it blocks every merge.
   ci:
     if: always()

@@ -27,6 +27,8 @@ inputs=(
   # android-emulator names the NDK and CMake.
   'scripts/ci/android-*'
   scripts/ci/install-pnpm
+  # It sets the line endings of all these files.
+  .gitattributes
 
   # What Metro bundles.
   ':(exclude,glob)apps/mobile/index.ts'
@@ -37,11 +39,12 @@ inputs=(
   ':(exclude,glob)apps/mobile/modules/*/ios/**'
   ':(exclude,glob)apps/mobile/plugins/notification-service/**'
   ':(exclude,glob)apps/mobile/plugins/thread-widget/**'
-  # Tests that aren't built, and docs.
+  # Tests that aren't built, and docs. Of the .md files only the app's own, as Gradle packs one in a
+  # module's assets or resources like any other file.
   ':(exclude,glob)apps/mobile/e2e/**'
   ':(exclude,glob)apps/mobile/modules/*/test/**'
   ':(exclude,glob)apps/mobile/store/**'
-  ':(exclude,glob)apps/mobile/**/*.md'
+  ':(exclude,glob)apps/mobile/*.md'
 )
 
 fail() {
