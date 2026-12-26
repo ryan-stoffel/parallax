@@ -6,7 +6,15 @@ import path from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 
 import { uuidv7 } from "../src/renderer/uuidv7";
-import { close, launch, openThread, printFailure, servePids, type Launched } from "./launch";
+import {
+  close,
+  closeNotices,
+  launch,
+  openThread,
+  printFailure,
+  servePids,
+  type Launched,
+} from "./launch";
 
 // The built app against a real plxd whose workers are the fake backend playing agent.json
 // (PLX-16). See launch.ts for the plxd it needs.
@@ -219,6 +227,7 @@ test("signs in to a CLI in a host terminal, then shows it signed in (PLX-35)", a
   await expect(page.getByText("Codex sign-in ended.")).toBeVisible();
   // The sign-in's end ran accounts/refresh, which found the fake signed in.
   await expect(codex).toContainText("e2e@example.test");
+  await closeNotices(page);
 });
 
 test("Escape closes a dialog opened in Settings, and leaves Settings open (PLX-1050)", async () => {
@@ -342,6 +351,7 @@ test("chats with the orchestrator, whose transcript outlives a reload and a plxd
   expect(servePids(launched.dataDir).length).toBeGreaterThan(1);
   await expect(transcript.getByText("Plan the ember release")).toBeVisible();
   await expect(transcript.getByText("Start with the changelog")).toBeVisible();
+  await closeNotices(page);
 });
 
 test("shows the orchestrator's tasks in its side panel, opens their chats, and marks the orchestrator's wake-up (PLX-47)", async () => {

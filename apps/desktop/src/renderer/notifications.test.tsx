@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { AgentRun, Thread } from "../protocol/generated/protocol";
 import { useThreadAlarms } from "./alarms";
-import { Notifications, notify } from "./notifications";
+import { NOTICE_MS, Notifications, notify } from "./notifications";
 import type { HostThreads } from "./Sidebar";
 import { emptyThreads, idleThreads, type ThreadsState } from "./threads";
 
@@ -116,6 +116,18 @@ test("a thread waiting on the user as its host's list loads, or reloads, is not 
   rerender(<Alarms list={hosts(0, false)} />);
   rerender(<Alarms list={hosts(1, false)} />);
   expect(titles()).toEqual(["Thread needs your input"]);
+});
+
+// The e2e tests close notices themselves, so only this sees one go (PLX-1882).
+test("a notice goes by itself after its 8 seconds, and one that asks for something stays", () => {
+  vi.useFakeTimers();
+  render(<Notifications />);
+  act(() => notify({ tone: "success", title: "Signed in" }));
+  act(() => notify({ tone: "error", title: "Signed out" }));
+  act(() => vi.advanceTimersByTime(NOTICE_MS - 1));
+  expect(titles()).toEqual(["Signed out", "Signed in"]);
+  act(() => vi.advanceTimersByTime(1));
+  expect(titles()).toEqual(["Signed out"]);
 });
 
 test("notices show inside the modal dialog on top, which makes everything outside it inert", async () => {

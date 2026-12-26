@@ -99,6 +99,19 @@ export async function openThread(page: Page, text: RegExp) {
   }).toPass();
 }
 
+/**
+ * Closes the notices on screen, as a person would. One left alone stays 8 s over the window's top
+ * right, and a click on what's under it waits for it to go (PLX-1882).
+ */
+export async function closeNotices(page: Page) {
+  const notices = page.getByRole("region", { name: "Notifications", exact: true });
+  const close = notices.getByRole("button", { name: "Close" });
+  // One can go by itself between looking and clicking.
+  await expect(async () => {
+    while (await close.count()) await close.first().click({ timeout: 1000 });
+  }).toPass();
+}
+
 /** After a test that failed: plxd's log and the window's text. */
 export async function printFailure({ page, dataDir }: Launched) {
   const log = path.join(dataDir, "logs/plxd.log");
