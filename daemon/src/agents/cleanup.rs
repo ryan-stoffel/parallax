@@ -576,18 +576,20 @@ async fn removable(
         info!(run = %run.id, "kept a merged worktree that has work its pull request doesn't");
         return None;
     };
-    // ponytail: rechecks the run is idle right before removing, which narrows but doesn't close
-    // the window for a message sent mid-sweep; route through the run's actor if that ever bites.
-    still_idle(daemon, run.id).await.then_some(branch)
+    // ponytail: rechecks the run right before removing, which narrows but doesn't close the window
+    // for a message sent mid-sweep; route through the run's actor if that ever bites.
+    still_judged(daemon, run).await.then_some(branch)
 }
 
-/// Whether run `id` is idle now, read again from the store.
-async fn still_idle(daemon: &Daemon, id: Uuid) -> bool {
+/// Whether `run` is idle now and still links the pull requests the sweep judged it by, read again
+/// from the store, since reading many from GitHub can take minutes.
+async fn still_judged(daemon: &Daemon, run: &Run) -> bool {
+    let (id, judged) = (run.id, run.state.pull_requests.clone());
     store(daemon, move |db| {
         Ok(db
             .get_run(id)
             .map_err(|e| store_error(&e))?
-            .is_some_and(|run| idle(&run)))
+            .is_some_and(|run| idle(&run) && run.state.pull_requests == judged))
     })
     .await
     .unwrap_or(false)
@@ -652,12 +654,17 @@ fn branch_to_delete(pulls: &[Pull], stored: &str, current: Option<&str>) -> Opti
 #[cfg(test)]
 mod tests {
 
+    use std::time::Duration;
+
     use jiff::Timestamp;
     use parallax_protocol::PrState;
-    use parallax_store::{Thread, ThreadFields};
+    use parallax_store::{RunState, Thread, ThreadFields};
     use uuid::Uuid;
 
-    use super::{Pull, branch_to_delete, last_activity, merged_since};
+    use super::{Pull, branch_to_delete, last_activity, merged_since, still_judged};
+    use crate::agents::tests::run_fields;
+    use crate::agents::{convert, store, store_error};
+    use crate::server::Daemon;
 
     fn pull(state: PrState, commits: &[&str]) -> Pull {
         Pull {
@@ -731,6 +738,37 @@ mod tests {
         // Unarchiving after the merge still keeps it out.
         thread.unarchived_at = Some(at("2026-10-27T21:00:00Z"));
         assert!(!merged_since(&pulls, last_activity(&thread)));
+    }
+
+    /// A thread that links a new pull request while the sweep reads its others keeps its worktree.
+    #[tokio::test]
+    async fn a_pull_request_linked_mid_sweep_stops_the_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        let id = Uuid::now_v7();
+        let mut state = RunState {
+            status: convert::COMPLETED.to_owned(),
+            pull_requests: vec!["https://github.com/me/app/pull/1".to_owned()],
+            ..RunState::default()
+        };
+        let first = state.clone();
+        let judged = store(&daemon, move |db| {
+            db.create_run(id, &run_fields(Uuid::now_v7()), &first)
+                .map_err(|e| store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert!(still_judged(&daemon, &judged).await);
+
+        state
+            .pull_requests
+            .push("https://github.com/me/app/pull/2".to_owned());
+        store(&daemon, move |db| {
+            db.update_run(id, &state).map_err(|e| store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert!(!still_judged(&daemon, &judged).await);
     }
 
     /// The rules sweep against real worktrees of a real repository, with a real `git`, as
