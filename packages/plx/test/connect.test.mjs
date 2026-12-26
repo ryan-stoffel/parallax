@@ -58,7 +58,8 @@ function fakes(state = {}, answers = []) {
         .map((line) => JSON.parse(line))
         .filter(({ method }) => method !== "initialize")
         .map(({ method, params }) => `${method} ${JSON.stringify(params)}`),
-    done: () => rmSync(dir, { recursive: true, force: true }),
+    // Retried, as a fake that is still ending can hold its log open (PLX-1299).
+    done: () => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }),
   };
 }
 
@@ -203,14 +204,16 @@ test("a setup code that lapses is replaced, and the next one is shown", async ()
 });
 
 /**
- * Opens the fake plxd with a short keepalive, for a fake that closes a silent connection.
+ * Opens the fake plxd with a short keepalive, for a fake that closes a silent connection. Its
+ * limit is 2 s, as CI runs the app's tests beside these, and a busy machine can stall either
+ * process for a good part of a second (PLX-1820).
  * @param {ReturnType<typeof fakes>} fake
  */
 const keptAlive = (fake) => async () =>
   attach(spawn(process.execPath, [FAKE], { stdio: ["pipe", "pipe", "inherit"], env: fake.env }), { keepaliveMs: 50 });
 
 test("connect keeps plxd's connection open while it waits longer than plxd's idle limit", async () => {
-  const fake = fakes({ idleMs: 200, pairInMs: 600 });
+  const fake = fakes({ idleMs: 2000, pairInMs: 3000 });
   fake.deps.plxd = keptAlive(fake);
   const { code, out } = await printed(() => connect.connect(options, fake.deps));
   assert.equal(code, 0, out);
@@ -273,9 +276,9 @@ test("approve approves a waiting device's request with Enter, after showing its 
 });
 
 test("approve keeps plxd's connection open while the prompt waits longer than plxd's idle limit", async () => {
-  const fake = fakes({ relay: true, remote: true, registered: true, pending, idleMs: 200 });
+  const fake = fakes({ relay: true, remote: true, registered: true, pending, idleMs: 2000 });
   fake.deps.plxd = keptAlive(fake);
-  fake.deps.prompt = () => new Promise((resolve) => setTimeout(() => resolve(""), 600));
+  fake.deps.prompt = () => new Promise((resolve) => setTimeout(() => resolve(""), 3000));
   const { code, out } = await printed(() => connect.approve(fake.deps));
   assert.equal(code, 0, out);
   assert.match(out, /✓ Approved iPhone\./);
@@ -316,7 +319,8 @@ test("approve with nothing waiting shows a new setup code and waits for a device
 const device = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
 
 test("a named device's request shows its code here and takes no Enter, as its Allow is enough", async () => {
-  const fake = fakes({ asks: pending, joins: "iPhone", pairInMs: 60 });
+  // The request waits 500 ms before the device joins, so a busy machine still shows it (PLX-1820).
+  const fake = fakes({ asks: pending, joins: "iPhone", pairInMs: 500 });
   fake.deps.terminal = true;
   const { code, out } = await printed(() => connect.connect({ ...options, device }, fake.deps));
   assert.equal(code, 0, out);
@@ -341,7 +345,7 @@ test("a bare setup takes Enter here for a device's request, after showing its na
 });
 
 test("n at a bare setup's prompt denies that request and keeps waiting", async () => {
-  const fake = fakes({ asks: pending, joins: "MacBook Air", pairInMs: 80 }, ["n"]);
+  const fake = fakes({ asks: pending, joins: "MacBook Air", pairInMs: 500 }, ["n"]);
   fake.deps.terminal = true;
   const { code, out } = await printed(() => connect.connect(options, fake.deps));
   assert.equal(code, 0, out);

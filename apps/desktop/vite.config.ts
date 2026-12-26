@@ -167,7 +167,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
     hostedName ? hostedPage(hostedName) : cspMeta,
-    { name: "parallax-voice-assets", buildStart: prepareVoice },
+    // No test uses the voice model or the Fn key add-on. check-app runs the tests beside the build,
+    // which makes both, and making them here too took 15 s on a fresh macOS runner (PLX-1820).
+    !process.env["VITEST"] && { name: "parallax-voice-assets", buildStart: prepareVoice },
   ],
   // Only the build PARALLAX_HOSTED names: its relay, Clerk instance, and OAuth client id.
   ...(hostedName && { define: { __PARALLAX_HOSTED__: JSON.stringify(HOSTED_BUILDS[hostedName]) } }),
