@@ -585,6 +585,12 @@ jq -e "$uses | all(.[]; .concurrency.queue == \"max\" and (.concurrency.group |
   contains(\"format('release-plxd-{0}-{1}', matrix.os, needs.plan.outputs.plxd_key)\")))" <<< "$release" > /dev/null ||
   fail "a build job in release.yml doesn't wait for a running plxd build"
 
+# They check out the commit being released and nothing else, so that none can ship another commit's
+# plxd or app under this version.
+jq -e "$uses"' | all(.[].steps; map(select(.uses // "" | startswith("actions/checkout@")) | .with) | length == 1
+  and (.[0] | .ref == "${{ needs.plan.outputs.sha }}" and (has("path") or has("repository") | not)))' <<< "$release" > /dev/null ||
+  fail "a build in release.yml doesn't check out the commit being released, or not only that"
+
 # gh waits for as long as GitHub sends nothing, so getting the saved plxd has a limit. A step that ran
 # into it sets no output, and the next one compiles unless plxd was saved.
 newer="needs.plan.outputs.plxd_key != ''"
