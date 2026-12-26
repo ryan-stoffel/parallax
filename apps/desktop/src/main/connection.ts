@@ -59,6 +59,8 @@ import { RpcClient } from "./rpc";
 // 0007's client rules.
 const HEARTBEAT_MS = 30_000;
 const LIVENESS_MS = 10_000;
+// plxd drops a connection that has sent it nothing for this long (0007).
+const IDLE_MS = 90_000;
 // `attach` may spend its 10 s connect timeout starting plxd before it forwards `initialize`.
 const HANDSHAKE_TIMEOUT_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -273,6 +275,8 @@ export class Connection {
   private retryTimer?: NodeJS.Timeout;
   private heartbeatTimer?: NodeJS.Timeout;
   private livenessTimer?: NodeJS.Timeout;
+  /** When a line last went to plxd, by `Date.now()`, since a monotonic clock can stop in a sleep. */
+  private lastSent = 0;
   private preparing = false;
   private preparationError?: ConnectionError;
   private readonly subscriptions = new Set<Subscription>();
@@ -552,10 +556,13 @@ export class Connection {
   /**
    * Sends `host/health`. If nothing is received in the next 10 s, the child is killed and the
    * connection reconnects. Runs every 30 s, and the main process calls it on wake and when the
-   * network comes back or changes to another.
+   * network comes back or changes to another. Reconnects at once after a silence another computer's
+   * plxd has dropped the connection for, as after a sleep. The local plxd slept too, so it's asked.
    */
   heartbeat(): void {
     if (this.state.status !== "connected" || !this.client) return;
+    if (this.startingRoute() !== "local" && Date.now() - this.lastSent > IDLE_MS)
+      return this.reconnect("liveness_timeout");
     this.client.send("host/health", {}, REQUEST_TIMEOUT_MS, ignore);
     this.livenessTimer ??= setTimeout(
       () => this.end({ reason: "unresponsive", message: t("plxd stopped answering") }),
@@ -578,7 +585,11 @@ export class Connection {
     this.setState({ status: "connecting" });
 
     const child = (this.options.spawn ?? spawnAttach)(file, args, this.options.env?.());
-    const client = new RpcClient((line) => child.stdin.write(line), {
+    const write = (line: string) => {
+      this.lastSent = Date.now();
+      child.stdin.write(line);
+    };
+    const client = new RpcClient(write, {
       onNotification: (method, params) => this.onNotification(method, params),
       onFatal: (message) => this.end({ reason: "protocolError", message }),
       onBadLine: (line) => {
