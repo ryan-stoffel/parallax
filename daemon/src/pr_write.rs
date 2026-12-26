@@ -255,9 +255,11 @@ fn escape_path(branch: &str) -> String {
 /// Why [`merge`] didn't merge.
 #[derive(Debug)]
 pub(crate) enum Refusal {
-    /// A rate limit, a busy queue, a head or base that moved since it was judged, or a watch that
-    /// ended: worth trying again on the next pass, if it is still watched.
+    /// A rate limit, a busy queue, a head that moved since it was judged, or a watch that ended:
+    /// worth trying again on the next pass, if it is still watched.
     Later(String),
+    /// The base moved as GitHub merged: worth trying again too, but not forever.
+    BaseMoved(String),
     /// `gh` didn't answer within [`BUDGET`], so the merge may have gone through.
     Unsure(String),
     /// GitHub, or `gh`, refused the merge itself.
@@ -294,19 +296,22 @@ pub(crate) async fn merge(
     };
     match merged {
         Ok(_) => Ok(()),
-        Err(Failed::Gh(PrError::Gh(error))) if passing(&error) => Err(Refusal::Later(error)),
+        Err(Failed::Gh(PrError::Gh(error))) => Err(refused(error)),
         Err(Failed::Gh(error)) => Err(Refusal::Final(error.to_string())),
         Err(Failed::Busy) => Err(Refusal::Later("the write queue is busy".to_owned())),
         Err(Failed::Secondary(error)) => Err(Refusal::Later(error)),
     }
 }
 
-/// Whether a merge `gh` failed with `error` may go through later: a rate limit, or a head or base
-/// that moved as GitHub merged.
-fn passing(error: &str) -> bool {
-    limit(error).is_some()
-        || error.contains("Head branch was modified")
-        || error.contains("Base branch was modified")
+/// Why `gh` failed to merge, from its `error`.
+fn refused(error: String) -> Refusal {
+    if error.contains("Base branch was modified") {
+        Refusal::BaseMoved(error)
+    } else if limit(&error).is_some() || error.contains("Head branch was modified") {
+        Refusal::Later(error)
+    } else {
+        Refusal::Final(error)
+    }
 }
 
 /// Runs `gh args` through [`QUEUE`] by `deadline`, turning a busy queue and a rate limit into an

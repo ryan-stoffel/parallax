@@ -6,7 +6,9 @@ use parallax_protocol::{PrAction, PrDiffSide, PrMergeMethod, PrReviewEvent, PrWr
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::{BUDGET, Failed, GAP, QUEUE_WAIT, act_args, commands, paced, passing, refusal};
+use super::{
+    BUDGET, Failed, GAP, QUEUE_WAIT, Refusal, act_args, commands, paced, refusal, refused,
+};
 use crate::pr_media::{Limit, limit};
 use crate::worktree::PrError;
 
@@ -461,12 +463,15 @@ fn a_null_thread_is_a_refusal() {
 /// A merge GitHub refused because the base moved is tried again, and any other refusal is final.
 #[test]
 fn a_merge_that_raced_another_is_tried_again() {
-    let failed = |why: &str| format!("`gh pr merge` failed: GraphQL: {why} (mergePullRequest)");
-    assert!(passing(&failed(
-        "Base branch was modified. Review and try the merge again."
-    )));
-    assert!(passing(&failed(
-        "Head branch was modified. Review and try the merge again."
-    )));
-    assert!(!passing(&failed("Pull Request is not mergeable")));
+    let failed = |why: &str| {
+        refused(format!(
+            "`gh pr merge` failed: GraphQL: {why} (mergePullRequest)"
+        ))
+    };
+    let base = failed("Base branch was modified. Review and try the merge again.");
+    assert!(matches!(base, Refusal::BaseMoved(_)), "{base:?}");
+    let head = failed("Head branch was modified. Review and try the merge again.");
+    assert!(matches!(head, Refusal::Later(_)), "{head:?}");
+    let refused = failed("Pull Request is not mergeable");
+    assert!(matches!(refused, Refusal::Final(_)), "{refused:?}");
 }

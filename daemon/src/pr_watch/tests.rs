@@ -5,9 +5,9 @@ use jiff::{SignedDuration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Change, Check, CheckState, Detail, Merging, Rechecks, Remark, Target, Watch, Watches, blockers,
-    compare_may_be_why, evaluate, hold_passed, judged, message, parse, still_asked, verdict,
-    viewed,
+    Change, Check, CheckState, Detail, Merging, Rechecks, Remark, Report, Target, Watch, Watches,
+    blockers, compare_may_be_why, evaluate, judged, merge_news, message, parse, still_asked,
+    verdict, viewed,
 };
 use crate::pr_write::Refusal;
 use crate::worktree::PrError;
@@ -444,7 +444,8 @@ where
     Merge: Future<Output = Result<(), Refusal>>,
 {
     let stop = CancellationToken::new();
-    super::try_merge(url, shared, &mut Rechecks::new(&stop), fetch, merge).await
+    let known = shared.head_sha.as_deref();
+    super::try_merge(url, shared, known, &mut Rechecks::new(&stop), fetch, merge).await
 }
 
 #[tokio::test]
@@ -612,6 +613,9 @@ fn read_twice(
     }
 }
 
+/// [`open`]'s head, as an earlier pass saw it.
+const HEAD: Option<&str> = Some("abc1234def");
+
 /// A green pull request, and the same one while GitHub works out whether it can merge.
 fn green_and_undecided() -> (Detail, Detail) {
     let checks = vec![check("lint", CheckState::Passed, true)];
@@ -627,10 +631,12 @@ fn green_and_undecided() -> (Detail, Detail) {
     (green, undecided)
 }
 
-/// Runs a merge from `shared` whose fresh reads are `then`, the last one ever after. Returns what
+/// Runs a merge from `shared` whose fresh reads are `then`, the last one ever after, for a watch
+/// whose last pass saw head `known`. Returns what
 /// became of it, how long it took, its fresh reads, and the heads it merged.
 async fn merge_from(
     rechecks: &mut Rechecks<'_>,
+    known: Option<&str>,
     shared: &Detail,
     then: &[&Detail],
 ) -> (Merging, Duration, usize, Vec<String>) {
@@ -647,7 +653,7 @@ async fn merge_from(
     };
     let url = "https://github.com/me/app/pull/1";
     let start = tokio::time::Instant::now();
-    let done = super::try_merge(url, shared, rechecks, fetch, merge).await;
+    let done = super::try_merge(url, shared, known, rechecks, fetch, merge).await;
     (done, start.elapsed(), reads.get(), merges.take())
 }
 
@@ -670,9 +676,9 @@ async fn a_merge_waits_a_few_seconds_for_github_to_decide() {
     };
 
     // Undecided in the shared read, then in a fresh one: only a fresh, clean read merges.
-    let done = merge_from(&mut rechecks, &undecided, &[&undecided, &green]).await;
+    let done = merge_from(&mut rechecks, HEAD, &undecided, &[&undecided, &green]).await;
     assert_eq!(done, merged(secs(6), 2));
-    let done = merge_from(&mut rechecks, &green, &[&undecided, &green]).await;
+    let done = merge_from(&mut rechecks, HEAD, &green, &[&undecided, &green]).await;
     assert_eq!(done, merged(secs(3), 2));
 
     // Something else holds it: at once when known already, or once GitHub decides.
@@ -681,24 +687,60 @@ async fn a_merge_waits_a_few_seconds_for_github_to_decide() {
         mergeable: "CONFLICTING".to_owned(),
         ..undecided.clone()
     };
-    let done = merge_from(&mut rechecks, &conflicting, &[&green]).await;
+    let done = merge_from(&mut rechecks, HEAD, &conflicting, &[&green]).await;
     let conflicts = waiting("it conflicts with develop");
     assert_eq!(done, (conflicts, secs(0), 0, Vec::new()));
     let behind = Detail {
         merge_state: "BEHIND".to_owned(),
         ..green.clone()
     };
-    let done = merge_from(&mut rechecks, &undecided, &[&behind]).await;
+    let done = merge_from(&mut rechecks, HEAD, &undecided, &[&behind]).await;
     let outdated = waiting("develop requires it to be up to date");
     assert_eq!(done, (outdated, secs(3), 1, Vec::new()));
 
     // Three more reads at most, and then nothing waits for the rest of the sweep.
-    let done = merge_from(&mut rechecks, &undecided, &[&undecided]).await;
+    let done = merge_from(&mut rechecks, HEAD, &undecided, &[&undecided]).await;
     assert_eq!(done, (Merging::Deciding, secs(9), 3, Vec::new()));
-    let done = merge_from(&mut rechecks, &undecided, &[&green]).await;
+    let done = merge_from(&mut rechecks, HEAD, &undecided, &[&green]).await;
     assert_eq!(done, (Merging::Deciding, secs(0), 0, Vec::new()));
-    let done = merge_from(&mut rechecks, &green, &[&green]).await;
+    let done = merge_from(&mut rechecks, HEAD, &green, &[&green]).await;
     assert_eq!(done, merged(secs(0), 1));
+
+    // A long queue waits 30 s in all.
+    let mut rechecks = Rechecks::new(&stop);
+    let slow = [&undecided, &undecided, &green];
+    for _ in 0..3 {
+        let done = merge_from(&mut rechecks, HEAD, &undecided, &slow).await;
+        assert_eq!(done, merged(secs(9), 3));
+    }
+    let done = merge_from(&mut rechecks, HEAD, &undecided, &slow).await;
+    assert_eq!(done, (Merging::Deciding, secs(3), 1, Vec::new()));
+}
+
+/// Just after a push, one fast check can have passed before the others are listed, so a head no
+/// earlier pass saw isn't waited for or merged while GitHub is undecided.
+#[tokio::test(start_paused = true)]
+async fn a_new_head_is_left_for_the_next_pass_while_github_is_undecided() {
+    let secs = Duration::from_secs;
+    let stop = CancellationToken::new();
+    let mut rechecks = Rechecks::new(&stop);
+    let (green, undecided) = green_and_undecided();
+    let pushed = |detail: &Detail| Detail {
+        head_sha: Some("pushed".to_owned()),
+        ..detail.clone()
+    };
+    let left = |took, reads| (Merging::Deciding, took, reads, Vec::new());
+
+    // New since the last pass, or never seen by one.
+    for known in [Some("older"), None] {
+        let done = merge_from(&mut rechecks, known, &undecided, &[&green]).await;
+        assert_eq!(done, left(secs(0), 0));
+    }
+    // Pushed during the wait, or before the first fresh read.
+    let done = merge_from(&mut rechecks, HEAD, &undecided, &[&pushed(&green)]).await;
+    assert_eq!(done, left(secs(3), 1));
+    let done = merge_from(&mut rechecks, HEAD, &green, &[&pushed(&undecided)]).await;
+    assert_eq!(done, left(secs(0), 1));
 }
 
 #[tokio::test(start_paused = true)]
@@ -711,11 +753,20 @@ async fn shutdown_ends_the_wait_for_github_to_decide() {
         stop.cancel();
     };
     let then = [&green];
-    let (done, ()) = tokio::join!(merge_from(&mut rechecks, &undecided, &then), shutdown);
+    let (done, ()) = tokio::join!(merge_from(&mut rechecks, HEAD, &undecided, &then), shutdown);
     assert_eq!(
         done,
         (Merging::Deciding, Duration::from_secs(1), 0, Vec::new())
     );
+}
+
+/// What a pass that read `detail` tells `watch`'s run when its merge came to `outcome`.
+fn told(watch: &Watch, detail: &Detail, outcome: Merging) -> Report {
+    let url = "https://github.com/me/app/pull/1";
+    let mut report = evaluate(watch, detail);
+    let ended = merge_news(url, detail, PrMergeMethod::Squash, outcome, &mut report);
+    assert_eq!(ended, None);
+    report
 }
 
 /// While GitHub is undecided, passed checks wake nobody and are told by a later pass, unless they
@@ -724,21 +775,78 @@ async fn shutdown_ends_the_wait_for_github_to_decide() {
 fn passed_checks_are_told_once_github_decides() {
     let (green, undecided) = green_and_undecided();
     let watch = seen(&[check("lint", CheckState::Pending, true)]);
-    let mut held = evaluate(&watch, &undecided);
-    assert_eq!(held.changes.len(), 1);
-    hold_passed(&mut held);
-    assert!(held.changes.is_empty(), "{:?}", held.changes);
-    let told = evaluate(&held.next, &green);
-    let passed = Change::ChecksPassed {
+    let passed = || Change::ChecksPassed {
         count: 1,
         required: true,
     };
-    assert_eq!(told.changes, [passed]);
-
-    let mut again = evaluate(&told.next, &undecided);
-    hold_passed(&mut again);
-    let after = evaluate(&again.next, &green);
+    let held = told(&watch, &undecided, Merging::Deciding);
+    assert!(held.changes.is_empty(), "{:?}", held.changes);
+    let decided = told(&held.next, &green, Merging::Later);
+    assert_eq!(decided.changes, [passed()]);
+    let again = told(&decided.next, &undecided, Merging::Deciding);
+    let after = told(&again.next, &green, Merging::Later);
     assert!(after.changes.is_empty(), "told already");
+
+    // GitHub never decides: told after three passes, once.
+    let mut watch = watch;
+    for _ in 0..3 {
+        let held = told(&watch, &undecided, Merging::Deciding);
+        assert!(held.changes.is_empty(), "{:?}", held.changes);
+        watch = held.next;
+    }
+    let late = told(&watch, &undecided, Merging::Deciding);
+    assert_eq!(late.changes.len(), 2, "{:?}", late.changes);
+    assert_eq!(late.changes[0], passed());
+    let after = told(&late.next, &undecided, Merging::Deciding);
+    assert!(after.changes.is_empty(), "told already");
+}
+
+/// A merge refused because the base moved is told with what holds the next one, or after three
+/// refusals of the same head in a row, which end the merge.
+#[test]
+fn a_merge_refused_because_the_base_moved_is_told() {
+    let (green, undecided) = green_and_undecided();
+    let refused = || Merging::BaseMoved("Base branch was modified".to_owned());
+    let watch = Watch {
+        merge: Some(PrMergeMethod::Squash),
+        ..evaluate(&seen(&[]), &green).next
+    };
+
+    let once = told(&watch, &green, refused());
+    assert!(once.changes.is_empty(), "{:?}", once.changes);
+    let behind = Detail {
+        merge_state: "BEHIND".to_owned(),
+        ..green.clone()
+    };
+    let waiting = || Merging::Waiting(vec!["develop requires it to be up to date".to_owned()]);
+    let held = told(&once.next, &behind, waiting());
+    let [Change::Merge(line)] = held.changes.as_slice() else {
+        panic!("{:?}", held.changes);
+    };
+    assert!(line.contains("up to date"), "{line}");
+    let after = told(&held.next, &behind, waiting());
+    assert!(after.changes.is_empty(), "told already");
+
+    // An undecided pass between two refusals doesn't start the count over.
+    let twice = told(&once.next, &green, refused());
+    let between = told(&twice.next, &undecided, Merging::Deciding);
+    assert!(between.changes.is_empty(), "{:?}", between.changes);
+    assert!(between.next.merge.is_some());
+    let thrice = told(&between.next, &green, refused());
+    let [Change::Merge(line)] = thrice.changes.as_slice() else {
+        panic!("{:?}", thrice.changes);
+    };
+    assert!(line.contains("3 times in a row"), "{line}");
+    assert_eq!(thrice.next.merge, None);
+
+    // A new head does.
+    let pushed = Detail {
+        head_sha: Some("pushed".to_owned()),
+        ..green
+    };
+    let first = told(&twice.next, &pushed, refused());
+    assert!(first.changes.is_empty(), "{:?}", first.changes);
+    assert_eq!(first.next.refusals, 1);
 }
 
 /// An unwatch, or another `merge_when_ready`, since the pass read the watch stops its merge.
@@ -895,6 +1003,12 @@ fn a_watch_stored_before_merge_when_ready_still_reads() {
     assert!(!stored.contains("merge"), "{stored}");
     let read: Watch = serde_json::from_str(&stored).unwrap();
     assert_eq!(read.merge, None);
+
+    // Before PLX-1888 it had no counts either.
+    let mut older: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    let fields = older.as_object_mut().unwrap();
+    assert!(fields.remove("held").is_some() && fields.remove("refusals").is_some());
+    assert_eq!(serde_json::from_value::<Watch>(older).unwrap(), read);
 }
 
 /// GitHub's answer to `QUERY` with everything `pr/view` reads (PLX-1151).
