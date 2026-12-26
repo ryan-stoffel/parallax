@@ -39,8 +39,7 @@ package() (
 # None of the checks beside the unit tests may write a file they read.
 app() {
   check "install" pnpm install --frozen-lockfile || return
-  check "unit tests" node --run test -- --reporter=default --reporter=json --outputFile.json="$PLX_TMP_REPORT" >"$out/tests.log" 2>&1 &
-  tests=$!
+  check "unit tests" node --run test >"$out/tests.log" 2>&1 &
   # Electron downloads itself when it's first needed. If that fails here, launch-app tries again.
   [ -z "$launch" ] || node_modules/.bin/install-electron &
   electron=$!
@@ -56,21 +55,13 @@ launch=
 [ "${1:-}" != --launch ] || launch=yes
 
 echo "node $(node --version)"
-# TEMPORARY (PLX-1883): what runs on the Mac.
-tests= sampler=
-if [ "$(uname)" = Darwin ]; then
-  (while sleep 10; do date +%T; ps -Ao %cpu,rss,comm -r | head -9; done) >"$out/samples" 2>&1 &
-  sampler=$!
-fi
 app
 # plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
 check "plx" package plx
 # clerk-verify, the Parallax account token check the relay shares (0067).
 check "clerk-verify" package clerk-verify
 echo "=== waiting for the unit tests"
-[ -z "$tests" ] || wait "$tests"
-echo "=== all done"
-[ -z "$sampler" ] || { kill "$sampler"; ps -Ao time=,comm= | awk '{split($1,t,":"); print t[1]*60+t[2], $2, $3}' | sort -rn | head -40; cat "$out/samples"; }
+wait
 [ ! -f "$out/tests.log" ] || cat "$out/tests.log"
 
 failed=$(cat "$out/failed")

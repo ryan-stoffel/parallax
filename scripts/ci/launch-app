@@ -11,7 +11,8 @@
 //   preload error, a failed load, or a crash exits 1. Once the page loads it checks that
 //   `window.parallax` answers over IPC and React rendered, then quits normally.
 
-// In CI it runs beside the unit tests, where a slow Mac took 29 s (PLX-1883).
+// Only there to catch a launch that hangs, not to measure speed. In CI it runs beside the unit
+// tests, where a Mac took up to 29 s (PLX-1883).
 const TIMEOUT_MS = 120_000;
 
 // Runs in the page. Resolves to '' when fine, else what went wrong.
@@ -43,8 +44,7 @@ function launch() {
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.PLX_DEV_SERVER_URL;
 
-  // TEMPORARY (PLX-1883)
-  let command = [electron, ...(process.env.PLX_TMP_LAUNCH_ARGS?.split(' ') ?? []), '-r', __filename, desktop];
+  let command = [electron, '-r', __filename, desktop];
   if (process.platform === 'linux' && !env.DISPLAY) command = ['xvfb-run', '-a', ...command];
 
   // ponytail: a timeout kills only the direct child; under xvfb-run, Electron can outlive it.
@@ -67,10 +67,6 @@ function watchApp() {
     console.error(`launch-app: ${why}`);
     app.exit(1);
   };
-
-  // TEMPORARY (PLX-1883)
-  for (const event of ['ready', 'before-quit', 'will-quit', 'quit']) app.on(event, () => console.log(`launch-app: ${event}`));
-  process.on('exit', () => console.log('launch-app: exit'));
 
   process.on('uncaughtException', (error) => fail(`main process threw: ${error.stack}`));
 
