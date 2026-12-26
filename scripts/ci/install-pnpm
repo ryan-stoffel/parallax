@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# install-pnpm <folder>: makes the pnpm that <folder>/package.json pins ready to use, through corepack,
+# and writes the path of its store to GITHUB_OUTPUT, for a cache step. corepack downloads pnpm the
+# first time it runs. A dropped connection there failed a job, so it gets three tries (PLX-1890).
+set -euo pipefail
+
+cd "$(dirname "$0")/../../${1:?which folder?}"
+
+corepack enable
+try=1
+until store=$(pnpm store path); do
+  if [ "$try" = 3 ]; then
+    echo "::error title=No pnpm::pnpm didn't start in three tries. The errors above say why."
+    exit 1
+  fi
+  echo "::warning title=pnpm didn't start::Its download probably failed, so it's tried again."
+  sleep $((try * 5))
+  try=$((try + 1))
+done
+echo "store=$store" >> "${GITHUB_OUTPUT:-/dev/stdout}"

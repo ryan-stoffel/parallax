@@ -2,7 +2,8 @@ name: CI
 
 # Pull requests only: develop and main take changes only through PRs that passed these checks, so a
 # push to develop runs just rust-cache.yml, which saves what these jobs restore: the Rust caches, the
-# fake-backend plxd, the mobile app's pnpm store, and the Whistle voice model.
+# fake-backend plxd, the mobile app's pnpm store, the Android build's Gradle and C++ caches, and the
+# Whistle voice model.
 on:
   pull_request:
 
@@ -28,8 +29,8 @@ jobs:
   # Whether the PR changes Rust or anything the rust and browser-tls jobs build or run (PLX-961,
   # PLX-1615), whether it changes the mobile app, which the android job builds (PLX-1370), and
   # whether it changes what the hosted job builds (PLX-1619). The checkout is the PR merged into its
-  # base, so its first parent is the base. It also publishes develop's fake-backend plxd when that's
-  # the one this PR would build (PLX-1818).
+  # base, so its first parent is the base. It also looks for develop's fake-backend plxd, which the
+  # jobs that use one restore when it's what this PR would build (PLX-1818, PLX-1905).
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -37,33 +38,41 @@ jobs:
       rust: ${{ steps.diff.outputs.rust }}
       mobile: ${{ steps.diff.outputs.mobile }}
       hosted: ${{ steps.diff.outputs.hosted }}
-      # true once all three are published, which leaves the plxd job nothing to build.
-      plxd: ${{ steps.published.outcome == 'success' }}
+      # true when all three are saved, which leaves the plxd job nothing to build.
+      plxd: ${{ steps.linux.outputs.cache-hit == 'true' }}
+      plxd-key: ${{ steps.key.outputs.key }}
     steps:
+      # Only the files these steps run or read. Git lists the changed files and what plxd is built
+      # from without the rest (PLX-1905).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
+          sparse-checkout: |
+            .github/workflows
+            scripts/ci
 
       # rust-cache.yml saves plxd for each OS from develop, under a key that covers all it's built
       # from, so a match is the binary this PR would build (PLX-1818). All three or none, since the
-      # plxd job builds all three. macOS first: develop saves it last. enableCrossOsArchive lets this
-      # Linux job restore the one Windows saved.
+      # plxd job builds all three. macOS first: develop saves it last. This only looks, and each job
+      # restores the one it needs, so none waits for the others' (PLX-1905). enableCrossOsArchive
+      # lets this Linux job find the one Windows saved.
       - name: Find the key for this PR's plxd
         id: key
         run: |
           key=$(scripts/ci/plxd-key)
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
-      - name: Restore the macOS plxd
+      - name: Look for the macOS plxd
         id: macos
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: saved-plxd/macos-26
           key: fake-plxd-macos-26-${{ steps.key.outputs.key }}
           enableCrossOsArchive: true
+          lookup-only: true
 
-      - name: Restore the Windows plxd
+      - name: Look for the Windows plxd
         id: windows
         if: steps.macos.outputs.cache-hit == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -71,8 +80,9 @@ jobs:
           path: saved-plxd/windows-2025
           key: fake-plxd-windows-2025-${{ steps.key.outputs.key }}
           enableCrossOsArchive: true
+          lookup-only: true
 
-      - name: Restore the Linux plxd
+      - name: Look for the Linux plxd
         id: linux
         if: steps.windows.outputs.cache-hit == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -80,45 +90,13 @@ jobs:
           path: saved-plxd/ubuntu-24.04
           key: fake-plxd-ubuntu-24.04-${{ steps.key.outputs.key }}
           enableCrossOsArchive: true
-
-      # As the plxd job's artifacts, so the jobs that download them don't care who built them. Level
-      # 1 zips the Linux one, the biggest by far, in a third of the time.
-      - name: Publish the macOS plxd
-        if: steps.linux.outputs.cache-hit == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plxd-macos-26
-          path: saved-plxd/macos-26/plxd
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 1
-
-      - name: Publish the Windows plxd
-        if: steps.linux.outputs.cache-hit == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plxd-windows-2025
-          path: saved-plxd/windows-2025/plxd.exe
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 1
-
-      - name: Publish the Linux plxd
-        id: published
-        if: steps.linux.outputs.cache-hit == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plxd-ubuntu-24.04
-          path: saved-plxd/ubuntu-24.04/plxd
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 1
+          lookup-only: true
 
       - name: List the changed files
         id: diff
         run: |
           git diff --name-only --no-renames HEAD^1 HEAD | tee "$RUNNER_TEMP/changed"
-          rust_inputs='^(daemon/|crates/|sidecar/|relay/|packages/clerk-verify/|packages/relay-tls/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|clippy\.toml$|apps/desktop/src/protocol/generated/|apps/desktop/\.node-version$|\.gitattributes$|scripts/ci/(check-rust|check-ssh-attach|ssh-localhost)|\.github/workflows/ci\.yml$)'
+          rust_inputs='^(daemon/|crates/|sidecar/|relay/|packages/clerk-verify/|packages/relay-tls/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|clippy\.toml$|apps/desktop/src/protocol/generated/|apps/desktop/\.node-version$|\.gitattributes$|scripts/ci/(check-rust|check-ssh-attach|install-pnpm|ssh-localhost)|\.github/workflows/ci\.yml$)'
           if grep -qE "$rust_inputs" "$RUNNER_TEMP/changed"; then
             echo rust=true >> "$GITHUB_OUTPUT"
           else
@@ -129,7 +107,7 @@ jobs:
           else
             echo mobile=false >> "$GITHUB_OUTPUT"
           fi
-          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|web/|daemon/|crates/|sidecar/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|web/|daemon/|crates/|sidecar/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/ci/install-pnpm$|\.github/workflows/ci\.yml$)'
           if grep -qE "$hosted_inputs" "$RUNNER_TEMP/changed"; then
             echo hosted=true >> "$GITHUB_OUTPUT"
           else
@@ -336,7 +314,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         working-directory: relay
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
           node scripts/e2e.mjs cargo test --workspace --test server --locked relay::
 
@@ -423,7 +401,7 @@ jobs:
 
       - name: Install the relay's packages
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
 
       - name: Record the proof's sources
@@ -468,8 +446,8 @@ jobs:
 
   # The e2e and load jobs' plxd, with the fake backend (PLX-25). Its own job so those start without
   # waiting for the rust job's tests, and run on PRs that skip it (PLX-961). Skipped when changes
-  # published develop's, so the jobs that use plxd can't go by this job alone: they run when either
-  # one made it, and not when this one failed or was cancelled (PLX-1818). This job is part of
+  # found develop's, so the jobs that use plxd can't go by this job alone: they run when there is
+  # either one, and not when this one failed or was cancelled (PLX-1818). This job is part of
   # plxd's key, so a PR that edits it runs it.
   plxd:
     needs: changes
@@ -504,7 +482,7 @@ jobs:
           shared-key: plxd-${{ runner.os }}-${{ runner.arch }}
           save-if: false
 
-      # plxd-key covers this command and the env above, which match rust-cache.yml's.
+      # plxd-key covers this command, the env, and the matrix, which match rust-cache.yml's.
       - name: Build plxd with the fake backend
         run: cargo build -p plxd --locked --features fake-backend
 
@@ -541,13 +519,13 @@ jobs:
 
       - name: Install, type-check, and test
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
           pnpm check
           pnpm test
 
   # The hosted browser client's TLS (PLX-1615, 0108): rustls built for WebAssembly, failing past 200 KB
-  # gzipped, and RelayTls run against the plxd job's Linux plxd through a WebSocket. Only when the PR
+  # gzipped, and RelayTls run against the Linux plxd through a WebSocket. Only when the PR
   # changes Rust or packages/relay-tls.
   browser-tls:
     needs: [changes, plxd]
@@ -556,6 +534,7 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
+      PLXD_OS: ubuntu-24.04
       WASM_BINDGEN_VERSION: 0.2.128
       WASM_BINDGEN_SHA256: b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f
     defaults:
@@ -592,10 +571,47 @@ jobs:
           tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/wasm-bindgen"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # Every job that uses plxd takes these three steps, by their anchors, and names the plxd it needs
+      # in PLXD_OS (PLX-1905). This one restores develop's, when changes found it.
+      - &restore-plxd
+        name: Restore develop's plxd
+        id: saved-plxd
+        if: needs.changes.outputs.plxd == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: plxd-ubuntu-24.04
-          path: ${{ runner.temp }}/plxd
+          path: saved-plxd/${{ env.PLXD_OS }}
+          key: fake-plxd-${{ env.PLXD_OS }}-${{ needs.changes.outputs.plxd-key }}
+          enableCrossOsArchive: true
+
+      # The plxd job built this PR's when changes didn't find develop's.
+      - &download-plxd
+        name: Download this PR's plxd
+        if: needs.changes.outputs.plxd != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plxd-${{ env.PLXD_OS }}
+          path: saved-plxd/${{ env.PLXD_OS }}
+
+      # Fails unless it's the very plxd changes found. fail-on-cache-miss would let another through:
+      # for a key cut short, the cache returns one whose name starts the same, with cache-hit false.
+      # Re-running only the failed jobs keeps changes' answer, so it wouldn't bring back a plxd that's
+      # gone. Artifacts drop the executable bit.
+      - &check-plxd
+        name: Point the tests at plxd
+        env:
+          REUSED: ${{ needs.changes.outputs.plxd }}
+          RESTORED: ${{ steps.saved-plxd.outputs.cache-hit }}
+        run: |
+          if [ "$REUSED" = true ] && [ "$RESTORED" != true ]; then
+            echo "::error title=Couldn't restore develop's plxd::The changes job found the one for $PLXD_OS, but this job didn't get it. Re-run all jobs, not only the failed ones. The changes job then looks again, and the plxd job builds one if it's gone."
+            exit 1
+          fi
+          plxd=$GITHUB_WORKSPACE/saved-plxd/$PLXD_OS/plxd
+          if [ "$RUNNER_OS" = Windows ]; then
+            plxd=$(cygpath -w "$plxd.exe")
+          fi
+          chmod +x "$plxd"
+          echo "PLXD_PATH=$plxd" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -609,14 +625,13 @@ jobs:
 
       - name: Type-check and test against plxd
         run: |
-          chmod +x "$RUNNER_TEMP/plxd/plxd"
           npm run check
-          PLXD_PATH="$RUNNER_TEMP/plxd/plxd" npm test
+          npm test
 
   # The hosted browser client (PLX-1619, 0108), built for production and for staging. Each build
   # fails when it bundles Clerk's SDK, loads a script from another origin, or holds the other
   # build's OAuth client id. Then the staging build runs in Chromium under its own CSP, through a
-  # routed relay to the plxd job's Linux plxd, and fails on any refusal (PLX-1657). Then both are
+  # routed relay to the Linux plxd, and fails on any refusal (PLX-1657). Then both are
   # finished for their Worker and web/'s tests check its config, its headers against each page's
   # CSP, and each manifest (PLX-1621). Only when the PR changes the renderer, the browser's TLS,
   # plxd, which the test runs, or web/.
@@ -628,6 +643,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      PLXD_OS: ubuntu-24.04
       WASM_BINDGEN_VERSION: 0.2.128
       WASM_BINDGEN_SHA256: b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f
     steps:
@@ -669,10 +685,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/desktop
 
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -701,10 +714,9 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build:hosted
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plxd-ubuntu-24.04
-          path: ${{ runner.temp }}/plxd
+      - *restore-plxd
+      - *download-plxd
+      - *check-plxd
 
       # As in the app job.
       - name: Allow Chromium's sandbox
@@ -712,9 +724,7 @@ jobs:
 
       - name: Run the hosted client under its CSP
         working-directory: apps/desktop
-        run: |
-          chmod +x "$RUNNER_TEMP/plxd/plxd"
-          PLXD_PATH="$RUNNER_TEMP/plxd/plxd" xvfb-run -a pnpm e2e:hosted
+        run: xvfb-run -a pnpm e2e:hosted
 
       - name: Finish and test both for their Worker
         working-directory: web
@@ -749,7 +759,7 @@ jobs:
       # corepack provides the pnpm pinned in package.json's packageManager. No store is restored, since
       # that and installing from it take longer than downloading the packages (PLX-1883).
       - name: Install pnpm
-        run: corepack enable
+        run: scripts/ci/install-pnpm apps/desktop
 
       # The voice model voice-assets.mjs downloads from Hugging Face on a miss (PLX-1640).
       # rust-cache.yml saves it from develop on Linux, and enableCrossOsArchive lets every OS restore
@@ -795,10 +805,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/mobile
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/mobile
 
       # rust-cache.yml saves this on develop (PLX-1818).
       - name: Restore the pnpm store
@@ -823,6 +830,7 @@ jobs:
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+      PLXD_OS: ubuntu-24.04
     steps:
       # The emulator refuses to start with too little disk. It and the build take about 17 GB, and these
       # runners start with 89 GB free. Deleting all this takes up to 50 seconds (PLX-1819).
@@ -856,10 +864,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/mobile
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/mobile
 
       # rust-cache.yml saves this on develop (PLX-1818).
       - name: Restore the pnpm store
@@ -880,16 +885,9 @@ jobs:
           key: gradle-android-${{ hashFiles('apps/mobile/pnpm-lock.yaml', 'apps/mobile/plugins/withAndroidMinSdk.js', 'apps/mobile/modules/*/android/build.gradle', 'scripts/ci/android-build', 'scripts/ci/android-ccache') }}
           restore-keys: gradle-android-
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plxd-ubuntu-24.04
-          path: ${{ runner.temp }}/plxd
-
-      # Artifacts drop the executable bit.
-      - name: Point the tests at plxd
-        run: |
-          chmod +x "$RUNNER_TEMP/plxd/plxd"
-          echo "PLXD_PATH=$RUNNER_TEMP/plxd/plxd" >> "$GITHUB_ENV"
+      - *restore-plxd
+      - *download-plxd
+      - *check-plxd
 
       - name: Wait for the NDK
         run: scripts/ci/android-emulator wait ndk
@@ -933,7 +931,7 @@ jobs:
           echo "The app signed in and reached lan-box over the LAN and relay-box through the relay."
 
   # The app against a plxd running its fake backend, with Playwright (PLX-16), on the OSes the app
-  # job covers, with the plxd the plxd job built for that OS (PLX-25). Each OS's tests are in shards
+  # job covers, with that OS's plxd (PLX-25). Each OS's tests are in shards
   # of about equal length (PLX-1817, apps/desktop/e2e/shards.ts). The account runs 5 macOS jobs at
   # once, so a PR's four and its app job just fit. Linux and Windows are as quick in two (PLX-1882).
   e2e:
@@ -955,6 +953,7 @@ jobs:
     timeout-minutes: 20
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      PLXD_OS: ${{ matrix.os }}
     steps:
       # Only what e2e-app and the tests read, since most of the rest is screenshots and docs
       # (PLX-1882). start-over.spec.ts signs in with a key from daemon's fixtures.
@@ -971,7 +970,7 @@ jobs:
           node-version-file: apps/desktop/.node-version
 
       - name: Install pnpm
-        run: corepack enable
+        run: scripts/ci/install-pnpm apps/desktop
 
       # Beside the downloads below, and e2e-app waits for it. There's no store to restore first: that
       # and installing from it take longer than downloading. Not on Windows, where leaving a process
@@ -980,20 +979,9 @@ jobs:
         if: runner.os != 'Windows'
         run: scripts/ci/e2e-app install > "$RUNNER_TEMP/e2e-install.log" 2>&1 < /dev/null &
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plxd-${{ matrix.os }}
-          path: ${{ runner.temp }}/plxd
-
-      # e2e-app runs the tests against PLXD_PATH. Artifacts drop the executable bit.
-      - name: Point the tests at plxd
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            echo "PLXD_PATH=$RUNNER_TEMP\\plxd\\plxd.exe" >> "$GITHUB_ENV"
-          else
-            chmod +x "$RUNNER_TEMP/plxd/plxd"
-            echo "PLXD_PATH=$RUNNER_TEMP/plxd/plxd" >> "$GITHUB_ENV"
-          fi
+      - *restore-plxd
+      - *download-plxd
+      - *check-plxd
 
       # As in the app job.
       - name: Find the Whistle model's hash
@@ -1033,7 +1021,7 @@ jobs:
           PLX_E2E_SHARD: ${{ matrix.shard }}
         run: scripts/ci/e2e-app
 
-  # 30 fake-backend threads streaming through the plxd job's Linux plxd, subscribed as the app did
+  # 30 fake-backend threads streaming through the Linux plxd, subscribed as the app did
   # before PLX-454 and, with --filtered, as it does since. Each run fails when a daemon number falls
   # outside its set in scripts/bench/budgets.json (PLX-452). App frame times under xvfb are too
   # noisy to gate.
@@ -1042,32 +1030,30 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      PLXD_OS: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plxd-ubuntu-24.04
-          path: ${{ runner.temp }}/plxd
+      - *restore-plxd
+      - *download-plxd
+      - *check-plxd
 
-      # Artifacts drop the executable bit.
       - name: Run the load harness
-        run: |
-          chmod +x "$RUNNER_TEMP/plxd/plxd"
-          python3 scripts/bench/load.py "$RUNNER_TEMP/plxd/plxd" --threads 30 --out load.json
+        run: python3 scripts/bench/load.py "$PLXD_PATH" --threads 30 --out load.json
 
       - name: Run the load harness with filtered subscriptions
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.PLXD_PATH != '' }}
         run: |
-          python3 scripts/bench/load.py "$RUNNER_TEMP/plxd/plxd" --threads 30 --filtered \
+          python3 scripts/bench/load.py "$PLXD_PATH" --threads 30 --filtered \
             --out load-filtered.json
 
       - name: Run the load harness with the orchestration subscriptions
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.PLXD_PATH != '' }}
         run: |
-          python3 scripts/bench/load.py "$RUNNER_TEMP/plxd/plxd" --threads 30 --orchestration \
+          python3 scripts/bench/load.py "$PLXD_PATH" --threads 30 --orchestration \
             --out load-orchestration.json
 
       - name: Check the budgets
@@ -1139,6 +1125,34 @@ jobs:
             and any(.steps[]; .if == null and (.run // "" | test("^scripts/ci/check-rust .*matrix\\.tests")))
           ' <<< "$rust" > /dev/null; then
             echo "::error file=.github/workflows/ci.yml::The rust job's matrix must hold only include, with macOS twice, as tests: rest and tests: lib, and the job must pass matrix.tests to check-rust."
+            exit 1
+          fi
+
+      # A cache is found only by the path, key, and enableCrossOsArchive it was saved with. If one
+      # differed, every PR would build its own plxd and none would fail. If an artifact's name did, a
+      # PR that reuses develop's plxd would pass and the next one that builds its own would fail
+      # (PLX-1905).
+      - name: Require the same names for each OS's plxd
+        run: |
+          differ=$(yq -o=json '.jobs' .github/workflows/ci.yml .github/workflows/rust-cache.yml | jq -s '
+            . as [$ci, $develop] | $ci.plxd.strategy.matrix.os as $oses
+            | def filled($os): gsub("\\$\\{\\{ *(matrix\\.os|env\\.PLXD_OS) *\\}\\}"; $os) | gsub("\\$\\{\\{[^}]*key *\\}\\}"; "KEY");
+              def given($action): .steps[] | select(.uses // "" | startswith($action)) | .with;
+              def cached($os): given("actions/cache") | select(.path | startswith("saved-plxd/"))
+                | "\(.path) as \(.key), enableCrossOsArchive: \(.enableCrossOsArchive)" | filled($os);
+              {
+                "rust-cache.yml saves": [$develop.plxd | cached($oses[])],
+                "changes looks for": [$ci.changes | cached("")],
+                "the jobs restore": [$ci | del(.changes)[] | cached($oses[])]
+              }, {
+                "the plxd job uploads": [$ci.plxd | given("actions/upload-artifact") | .name | filled($oses[])],
+                "the jobs download": [$ci[] | given("actions/download-artifact")
+                  | select(.path // "" | startswith("saved-plxd/")) | .name | filled($oses[])]
+              }
+            | map_values(unique) | select(any(. == []) or (map(.) | unique | length > 1))')
+          if [ -n "$differ" ]; then
+            echo "$differ"
+            echo "::error file=.github/workflows/ci.yml::ci.yml and rust-cache.yml must use the same names for each OS's plxd, or PRs stop finding it. This step's log lists the ones that differ."
             exit 1
           fi
 
