@@ -6,11 +6,15 @@
 # created with its notes and flags, and the first build to finish publishes it (publish-build).
 # Only this job creates releases, so builds never race to, and a tag never gets a second one.
 #
-# Environment: TAG, CHANNEL (nightly or latest), GITHUB_SHA (the tag's commit), GH_TOKEN, and
-# GH_REPO. DRY_RUN=1 prints the create instead of making it (workflow_dispatch). DEV=true makes a
+# Environment: TAG, CHANNEL (nightly or latest), COMMIT (plan-release's sha, which gets the tag and
+# ends the notes), GH_TOKEN, and GH_REPO. COMMIT has its own name because GitHub always sets
+# GITHUB_SHA to the run's own commit, whatever a step's env says, and a promoted one is older
+# (PLX-1914). DRY_RUN=1 prints the create instead of making it (workflow_dispatch). DEV=true makes a
 # Parallax (Dev) release in the private dev repo (0103), whose notes name SOURCE, the commit and
 # branch it was built from.
 set -euo pipefail
+
+: "${COMMIT:?}"
 
 write() {
   if [ "${DRY_RUN:-}" = 1 ]; then echo "dry run: gh $*" >&2; else gh "$@"; fi
@@ -33,7 +37,7 @@ if ! grep -q "release not found" "$err"; then cat "$err" >&2; exit 1; fi
 # Notes start at the channel's previous published release, including the date-sha tags from
 # before 0030 (nightly-*, release-*). Nightly is a prerelease; standard is marked Latest when a
 # build publishes it (0028).
-args=(--draft --target "$GITHUB_SHA" --generate-notes)
+args=(--draft --target "$COMMIT" --generate-notes)
 if [ "$CHANNEL" = nightly ]; then
   pattern='^v[0-9]+\.[0-9]+\.[0-9]+-nightly$|^nightly-'
   args+=(--prerelease)

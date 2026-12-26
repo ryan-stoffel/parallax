@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Exercises scripts/ci/plan-release against a fake gh. No network.
+# Exercises scripts/ci/plan-release, and draft-release on its plans, against a fake gh. No network.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 plan=$root/scripts/ci/plan-release
+draft=$root/scripts/ci/draft-release
 bindir=$(mktemp -d)
 fixture=$(mktemp -d)
 trap 'rm -rf "$bindir" "$fixture"' EXIT
@@ -20,6 +21,11 @@ for arg in "$@"; do
   prev=$arg
 done
 dir=${PLAN_FIXTURE:?}
+case "$1 $2" in
+  "release view") echo "release not found" >&2; exit 1 ;;
+  "release list") echo '[{"tagName":"v2610.10300.10000-nightly","isDraft":false},{"tagName":"v2609.10100.10000","isDraft":false}]'; exit 0 ;;
+  "release create") echo "$*" > "$dir/created"; exit 0 ;;
+esac
 if [[ $url == *"/releases?"* ]]; then
   [ -f "$dir/latest" ] && cat "$dir/latest"
   exit 0
@@ -66,6 +72,21 @@ expect_out() {
   grep -qxF "$1" <<< "$RUN_OUT" || { echo "missing $1"; echo "$RUN_OUT"; exit 1; }
 }
 
+planned() {
+  sed -n "s/^$1=//p" <<< "$RUN_OUT"
+}
+
+# Runs draft-release on the last plan, as the plan job does, and checks the release it creates.
+# GitHub keeps GITHUB_SHA at the run's own commit, whatever a step's env says (PLX-1914).
+expect_draft() {
+  rm -f "$fixture/created"
+  run env GITHUB_SHA=tip COMMIT="$(planned sha)" TAG="$(planned tag)" CHANNEL="$(planned channel)" \
+    DRY_RUN="$(planned dry_run)" DEV="$(planned dev)" SOURCE="repo@$(planned sha)" "$draft"
+  expect_status 0
+  [ "$(cat "$fixture/created")" = "release create $1" ] \
+    || { echo "expected release create $1"; cat "$fixture/created"; exit 1; }
+}
+
 # A dev run publishes any branch as -dev, with the latest update files, and never as a dry run.
 run env EVENT=workflow_dispatch CHANNEL_INPUT=dev REF=refs/heads/feature/x SHA=tip DEFAULT_BRANCH=main "$plan"
 expect_status 0
@@ -75,6 +96,7 @@ expect_out "dev=true"
 expect_out "channel=latest"
 expect_out "version=2610.10402.10000-dev"
 expect_out "tag=v2610.10402.10000-dev"
+expect_draft "v2610.10402.10000-dev --draft --notes Parallax (Dev), built from repo@tip."
 
 # No previous nightly: the schedule publishes one.
 rm -f "$fixture/latest" "$fixture/compare"
@@ -87,6 +109,7 @@ expect_out "version=2610.10402.10000-nightly"
 expect_out "sha=tip"
 expect_out "tag=v2610.10402.10000-nightly"
 expect_out "dev=false"
+expect_draft "v2610.10402.10000-nightly --draft --target tip --generate-notes --prerelease --notes-start-tag v2610.10300.10000-nightly"
 
 # Published an hour ago: skip, and do not compare.
 printf '%s\n' $'2026-10-04T02:00:00Z\tv2610.10402.10000-nightly' > "$fixture/latest"
@@ -140,6 +163,7 @@ expect_out "channel=latest"
 expect_out "version=2610.10402.10000"
 expect_out "sha=abc123"
 expect_out "tag=v2610.10402.10000"
+expect_draft "v2610.10402.10000 --draft --target abc123 --generate-notes --notes-start-tag v2609.10100.10000"
 
 # A chosen commit skips the containment check. A bad version is refused.
 rm -f "$fixture/compare"
@@ -148,6 +172,13 @@ run env EVENT=workflow_dispatch CHANNEL_INPUT=stable REF=refs/heads/main SHA=tip
 expect_status 0
 expect_out "sha=def456"
 expect_out "channel=latest"
+expect_draft "v2610.10402.10000 --draft --target def456 --generate-notes --notes-start-tag v2609.10100.10000"
+
+# Without the planned commit there's no release, rather than one at the run's own commit.
+rm -f "$fixture/created"
+run env GITHUB_SHA=tip COMMIT= TAG=v2610.10402.10000 CHANNEL=latest "$draft"
+expect_status 1
+[ ! -e "$fixture/created" ] || { echo "drafted without a commit"; cat "$fixture/created"; exit 1; }
 
 run env EVENT=workflow_dispatch CHANNEL_INPUT=stable REF=refs/heads/main SHA=tip DEFAULT_BRANCH=main \
   COMMIT_INPUT=def456 VERSION_INPUT=1.2.3 "$plan"
