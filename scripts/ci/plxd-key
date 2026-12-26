@@ -63,8 +63,10 @@ jobs=$(yq -o=json -I=0 '[.env, .defaults, (.jobs.plxd | del(.strategy.matrix.os)
 # Any file or folder of this repo that a job names counts too, such as a script it runs (PLX-1890).
 # What that script runs or reads in turn doesn't: add it to inputs.
 named=$(grep -oFf <(git ls-tree -rt --name-only HEAD) <<< "$jobs") || [ $? -eq 1 ]
-# shellcheck disable=SC2086 # One path a word.
-files=$(git ls-tree HEAD -- "${inputs[@]}" $named)
+! grep -qxE 'apps(/(desktop|mobile))?' <<< "$named" || fail "a plxd job names a whole app folder," \
+  "so every app PR would build its own plxd: name the files instead"
+# shellcheck disable=SC2086 # One path a line.
+files=$(IFS=$'\n'; set -f; git ls-tree HEAD -- "${inputs[@]}" $named)
 
 # Logged, to tell what made two keys differ.
 printf '%s\n' "$version" "$jobs" "$files" >&2
