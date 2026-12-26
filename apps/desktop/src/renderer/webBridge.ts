@@ -58,6 +58,8 @@ const LOCAL = "local";
 const HEARTBEAT_MS = 30_000;
 const LIVENESS_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+// plxd drops a connection that has sent it nothing for this long (0007).
+const IDLE_MS = 90_000;
 
 // Marks text for `i18next-cli extract`, as ../i18n's `msg` does, which this chunk doesn't import.
 const msg = <T extends string>(text: T): T => text;
@@ -238,6 +240,8 @@ export class WebHost {
   private retryTimer?: number;
   private heartbeatTimer?: number;
   private livenessTimer?: number;
+  /** When `send` last sent. By `Date.now()`, since `performance.now()` can stop during a sleep. */
+  private lastSent = 0;
   private readonly pending = new Map<number, Pending>();
   private readonly subscriptions = new Set<Subscription>();
   private readonly watches = new Set<Watch>();
@@ -407,9 +411,16 @@ export class WebHost {
       this.socket.send(JSON.stringify({ jsonrpc: "2.0", method, params }));
   }
 
-  /** Sends `host/health`, and reconnects if nothing comes back within 10 s. */
+  /**
+   * Sends `host/health`, and reconnects if nothing comes back within 10 s. Reconnects at once
+   * after a silence plxd has already dropped the connection for, as when a phone wakes.
+   */
   heartbeat(): void {
     if (this.state.status !== "connected") return;
+    if (Date.now() - this.lastSent > IDLE_MS) {
+      this.end(say(msg("Parallax stopped answering.")), "liveness_timeout");
+      return this.retry();
+    }
     this.send("host/health", {});
     this.livenessTimer ??= window.setTimeout(
       () => this.end(say(msg("Parallax stopped answering.")), "liveness_timeout"),
@@ -452,6 +463,7 @@ export class WebHost {
       }, timeoutMs);
       this.pending.set(id, { done, timer });
     }
+    this.lastSent = Date.now();
     socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
   }
 

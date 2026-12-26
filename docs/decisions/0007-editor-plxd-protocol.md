@@ -38,6 +38,7 @@ The editor and `plxd` need one protocol, whether `plxd` runs on this Mac or on a
   - The editor sends `host/health` every 30 s and on wake. If 10 s then pass with no bytes received, it kills the child and reconnects, backing off from 1 s to 10 s (#11). This covers both sleep and network changes.
   - Any received bytes, such as a replay in progress, reset that timer.
   - plxd writes responses ahead of queued events, and drops a connection that has been silent for 90 s.
+  - Amended 2026-12-25 (PLX-1887): the phone, web, and hosted clients skip that 10 s wait when more than 90 s have passed since they last sent anything. plxd has dropped the connection by then, so they reconnect at once.
 
 ### Framing
 
