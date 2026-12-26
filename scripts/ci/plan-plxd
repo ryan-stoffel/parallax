@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# `plan-plxd <bundle>` plans a run of release-plxd.yml (0114): which source to build the release plxd
+# from, and for which targets. The source is the commit pushed to develop, or pull request PR merged
+# into develop. Prints `key` and `targets` for GITHUB_OUTPUT. When there's something to build, writes
+# the source to <bundle>, a git bundle with only the files the key covers.
+#
+# This is develop's own copy, whatever the pull request changes. It reads the pull request as git
+# data, and never checks out or runs its files. Nor does it print any text from it, since a line in a
+# log can be a command to the runner.
+#
+# Environment: GH_TOKEN, GH_REPO, PR when started by hand, and GitHub's own GITHUB_* variables.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+bundle=$1
+branch=develop
+
+fail() {
+  echo "::error::plan-plxd: $*" >&2
+  exit 1
+}
+
+# From anywhere else it would be another copy of the workflow, whose builds no release accepts.
+[ "$GITHUB_REF" = "refs/heads/$branch" ] || fail "start this workflow on $branch"
+
+source=$GITHUB_SHA
+from="$branch at $GITHUB_SHA"
+if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+  [[ $PR =~ ^[1-9][0-9]*$ ]] || fail "pr must be the number of a pull request"
+  # It may have moved since the first attempt, and one run may only ever build one source.
+  [ "$GITHUB_RUN_ATTEMPT" = 1 ] || fail "start a new run for #$PR instead of re-running all of this one"
+  pull=$(scripts/ci/gh-retry api "repos/$GH_REPO/pulls/$PR" \
+    --jq '"\(.state) \(.base.ref) \(.head.repo.full_name) \(.head.sha)"') || fail "can't read #$PR"
+  read -r state base repo head <<< "$pull"
+  # A fork GitHub no longer has reads as null.
+  [ "$repo" = "$GH_REPO" ] || fail "#$PR is from a fork, whose code never runs here. The push to $branch builds it once merged"
+  [ "$state" = open ] || fail "#$PR isn't open. The push to $branch builds a merged one"
+  [ "$base" = "$branch" ] || fail "#$PR doesn't merge into $branch"
+  git fetch -q origin "$head"
+  # What a squash merge would leave on develop. GitHub's own refs/pull/$PR/merge can be many commits
+  # behind it. merge-tree works on git's data and runs nothing.
+  source=$(git merge-tree --write-tree --no-messages "$GITHUB_SHA" "$head") ||
+    fail "#$PR conflicts with $branch"
+  from="#$PR ($head) merged into $from"
+  # This run would build it develop's way and save it as built the pull request's way.
+  if ! git diff --quiet "$GITHUB_SHA" "$source" -- .github/workflows/release-plxd.yml scripts/ci/plxd-key; then
+    echo "::notice::#$PR changes how the release plxd is built, so the push to $branch builds it once merged." >&2
+    echo "targets=[]"
+    exit
+  fi
+fi
+
+key=$(scripts/ci/plxd-key --release "$source")
+targets=$(scripts/ci/saved-plxd missing "$key")
+echo "Source $key, from $from. To build: $targets" >&2
+echo "key=$key"
+echo "targets=$targets"
+
+if [ "$targets" != '[]' ]; then
+  # A commit whose tree is the key. A clone without the files' contents gets them here. A bundle needs
+  # a ref, and one under refs/worktree isn't shared with the clone's other worktrees.
+  commit=$(git -c user.name=plan-plxd -c user.email=plan-plxd@localhost commit-tree -m "The source of plxd" "$key")
+  git update-ref refs/worktree/plxd-source "$commit"
+  git bundle create -q "$bundle" refs/worktree/plxd-source
+  git update-ref -d refs/worktree/plxd-source
+fi

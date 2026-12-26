@@ -32,7 +32,7 @@ The app should install new releases itself (PLX-68) through `electron-updater`. 
 ### `plxd`'s version (PLX-211)
 
 - `plxd --version`, the protocol's `initialize` and `host/version`, and the `LaunchAgent`'s probe report the app's version, as before, but `plxd` reads it at run time. `package-app` writes it to `plxd.version`, one line beside the bundled `plxd` (`Parallax.app/Contents/Resources/` on macOS, `resources/` on Windows and Linux), and `plxd::version()` reads that file beside its own executable (`current_exe`, symlinks resolved). Without the file, as in a cargo build, it reports `Cargo.toml`'s placeholder.
-- Before, `PLX_VERSION` was compiled in (`option_env!`), so every release rebuilt `plxd` even when no Rust changed. Now one `plxd` build is packaged into any app version, and `release.yml` caches it (0029).
+- Before, `PLX_VERSION` was compiled in (`option_env!`), so every release rebuilt `plxd` even when no Rust changed. Now one `plxd` build is packaged into any app version, and a release finds it built already ([0114](0114-release-plxd-ahead.md)).
 - `main` reads the version first thing, and it's kept for the life of the process. So a `serve` that outlives an app update still reports the version it started as, and the app's check after an update (PLX-68: the running serve's version against `<bundled plxd> --version`) still sees them differ and replaces it, as it did when the version was compiled in.
 - On macOS the file is in the bundle before electron-builder signs it, so it is a sealed resource and `codesign --verify --strict` covers it.
 
