@@ -1,6 +1,6 @@
 name: Rust cache
 
-# Saves the Rust caches ci.yml's lint, rust, and plxd jobs restore (PLX-961). A PR can read its base
+# Saves the Rust caches ci.yml's Rust jobs restore (PLX-961). A PR can read its base
 # branch's caches but not another PR's, so they're saved here, on develop, and ci.yml saves none.
 # rust-cache keeps dependencies only and keys on Cargo.lock, so a push that hits the saved key
 # builds nothing. It also saves the Whistle voice model ci.yml and release.yml restore (PLX-1640).
