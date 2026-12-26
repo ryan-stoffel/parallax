@@ -246,12 +246,23 @@ jobs:
       # corepack provides the pnpm pinned in package.json's packageManager. It puts it on the
       # runner's temporary drive, which on Windows takes 2 s less than on C:. pnpm's store isn't
       # cached: getting the cache back takes macOS and Windows about 10 s longer than downloading
-      # the packages does (PLX-1881).
-      - name: Install pnpm
-        working-directory: apps/desktop
+      # the packages does (PLX-1881). install-pnpm tries pnpm's download three times. A commit from
+      # before that script (PLX-1890) gets one try, as it did then. That can go with the steps above
+      # (PLX-1913). web runs this same step.
+      - &install-pnpm
+        name: Install pnpm
+        id: pnpm
         run: |
-          corepack enable
-          echo "COREPACK_HOME=$RUNNER_TEMP/corepack" >> "$GITHUB_ENV"
+          export COREPACK_HOME=$RUNNER_TEMP/corepack
+          echo "COREPACK_HOME=$COREPACK_HOME" >> "$GITHUB_ENV"
+          if [ -f scripts/ci/install-pnpm ]; then
+            scripts/ci/install-pnpm apps/desktop
+          else
+            cd apps/desktop
+            corepack enable
+            store=$(pnpm store path)
+            echo "store=$store" >> "$GITHUB_OUTPUT"
+          fi
 
       # As in ci.yml's app job: the voice model rust-cache.yml saves from develop (PLX-1640). On a
       # miss voice-assets.mjs downloads it, retrying for about a minute.
@@ -430,12 +441,7 @@ jobs:
         working-directory: packages/relay-tls
         run: npm run build
 
-      - name: Install pnpm
-        id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - *install-pnpm
 
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
