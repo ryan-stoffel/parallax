@@ -983,12 +983,15 @@ jobs:
         with:
           node-version-file: apps/desktop/.node-version
 
+      - name: Install pnpm
+        run: corepack enable
+
       # Beside the downloads below, and e2e-app waits for it. There's no store to restore first: that
-      # and installing from it take longer than downloading (PLX-1882).
+      # and installing from it take longer than downloading. Not on Windows, where leaving a process
+      # running between steps is untried, and whose shards end first without it (PLX-1882).
       - name: Start installing the app's packages
-        run: |
-          corepack enable
-          scripts/ci/e2e-app install > "$RUNNER_TEMP/e2e-install.log" 2>&1 &
+        if: runner.os != 'Windows'
+        run: scripts/ci/e2e-app install > "$RUNNER_TEMP/e2e-install.log" 2>&1 < /dev/null &
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

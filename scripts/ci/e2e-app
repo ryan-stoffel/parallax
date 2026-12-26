@@ -4,8 +4,8 @@
 # fake backend first (CI passes the plxd job's build instead, PLX-25). PLX_E2E_SHARD=2/4 runs the
 # second of four shards (PLX-1817), and unset runs every test.
 #
-# `e2e-app install` only installs the app's packages. CI starts it in the background, beside its
-# downloads, with its output in $RUNNER_TEMP/e2e-install.log (PLX-1882).
+# `e2e-app install` only installs the app's packages. On macOS and Linux, CI starts it in the
+# background, beside its downloads, with its output in $RUNNER_TEMP/e2e-install.log (PLX-1882).
 set -eu
 
 cd "$(dirname "$0")/../.."

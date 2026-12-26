@@ -42,7 +42,7 @@
     "tabs.spec.ts": 3,
     "terminal.spec.ts": 8,
     "thread-groups.spec.ts": 4,
-    "update-restart.spec.ts": 45,
+    "update-restart.spec.ts": 38,
     "web.spec.ts": 4
   },
   "win32": {
