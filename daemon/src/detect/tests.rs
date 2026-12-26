@@ -1,4 +1,4 @@
-//! Detection against a fake `claude`, so every test spawns a real process through the
+//! Detection against a fake `claude` or `codex`, so every test spawns a real process through the
 //! supervisor. No test runs a real vendor CLI, and every fixture's
 //! output is synthetic (invented for these tests), not captured from a real CLI; see #124.
 
@@ -15,6 +15,22 @@ use crate::paths::DataDir;
 use parallax_protocol::{AuthKind, CliKind, DetectedCli};
 
 const FAKE_CLAUDE: &str = include_str!("fixtures/fake-claude.sh");
+
+/// A `codex` signed in to a Plus plan. It logs what it's asked in `asked`, and `--version` prints
+/// `version`, both files beside it.
+const FAKE_CODEX: &str = r#"#!/bin/sh
+cd "${0%/*}" || exit 2
+echo "$*" >> asked
+case "$*" in
+  --version) cat version ;;
+  app-server)
+    while read -r line; do
+      case "$line" in
+        *account/read*) echo '{"id":1,"result":{"account":{"planType":"plus"}}}' ;;
+      esac
+    done ;;
+esac
+"#;
 
 /// A sandbox with a `bin` folder on `PATH`, so tests can install whichever fake CLIs a scenario
 /// needs and leave the rest absent (which detection reports as `installed: false`).
@@ -107,4 +123,32 @@ async fn a_status_command_that_never_answers_times_out_without_a_signed_in_state
             .is_some_and(|note| note.contains("timed out")),
         "{claude:?}"
     );
+}
+
+#[tokio::test]
+async fn reading_one_cli_asks_only_its_version_and_keeps_its_sign_in_and_plan() {
+    let fixture = Fixture::new();
+    fixture.install("codex", FAKE_CODEX);
+    let asked = fixture.bin.join("asked");
+    let version = fixture.bin.join("version");
+    let detector = CliDetector::new(fixture.launcher(fixture.env()), Duration::from_secs(10));
+
+    fs::write(&version, "codex-cli 0.160.0\n").unwrap();
+    let clis = detector.refresh().await.clis;
+    let full = find(&clis, CliKind::Codex);
+    assert_eq!(full.signed_in, Some(true), "{full:?}");
+    assert_eq!(full.plan.as_deref(), Some("plus"), "{full:?}");
+
+    fs::write(&version, "codex-cli 0.161.0\n").unwrap();
+    fs::remove_file(&asked).unwrap();
+    let one = detector.refresh_one(CliKind::Codex).await;
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "--version\n");
+    assert_eq!(one.path, full.path);
+    assert_eq!(one.version.as_deref(), Some("0.161.0"));
+
+    let kept = DetectedCli {
+        version: one.version,
+        ..full.clone()
+    };
+    assert_eq!(find(&detector.list().await.clis, CliKind::Codex), &kept);
 }
