@@ -1126,8 +1126,9 @@ export function AgentChat({
   };
 
   const dock = (
-    // Only what's in it takes the pointer, so the transcript under its margins still scrolls.
-    <div className="pointer-events-none mx-auto w-full max-w-3xl px-6 pb-5 @max-lg:px-3 @max-lg:pb-3">
+    // Only what's in it takes the pointer, so the transcript under its margins still scrolls. The
+    // same room under it at any width, so composers side by side (a split, the side panel) line up.
+    <div className="pointer-events-none mx-auto w-full max-w-3xl px-6 pb-5 @max-lg:px-3">
       {asks?.(focusComposer)}
       <Composer
         top={

@@ -430,10 +430,59 @@ test("an image plxd can't take isn't added, past 10 images included", async () =
 test("an image chip's X removes the image and its chip", async () => {
   const { box, paste } = render(vi.fn(async () => undefined));
   await paste([pngFile(), pngFile()]);
-  expect(chipsIn(box)).toEqual(["Image 172 bytes", "Image 272 bytes"]);
+  expect(chipsIn(box)).toEqual(["Image 1", "Image 2"]);
   act(() => box.querySelector<HTMLButtonElement>('button[aria-label="Remove image 1"]')!.click());
   expect(thumbnails()).toEqual(["Image 1"]);
-  expect(chipsIn(box)).toEqual(["Image 172 bytes"]);
+  expect(chipsIn(box)).toEqual(["Image 1"]);
+});
+
+test("a pasted image is a plain tag in the text, sent as [Image 1] (PLX-1903)", async () => {
+  const onSend = vi.fn(async () => undefined);
+  const { box, type, paste, press } = render(onSend);
+  type("see ");
+  await paste([pngFile()]);
+  type("here");
+  // No thumbnail or size: those are the tray's.
+  const chip = box.querySelector('[data-chip="imageRef"]')!;
+  expect(chip.textContent).toBe("Image 1");
+  expect(chip.querySelector("img")).toBeNull();
+  await press("Enter");
+  expect(onSend.mock.calls[0]).toEqual(expect.arrayContaining(["see [Image 1] here", [sentPng]]));
+});
+
+test("an attachment or a second line puts the text over the actions until the box is empty (PLX-1903)", async () => {
+  const { box, type, press, paste } = render(vi.fn(async () => undefined));
+  const stacked = () => box.closest(".composer-shell")!.hasAttribute("data-stacked");
+  const clear = () => act(() => void box.editor!.commands.clearContent(true));
+  expect(stacked()).toBe(false);
+  type("one line");
+  expect(stacked()).toBe(false);
+
+  await press("Enter", { shiftKey: true });
+  type("two");
+  expect(stacked()).toBe(true);
+  // Back on one line, it stays, so it can't flicker.
+  act(() => void box.editor!.commands.setContent("one line", { emitUpdate: true }));
+  expect(stacked()).toBe(true);
+  clear();
+  expect(stacked()).toBe(false);
+
+  await paste([pngFile()]);
+  expect(stacked()).toBe(true);
+  // With its text gone, the image alone keeps it.
+  clear();
+  expect(stacked()).toBe(true);
+  act(() =>
+    document
+      .querySelector<HTMLButtonElement>('fieldset button[aria-label="Remove image 1"]')!
+      .click(),
+  );
+  expect(stacked()).toBe(false);
+
+  await paste([new File(["a,b"], "data.csv", { type: "text/csv" })]);
+  expect(stacked()).toBe(true);
+  // The editor is the one it started with throughout.
+  expect(document.querySelector(".composer-input")).toBe(box);
 });
 
 test("with fileUploads, a file goes to the host and the message lists its path (PLX-779)", async () => {

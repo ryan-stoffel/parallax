@@ -5,7 +5,6 @@ import {
   Cpu,
   FilePen,
   Hand,
-  Image as ImageIcon,
   ListChecks,
   LockOpen,
   LoaderCircle,
@@ -323,44 +322,27 @@ const ModelRefNode = chipNode(
   },
 );
 
-/** A pasted image where it was pasted: its thumbnail, its number among the images, and its size.
- * Hovering shows an X at its end that removes the image. */
+/** A pasted image where it was pasted: its number among the images, as a tag in the line. The image
+ * itself is in the tray over the text. Hovering shows an X over its end that removes the image. */
 function ImageRef({ imageKey: key }: { imageKey: string }) {
   const { images, removeImage } = useContext(RefsContext);
   const i = images.findIndex((image) => imageKey(image) === key);
-  const image = images[i];
+  if (i < 0) return <Chip tone="image">{t("Removed image")}</Chip>;
   return (
-    <Chip
-      tone="image"
-      end={
-        image && (
-          <>
-            {/* Every 4 characters of base64 are 3 bytes. */}
-            {sizeOf(Math.floor((image.data.length * 3) / 4))}
-            {removeImage && (
-              // Its room is kept while hidden, so hovering doesn't move the text after the chip.
-              <button
-                type="button"
-                aria-label={t("Remove image {{number}}", { number: i + 1 })}
-                onClick={() => removeImage(i)}
-                className="invisible inline-flex group-hover/chip:visible hover:text-foreground"
-              >
-                <X aria-hidden />
-              </button>
-            )}
-          </>
-        )
-      }
-      icon={
-        image ? (
-          <img src={imageUrl(image)} alt="" className="rounded-sm object-cover" />
-        ) : (
-          <ImageIcon />
-        )
-      }
-    >
-      {image ? t("Image {{number}}", { number: i + 1 }) : t("Removed image")}
-    </Chip>
+    <span contentEditable={false} className="group/chip relative inline-block leading-none">
+      <Chip tone="image">{t("Image {{number}}", { number: i + 1 })}</Chip>
+      {removeImage && (
+        // Over the tag's end, so it takes no room in the line.
+        <button
+          type="button"
+          aria-label={t("Remove image {{number}}", { number: i + 1 })}
+          onClick={() => removeImage(i)}
+          className="invisible absolute top-1/2 -right-2 grid size-4 -translate-y-1/2 place-items-center rounded-full border border-border bg-surface text-muted-foreground group-hover/chip:visible hover:text-foreground"
+        >
+          <X aria-hidden className="size-2.5" />
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -1811,6 +1793,26 @@ export function Composer({
     () => textArea.current?.querySelector<HTMLElement>(".composer-input"),
     [],
   );
+  // One line of text shares its row with the actions. An attachment or a second line gives the text
+  // the box's full width, over the actions (index.css). It stays there until the box is empty: text
+  // that wraps in the row can fit one line at full width, so going back sooner would flicker.
+  const [stacked, setStacked] = useState(false);
+  const attached = images.length > 0 || files.length > 0;
+  if (!stacked && (attached || text.includes("\n"))) setStacked(true);
+  if (stacked && !attached && !text) setStacked(false);
+  const stackIfWrapped = useCallback(() => {
+    const input = editorDom();
+    // Unlaid out, as in tests, it's 0 tall.
+    if (!input?.offsetHeight) return;
+    const { lineHeight, paddingTop, paddingBottom } = getComputedStyle(input);
+    const height = input.offsetHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+    // Between one line and two, as a heading's one line is taller.
+    if (height > 1.5 * parseFloat(lineHeight)) setStacked(true);
+  }, [editorDom]);
+  // Before the wrapped line paints.
+  useLayoutEffect(() => {
+    if (!stacked && text) stackIfWrapped();
+  }, [stacked, text, stackIfWrapped]);
   // The text's area follows the editor's height in a transition (index.css), as `auto` can't ease.
   useLayoutEffect(() => {
     const area = textArea.current;
@@ -1818,10 +1820,12 @@ export function Composer({
     if (!area || !input) return;
     const observer = new ResizeObserver(() => {
       if (input.offsetHeight > 0) area.style.height = `${input.offsetHeight}px`;
+      // A narrower box wraps the text too.
+      stackIfWrapped();
     });
     observer.observe(input);
     return () => observer.disconnect();
-  }, [editorDom]);
+  }, [editorDom, stackIfWrapped]);
   const showMenu = useCallback((el: HTMLDivElement | null) => el?.showPopover(), []);
   const menuList = useRef<HTMLDivElement>(null);
   const menuDom = useCallback(() => menuList.current, []);
@@ -2133,9 +2137,7 @@ export function Composer({
             "aria-controls": menuId,
             ...(highlighted >= 0 && { "aria-activedescendant": `${menuId}-${highlighted}` }),
           }),
-        // One row beside its actions, growing up to seven before it scrolls, never beneath them.
-        class:
-          "composer-input markdown block max-h-[min(40vh,calc(11.375em+1.75rem))] min-h-[calc(1.625em+1.75rem)] overflow-y-auto py-3.5 pr-4.5 pl-1.5 focus-visible:outline-none",
+        class: "composer-input markdown block overflow-y-auto focus-visible:outline-none",
       },
       // With Settings > Appearance > Chat's Rich text composer off, typed text goes in as it is,
       // ahead of the rules that format its Markdown, and is sent the same (PLX-1519).
@@ -2614,6 +2616,7 @@ export function Composer({
           // Held in place under the pill, so the transcript doesn't jump as it takes the box's place.
           inert={voice.phase !== "idle"}
           data-voice={voice.phase !== "idle" || undefined}
+          data-stacked={stacked || undefined}
           ref={box}
           className={`composer-shell @container/composer relative z-10 rounded-prompt border bg-surface shadow-composer focus-within:border-foreground/20 ${dropOver ? "border-ring" : "border-border"}`}
         >
@@ -2735,7 +2738,7 @@ export function Composer({
               )}
             </div>
           )}
-          {(images.length > 0 || files.length > 0) && (
+          {attached && (
             <fieldset
               // Locked while files upload: what's there now is what's sent.
               disabled={uploading}
@@ -2806,7 +2809,7 @@ export function Composer({
               {!text && (
                 <p
                   aria-hidden
-                  className="composer-placeholder animate-fade-in pointer-events-none absolute top-3.5 right-4.5 left-1.5 truncate text-reading leading-relaxed text-faint-foreground"
+                  className="composer-placeholder animate-fade-in pointer-events-none absolute truncate text-reading leading-relaxed text-faint-foreground"
                 >
                   {placeholder}
                 </p>
@@ -2836,7 +2839,7 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            {/* Voice, and send or stop, as one group of round buttons after the text. */}
+            {/* Voice, and send or stop, as one group of round buttons after the text, or under it. */}
             <div className="composer-actions">
               {usage?.summary && !narrow && (
                 <UsageRing
