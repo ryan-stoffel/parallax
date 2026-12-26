@@ -1454,6 +1454,15 @@ describe("standby spare object (PLX-1574)", () => {
     return { ids, spy };
   }
 
+  /** The standby `host` saved, once its object was asked. `ids` can hold other hosts' too: the call
+   *  for a test's last standby may still be on its way when the next test starts (PLX-1805). */
+  async function warmed(host: Host, ids: string[]) {
+    const standby = await runInDurableObject(hosts.get(hosts.idFromName(host.id)), (_, state) =>
+      state.storage.get<string>("standby"));
+    await expect.poll(() => ids).toContain(standby);
+    return standby!;
+  }
+
   it("makes each spare's object one spare ahead, storing nothing in it until it's armed", async () => {
     const { ids, spy } = asked();
     try {
@@ -1462,8 +1471,7 @@ describe("standby spare object (PLX-1574)", () => {
       const first = JSON.parse((await control.next()) as string) as Open;
       expect(first).toMatchObject({ t: "open", spare: true });
       // The first spare had no standby, so it made one beside it.
-      await expect.poll(() => ids.length).toBe(1);
-      const standby = ids[0]!;
+      const standby = await warmed(host, ids);
       expect(standby).not.toBe(first.stream);
       expect(await runInDurableObject(streamObject(standby), (_, state) => state.storage.list())).toEqual(new Map());
       expect(await openStreams(host)).toEqual({ [first.stream]: { spare: true } });
@@ -1475,11 +1483,7 @@ describe("standby spare object (PLX-1574)", () => {
       control.ws.send(JSON.stringify({ t: "spare" }));
       const second = JSON.parse((await control.next()) as string) as Open;
       expect(second).toMatchObject({ t: "open", spare: true, stream: standby });
-      // The join also probes two ids, so identify the next standby by its saved id.
-      const nextId = await runInDurableObject(hosts.get(hosts.idFromName(host.id)), (_, state) =>
-        state.storage.get<string>("standby"));
-      expect(nextId).not.toBe(standby);
-      await expect.poll(() => ids).toContain(nextId);
+      expect(await warmed(host, ids)).not.toBe(standby);
       // It works as any spare: plxd joins it, and the next client takes it.
       const side = opened(await join(host, second));
       const next = opened(await connect(host, token));
@@ -1496,13 +1500,13 @@ describe("standby spare object (PLX-1574)", () => {
       const { host, token, control } = await online();
       control.ws.send(JSON.stringify({ t: "spare" }));
       const first = JSON.parse((await control.next()) as string) as Open;
-      await expect.poll(() => ids.length).toBe(1);
+      const standby = await warmed(host, ids);
       opened(await join(host, first));
       // Idle between connects, the host's object hibernates and loses its memory.
       await evictDurableObject(hosts.get(hosts.idFromName(host.id)));
       expect(await (opened(await connect(host, token))).next()).toBe("ready");
       control.ws.send(JSON.stringify({ t: "spare" }));
-      expect(JSON.parse((await control.next()) as string)).toMatchObject({ spare: true, stream: ids[0] });
+      expect(JSON.parse((await control.next()) as string)).toMatchObject({ spare: true, stream: standby });
     } finally {
       spy.mockRestore();
     }
@@ -1525,13 +1529,13 @@ describe("standby spare object (PLX-1574)", () => {
       const { host, control } = await online();
       control.ws.send(JSON.stringify({ t: "spare" }));
       await expect.poll(() => held).not.toBe("");
-      await expect.poll(() => ids.length).toBe(1);
+      const standby = await warmed(host, ids);
       // As plxd does after doubting its link: it drops the unannounced spare and asks again.
       control.ws.send(JSON.stringify({ t: "spare" }));
       const open = JSON.parse((await control.next()) as string) as Open;
-      expect(open).toMatchObject({ spare: true, stream: ids[0] });
+      expect(open).toMatchObject({ spare: true, stream: standby });
       release();
-      await vi.waitFor(async () => expect(await openStreams(host)).toEqual({ [ids[0]!]: { spare: true } }));
+      await vi.waitFor(async () => expect(await openStreams(host)).toEqual({ [standby]: { spare: true } }));
       // The replaced spare was never announced, and its object keeps nothing.
       await vi.waitFor(async () =>
         expect(await runInDurableObject(streamObject(held), (_, state) => state.storage.list())).toEqual(new Map()),
@@ -1549,16 +1553,16 @@ describe("standby spare object (PLX-1574)", () => {
       const { host, token, control } = await online();
       control.ws.send(JSON.stringify({ t: "spare" }));
       const spare = JSON.parse((await control.next()) as string) as Open;
-      await expect.poll(() => ids.length).toBe(1);
+      const standby = await warmed(host, ids);
       // plxd hasn't joined the spare, but a client takes it, and a second gets its own stream.
       opened(await connect(host, token));
       opened(await connect(host, token));
       const open = JSON.parse((await control.next()) as string) as Open;
       expect(open.spare).toBeUndefined();
-      expect([spare.stream, ids[0]]).not.toContain(open.stream);
+      expect([spare.stream, standby]).not.toContain(open.stream);
       // The standby is still there for the next spare.
       control.ws.send(JSON.stringify({ t: "spare" }));
-      expect(JSON.parse((await control.next()) as string)).toMatchObject({ spare: true, stream: ids[0] });
+      expect(JSON.parse((await control.next()) as string)).toMatchObject({ spare: true, stream: standby });
     } finally {
       spy.mockRestore();
     }

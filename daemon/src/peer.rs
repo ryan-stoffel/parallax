@@ -31,7 +31,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
@@ -760,6 +760,9 @@ pub(crate) struct RelayLink {
     refused: Mutex<Option<String>>,
     /// When the computer itself last refused this one a session for good, cleared by a connection.
     session_refused: Mutex<Option<Instant>>,
+    /// When a dial last went out to it, cleared by a connection. By the wall clock, since an
+    /// [`Instant`] stops while this computer sleeps.
+    dialed: Mutex<Option<SystemTime>>,
 }
 
 impl RelayLink {
@@ -772,6 +775,11 @@ impl RelayLink {
     /// caller that tries on a schedule, such as You memory sync, can wait before dialing again.
     pub(crate) fn session_refused_within(&self, wait: Duration) -> bool {
         lock(&self.session_refused).is_some_and(|at| at.elapsed() < wait)
+    }
+
+    /// Whether a dial that went out within the last `wait` hasn't connected, for the same callers.
+    pub(crate) fn dial_failed_within(&self, wait: Duration) -> bool {
+        lock(&self.dialed).is_some_and(|at| at.elapsed().is_ok_and(|ago| ago < wait))
     }
 }
 
@@ -786,7 +794,8 @@ async fn dial_relay(
     id: &str,
     link: &RelayLink,
 ) -> Result<(DuplexStream, ClientInfo), String> {
-    let name = daemon.relay_peers.name_of(daemon, id).await;
+    // The last list will do for a name, so a dial reads one only when there's none yet.
+    let name = daemon.relay_peers.name_of(daemon, id, Duration::MAX).await;
     let opened = tokio::time::timeout(RELAY_DIAL_TIMEOUT, open_relay(daemon, id, link))
         .await
         .unwrap_or_else(|_| {
@@ -798,6 +807,7 @@ async fn dial_relay(
         Ok(stream) => {
             *lock(&link.refused) = None;
             *lock(&link.session_refused) = None;
+            *lock(&link.dialed) = None;
             let client = ClientInfo {
                 name: "plxd".to_owned(),
                 version: crate::version().to_owned(),
@@ -850,6 +860,8 @@ async fn open_relay(
     }
     let key = crate::relay::signer(daemon).await.map_err(|e| failed(&e))?;
     let label = crate::server::remote::host_name(daemon).await;
+    // Before the first request, so a dial its caller gave up on counts as failed.
+    *lock(&link.dialed) = Some(SystemTime::now());
     // A saved session it no longer takes gets one new try.
     for _ in 0..2 {
         let saved = lock(&link.token).clone();
@@ -892,15 +904,16 @@ async fn open_relay(
     ))
 }
 
-/// How long the relay's list of this user's computers is used before it's read again.
-const HOSTS_FRESH: Duration = Duration::from_secs(15);
+/// How old a list of this user's computers from the relay may be for an agent's tools and messages.
+pub(crate) const HOSTS_FRESH: Duration = Duration::from_secs(15);
 
 /// The clients of this user's other computers through the relay (0101), one per computer, and the
 /// relay's list of them.
 #[derive(Default)]
 pub(crate) struct RelayPeers {
     clients: Mutex<HashMap<String, (Plxd, Arc<RelayLink>)>>,
-    hosts: tokio::sync::Mutex<Option<(Instant, Vec<RelayHost>)>>,
+    /// The last list and when it came, by the wall clock, which runs on while this computer sleeps.
+    hosts: tokio::sync::Mutex<Option<(SystemTime, Vec<RelayHost>)>>,
     /// Wakes [`crate::linked::run`] when a remote run needs following.
     pub followers: tokio::sync::Notify,
 }
@@ -918,13 +931,18 @@ impl RelayPeers {
             .clone()
     }
 
-    /// The relay's list of this user's computers, this one marked, read at most every
-    /// [`HOSTS_FRESH`].
+    /// The relay's list of this user's computers, this one marked: the last one read while it's at
+    /// most `max_age` old, else a new one. One dated later than now, after the clock was set back,
+    /// counts as old.
     ///
     /// # Errors
     ///
     /// Why the relay wouldn't say.
-    pub(crate) async fn hosts(&self, daemon: &Daemon) -> Result<Vec<RelayHost>, PeerError> {
+    pub(crate) async fn hosts(
+        &self,
+        daemon: &Daemon,
+        max_age: Duration,
+    ) -> Result<Vec<RelayHost>, PeerError> {
         if !crate::relay::wanted(daemon).await {
             return Err(PeerError::Failed(
                 "Reach from anywhere is off on this computer".to_owned(),
@@ -932,22 +950,66 @@ impl RelayPeers {
         }
         let mut hosts = self.hosts.lock().await;
         if let Some((at, listed)) = hosts.as_ref()
-            && at.elapsed() < HOSTS_FRESH
+            && at.elapsed().unwrap_or(Duration::MAX) <= max_age
         {
             return Ok(listed.clone());
         }
         let listed = crate::relay::peer_hosts(daemon).await?;
-        *hosts = Some((Instant::now(), listed.clone()));
+        *hosts = Some((SystemTime::now(), listed.clone()));
         Ok(listed)
     }
 
-    /// The name of the computer with relay id `id`, or the id when the relay can't say soon.
-    pub(crate) async fn name_of(&self, daemon: &Daemon, id: &str) -> String {
-        let listed = tokio::time::timeout(Duration::from_secs(2), self.hosts(daemon)).await;
+    /// The name of the computer with relay id `id` in a list at most `max_age` old, or the id when
+    /// the relay can't say soon.
+    pub(crate) async fn name_of(&self, daemon: &Daemon, id: &str, max_age: Duration) -> String {
+        let listed = self.hosts(daemon, max_age);
+        let listed = tokio::time::timeout(Duration::from_secs(2), listed).await;
         listed
             .ok()
             .and_then(Result::ok)
             .and_then(|hosts| hosts.into_iter().find(|host| host.host_id == id))
             .map_or_else(|| id.to_owned(), |host| host.name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::{Duration, SystemTime};
+
+    use tokio_util::sync::CancellationToken;
+
+    use crate::server::Daemon;
+    use crate::store::store_error;
+
+    /// A list from before this computer slept is read again: its age goes by the wall clock, which
+    /// runs on in sleep.
+    #[tokio::test]
+    async fn a_list_of_computers_ages_by_the_wall_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        // There's no relay to ask, so a list that has to be read again is an error.
+        Arc::get_mut(&mut daemon).unwrap().relay = crate::relay::Relay::new("none".to_owned());
+        daemon
+            .store
+            .run(&CancellationToken::new(), |db| {
+                db.set_relay(true).map_err(|e| store_error(&e))
+            })
+            .await
+            .unwrap();
+        let peers = &daemon.relay_peers;
+        let now = SystemTime::now();
+        for (listed, kept) in [
+            (now - Duration::from_mins(4), true),
+            (now - Duration::from_mins(6), false),
+            // The clock was set back since.
+            (now + Duration::from_hours(1), false),
+        ] {
+            *peers.hosts.lock().await = Some((listed, Vec::new()));
+            let read = peers.hosts(&daemon, Duration::from_mins(5)).await;
+            assert_eq!(read.is_ok(), kept, "{read:?}");
+            // A dial takes a name from any of them.
+            assert!(peers.hosts(&daemon, Duration::MAX).await.is_ok());
+        }
     }
 }

@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use super::handoff::{self, Budget};
 use super::{store, store_error};
+use crate::peer::HOSTS_FRESH;
 use crate::server::Daemon;
 
 /// The most threads one message takes.
@@ -257,7 +258,7 @@ async fn mentioned(daemon: &Daemon, attachments: &Attachments) -> String {
     if !computers.is_empty() {
         text.push_str(COMPUTERS);
         for id in computers {
-            let name = daemon.relay_peers.name_of(daemon, id).await;
+            let name = daemon.relay_peers.name_of(daemon, id, HOSTS_FRESH).await;
             let _ = writeln!(
                 text,
                 "<computer id=\"{id}\" name={} />",
@@ -274,7 +275,10 @@ async fn mentioned(daemon: &Daemon, attachments: &Attachments) -> String {
                 run_id,
                 title,
             } = thread;
-            let name = daemon.relay_peers.name_of(daemon, computer).await;
+            let name = daemon
+                .relay_peers
+                .name_of(daemon, computer, HOSTS_FRESH)
+                .await;
             let _ = writeln!(
                 text,
                 "<thread computer=\"{computer}\" computerName={} runId=\"{run_id}\" title={} />",

@@ -47,7 +47,7 @@ async fn ask(port: u16, key: &DpopKey) -> (u16, Value) {
     (status, serde_json::from_slice(&body).unwrap())
 }
 
-async fn approve(client: &mut Client, host_id: &str) {
+pub(crate) async fn approve(client: &mut Client, host_id: &str) {
     client
         .call::<AccessMerge>(AccessMergeParams {
             approved_hosts: vec![host_id.to_owned()],

@@ -171,7 +171,7 @@ async fn state(client: &mut Client) -> Vec<(String, String, Option<String>)> {
 }
 
 /// Waits until `check` holds.
-async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
+pub(crate) async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !check().await {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
