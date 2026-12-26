@@ -615,7 +615,7 @@ export type ParallaxRequests = {
 	 * `pr/diff`: one of a run's linked pull requests' unified diff, read with `gh pr diff`
 	 * and cut at a size cap (PLX-328). Gated on the `prDiff` capability.
 	 */
-	"pr/diff": { params: PrViewParams, result: PrDiffResult },
+	"pr/diff": { params: PrDiffParams, result: PrDiffResult },
 	/**
 	 * `pr/link`: links a GitHub pull request URL to a run, unless it already is, and reports
 	 * the run as `agent.updated` (0041). Fails with `invalidParams` for another URL. Gated
@@ -8059,7 +8059,7 @@ export type RepoRef = {
 };
 
 /**
- * Params of `pr/view`, of `pr/diff`, and of `pr/link` and `pr/unlink`.
+ * Params of `pr/view`, and of `pr/link` and `pr/unlink`.
  */
 export type PrViewParams = {
 	/**
@@ -8590,6 +8590,29 @@ export type PrActParams = {
  * A newer client may send an action this version does not know; plxd refuses it.
  */
 export type PrAction = "merge" | "squash" | "rebase" | "autoMerge" | "disableAutoMerge" | "draft" | "ready" | "close" | "updateBranch" | "rerunFailed" | "rerunJob" | "cancelRun" | "deleteBranch";
+
+/**
+ * Params of `pr/diff`. With both `headSha` and `baseBranch`, a diff plxd keeps for them answers
+ * at once (PLX-1855). Without them, as after Refresh, plxd reads the diff from GitHub.
+ */
+export type PrDiffParams = {
+	/**
+	 * The run.
+	 */
+	runId: RunId,
+	/**
+	 * The pull request's web URL, as the run's `pullRequests` lists it.
+	 */
+	url: string,
+	/**
+	 * The head commit the app shows.
+	 */
+	headSha?: string,
+	/**
+	 * The base branch the app shows.
+	 */
+	baseBranch?: string,
+};
 
 /**
  * Result of `pr/diff`: a pull request's changes as one unified diff, as `gh pr diff` prints it.

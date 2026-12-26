@@ -222,8 +222,8 @@ async fn written(daemon: &Daemon, key: &Key, params: &PrGuideParams) -> Result<P
     let pr = crate::pr_watch::view(daemon, &params.url, false)
         .await
         .map_err(|error| format!("could not read the pull request: {error}"))?;
-    // Read once per head for every caller. A push between the app's read and this one gives the
-    // newer head's diff, kept under the older head until the app asks for the newer one.
+    // Read once per head and base for every caller. A push between the app's read and this one
+    // gives the newer head's diff, kept under the older head until the app asks for the newer one.
     let read = daemon
         .agents
         .worktrees()

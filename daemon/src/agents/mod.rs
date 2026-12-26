@@ -74,8 +74,8 @@ use parallax_protocol::{
     AgentFailureKind, AgentImageParams, AgentOpenPrResult, AgentOutcome, AgentOutputItem,
     AgentPermission, AgentRun, AgentSendParams, AgentStartParams, ApprovalId, CliKind, ErrorKind,
     GitStatus, ImageId, ImageMediaType, OrchestratorPermission, OrchestratorThreadId,
-    ParallaxEvent, PrActParams, PrDiffResult, PrState, PrViewParams, PromptImage, PullRequest,
-    QueueResult, Role, RunId, ScopeId, TurnId,
+    ParallaxEvent, PrActParams, PrDiffParams, PrDiffResult, PrState, PrViewParams, PromptImage,
+    PullRequest, QueueResult, Role, RunId, ScopeId, TurnId,
 };
 use parallax_store::{RunFields, RunState, StoreError, ThreadFields, WorktreeFields};
 use tokio::sync::{mpsc, oneshot};
@@ -2141,24 +2141,45 @@ pub(crate) async fn view_pr(
         .map_err(|error| pr_error(&error))
 }
 
-/// `pr/diff` (PLX-328): one of a run's linked pull requests' unified diff, read with `gh` as
-/// `pr/view` reads one.
+/// `pr/diff` (PLX-328): one of a run's linked pull requests' unified diff. The one plxd keeps for
+/// the head and base the app shows answers with no `gh` call (PLX-1855). Without it, or when the
+/// app names neither, the diff is read with `gh`.
 pub(crate) async fn diff_pr(
     daemon: Arc<Daemon>,
-    params: PrViewParams,
+    params: PrDiffParams,
 ) -> Result<PrDiffResult, ErrorObject> {
-    let PrViewParams { run_id, url } = params;
+    let PrDiffParams {
+        run_id,
+        url,
+        head_sha,
+        base_branch,
+    } = params;
     linked(&daemon, run_id, &url).await?;
-    daemon
-        .agents
-        .worktrees
+    let worktrees = &daemon.agents.worktrees;
+    let shown = head_sha.zip(base_branch);
+    if let Some((head, base)) = &shown
+        && let Some(diff) = worktrees.kept_diff(&url, head, base)
+    {
+        return Ok(diff);
+    }
+    // Only plxd's own read names a kept diff, so an app can't file one under a false head. It is
+    // taken before the diff's, so a push in between keeps the newer diff under the older head, as
+    // in `shared_diff`, never an old diff under a new head.
+    let read = daemon.pr_watches.head_and_base(&url);
+    let diff = worktrees
         .diff_pr(&url)
         .await
-        .map_err(|error| pr_error(&error))
+        .map_err(|error| pr_error(&error))?;
+    if let Some((head, base)) = &read
+        && (shown.is_none() || shown == read)
+    {
+        worktrees.keep_diff(&url, head, base, diff.clone());
+    }
+    Ok(diff)
 }
 
 /// `pr/sharedDiff` (PLX-1021): any GitHub pull request's unified diff, read as `pr/diff` reads
-/// one, once per head for every run.
+/// one, once per head and base for every run.
 pub(crate) async fn shared_diff(
     daemon: Arc<Daemon>,
     params: PrViewParams,

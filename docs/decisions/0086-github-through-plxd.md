@@ -12,7 +12,7 @@ Every agent on a host shares one `gh` login, so one 5,000-request REST quota and
 
 Agents reach GitHub through plxd tools, and `gh` refuses what those tools replace.
 
-- **Reads are shared.** A plxd tool reads once per pull request or per head SHA and shares the result across every run that asks, and with the watch sweep. A pull request's read serves every read of it for 30 s, except that a ready answer always comes from a fresh read.
+- **Reads are shared.** A plxd tool reads once per pull request or per head SHA and shares the result across every run that asks, and with the watch sweep. A pull request's read serves every read of it for 30 s, except that a ready answer always comes from a fresh read. Amended 2026-12-24 (PLX-1855): a diff is kept per head SHA and base branch, since a new base changes it. The apps' `pr/diff` answers from the same kept diffs when it names the head and base it shows, and reads GitHub when it names neither, which is what Refresh does. plxd keeps a diff only under the head and base it read itself.
 - **Writes are paced.** plxd sends pull request writes (comments, review replies, resolving threads, merges) itself, spaced to stay under GitHub's secondary rate limits, instead of each agent calling `gh` on its own.
 - **A `gh` shim refuses the rest.** plxd puts a `gh` shim first on agents' `PATH`. It refuses each `gh` command a plxd tool replaces, naming the tool to use, and passes every other command to the real `gh`. `github_budget` reports the quota left.
 

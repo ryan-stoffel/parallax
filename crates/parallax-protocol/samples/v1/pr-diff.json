@@ -99,5 +99,24 @@
       "diff": "diff --git a/README.md b/README.md\nnew file mode 100644\nindex 0000000..e69de29\n--- /dev/null\n+++ b/README.md\n@@ -0,0 +1,2 @@\n+# App\n+Run `npm start`.\n",
       "truncated": false
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "pr/diff",
+    "params": {
+      "runId": "01a0d360-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+      "url": "https://github.com/me/app/pull/42",
+      "headSha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      "baseBranch": "main"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {
+      "diff": "diff --git a/README.md b/README.md\nnew file mode 100644\nindex 0000000..e69de29\n--- /dev/null\n+++ b/README.md\n@@ -0,0 +1,2 @@\n+# App\n+Run `npm start`.\n",
+      "truncated": false
+    }
   }
 ]

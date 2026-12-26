@@ -461,8 +461,8 @@ pub struct WorktreeManager {
     /// What a new thread's branch starts with (PLX-1249), which plxd loads at startup and
     /// `host/settings/set` changes.
     branch_prefix: Arc<StdMutex<String>>,
-    /// [`WorktreeManager::shared_diff`]'s diffs by pull request URL and head SHA, oldest first.
-    pr_diffs: Arc<StdMutex<VecDeque<(String, parallax_protocol::PrDiffResult)>>>,
+    /// The pull request diffs [`WorktreeManager::keep_diff`] keeps, oldest first.
+    pr_diffs: Arc<StdMutex<VecDeque<(pull_request::DiffKey, parallax_protocol::PrDiffResult)>>>,
 }
 
 impl WorktreeManager {

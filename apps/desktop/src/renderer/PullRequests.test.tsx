@@ -51,6 +51,7 @@ let actions: Record<string, () => object>;
 let status: Partial<PrStatusResult> | undefined;
 let logs: PrFailureLog[];
 let guide: PrGuideResult | undefined;
+let diff: object;
 const request = vi.fn(async (_host: string, method: string, params: Record<string, unknown>) => {
   if (method === "pr/view") return { logId: "l", result: read[params["url"] as string] };
   if (method === "pr/act") return { logId: "l", ...actions[params["action"] as string]!() };
@@ -62,7 +63,7 @@ const request = vi.fn(async (_host: string, method: string, params: Record<strin
         }
       : { logId: "l", error: { code: -32601, message: "no" } };
   if (method === "pr/guide") return { logId: "l", result: guide };
-  if (method === "pr/diff") return { logId: "l", result: { diff: "", truncated: false } };
+  if (method === "pr/diff") return { logId: "l", ...diff };
   if (method === "pr/failureLog")
     return { logId: "l", result: { url: params["url"], failures: logs } };
   return { logId: "l", result: {} };
@@ -78,6 +79,7 @@ beforeEach(() => {
   status = undefined;
   logs = [];
   guide = undefined;
+  diff = { result: { diff: "", truncated: false } };
   capabilities = { pullRequests: {}, prDiff: {}, prWatch: {} };
   window.parallax = {
     platform: "darwin",
@@ -530,6 +532,47 @@ test("the Guide keeps its step across a trip to Code, and Regenerate spins while
   expect(document.querySelector('[aria-label="Guide steps"]')!.textContent).toContain(
     "Step 1 of 2",
   );
+});
+
+test("Code reads the diff again for a new head or base and on Refresh, and keeps it when a read fails (PLX-1855)", async () => {
+  const main = { headSha: "h1", baseBranch: "main" };
+  const next = { headSha: "h1", baseBranch: "next" };
+  const pushed = { headSha: "h2", baseBranch: "next" };
+  read = { [url(42)]: prOf(42, main) };
+  const patch = "--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # App\n+Run it.\n";
+  diff = {
+    result: { diff: `diff --git a/README.md b/README.md\n${patch}`, truncated: false },
+  };
+  await render([url(42)], (prs) => <PullRequestView url={url(42)} prs={prs} onCompose={vi.fn()} />);
+  await act(async () => tab("Code").click());
+  await settle();
+
+  // GitHub's copy changes, and the window's focus reads it.
+  const changed = async (more: Partial<PullRequest>) => {
+    read = { [url(42)]: prOf(42, more) };
+    vi.setSystemTime(Date.now() + 60_000);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await settle();
+  };
+  await changed({ ...main, updatedAt: "2026-10-02T13:11:00Z" });
+  await changed(next);
+  await changed(pushed);
+  expect(sent("pr/view")).toHaveLength(4);
+  const asked = { runId: "run-1", url: url(42) };
+  expect(sent("pr/diff")).toEqual([main, next, pushed].map((at) => ({ ...asked, ...at })));
+
+  // Refresh names neither, so plxd asks GitHub.
+  const refresh = async () => {
+    await act(async () => button("Refresh (synced just now)")!.click());
+    await settle();
+  };
+  await refresh();
+  expect(sent("pr/diff").slice(3)).toEqual([asked]);
+  diff = { error: { code: -32000, message: "gh timed out" } };
+  await refresh();
+  expect(sent("pr/diff").slice(4)).toEqual([asked]);
+  expect(notices.textContent).toContain("Couldn't read the diff");
+  expect(document.body.textContent).toContain("1 file+1 −0");
 });
 
 test("guideModel falls back to the naming model when the default's instance can't write guides", () => {
