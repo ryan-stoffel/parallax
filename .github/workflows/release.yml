@@ -148,7 +148,28 @@ jobs:
       # Where package-app finds the release plxd that the first steps get or build.
       PLXD_BIN: target/release-plxd/plxd${{ startsWith(matrix.os, 'windows') && '.exe' || '' }}
     steps: &build-steps
+      # The scripts these steps run are the released commit's. A promoted nightly is older than this
+      # file, so a step has to suit older scripts too (PLX-1881).
+
+      # git by itself takes Windows 6 s. actions/checkout takes it 17 to 22 with its clean-up, most
+      # of that to look for submodules, which there are none of (PLX-1881). This fetches without a
+      # token, so if GitHub refuses, or anything else fails, the action checks out after all.
+      - name: Check out with git
+        id: git
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+          # Never wait for someone to type a password.
+          GIT_TERMINAL_PROMPT: "0"
+          GCM_INTERACTIVE: never
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$SHA"
+          git checkout --quiet --detach FETCH_HEAD
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.git.outcome != 'success'
         with:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.sha }}
@@ -201,24 +222,36 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
 
+      # The Node that comes with the runner, if it's the version .node-version asks for. setup-node
+      # finds the same one, but takes Windows 4 to 8 s, most of that to print npm's and yarn's
+      # versions (PLX-1881).
+      - name: Find Node
+        id: node
+        run: |
+          arch=$(tr '[:upper:]' '[:lower:]' <<< "$RUNNER_ARCH")
+          for dir in "$RUNNER_TOOL_CACHE/node/$(cat apps/desktop/.node-version)".*/"$arch"; do
+            if [ "$RUNNER_OS" != Windows ]; then dir=$dir/bin; fi
+            if [ -x "$dir/corepack" ]; then found=$dir; fi
+          done
+          if [ -n "${found:-}" ]; then
+            echo "$found" >> "$GITHUB_PATH"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.node.outputs.found != 'true'
         with:
           node-version-file: apps/desktop/.node-version
 
-      # corepack provides the pnpm pinned in package.json's packageManager.
+      # corepack provides the pnpm pinned in package.json's packageManager. It puts it on the
+      # runner's temporary drive, which on Windows takes 2 s less than on C:. pnpm's store isn't
+      # cached: getting the cache back takes macOS and Windows about 10 s longer than downloading
+      # the packages does (PLX-1881).
       - name: Install pnpm
-        id: pnpm
         working-directory: apps/desktop
         run: |
           corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/pnpm-lock.yaml') }}
-          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+          echo "COREPACK_HOME=$RUNNER_TEMP/corepack" >> "$GITHUB_ENV"
 
       # As in ci.yml's app job: the voice model rust-cache.yml saves from develop (PLX-1640). On a
       # miss voice-assets.mjs downloads it, retrying for about a minute.

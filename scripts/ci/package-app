@@ -1,12 +1,12 @@
 #!/bin/sh
 # Builds the app's installer and its update metadata for this OS and arch into
-# apps/desktop/release/ (0029, 0030): a release `plxd` for the target, the app's dist/, then
-# electron-builder. PLX_VERSION is the version to stamp into the build (default 0.0.0-local); it
-# is never committed. PLXD_BIN, if set, is where a release `plxd` for this target is kept:
-# packaged as is when the file exists, as in release.yml, which finds or builds it first (0114),
-# else built there. Unsigned unless CSC_KEYCHAIN (or CSC_LINK) names a certificate, which on macOS
-# signs with it (and notarizes if APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER are set
-# too).
+# apps/desktop/release/ (0029, 0030): a release `plxd` for the target, then electron-builder,
+# whose hooks build the app's dist/. PLX_VERSION is the version to stamp into the build (default
+# 0.0.0-local); it is never committed. PLXD_BIN, if set, is where a release `plxd` for this target
+# is kept: packaged as is when the file exists, as in release.yml, which finds or builds it first
+# (0114), else built there. Unsigned unless CSC_KEYCHAIN (or CSC_LINK) names a certificate, which
+# on macOS signs with it (and notarizes if APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER
+# are set too).
 set -eu
 
 cd "$(dirname "$0")/../.."
@@ -77,20 +77,37 @@ cp -R packages/plx/bin packages/plx/src packages/plx/package.json target/package
 
 cd apps/desktop
 node --version
-pnpm --version
 pnpm install --frozen-lockfile
-pnpm build
+
+# How hard 7-Zip packs the Mac's zip and Windows' installer, chosen from times on the release
+# runners (PLX-1881). electron-builder's own levels, 7 for the zip and 9 for the installer, take 32
+# and 5 to 6 s longer to save half a percent. 3 would save Windows 17 to 28 s more, but make its
+# installer 6% bigger. A new level makes every user's next update a full download, once.
+export ELECTRON_BUILDER_COMPRESSION_LEVEL=5
+
 # electron-builder downloads its packaging tools without retrying, so one 5xx there failed
-# a whole build (PLX-1489). Runs it up to three times, again only after a 5xx.
+# a whole build (PLX-1489). Runs it up to three times, again only after a 5xx. Not with `pnpm exec`,
+# which takes up to a second to start pnpm (PLX-1881).
 log=$(mktemp)
 for attempt in 1 2 3; do
-  { pnpm exec electron-builder --publish never "$builder_arch" -c.extraMetadata.version="$version" "$@" 2>&1 &&
+  { node_modules/.bin/electron-builder --publish never "$builder_arch" -c.extraMetadata.version="$version" "$@" 2>&1 &&
     echo 0 > "$log.status" || echo $? > "$log.status"; } | tee "$log"
   status=$(cat "$log.status")
   if [ "$status" = 0 ]; then break; fi
   if [ "$attempt" = 3 ] || ! grep -q 'Response code 5[0-9][0-9]' "$log"; then exit "$status"; fi
   sleep 30
 done
+
+# electron-builder.yml's signIgnore names the files that need no signature of their own. A binary it
+# named by mistake would keep Electron's, which has no team: `codesign --verify` accepts that, but
+# macOS won't load it into an app that has one, so the update wouldn't start (PLX-1881).
+if [ "$(uname -s)" = Darwin ] && [ -n "${CSC_KEYCHAIN:-}${CSC_LINK:-}" ]; then
+  find release/mac*/*.app -type f -exec file --no-pad --separator '|' {} + | sed -n 's/| *Mach-O .*//p' |
+    tr '\n' '\0' | xargs -0 codesign --display --verbose > "$log" 2>&1 || { cat "$log" >&2; exit 1; }
+  awk -F= '/^Executable=/ { file = $2 } /^TeamIdentifier=/ { signed++ }
+    /^TeamIdentifier=not set/ { print "package-app: signIgnore left out " file; bad = 1 }
+    END { print signed + 0 " binaries checked"; exit bad || !signed }' "$log" >&2
+fi
 rm -f "$log" "$log.status"
 
 # plxd on its own, which the app installs on an SSH host (PLX-642) and plx

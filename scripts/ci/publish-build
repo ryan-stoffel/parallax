@@ -18,10 +18,29 @@ write() {
   if [ "${DRY_RUN:-}" = 1 ]; then echo "dry run: gh $*"; else gh "$@"; fi
 }
 
-# The installers, the macOS zip, the blockmaps, and plxd by itself with its .sha256; then the
+# Uploads the given files side by side and waits for them all, then fails if any of them did. One
+# file per call, so a retry repeats only the file that failed.
+upload() {
+  local file pid pids='' failed=0
+  for file in "$@"; do
+    (
+      write release upload "$TAG" "$file" --clobber || { echo "publish-build: $file didn't upload" >&2; exit 1; }
+      [ "${DRY_RUN:-}" = 1 ] || echo "$file is up, ${SECONDS}s in"
+    ) &
+    pids="$pids $!"
+  done
+  for pid in $pids; do wait "$pid" || failed=1; done
+  return "$failed"
+}
+
+# plxd's .sha256; the installers, the macOS zip, the blockmaps, and plxd by itself; then the
 # channel's update metadata.
+sums=()
 files=()
-for f in parallax-*; do [ -f "$f" ] && files+=("$f"); done
+for f in parallax-*; do
+  [ -f "$f" ] || continue
+  case $f in *.sha256) sums+=("$f") ;; *) files+=("$f") ;; esac
+done
 if [ ${#files[@]} = 0 ]; then echo "publish-build: no installer in $PWD" >&2; exit 1; fi
 # Both Windows builds write <channel>.yml. Each attaches its own as <channel>-win-<arch>.yml, which
 # no updater reads, and publish-windows-update joins the two from the release into <channel>.yml.
@@ -34,6 +53,8 @@ if [ -f "$CHANNEL.yml" ]; then
 fi
 metadata=()
 for f in "$CHANNEL"*.yml; do [ -f "$f" ] && metadata+=("$f"); done
+# Without it the installer would be up and the job green, but no updater would find the release.
+if [ ${#metadata[@]} = 0 ]; then echo "publish-build: no $CHANNEL*.yml in $PWD" >&2; exit 1; fi
 
 if [ "${DRY_RUN:-}" = 1 ]; then
   existing=
@@ -44,14 +65,21 @@ fi
 # A build whose files are all attached already (a re-run) leaves them alone, so a rebuilt
 # installer never replaces the one the release's metadata describes.
 missing=0
-for f in "${files[@]}" ${metadata[@]+"${metadata[@]}"}; do grep -qxF -- "$f" <<< "$existing" || missing=1; done
+for f in "${files[@]}" ${sums[@]+"${sums[@]}"} "${metadata[@]}"; do
+  grep -qxF -- "$f" <<< "$existing" || missing=1
+done
 if [ "$missing" = 0 ]; then
   echo "This build's files are already on $TAG."
 else
-  # One file per call, so a retry repeats only the file that failed. The metadata goes last, so an
-  # updater never finds it before the files it names. An upload that keeps failing fails the job and
-  # leaves the metadata off; re-running the job replaces what did arrive.
-  for f in "${files[@]}" ${metadata[@]+"${metadata[@]}"}; do write release upload "$TAG" "$f" --clobber; done
+  # The .sha256 goes first: a phone offers a computer the update as soon as the release has that
+  # computer's plxd, and the plxd there fetches the .sha256 before anything else. The big files go
+  # side by side, since GitHub takes each one at a fraction of what the runner can send (PLX-1881).
+  # The metadata goes last, so an updater never finds it before the files it names. An upload that
+  # keeps failing fails the job and leaves the metadata off; re-running the job replaces what did
+  # arrive.
+  upload ${sums[@]+"${sums[@]}"}
+  upload "${files[@]}"
+  upload "${metadata[@]}"
 fi
 
 # Publishing creates the tag at the commit plan named. Every build does it once its own files are
