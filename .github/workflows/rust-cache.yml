@@ -256,7 +256,16 @@ jobs:
           scripts/ci/android-build
 
       # Gradle's transforms, such as the libraries it unpacks, are a third of the cache, and a build
-      # makes them again in about 20 seconds.
+      # makes them again in about 20 seconds. `gradlew --stop` returns while Gradle still closes its
+      # caches. It writes to them then, which made this rm fail and could spoil the save, so wait for it
+      # to exit, for a minute at most. Transforms left behind only make the cache bigger, so they don't
+      # fail the job, which would save nothing (PLX-1890).
       - name: Leave out what Gradle can make again
         if: steps.cache.outputs.cache-hit != 'true'
-        run: rm -rf ~/.gradle/caches/*/transforms
+        run: |
+          for _ in {1..60}; do
+            pgrep -x java > /dev/null || break
+            sleep 1
+          done
+          rm -rf ~/.gradle/caches/*/transforms ||
+            echo "::warning title=A bigger Android cache::Some of Gradle's transforms couldn't be deleted, so they are saved too."
