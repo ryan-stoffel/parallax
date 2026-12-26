@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { tmpdir, homedir } from "node:os";
-import { CALLS, clientsOf, finish, GATES, Host, PAIRS, ungiven } from "./host-proof-check.mjs";
+import { CALLS, clientsOf, finish, GATES, Host, opened, PAIRS, ungiven } from "./host-proof-check.mjs";
 const args = process.argv.slice(2);
 const build = args.length === 1 && args[0] === "build";
 if (!build && !args.every(arg => /^\d+$/.test(arg))) {
@@ -80,13 +80,14 @@ async function run(host, index) {
     stopped = `still running after ${LIMIT_S} s, so it was stopped`;
     try { process.kill(-child.pid,"SIGKILL"); } catch {} // It ended just now.
   }, LIMIT_S * 1000 - (Date.now() - began));
-  const code = await new Promise(resolve => {
-    child.on("close", code => resolve(code ?? 1));
+  const ended = await new Promise(resolve => {
+    const end = (code, signal) => resolve(code ?? `killed by ${signal}`);
+    child.on("close", end);
     // Wrangler shares the output and can outlive the test, so the end of the output isn't waited for long.
-    child.on("exit", code => setTimeout(resolve,2000,code ?? 1));
+    child.on("exit", (code, signal) => setTimeout(end,2000,code,signal));
   });
   clearTimeout(limit);
-  const failures = host.failures(stopped ?? code);
+  const failures = host.failures(stopped ?? ended);
   // GitHub folds a group. A host that failed stays open.
   console.log(failures.length ? `\n${host.name} FAILED at ${elapsed()}` : `::group::${host.name} passed at ${elapsed()}`);
   console.log(output.join("\n"));
@@ -104,5 +105,5 @@ const fullest = name => {
 };
 finish(failures.length ? `\nThe host proof failed after ${elapsed()}:\n${failures.join("\n")}`
   : `\nThe host proof passed in ${elapsed()}: ${clients} clients made ${CALLS} calls each, and ${hosts.length} hosts passed all ${GATES.length - 1} gates.`
-    + ` The fullest minute at any relay had ${fullest("opens")} and ${fullest("spares")} it allows.`,
+    + ` They opened ${opened(hosts)}. The fullest minute at any relay had ${fullest("opens")} and ${fullest("spares")} it allows.`,
   failures.length ? 1 : 0);
