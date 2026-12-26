@@ -4,7 +4,8 @@
 # complete (finish-release writes it last): nothing to build. One that exists without it, from an
 # earlier attempt, is reused, so each build attaches only what's missing. Otherwise the draft is
 # created with its notes and flags, and the first build to finish publishes it (publish-build).
-# Only this job creates releases, so builds never race to, and a tag never gets a second one.
+# Only this job creates releases, so builds never race to, and a tag never gets a second one. If
+# GitHub refuses it one, it fails and prints the commands that make the same draft by hand.
 #
 # Environment: TAG, CHANNEL (nightly or latest), COMMIT (plan-release's sha, which gets the tag and
 # ends the notes), GH_TOKEN, and GH_REPO. COMMIT has its own name because GitHub always sets
@@ -61,5 +62,27 @@ fi
 previous=$(jq -r --arg tag "$TAG" --arg pattern "$pattern" \
   '[.[] | select((.isDraft | not) and (.tagName | test($pattern)) and .tagName != $tag) | .tagName][0] // empty' <<< "$releases")
 if [ -n "$previous" ]; then args+=(--notes-start-tag "$previous"); fi
-write release create "$TAG" "${args[@]}" >&2
+# GitHub can refuse this job's token an older commit, with a 403 that doesn't say why (0051). A
+# person's login can make the draft, which a second run finds above by its tag. That run names the
+# commit: without one it promotes the newest nightly, by then perhaps another.
+if ! write release create "$TAG" "${args[@]}" >&2; then
+  cat >&2 << EOF
+::error::GitHub didn't create $TAG, so nothing was built or published. This step's log says what to do.
+If GitHub said "Resource not accessible by integration", the commit has a workflow file that no branch
+has any more, and this job's token may not release such a commit.
+EOF
+  if [ "$CHANNEL" = nightly ]; then
+    echo "The next run takes a newer commit, so there's nothing to do." >&2
+  else
+    cat >&2 << EOF
+Your own login can. Paste these lines into a terminal. They let your gh login change workflows, make
+the draft, and run this workflow again, which attaches the builds to it and publishes it.
+  gh auth refresh -h github.com -s workflow &&
+  gh release create$(printf ' %q' "$TAG" --repo "$GH_REPO" "${args[@]}") &&
+  gh workflow run release.yml$(printf ' %q' --repo "$GH_REPO" -f channel=stable -f "commit=$COMMIT" -f "version=${TAG#v}")
+After any other error, just run this workflow again.
+EOF
+  fi
+  exit 1
+fi
 echo build=true

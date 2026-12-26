@@ -22,9 +22,18 @@ for arg in "$@"; do
 done
 dir=${PLAN_FIXTURE:?}
 case "$1 $2" in
-  "release view") echo "release not found" >&2; exit 1 ;;
+  "release view") [ -f "$dir/created" ] && exit 0; echo "release not found" >&2; exit 1 ;;
   "release list") echo '[{"tagName":"v2610.10300.10000-nightly","isDraft":false},{"tagName":"v2609.10100.10000","isDraft":false}]'; exit 0 ;;
-  "release create") echo "$*" > "$dir/created"; exit 0 ;;
+  "release create")
+    if [ -f "$dir/refuse" ]; then
+      echo "HTTP 403: Resource not accessible by integration (https://api.github.com/repos/$GH_REPO/releases)" >&2
+      exit 1
+    fi
+    echo "$*" > "$dir/created"
+    exit 0
+    ;;
+  "auth refresh") exit 0 ;;
+  "workflow run") echo "$*" > "$dir/dispatched"; exit 0 ;;
 esac
 if [[ $url == *"/releases?"* ]]; then
   [ -f "$dir/latest" ] && cat "$dir/latest"
@@ -76,15 +85,41 @@ planned() {
   sed -n "s/^$1=//p" <<< "$RUN_OUT"
 }
 
-# Runs draft-release on the last plan, as the plan job does, and checks the release it creates.
-# GitHub keeps GITHUB_SHA at the run's own commit, whatever a step's env says (PLX-1914).
-expect_draft() {
-  rm -f "$fixture/created"
+# Runs draft-release on the last plan, as the plan job does. GitHub keeps GITHUB_SHA at the run's own
+# commit, whatever a step's env says (PLX-1914).
+run_draft() {
   run env GITHUB_SHA=tip COMMIT="$(planned sha)" TAG="$(planned tag)" CHANNEL="$(planned channel)" \
-    DRY_RUN="$(planned dry_run)" DEV="$(planned dev)" SOURCE="repo@$(planned sha)" "$draft"
-  expect_status 0
+    DRY_RUN="$(planned dry_run)" DEV="$(planned dev)" SOURCE="repo@$(planned sha)" \
+    bash -c '"$0" >> "$GITHUB_OUTPUT"' "$draft"
+}
+
+expect_created() {
   [ "$(cat "$fixture/created")" = "release create $1" ] \
     || { echo "expected release create $1"; cat "$fixture/created"; exit 1; }
+}
+
+expect_draft() {
+  rm -f "$fixture/created"
+  run_draft
+  expect_status 0
+  expect_out "build=true"
+  expect_created "$1"
+}
+
+# GitHub refuses the last plan's release. The job fails without a word to the later jobs.
+expect_refused() {
+  rm -f "$fixture/created"
+  touch "$fixture/refuse"
+  run_draft
+  rm "$fixture/refuse"
+  expect_status 1
+  [ -z "$RUN_OUT" ] || { echo "a refused release printed $RUN_OUT"; exit 1; }
+  grep -q "HTTP 403" <<< "$RUN_ERR"
+}
+
+# An input of the run that the printed command started.
+dispatched() {
+  sed -n "s/.* -f $1=\([^ ]*\).*/\1/p" "$fixture/dispatched"
 }
 
 # A dev run publishes any branch as -dev, with the latest update files, and never as a dry run.
@@ -110,6 +145,11 @@ expect_out "sha=tip"
 expect_out "tag=v2610.10402.10000-nightly"
 expect_out "dev=false"
 expect_draft "v2610.10402.10000-nightly --draft --target tip --generate-notes --prerelease --notes-start-tag v2610.10300.10000-nightly"
+
+# A refused nightly needs nothing by hand, since the next run takes a newer commit.
+run env EVENT=schedule REF=refs/heads/main SHA=tip DEFAULT_BRANCH=main "$plan"
+expect_refused
+if grep "^  gh " <<< "$RUN_ERR"; then echo "a nightly printed commands"; exit 1; fi
 
 # Published an hour ago: skip, and do not compare.
 printf '%s\n' $'2026-10-04T02:00:00Z\tv2610.10402.10000-nightly' > "$fixture/latest"
@@ -164,6 +204,27 @@ expect_out "version=2610.10402.10000"
 expect_out "sha=abc123"
 expect_out "tag=v2610.10402.10000"
 expect_draft "v2610.10402.10000 --draft --target abc123 --generate-notes --notes-start-tag v2609.10100.10000"
+
+# GitHub refuses that commit (0051). The printed commands, run in a shell, make the same draft and
+# start a run. It plans the same release, though there's a newer nightly by then, and builds onto that
+# draft. No hash has a quote; it stands for what a shell would change.
+printf '%s\n' "abc'123" > "$fixture/sha"
+run env EVENT=workflow_dispatch CHANNEL_INPUT=stable REF=refs/heads/main SHA=tip DEFAULT_BRANCH=main "$plan"
+expect_refused
+by_hand="v2610.10402.10000 --repo $GH_REPO --draft --target abc'123 --generate-notes --notes-start-tag v2609.10100.10000"
+bash -c "$(grep "^  gh " <<< "$RUN_ERR")"
+expect_created "$by_hand"
+printf '%s\n' $'2026-10-04T08:00:00Z\tv2610.10408.10000-nightly' > "$fixture/latest"
+printf '%s\n' newer > "$fixture/sha"
+run env EVENT=workflow_dispatch CHANNEL_INPUT="$(dispatched channel)" COMMIT_INPUT="$(dispatched commit)" \
+  VERSION_INPUT="$(dispatched version)" REF=refs/heads/main SHA=newer DEFAULT_BRANCH=main "$plan"
+expect_status 0
+expect_out "sha=abc'123"
+expect_out "tag=v2610.10402.10000"
+run_draft
+expect_status 0
+expect_out "build=true"
+expect_created "$by_hand"
 
 # A chosen commit skips the containment check. A bad version is refused.
 rm -f "$fixture/compare"
