@@ -3,8 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // CI runs these tests in shards of about equal length (PLX-1817). Playwright's own --shard counts
-// tests, so it would put update-restart.spec.ts, which waits out a real 75 s notice, beside a full
-// share of the others. scripts/e2e-shards.test.mjs tests this file.
+// tests, and one takes 0.2 s where another takes 30. scripts/e2e-shards.test.mjs tests this file.
 //
 // durations.json has the seconds each file took on each OS. To record them again from a CI run
 // whose e2e jobs passed, in apps/desktop:
