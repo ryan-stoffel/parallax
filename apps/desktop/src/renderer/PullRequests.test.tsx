@@ -4,18 +4,20 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 import samples from "../../../../crates/parallax-protocol/samples/v1/pull-requests.json";
-import type { ParallaxBridge } from "../preload/bridge";
+import type { ConnectionState, ParallaxBridge } from "../preload/bridge";
 import type {
   PrFailureLog,
   PrGuideResult,
   PrStatusResult,
   PullRequest,
 } from "../protocol/generated/protocol";
-import { githubText } from "./github";
+import { githubText, numberOf } from "./github";
 import {
   guideModel,
   LinkedPullRequests,
   linkedPr,
+  majorityLook,
+  mergedReads,
   PullRequestView,
   usePullRequests,
 } from "./PullRequests";
@@ -53,7 +55,10 @@ let logs: PrFailureLog[];
 let guide: PrGuideResult | undefined;
 let diff: object;
 const request = vi.fn(async (_host: string, method: string, params: Record<string, unknown>) => {
-  if (method === "pr/view") return { logId: "l", result: read[params["url"] as string] };
+  if (method === "pr/view") {
+    const result = read[params["url"] as string];
+    return { logId: "l", ...(result ? { result } : { error: { code: -32603, message: "no" } }) };
+  }
   if (method === "pr/act") return { logId: "l", ...actions[params["action"] as string]!() };
   if (method === "pr/status")
     return status
@@ -70,10 +75,12 @@ const request = vi.fn(async (_host: string, method: string, params: Record<strin
 });
 // The host's plxd: `prWatch` for status, logs, and writes; `prDiff` for the Files tab.
 let capabilities: Record<string, object>;
+let hear: (hostId: string, state: ConnectionState) => void;
 
 beforeEach(() => {
   vi.useFakeTimers({ now, toFake: ["Date"] });
-  request.mockClear();
+  request.mockReset();
+  mergedReads.clear();
   read = {};
   actions = {};
   status = undefined;
@@ -85,7 +92,7 @@ beforeEach(() => {
     platform: "darwin",
     request,
     connectionState: async () => ({ status: "connected", plxd: "0", protocol: 1, capabilities }),
-    onConnectionState: () => () => {},
+    onConnectionState: (listener) => ((hear = listener), () => {}),
     siteIcon: async () => undefined,
   } as Partial<ParallaxBridge> as ParallaxBridge;
 });
@@ -651,4 +658,130 @@ test("the Pull requests page opens a row's PR view in place, and goes back to th
   expect(nav()).toBeNull();
   expect(document.querySelector('ul[aria-label="Pull requests"]')).toBe(list);
   act(() => root.unmount());
+});
+
+const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+const mergedPr = (n: number) => prOf(n, { state: "merged" });
+/** The numbers of the pull requests asked for since the last call. */
+const readSince = () => {
+  const numbers = sent("pr/view").map((params) => Number(numberOf(params["url"] as string)));
+  request.mockClear();
+  return numbers;
+};
+/** Holds each request until its answer is called, oldest first. */
+const holdRequests = () => {
+  const held: (() => void)[] = [];
+  const answer = request.getMockImplementation()!;
+  request.mockImplementation(
+    (...params) => new Promise((resolve) => held.push(() => resolve(answer(...params)))),
+  );
+  return held;
+};
+const reconnect = () => {
+  const up = { status: "connected", plxd: "0", protocol: 1, capabilities } as ConnectionState;
+  act(() => hear("local", { status: "connecting" }));
+  act(() => hear("local", up));
+};
+/** A sidebar row's pull requests, as the state its icon shows. */
+const Row = ({ prs }: { prs: number[] }) => (
+  <p>{majorityLook(usePullRequests("local", "run-1", prs.map(url), false, false)).label}</p>
+);
+const Page = ({ prs }: { prs: number[] }) => (
+  <PullRequestsPage
+    entries={prs.map((n) => ({ hostId: "local", runId: "r", threadTitle: "T", url: url(n) }))}
+    onOpenThread={vi.fn()}
+    onCompose={vi.fn()}
+    onSetUpGithub={vi.fn()}
+  />
+);
+const show = async (view: React.ReactNode) => {
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
+  act(() => root!.render(view));
+  await settle();
+};
+
+test("a sidebar row reads a merged pull request once, and the others again (PLX-1844)", async () => {
+  read = { [url(2)]: mergedPr(2), [url(3)]: mergedPr(3), [url(4)]: prOf(4) };
+  await show(<Row prs={upTo(4)} />);
+  expect(readSince()).toEqual([1, 2, 3, 4]);
+  // The first one's read failed, so a reconnect tries it again.
+  read[url(1)] = mergedPr(1);
+  reconnect();
+  await settle();
+  expect(readSince()).toEqual([1, 4]);
+  reconnect();
+  await settle();
+  expect(readSince()).toEqual([4]);
+  // Drawn again, its icon counts the merged ones it didn't read itself.
+  await show(null);
+  await show(<Row prs={upTo(4)} />);
+  expect(readSince()).toEqual([4]);
+  expect(document.querySelector("p")!.textContent).toBe("Merged");
+  // One more is linked. It's closed, so it can be reopened, and is read again too.
+  read[url(5)] = prOf(5, { state: "closed" });
+  await show(<Row prs={upTo(5)} />);
+  expect(readSince()).toEqual([4, 5]);
+  reconnect();
+  await settle();
+  expect(readSince()).toEqual([4, 5]);
+});
+
+test("the open thread reads all it links at once, merged ones too (PLX-1844)", async () => {
+  read = Object.fromEntries(upTo(20).map((n) => [url(n), mergedPr(n)]));
+  await render(upTo(20).map(url), () => null);
+  readSince();
+  reconnect();
+  expect(readSince()).toEqual(upTo(20));
+});
+
+test("the Pull requests page reads a merged one again only with Refresh (PLX-1844)", async () => {
+  // The second one is merged too, but one of its checks still runs, which its row shows.
+  read = { [url(1)]: mergedPr(1), [url(2)]: mergedPr(2), [url(3)]: prOf(3) };
+  read[url(1)]!.checks = [sample.checks[0]!];
+  await show(<Page prs={upTo(3)} />);
+  expect(readSince()).toEqual([1, 2, 3]);
+  await show(null);
+  await show(<Page prs={upTo(3)} />);
+  expect(readSince()).toEqual([2, 3]);
+  expect(document.querySelector("ul")!.textContent).toContain("Change 1");
+  act(() => button("Refresh")!.click());
+  await settle();
+  expect(readSince()).toEqual([1, 2, 3]);
+});
+
+test("a row and the Pull requests page read 16 at a time between them, each one once (PLX-1844)", async () => {
+  // Every third one's read fails.
+  const readable = upTo(41).filter((n) => n % 3 > 0);
+  read = Object.fromEntries(readable.map((n) => [url(n), prOf(n)]));
+  const held = holdRequests();
+  const view = (last: number) => (
+    <>
+      <Row prs={upTo(20)} />
+      <Page prs={upTo(last).slice(20)} />
+    </>
+  );
+  await show(view(40));
+  expect(held).toHaveLength(16);
+  expect(button("Refresh")!.getAttribute("aria-busy")).toBe("true");
+  // One more is linked while these are read, and each answer comes on its own.
+  await show(view(41));
+  while (held.length > 0) {
+    expect(held.length).toBeLessThanOrEqual(16);
+    await act(async () => held.shift()!());
+  }
+  expect(readSince().sort((a, b) => a - b)).toEqual(upTo(41));
+  expect(button("Refresh")!.getAttribute("aria-busy")).toBe("false");
+});
+
+test("reads still waiting when a row or the Pull requests page goes away aren't sent (PLX-1844)", async () => {
+  const held = holdRequests();
+  await show(
+    <>
+      <Row prs={upTo(20)} />
+      <Page prs={upTo(40).slice(20)} />
+    </>,
+  );
+  await show(null);
+  while (held.length > 0) await act(async () => held.shift()!());
+  expect(readSince()).toHaveLength(16);
 });

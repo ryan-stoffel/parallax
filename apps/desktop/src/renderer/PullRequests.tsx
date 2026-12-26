@@ -33,6 +33,48 @@ export interface Linked {
 }
 
 /**
+ * Merged pull requests as last read, by URL, kept while the app runs. Merged is final, so a
+ * sidebar row and the Pull requests page's first load don't read one again.
+ */
+export const mergedReads = new Map<string, Linked>();
+
+/** `pr` as read just now, kept if it's merged. */
+function keep(url: string, pr: PullRequest): Linked {
+  const linked = { pr, at: new Date().toISOString() };
+  if (pr.state === "merged") mergedReads.set(url, linked);
+  return linked;
+}
+
+/** Reads `url` through `runId`, a run that links it. */
+export async function readPr(hostId: string, runId: string, url: string): Promise<Linked> {
+  const answer = await window.parallax.request(hostId, "pr/view", { runId, url });
+  return "error" in answer ? { error: answer.error } : keep(url, answer.result);
+}
+
+/**
+ * How many pull requests the sidebar's rows and the Pull requests page read at once on a computer:
+ * half the requests plxd answers at a time on one connection, so the app's others don't wait.
+ */
+const READS_AT_ONCE = 16;
+const turns = new Map<string, { free: number; waiting: (() => void)[] }>();
+
+/** Runs `read`, a row's or the page's, when `hostId` has a place for it, in the order asked. */
+export async function inTurn(hostId: string, read: () => Promise<void>): Promise<void> {
+  const host = turns.get(hostId) ?? { free: READS_AT_ONCE, waiting: [] };
+  turns.set(hostId, host);
+  if (host.free) host.free--;
+  else await new Promise<void>((go) => host.waiting.push(go));
+  try {
+    await read();
+  } finally {
+    // The next one waiting takes its place, however the read ended.
+    const next = host.waiting.shift();
+    if (next) next();
+    else host.free++;
+  }
+}
+
+/**
  * The look of a thread's linked pull requests, as the sidebar and the thread's bar show them: that of the most common state among those read,
  * and the newest linked one on a tie.
  */
@@ -91,14 +133,15 @@ export interface PullRequests {
 }
 
 /**
- * Reads each of a run's linked pull requests with `pr/view`, again whenever the list changes, and
- * acts on them with `pr/act`. With `diffs`, reads one's diff with `pr/diff` on demand. On a plxd
- * with `prWatch` it also reads `pr/status` and `pr/failureLog` and writes `pr/write` on demand.
- * Reads are kept by run and URL, so a late answer for another thread lands under that thread. An
- * open one is read again every `POLL_MS`, every `RUNNING_POLL_MS` while its checks run, and when
- * the window regains focus, so its checks, comments, and state follow GitHub's, unless `poll` is
- * false (the sidebar's rows read once). ponytail: every linked one is read on open; read on demand
- * if threads come to link many.
+ * Reads each of a run's linked pull requests with `pr/view`, again whenever the list changes or the
+ * computer reconnects, and acts on them with `pr/act`. With `diffs`, reads one's diff with
+ * `pr/diff` on demand. On a plxd with `prWatch` it also reads `pr/status` and `pr/failureLog` and
+ * writes `pr/write` on demand. Reads are kept by run and URL, so a late answer for another thread
+ * lands under that thread. An open one is read again every `POLL_MS`, every `RUNNING_POLL_MS`
+ * while its checks run, and when the window regains focus, so its checks, comments, and state
+ * follow GitHub's. With `poll` false (the sidebar's rows) there's none of that, a merged one comes
+ * from `mergedReads` once any read has it, and the rest are read in turn (`inTurn`). ponytail: the
+ * open thread reads all it links at once; read on demand if one with many opens slowly.
  */
 export function usePullRequests(
   hostId: string,
@@ -123,13 +166,12 @@ export function usePullRequests(
     async (url: string) => {
       if (!runId) return;
       const sent = new Date().toISOString();
-      const answer = await window.parallax.request(hostId, "pr/view", { runId, url });
-      const at = new Date().toISOString();
-      // A read kept after this one was sent, such as a merge's answer, is newer than this one.
-      const newer = (prev?: Linked) => !!prev?.at && prev.at > sent;
-      if ("error" in answer)
-        put(url, (prev) => (newer(prev) ? prev! : { ...prev, error: answer.error }));
-      else put(url, (prev) => (newer(prev) ? prev! : { pr: answer.result, at }));
+      const next = await readPr(hostId, runId, url);
+      put(url, (prev) => {
+        // A read kept after this one was sent, such as a merge's answer, is newer than this one.
+        if (prev?.at && prev.at > sent) return prev;
+        return next.error ? { ...prev, ...next } : next;
+      });
     },
     [hostId, runId, put],
   );
@@ -182,8 +224,19 @@ export function usePullRequests(
   const key = urls.join("\n");
   useEffect(() => {
     if (!connectedNow) return;
-    for (const url of key ? key.split("\n") : []) void refresh(url);
-  }, [key, refresh, connectedNow]);
+    let gone = false;
+    for (const url of key ? key.split("\n") : []) {
+      if (poll) void refresh(url);
+      else if (!mergedReads.has(url))
+        void inTurn(hostId, async () => {
+          // The row may be gone by its turn, or its list or connection changed.
+          if (!gone) await refresh(url);
+        });
+    }
+    return () => {
+      gone = true;
+    };
+  }, [key, refresh, connectedNow, poll, hostId]);
   // A merged or closed one won't change much, so only the rest are polled, sooner while checks run.
   const live = urls.filter(
     (url) => !["merged", "closed"].includes(read[`${runId} ${url}`]?.pr?.state ?? ""),
@@ -236,7 +289,8 @@ export function usePullRequests(
   }, [all, poll, connectedNow, readAgain, runId]);
   return {
     urls,
-    get: (url) => read[`${runId} ${url}`],
+    // Only a row takes a kept one: PullRequestView reads again when what it opens with is old.
+    get: (url) => (!poll && mergedReads.get(url)) || read[`${runId} ${url}`],
     refresh,
     act: async (url, action, extra) => {
       if (!runId) return;
@@ -244,7 +298,8 @@ export function usePullRequests(
       const params = { runId, url, action, ...(actions ? extra : {}) } as PrActParams;
       const answer = await window.parallax.request(hostId, "pr/act", params);
       if ("error" in answer) return answer.error;
-      put(url, () => ({ pr: answer.result, at: new Date().toISOString() }));
+      const acted = keep(url, answer.result);
+      put(url, () => acted);
     },
     diff: diffs && runId ? diff : undefined,
     status: watch && runId ? status : undefined,
