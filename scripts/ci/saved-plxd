@@ -88,14 +88,16 @@ find_saved() {
 
 # Prints the targets $KEY is being built for now, waiting for a runner included. A run that hasn't
 # planned yet may turn out to build it, so this waits for one, up to a minute, but only if it started
-# before this run, so that no two wait for each other.
+# before this run, so that no two wait for each other. Not for a pending one: that waits for another
+# run to end, which takes longer than to compile.
 building() {
-  local runs run jobs found unplanned
+  local runs run status jobs found unplanned
   for _ in {1..13}; do
     found='' unplanned=''
     runs=$(api "actions/workflows/${WORKFLOW##*/}/runs?branch=$BRANCH&per_page=50" \
-      '.workflow_runs[] | select(.status != "completed") | .id') || return 1
+      '.workflow_runs[] | select(.status != "completed") | "\(.id)-\(.status)"') || return 1
     for run in $runs; do
+      status=${run#*-} run=${run%%-*}
       if [ "$run" = "$GITHUB_RUN_ID" ]; then continue; fi
       jobs=$(api "actions/runs/$run/jobs?per_page=100" '
         [.jobs[] | select(.name != "plan")]
@@ -104,7 +106,7 @@ building() {
             | rtrimstr(" " + env.KEY) end') || return 1
       if [ "$jobs" != unplanned ]; then
         found+=$jobs$'\n'
-      elif [ "$run" -lt "$GITHUB_RUN_ID" ]; then
+      elif [ "$run" -lt "$GITHUB_RUN_ID" ] && [ "$status" != pending ]; then
         unplanned=1
       fi
     done

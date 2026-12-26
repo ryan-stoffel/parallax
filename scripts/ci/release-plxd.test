@@ -281,6 +281,13 @@ answer "actions/runs/900/jobs?per_page=100" <<< '{"jobs": [{"name": "plan", "sta
 plan
 [ "$(grep -c "actions/runs/900" "$ANSWERS/asked")" = 1 ] || fail "it waited for a run that started after it"
 expect_plan '["macos-26","windows-11-arm"]' "a later run that hasn't planned"
+# Nor does it wait for one that waits for another run to end. Its status is pending, and it has no jobs.
+building
+change "$running" '.workflow_runs += [{id: 78, status: "pending"}]'
+answer "actions/runs/78/jobs?per_page=100" <<< '{"jobs": []}'
+plan
+[ "$(grep -c "actions/runs/78" "$ANSWERS/asked")" = 1 ] || fail "it waited for a run that waits for another"
+expect_plan '["macos-26","windows-11-arm"]' "a run that waits for another"
 
 # GitHub doesn't answer: the release goes on, and waits for nothing.
 building; touch "$ANSWERS/down"; plan || fail "the release stopped because GitHub didn't answer"
@@ -430,6 +437,32 @@ commit "the merged pull request"
 git -C "$origin" reset -q --hard HEAD^
 git -C "$origin" checkout -q --detach
 
+# leaves_it <what> <reason>: the run ends well and builds nothing.
+leaves_it() {
+  dispatch || fail "failed on $1"
+  [ "$(cat "$work/out.plan")" = "targets=[]" ] || fail "built $1"
+  grep -qF -- "::notice::$2" "$work/log" || fail "$1: the log doesn't say \"$2\""
+  [ ! -e "$work/bundle" ] || fail "$1: it still wrote a bundle"
+}
+
+# It merged while its run waited for another.
+pull; change pulls/12 '.state = "closed"'
+leaves_it "a merged pull request" "#12 isn't open"
+# develop moved while the run waited: it merges into develop as it is now.
+pull
+git -C "$origin" checkout -q develop
+echo "# changed" >> "$origin/Cargo.lock"
+commit "develop moves on while the run waits"
+git -C "$origin" checkout -q --detach
+dispatch || fail "couldn't plan a pull request after develop moved"
+git -C "$origin" checkout -q develop
+git -C "$origin" merge -q --squash feature > /dev/null 2>&1
+commit "the merged pull request"
+expect_build "$(key develop)" "$all"
+[ "$(key develop)" != "$planned" ] || fail "develop's move didn't change the key"
+git -C "$origin" reset -q --hard HEAD^^
+git -C "$origin" checkout -q --detach
+
 # plan_refuses <what> <reason> [PR]
 plan_refuses() {
   if dispatch "${3-12}"; then fail "planned $1"; fi
@@ -441,8 +474,6 @@ pull; change pulls/12 '.head.repo.full_name = "someone/parallax"'
 plan_refuses "a fork's pull request" "#12 is from a fork"
 pull; change pulls/12 '.head.repo = null'
 plan_refuses "a deleted fork's pull request" "#12 is from a fork"
-pull; change pulls/12 '.state = "closed"'
-plan_refuses "a closed pull request" "#12 isn't open"
 pull; change pulls/12 '.base.ref = "main"'
 plan_refuses "a pull request into another branch" "#12 doesn't merge into develop"
 pull; rm "$ANSWERS/pulls_12"
@@ -472,16 +503,14 @@ pull conflict
 plan_refuses "a pull request that conflicts" "#12 conflicts with develop"
 if grep -q pwned "$work/log"; then fail "the log has text from the pull request"; fi
 
-# A pull request that edits how plxd is built and saved: this run would do it develop's way.
+# A pull request that edits how plxd is built and saved: this run would do it the old way.
 for edited in .github/workflows/release-plxd.yml scripts/ci/plxd-key; do
   git -C "$origin" checkout -qB steps develop
   echo "# changed" >> "$origin/$edited"
   commit "edits $edited"
   git -C "$origin" checkout -q --detach
   pull steps
-  dispatch || fail "failed on a pull request that edits $edited"
-  [ "$(cat "$work/out.plan")" = "targets=[]" ] || fail "built a pull request that edits $edited"
-  grep -q "::notice::#12 changes how" "$work/log" || fail "it doesn't say why #12 isn't built"
+  leaves_it "a pull request that edits $edited" "How the release plxd is built changes with #12"
 done
 # One that edits build-plxd is built with its own copy.
 git -C "$origin" checkout -qB steps develop
@@ -509,6 +538,8 @@ check() {
 builder=$(workflow release-plxd)
 check "$builder" "start only on a push to develop or by hand" \
   '(.on | keys) == ["push", "workflow_dispatch"] and .on.push == {branches: ["develop"]}'
+check "$builder" "build one source for develop and one for pull requests at a time" \
+  '.concurrency == {group: "release-plxd-${{ github.event_name }}-${{ github.ref }}", "cancel-in-progress": false}'
 check "$builder" "give no job a cache" \
   '."cache-mode" == "none" and all(.jobs[]; has("cache-mode") | not) and all(.jobs[].steps[].uses // ""; test("cache") | not)'
 check "$builder" "have only read access" \

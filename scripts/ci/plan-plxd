@@ -20,6 +20,13 @@ fail() {
   exit 1
 }
 
+# Ends a run that has nothing to build, and says why.
+nothing() {
+  echo "::notice::$*" >&2
+  echo "targets=[]"
+  exit
+}
+
 # From anywhere else it would be another copy of the workflow, whose builds no release accepts.
 [ "$GITHUB_REF" = "refs/heads/$branch" ] || fail "start this workflow on $branch"
 
@@ -34,20 +41,18 @@ if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
   read -r state base repo head <<< "$pull"
   # A fork GitHub no longer has reads as null.
   [ "$repo" = "$GH_REPO" ] || fail "#$PR is from a fork, whose code never runs here. The push to $branch builds it once merged"
-  [ "$state" = open ] || fail "#$PR isn't open. The push to $branch builds a merged one"
   [ "$base" = "$branch" ] || fail "#$PR doesn't merge into $branch"
-  git fetch -q origin "$head"
+  # This run may have waited for another. The pull request may have merged since, and develop moved.
+  [ "$state" = open ] || nothing "#$PR isn't open. The push to $branch builds a merged one."
+  tip=$(git ls-remote origin "refs/heads/$branch" | cut -f 1)
+  git fetch -q origin "$tip" "$head"
   # What a squash merge would leave on develop. GitHub's own refs/pull/$PR/merge can be many commits
   # behind it. merge-tree works on git's data and runs nothing.
-  source=$(git merge-tree --write-tree --no-messages "$GITHUB_SHA" "$head") ||
-    fail "#$PR conflicts with $branch"
-  from="#$PR ($head) merged into $from"
-  # This run would build it develop's way and save it as built the pull request's way.
-  if ! git diff --quiet "$GITHUB_SHA" "$source" -- .github/workflows/release-plxd.yml scripts/ci/plxd-key; then
-    echo "::notice::#$PR changes how the release plxd is built, so the push to $branch builds it once merged." >&2
-    echo "targets=[]"
-    exit
-  fi
+  source=$(git merge-tree --write-tree --no-messages "$tip" "$head") || fail "#$PR conflicts with $branch"
+  from="#$PR ($head) merged into $branch at $tip"
+  # This run would build it its own way and save it as built the new way.
+  git diff --quiet "$GITHUB_SHA" "$source" -- .github/workflows/release-plxd.yml scripts/ci/plxd-key ||
+    nothing "How the release plxd is built changes with #$PR, so the push to $branch builds it once merged."
 fi
 
 key=$(scripts/ci/plxd-key --release "$source")

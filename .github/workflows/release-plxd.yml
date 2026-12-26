@@ -24,6 +24,13 @@ on:
 
 run-name: Release plxd${{ inputs.pr && format(' for pull request {0}', inputs.pr) || '' }}
 
+# One run for develop and one for pull requests at a time, or a row of merges would take every macOS
+# runner. A newer run replaces the one that waits: develop's newest commit has the changes of the one
+# before, and the push that merges a pull request builds what the run for it didn't.
+concurrency:
+  group: release-plxd-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 # A run on develop can write the caches that develop, every pull request, and every release restore,
 # even with no cache step: any code in a job can use the job's cache token. GitHub enforces this in
 # that token.

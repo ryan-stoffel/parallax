@@ -22,8 +22,9 @@ Ryan approved shipping a `plxd` compiled just before the merge. That moves the c
   - The file's SHA-256 is GitHub's digest of the artifact.
 - **The pull request's code can't reach past its own build.** `release-plxd.yml` has no secrets and read-only access, and the jobs that run that code have no access at all. It never builds a pull request from a fork. A run on `develop` may write the caches that `develop`, every pull request, and every release restore, even without a cache step, because any code in a job can use the job's cache token. So the workflow sets `cache-mode: none`, which GitHub enforces in the token.
 - **A release waits for a build that is running** instead of starting a second one. `release.yml`'s `plan` asks which targets are being built from this source, and those build jobs join the running build's concurrency group. GitHub holds them back with no runner until it ends. If it failed, the release compiles.
+- **One run at a time for `develop`, and one for pull requests.** Merges come in rows: on 2026-12-25, 17 of them changed `plxd` in 2.5 hours. Building each at once would have taken up to 8 macOS runners, and there are 5. So a run waits for the one before it, and a newer run replaces the one that waits. Replaying 46 days of merges, this never used more than 2, and each nightly found or waited for its build as it would have without the limit. A release doesn't wait for a run that is itself waiting: compiling is quicker.
 - **Every channel does the same.** A stable release promotes a nightly's commit ([0051](0051-promote-a-nightly.md)), so it has that nightly's key and ships the same `plxd`. A dev build or a dry run finds one when its branch's `plxd` source is one that was built, and compiles otherwise.
-- **Signing stays in `release.yml`.** The saved macOS binary is unsigned, and the step that signs no longer compiles, so no crate's build script runs in the step with the certificate.
+- **Signing stays in `release.yml`.** The saved macOS binary has no Developer ID signature, and the step that signs no longer compiles, so no crate's build script runs in the step with the certificate.
 - **No caches for compiling.** `release.yml`'s builds no longer cache `plxd`, the Rust toolchain, or dependencies. For a release that has to compile, the last two saved about 70 seconds of 14 minutes on macOS, needed about 2 GB, and had been dropped anyway. The pnpm store and the Whistle model still matter to every build.
 
 ## Considered
@@ -33,8 +34,9 @@ Ryan approved shipping a `plxd` compiled just before the merge. That moves the c
 
 ## Consequences
 
-- With all five saved, a release takes about 5 minutes instead of 20. When a merge changes `plxd`, the next release has to wait for or find that merge's build.
-- More is compiled, but nobody waits for it. Over 28 days this would have built all five targets 21 times. On macOS that is about 315 minutes, against about 175 for the releases of the same time.
+- With all five saved, a release should take about 6 minutes instead of 22. When a merge changes `plxd`, the next release has to find that merge's build, wait for it, or compile.
+- More is compiled, but nobody waits for it. In the 30 days to 2026-12-25 this would have built all five targets 26 times: about 400 macOS minutes, against about 200 the releases spent on it, and about 1,460 on Linux and Windows, against 740.
 - Changing `build-plxd`, `build-sandbox-tools`, `plxd-key`, or `release-plxd.yml` builds all five again. A pull request that edits one of the last two is built only by the push, since `develop`'s copies run until then.
 - A release can't be made of a commit from before this one: the steps that build it aren't in it. `plan` says so before it creates a draft.
 - Whoever can start `release-plxd.yml` or push to `develop` decides nothing they couldn't before: a release only ever looks for a build of its own source.
+- All of a repository's workflow runs share its concurrency groups, a fork's pull request's included. So one that edits a workflow could hold back or cancel a release that waits, as it already could through `release-nightly`. It can't change what ships.
