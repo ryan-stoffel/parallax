@@ -219,10 +219,16 @@ impl FakeBackend {
     /// A fake that plays `script` through `launcher`, taking follow-ups.
     #[must_use]
     pub fn new(launcher: Launcher, script: Script) -> Self {
+        let mut cancel = CancelPolicy::default();
+        if cfg!(windows) {
+            // Windows has no signal to send, and nothing else tells the fake CLI to stop, so a
+            // grace would only make every Stop take 10 s (PLX-1510).
+            cancel.grace = Duration::ZERO;
+        }
         Self {
             launcher,
             script,
-            cancel: CancelPolicy::default(),
+            cancel,
             limits: OutputLimits::default(),
             follow_ups: true,
         }
