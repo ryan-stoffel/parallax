@@ -1,6 +1,37 @@
 //! Disposable host-only routing adapter. No production build includes this module.
 use super::*;
 use futures_util::{SinkExt as _, StreamExt as _};
+use std::sync::Weak;
+
+/// The plxd [`held`] counts for, the only one in the proof's process.
+static HOST: Mutex<Weak<Daemon>> = Mutex::new(Weak::new());
+
+pub(super) fn count_for(daemon: &Arc<Daemon>) {
+    *HOST.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(daemon);
+}
+
+/// What plxd holds for its remote clients: their streams, in the carrier and in the relay's list,
+/// and the remote listener's open sockets and unused tickets.
+pub(super) async fn held() -> Value {
+    let host = HOST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .upgrade();
+    let Some(daemon) = host else {
+        return Value::Null;
+    };
+    let carrier = match daemon.relay.proof.lock().await.as_ref() {
+        Some(carrier) => carrier.streams.lock().await.len(),
+        None => 0,
+    };
+    let (sockets, tickets) = daemon.remote.held();
+    json!({
+        "carrier streams": carrier,
+        "relay streams": daemon.relay.listed().len(),
+        "client sockets": sockets,
+        "tickets": tickets,
+    })
+}
 
 #[derive(Debug)]
 pub(super) struct Carrier {
