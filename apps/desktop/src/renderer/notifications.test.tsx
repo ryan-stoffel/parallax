@@ -124,9 +124,9 @@ test("a notice goes by itself after its 8 seconds, and one that asks for somethi
   render(<Notifications />);
   act(() => notify({ tone: "success", title: "Signed in" }));
   act(() => notify({ tone: "error", title: "Signed out" }));
-  act(() => vi.advanceTimersByTime(NOTICE_MS - 1));
+  act(() => void vi.advanceTimersByTime(NOTICE_MS - 1));
   expect(titles()).toEqual(["Signed out", "Signed in"]);
-  act(() => vi.advanceTimersByTime(1));
+  act(() => void vi.advanceTimersByTime(1));
   expect(titles()).toEqual(["Signed out"]);
 });
 
