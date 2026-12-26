@@ -430,6 +430,17 @@ impl Remote {
         (Instant::now() < expires).then_some(session)
     }
 
+    /// How many client sockets are open, and how many tickets are unused, for the host proof.
+    #[cfg(feature = "host-routing-proof")]
+    pub(crate) fn held(&self) -> (usize, usize) {
+        let open = |watch: &Arc<SessionWatch>| {
+            let sockets = lock(&watch.sockets);
+            sockets.iter().filter(|s| s.strong_count() != 0).count()
+        };
+        let sockets = lock(&self.sessions).values().map(open).sum();
+        (sockets, lock(&self.tickets).len())
+    }
+
     /// Watches a session until the listener closes or the session is revoked.
     fn watch(&self, session: &str, closing: &CancellationToken) -> Arc<SessionWatch> {
         let fresh = || {

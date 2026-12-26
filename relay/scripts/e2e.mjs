@@ -39,7 +39,9 @@ const sessionToken = (sub, iss = issuer) => {
   return `${input}.${createSign("RSA-SHA256").update(input).sign(privateKey).toString("base64url")}`;
 };
 
-const port = await new Promise((resolve) => {
+// Wrangler binds the port seconds after it's picked, so host-proof.mjs, which starts six of these at
+// once, names one for each that the OS won't hand out meanwhile (PLX-1886).
+const port = Number(process.env.PLX_E2E_PORT) || await new Promise((resolve) => {
   const server = createServer().listen(0, "127.0.0.1", () => {
     const { port } = server.address();
     server.close(() => resolve(port));
@@ -61,7 +63,8 @@ writeFileSync(envFile, `CLERK_ISSUER=${issuer},${production},${removals}\nCLERK_
 
 const wrangler = spawn(
   join(relayDir, "node_modules", ".bin", "wrangler"),
-  ["dev", "--local", ...(proof ? ["--config", "proof.toml"] : []), "--ip", "127.0.0.1", "--port", String(port), "--env-file", envFile,
+  // Without a debugger port of its own, copies that start together pick the same one, and fail.
+  ["dev", "--local", ...(proof ? ["--config", "proof.toml"] : []), "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", "0", "--env-file", envFile,
     "--persist-to", join(scratch, "state"), "--show-interactive-dev-session=false", "--log-level", "warn"],
   { cwd: relayDir, stdio: ["ignore", "inherit", "inherit"], detached: true,
     env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },

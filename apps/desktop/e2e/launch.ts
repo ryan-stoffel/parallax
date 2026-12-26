@@ -92,6 +92,21 @@ export function servePids(dataDir: string): number[] {
 }
 
 /**
+ * Closes the notices on screen, as a person would. One left alone stays 8 s over the window's top
+ * right, and a click on what's under it waits for it to go (PLX-1882). Errors, the only ones with
+ * the role `alert`, stay up: one in the way has to block the next click and fail the test
+ * (PLX-1890).
+ */
+export async function closeNotices(page: Page) {
+  const notices = page.getByRole("region", { name: "Notifications", exact: true });
+  const close = notices.getByRole("status").getByRole("button", { name: "Close" });
+  // One can go by itself between looking and clicking.
+  await expect(async () => {
+    while (await close.count()) await close.first().click({ timeout: 1000 });
+  }).toPass();
+}
+
+/**
  * Opens a thread from its sidebar row, found by its text. A working thread's row waits in the
  * Working drawer, folded until opened (0075), and it can finish between looking and clicking,
  * moving its row, so the pair is retried. The click lands at the row's left edge, since a short
@@ -99,8 +114,11 @@ export function servePids(dataDir: string): number[] {
  */
 export async function openThread(page: Page, text: RegExp) {
   const row = page.locator("#sidebar li[data-kind='thread'] > button").filter({ hasText: text });
+  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
   await expect(async () => {
-    const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
+    // Right after a reload neither is there yet. Clicking the row then waits 2 s for nothing if it's
+    // in the drawer, whose rows only render once it's open (PLX-1882).
+    await row.or(working).first().waitFor({ timeout: 2000 });
     if ((await working.count()) && (await working.getAttribute("open")) === null)
       await working.locator("summary").click();
     await row.first().click({ position: { x: 8, y: 8 }, timeout: 2000 });
@@ -117,19 +135,28 @@ export async function printFailure({ page, dataDir }: Launched) {
   console.log(`--- the window's text\n${await page.locator("body").innerText().catch(String)}`);
 }
 
-/**
- * Closes the app, and stops the `serve` that `plxd attach` started. Playwright sets no limit on
- * how long an app takes to quit, so one still there after `patience` ms is killed, and the test
- * fails (PLX-1510). A quit takes 0.3 s in CI, and 20 s still fits in the hook's 60 s after
- * printFailure has waited 30 s for the same stuck app.
- */
-export async function close(launched: Launched | undefined, patience = 20_000) {
+/** Quits the app, and stops the `serve` that `plxd attach` started. */
+export async function close(launched: Launched | undefined, patience?: number) {
   if (!launched) return;
-  const { app, dataDir } = launched;
-  const quit = await Promise.race([app.close().then(() => true), sleep(patience, false)]);
-  if (!quit) kill(app);
-  await stopServe(dataDir);
-  if (!quit) throw new Error(`the app didn't quit in ${patience / 1000} s, so it was killed`);
+  try {
+    await quit(launched.app, patience);
+  } finally {
+    await stopServe(launched.dataDir);
+  }
+}
+
+/**
+ * Quits the app. Playwright sets no limit on how long that takes, so an app still there after
+ * `patience` ms is killed, and the test fails (PLX-1510). A quit takes 0.3 s on Linux and Windows
+ * and up to 2.8 s on macOS, and 20 s still fits in the hook's 60 s after printFailure has waited
+ * 30 s for the same stuck app. A test that quits its app itself calls this too, not `app.close()`:
+ * a second `app.close()` returns at once while the first still waits, so the hook couldn't tell
+ * that the app is stuck (PLX-1890).
+ */
+export async function quit(app: ElectronApplication, patience = 20_000) {
+  if (await Promise.race([app.close().then(() => true), sleep(patience, false)])) return;
+  kill(app);
+  throw new Error(`the app didn't quit in ${patience / 1000} s, so it was killed`);
 }
 
 /**

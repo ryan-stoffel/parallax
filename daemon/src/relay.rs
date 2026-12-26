@@ -679,6 +679,34 @@ pub fn host_proof_client(candidate: bool) {
 /// Controls/observes only the local fixture's host data socket, leaving control online.
 #[cfg(feature = "host-routing-proof")]
 pub async fn host_proof_carrier(host_id: &str, replace: Option<bool>) -> Result<bool, Error> {
+    Ok(proof_carrier(host_id, replace).await?["ready"] == true)
+}
+
+/// What the plxd in this process holds for its clients, then what the relay holds for the host's,
+/// by name. Each count is back where it was once they're gone (PLX-1886).
+///
+/// # Errors
+///
+/// When the relay can't be reached, or doesn't answer with its counts.
+#[cfg(feature = "host-routing-proof")]
+pub async fn host_proof_held(host_id: &str) -> Result<[Value; 2], Error> {
+    let relay = proof_carrier(host_id, None).await?["held"].take();
+    Ok([host_proof::held().await, relay])
+}
+
+/// What the relay counted against each of the host's limits, by name, refused ones too: `all` of it,
+/// the `fullest` minute, and the `limit` for a minute. `opens` are its clients' streams (PLX-1886).
+///
+/// # Errors
+///
+/// When the relay can't be reached, or doesn't answer.
+#[cfg(feature = "host-routing-proof")]
+pub async fn host_proof_limits(host_id: &str) -> Result<Value, Error> {
+    Ok(proof_carrier(host_id, None).await?["limits"].take())
+}
+
+#[cfg(feature = "host-routing-proof")]
+async fn proof_carrier(host_id: &str, replace: Option<bool>) -> Result<Value, Error> {
     let (url, token) = CLIENT
         .get()
         .ok_or_else(|| Error::Protocol("proof not signed in".into()))?;
@@ -696,7 +724,7 @@ pub async fn host_proof_carrier(host_id: &str, replace: Option<bool>) -> Result<
             "proof carrier control refused: {status}"
         )));
     }
-    Ok(answer["ready"] == true)
+    Ok(answer)
 }
 
 /// [`websocket`], with the HTTP status the relay refused the upgrade with, if it answered one.
@@ -2558,6 +2586,7 @@ async fn serve(
                             if let Some(token) = message["token"].as_str() {
                                 let carrier = host_proof::start(&daemon.relay.url, host_id, token, stop.child_token()).await;
                                 *daemon.relay.proof.lock().await = carrier.ok();
+                                host_proof::count_for(daemon);
                             }
                             continue;
                         }
