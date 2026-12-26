@@ -18,6 +18,12 @@ defaults:
   run:
     shell: bash
 
+# Dev builds keep only the debug info a backtrace reads, files and lines, so they compile and link
+# faster (PLX-1814). Here and not per job, because rust-cache keys on CARGO_* variables: a job
+# without it would restore nothing that rust-cache.yml saved.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
 jobs:
   # Whether the PR changes Rust or anything the rust and browser-tls jobs build or run (PLX-961,
   # PLX-1615), whether it changes the mobile app, which the android job builds (PLX-1370), and
@@ -130,6 +136,56 @@ jobs:
             echo hosted=false >> "$GITHUB_OUTPUT"
           fi
 
+  # cargo fmt and clippy, beside the rust job's tests, since neither needs the other (PLX-1814). On
+  # the same runners, because each OS compiles code the others don't.
+  lint:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/*
+            !~/.rustup/toolchains/stable-*
+          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      # The Windows arm64 image may not ship rustup.
+      - name: Install rustup
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v rustup > /dev/null; then
+            arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x86_64)
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/rustup-init.exe" \
+              "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe"
+            "$RUNNER_TEMP/rustup-init.exe" -y --default-toolchain none --profile minimal --no-modify-path
+            printf '%s\\.cargo\\bin\n' "$USERPROFILE" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      # The rust job's cache, which holds clippy's build of the dependencies too.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ runner.os }}-${{ runner.arch }}
+          save-if: false
+
+      - name: Lint and type-check
+        run: scripts/ci/check-rust lint
+
   # plxd on every OS and arch its hosts run (0023): macOS arm64, Linux x86_64 and arm64 (PLX-17),
   # and Windows x86_64 and arm64 (PLX-21). Only when the PR changes Rust.
   rust:
@@ -225,8 +281,25 @@ jobs:
         run: |
           npm ci --omit=dev --omit=optional --omit=peer --no-audit --no-fund
 
-      - name: Lint, type-check, build, and test
-        run: scripts/ci/check-rust
+      # The workspace is on D:, but %TEMP% is on C:. There parallax-store's unit tests, which make many
+      # small SQLite commits, took 95 s on x64 and 62 s on arm64, against 6 s on Linux (PLX-1814).
+      # %TEMP% has a short name in it (C:\Users\RUNNER~1\...), as it does on some PCs, so this path has
+      # one too: code that compares a path as given with the one Windows reports back must still fail
+      # here. D: makes no short names until fsutil turns them on.
+      - name: Put the tests' temporary files on the workspace's drive
+        if: runner.os == 'Windows'
+        run: |
+          fsutil 8dot3name set "${RUNNER_TEMP%%\\*}" 0
+          mkdir "$RUNNER_TEMP/plxd-test-files"
+          temp=$(cygpath -d "$RUNNER_TEMP/plxd-test-files")
+          if [[ $temp != *~* ]]; then
+            echo "::error::Windows gave the tests' folder no short name: $temp"
+            exit 1
+          fi
+          printf 'TMP=%s\nTEMP=%s\n' "$temp" "$temp" >> "$GITHUB_ENV"
+
+      - name: Build and test
+        run: scripts/ci/check-rust test
 
       - name: Test the Claude Agent SDK sidecar against the process supervisor
         if: runner.os == 'Linux'
@@ -234,7 +307,8 @@ jobs:
         run: node --test src/*.test.mjs
 
       # plxd behind the relay under `wrangler dev`, end to end (PLX-652): pairing and a session
-      # through it, and webhooks forwarded and held. Reuses check-rust's test build.
+      # through it, and webhooks forwarded and held. Reuses check-rust's test build: `-p plxd` would
+      # pick other dependency features than `--workspace` and compile 43 crates again (PLX-1814).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.os == 'ubuntu-24.04'
         with:
@@ -249,7 +323,7 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile
-          node scripts/e2e.mjs cargo test -p plxd --test server --locked relay::
+          node scripts/e2e.mjs cargo test --workspace --test server --locked relay::
 
       # The Ubuntu images may ship only the ssh client.
       - name: Install sshd
@@ -1034,7 +1108,7 @@ jobs:
   # Branch protection requires this job's name, ci, as the only check (#6). Renaming it blocks every merge.
   ci:
     if: always()
-    needs: [actionlint, android, app, browser-tls, changes, e2e, host-proof, hosted, load, mobile, plxd, relay, rust]
+    needs: [actionlint, android, app, browser-tls, changes, e2e, host-proof, hosted, lint, load, mobile, plxd, relay, rust]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
