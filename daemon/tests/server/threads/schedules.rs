@@ -7,6 +7,7 @@ use parallax_protocol::{
     ScheduledTask,
 };
 
+use super::fork::follow_ups;
 use super::*;
 
 fn hourly(title: &str, prompt: &str, thread: Option<RunId>) -> ScheduleSaveParams {
@@ -63,12 +64,11 @@ async fn sent(client: &mut Conn, id: &str) -> ScheduledTask {
 async fn a_scheduled_task_reaches_its_thread_or_a_new_one_and_outlives_a_restart() {
     let host = Host::start(fake(editing()));
     let mut client = host.client().await;
-    let thread = client
+    let started = client
         .call::<ThreadStart>(start_params(None, "Keep an eye on the build"))
         .await
-        .unwrap()
-        .run
-        .id;
+        .unwrap();
+    let thread = started.run.id;
 
     let bound = client
         .call::<ScheduleSave>(hourly(
@@ -97,21 +97,15 @@ async fn a_scheduled_task_reaches_its_thread_or_a_new_one_and_outlives_a_restart
         "{bound:?}"
     );
     assert_eq!(bound.run_count, 1);
-    let events = client
-        .call::<AgentEvents>(AgentEventsParams {
-            run_id: thread,
-            after: 0,
-            before: None,
-            limit: None,
+    // The fire counts as sent once the thread takes or queues the prompt, before the transcript
+    // has it.
+    client.subscribe(0, Some(scope(started.thread.repo))).await;
+    client
+        .until(|event| {
+            matches!(&event.event, ParallaxEvent::AgentOutput { run_id, items, .. }
+                if *run_id == thread && follow_ups(items) == ["Check the build again."])
         })
-        .await
-        .unwrap();
-    assert!(
-        serde_json::to_string(&events.events)
-            .unwrap()
-            .contains("Check the build again."),
-        "the prompt reached the thread"
-    );
+        .await;
     let fresh = sent(&mut client, &fresh.id).await;
     assert_eq!(
         fresh.last_run_status,

@@ -30,7 +30,11 @@ pnpm exec vitest run --config proof/vitest.config.ts
 node scripts/host-proof.mjs
 ```
 
-The runner removes inherited credentials/proxy configuration, uses a temporary
+`host-proof.mjs` runs 0, 20 and 50 ms in turn. Name delays to run only those, as in
+`node scripts/host-proof.mjs 20`. `node scripts/host-proof.mjs build` only compiles.
+
+The runner removes inherited credentials/proxy configuration but keeps cargo's
+build settings, so it reuses what the job already built. It uses a temporary
 HOME/XDG/data, puts a failing tailscale first in PATH, and invokes the existing
 fake-RSA/JWKS e2e harness with local-only Wrangler. A separate ephemeral CA
 (CA:TRUE, certificate-signing usage) signs the localhost/IP-SAN server leaf
@@ -42,7 +46,8 @@ only this CA. These preflights do not replace acceptance by rustls in Linux CI.
 Ordered raw TCP directional delivery adds 0/20/50 ms to each leg. Both routes use the same listener, host, handler and payload. No remote
 Wrangler, real identity, real daemon, tailnet or secret is needed.
 
-Relay gates run before the native proof in normal Linux PR CI. The actual delay
+On each PR that changes Rust, CI runs every delay in a `host-proof` job of its own
+(PLX-1812). The relay gates run once, in the 0 ms job, before its native proof. The actual delay
 helper is covered at 0/20/50 ms with each side half-closing first. Ordered Transform
 pipelines finish pending writes before forwarding EOF; both sockets allow half-close.
 
@@ -53,11 +58,20 @@ event and runs 50 identical health RPCs. AB/BA alternates over 30 pairs per dela
 The parent clock begins before spawn and records launch-to-ready, initialize and
 replay markers received over stdout, including process-launch and IPC overhead.
 Each sample includes a child PID and child-measured network-connect duration.
-No helper, client process, TLS configuration or client socket survives between
+No helper, client process, TLS configuration or client socket is shared between
 counted samples. Admission pacing is outside intent and preserves real limits:
 Limiter::allow uses a 60-second fixed window with 30 host opens/minute. One
-61-second wait after correctness gates clears those admissions (1-second margin),
-then the unchanged 3-second gap limits counted attempts to at most 20/minute.
+61-second wait after correctness gates clears their 7 opens (1-second margin),
+then a client starts every 3 seconds, which limits counted attempts to 20/minute.
+
+Counted clients overlap since PLX-1813. Each starts 3 seconds after the one before,
+whether or not that one has finished, so about four run at once at 50 ms and two at
+20 ms. At 0 ms a client finishes before the next starts. Until PLX-1813 they ran one
+at a time, with a 3-second pause before each. Clients that overlap share the host, the
+delay proxy and the runner, and candidates also share the one carrier, so one client
+can slow another a little. Don't compare numbers from before PLX-1813 with numbers
+from after it. Samples print in the order their clients finish, so match a pair by its
+`pair` number.
 
 Startup records control-online separately from host-start through the first usable
 candidate connection in a fresh child. This startup case explicitly includes fake
@@ -70,8 +84,9 @@ timing includes token issuance, observed carrier readiness and child launch to r
 Live-session revoke/redial assertions follow the trials. Existing published
 benchmark markers are unchanged. No T3 or production comparison is claimed.
 
-CI retains source SHA256, exact merge HEAD, native binary SHA256, authority JSON
-and unedited native stdout/stderr in the host-routing-proof artifact. Raw samples
+Each job retains source SHA256, exact merge HEAD, native binary SHA256 and unedited
+native stdout/stderr in its own artifact: host-routing-proof-0ms, host-routing-proof-20ms
+and host-routing-proof-50ms. The 0 ms one also has the authority JSON. Raw samples
 are JSON following `host-proof sample`; failures remain explicit. A panic or
 missing artifact means unsupported validation, not pass. Stage values are not
 summed, and local/CI delay results do not predict deployed latency.
