@@ -376,19 +376,15 @@ jobs:
         run: |
           scripts/ci/check-ssh-attach "$RUNNER_TEMP\\ssh-status" "$(cygpath -w "$PWD/target/debug/plxd.exe")"
 
-  # The relay's host routing proof (PLX-1475): 60 fresh clients through the relay under
-  # `wrangler dev`, with a delay each way. One job per delay, beside the rust job, where all three
-  # in turn were 30 of its 40 minutes (PLX-1812). Only when the PR changes Rust.
+  # The relay's host routing proof (PLX-1475): fresh clients through the relay under `wrangler dev`,
+  # 60 at each of three delays. Beside the rust job, where the delays in turn were 30 of its 40
+  # minutes (PLX-1812). One job, since it mostly waits for the network: it builds once and runs
+  # every delay at the same time (PLX-1886). Only when the PR changes Rust.
   host-proof:
-    name: host-proof (${{ matrix.delay }} ms)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        delay: [0, 20, 50]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     # rust-cache keys on CARGO_* variables, so these match the rust job's.
     env:
       CARGO_TERM_COLOR: always
@@ -434,19 +430,17 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/host-proof-artifacts"
           git rev-parse HEAD > "$RUNNER_TEMP/host-proof-artifacts/source.txt"
-          sha256sum src/host.ts proof/worker.ts scripts/delay-duplex.mjs scripts/delay-duplex.test.mjs scripts/e2e.mjs ../daemon/src/relay.rs ../daemon/src/relay/host_proof.rs > "$RUNNER_TEMP/host-proof-artifacts/source.sha256"
+          sha256sum src/host.ts proof/worker.ts scripts/delay-duplex.mjs scripts/delay-duplex.test.mjs scripts/e2e.mjs scripts/host-proof.mjs scripts/host-proof-check.mjs ../daemon/src/relay.rs ../daemon/src/relay/host_proof.rs ../daemon/tests/server/relay/host_proof.rs > "$RUNNER_TEMP/host-proof-artifacts/source.sha256"
 
-      # This step and the next run once per PR, in the quickest leg.
-      - name: Test the delay proxy and type-check the proof
-        if: matrix.delay == 0
+      - name: Test the proof's scripts and type-check its Worker
         run: |
           node --test scripts/delay-duplex.test.mjs | tee "$RUNNER_TEMP/host-proof-artifacts/delay-proxy.log"
+          node --test scripts/host-proof-check.test.mjs
           pnpm exec tsc -p proof/tsconfig.json
 
       # Takes seconds, but has hung after its last test until the job's limit (PLX-1511, PLX-1536).
       # The default reporter prints each file as it finishes, and the JSON one only at the end.
       - name: Test the proof's Worker
-        if: matrix.delay == 0
         timeout-minutes: 3
         run: pnpm exec vitest run --config proof/vitest.config.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/host-proof-artifacts/authority.json"
 
@@ -456,16 +450,19 @@ jobs:
           node scripts/host-proof.mjs build 2>&1 | tee "$RUNNER_TEMP/host-proof-artifacts/build.log"
           sha256sum ../target/debug/deps/server-* > "$RUNNER_TEMP/host-proof-artifacts/native.sha256"
 
-      # The legs take 4.5, 9, and 16 minutes. A hung one fails about 3 minutes past that.
+      # Takes about 2 minutes 20 seconds. After 5 minutes the script stops a host that hangs, and
+      # prints what it was at. The evidence also has each host's own log.
       - name: Run the proof
-        timeout-minutes: ${{ matrix.delay == 50 && 19 || matrix.delay == 20 && 12 || 8 }}
-        run: node scripts/host-proof.mjs ${{ matrix.delay }} 2>&1 | tee "$RUNNER_TEMP/host-proof-artifacts/native.log"
+        timeout-minutes: 6
+        env:
+          PLX_HOST_PROOF_LOGS: ${{ runner.temp }}/host-proof-artifacts
+        run: node scripts/host-proof.mjs 2>&1 | tee "$RUNNER_TEMP/host-proof-artifacts/native.log"
 
       - name: Upload the proof's evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: host-routing-proof-${{ matrix.delay }}ms
+          name: host-routing-proof
           path: ${{ runner.temp }}/host-proof-artifacts
           if-no-files-found: warn
 
