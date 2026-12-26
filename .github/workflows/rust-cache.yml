@@ -3,7 +3,9 @@ name: Rust cache
 # Saves the Rust caches ci.yml's Rust jobs restore (PLX-961). A PR can read its base
 # branch's caches but not another PR's, so they're saved here, on develop, and ci.yml saves none.
 # rust-cache keeps dependencies only and keys on Cargo.lock, so a push that hits the saved key
-# builds nothing. It also saves the Whistle voice model ci.yml and release.yml restore (PLX-1640).
+# builds nothing. It also saves the fake-backend plxd, which it builds only when something that goes
+# into it changed, and the mobile app's pnpm store (PLX-1818), as well as the Whistle voice model
+# ci.yml and release.yml restore (PLX-1640).
 on:
   push:
     branches: [develop]
@@ -73,8 +75,28 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-run
 
-  # The plxd job's fake-backend build, on its OSes.
+  # The key ci.yml looks for this commit's plxd by (PLX-1818). On Linux, since the script needs yq
+  # and the Windows image has none.
+  plxd-key:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the key for this commit's plxd
+        id: key
+        run: |
+          key=$(scripts/ci/plxd-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+  # The plxd job's fake-backend build, on its OSes: the dependencies, and plxd itself, which ci.yml's
+  # changes job restores.
   plxd:
+    needs: plxd-key
     strategy:
       fail-fast: false
       matrix:
@@ -104,9 +126,62 @@ jobs:
         with:
           shared-key: plxd-${{ runner.os }}-${{ runner.arch }}
 
+      # Only looks here, and saves plxd at the end of the job when it found none. The path is the
+      # same on every OS, and enableCrossOsArchive lets ci.yml restore Windows' plxd on Linux.
+      - name: Look for this commit's plxd
+        id: saved
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: saved-plxd/${{ matrix.os }}
+          key: fake-plxd-${{ matrix.os }}-${{ needs.plxd-key.outputs.key }}
+          enableCrossOsArchive: true
+          lookup-only: true
+
+      # plxd-key covers this command and the env above, which match ci.yml's.
       - name: Build plxd with the fake backend
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' || steps.saved.outputs.cache-hit != 'true'
         run: cargo build -p plxd --locked --features fake-backend
+
+      - name: Put plxd where it's saved from
+        if: steps.saved.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p saved-plxd/${{ matrix.os }}
+          cp target/debug/plxd${{ runner.os == 'Windows' && '.exe' || '' }} saved-plxd/${{ matrix.os }}/
+
+  # The mobile app's pnpm store, which ci.yml's mobile and android jobs restore (PLX-1818). A push
+  # that hits the saved key installs nothing.
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Install pnpm
+        id: pnpm
+        working-directory: apps/mobile
+        run: |
+          corepack enable
+          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: pnpm-mobile-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/pnpm-lock.yaml') }}
+          lookup-only: true
+
+      - name: Fill the pnpm store
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: apps/mobile
+        run: pnpm install --frozen-lockfile
 
   # The Whistle model ci.yml's app and e2e jobs and release.yml's build job restore. Saved from
   # Linux with enableCrossOsArchive, so macOS and Windows restore the same archive. A push that hits
