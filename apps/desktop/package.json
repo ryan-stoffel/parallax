@@ -7,8 +7,10 @@
   "main": "dist/main/main.cjs",
   "scripts": {
     "dev": "node scripts/voice-assets.mjs && node scripts/dev.mjs",
-    "build": "node scripts/voice-assets.mjs && vp build && vp pack",
+    "build": "node --run build:renderer && node --run build:main",
     "build:hosted": "node scripts/voice-assets.mjs && node scripts/build-hosted.mjs",
+    "build:main": "vp pack",
+    "build:renderer": "node scripts/voice-assets.mjs && vp build",
     "check": "vp check",
     "e2e": "playwright test -c e2e",
     "e2e:hosted": "playwright test -c e2e/hosted",

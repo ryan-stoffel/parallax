@@ -11,11 +11,17 @@ set -eu
 cd "$(dirname "$0")/../.."
 set -x
 
+# On a Mac the build compiles the Fn key add-on with xcrun. Xcode's xcrun starts Xcode's simulator
+# service first, which can keep a core busy for over a minute. The command line tools' doesn't
+# (PLX-1883). Set only for what compiles, so the app is tested with the Mac's own setting.
+tools=/Library/Developer/CommandLineTools
+[ -d "$tools" ] || tools=
+
 install_packages() {
   # On a fresh Mac runner the build waits 5 s for clang and AppKit's headers to come off the disk, to
   # compile the Fn key add-on. Reading them once while pnpm installs gets that out of the way.
   if [ "$(uname)" = Darwin ]; then
-    echo '#import <AppKit/AppKit.h>' |
+    echo '#import <AppKit/AppKit.h>' | env ${tools:+"DEVELOPER_DIR=$tools"} \
       xcrun clang++ -x objective-c++ - -bundle -framework AppKit -o "$(mktemp)" &
   fi
   pnpm install --frozen-lockfile
@@ -50,7 +56,11 @@ fi
   ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron -e 0
 } &
 electron=$!
-node --run build
+# The two halves of the build script, side by side, which takes 1 to 3 s less (PLX-1905).
+node --run build:main &
+main=$!
+env ${tools:+"DEVELOPER_DIR=$tools"} node --run build:renderer
+wait "$main"
 wait "$electron" || node_modules/.bin/install-electron
 # Electron needs a display; a Linux runner has none.
 if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
