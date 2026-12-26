@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite-plus";
+import { defineConfig, type HtmlTagDescriptor, type Plugin } from "vite-plus";
 import type { PackUserConfig } from "vite-plus/pack";
 import { prepareVoice } from "./scripts/voice-assets.mjs";
 import {
@@ -76,9 +76,10 @@ const hostedOut = (name: HostedBuildName) =>
   );
 
 /**
- * The hosted build's pages: 0108's policy as their CSP meta tag, then, once the files are written,
- * hosted.html renamed index.html for the Worker, Subresource Integrity on both pages' tags from the
- * files as written, and the build failed by any of `buildProblems`.
+ * The hosted build's pages: 0108's policy as their CSP meta tag, and on guest.html a tag for the
+ * transcript's chunk, then, once the files are written, hosted.html renamed index.html for the
+ * Worker, Subresource Integrity on both pages' tags from the files as written, and the build failed
+ * by any of `buildProblems`.
  */
 function hostedPage(name: HostedBuildName): Plugin {
   const build = HOSTED_BUILDS[name];
@@ -86,13 +87,35 @@ function hostedPage(name: HostedBuildName): Plugin {
   const modules: string[] = [];
   return {
     name: "parallax-hosted",
-    transformIndexHtml: () => [
-      {
-        tag: "meta",
-        attrs: { "http-equiv": "Content-Security-Policy", content: hostedCsp(build) },
-        injectTo: "head-prepend",
-      },
-    ],
+    transformIndexHtml(_html, { filename, bundle }) {
+      const tags: HtmlTagDescriptor[] = [
+        {
+          tag: "meta",
+          attrs: { "http-equiv": "Content-Security-Policy", content: hostedCsp(build) },
+          injectTo: "head-prepend",
+        },
+      ];
+      if (!bundle || path.basename(filename) !== "guest.html") return tags;
+      // GuestPage.tsx loads the transcript's chunk once Open shows. The tag starts its download
+      // early, behind what Open needs, and holds its hash, which GuestPage waits on.
+      const chat = Object.values(bundle).find(
+        (file) =>
+          file.type === "chunk" &&
+          file.moduleIds.some((id) => /[\\/]renderer[\\/]AgentChat\.tsx$/.test(id)),
+      );
+      if (!chat) this.error("no chunk holds AgentChat.tsx, which guest.html preloads");
+      tags.push({
+        tag: "link",
+        attrs: {
+          rel: "modulepreload",
+          fetchpriority: "low",
+          crossorigin: true,
+          href: `/${chat.fileName}`,
+        },
+        injectTo: "head",
+      });
+      return tags;
+    },
     generateBundle(_, bundle) {
       for (const file of Object.values(bundle))
         if (file.type === "chunk") modules.push(...file.moduleIds);
