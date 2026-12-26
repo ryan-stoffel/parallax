@@ -92,6 +92,19 @@ export function servePids(dataDir: string): number[] {
 }
 
 /**
+ * Closes the notices on screen, as a person would. One left alone stays 8 s over the window's top
+ * right, and a click on what's under it waits for it to go (PLX-1882).
+ */
+export async function closeNotices(page: Page) {
+  const notices = page.getByRole("region", { name: "Notifications", exact: true });
+  const close = notices.getByRole("button", { name: "Close" });
+  // One can go by itself between looking and clicking.
+  await expect(async () => {
+    while (await close.count()) await close.first().click({ timeout: 1000 });
+  }).toPass();
+}
+
+/**
  * Opens a thread from its sidebar row, found by its text. A working thread's row waits in the
  * Working drawer, folded until opened (0075), and it can finish between looking and clicking,
  * moving its row, so the pair is retried. The click lands at the row's left edge, since a short
@@ -99,8 +112,11 @@ export function servePids(dataDir: string): number[] {
  */
 export async function openThread(page: Page, text: RegExp) {
   const row = page.locator("#sidebar li[data-kind='thread'] > button").filter({ hasText: text });
+  const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
   await expect(async () => {
-    const working = page.locator("#sidebar details").filter({ hasText: /^Working/ });
+    // Right after a reload neither is there yet. Clicking the row then waits 2 s for nothing if it's
+    // in the drawer, whose rows only render once it's open (PLX-1882).
+    await row.or(working).first().waitFor({ timeout: 2000 });
     if ((await working.count()) && (await working.getAttribute("open")) === null)
       await working.locator("summary").click();
     await row.first().click({ position: { x: 8, y: 8 }, timeout: 2000 });

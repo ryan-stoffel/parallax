@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 
 import { UPDATE_NOTICE_MS } from "../src/protocol/updateNotice";
 import { uuidv7 } from "../src/renderer/uuidv7";
@@ -20,7 +20,7 @@ import { close, launch, openThread, plxd, printFailure, servePids, type Launched
 
 // A real `host/update` of a fake-backend plxd, from a local releases folder (PLX-1418): plxd tells
 // its connections, installs, and restarts into the new binary, while the app stays open.
-test.skip(process.platform === "win32", "swaps PLXD_PATH for /usr/bin/false");
+test.skip(process.platform === "win32", "swaps PLXD_PATH for a shell script");
 
 const OLD = "2611.10000.10000-nightly";
 const NEW = "2611.20000.10000-nightly";
@@ -160,23 +160,54 @@ test("a real update restart shows Updating, raises no notice, and comes back on 
   expect(await told).toEqual(["answer", "answer", "host/updating"]);
 });
 
+/**
+ * Lets `endNotice` end the notice main's `UpdateNotice` starts next, so no test sits through a real
+ * minute (PLX-1882). It only keeps what that timer runs. connection.test.ts checks the minute.
+ */
+const catchNotice = (app: ElectronApplication) =>
+  app.evaluate((_, length) => {
+    const { setTimeout } = globalThis;
+    const main = globalThis as unknown as { setTimeout: unknown; endNotice?: () => void };
+    main.setTimeout = (run: () => void, ms?: number, ...args: []) => {
+      const timer = setTimeout(run, ms, ...args);
+      if (ms === length)
+        main.endNotice = () => {
+          clearTimeout(timer);
+          run();
+        };
+      return timer;
+    };
+  }, UPDATE_NOTICE_MS);
+
+const endNotice = (app: ElectronApplication) =>
+  app.evaluate(() => (globalThis as unknown as { endNotice: () => void }).endNotice());
+
 test("a plxd not back within the notice shows the real state, and its notice", async () => {
-  test.setTimeout(UPDATE_NOTICE_MS + 60_000);
   const { program, bin } = setUp();
   launched = await launch("agent.json", bin, undefined, undefined, false, undefined, program);
   const { app, page, dataDir } = launched;
   await openAndWatch(page);
 
-  // `attach` fails each try, so to this app plxd never comes back.
-  await app.evaluate(() => void (process.env["PLXD_PATH"] = "/usr/bin/false"));
+  // `attach` fails each try, so to this app plxd never comes back. Each try leaves a dot.
+  const broken = path.join(bin, "broken-plxd");
+  const tries = path.join(bin, "tries");
+  writeFileSync(tries, "");
+  writeFileSync(broken, `#!/bin/sh\nprintf . >>"${tries}"\nexit 1\n`, { mode: 0o755 });
+  await app.evaluate((_, path) => void (process.env["PLXD_PATH"] = path), broken);
+  await catchNotice(app);
   void updateFromAnotherClient(program, dataDir);
   const updating = page.getByRole("status").filter({ hasText: "Updating…" });
   await expect(updating).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Lost connection to")).toHaveCount(0);
 
-  await expect(page.getByText("Lost connection to")).toBeVisible({
-    timeout: UPDATE_NOTICE_MS + 5_000,
-  });
+  // Through two failed tries, no frame says anything else.
+  await expect.poll(() => readFileSync(tries, "utf8").length).toBeGreaterThanOrEqual(2);
+  await expect(updating).toBeVisible();
+  for (const word of ["Reconnecting", "Disconnected", "Connecting", "Lost connection"])
+    expect(await seen(page)).not.toContain(word);
+
+  await endNotice(app);
+  await expect(page.getByText("Lost connection to")).toBeVisible();
   await expect(updating).toHaveCount(0);
   await expect(
     page.getByRole("status").filter({ hasText: /Reconnecting|Connecting/ }),
