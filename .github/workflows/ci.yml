@@ -1055,13 +1055,13 @@ jobs:
         run: python3 scripts/bench/load.py "$PLXD_PATH" --threads 30 --out load.json
 
       - name: Run the load harness with filtered subscriptions
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.PLXD_PATH != '' }}
         run: |
           python3 scripts/bench/load.py "$PLXD_PATH" --threads 30 --filtered \
             --out load-filtered.json
 
       - name: Run the load harness with the orchestration subscriptions
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.PLXD_PATH != '' }}
         run: |
           python3 scripts/bench/load.py "$PLXD_PATH" --threads 30 --orchestration \
             --out load-orchestration.json
