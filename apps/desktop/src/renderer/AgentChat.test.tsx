@@ -30,6 +30,7 @@ import { ThreadLinksContext } from "./threadContext";
 import { emptyThreads, type ThreadsState } from "./threads";
 import type { Item } from "./transcript";
 import { fakeWatch } from "./fakeWatch";
+import { useAgentRun } from "./useAgentRun";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // A web link asks main for its site's icon, which these tests have none of.
@@ -451,7 +452,11 @@ function watchedBridge() {
 test("opens from the thread's snapshot, appends its events, and a fresh snapshot rebuilds it", async () => {
   const { watch, stop, snapshot, emit } = watchedBridge();
   await renderChat();
-  expect(watch).toHaveBeenCalledWith("local", { threadId: runId }, expect.any(Function));
+  expect(watch).toHaveBeenCalledWith(
+    "local",
+    { threadId: runId, chat: true },
+    expect.any(Function),
+  );
   await snapshot(logged.slice(0, 2));
   expect(transcriptText()).toContain("Add a README");
 
@@ -472,6 +477,53 @@ test("opens from the thread's snapshot, appends its events, and a fresh snapshot
   expect(transcriptText()).toContain("I'll add a README and note the build steps");
   expect(watch).toHaveBeenCalledTimes(1);
 });
+
+test("the mobile hook keeps standard history pages when queue edits add no rows", async () => {
+  const { request, snapshot } = watchedBridge();
+  function Mobile() {
+    useAgentRun("local", runId, true);
+    return null;
+  }
+  render(<Mobile />);
+  await snapshot(
+    [{ seq: 10, time: "", event: { kind: "queue.updated", runId, messages: [] } }],
+    true,
+  );
+  expect(request).toHaveBeenCalledWith("local", "orchestration/threadHistory", {
+    threadId: runId,
+    before: 10,
+  });
+});
+
+test.each(["raw", "compacted"] as const)(
+  "chat acknowledges a covering rewrite only when the held output is compacted (%s)",
+  async (kind) => {
+    const { request, snapshot } = watchedBridge();
+    await renderChat();
+    await snapshot(
+      [
+        { seq: 10, time: "", event: { kind: "queue.updated", runId, messages: [] } },
+        {
+          seq: 11,
+          time: "",
+          event: {
+            kind: "agent.output",
+            runId,
+            items: [],
+            ...(kind === "compacted" && { compacted: { from: 8 } }),
+          },
+        },
+      ],
+      true,
+    );
+    expect(request).toHaveBeenCalledWith("local", "orchestration/threadHistory", {
+      threadId: runId,
+      before: 10,
+      chat: true,
+      ...(kind === "compacted" && { knownCompacted: 11 }),
+    });
+  },
+);
 
 test("the box keeps its focus as the transcript arrives under it (PLX-1051)", async () => {
   const { snapshot } = watchedBridge();
@@ -544,6 +596,16 @@ test.each(["live", "snapshot"] as const)(
       await emit(reverted);
     }
     await settle();
+    if (mode === "live")
+      expect(request).toHaveBeenCalledWith("local", "orchestration/threadRuns", {
+        threadId: runId,
+        chat: true,
+      });
+    expect(request).toHaveBeenCalledWith("local", "orchestration/threadHistory", {
+      threadId: runId,
+      before: expect.any(Number),
+      chat: true,
+    });
     expect(transcriptText()).toContain("Keep this message");
     expect(transcriptText()).not.toContain("Undone output");
     expect(transcriptText()).not.toContain("Undo this message");

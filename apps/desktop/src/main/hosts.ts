@@ -470,9 +470,13 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:watch", (event, hostId: unknown, key: unknown, params: unknown) => {
     if (typeof key !== "string") throw new Error("invalid subscription key");
     if (!isObject(params)) throw new Error("params must be an object");
-    const { shell, threadId } = params;
+    const { shell, threadId, chat } = params;
     const watched: WatchParams | undefined =
-      shell === true ? { shell } : typeof threadId === "string" ? { threadId } : undefined;
+      shell === true
+        ? { shell }
+        : typeof threadId === "string"
+          ? { threadId, ...(chat === true && { chat }) }
+          : undefined;
     if (!watched) throw new Error("params must be {shell: true} or {threadId}");
     const host = connection(hostId);
     const sender = event.sender;

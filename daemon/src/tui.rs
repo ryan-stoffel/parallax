@@ -806,6 +806,7 @@ impl App {
         self.close().await;
         let subscribed = self
             .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+                chat: false,
                 thread_id: run,
                 after_seq: None,
             })

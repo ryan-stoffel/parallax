@@ -560,7 +560,7 @@ export class WebHost {
       watch.listener({ type: "snapshot", snapshot });
     };
     if ("threadId" in watch.params) {
-      const params = { threadId: watch.params.threadId, ...after };
+      const params = { ...watch.params, ...after };
       this.send("orchestration/subscribeThread", params, answered);
     } else this.send("orchestration/subscribeShell", after, answered);
   }

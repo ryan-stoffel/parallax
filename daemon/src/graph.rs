@@ -723,6 +723,46 @@ pub(crate) fn runs(db: &Store, thread: Uuid) -> Result<Vec<ThreadRun>, ErrorObje
         .collect())
 }
 
+/// Chat already gets the transcript as events. It reads runs only for the queue and the
+/// changed-file cards, including those on older pages. Other callers need the full graph.
+pub(crate) fn listed_runs(
+    db: &Store,
+    thread: Uuid,
+    chat: bool,
+) -> Result<Vec<ThreadRun>, ErrorObject> {
+    let mut runs = runs(db, thread)?;
+    if chat {
+        runs.retain_mut(|run| {
+            if run.status == ThreadRunStatus::Queued {
+                return true;
+            }
+            if run.status == ThreadRunStatus::RolledBack
+                || !run
+                    .checkpoint
+                    .as_ref()
+                    .is_some_and(|c| c.status == CheckpointStatus::Ready && !c.files.is_empty())
+            {
+                return false;
+            }
+            // A first turn without its own text maps to the thread's initial prompt.
+            if run.ordinal != Some(1) {
+                run.text = None;
+            }
+            run.images = 0;
+            run.threads.clear();
+            run.from = None;
+            run.wake = false;
+            run.attempt = None;
+            run.started_at = None;
+            run.completed_at = None;
+            run.cursor = None;
+            run.session_id = None;
+            true
+        });
+    }
+    Ok(runs)
+}
+
 /// The permission requests thread `thread`, or every thread, waits on, oldest first.
 pub(crate) fn requests(db: &Store, thread: Option<Uuid>) -> Result<Vec<LoggedEvent>, ErrorObject> {
     Ok(db

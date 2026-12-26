@@ -395,7 +395,7 @@ async fn events_before(
     let log = Arc::clone(&context.daemon.log);
     let (seq, (entries, more)) = tokio::task::spawn_blocking(move || {
         let seq = log.head();
-        log.run_events_before(run_id, before, limit, MAX_EVENTS_PAGE_BYTES)
+        log.run_events_before(run_id, before, limit, MAX_EVENTS_PAGE_BYTES, None)
             .map(|page| (seq, page))
     })
     .await
