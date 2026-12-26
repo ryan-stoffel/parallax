@@ -6,7 +6,7 @@ use parallax_protocol::{PrAction, PrDiffSide, PrMergeMethod, PrReviewEvent, PrWr
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::{BUDGET, Failed, GAP, QUEUE_WAIT, act_args, commands, paced, refusal};
+use super::{BUDGET, Failed, GAP, QUEUE_WAIT, act_args, commands, paced, passing, refusal};
 use crate::pr_media::{Limit, limit};
 use crate::worktree::PrError;
 
@@ -456,4 +456,17 @@ fn a_null_thread_is_a_refusal() {
     let taken = r#"{"data":{"addPullRequestReviewThread":{"thread":{"id":"PRRT_1"}}}}"#;
     assert!(refusal(taken).is_none());
     assert!(refusal("").is_none());
+}
+
+/// A merge GitHub refused because the base moved is tried again, and any other refusal is final.
+#[test]
+fn a_merge_that_raced_another_is_tried_again() {
+    let failed = |why: &str| format!("`gh pr merge` failed: GraphQL: {why} (mergePullRequest)");
+    assert!(passing(&failed(
+        "Base branch was modified. Review and try the merge again."
+    )));
+    assert!(passing(&failed(
+        "Head branch was modified. Review and try the merge again."
+    )));
+    assert!(!passing(&failed("Pull Request is not mergeable")));
 }

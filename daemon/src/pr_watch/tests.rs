@@ -2,10 +2,12 @@ use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
+use tokio_util::sync::CancellationToken;
 
 use super::{
-    Change, Check, CheckState, Detail, Merging, Remark, Watch, Watches, blockers,
-    compare_may_be_why, evaluate, judged, message, parse, try_merge, verdict, viewed,
+    Change, Check, CheckState, Detail, Merging, Rechecks, Remark, Target, Watch, Watches, blockers,
+    compare_may_be_why, evaluate, hold_passed, judged, message, parse, still_asked, verdict,
+    viewed,
 };
 use crate::pr_write::Refusal;
 use crate::worktree::PrError;
@@ -430,6 +432,21 @@ fn a_field_github_cant_answer_leaves_the_rest_of_the_read() {
     assert!(error.to_string().contains("Could not resolve"), "{error}");
 }
 
+/// [`super::try_merge`] in a sweep of its own that nothing stops.
+async fn try_merge<Fetch, Merge>(
+    url: &str,
+    shared: &Detail,
+    fetch: impl Fn() -> Fetch,
+    merge: impl FnOnce(String) -> Merge,
+) -> Merging
+where
+    Fetch: Future<Output = Result<Detail, PrError>>,
+    Merge: Future<Output = Result<(), Refusal>>,
+{
+    let stop = CancellationToken::new();
+    super::try_merge(url, shared, &mut Rechecks::new(&stop), fetch, merge).await
+}
+
 #[tokio::test]
 async fn merge_when_ready_waits_for_green() {
     let url = "https://github.com/me/app/pull/1";
@@ -593,6 +610,174 @@ fn read_twice(
             then.clone()
         }))
     }
+}
+
+/// A green pull request, and the same one while GitHub works out whether it can merge.
+fn green_and_undecided() -> (Detail, Detail) {
+    let checks = vec![check("lint", CheckState::Passed, true)];
+    let green = Detail {
+        merge_state: "CLEAN".to_owned(),
+        ..open(checks, Vec::new(), "MERGEABLE")
+    };
+    let undecided = Detail {
+        mergeable: "UNKNOWN".to_owned(),
+        merge_state: "UNKNOWN".to_owned(),
+        ..green.clone()
+    };
+    (green, undecided)
+}
+
+/// Runs a merge from `shared` whose fresh reads are `then`, the last one ever after. Returns what
+/// became of it, how long it took, its fresh reads, and the heads it merged.
+async fn merge_from(
+    rechecks: &mut Rechecks<'_>,
+    shared: &Detail,
+    then: &[&Detail],
+) -> (Merging, Duration, usize, Vec<String>) {
+    let reads = Cell::new(0);
+    let merges = RefCell::new(Vec::new());
+    let fetch = || {
+        let detail = then[reads.get().min(then.len() - 1)].clone();
+        reads.set(reads.get() + 1);
+        std::future::ready(Ok(detail))
+    };
+    let merge = |head: String| {
+        merges.borrow_mut().push(head);
+        std::future::ready(Ok(()))
+    };
+    let url = "https://github.com/me/app/pull/1";
+    let start = tokio::time::Instant::now();
+    let done = super::try_merge(url, shared, rechecks, fetch, merge).await;
+    (done, start.elapsed(), reads.get(), merges.take())
+}
+
+/// PLX-1888: after a merge moves the base, GitHub needs a few seconds to say whether the next pull
+/// request still merges, so the same pass reads it again instead of leaving it to the next one.
+#[tokio::test(start_paused = true)]
+async fn a_merge_waits_a_few_seconds_for_github_to_decide() {
+    let secs = Duration::from_secs;
+    let stop = CancellationToken::new();
+    let mut rechecks = Rechecks::new(&stop);
+    let (green, undecided) = green_and_undecided();
+    let head = "abc1234def".to_owned();
+    let merged = |took, reads| {
+        (
+            Merging::Merged(head.clone()),
+            took,
+            reads,
+            vec![head.clone()],
+        )
+    };
+
+    // Undecided in the shared read, then in a fresh one: only a fresh, clean read merges.
+    let done = merge_from(&mut rechecks, &undecided, &[&undecided, &green]).await;
+    assert_eq!(done, merged(secs(6), 2));
+    let done = merge_from(&mut rechecks, &green, &[&undecided, &green]).await;
+    assert_eq!(done, merged(secs(3), 2));
+
+    // Something else holds it: at once when known already, or once GitHub decides.
+    let waiting = |reason: &str| Merging::Waiting(vec![reason.to_owned()]);
+    let conflicting = Detail {
+        mergeable: "CONFLICTING".to_owned(),
+        ..undecided.clone()
+    };
+    let done = merge_from(&mut rechecks, &conflicting, &[&green]).await;
+    let conflicts = waiting("it conflicts with develop");
+    assert_eq!(done, (conflicts, secs(0), 0, Vec::new()));
+    let behind = Detail {
+        merge_state: "BEHIND".to_owned(),
+        ..green.clone()
+    };
+    let done = merge_from(&mut rechecks, &undecided, &[&behind]).await;
+    let outdated = waiting("develop requires it to be up to date");
+    assert_eq!(done, (outdated, secs(3), 1, Vec::new()));
+
+    // Three more reads at most, and then nothing waits for the rest of the sweep.
+    let done = merge_from(&mut rechecks, &undecided, &[&undecided]).await;
+    assert_eq!(done, (Merging::Deciding, secs(9), 3, Vec::new()));
+    let done = merge_from(&mut rechecks, &undecided, &[&green]).await;
+    assert_eq!(done, (Merging::Deciding, secs(0), 0, Vec::new()));
+    let done = merge_from(&mut rechecks, &green, &[&green]).await;
+    assert_eq!(done, merged(secs(0), 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_ends_the_wait_for_github_to_decide() {
+    let stop = CancellationToken::new();
+    let mut rechecks = Rechecks::new(&stop);
+    let (green, undecided) = green_and_undecided();
+    let shutdown = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        stop.cancel();
+    };
+    let then = [&green];
+    let (done, ()) = tokio::join!(merge_from(&mut rechecks, &undecided, &then), shutdown);
+    assert_eq!(
+        done,
+        (Merging::Deciding, Duration::from_secs(1), 0, Vec::new())
+    );
+}
+
+/// While GitHub is undecided, passed checks wake nobody and are told by a later pass, unless they
+/// were told before.
+#[test]
+fn passed_checks_are_told_once_github_decides() {
+    let (green, undecided) = green_and_undecided();
+    let watch = seen(&[check("lint", CheckState::Pending, true)]);
+    let mut held = evaluate(&watch, &undecided);
+    assert_eq!(held.changes.len(), 1);
+    hold_passed(&mut held);
+    assert!(held.changes.is_empty(), "{:?}", held.changes);
+    let told = evaluate(&held.next, &green);
+    let passed = Change::ChecksPassed {
+        count: 1,
+        required: true,
+    };
+    assert_eq!(told.changes, [passed]);
+
+    let mut again = evaluate(&told.next, &undecided);
+    hold_passed(&mut again);
+    let after = evaluate(&again.next, &green);
+    assert!(after.changes.is_empty(), "told already");
+}
+
+/// An unwatch, or another `merge_when_ready`, since the pass read the watch stops its merge.
+#[tokio::test]
+async fn a_watch_that_ended_or_changed_during_a_pass_isnt_merged() {
+    use crate::agents::orchestrator::tests::orchestrator;
+
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = crate::server::Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+    let (_, run) = orchestrator(&daemon, Some("/src/app")).await;
+    let url = "https://github.com/o/r/pull/1";
+    let asks = |method| Watch {
+        merge: Some(method),
+        ..Watch::new(start())
+    };
+    let target = Target {
+        run: run.into(),
+        watch: asks(PrMergeMethod::Squash),
+        ended: false,
+    };
+    for (method, asked) in [
+        (PrMergeMethod::Squash, true),
+        (PrMergeMethod::Rebase, false),
+    ] {
+        let payload = serde_json::to_string(&asks(method)).unwrap();
+        crate::threads::store(&daemon, move |db| {
+            db.put_pr_watch(run.into(), url, &payload)
+                .map_err(|e| crate::store::store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert_eq!(still_asked(&daemon, url, &target).await, asked);
+    }
+    let unwatched = parallax_protocol::PrViewParams {
+        run_id: run,
+        url: url.to_owned(),
+    };
+    super::unwatch(&daemon, unwatched).await.unwrap();
+    assert!(!still_asked(&daemon, url, &target).await);
 }
 
 /// Jobs behind `needs:` aren't checks until they start, so after the first wave every listed
