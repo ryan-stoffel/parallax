@@ -1181,30 +1181,37 @@ jobs:
           fi
 
       # A cache is found only by the path, key, and enableCrossOsArchive it was saved with. If one
-      # differed, every PR would build its own plxd and none would fail. If an artifact's name did, a
-      # PR that reuses develop's plxd would pass and the next one that builds its own would fail
-      # (PLX-1905).
+      # differed, every PR would build its own plxd and none would fail. Two other mistakes would pass
+      # on the PR that makes them and fail a later one: an artifact under another name or in another
+      # folder, and a job that gets only develop's plxd or only the PR's own (PLX-1905).
       - name: Require the same names for each OS's plxd
         run: |
           differ=$(yq -o=json '.jobs' .github/workflows/ci.yml .github/workflows/rust-cache.yml | jq -s '
             . as [$ci, $develop] | $ci.plxd.strategy.matrix.os as $oses
             | def filled($os): gsub("\\$\\{\\{ *(matrix\\.os|env\\.PLXD_OS) *\\}\\}"; $os) | gsub("\\$\\{\\{[^}]*key *\\}\\}"; "KEY");
-              def given($action): .steps[] | select(.uses // "" | startswith($action)) | .with;
+              def given($action): .steps[]? | select(.uses // "" | startswith($action)) | .with;
               def cached($os): given("actions/cache") | select(.path | startswith("saved-plxd/"))
                 | "\(.path) as \(.key), enableCrossOsArchive: \(.enableCrossOsArchive)" | filled($os);
+              def downloaded($os): given("actions/download-artifact")
+                | select((.path // "" | startswith("saved-plxd/")) or (.name // .pattern // "" | startswith("plxd-")))
+                | "\(.name // .pattern) into \(.path)" | filled($os);
               {
                 "rust-cache.yml saves": [$develop.plxd | cached($oses[])],
                 "changes looks for": [$ci.changes | cached("")],
                 "the jobs restore": [$ci | del(.changes)[] | cached($oses[])]
               }, {
-                "the plxd job uploads": [$ci.plxd | given("actions/upload-artifact") | .name | filled($oses[])],
-                "the jobs download": [$ci[] | given("actions/download-artifact")
-                  | select(.path // "" | startswith("saved-plxd/")) | .name | filled($oses[])]
+                "the plxd job uploads": [$oses[] as $os | $ci.plxd | given("actions/upload-artifact")
+                  | select(.path // "" | startswith("target/debug/plxd"))
+                  | "\(.name) into saved-plxd/\($os)" | filled($os)],
+                "the jobs download": [$ci[] | downloaded($oses[])]
+              }, {
+                "jobs that restore plxd": [$ci | del(.changes) | to_entries[] | select([.value | cached("")] != []) | .key],
+                "jobs that download plxd": [$ci | to_entries[] | select([.value | downloaded("")] != []) | .key]
               }
             | map_values(unique) | select(any(. == []) or (map(.) | unique | length > 1))')
           if [ -n "$differ" ]; then
             echo "$differ"
-            echo "::error file=.github/workflows/ci.yml::ci.yml and rust-cache.yml must use the same names for each OS's plxd, or PRs stop finding it. This step's log lists the ones that differ."
+            echo "::error file=.github/workflows/ci.yml::A job that uses plxd must take all three shared steps, *restore-plxd, *download-plxd, and *check-plxd, and their names must match what rust-cache.yml saves and the plxd job uploads. Otherwise some PRs can't find plxd. This step's log lists what differs."
             exit 1
           fi
 
