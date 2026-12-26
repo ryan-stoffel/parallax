@@ -10,6 +10,7 @@ import type {
   GuestLink,
   LogId,
   ShellSnapshot,
+  SubscribeThreadParams,
   ThreadSnapshot,
   ParallaxRequests,
   ProviderKind,
@@ -347,7 +348,7 @@ export interface ParallaxBridge {
   ): () => void;
   watch(
     hostId: string,
-    params: { threadId: string },
+    params: ThreadWatchParams,
     listener: (message: WatchMessage<ThreadSnapshot>) => void,
   ): () => void;
   /** A host's connection state now. Rejects for an unknown host id, as `retry` does. */
@@ -1026,8 +1027,10 @@ export type HostResponse<R> = { result: R; logId: LogId } | { error: RpcError };
 /** `events/subscribe`'s params, plus the `logId` of the response `after` came from. */
 export type SubscribeParams = EventsSubscribeParams & { logId: LogId };
 
+type ThreadWatchParams = Pick<SubscribeThreadParams, "threadId" | "chat">;
+
 /** What `watch` follows: a host's shell, or one thread. */
-export type WatchParams = { shell: true } | { threadId: string };
+export type WatchParams = { shell: true } | ThreadWatchParams;
 
 export type WatchMessage<S = ShellSnapshot | ThreadSnapshot> =
   /** Where it stands now. It replaces anything shown before. */

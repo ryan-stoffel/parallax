@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The phone app on an Android emulator (PLX-1370), run by scripts/ci/android-e2e once the debug APK
-// is built and an emulator is up. It starts two fake-backend plxds, Parallax Relay under `wrangler
+// The phone app on an Android emulator (PLX-1370), run by scripts/ci/android-e2e once the APKs are
+// built and an emulator is up. It starts two fake-backend plxds, Parallax Relay under `wrangler
 // dev`, and a stand-in for Clerk, all on this machine, which the emulator reaches at 10.0.2.2. Then:
 //
 // - pinned-tls's tests run on the emulator, against both a stand-in and a real plxd.
@@ -10,9 +10,9 @@
 //   `relay-box`'s code, and each computer must report the phone's session.
 //
 // A failure in the tests fails this. A failure in the app's drive leaves ui-drive-failed.txt instead,
-// which the CI job reports without blocking a merge. Screenshots, and logcat on a failure, go in
-// ANDROID_E2E_OUT.
-import { execFileSync, spawn } from "node:child_process";
+// which the CI job reports without blocking a merge. Screenshots, the tests' own output, and logcat
+// on a failure, go in ANDROID_E2E_OUT.
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -21,6 +21,7 @@ import { tmpdir, networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const mobile = dirname(dirname(fileURLToPath(import.meta.url)));
 const relayDir = join(mobile, "../../relay");
@@ -112,9 +113,42 @@ const clerk = createServer((request, response) => {
 await new Promise((resolve) => clerk.listen(clerkPort, "127.0.0.1", resolve));
 cleanups.push(() => clerk.close());
 
-// --- Parallax Relay under `wrangler dev`, as relay/scripts/e2e.mjs runs it, trusting that key.
+// --- Metro, on a bundle naming the stand-ins. It starts here, and makes that bundle while the pin
+// tests run, as the app would wait half a minute for it (PLX-1819). At the lowest priority, so it
+// takes only what the emulator leaves.
 
 const relayPort = await freePort();
+const metro = spawn("nice", ["-n", "19", "pnpm", "exec", "expo", "start", "--port", "8081"], {
+  cwd: mobile,
+  stdio: "inherit",
+  detached: true,
+  env: {
+    ...process.env,
+    CI: "1",
+    EXPO_NO_TELEMETRY: "1",
+    EXPO_PUBLIC_RELAY_URL: `http://${RUNNER}:${relayPort}`,
+    EXPO_PUBLIC_CLERK_API: `http://${RUNNER}:${clerkPort}`,
+  },
+});
+cleanups.push(() => process.kill(-metro.pid, "SIGTERM"));
+const bundle = (async () => {
+  await until("Metro", async () => {
+    const answer = await fetch("http://127.0.0.1:8081/status", { signal: AbortSignal.timeout(5000) }).catch(() => null);
+    return (await answer?.text())?.includes("packager-status:running");
+  }, 120_000);
+  // What the app will ask for: React Native's DevServerHelper writes this query.
+  const answer = await fetch(
+    `http://127.0.0.1:8081/.expo/.virtual-metro-entry.bundle?platform=android&dev=true&lazy=true&minify=false&app=${APP}&modulesOnly=false&runModule=true`,
+    { signal: AbortSignal.timeout(5 * 60_000) },
+  );
+  const body = await answer.text();
+  if (!answer.ok) throw new Error(`Metro couldn't bundle the app: ${body.slice(0, 2000)}`);
+  log("the app's bundle is ready");
+})();
+bundle.catch(() => {}); // The app's drive waits for it, and reports this then.
+
+// --- Parallax Relay under `wrangler dev`, as relay/scripts/e2e.mjs runs it, trusting that key.
+
 const envFile = join(scratch, ".env");
 writeFileSync(envFile, `CLERK_ISSUER=${issuer}\nCLERK_JWKS='${JSON.stringify(jwks)}'\n`);
 const wrangler = spawn(
@@ -192,21 +226,32 @@ async function computer(name, relay) {
 
 // --- Driving the emulator.
 
-/** Runs a Gradle task, without blocking this process, whose connections to plxd need their heartbeats. */
-function gradle(...args) {
-  log(`gradle ${args[0]}`);
-  return new Promise((resolve, reject) => {
-    const run = spawn("./gradlew", ["--console=plain", "-PreactNativeArchitectures=x86_64", ...args], {
-      cwd: join(mobile, "android"),
-      stdio: "inherit",
-    });
-    const limit = setTimeout(() => run.kill("SIGKILL"), 10 * 60_000);
-    run.on("exit", (code, signal) => {
-      clearTimeout(limit);
-      if (code === 0) resolve();
-      else reject(new Error(`gradle ${args[0]} ended with ${code ?? signal}`));
-    });
-  });
+/**
+ * Runs pinned-tls's tests on the emulator, from the APK android-build made, with `values` as their
+ * arguments. Anything but every test passing fails this: a skipped one never reached plxd. It doesn't
+ * block this process, whose connections to plxd need their heartbeats.
+ */
+async function pinTests(values) {
+  const built = "modules/pinned-tls/android/build/outputs/apk/androidTest/debug/pinned-tls-debug-androidTest.apk";
+  log("installing pinned-tls's tests");
+  adbWithin(3 * 60_000, "install", "-r", "-t", join(mobile, built));
+  log("running pinned-tls's tests");
+  const { stdout = "" } = await promisify(execFile)(
+    "adb",
+    ["shell", "am", "instrument", "-w", "-r",
+      ...Object.entries(values).flatMap(([name, value]) => ["-e", name, String(value)]),
+      "dev.parallax.pinnedtls.test/androidx.test.runner.AndroidJUnitRunner"],
+    { timeout: 5 * 60_000, killSignal: "SIGKILL", maxBuffer: 64 << 20 },
+  ).catch((e) => e); // Out of time or ended early, it has what the tests said until then.
+  writeFileSync(join(out, "pin-tests.txt"), stdout);
+  const total = Number(stdout.match(/^INSTRUMENTATION_STATUS: numtests=(\d+)/m)?.[1] ?? 0);
+  const passed = stdout.match(/^INSTRUMENTATION_STATUS_CODE: 0$/gm)?.length ?? 0;
+  const finished = /^INSTRUMENTATION_CODE: -1$/m.test(stdout);
+  if (total === 0 || passed !== total || !finished) {
+    const result = stdout.slice(Math.max(0, stdout.indexOf("INSTRUMENTATION_RESULT")));
+    throw new Error(`${passed} of pinned-tls's ${total} tests passed on the emulator. All they said is in pin-tests.txt.\n${result}`);
+  }
+  log(`all ${total} of pinned-tls's tests passed on the emulator`);
 }
 
 /**
@@ -235,9 +280,9 @@ const shot = (name) => writeFileSync(join(out, `${name}.png`), adb("exec-out", "
 /**
  * Waits for an element whose label is `wanted` or matches it, and returns it, tapping any of
  * `dismiss` it sees meanwhile. With `field`, only a text field counts, as a dialog's title can share
- * its field's label.
+ * its field's label. With `toast`, it closes a warning toast first, once.
  */
-async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [], field = false } = {}) {
+async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [], field = false, toast = false } = {}) {
   const matches = (element) =>
     (!field || element.field) &&
     [element.label, element.description].some((label) =>
@@ -251,6 +296,10 @@ async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [], field = false
     try {
       last = screen();
       problem = undefined;
+      if (toast && closeToast(last)) {
+        toast = false;
+        continue;
+      }
       const found = last.find(matches);
       if (found) return found;
       // A busy emulator can leave a system "isn't responding" dialog over everything. Wait leaves another
@@ -287,18 +336,19 @@ function readScreen() {
 }
 
 /**
- * Closes a debug build's warning toast, whose body opens the debugger and which covers the bottom of
- * the screen. Its close button is a square at its right end.
+ * Closes a debug build's warning toast if `elements` has one, whose body opens the debugger and which
+ * covers the bottom of the screen. Its close button is a square at its right end.
  */
-function closeToast() {
-  const toast = readScreen().find((element) => element.label.endsWith("Open debugger to view warnings."));
+function closeToast(elements) {
+  const toast = elements.find((element) => element.label.endsWith("Open debugger to view warnings."));
   if (toast)
     adb("shell", "input", "tap", String(toast.right - (toast.height >> 1)), String(toast.y));
+  return Boolean(toast);
 }
 
+/** Taps an element, off the same read of the screen that finds it, as each takes the emulator 2 seconds. */
 async function tap(wanted, options) {
-  closeToast();
-  const { x, y } = await waitFor(wanted, options);
+  const { x, y } = await waitFor(wanted, { ...options, toast: true });
   log(`tapping ${wanted}`);
   adb("shell", "input", "tap", String(x), String(y));
 }
@@ -357,14 +407,12 @@ try {
   adb("shell", "settings", "put", "global", "hide_error_dialogs", "1");
 
   // The pin check on the emulator's own TLS, Conscrypt as a phone has, not the JVM's.
-  const argument = (name, value) => `-Pandroid.testInstrumentationRunnerArguments.${name}=${value}`;
-  await gradle(
-    ":pinned-tls:connectedDebugAndroidTest",
-    argument("hostId", relayBox.hostId),
-    argument("lanPort", relayBox.port),
-    argument("relayUrl", `ws://${RUNNER}:${relayPort}`),
-    argument("relayToken", mint()),
-  );
+  await pinTests({
+    hostId: relayBox.hostId,
+    lanPort: relayBox.port,
+    relayUrl: `ws://${RUNNER}:${relayPort}`,
+    relayToken: mint(),
+  });
 
   phase = "app";
   log("installing the app");
@@ -384,24 +432,8 @@ try {
     if (address?.family === "IPv4" && !address.internal)
       adb("shell", "iptables", "-A", "OUTPUT", "-d", address.address, "-j", "REJECT");
 
-  const metro = spawn("pnpm", ["exec", "expo", "start", "--port", "8081"], {
-    cwd: mobile,
-    stdio: "inherit",
-    detached: true,
-    env: {
-      ...process.env,
-      CI: "1",
-      EXPO_NO_TELEMETRY: "1",
-      EXPO_PUBLIC_RELAY_URL: `http://${RUNNER}:${relayPort}`,
-      EXPO_PUBLIC_CLERK_API: `http://${RUNNER}:${clerkPort}`,
-    },
-  });
-  cleanups.push(() => process.kill(-metro.pid, "SIGTERM"));
   // An app that starts before Metro answers looks for a bundle in its assets, and a debug APK has none.
-  await until("Metro", async () => {
-    const answer = await fetch("http://127.0.0.1:8081/status", { signal: AbortSignal.timeout(5000) }).catch(() => null);
-    return (await answer?.text())?.includes("packager-status:running");
-  }, 120_000);
+  await bundle;
 
   // The launcher can be stuck from a slow boot, with its dialog up from before the setting above.
   adb("shell", "am", "force-stop", "com.google.android.apps.nexuslauncher");

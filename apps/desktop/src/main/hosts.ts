@@ -4,7 +4,7 @@ import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_pro
 import { rmSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, networkInterfaces } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -47,6 +47,7 @@ import {
 } from "../preload/bridge";
 import { connectLink, guestLink } from "../preload/hostedClient";
 import { editRoutes, routeList, type RouteEdit } from "../preload/routeList";
+import { logLine } from "../protocol/connectionLog";
 import {
   accountId,
   coalesced,
@@ -68,6 +69,8 @@ import {
   NoticeWatch,
   outageOf,
   relayOffline,
+  RelayRest,
+  Rest,
   tokenIssuer,
   tokenSubject,
   unionLists,
@@ -93,6 +96,7 @@ import {
   sshCommand,
   type ConnectionOptions,
 } from "./connection";
+import { writeConnectionLine } from "./connectionLogFile";
 import { closeDeviceStream, openDeviceStream, sendDeviceStream } from "./devices";
 import { HostUpdater } from "./hostUpdate";
 import { installPlxd } from "./installPlxd";
@@ -270,7 +274,11 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   );
   // Connect on or off, so a `plxd connect on|off` run outside the app is followed too, and an
   // installed service is kept current either way.
-  setInterval(() => void refreshConnect().then(keepServing), DISCOVERY_MS);
+  setInterval(() => {
+    void refreshConnect().then(keepServing);
+    lookAtAddresses();
+  }, DISCOVERY_MS);
+  addresses = ownAddresses();
   try {
     settings = readSettings(settingsFile());
   } catch (error) {
@@ -305,7 +313,7 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:connectNotice", () => connectNotice());
   ipcMain.handle("parallax:accountMove", () => moveState());
   ipcMain.handle("parallax:relayUsage", () => relayUsage);
-  ipcMain.on("parallax:network", () => void networkChanged());
+  ipcMain.on("parallax:network", (_event, event: unknown) => void networkChanged(event));
   app.on("browser-window-focus", () => lookAgain());
   ipcMain.handle("parallax:enterSetupCode", (_event, hostId: unknown, code: unknown) =>
     enterSetupCode(hostId, code),
@@ -464,9 +472,13 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:watch", (event, hostId: unknown, key: unknown, params: unknown) => {
     if (typeof key !== "string") throw new Error("invalid subscription key");
     if (!isObject(params)) throw new Error("params must be an object");
-    const { shell, threadId } = params;
+    const { shell, threadId, chat } = params;
     const watched: WatchParams | undefined =
-      shell === true ? { shell } : typeof threadId === "string" ? { threadId } : undefined;
+      shell === true
+        ? { shell }
+        : typeof threadId === "string"
+          ? { threadId, ...(chat === true && { chat }) }
+          : undefined;
     if (!watched) throw new Error("params must be {shell: true} or {threadId}");
     const host = connection(hostId);
     const sender = event.sender;
@@ -599,7 +611,10 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   });
 
   powerMonitor.on("resume", () => {
-    for (const each of connections.values()) each.heartbeat();
+    for (const each of connections.values()) {
+      each.heartbeat();
+      each.endRest();
+    }
   });
   app.on("will-quit", () => {
     for (const each of connections.values()) each.dispose();
@@ -978,7 +993,7 @@ function addConnection(
   command: () => string[] | undefined,
   options: Pick<
     ConnectionOptions,
-    "destination" | "device" | "lan" | "account" | "onRoute" | "env"
+    "destination" | "device" | "lan" | "account" | "onRoute" | "env" | "rest"
   > = {},
 ) {
   const { destination } = options;
@@ -1229,15 +1244,16 @@ export function setSshDestination(hostId: string, destination: string): string |
 }
 
 function addLanConnection({ fingerprint, name, routes }: SavedLan): void {
+  const rest = new RelayRest(() => routes);
   addConnection(
     lanHostId(fingerprint),
     () => {
       const plxd = localPlxd();
       return plxd === undefined
         ? undefined
-        : [plxd, "dial", "--remote", fingerprint, "--", ...routes];
+        : [plxd, "dial", "--remote", fingerprint, "--", ...rest.dial()];
     },
-    { lan: name, env: relayEnv },
+    { lan: name, env: relayEnv, rest },
   );
 }
 
@@ -1995,16 +2011,19 @@ function addAccountConnection(saved: SavedAccount): void {
     move: () => connections.get(id)?.reconnect(),
   });
   accountRoutes.set(id, routes);
+  // Here rather than in `Routes.dial`, which sign-ins share.
+  const rest = new RelayRest(() => routes.dial());
   addConnection(
     id,
     () => {
       const plxd = localPlxd();
       if (plxd === undefined) return undefined;
       const order = routes.inOrder ? ["--in-order"] : [];
-      return [plxd, "dial", `--account=${saved.hostId}`, ...order, "--", ...routes.dial()];
+      return [plxd, "dial", `--account=${saved.hostId}`, ...order, "--", ...rest.dial()];
     },
     {
       account: saved.name,
+      rest,
       env: () => {
         const env = relayEnv(saved.hostId);
         if (!env) void redialWithToken(saved.hostId);
@@ -2024,8 +2043,7 @@ const awaitingToken = new Set<string>();
 /**
  * Dials account computer `relayId` again as soon as the token its dial went out without arrives
  * (PLX-1849), as at launch. `plxd dial` takes a token only as it starts, so its relay route failed
- * at once, and away from home no other route may answer. Leaves alone a computer that's connected,
- * whose dial named its route, that refused this app, or that's being signed in to.
+ * at once, and away from home no other route may answer.
  */
 async function redialWithToken(relayId: string): Promise<void> {
   const id = accountId(relayId);
@@ -2036,7 +2054,14 @@ async function redialWithToken(relayId: string): Promise<void> {
   awaitingToken.delete(id);
   // `relayEnv` too, so the new dial carries a token and never waits for another.
   if (!token || !relayEnv(relayId)) return;
-  // By id, since the computer may have been removed meanwhile.
+  redial(id);
+}
+
+/**
+ * Dials account computer `id` again now, over every route. Leaves alone one that's connected, whose
+ * dial named its route, that refused this app, that's being signed in to, or that was removed.
+ */
+function redial(id: string): void {
   const host = connections.get(id);
   if (!host || accountRoutes.get(id)?.route || accountAccess.has(id)) return;
   const { state } = host;
@@ -2081,6 +2106,7 @@ function dropAccountConnection(id: string): void {
   accountRoutes.get(id)?.dispose();
   accountRoutes.delete(id);
   signedIn.delete(id);
+  silent.delete(id);
   endCompare(id);
   compared.delete(id);
   allowing.delete(id);
@@ -2153,7 +2179,9 @@ async function readAccountList(): Promise<RelayHostsResult | undefined> {
     outageWatch.read(net.isOnline() ? outageOf(answer.error) : undefined);
     return undefined;
   }
+  const outage = outageWatch.current;
   outageWatch.read(undefined);
+  if (outage) for (const id of accountRoutes.keys()) redial(id);
   showRelayUsage(read, answer.result.hosts);
   notListedWatch.read(
     joinedNotListed(answer.result, settings.joinedRelay, tokenSubject(token))
@@ -2186,8 +2214,11 @@ const discoverAccounts = coalesced(async () => {
         dropAccountConnection(accountId(old.hostId));
     keepAccounts(accounts);
   }
+  const back = list.hosts.filter((h) => h.online && offlineAccounts.has(accountId(h.hostId)));
   offlineAccounts.clear();
   for (const each of list.hosts) if (!each.online) offlineAccounts.add(accountId(each.hostId));
+  for (const id of offlineAccounts) silent.delete(id);
+  for (const each of back) redial(accountId(each.hostId));
   for (const each of accounts) addAccountConnection(each);
   // A new computer that was offline may answer now.
   for (const [id, access] of accountAccess)
@@ -2291,7 +2322,8 @@ let lastListed: string | undefined;
  * change. This reads the list every `LOOK_MS` while someone can see a window, well within the
  * relay's 120 requests a minute per user, and runs discovery, with its dials, only when the list
  * changed. The only other dials are the probe of a new computer that's online but hasn't answered
- * yet, and the sign-in of one the relay refused as offline that the list says is online.
+ * yet, every `LOOK_MS` for a minute and then once a minute (`silent`), and the sign-in of one the
+ * relay refused as offline that the list says is online.
  */
 async function lookForNewComputers(): Promise<void> {
   moveSoon();
@@ -2300,7 +2332,12 @@ async function lookForNewComputers(): Promise<void> {
   // Online on the relay can come before its listener answers, and nothing changes in the list when
   // it starts to, so a computer waiting for that is probed again.
   for (const [id, access] of accountAccess)
-    if (access.step === "needsCode" && access.offline && !offlineAccounts.has(id))
+    if (
+      access.step === "needsCode" &&
+      access.offline &&
+      !offlineAccounts.has(id) &&
+      !silent.get(id)?.on
+    )
       void askForCode(id);
   // A computer can drop off the relay and come back between two reads, so a sign-in's 503 left it
   // `offline` while the list never changed.
@@ -2309,17 +2346,63 @@ async function lookForNewComputers(): Promise<void> {
       if (access.step === "offline" && !offlineAccounts.has(id)) void beginAccess(id);
 }
 
-/** Focus or a network change: the account's computers again, and each relay route's re-check. */
+/** Focus: the account's computers again, each relay route's re-check, and no relay route rests. */
 function lookAgain(): void {
   void discoverAccounts();
+  for (const each of connections.values()) each.endRest();
   for (const routes of accountRoutes.values()) void routes.recheck();
 }
 
-/** A network change: as `lookAgain`, with each account computer's routes read again first. */
-async function networkChanged(): Promise<void> {
-  void discoverAccounts();
+/** This computer's IPv4 addresses when last read. IPv6 ones are left out, since privacy ones rotate. */
+let addresses = "";
+
+const ownAddresses = () =>
+  Object.values(networkInterfaces())
+    .flatMap((each) => each ?? [])
+    .filter((each) => each.family === "IPv4" && !each.internal)
+    .map((each) => each.address)
+    .sort()
+    .join(" ");
+
+/**
+ * Finds a switch of network that no window heard of, every `DISCOVERY_MS`: this computer's
+ * addresses changed. While it has none at all, nothing is done, since the same network may come back.
+ * With one that Tailscale, a VPN or a bridge keeps, losing the network counts as a change, and so
+ * does getting it back.
+ */
+function lookAtAddresses(): void {
+  const now = ownAddresses();
+  if (now && now !== addresses) void networkChanged("address");
+}
+
+/**
+ * A network change: as `lookAgain`, with each account computer's routes read again first. `event` is
+ * what a window heard, `online` or the connection's `change`, or `address` from `lookAtAddresses`.
+ * An `address` asks the relay for the account's list only while someone is here, since an interface
+ * that comes and goes would ask all night (PLX-1839).
+ */
+async function networkChanged(event: unknown): Promise<void> {
+  if (event !== "address" || someoneHere()) void discoverAccounts();
+  if (event === "online" || event === "address") await networkBack(event);
   await Promise.all([...accountRoutes.keys()].map(readRoutes));
   for (const routes of accountRoutes.values()) void routes.recheck();
+}
+
+/**
+ * The network came back or is another one, which can leave connections dead without an error (0007):
+ * checks each one now, and dials now each that waits to retry. One that stopped retrying, as when
+ * it's refused, is left alone. The re-checks go before anything is asked over a connection that may
+ * be dead. The log line gives the time each computer's next `client_connect` took from here.
+ */
+async function networkBack(event: "online" | "address"): Promise<void> {
+  addresses = ownAddresses() || addresses;
+  writeConnectionLine(logLine(Date.now(), "network", { event }));
+  for (const each of connections.values()) {
+    each.heartbeat();
+    each.endRest();
+    if (each.state.status === "failed" && each.state.retrying) each.retry();
+  }
+  await Promise.all([...accountRoutes.values()].map((routes) => routes.recheck()));
 }
 
 /**
@@ -2373,6 +2456,7 @@ function followAccess(hostId: string, state: ConnectionState): void {
     signedIn.delete(hostId);
     typedOnly.delete(hostId);
     allowing.delete(hostId);
+    silent.delete(hostId);
     setAccess(hostId, undefined);
     finishMigration(relayId);
     void readRoutes(hostId);
@@ -2505,6 +2589,8 @@ async function beginAccess(id: string): Promise<void> {
 const offlineAccounts = new Set<string>();
 /** New account computers whose routes `askForCode` is probing, so one trigger probes once. */
 const probing = new Set<string>();
+/** New account computers the relay lists as online that `askForCode`'s probes got no answer from. */
+const silent = new Map<string, Rest>();
 
 /**
  * What new account computer `id` needs from the user. Once it answers, the first time, that's a
@@ -2518,9 +2604,16 @@ async function askForCode(id: string): Promise<void> {
   const routes = accountRoutes.get(id);
   if (!relayId || !routes || probing.has(id) || typedOnly.has(id)) return;
   probing.add(id);
-  const answers =
-    !offlineAccounts.has(id) && (await probeRoutes(relayId, routes.dial())) !== undefined;
+  const probes = !offlineAccounts.has(id);
+  const rest = silent.get(id) ?? new Rest();
+  rest.tried();
+  const answers = probes && (await probeRoutes(relayId, routes.dial())) !== undefined;
   probing.delete(id);
+  if (answers) silent.delete(id);
+  else if (probes && accountRoutes.has(id)) {
+    rest.failed();
+    silent.set(id, rest);
+  }
   const now = accountAccess.get(id);
   // Something moved on meanwhile, or nothing changed, which keeps a wrong code's error.
   if (now && now.step !== "needsCode") return;

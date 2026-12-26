@@ -29,7 +29,7 @@ interface AgentRunView {
   background: AgentBackgroundTask[];
   /** The URLs of the thread's pull requests plxd watches (PLX-777). */
   watching: string[];
-  /** The thread's runs, as `orchestration/threadRuns` has them, for each turn's checkpoint (0062). */
+  /** The runs with changed files for each turn's checkpoint card (0062), plus the queue. */
   runs: ThreadRun[];
   /**
    * Sends a message, its images, and the threads attached to it as the run's next turn, with a new
@@ -105,7 +105,13 @@ const queuedOf = (runs: ThreadRun[]): QueuedMessage[] =>
  * before the first paint. Key the caller by host and run, so another run starts from an empty
  * transcript.
  */
-export function useAgentRun(hostId: string, runId: string, opening: boolean): AgentRunView {
+export function useAgentRun(
+  hostId: string,
+  runId: string,
+  opening: boolean,
+  // Mobile keeps the original page size. Its FlatList may not ask again when a page adds no rows.
+  history: "standard" | "small" = "standard",
+): AgentRunView {
   const [transcript, setTranscript] = useState(emptyTranscript);
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState<ReadonlyMap<string, SentMessage>>(new Map());
@@ -124,9 +130,20 @@ export function useAgentRun(hostId: string, runId: string, opening: boolean): Ag
     async (p: Pages) => {
       if (p.before === undefined || p.loading) return false;
       p.loading = true;
+      const before = p.before;
+      // A rewritten turn may span pages of queue edits. A raw output at the same seq still
+      // needs the rewrite, so acknowledge only a compacted row that covers this cursor (0052).
+      const output =
+        history === "small" ? p.events.find((e) => e.event.kind === "agent.output") : undefined;
+      const known =
+        output?.event.kind === "agent.output" &&
+        output.event.compacted &&
+        output.event.compacted.from < before;
       const page = await window.parallax.request(hostId, "orchestration/threadHistory", {
         threadId: runId,
-        before: p.before,
+        before,
+        ...(history === "small" && { chat: true }),
+        ...(known && { knownCompacted: output.seq }),
       });
       p.loading = false;
       if (pages.current !== p) return false;
@@ -141,7 +158,7 @@ export function useAgentRun(hostId: string, runId: string, opening: boolean): Ag
       setTranscript((prev) => rebuild(prev, p.events, runId));
       return true;
     },
-    [hostId, runId],
+    [hostId, runId, history],
   );
 
   // A layout effect, so a run still watched shows before the first paint, not after "Loading…".
@@ -233,7 +250,7 @@ export function useAgentRun(hostId: string, runId: string, opening: boolean): Ag
       }
       if (readRuns)
         void window.parallax
-          .request(hostId, "orchestration/threadRuns", { threadId: runId })
+          .request(hostId, "orchestration/threadRuns", { threadId: runId, chat: true })
           .then((answer) => {
             if (!stopped && !("error" in answer)) setRuns(answer.result.runs);
           });

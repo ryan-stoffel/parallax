@@ -146,6 +146,8 @@ export class Fleet {
     this.links.set(id, link);
     const only = link.moveTo;
     link.moveTo = undefined;
+    // The last one is gone, so a re-check while this dials has no connection to move.
+    link.socket = undefined;
     const learn = (routes: string[], name: string) => {
       this.learn(id, routes, name);
       account.learned(id, routes, name);

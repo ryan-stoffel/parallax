@@ -113,6 +113,7 @@ pub use review::{AcceptError, MAX_BLOB_BYTES, MergeHow, validate_repo_path};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
@@ -135,6 +136,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 // ponytail: past this, Accept and `agent/diff` fail loudly; read `-z` output split on NUL, with a
 // total cap, if a real repository gets there.
 const DEFAULT_MAX_GIT_LINE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The most git workers that write a worktree's files at once (PLX-1891).
+const MAX_CHECKOUT_WORKERS: usize = 4;
 
 const WORKTREES_DIR: &str = "worktrees";
 
@@ -570,10 +574,7 @@ impl WorktreeManager {
         )
         .await?;
         drop(guard);
-        if let Err(error) = self
-            .run_git_ok(&path, &["reset", "--hard", "--quiet"])
-            .await
-        {
+        if let Err(error) = self.write_files(&path).await {
             if let Err(cleanup) = self.remove(&repo_root, &path, &branch).await {
                 warn!(path = %path.display(), %cleanup, "could not remove a worktree whose checkout failed");
             }
@@ -594,6 +595,29 @@ impl WorktreeManager {
             git_dir,
             base_dirty,
         })
+    }
+
+    /// Writes the files of the worktree at `path`, just added with `--no-checkout`. Git uses a
+    /// worker per core, up to [`MAX_CHECKOUT_WORKERS`], unless its own config sets
+    /// `checkout.workers`.
+    async fn write_files(&self, path: &Path) -> Result<(), WorktreeError> {
+        const RESET: [&str; 3] = ["reset", "--hard", "--quiet"];
+        let configured = self
+            .run_git(path, &["config", "--get", "checkout.workers"])
+            .await?
+            .success();
+        let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        let workers = format!("checkout.workers={}", cores.min(MAX_CHECKOUT_WORKERS));
+        let mut args: Vec<&str> = Vec::new();
+        if !configured {
+            args.extend(["-c", workers.as_str()]);
+        }
+        args.extend(RESET);
+        // An error names the plain command, without the setting.
+        self.exec_output(&self.git_spec(path, &args), path, &RESET, DEFAULT_TIMEOUT)
+            .await?
+            .ok(path, &RESET)?;
+        Ok(())
     }
 
     /// The branch run `run_id` gets in `repo_root`: the host's prefix then `<slug>` for a valid
@@ -986,8 +1010,7 @@ impl WorktreeManager {
         drop(guard);
         // The one moment the worktree's `.git` file is trusted, as in `create_named` (#166).
         let checked_out = async {
-            self.run_git_ok(path, &["reset", "--hard", "--quiet"])
-                .await?;
+            self.write_files(path).await?;
             self.run_git_ok(path, &["rev-parse", "--absolute-git-dir"])
                 .await
         }

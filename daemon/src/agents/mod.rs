@@ -79,6 +79,7 @@ use parallax_protocol::{
 };
 use parallax_store::{RunFields, RunState, StoreError, ThreadFields, WorktreeFields};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::{error, info, warn};
@@ -274,14 +275,17 @@ impl Agents {
     }
 
     /// Runs `task` in the background, dropping it when plxd stops.
-    pub(crate) fn background(&self, task: impl Future<Output = ()> + Send + 'static) {
+    pub(crate) fn background(
+        &self,
+        task: impl Future<Output = ()> + Send + 'static,
+    ) -> JoinHandle<()> {
         let shutdown = self.shutdown.clone();
         self.tracker.spawn(async move {
             tokio::select! {
                 () = shutdown.cancelled() => {}
                 () = task => {}
             }
-        });
+        })
     }
 
     /// Stops every running CLI, and waits a while for their runs to record that they were
@@ -465,7 +469,7 @@ async fn prepare_run(
         let mut detected = daemon.cli_detector.get(cli).await;
         if worker::check_version(cli, Some(&detected)).is_err() {
             // The user may have just updated the CLI: look again before refusing.
-            detected = daemon.cli_detector.refresh_one(cli).await;
+            detected = daemon.cli_detector.locate_one(cli).await;
             worker::check_version(cli, Some(&detected))?;
         }
         #[cfg(target_os = "linux")]

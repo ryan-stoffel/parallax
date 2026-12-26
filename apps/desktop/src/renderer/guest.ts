@@ -1,7 +1,8 @@
 // A guest link's page (0108), the hosted client's second page: built as guest.html beside its
 // index.html, and served by its Worker at `/g`. It shows one thread read-only to the browser that
-// opens `/g#<hostId>.<linkId>.<secret>` first. Nothing runs past showing Open until it's clicked
-// (hosted/GuestPage.tsx). The link's host id pins plxd's TLS, which runs in the page (RelayTls).
+// opens `/g#<hostId>.<linkId>.<secret>` first. Until Open is clicked, it only shows Open and then
+// loads the transcript's code (hosted/GuestPage.tsx). The link's host id pins plxd's TLS, which runs
+// in the page (RelayTls).
 
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";

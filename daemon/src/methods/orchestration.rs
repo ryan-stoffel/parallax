@@ -148,6 +148,7 @@ pub(super) async fn subscribe_thread(
     let SubscribeThreadParams {
         thread_id,
         after_seq,
+        chat,
     } = params;
     let daemon = &context.daemon;
     let project = daemon
@@ -196,11 +197,17 @@ pub(super) async fn subscribe_thread(
                 .ok_or_else(|| agents::run_not_found(thread_id))?;
             let worktree = db.get_worktree(row.id).map_err(error)?;
             let thread = agents::snapshot(&row, worktree.as_ref())?;
-            let runs = graph::runs(db, thread_id.into())?;
+            let runs = graph::listed_runs(db, thread_id.into(), chat)?;
             let requests = graph::requests(db, Some(thread_id.into()))?;
             let watching = crate::pr_watch::urls(db, thread_id.into())?;
             let (stored, more) = db
-                .run_events_before(thread_id.into(), seq + 1, PAGE_EVENTS, SNAPSHOT_PAGE_BYTES)
+                .run_events_before(
+                    thread_id.into(),
+                    seq + 1,
+                    PAGE_EVENTS,
+                    SNAPSHOT_PAGE_BYTES,
+                    None,
+                )
                 .map_err(error)?;
             let events = stored
                 .into_iter()
@@ -234,7 +241,7 @@ pub(super) async fn thread_history(
     context: &Context,
     params: ThreadHistoryParams,
 ) -> Result<ThreadHistoryResult, ErrorObject> {
-    let (events, more) = page(context, params.thread_id, params.before).await?;
+    let (events, more) = page(context, params).await?;
     Ok(ThreadHistoryResult { events, more })
 }
 
@@ -242,12 +249,22 @@ pub(super) async fn thread_history(
 /// whether older ones remain. Reads through the log's own connection, as `agent/events` does.
 async fn page(
     context: &Context,
-    thread: RunId,
-    before: u64,
+    params: ThreadHistoryParams,
 ) -> Result<(Vec<LoggedEvent>, bool), ErrorObject> {
     let log = Arc::clone(&context.daemon.log);
+    let (max_bytes, known_compacted) = if params.chat {
+        (SNAPSHOT_PAGE_BYTES, params.known_compacted)
+    } else {
+        (MAX_EVENTS_PAGE_BYTES, None)
+    };
     let (entries, more) = tokio::task::spawn_blocking(move || {
-        log.run_events_before(thread, before, PAGE_EVENTS, MAX_EVENTS_PAGE_BYTES)
+        log.run_events_before(
+            params.thread_id,
+            params.before,
+            PAGE_EVENTS,
+            max_bytes,
+            known_compacted,
+        )
     })
     .await
     .map_err(ErrorObject::internal_error)?

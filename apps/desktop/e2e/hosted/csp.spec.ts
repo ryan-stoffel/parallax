@@ -34,13 +34,16 @@ import { stopServe } from "../launch";
 // page's pinned TLS to a fake-backend plxd's listener, as packages/relay-tls's test does, so the
 // app runs as it would through Parallax Relay. The page opens a thread with a KaTeX formula, a
 // video, and a PDF (pdf.js's worker), a pull request whose author has an avatar, and a color
-// theme, and no CSP violation may happen. Every other request is aborted, so nothing leaves.
+// theme, and no CSP violation may happen. Every other request is aborted, so nothing leaves. A
+// guest link's page loads the same way, as far as its Open button (PLX-1828).
 
 const desktop = path.join(import.meta.dirname, "../..");
 const plxd = process.env["PLXD_PATH"] ?? path.join(desktop, "../../target/debug/plxd");
 const site = path.join(desktop, "../../web/dist-staging");
 const build = HOSTED_BUILDS.staging;
 const PR = "https://github.com/me/app/pull/1";
+/** The two pages' files, by the path the Worker serves each at (web/builds.mjs). */
+const pages: Record<string, string> = { "/": "index.html", "/g": "guest.html" };
 
 const types: Record<string, string> = {
   ".html": "text/html",
@@ -226,7 +229,7 @@ esac
   await context.route("**/*", (route) => route.abort());
   await context.route(`${build.origin}/**`, (route) => {
     const { pathname } = new URL(route.request().url());
-    const name = pathname === "/" ? "index.html" : pathname.slice(1);
+    const name = pages[pathname] ?? pathname.slice(1);
     const file = path.join(site, name);
     if (!file.startsWith(site) || !existsSync(file)) return route.fulfill({ status: 404 });
     return route.fulfill({
@@ -496,4 +499,55 @@ test("the hosted client runs under its own CSP with nothing refused", async () =
   }
   expect(listening).toBeGreaterThan(0);
   expect(violations).toEqual([]);
+});
+
+/** A guest link's address. Until Open is clicked, only its shape is checked. */
+const guestLink = `${build.origin}/g#${[43, 22, 43].map((length) => "A".repeat(length)).join(".")}`;
+const transcriptFile = /\/assets\/AgentChat-[^/]+\.js$/;
+
+test("a guest link's page shows Open without the transcript's code, then runs it", async () => {
+  // Held back, so Open has to show without it.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let asked = 0;
+  await page.route(transcriptFile, async (route) => {
+    asked++;
+    await held;
+    await route.fallback();
+  });
+  await page.goto(guestLink, { waitUntil: "commit" });
+  await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute(
+    "content",
+    hostedCsp(build),
+  );
+  await page.screenshot({ path: test.info().outputPath("hosted-guest.png") });
+
+  // Running it is what asks for the Markdown parser.
+  const parser = page.waitForRequest(/\/assets\/md4c-/);
+  release();
+  await parser;
+  expect(asked).toBe(1);
+  expect(violations).toEqual([]);
+});
+
+test("a guest link's page never runs a transcript file that doesn't match its hash", async () => {
+  await page.route(transcriptFile, (route) =>
+    route.fulfill({ contentType: "text/javascript", body: "globalThis.changed = true;" }),
+  );
+  // The browser refuses the file before the page's script runs. An import alone would then fetch it
+  // again, with no hash to match.
+  const refused = page.waitForEvent("console", (message) => /integrity/.test(message.text()));
+  await page.route(/\/assets\/guest-[^/]+\.js$/, async (route) => {
+    await refused;
+    await route.fallback();
+  });
+  const failed = page.waitForEvent("console", (message) =>
+    message.text().includes("The guest transcript didn't load"),
+  );
+  // Going to the address it already has would load nothing.
+  await page.goto("about:blank");
+  await page.goto(guestLink, { waitUntil: "commit" });
+  await failed;
+  expect(await page.evaluate(() => "changed" in globalThis)).toBe(false);
 });

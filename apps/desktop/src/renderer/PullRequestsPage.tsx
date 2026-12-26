@@ -6,7 +6,14 @@ import { msg } from "../i18n";
 import { useShownConnection } from "./ConnectionStatus";
 import { icons } from "./icons";
 import { PrRow } from "./pr/parts";
-import { PullRequestView, usePullRequests, type Linked } from "./PullRequests";
+import {
+  inTurn,
+  mergedReads,
+  PullRequestView,
+  readPr,
+  usePullRequests,
+  type Linked,
+} from "./PullRequests";
 import {
   facets,
   matches,
@@ -52,11 +59,12 @@ export const keyTaken = (e: KeyboardEvent) => {
 
 /**
  * The Pull requests page, in place of the main pane: every pull request linked to a thread, on any
- * host, one row each, read with `pr/view` when the page opens and again with Refresh. The header
- * stays put above the scrolling rows, with a search box over them (see `matches`), Sort, and
- * Filters. Each is a PrRow with its thread's title: it opens its PR view on the page, and its arrow,
- * on hover, opens GitHub. J and K move between rows. The list stays mounted under an open pull
- * request, so going back finds its search, filters, and scroll position as they were.
+ * host, one row each, read with `pr/view` when the page opens, unless it's in `mergedReads`, and
+ * again with Refresh. The header stays put above the scrolling rows, with a search box over them
+ * (see `matches`), Sort, and Filters. Each is a PrRow with its thread's title: it opens its PR view
+ * on the page, and its arrow, on hover, opens GitHub. J and K move between rows. The list stays
+ * mounted under an open pull request, so going back finds its search, filters, and scroll position
+ * as they were.
  */
 export function PullRequestsPage({
   entries,
@@ -70,42 +78,59 @@ export function PullRequestsPage({
   onCompose: (entry: PrEntry, text: string, send: boolean) => void;
   onSetUpGithub: (entry: PrEntry) => void;
 }) {
-  const [read, setRead] = useState<Readonly<Record<string, Linked>>>({});
+  // Starts with the merged ones already read, except any whose checks were still running then.
+  const [read, setRead] = useState<Readonly<Record<string, Linked>>>(() =>
+    Object.fromEntries(
+      entries
+        .filter((e) => mergedReads.get(e.url)?.pr?.checks.every((c) => c.state !== "pending"))
+        .map((e) => [key(e), mergedReads.get(e.url)!]),
+    ),
+  );
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<PrSort>("updated");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
-  const [loading, setLoading] = useState(false);
+  const [loads, setLoads] = useState(0);
+  const loading = loads > 0;
   const [openKey, setOpenKey] = useState<string>();
   const list = useRef<HTMLUListElement>(null);
   // An unlinked one closes, rather than showing a view with no run to read it through.
   const open = entries.find((e) => key(e) === openKey);
 
-  const load = useCallback(async (list: readonly PrEntry[]) => {
-    setLoading(true);
-    await Promise.all(
-      list.map(async (e) => {
-        const answer = await window.parallax.request(e.hostId, "pr/view", {
-          runId: e.runId,
-          url: e.url,
-        });
-        const at = new Date().toISOString();
-        setRead((all) => ({
-          ...all,
-          [key(e)]:
-            "error" in answer ? { ...all[key(e)], error: answer.error } : { pr: answer.result, at },
-        }));
-      }),
-    );
-    setLoading(false);
-  }, []);
-  // Reads the ones not read yet, so a thread linking one while the page is open shows it.
-  const unread = entries.filter((e) => !read[key(e)]);
-  const unreadKeys = unread.map(key).join("\n");
+  // Whether the page is gone, so reads still waiting their turn aren't sent for nothing.
+  const left = useRef(false);
   useEffect(() => {
-    if (unreadKeys) void load(unread);
-    // `unread` follows `unreadKeys`.
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+  const load = useCallback(async (list: readonly PrEntry[]) => {
+    setLoads((n) => n + 1);
+    await Promise.all(
+      list.map((e) =>
+        inTurn(e.hostId, async () => {
+          if (left.current) return;
+          const next = await readPr(e.hostId, e.runId, e.url);
+          setRead((all) => ({
+            ...all,
+            [key(e)]: next.error ? { ...all[key(e)], ...next } : next,
+          }));
+        }),
+      ),
+    );
+    setLoads((n) => n - 1);
+  }, []);
+  // Asks for each one once, when it's first listed, so a thread linking one while the page is open
+  // shows it without asking again for those still being read.
+  const asked = useRef(new Set(Object.keys(read)));
+  const listed = entries.map(key).join("\n");
+  useEffect(() => {
+    const next = entries.filter((e) => !asked.current.has(key(e)));
+    for (const e of next) asked.current.add(key(e));
+    if (next.length > 0) void load(next);
+    // `entries` follows `listed`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unreadKeys, load]);
+  }, [listed, load]);
 
   const rows = sortRows(
     entries

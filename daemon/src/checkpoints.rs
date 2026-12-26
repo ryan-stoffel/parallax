@@ -327,7 +327,7 @@ pub(crate) async fn thread_runs(
             if db.get_run(thread).map_err(|e| store_error(&e))?.is_none() {
                 return Err(crate::agents::run_not_found(params.thread_id));
             }
-            crate::graph::runs(db, thread)
+            crate::graph::listed_runs(db, thread, params.chat)
         })
         .await?;
     Ok(ThreadRunsResult { runs })
