@@ -4,7 +4,7 @@
 //! goes to the provider that gets the message when it can. The audio never leaves the device.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{AgentEffort, ProviderKind, VoiceCleanParams, VoiceCleanResult};
@@ -228,6 +228,7 @@ fn failed(error: impl std::fmt::Display) -> ErrorObject {
 /// with no small model, the first instance by name with one. A failure doesn't try another, which
 /// would send the text to an account the user didn't pick, and the app inserts it raw instead.
 async fn ask(daemon: &Daemon, prompt: &str, first: Option<&str>) -> Result<Answer, String> {
+    let started = Instant::now();
     let temp = daemon.data_dir.temp_dir();
     std::fs::create_dir_all(&temp)
         .map_err(|error| format!("could not make plxd's temp folder: {error}"))?;
@@ -250,7 +251,8 @@ async fn ask(daemon: &Daemon, prompt: &str, first: Option<&str>) -> Result<Answe
         let answer = namer::ask(probe, prompt, LIMIT)
             .await
             .map_err(|error| format!("{name} ({model}) {error}"))?;
-        info!(instance = %name, %model, "cleaned up dictated text");
+        let elapsed_ms = started.elapsed().as_millis();
+        info!(instance = %name, %model, elapsed_ms, "cleaned up dictated text");
         return Ok(answer);
     }
     Err("no instance here has a small model".to_owned())

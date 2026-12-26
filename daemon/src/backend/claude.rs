@@ -1272,6 +1272,7 @@ impl Backend for ClaudeBackend {
         Ok(Some(NameProbe {
             process: self.launcher.spawn(&spec)?,
             parse,
+            fallback: None,
         }))
     }
 

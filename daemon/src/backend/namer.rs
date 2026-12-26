@@ -16,9 +16,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
+use tracing::warn;
 
 use super::commands::{Parsed, read_answer, text, within};
-use super::process::Process;
+use super::process::{Launcher, Process, ProcessSpec};
 
 /// The file in the CLI's folder that holds the answer's JSON schema, such as [`schema`].
 pub const SCHEMA_FILE: &str = "schema.json";
@@ -39,6 +40,9 @@ pub struct NameProbe {
     pub process: Process,
     /// Reads one line of its output.
     pub parse: fn(&Value) -> Parsed<Value>,
+    /// The same call without the arguments a CLI may refuse. [`ask`] runs it once if the CLI exits
+    /// before answering.
+    pub fallback: Option<(Launcher, ProcessSpec)>,
 }
 
 /// The JSON schema of [`Name`], a thread's name.
@@ -53,7 +57,8 @@ pub fn schema() -> Value {
 }
 
 /// Writes `prompt` to `probe`'s stdin, closes it, and reads lines until one holds the answer, for
-/// at most `limit`, as a `T`. The CLI is killed with its process group once this returns.
+/// at most `limit`, as a `T`. A CLI that exits first is run once more as `probe`'s `fallback`,
+/// within the same `limit`. The CLI is killed with its process group once this returns.
 ///
 /// # Errors
 ///
@@ -64,17 +69,33 @@ pub async fn ask<T: DeserializeOwned>(
     prompt: &str,
     limit: Duration,
 ) -> Result<T, String> {
-    let stdin = probe.process.take_stdin();
     let read = async {
-        if let Some(mut pipe) = stdin {
-            // A failed write means the CLI exited, which the output says. Dropping the pipe
-            // closes stdin, which ends the prompt.
-            let _ = pipe.write_all(prompt.as_bytes()).await;
+        let mut answer = attempt(&mut probe.process, prompt, probe.parse).await;
+        if answer.is_err()
+            && let Some((launcher, spec)) = &probe.fallback
+        {
+            warn!("a hidden call's CLI exited before answering, so plxd runs its fallback");
+            probe.process = launcher.spawn(spec).map_err(|e| e.to_string())?;
+            answer = attempt(&mut probe.process, prompt, probe.parse).await;
         }
-        read_answer(&mut probe.process, probe.parse).await
+        answer?
     };
     let answer = within(limit, read).await?;
     serde_json::from_value(answer).map_err(|e| e.to_string())
+}
+
+/// Writes `prompt` to `process` and reads its answer, as [`read_answer`] does.
+async fn attempt(
+    process: &mut Process,
+    prompt: &str,
+    parse: fn(&Value) -> Parsed<Value>,
+) -> Result<Result<Value, String>, String> {
+    if let Some(mut pipe) = process.take_stdin() {
+        // A failed write means the CLI exited, which the output says. Dropping the pipe closes
+        // stdin, which ends the prompt.
+        let _ = pipe.write_all(prompt.as_bytes()).await;
+    }
+    read_answer(process, parse).await
 }
 
 /// Claude Code's `result` message: its `structured_output`, or its `result` text when it failed.

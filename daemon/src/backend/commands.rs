@@ -67,27 +67,27 @@ pub async fn list<T>(mut probe: Probe<T>, limit: Duration) -> Result<T, String> 
             // A failed write means the CLI exited, which the output says.
             let _ = pipe.write_all(input.as_bytes()).await;
         }
-        read_answer(&mut probe.process, probe.parse).await
+        read_answer(&mut probe.process, probe.parse).await?
     };
     within(limit, read).await
 }
 
 /// Reads `process`'s lines until `parse` finds the answer in one, for [`list`] and
-/// [`namer::ask`](super::namer::ask).
+/// [`namer::ask`](super::namer::ask): the answer, or what the CLI answered instead.
 ///
 /// # Errors
 ///
-/// What the CLI answered instead, or that it exited first.
+/// That the CLI exited first.
 pub(super) async fn read_answer<T>(
     process: &mut Process,
     parse: fn(&Value) -> Parsed<T>,
-) -> Result<T, String> {
+) -> Result<Result<T, String>, String> {
     loop {
         match process.next().await {
             Some(Output::Line(line)) => {
                 let parsed = serde_json::from_slice(&line).ok();
                 if let Some(answer) = parsed.as_ref().and_then(parse) {
-                    return answer;
+                    return Ok(answer);
                 }
             }
             Some(Output::Oversized { .. }) => {}
