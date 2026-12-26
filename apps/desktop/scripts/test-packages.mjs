@@ -12,6 +12,9 @@ const out = fileURLToPath(new URL("../node_modules/.vite/test-packages/", import
 // Packages with many files, and any that loads one of these or a part of one, as a Tiptap extension
 // does: by itself it would bring a second copy along, and test-packages-hook.mjs would fail the test.
 // Any other is loaded file by file.
+// No test loads both the code editor and the composer yet. One that does needs the app's eight
+// @codemirror packages and @lezer/highlight added here, all at once: CodeMirror and Tiptap both load
+// w3c-keyname, and the CodeMirror packages load each other (PLX-1883).
 const packages = [
   "@tiptap/extension-blockquote",
   "@tiptap/extension-bold",

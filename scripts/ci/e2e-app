@@ -16,7 +16,7 @@ set -x
 # simulator service first, which can keep a core busy for over a minute. The command line tools'
 # doesn't (PLX-1883). Set only for that compile, so the app is tested with the Mac's own setting.
 tools=/Library/Developer/CommandLineTools
-[ -d "$tools" ] || tools=
+[ -x "$tools/usr/bin/clang++" ] || tools=
 
 install_packages() {
   # That compile takes a fresh Mac runner 4 s and more, so it's done while pnpm installs. The package
