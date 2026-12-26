@@ -306,6 +306,52 @@ test("handshakes, then heartbeats, and reconnects when plxd goes silent", () => 
   expect(children).toHaveLength(2);
 });
 
+/**
+ * Wakes a connection after `silentMs` with nothing sent. Gives how long after the wake it dials
+ * again when the dead socket stays silent, or closes as soon as something is sent on it.
+ */
+function wakeAfter(silentMs: number, socket: "silent" | "closes", destination?: string) {
+  const connection = connect(destination);
+  child().handshake();
+  const [slept, dials] = [child(), children.length];
+  // A sleep: the clock moves and no timer runs.
+  vi.setSystemTime(Date.now() + silentMs);
+  const woke = Date.now();
+  connection.heartbeat();
+  const asked = slept.request("host/health") !== undefined;
+  if (asked && socket === "closes") slept.emit("close", 1, null);
+  while (children.length === dials) vi.advanceTimersByTime(100);
+  return { connection, asked, wait: Date.now() - woke };
+}
+
+test("a wake past plxd's 90 s idle limit dials another computer at once, and asks first otherwise (PLX-1893)", () => {
+  const wake = (...args: Parameters<typeof wakeAfter>) => {
+    const { connection, asked, wait } = wakeAfter(...args);
+    connection.dispose();
+    return { asked, wait };
+  };
+  const long = 10 * 60_000;
+  expect(wake(long, "silent", "studio")).toEqual({ asked: false, wait: 0 });
+  expect(wake(long, "closes", "studio")).toEqual({ asked: false, wait: 0 });
+  expect(wake(80_000, "silent", "studio")).toEqual({ asked: true, wait: 11_000 });
+  // The local plxd slept too, so its connection may be alive.
+  expect(wake(long, "silent")).toEqual({ asked: true, wait: 11_000 });
+});
+
+test("a wake with no network yet retries with backoff, and at once when it's back (PLX-1893)", () => {
+  const { connection } = wakeAfter(10 * 60_000, "silent", "studio");
+  child().emit("close", 255, null);
+  expect(state()).toMatchObject({ status: "failed", retrying: true });
+  const dials = children.length;
+  vi.advanceTimersByTime(1000);
+  expect(children).toHaveLength(dials + 1);
+  child().emit("close", 255, null);
+  // What hosts.ts does on `online`.
+  connection.retry();
+  expect(children).toHaveLength(dials + 2);
+  connection.dispose();
+});
+
 test("an incompatible protocol stops retrying until retry()", () => {
   const connection = connect();
   child().reply({ id: child().request("initialize").id, error: incompatible });

@@ -71,7 +71,9 @@ function buildFnKey() {
           "-fobjc-arc",
           "-mmacosx-version-min=12.0",
           "-I",
-          require("node-api-headers").include_dir,
+          // scripts/ci/e2e-app compiles this while pnpm still installs that package, so it names another
+          // copy of the headers (PLX-1905).
+          process.env["FN_KEY_HEADERS"] ?? require("node-api-headers").include_dir,
           "-framework",
           "AppKit",
           fileURLToPath(source),
@@ -86,8 +88,9 @@ function buildFnKey() {
   }
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  // `pnpm build` runs `fn-key` alone, beside the bundles: clang takes 7 s on a fresh macOS runner,
-  // and no bundle reads the add-on (PLX-1881).
+  // `fn-key` makes the add-on alone. `pnpm build` and scripts/ci/e2e-app run that beside other work,
+  // since clang takes 4 s and more on a fresh macOS runner, and no bundle reads the add-on (PLX-1881,
+  // PLX-1905).
   if (process.argv[2] !== "fn-key") await prepareModel();
   buildFnKey();
 }

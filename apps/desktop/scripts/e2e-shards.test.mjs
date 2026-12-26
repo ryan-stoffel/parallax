@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 
 import { expect, test } from "vite-plus/test";
 
-import { otherShards, readLog, recorded, specs, split, total } from "../e2e/shards";
+import { medians, otherShards, readLog, recorded, specs, split, total } from "../e2e/shards";
 
 // Not in e2e/, where Playwright would take this file for one of its tests.
 const app = path.join(import.meta.dirname, "..");
@@ -29,22 +29,31 @@ test.each(Object.entries(recorded()))(
   },
 );
 
-/** The e2e job's matrix in ci.yml. Any other line in it fails, such as an `exclude`. */
+/** Each OS's shards in the e2e job of ci.yml, such as `{ macos: ["1/2", "2/2"] }`. */
 function matrix() {
   const ci = readFileSync(path.join(app, "../../.github/workflows/ci.yml"), "utf8");
-  const [, systems, shards] =
-    /^ {2}e2e:\n(?: {4}.*\n)*? {6}matrix:\n {8}os: \[(.+)\]\n {8}shard: \[(.+)\]\n {4}\w/m.exec(
+  // The whole matrix, so any other line in it fails, such as an `exclude` or one commented out.
+  const [, jobs] =
+    /^ {2}e2e:\n(?: {4}.*\n)*? {6}matrix:\n {8}include:\n((?: {10}- \{ os: [\w.-]+, shard: \S+ \}\n)+) {4}\w/m.exec(
       ci.replaceAll("\r", ""),
     ) ?? [];
-  if (!shards) throw new Error("the e2e job's matrix in ci.yml isn't one os and one shard line");
-  return { systems: systems.split(", "), shards: shards.split(", ") };
+  if (!jobs)
+    throw new Error("the e2e job's matrix in ci.yml isn't a list of one OS and shard a line");
+  // Set to anything else, every job could run the same shard (PLX-1882).
+  if (!/^ {10}PLX_E2E_SHARD: \$\{\{ matrix\.shard \}\}\r?$/m.test(ci))
+    throw new Error("the e2e job in ci.yml doesn't run the shard it's named for");
+  const shards = {};
+  for (const [, os, shard] of jobs.matchAll(/os: ([a-z]+)\S+ shard: (\S+)/g))
+    (shards[os] ??= []).push(shard);
+  return shards;
 }
 
 // A shard missing there would drop its files from CI without a failure.
 test("ci.yml runs every shard on every OS", () => {
-  const { systems, shards } = matrix();
-  expect(systems.map((os) => os.split("-")[0])).toEqual(["macos", "ubuntu", "windows"]);
-  expect(shards).toEqual(shards.map((_, i) => `${i + 1}/${shards.length}`));
+  const systems = matrix();
+  expect(Object.keys(systems)).toEqual(["macos", "ubuntu", "windows"]);
+  for (const shards of Object.values(systems))
+    expect(shards).toEqual(shards.map((_, i) => `${i + 1}/${shards.length}`));
 });
 
 /**
@@ -60,11 +69,13 @@ async function found(shard) {
   return JSON.parse(stdout).suites.map((suite) => suite.file);
 }
 
-// One in a new folder, or not named *.spec.ts, is in every shard until `specs` knows it.
+// One in a new folder, or not named *.spec.ts, is in every shard until `specs` knows it. The app job
+// runs this on each OS, for that OS's shards.
 test("ci.yml's shards run every test file Playwright finds, once each", async () => {
+  const os = { darwin: "macos", linux: "ubuntu", win32: "windows" }[process.platform];
   // By itself first, since it fills Playwright's compile cache for the others.
   const all = await found("");
-  const shards = await Promise.all(matrix().shards.map(found));
+  const shards = await Promise.all(matrix()[os].map(found));
   expect(shards.flat().sort()).toEqual(all.sort());
 }, 60_000);
 
@@ -75,16 +86,32 @@ test("a wrong shard fails instead of running everything", () => {
 
 test("reads each file's seconds from a CI run's log", () => {
   const log = `
-e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:47:26.3334380Z Running 40 tests using 1 worker
-e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:48:24.3502890Z   ✓   5 e2e/app.spec.ts:89:1 › starts a thread (3.8s)
-e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:48:24.5745210Z   ✓   6 e2e/app.spec.ts:115:1 › stops the thread (PLX-9) (200ms)
-e2e (macos-26, 2/3)\tUNKNOWN STEP\t2026-12-25T03:54:16.7229320Z   ✓  38 e2e/update-restart.spec.ts:163:1 › a notice (1.5m)
-e2e (windows-2025, 1/3)\tUNKNOWN STEP\t2026-12-25T03:47:32.2235976Z   ok  5 e2e\\app.spec.ts:89:1 › starts a thread (10.5s)
-e2e (windows-2025, 1/3)\tUNKNOWN STEP\t2026-12-25T03:50:28.9027191Z   -  27 e2e\\reconnect.spec.ts:76:1 › a drop (PLX-9)
+e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:47:20.0000000Z ##[group]Run scripts/ci/e2e-app
+e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:48:20.0000000Z Running 3 tests using 1 worker
+e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:48:25.2500000Z   ✓   1 e2e/app.spec.ts:89:1 › starts a thread (3.8s)
+e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:48:25.5000000Z   ✓   2 e2e/app.spec.ts:115:1 › stops the thread (PLX-9) (200ms)
+e2e (macos-26, 1/3)\tUNKNOWN STEP\t2026-12-25T03:49:56.0000000Z   ✓  10 e2e/update-restart.spec.ts:163:1 › a notice (1.5m)
+e2e (macos-26, 2/3)\tUNKNOWN STEP\t2026-12-25T03:41:00.0000000Z Running 1 test using 1 worker
+e2e (macos-26, 2/3)\tUNKNOWN STEP\t2026-12-25T03:41:08.0000000Z   ✓   1 e2e/queue.spec.ts:15:1 › queues (7.0s)
+e2e (windows-2025, 1/3)\tUNKNOWN STEP\t2026-12-25T03:47:30.0000000Z Running 2 tests using 1 worker
+e2e (windows-2025, 1/3)\tUNKNOWN STEP\t2026-12-25T03:47:42.5000000Z   ok  1 e2e\\app.spec.ts:89:1 › starts a thread (10.5s)
+e2e (windows-2025, 1/3)\tUNKNOWN STEP\t2026-12-25T03:47:42.5000000Z   -   2 e2e\\reconnect.spec.ts:76:1 › a drop (PLX-9)
 hosted\tUNKNOWN STEP\t2026-12-25T03:50:28.9027191Z   ✓   1 e2e/hosted/csp.spec.ts:76:1 › the hosted client (9.0s)
 `;
   expect(readLog(log)).toEqual({
-    darwin: { "app.spec.ts": 4, "update-restart.spec.ts": 90 },
-    win32: { "app.spec.ts": 10.5, "reconnect.spec.ts": 0 },
+    darwin: { "app.spec.ts": 5.5, "update-restart.spec.ts": 90.5, "queue.spec.ts": 8 },
+    win32: { "app.spec.ts": 12.5, "reconnect.spec.ts": 0 },
+  });
+});
+
+test("takes each file's median over the runs that have it", () => {
+  const runs = [
+    { darwin: { "app.spec.ts": 41, "queue.spec.ts": 21 }, linux: { "app.spec.ts": 20 } },
+    { darwin: { "app.spec.ts": 9, "queue.spec.ts": 8 } },
+    { darwin: { "app.spec.ts": 32, "web.spec.ts": 0 } },
+  ];
+  expect(medians(runs)).toEqual({
+    darwin: { "app.spec.ts": 32, "queue.spec.ts": 14.5, "web.spec.ts": 0 },
+    linux: { "app.spec.ts": 20 },
   });
 });

@@ -1,0 +1,158 @@
+name: Release plxd
+
+# Builds the release plxd ahead of the release that ships it, and keeps it for 90 days (0114).
+# release.yml then signs and packages it instead of compiling for 7 to 14 minutes. Runs on a push to
+# develop, and by hand for a pull request that is about to merge:
+#   gh workflow run release-plxd.yml -f pr=<number>
+# Either way it builds only the targets that have no build of that source yet.
+#
+# What it saves is signed and sent to everyone, and a pull request's code runs here, so:
+# - It runs from develop's own copy of this file. release.yml takes nothing from any other run
+#   (saved-plxd).
+# - It has no secrets and only read access, and the jobs that run that code have none. It never
+#   builds a pull request from a fork.
+# - Nothing a pull request wrote reaches a run step's text, only its environment.
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Number of the pull request to build, as it will be once merged into develop."
+        required: true
+        type: string
+
+run-name: Release plxd${{ inputs.pr && format(' for pull request {0}', inputs.pr) || '' }}
+
+# One run for develop and one for pull requests at a time, or a row of merges would take every macOS
+# runner. A newer run replaces the one that waits: develop's newest commit has the changes of the one
+# before, and the push that merges a pull request builds what the run for it didn't.
+concurrency:
+  group: release-plxd-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# A run on develop can write the caches that develop, every pull request, and every release restore,
+# even with no cache step: any code in a job can use the job's cache token. GitHub enforces this in
+# that token.
+cache-mode: none
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Runs only develop's own scripts. It reads a pull request as git data, and never runs its files.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      key: ${{ steps.plan.outputs.key }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      # The history, to merge a pull request, without the files' contents.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Plan the builds
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+        run: scripts/ci/plan-plxd "$RUNNER_TEMP/plxd-source.bundle" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the source
+        if: steps.plan.outputs.targets != '[]'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/plxd-source.bundle
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    # saved-plxd reads this name as GitHub's record of the source this job built. The code it builds
+    # can upload any artifact to this run, but can't rename a job.
+    name: ${{ matrix.os }} ${{ needs.plan.outputs.key }}
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.targets) }}
+    # A release that needs this build joins the group to wait for it.
+    concurrency:
+      group: release-plxd-${{ matrix.os }}-${{ needs.plan.outputs.key }}
+      queue: max
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      KEY: ${{ needs.plan.outputs.key }}
+      SAVED: target/release-plxd/release-plxd-${{ matrix.os }}-${{ needs.plan.outputs.key }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plxd-source.bundle
+          path: ${{ runner.temp }}
+
+      # Only the files the key covers, so a build that needs any other fails here, instead of saving a
+      # plxd that a change to that file wouldn't replace. The key is the id of their tree.
+      - name: Check out the source
+        run: |
+          git init -q .
+          git fetch -q "$RUNNER_TEMP/plxd-source.bundle" refs/worktree/plxd-source
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse 'HEAD^{tree}')" = "$KEY"
+
+      - name: Build plxd
+        run: scripts/ci/build-plxd "$SAVED"
+
+      # Without a zip, so GitHub's digest of the artifact is the file's own.
+      - name: Save plxd
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.SAVED }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+  # Gets every plxd the way a release does, and fails if one is missing or refused. The release itself
+  # would only compile it and take longer, and nobody would be told. The name ends with the key because
+  # saved-plxd takes any other job for a build of another source.
+  check:
+    needs: [plan, build]
+    name: check ${{ needs.plan.outputs.key }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Get each plxd as a release does
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ needs.plan.outputs.key }}
+          # Nobody waits for this job, so it asks for longer than a release, which can compile. GitHub
+          # sometimes gives errors for a few minutes (PLX-1430), and that doesn't mean a plxd is gone.
+          GH_RETRY_WAITS: 15 45 120
+        run: scripts/ci/saved-plxd check "$KEY"

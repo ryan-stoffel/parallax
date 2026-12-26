@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { close, launch, printFailure, type Launched } from "./launch";
+import { close, launch, printFailure, quit, type Launched } from "./launch";
 
 let launched: Launched | undefined;
 test.afterEach(async () => {
@@ -52,7 +52,7 @@ test("a thread's terminal keeps running, with its output, after the app quits an
   await page.keyboard.type('echo "$kept-reloaded"\r');
   await expect(terminal).toContainText("still here-reloaded");
 
-  await launched.app.close();
+  await quit(launched.app);
   launched = await launch("agent.json", undefined, undefined, launched.dataDir, true);
   ({ page } = launched);
   await page.getByText("Tidy up the README").first().click();

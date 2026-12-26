@@ -50,6 +50,7 @@ import {
   setNotifiesFor,
   showThreadStatus,
 } from "./push";
+import { holdTap } from "./tapped";
 import { threadStatus } from "./threadStatus";
 import { startLanguage } from "./language";
 import { LightboxHost } from "./Lightbox";
@@ -158,9 +159,12 @@ const back = ({ navigation }: { navigation: { goBack: () => void } }): NativeSta
 /** Whether `m`'s threads are known now. A list still loading would look like every run starting over. */
 const current = (m: Computer) => m.connectedNow && !m.view.loading;
 
-/** How long a tapped notification's thread may wait for its computer to connect before it's dropped,
- *  so a computer that comes back later doesn't pull the user away from what they've opened since. */
-const OPEN_WAIT = 30_000;
+/** The thread a tapped notification is about, until it opens as the main view. Kept outside
+ *  `Alerts`, so mounting that again, as a new language does, doesn't open the last one again. */
+const taps = holdTap(
+  () => nav.isReady(),
+  (hostId, runId) => nav.reset({ index: 0, routes: [{ name: "Thread", params: { hostId, runId } }] }),
+);
 
 /**
  * Posts `alert` for a thread, unless its switch is off or it's out of sight now, such as on a
@@ -219,30 +223,12 @@ function Alerts() {
     return () => setNotifiesFor(() => false);
   }, []);
   useEffect(() => void registerWithRelay(accessToken), []);
-  // The thread a tapped notification is about, until it opens. A push names no computer the app
-  // knows, so one that launched the app waits for a computer that has its run to connect.
-  const opening = useRef<{ hostId?: string; runId: string; until: number }>(undefined);
-  const openTapped = () => {
-    const tapped = opening.current;
-    if (!tapped) return;
-    if (Date.now() > tapped.until) return void (opening.current = undefined);
-    const { runId } = tapped;
-    const owner =
-      tapped.hostId ?? latest.current.find((m) => m.view.state.threads.some((t) => t.id === runId))?.machine.id;
-    if (!owner || !nav.isReady()) return;
-    opening.current = undefined;
-    nav.reset({ index: 0, routes: [{ name: "Thread", params: { hostId: owner, runId } }] });
-  };
-  // Each change to the computers, such as one connecting, may bring the run.
-  useEffect(openTapped);
-  useEffect(
-    () =>
-      onOpened(({ hostId, runId }) => {
-        opening.current = { hostId, runId, until: Date.now() + OPEN_WAIT };
-        openTapped();
-      }),
-    [],
-  );
+  // A push from an account computer this phone has opens its thread at once, and the thread's
+  // screen says the computer is connecting. Any other push waits for a computer that lists its
+  // thread, which each change to the computers may bring.
+  useEffect(() => taps.check(computers));
+  useEffect(() => nav.addListener("ready", () => taps.check(latest.current)), []);
+  useEffect(() => onOpened((tapped) => taps.tap(tapped, latest.current)), []);
   return null;
 }
 

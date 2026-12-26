@@ -3,10 +3,10 @@
 # apps/desktop/release/ (0029, 0030): a release `plxd` for the target, then electron-builder,
 # whose hooks build the app's dist/. PLX_VERSION is the version to stamp into the build (default
 # 0.0.0-local); it is never committed. PLXD_BIN, if set, is where a release `plxd` for this target
-# is kept between builds (release.yml caches it): packaged as is when the file exists, else built
-# and copied there. Unsigned unless CSC_KEYCHAIN (or CSC_LINK) names a certificate, which on macOS
-# signs with it (and notarizes if APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER are set
-# too).
+# is kept: packaged as is when the file exists, as in release.yml, which finds or builds it first
+# (0114), else built there. Unsigned unless CSC_KEYCHAIN (or CSC_LINK) names a certificate, which
+# on macOS signs with it (and notarizes if APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER
+# are set too).
 set -eu
 
 cd "$(dirname "$0")/../.."
@@ -45,45 +45,21 @@ case $version in
     set -- "$@" -c.appId=dev.parallax.desktop.dev -c.publish.repo=parallax-dev -c.publish.channel=latest ;;
 esac
 
-# plxd is built for the runner's own arch. Linux ships the static musl build (0023).
-host=$(rustc -vV | sed -n 's/^host: //p')
-arch=${host%%-*}
-case $arch in
-  aarch64) builder_arch=--arm64 ;;
-  x86_64) builder_arch=--x64 ;;
-  *) echo "package-app: no installer for $arch" >&2; exit 1 ;;
+# plxd is built for the runner's own arch. Asked of Node, not rustc, since a release that has a
+# saved plxd sets up no Rust (0114).
+host=$(node -p 'process.platform + "-" + process.arch')
+case $host in
+  *-arm64 | *-x64) builder_arch=--${host#*-} ;;
+  *) echo "package-app: no installer for $host" >&2; exit 1 ;;
 esac
 exe=
-case $host in *-windows-*) exe=.exe ;; esac
-
-# Linux's plxd carries static bwrap and socat for Claude Code's worker sandbox (PLX-895). With
-# PLXD_BIN cached they are in it already, and only their sources are needed, which the release
-# attaches below (PLX-1881).
-if [ "$(uname -s)" = Linux ]; then
-  if [ -n "${PLXD_BIN:-}" ] && [ -f "$PLXD_BIN" ]; then
-    scripts/ci/build-sandbox-tools --sources target/sandbox-tools
-  else
-    scripts/ci/build-sandbox-tools target/sandbox-tools
-  fi
-fi
+case $host in win32-*) exe=.exe ;; esac
 
 if [ -n "${PLXD_BIN:-}" ] && [ -f "$PLXD_BIN" ]; then
   plxd=$PLXD_BIN
 else
-  triple=$host
-  features=
-  if [ "$(uname -s)" = Linux ]; then
-    triple=$arch-unknown-linux-musl
-    rustup target add "$triple"
-    features=sandbox-tools
-    export PLX_SANDBOX_TOOLS="$PWD/target/sandbox-tools"
-  fi
-  cargo build --release --locked -p plxd --target "$triple" --features "$features"
-  plxd=target/$triple/release/plxd$exe
-  if [ -n "${PLXD_BIN:-}" ]; then
-    mkdir -p "$(dirname "$PLXD_BIN")"
-    cp "$plxd" "$PLXD_BIN"
-  fi
+  plxd=${PLXD_BIN:-target/release-plxd/plxd$exe}
+  scripts/ci/build-plxd "$plxd"
 fi
 
 # electron-builder.yml copies this folder into the app's resources: plxd, and the version file it
@@ -140,9 +116,9 @@ rm -f "$log" "$log.status"
 # the app. Copied after electron-builder ran, so its update metadata names only the installer.
 name=parallax-plxd-$version
 case $host in
-  *-apple-*) name=$name-mac-${builder_arch#--} && cp release/mac*/*.app/Contents/Resources/plxd "release/$name" ;;
-  *-linux-*) name=$name-linux-${builder_arch#--} && cp ../../target/package-resources/plxd "release/$name" ;;
-  *-windows-*) name=$name-win-${builder_arch#--}.exe && cp ../../target/package-resources/plxd.exe "release/$name" ;;
+  darwin-*) name=$name-mac-${builder_arch#--} && cp release/mac*/*.app/Contents/Resources/plxd "release/$name" ;;
+  linux-*) name=$name-linux-${builder_arch#--} && cp ../../target/package-resources/plxd "release/$name" ;;
+  win32-*) name=$name-win-${builder_arch#--}.exe && cp ../../target/package-resources/plxd.exe "release/$name" ;;
   *) echo "package-app: no plxd asset for $host" >&2; exit 1 ;;
 esac
 # shasum's format, `<hex>  <name>`, from whichever tool the runner has. Git Bash's sha256sum
@@ -151,7 +127,10 @@ if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "release/$name"); 
 printf '%s  %s\n' "${sum%% *}" "$name" > "release/$name.sha256"
 
 # The sources of the bwrap and socat inside Linux's plxd, which their licenses (LGPL-2.0-or-later,
-# GPL-2.0) have go out with them. One per arch, so each Linux build attaches its own.
+# GPL-2.0) have go out with them. One per arch, so each Linux build attaches its own. A saved plxd
+# comes without them. The script that pins them is part of its key, so they are its own.
 case $host in
-  *-linux-*) tar -cf "release/parallax-$version-linux-${builder_arch#--}-sandbox-sources.tar" -C ../../target/sandbox-tools $(cat ../../target/sandbox-tools/sources) ;;
+  linux-*)
+    ../../scripts/ci/build-sandbox-tools --sources ../../target/sandbox-tools
+    tar -cf "release/parallax-$version-linux-${builder_arch#--}-sandbox-sources.tar" -C ../../target/sandbox-tools $(cat ../../target/sandbox-tools/sources) ;;
 esac

@@ -118,6 +118,7 @@ impl Actor {
         }
         // Also retries persistence if the provider succeeded but its completion write failed.
         self.save_revert().await?;
+        self.wait_for_status().await;
         checkpoints::restore_revert(&self.daemon, &pending.plan).await?;
         if pending.plan.restore_files {
             self.commit(&format!("Revert to turn {}", pending.plan.ordinal))

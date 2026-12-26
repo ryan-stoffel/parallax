@@ -7,6 +7,10 @@
 #
 # `plxd-key --check <plxd.d>` reads Cargo's list of the files it built plxd from, and fails when the
 # key doesn't cover one. It needs no yq, so it runs on Windows too.
+#
+# `plxd-key --release [commit]` prints the key for that commit's release plxd (0114): git's id for a
+# tree of only the files the key covers, which it writes to this clone. release-plxd.yml builds from
+# that tree and nothing else, and release.yml looks for a build of it. It needs no yq either.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -36,17 +40,32 @@ if [ "${1:-}" = --check ]; then
   missed=$(tracked "${inputs[@]/#/:(exclude)}")
   if [ -n "$missed" ]; then
     fail "plxd is built from files its key doesn't cover, so a PR that changes only those would" \
-      "test an old plxd. Add them here, to rust_inputs in ci.yml, and to release.yml's plxd key:" \
+      "test an old plxd, and a release would ship one. Add them here and to rust_inputs in ci.yml:" \
       "${missed//$'\n'/ }"
   fi
   echo "The key covers all $(wc -l <<< "$built" | tr -d ' ') files of this repo that plxd is built from."
   exit
 fi
 
-# The env a workflow's plxd job builds with, at any level, and its command.
+if [ "${1:-}" = --release ]; then
+  commit=${2:-HEAD}
+  # What builds it, beside what it's built from. The workflow names the runners.
+  inputs+=(.github/workflows/release-plxd.yml scripts/ci/build-plxd scripts/ci/build-sandbox-tools)
+  [ "$(git ls-tree "$commit" -- "${inputs[@]}" | wc -l)" -eq "${#inputs[@]}" ] ||
+    fail "$commit lacks one of these: ${inputs[*]}"
+  index=$(mktemp -d)
+  trap 'rm -rf "$index"' EXIT
+  export GIT_INDEX_FILE=$index/index
+  git ls-tree -rz "$commit" -- "${inputs[@]}" | git update-index -z --index-info
+  # The clone may lack the files' contents. Their ids are enough.
+  git write-tree --missing-ok
+  exit
+fi
+
+# The env a workflow's plxd job builds with, at any level, its matrix, and its command.
 build() {
-  yq -o=json -I=0 '[.env, .jobs.plxd.env, (.jobs.plxd.steps[] | select(.run == "*cargo build*") |
-    (.env, .run))] | sort_keys(..)' ".github/workflows/$1.yml"
+  yq -o=json -I=0 '[.env, .jobs.plxd.env, .jobs.plxd.strategy.matrix, (.jobs.plxd.steps[] |
+    select(.run == "*cargo build*") | (.env, .run))] | sort_keys(..)' ".github/workflows/$1.yml"
 }
 build=$(build ci)
 [[ $build == *"cargo build"* ]] || fail "ci.yml's plxd job has no cargo build step"
@@ -54,13 +73,19 @@ build=$(build ci)
   fail "the plxd jobs in ci.yml and rust-cache.yml build differently, so no PR could reuse develop's"
 
 # Both jobs whole, so that a PR that edits one builds its own plxd: develop's would hide a broken
-# step, or one that changes the build. Not the matrix, since changes publishes a fixed three: an OS
-# added to it then fails in the PR that adds it, for want of a plxd.
-jobs=$(yq -o=json -I=0 '[.env, .defaults, (.jobs.plxd | del(.strategy))] | sort_keys(..)' \
+# step, or one that changes the build. Only the list of OSes stays out: each OS has its own plxd.
+jobs=$(yq -o=json -I=0 '[.env, .defaults, (.jobs.plxd | del(.strategy.matrix.os))] | sort_keys(..)' \
   .github/workflows/ci.yml .github/workflows/rust-cache.yml)
 
-files=$(git ls-tree HEAD -- "${inputs[@]}")
-[ "$(wc -l <<< "$files")" -eq "${#inputs[@]}" ] || fail "one of these is gone: ${inputs[*]}"
+[ "$(git ls-tree HEAD -- "${inputs[@]}" | wc -l)" -eq "${#inputs[@]}" ] ||
+  fail "one of these is gone: ${inputs[*]}"
+# Any file or folder of this repo that a job names counts too, such as a script it runs (PLX-1890).
+# What that script runs or reads in turn doesn't: add it to inputs.
+named=$(grep -oFf <(git ls-tree -rt --name-only HEAD) <<< "$jobs") || [ $? -eq 1 ]
+! grep -qxE 'apps(/(desktop|mobile))?' <<< "$named" || fail "a plxd job names a whole app folder," \
+  "so every app PR would build its own plxd: name the files instead"
+# shellcheck disable=SC2086 # One path a line.
+files=$(IFS=$'\n'; set -f; git ls-tree HEAD -- "${inputs[@]}" $named)
 
 # Logged, to tell what made two keys differ.
 printf '%s\n' "$version" "$jobs" "$files" >&2
