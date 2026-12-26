@@ -195,37 +195,91 @@ test("each time it opens, a request ignores a pointer's clicks until it's seen; 
   );
   const decline = panel("Secret").querySelector("button")!;
   const now = vi.spyOn(performance, "now");
+  const mouse = (type: string, timeStamp: number, detail: number) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, detail });
+    Object.defineProperty(e, "timeStamp", { value: timeStamp });
+    decline.dispatchEvent(e);
+  };
+  /** Presses and lets go, as the `detail`th click of a run of them. A key's (0) has no press. */
   const click = (timeStamp: number, detail = 1) =>
     act(async () => {
-      const e = new MouseEvent("click", { bubbles: true, cancelable: true, detail });
-      Object.defineProperty(e, "timeStamp", { value: timeStamp });
-      decline.dispatchEvent(e);
+      if (detail) mouse("mousedown", timeStamp, detail);
+      mouse("click", timeStamp, detail);
     });
-  const move = (on: Element) =>
+  const move = (on: Element, x: number) =>
     act(async () => {
-      on.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 0 }));
+      on.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, buttons: 0, clientX: x, clientY: 0 }),
+      );
     });
   const reopen = async (at: number) => {
     await press("Secret");
     now.mockReturnValue(at);
     await press("Secret");
   };
+  await move(document.body, 100);
   await reopen(1_000);
   // Over the pill isn't over the panel.
-  await move(button("Secret"));
+  await move(button("Secret"), 200);
   await click(2_000);
   expect(pressed).not.toHaveBeenCalled();
-  await move(decline);
-  await click(1_200);
+  await move(decline, 100);
+  await click(1_499);
   expect(pressed).not.toHaveBeenCalled();
-  await click(1_300);
+  await click(1_500);
   expect(pressed).toHaveBeenCalledTimes(1);
-  // Opened again, it hasn't been seen.
+
+  // Opened again, it hasn't been seen. A hand's drift isn't a move to it, however it adds up.
   await reopen(5_000);
+  await move(decline, 101);
+  await move(decline, 102);
   await click(9_000);
   expect(pressed).toHaveBeenCalledTimes(1);
-  await click(5_001, 0);
+  // The rest of a double-click whose first went to what was there before, however late it is.
+  await reopen(7_000);
+  await move(decline, 120);
+  await click(9_000, 2);
+  await click(9_100, 3);
+  expect(pressed).toHaveBeenCalledTimes(1);
+  // Nor the end of a press that began before it opened.
+  await act(async () => mouse("click", 9_200, 1));
+  expect(pressed).toHaveBeenCalledTimes(1);
+  await click(10_000);
   expect(pressed).toHaveBeenCalledTimes(2);
+
+  await reopen(20_000);
+  await click(20_001, 0);
+  expect(pressed).toHaveBeenCalledTimes(3);
+});
+
+test("a pill that goes with its panel open doesn't keep the requests after it shut", async () => {
+  const plan = <Pill key="p" name="Plan" label="Plan" panel="Steps" />;
+  const bare = <Pill key="p" name="Plan" label="Plan" />;
+  const question = <Pill key="q" name="Question" label="Waiting" panel="Which?" needsAnswer />;
+  // It goes, and then a request comes.
+  await render(<Pills>{[plan]}</Pills>);
+  await press("Plan");
+  await render(<Pills>{[]}</Pills>);
+  await render(<Pills>{[question]}</Pills>);
+  await later();
+  expect(openPanels()).toEqual([panel("Question")]);
+  // It goes with one waiting behind it.
+  await render(<Pills>{[]}</Pills>);
+  await render(<Pills>{[plan]}</Pills>);
+  await press("Plan");
+  await render(<Pills>{[question, plan]}</Pills>);
+  await later();
+  expect(openPanels()).toEqual([panel("Plan")]);
+  await render(<Pills>{[question]}</Pills>);
+  expect(openPanels()).toEqual([panel("Question")]);
+  // Only its panel goes.
+  await render(<Pills>{[]}</Pills>);
+  await render(<Pills>{[plan]}</Pills>);
+  await press("Plan");
+  await render(<Pills>{[bare]}</Pills>);
+  await render(<Pills>{[question, bare]}</Pills>);
+  await later();
+  expect(openPanels()).toEqual([panel("Question")]);
 });
 
 test("once the open one is answered, the next that waits opens, unless the user closed it", async () => {

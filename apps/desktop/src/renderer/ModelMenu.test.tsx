@@ -440,22 +440,64 @@ test("favorites and search say whose a model is when its provider has several ac
   ).toEqual(["opus"]);
   search("gpt-b");
   expect(document.querySelector('ul [role="menuitemradio"]')!.textContent).toBe("gpt-bWork");
+  // One named by its email goes by what's before the @, as its choice does, with the rest on hover.
+  search("gpt-a");
+  const whose = document.querySelector('ul [role="menuitemradio"] > span:last-of-type')!;
+  expect(whose.textContent).toBe("personal");
+  expect(whose.getAttribute("title")).toBe("personal@example.test");
   // A provider's button ends the search.
   act(() => button("Claude")!.click());
   expect(listed()).toEqual(["opus"]);
 });
 
-test("a level the provider lacks is disabled, not hidden, and its row says why", () => {
+test("a level the provider lacks is there to focus and read why, but does nothing", () => {
   render({ note: "This host's plxd can't show those requests, so they're denied." });
-  expect(level("plan").disabled).toBe(false);
+  expect(level("plan").getAttribute("aria-disabled")).toBeNull();
   expect(level("manual").parentElement!.title).toBe("Asks first.");
   // What limits a level that can be picked is there to read.
   expect(level("manual").textContent).toContain("so they're denied");
   act(() => button("Codex")!.click());
   act(() => document.querySelector<HTMLElement>('ul [role="menuitemradio"]')!.click());
-  expect(level("plan").disabled).toBe(true);
-  // On the row, since a disabled button gets no pointer events.
+  expect(level("plan").getAttribute("aria-disabled")).toBe("true");
+  expect(level("plan").getAttribute("aria-description")).toBe("Codex has none");
+  // Its tooltip, on hover and on focus.
   expect(level("plan").parentElement!.title).toBe("Codex has none");
+  // The arrows reach it: Down from the level before it.
+  level("edit").focus();
+  act(
+    () =>
+      void level("edit").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      ),
+  );
+  expect(document.activeElement).toBe(level("plan"));
+  act(() => level("manual").click());
+  act(() => level("plan").click());
+  expect(level("manual").getAttribute("aria-checked")).toBe("true");
+});
+
+test("a provider that can't be picked is there to focus and read why, but does nothing", () => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  act(() =>
+    root!.render(
+      <ModelMenu
+        catalog={catalog}
+        value={catalog.models[0]!}
+        onChange={() => {}}
+        unavailable={Object.fromEntries(
+          ["codex", "codex-2", "codex-3"].map((id) => [id, "Start a new thread"]),
+        )}
+      />,
+    ),
+  );
+  const codexButton = button("Codex") as HTMLButtonElement;
+  expect(codexButton.disabled).toBe(false);
+  expect(codexButton.getAttribute("aria-disabled")).toBe("true");
+  expect(codexButton.getAttribute("aria-description")).toBe("Start a new thread");
+  expect(codexButton.parentElement!.title).toBe("Start a new thread");
+  act(() => codexButton.click());
+  expect(listed()).toEqual(["opus"]);
+  expect(codexButton.getAttribute("aria-pressed")).toBe("false");
 });
 
 test("locked, the menu says why and nothing in it can be picked, but it can be looked through", () => {
@@ -466,7 +508,10 @@ test("locked, the menu says why and nothing in it can be picked, but it can be l
   );
   const rows = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
   expect(rows()).toHaveLength(4);
-  expect(rows().every((r) => r.disabled)).toBe(true);
+  const off = (r: HTMLButtonElement) => r.disabled || r.getAttribute("aria-disabled") === "true";
+  expect(rows().every(off)).toBe(true);
+  act(() => level("manual").click());
+  expect(opener.title).toBe("opus · Access: Plan");
   act(() => button("Codex")!.click());
   expect(listed()).toEqual(["gpt-a"]);
   search("gpt");

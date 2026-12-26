@@ -1054,3 +1054,58 @@ test("a message names at most eight models (0110)", async () => {
   expect(modelChips()).toHaveLength(8);
   expect(notices.textContent).toContain("A message names at most 8 models.");
 });
+
+test("a model whose provider lacks the access level says what it's now, picked by Enter or a click (PLX-1771)", async () => {
+  const { box } = render(async () => undefined, caps, {
+    backend: "claude",
+    started: { model: "claude-opus-5-5", effort: "high", permission: "manual" },
+  });
+  const opener = box
+    .closest(".composer")!
+    .querySelector<HTMLElement>("button:has(> .composer-model)")!;
+  const menu = document.getElementById(opener.getAttribute("popovertarget")!)!;
+  // What the button's tooltip says as the menu closes and gives it the focus back.
+  let onClose: string | undefined;
+  menu.hidePopover = () => (onClose = opener.title);
+  const enter = async (query: string) => {
+    const search = menu.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        search,
+        query,
+      );
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(
+      async () =>
+        void search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+  };
+  const provider = (name: string) =>
+    act(async () => menu.querySelector<HTMLElement>(`button[aria-label="${name}"]`)!.click());
+  const first = () =>
+    act(async () => menu.querySelector<HTMLElement>('ul [role="menuitemradio"]')!.click());
+
+  // Another model of the same provider changes nothing else.
+  await enter("sonnet");
+  expect(notices.textContent).toBe("");
+  // Cursor has no Supervised.
+  await enter("composer");
+  expect(opener.title).toMatch(/^Composer.* · Access: Auto-accept edits$/);
+  expect(onClose).toBe(opener.title);
+  expect(notices.textContent).toContain("Access is now Auto-accept edits");
+  expect(notices.textContent).toContain("Cursor doesn't have Supervised.");
+  // Codex has it, so it's back.
+  await provider("Codex");
+  await first();
+  expect(opener.title).toMatch(/ · Access: Supervised$/);
+  expect(notices.textContent).toContain("Access is now Supervised");
+  expect(notices.textContent).toContain("Codex has the level you had before.");
+  expect(notices.textContent).not.toContain("Auto-accept edits");
+  await provider("Cursor");
+  await first();
+  expect(notices.textContent).toContain("Cursor doesn't have Supervised.");
+  // Picking a level answers it.
+  await act(async () => menu.querySelector<HTMLElement>('[data-access="bypass"]')!.click());
+  expect(notices.textContent).toBe("");
+});

@@ -39,8 +39,8 @@ test("the question popup takes the keys it should, and leaves alone what it shou
   const panel = page.getByRole("group", { name: "Question from the agent" });
   const opener = tab.locator("button[popovertarget]");
   const stop = page.getByRole("button", { name: "Stop", exact: true });
-  // A new panel ignores a pointer's clicks for 300 ms after it shows (PLX-259).
-  const settle = () => page.waitForTimeout(400);
+  // A new panel ignores a pointer's clicks for 500 ms after it shows (PLX-259).
+  const settle = () => page.waitForTimeout(600);
 
   // The first question opens by itself, in the thread the message started.
   await composer.fill("Plan the first release");

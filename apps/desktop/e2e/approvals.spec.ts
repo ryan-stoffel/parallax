@@ -44,9 +44,9 @@ test("answers a thread's permission requests from the card over the composer, an
   // The answer as the fake read it, a JSON line with keys in any order.
   const echoed = (...fields: string[]) =>
     fields.reduce((p, field) => p.filter({ hasText: field }), transcript.locator("p"));
-  // A new card ignores a pointer's clicks for 300 ms after it shows (PLX-259), so the first click
+  // A new card ignores a pointer's clicks for 500 ms after it shows (PLX-259), so the first click
   // on each card waits that out once the card is seen.
-  const settle = () => page.waitForTimeout(400);
+  const settle = () => page.waitForTimeout(600);
 
   // First a long file.
   const approve = pinned.getByRole("button", { name: "Approve", exact: true });
@@ -113,10 +113,17 @@ test("a request ignores a click meant for the last one, stays under the composer
 
   const pill = page.getByRole("region", { name: "Approval requests" });
   const approve = pill.getByRole("button", { name: "Approve", exact: true });
-  const settle = () => page.waitForTimeout(400);
+  const settle = () => page.waitForTimeout(600);
   const center = async (of: typeof approve) => {
     const box = (await of.boundingBox())!;
     return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  /** Comes to Approve from elsewhere on its card, once it's been seen, and clicks it. */
+  const answer = async () => {
+    await settle();
+    const [x, y] = await center(approve);
+    await page.mouse.move(x, y - 30);
+    await approve.click();
   };
   const press = async () => {
     await page.mouse.down();
@@ -192,7 +199,8 @@ test("a request ignores a click meant for the last one, stays under the composer
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(approve).toBeVisible();
-  await approve.click();
+  // Come to from elsewhere, it goes.
+  await answer();
   await expect(pill).toHaveCount(0);
 
   // One that comes while the menu is open waits for it to close.
@@ -206,8 +214,7 @@ test("a request ignores a click meant for the last one, stays under the composer
   await expect.poll(onTop).toBe(true);
   await page.keyboard.press("Escape");
   await expect(approve).toBeVisible();
-  await settle();
-  await approve.click();
+  await answer();
   await expect(pill).toHaveCount(0);
   await page.keyboard.press("Backspace");
 
@@ -218,10 +225,95 @@ test("a request ignores a click meant for the last one, stays under the composer
   await expect(voice).toBeVisible();
   await next();
   await expect(approve).toBeVisible();
-  await settle();
-  await approve.click();
+  await answer();
   await expect(pill).toHaveCount(0);
   await expect(voice).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(voice).toBeHidden();
+});
+
+// PLX-1771: in a queue, each card's Approve takes the last one's place under the pointer.
+test("a double-click on one approval never answers the next, however slow it is, and nor does a held key", async () => {
+  launched = await launch("approvals-queue.json");
+  const { page } = launched;
+  await expect
+    .poll(() => page.evaluate(`window.parallax.connectionState("local").then((s) => s.status)`))
+    .toBe("connected");
+  await page.evaluate(`window.parallax.request("local", "accounts/defaults/set", {
+    role: "worker",
+    account: { kind: "subscription", backend: "fake" },
+  })`);
+  await page.reload();
+  await page.getByRole("textbox", { name: "Message" }).fill("Run the checks");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const pill = page.getByRole("region", { name: "Approval requests" });
+  const approve = pill.getByRole("button", { name: "Approve", exact: true });
+  const card = (n: number) => pill.getByText(`check ${n}`, { exact: true });
+  const press = async (clickCount: number) => {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+  };
+  const place = async () => {
+    const box = (await approve.boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  /** Comes to Approve from elsewhere on the card, once the card has been seen. */
+  const come = async () => {
+    await page.waitForTimeout(600);
+    const [x, y] = await place();
+    await page.mouse.move(x, y - 30);
+    await page.mouse.move(x, y);
+    return [x, y] as const;
+  };
+
+  let n = 1;
+  await expect(card(n)).toBeVisible();
+  // `gap` is counted from the next card's showing. Systems let a double-click take 500 ms and more.
+  // Without a detail of 2, the two clicks weren't a double-click to the system.
+  for (const [gap, clickCount] of [
+    [340, 2],
+    [450, 2],
+    [450, 1],
+    [900, 2],
+    [900, 1],
+  ] as const) {
+    const [x, y] = await come();
+    await press(1);
+    n++;
+    await expect(card(n)).toBeVisible();
+    await page.waitForTimeout(gap);
+    await page.mouse.move(x + 1, y);
+    await press(clickCount);
+    // Long enough for an answer to have brought the one after it.
+    await page.waitForTimeout(400);
+    await expect(card(n)).toBeVisible();
+    await expect(approve).toBeEnabled();
+  }
+  // Past the wait, and with the pointer moved to it, the rest of a double-click still isn't its own.
+  await come();
+  await press(1);
+  n++;
+  await expect(card(n)).toBeVisible();
+  await come();
+  await press(2);
+  await page.waitForTimeout(400);
+  await expect(card(n)).toBeVisible();
+  // One click meant for it goes.
+  await press(1);
+  n++;
+  await expect(card(n)).toBeVisible();
+
+  // Enter held on Approve repeats.
+  await approve.focus();
+  await page.keyboard.down("Enter");
+  n++;
+  await expect(card(n)).toBeVisible();
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(50);
+  }
+  await page.keyboard.up("Enter");
+  await page.waitForTimeout(400);
+  await expect(card(n)).toBeVisible();
+  await expect(approve).toBeEnabled();
 });

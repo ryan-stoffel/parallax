@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type ToggleEvent,
 } from "react";
+import { flushSync } from "react-dom";
 
 import type { AgentPermission } from "../protocol/generated/protocol";
 import { isNew } from "./catalog";
@@ -58,13 +59,13 @@ const groupOf = (i: Pick<Instance, "id" | "kind" | "hub">) =>
   i.hub ? `hub/${i.hub}` : i.kind === "acp" ? i.id : i.kind;
 
 const tabButton =
-  "grid size-6.5 place-items-center rounded-md text-muted-foreground transition-[opacity,background-color] duration-150 enabled:opacity-60 enabled:hover:opacity-100 aria-pressed:bg-selected aria-pressed:text-foreground aria-pressed:opacity-100! disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-[15px]";
+  "grid size-6.5 place-items-center rounded-md text-muted-foreground transition-[opacity,background-color] duration-150 opacity-60 hover:opacity-100 aria-disabled:opacity-30! aria-pressed:bg-selected aria-pressed:text-foreground aria-pressed:opacity-100! [&_svg]:size-[15px]";
 
 // A model's or an access level's row: a button over the whole row, with what's at its end laid on it.
 const row =
-  "group/row relative flex rounded-md transition-colors duration-100 has-[:enabled]:hover:bg-hover has-[[role=menuitemradio]:focus-visible]:outline-2 has-[[role=menuitemradio]:focus-visible]:-outline-offset-2 has-[[role=menuitemradio]:focus-visible]:outline-ring";
+  "group/row relative flex rounded-md transition-colors duration-100 not-has-[[role=menuitemradio][aria-disabled=true]]:has-[:enabled]:hover:bg-hover has-[[role=menuitemradio]:focus-visible]:outline-2 has-[[role=menuitemradio]:focus-visible]:-outline-offset-2 has-[[role=menuitemradio]:focus-visible]:outline-ring";
 const rowButton =
-  "flex h-7.5 min-w-0 flex-1 items-center gap-2.5 pl-2 text-left text-body focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 [&>svg]:size-4 [&>svg]:shrink-0";
+  "flex h-7.5 min-w-0 flex-1 items-center gap-2.5 pl-2 text-left text-body focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 aria-disabled:opacity-40 [&>svg]:size-4 [&>svg]:shrink-0";
 
 /** The mark at the end of the row that's chosen. */
 const Chosen = () => (
@@ -77,7 +78,7 @@ const Chosen = () => (
 /** The access levels to choose from under the models, in the composer. */
 export interface AccessChoice {
   value: AgentPermission;
-  /** Each level, its words translated. One with `disabled` can't be picked, and says why on hover. */
+  /** Each level, its words translated. One with `disabled` can't be picked, and says why. */
   levels: {
     value: AgentPermission;
     label: string;
@@ -101,7 +102,8 @@ export interface AccessChoice {
  * picked, to pick the other too. Enter in the search picks the first match and closes it.
  *
  * A native popover, so Escape and clicking away close it. The models of instances in `unavailable`
- * aren't listed, and the buttons show those instances disabled, saying why on hover. With `locked`,
+ * aren't listed, and the buttons show those instances disabled. What's disabled says why on hover and
+ * on keyboard focus, which it still takes. With `locked`,
  * neither the model nor the access can change now, and the menu says why. Opening it asks the host
  * again, so it follows Settings > Providers. Favorites are kept on this device, per host.
  */
@@ -210,6 +212,14 @@ export function ModelMenu({
   const kindOfInstance = (id: Provider) => instance(id)?.kind ?? id;
   const shared = (id: Provider) =>
     listed.some((other) => other !== id && kindOfInstance(other) === kindOfInstance(id));
+  // Whose that is, as short as its account choice, so the model's name keeps its room. A hub's says
+  // which hub.
+  const whose = (id: Provider) => {
+    const found = instance(id);
+    return found && !found.hub
+      ? uniqueChoiceName(found, (groups.get(groupOf(found)) ?? []).map(instance))
+      : nameOf(id);
+  };
   const choices = mixed ? [] : (groups.get(tab) ?? []);
   const accounts = mixed ? [] : accountsOf(account);
   const accountText = ({ email, plan }: Account) => (
@@ -279,7 +289,8 @@ export function ModelMenu({
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key !== "Enter" || !q || !shown[0] || locked) return;
-                onChange(shown[0]);
+                // Drawn first: closing puts the focus on the button, whose tooltip then shows.
+                flushSync(() => onChange(shown[0]!));
                 menu.current?.hidePopover();
               }}
               className="w-full min-w-0 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none"
@@ -315,7 +326,7 @@ export function ModelMenu({
                   ? kindOf(kind).name
                   : nameOf(first));
               return (
-                // A disabled button gets no pointer events, so its wrapper has the tooltip.
+                // Its wrapper has the tooltip, so its name stays its own.
                 <span key={key} title={why ?? label} className="flex">
                   <button
                     type="button"
@@ -323,8 +334,9 @@ export function ModelMenu({
                     aria-description={why}
                     data-tooltip="off"
                     aria-pressed={!q && tab === key}
-                    disabled={!!why}
+                    aria-disabled={!!why || undefined}
                     onClick={() => {
+                      if (why) return;
                       setTab(key);
                       setAccount(opening(key));
                       setQuery("");
@@ -431,8 +443,11 @@ export function ModelMenu({
                       </span>
                     )}
                     {mixed && shared(m.provider) && (
-                      <span className="ml-auto min-w-8 shrink-[4] truncate text-meta text-faint-foreground">
-                        {nameOf(m.provider)}
+                      <span
+                        title={nameOf(m.provider)}
+                        className="ml-auto min-w-8 shrink-[4] truncate text-meta text-faint-foreground"
+                      >
+                        {whose(m.provider)}
                       </span>
                     )}
                   </button>
@@ -485,7 +500,7 @@ export function ModelMenu({
               {t("Access")}
             </p>
             {access.levels.map((l) => (
-              // As above, the row has the tooltip, for a level that can't be picked too.
+              // As above, the tooltip is around it.
               <div key={l.value} title={l.disabled ?? l.description} className={row}>
                 <button
                   type="button"
@@ -493,8 +508,10 @@ export function ModelMenu({
                   data-access={l.value}
                   aria-checked={l === level}
                   aria-description={l.disabled ?? l.description}
-                  disabled={!!locked || !!l.disabled}
-                  onClick={() => access.onChange(l.value)}
+                  aria-disabled={!!locked || !!l.disabled || undefined}
+                  onClick={() => {
+                    if (!locked && !l.disabled) access.onChange(l.value);
+                  }}
                   className={`${rowButton} pr-7 [&>svg]:text-muted-foreground ${l.note ? "h-auto! items-start! py-1.5 [&>svg]:mt-0.5" : ""}`}
                 >
                   {l.icon}

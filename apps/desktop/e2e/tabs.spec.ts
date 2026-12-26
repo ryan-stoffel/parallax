@@ -167,12 +167,15 @@ test("a request in each tile opens in its own, Esc closes the focused tile's, an
   await pill("Second").locator("button[popovertarget]").click();
   await expect(approve("Second")).toBeVisible();
   for (const name of ["First", "Second"]) {
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(600);
     await approve(name).click();
     await expect(pill(name)).toHaveCount(0);
   }
 
   // Stacked out of sight, the first tile's waits there, and doesn't keep the one on screen shut.
+  // Without the sidebar, the top right tile has room for its tab and the window's buttons, which on
+  // Windows share its row with the window controls.
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
   await page.getByRole("button", { name: "Maximize thread" }).click();
   await expect(tile("First")).toBeHidden();
   await next("First");

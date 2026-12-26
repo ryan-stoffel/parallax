@@ -148,6 +148,33 @@ describe("several pull requests", () => {
     expect(hide).toHaveBeenCalledOnce();
   });
 
+  test("close their list on Esc with the pointer still on them, before the composer sees it", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    render({ run: { ...run, pullRequests: urls }, canOpenPr: false, prs });
+    const { hide } = open();
+    const box = document.body.appendChild(document.createElement("textarea"));
+    const seen = vi.fn();
+    box.addEventListener("keydown", seen);
+    const esc = () =>
+      act(
+        () =>
+          void box.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          ),
+      );
+    box.focus();
+    pointer("pointerover");
+    act(() => void vi.advanceTimersByTime(100));
+    esc();
+    expect(hide).toHaveBeenCalledOnce();
+    expect(seen).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(box);
+    // Closed, Esc is the composer's again.
+    esc();
+    expect(seen).toHaveBeenCalledOnce();
+  });
+
   test("focus the first of their list when it's opened with Enter", () => {
     render({ run: { ...run, pullRequests: urls }, canOpenPr: false, prs });
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });

@@ -747,23 +747,29 @@ test("an open thread's composer picks within its provider and sends only what ch
   open("The model, effort, and access can change once it finishes");
   expect(off("Model: Claude Opus 5.5")).toBe(true);
   expect(off("Reasoning effort: Extra high")).toBe(true);
-  expect(off("Access: Plan")).toBe(true);
+  // The model's menu still opens, to say why and what the access is, but nothing in it can change.
+  const models = () =>
+    document.getElementById(control("Model: Claude Opus 5.5").getAttribute("popovertarget")!)!;
+  expect(control("Model: Claude Opus 5.5").closest("fieldset")).toBeNull();
+  expect(models().textContent).toContain(why);
+  const choices = () => [...models().querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  expect(choices().length).toBeGreaterThan(5);
+  const isOff = (c: HTMLButtonElement) => c.disabled || c.getAttribute("aria-disabled") === "true";
+  expect(choices().every(isOff)).toBe(true);
+  expect(models().querySelector('[data-access="plan"]')!.getAttribute("aria-checked")).toBe("true");
   act(() => unmount());
 
   open();
   expect(off("Model: Claude Opus 5.5")).toBe(false);
   expect(off("Reasoning effort: Extra high")).toBe(false);
-  expect(off("Access: Plan")).toBe(false);
-  // The model menu lists only Claude's models; Codex is in the rail, disabled, saying why.
-  const menu = document.getElementById(
-    control("Model: Claude Opus 5.5").getAttribute("popovertarget")!,
-  )!;
-  const listed = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(models().textContent).not.toContain(why);
+  expect(choices().some(isOff)).toBe(false);
+  // The model menu lists only Claude's models; Codex has its button, disabled, saying why.
+  const menu = models();
+  const listed = [...menu.querySelectorAll<HTMLElement>('ul [role="menuitemradio"]')];
   expect(listed.every((m) => m.textContent?.includes("Claude"))).toBe(true);
-  expect(menu.querySelector<HTMLButtonElement>('button[aria-label="Claude"]')!.disabled).toBe(
-    false,
-  );
-  expect(menu.querySelector<HTMLButtonElement>('button[aria-label="Codex"]')!.disabled).toBe(true);
+  expect(isOff(menu.querySelector('button[aria-label="Claude"]')!)).toBe(false);
+  expect(isOff(menu.querySelector('button[aria-label="Codex"]')!)).toBe(true);
 
   await act(async () =>
     listed.find((m) => m.textContent?.startsWith("Claude Sonnet 5.5"))!.click(),
@@ -961,14 +967,20 @@ test("another provider's model moves an open thread there, with every option and
   const menu = document.getElementById(
     control("Model: Claude Opus 5.5")!.getAttribute("popovertarget")!,
   )!;
-  expect(menu.querySelector<HTMLButtonElement>('button[aria-label="Codex"]')!.disabled).toBe(false);
+  expect(menu.querySelector('button[aria-label="Codex"]')!.hasAttribute("aria-disabled")).toBe(
+    false,
+  );
   act(() => menu.querySelector<HTMLButtonElement>('button[aria-label="Codex"]')!.click());
   const astra = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((m) =>
     m.textContent?.startsWith("GPT-6 Astra"),
   )!;
   await act(async () => astra.click());
-  // Codex has no Plan, so Plan becomes Auto-accept edits.
-  expect(control("Access: Plan")).toBeNull();
+  // Codex has no Plan, so Plan becomes Auto-accept edits, in the menu that's still open.
+  const access = (level: string) =>
+    menu.querySelector<HTMLButtonElement>(`[data-access="${level}"]`)!;
+  expect(access("edit").getAttribute("aria-checked")).toBe("true");
+  expect(access("plan").getAttribute("aria-disabled")).toBe("true");
+  expect(access("plan").parentElement!.title).toBe("Codex doesn't have this access level");
   type("Carry on");
   await act(async () =>
     document.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(),

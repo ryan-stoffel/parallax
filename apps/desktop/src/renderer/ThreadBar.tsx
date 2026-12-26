@@ -70,6 +70,20 @@ export function PullRequestsMenu({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Open only because the pointer rests on it.
   const peeking = useRef(false);
+  const [open, setOpen] = useState(false);
+  // Before the page sees it: focus may still be in the composer, whose own Esc keeps the browser from
+  // closing the list, and would stop the run.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      menu.current?.hidePopover();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
   useEffect(() => () => clearTimeout(timer.current), []);
   const after = (ms: number, act: () => void) => {
     clearTimeout(timer.current);
@@ -125,8 +139,12 @@ export function PullRequestsMenu({
         className="composer-prs max-h-80 w-80 overflow-y-auto p-1"
         // Resting on it leaves the focus where it is.
         focus=":not(*)"
-        onOpen={() => !peeking.current && focusFirst()}
+        onOpen={() => {
+          setOpen(true);
+          if (!peeking.current) focusFirst();
+        }}
         onClose={() => {
+          setOpen(false);
           peeking.current = false;
         }}
       >
