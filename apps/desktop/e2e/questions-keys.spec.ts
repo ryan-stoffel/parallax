@@ -44,6 +44,8 @@ test("the question popup takes the keys it should, and leaves alone what it shou
 
   // The first question opens by itself, in the thread the message started.
   await composer.fill("Plan the first release");
+  // Send is on once plxd has listed its providers.
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   await composer.press("Enter");
   await expect(panel).toBeFocused();
   const { result } = await page.evaluate<{ result: { threads: { id: string }[] } }>(

@@ -26,7 +26,7 @@ test("queues, edits, reorders and steers while the current turn keeps running (P
   await page.getByRole("button", { name: "Close settings" }).click();
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.fill("Build the queue controls");
-  await box.press("Enter");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   const transcript = page.getByRole("log", { name: "Transcript" });
   await expect(
     transcript.getByText("I am working on the current turn.", { exact: true }),

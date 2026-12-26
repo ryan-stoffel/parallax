@@ -188,6 +188,13 @@ impl Watches {
             .map(|(_, detail)| detail.clone())
     }
 
+    /// The head and base of `url`'s last read, while it is under [`SHARE`] old: what `pr/diff`
+    /// keeps a diff under (PLX-1855).
+    pub(crate) fn head_and_base(&self, url: &str) -> Option<(String, String)> {
+        let read = self.shared(url, Instant::now())?;
+        Some((read.head_sha?, read.base_branch))
+    }
+
     /// Keeps `detail` as `url`'s last read, started at `at`, unless a read that started later is
     /// kept already, and drops reads too old to share.
     fn share(&self, url: &str, at: Instant, detail: &Detail) {

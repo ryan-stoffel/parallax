@@ -64,6 +64,8 @@ const fake = vi.hoisted(() => {
     opened: [] as { runner: unknown; params: unknown }[],
     /** Whether a window is on screen. */
     visible: false,
+    /** Seconds since someone last used this computer, or what the OS says instead. */
+    idle: 0 as number | "locked" | "unknown",
     /** Whether the OS says this computer has a network. */
     online: true,
     /** Whether the account's last refresh couldn't reach Clerk. */
@@ -86,7 +88,11 @@ vi.mock("electron", () => ({
     on: (channel: string, handler: (...args: unknown[]) => unknown) =>
       fake.handlers.set(channel, handler),
   },
-  powerMonitor: { on: () => {} },
+  powerMonitor: {
+    on: () => {},
+    getSystemIdleState: (threshold: number) =>
+      typeof fake.idle === "string" ? fake.idle : fake.idle < threshold ? "active" : "idle",
+  },
   net: { isOnline: () => fake.online },
   clipboard: { writeText: (text: string) => void (fake.clipboard = text) },
 }));
@@ -176,8 +182,8 @@ function signedIn() {
   const listeners: (() => void)[] = [];
   return {
     account: {
-      accessToken: async () => relayToken,
-      currentToken: () => relayToken,
+      accessToken: async (): Promise<string | undefined> => relayToken,
+      currentToken: (): string | undefined => relayToken,
       freshToken: async () => freshToken,
       onSignIn: (listener: () => void) => void listeners.push(listener),
       clerkUnreachable: () => fake.clerkDown,
@@ -188,6 +194,36 @@ function signedIn() {
       },
     },
     signIn: () => listeners.forEach((listener) => listener()),
+  };
+}
+
+/**
+ * A signed-in account whose token isn't there yet. As in account.ts, asking for the current token
+ * starts a refresh, and every call joins the one running. The test ends it, with a token or without.
+ */
+function withoutToken() {
+  let held: string | undefined;
+  let refreshing: Promise<string | undefined> | undefined;
+  let end = (_token?: string) => {};
+  const accessToken = () =>
+    (refreshing ??= new Promise<string | undefined>((resolve) => (end = resolve)).finally(
+      () => (refreshing = undefined),
+    ));
+  return {
+    account: {
+      ...signedIn().account,
+      accessToken,
+      currentToken: () => {
+        if (!held) void accessToken();
+        return held;
+      },
+    },
+    /** Ends the refresh with `token`, which later calls get too, unless it's `stale` already. */
+    refreshed: async (token?: string, stale = false) => {
+      if (!stale) held = token;
+      end(token);
+      await vi.advanceTimersByTimeAsync(0);
+    },
   };
 }
 
@@ -410,7 +446,7 @@ test("streamFile answers ranges in agent/file slices, and refuses what isn't a f
   }
 });
 
-test("the account's computers are asked for on sign-in, focus, the network, Settings opening, and a timer only while a window shows", async () => {
+test("the account's computers are asked for on sign-in, focus, the network, Settings opening, and a timer only while a window shows and someone is here", async () => {
   vi.useFakeTimers();
   fake.answers.clear();
   try {
@@ -457,8 +493,26 @@ test("the account's computers are asked for on sign-in, focus, the network, Sett
     expect(listed(newBox)?.name).toBe("new-box");
     hosts = hosts.slice(0, 2);
     await vi.advanceTimersByTimeAsync(15_000);
+
+    // Nobody is here behind a locked screen or after 15 minutes without a touch, so the timer stops
+    // asking until someone comes back.
+    const looksInAnHour = async (idle: typeof fake.idle) => {
+      fake.idle = idle;
+      asked = 0;
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      return asked;
+    };
+    expect(await looksInAnHour(15 * 60 - 1)).toBe(240);
+    expect(await looksInAnHour("unknown")).toBe(240);
+    expect(await looksInAnHour(15 * 60)).toBe(0);
+    expect(await looksInAnHour("locked")).toBe(0);
+    fake.idle = 0;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(asked).toBe(1);
+
+    // The rest ask at once, whether or not a window shows or anyone is here.
     fake.visible = false;
-    asked = 1;
+    fake.idle = "locked";
 
     const triggers = [
       () => fake.appEvents.get("browser-window-focus")!(),
@@ -492,6 +546,7 @@ test("the account's computers are asked for on sign-in, focus, the network, Sett
     expect(connection.disposed).toBe(true);
     expect(listed(studio)).toBeUndefined();
   } finally {
+    fake.idle = 0;
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }
@@ -526,6 +581,89 @@ test("an account computer on the relay moves once a re-check finds a direct rout
     rmSync(fake.userData, { recursive: true, force: true });
   }
 });
+
+test("an account computer dialed with no token is dialed again, once, when one arrives, and never without one (PLX-1849)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const { account, refreshed } = withoutToken();
+    await start({ accounts: [{ hostId: studio, name: "studio", routes: ["10.0.0.5"] }] }, account);
+    const connection = accountConnection(studio)!;
+    const dialed: unknown[] = [];
+    const dial = () => void dialed.push(connection.options.env?.());
+    connection.reconnect.mockImplementation(dial);
+
+    // Signed out, or Clerk not answering, brings no token. One too old to use would leave the new
+    // dial waiting for another. Neither dials again.
+    dial();
+    await refreshed();
+    dial();
+    await refreshed(relayToken, true);
+    expect(dialed).toEqual([undefined, undefined]);
+
+    // Two dials go out before it arrives, and the last one failed and waits to try again.
+    dial();
+    dial();
+    connection.set({
+      status: "failed",
+      error: { reason: "exited", message: "Couldn't reach studio." },
+      retrying: true,
+    });
+    await refreshed(relayToken);
+    expect(dialed.slice(2)).toEqual([undefined, undefined, { PLXD_RELAY_TOKEN: relayToken }]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test.each<
+  [
+    string,
+    (connection: InstanceType<typeof fake.FakeConnection>) => unknown,
+    { signedIn: boolean }?,
+  ]
+>([
+  ["is connected", (connection) => connection.set(connected())],
+  ["named its route", (connection) => connection.options.onRoute!("10.0.0.5")],
+  ["refused this app", (connection) => connection.set(refused)],
+  [
+    "is being signed in to",
+    () => {
+      fake.dialOutput = { lines: [], code: 4 };
+      return fake.handlers.get("parallax:enterSetupCode")!({}, `account:${studio}`, "123456");
+    },
+  ],
+  [
+    "was turned off",
+    () => fake.handlers.get("parallax:setDeviceEnabled")!({}, `account:${studio}`, false),
+  ],
+  // That session's refreshes aren't shared, so waiting for one would start another.
+  ["may be on a development session", () => {}, { signedIn: false }],
+])(
+  "a token that arrives late dials no computer again that %s (PLX-1849)",
+  async (_name, since, development) => {
+    vi.useFakeTimers();
+    fake.answers.clear();
+    try {
+      const { account, refreshed } = withoutToken();
+      account.move.pending = () => development;
+      await start(
+        { accounts: [{ hostId: studio, name: "studio", routes: ["10.0.0.5"] }] },
+        account,
+      );
+      const connection = accountConnection(studio)!;
+      connection.options.env?.();
+      void since(connection);
+      await refreshed(relayToken);
+      expect(connection.options.env?.()).toEqual({ PLXD_RELAY_TOKEN: relayToken });
+      expect(connection.reconnect).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a new computer takes its code, one run each and 5 an hour; a vouched one signs in and shows its code while it waits", async () => {
   vi.useFakeTimers();

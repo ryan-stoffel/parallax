@@ -59,8 +59,15 @@ export interface PullRequests {
    * `extra` and PLX-1151's actions go only to a plxd with `prActions` (`actions`).
    */
   act: (url: string, action: PrActionMore, extra?: PrActExtra) => Promise<RpcError | undefined>;
-  /** Reads one's unified diff, on a plxd with `prDiff` (PLX-328); absent on an older one. */
-  diff?: (url: string) => Promise<{ result?: PrDiffResult; error?: string }>;
+  /**
+   * Reads one's unified diff, on a plxd with `prDiff` (PLX-328); absent on an older one. Given the
+   * head and base it shows, plxd may answer with a diff it keeps. Without them, GitHub does.
+   */
+  diff?: (
+    url: string,
+    headSha?: string,
+    baseBranch?: string,
+  ) => Promise<{ result?: PrDiffResult; error?: string }>;
   /** Reads `pr/status`: required checks, why it can't merge, unresolved threads. Needs `prWatch`. */
   status?: (url: string) => Promise<{ result?: PrStatusResult; error?: RpcError }>;
   /** Reads `pr/failureLog`: failed checks' error lines, of the check named `check`. Needs `prWatch`. */
@@ -128,8 +135,13 @@ export function usePullRequests(
   );
   // Kept across renders, so a tab's read isn't restarted by every App render.
   const diff = useCallback(
-    async (url: string) => {
-      const answer = await window.parallax.request(hostId, "pr/diff", { runId: runId!, url });
+    async (url: string, headSha?: string, baseBranch?: string) => {
+      const answer = await window.parallax.request(hostId, "pr/diff", {
+        runId: runId!,
+        url,
+        headSha,
+        baseBranch,
+      });
       return "error" in answer ? { error: describeError(answer.error) } : { result: answer.result };
     },
     [hostId, runId],

@@ -123,7 +123,13 @@ export function PullRequestView({
   const [diffScrolled, setDiffScrolled] = useState(false);
   useEffect(() => setDiffScrolled(false), [tab]);
   const [shots, setShots] = useState<{ images: { src: string; name: string }[]; index: number }>();
-  const [diff, setDiff] = useState<{ for: string; result?: PrDiffResult; error?: string }>();
+  // `for` is what it was read at, and empty once Refresh asks for GitHub's.
+  const [diff, setDiff] = useState<{
+    url: string;
+    for: string;
+    result?: PrDiffResult;
+    error?: string;
+  }>();
   const [codeFocus, setCodeFocus] = useState<DiffFocus>();
   const [commentTarget, setCommentTarget] = useState<{ url: string; target: CommentTarget }>();
   const [commentHasText, setCommentHasText] = useState(false);
@@ -190,20 +196,38 @@ export function PullRequestView({
     };
   }, [readStatus, url, updatedAt, checksState, statusTick]);
 
+  // `pr/diff` when Code opens and when the head or base changes, or `updatedAt` on a plxd that
+  // sends no head. Naming both lets plxd answer with a diff it keeps (PLX-1855), so a read after
+  // Refresh names neither.
   const readDiff = prs.diff;
+  const headSha = pr?.headSha;
+  const baseBranch = pr?.baseBranch;
+  const diffFor = headSha ? `${headSha} ${baseBranch}` : updatedAt;
   useEffect(() => {
-    if (tab !== "code" || !readDiff || !updatedAt || diff?.for === updatedAt) return;
+    if (tab !== "code" || !readDiff || !diffFor || diff?.for === diffFor) return;
     let live = true;
-    void readDiff(url).then((read) => live && setDiff({ for: updatedAt, ...read }));
+    const answer = diff?.for === "" ? readDiff(url) : readDiff(url, headSha, baseBranch);
+    void answer.then((read) => {
+      if (!live) return;
+      // A failed read keeps the diff it had, and opening Code again or Refresh tries again.
+      if (read.error && diff?.url === url && diff.result)
+        return notify({
+          key: `pr/${url}/diff`,
+          tone: "error",
+          title: t("Couldn't read the diff"),
+          body: read.error,
+        });
+      dismiss(`pr/${url}/diff`);
+      setDiff({ url, for: diffFor, ...read });
+    });
     return () => {
       live = false;
     };
-  }, [tab, readDiff, url, updatedAt, diff?.for]);
+  }, [tab, readDiff, url, headSha, baseBranch, diffFor, diff]);
 
   // `pr/guide` when it opens and when its head moves, which starts a guide when plxd has none for
   // the head, then again every GUIDE_POLL_MS while one is written.
   const readGuide = prs.guide;
-  const headSha = pr?.headSha;
   useEffect(() => {
     if (!readGuide || !headSha) return;
     let live = true;
@@ -283,7 +307,11 @@ export function PullRequestView({
   });
   const refresh = () => {
     viewedFiles.reread();
-    void run(() => prs.refresh(url), t("Couldn't read the pull request"));
+    void run(async () => {
+      await prs.refresh(url);
+      // After it, so plxd knows the head and base to keep the new diff under.
+      setDiff((prev) => ({ url, ...prev, for: "" }));
+    }, t("Couldn't read the pull request"));
   };
   const compose = (text: string, send: boolean) => {
     menu.current?.hidePopover();
@@ -652,7 +680,7 @@ export function PullRequestView({
                   body={t("This host's plxd can't read a pull request's diff.")}
                 />
               </>
-            ) : !diff ? (
+            ) : !diff?.result && !diff?.error ? (
               <>
                 <CodeBar>{leading}</CodeBar>
                 <DiffSkeleton />

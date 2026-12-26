@@ -11,8 +11,8 @@ use parallax_protocol::methods::{
     AgentList, AgentStart, PrAct, PrDiff, PrView, ThreadList, ThreadStart,
 };
 use parallax_protocol::{
-    AgentListParams, AgentStatus, ErrorKind, ParallaxEvent, PrActParams, PrAction, PrMergeMethod,
-    PrState, PrViewParams, RunId, ThreadListParams,
+    AgentListParams, AgentStatus, ErrorKind, ParallaxEvent, PrActParams, PrAction, PrDiffParams,
+    PrMergeMethod, PrState, PrViewParams, RunId, ThreadListParams,
 };
 use plxd::backend::fake::Step;
 use plxd::backend::{Event, ToolStatus};
@@ -105,6 +105,16 @@ fn view(run_id: RunId, url: &str) -> PrViewParams {
     }
 }
 
+/// `pr/diff`'s params from an app that shows `shown`, a head and base, or names neither.
+fn diff(run_id: RunId, url: &str, shown: Option<(&str, &str)>) -> PrDiffParams {
+    PrDiffParams {
+        run_id,
+        url: url.to_owned(),
+        head_sha: shown.map(|(head, _)| head.to_owned()),
+        base_branch: shown.map(|(_, base)| base.to_owned()),
+    }
+}
+
 fn act(run_id: RunId, url: &str, action: PrAction) -> PrActParams {
     PrActParams {
         run_id,
@@ -126,7 +136,11 @@ async fn refuses_unlinked(client: &mut Conn, run_id: RunId) {
         .unwrap_err();
     assert_eq!(refused.code, INVALID_PARAMS);
     let refused = client
-        .call::<PrDiff>(view(run_id, "https://github.com/me/app/pull/3"))
+        .call::<PrDiff>(diff(
+            run_id,
+            "https://github.com/me/app/pull/3",
+            Some(("abc123", "main")),
+        ))
         .await
         .unwrap_err();
     assert_eq!(refused.code, INVALID_PARAMS);
@@ -241,7 +255,10 @@ async fn an_agent_s_gh_pr_create_links_its_pull_request_and_only_that_one_is_vie
         reads,
         "a second window's read shares the first's"
     );
-    let diff = client.call::<PrDiff>(view(run_id, FIRST)).await.unwrap();
+    let diff = client
+        .call::<PrDiff>(diff(run_id, FIRST, None))
+        .await
+        .unwrap();
     assert_eq!(
         (diff.diff.as_str(), diff.truncated),
         ("diff --git a/README.md b/README.md\n", false)
@@ -411,5 +428,68 @@ async fn merging_with_pr_act_archives_the_thread_before_the_next_sweep() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    host.server.stop().await;
+}
+
+/// PLX-1855: the diff plxd keeps for the head and base an app shows answers `pr/diff` with no `gh`
+/// call. Any other `pr/diff` is one `gh pr diff` of the URL alone, kept only under the head and
+/// base plxd itself read. `pr/sharedDiff` keeps its diffs with them.
+#[tokio::test]
+async fn pr_diff_answers_with_the_diff_plxd_keeps() {
+    let tools = Tools::new();
+    let dir = temp_dir();
+    let params = orchestrator_params(dir.path());
+    let host = start(dir, opening(), &tools);
+    let mut client = host.client().await;
+    let project = create(&mut client, params).await;
+    subscribe(&mut client, project.id, 0).await;
+    let start = start_params(project.id, "Open a pull request");
+    let run_id = start.run_id;
+    client.call::<AgentStart>(start).await.unwrap();
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+
+    // plxd reads it at head abc123, against main.
+    tools.graphql(&answer("OPEN"));
+    client.call::<PrView>(view(run_id, FIRST)).await.unwrap();
+    let read = format!("pr diff {FIRST} --color=never");
+    let main = Some(("abc123", "main"));
+    let next = Some(("abc123", "next"));
+    let unread = Some(("--help", "main"));
+    for (shown, calls, what) in [
+        (unread, 1, "a head plxd never read"),
+        (unread, 1, "whose diff isn't kept"),
+        (main, 1, "a miss"),
+        (main, 0, "a hit"),
+        (None, 1, "Refresh, which names neither"),
+        (main, 0, "a hit after Refresh"),
+        (next, 1, "a new base"),
+    ] {
+        let before = tools.log().len();
+        let answered = client
+            .call::<PrDiff>(diff(run_id, FIRST, shown))
+            .await
+            .unwrap();
+        assert_eq!(answered.diff, "diff --git a/README.md b/README.md\n");
+        assert_eq!(
+            tools.log().split_off(before),
+            vec![read.clone(); calls],
+            "{what}"
+        );
+    }
+
+    // An agent's read, once the pull request has moved to that base.
+    tools.view("abc123\nnext");
+    let before = tools.log().len();
+    client
+        .call::<parallax_protocol::methods::PrSharedDiff>(view(run_id, FIRST))
+        .await
+        .unwrap();
+    client
+        .call::<PrDiff>(diff(run_id, FIRST, next))
+        .await
+        .unwrap();
+    let both =
+        format!("pr view {FIRST} --json=headRefOid,baseRefName --jq=.headRefOid,.baseRefName");
+    assert_eq!(tools.log().split_off(before), [both, read]);
     host.server.stop().await;
 }

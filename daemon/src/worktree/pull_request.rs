@@ -9,8 +9,9 @@
 //! (`pr/view` serves `crate::pr_watch`'s shared read instead, PLX-1151), and
 //! [`WorktreeManager::diff_pr`] reads its diff (PLX-328), in plxd's temp folder rather than any
 //! checkout, and [`github_pr_urls`] finds the pull requests an agent's `gh pr create` printed.
-//! [`WorktreeManager::shared_diff`] reads a diff once per head for every run's `pull_request_diff`
-//! (PLX-1021), and [`agent_diff`] cuts it to the paths the agent asked for.
+//! [`WorktreeManager::shared_diff`] reads a diff once per head and base for every run's
+//! `pull_request_diff` (PLX-1021), and [`agent_diff`] cuts it to the paths the agent asked for.
+//! `pr/diff` answers from the same diffs (PLX-1855).
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -41,8 +42,11 @@ const VIEW_FIELDS: &str = "--json=number,title,url,state,isDraft,author,updatedA
 /// The most of a pull request's diff `pr/diff` returns, so its answer fits one frame.
 const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
 
-/// The most diffs [`WorktreeManager::shared_diff`] keeps, so at most 32 MiB.
+/// The most diffs [`WorktreeManager::keep_diff`] keeps, so at most 32 MiB.
 const SHARED_DIFFS: usize = 16;
+
+/// What a kept diff is of: a pull request's URL, head SHA, and base branch.
+pub(super) type DiffKey = [String; 3];
 
 /// The longest [`WorktreeManager::shared_diff`] waits on GitHub, well under the 90 s plxd lets a
 /// connection sit idle.
@@ -158,37 +162,41 @@ impl WorktreeManager {
     }
 
     /// Pull request `url`'s diff as [`Self::diff_pr`] reads it, shared by every caller while its
-    /// head stays the same: a call for a head already read costs one `gh pr view` of the head,
+    /// head and base stay the same: a call for a diff already read costs one `gh pr view` of them,
     /// not a second `gh pr diff`.
     ///
     /// # Errors
     ///
     /// [`PrError`]: `gh` is missing, not signed in, or failed, or GitHub took longer than
     /// [`SHARED_DIFF_TIMEOUT`].
-    // ponytail: reads the head with its own call; take it from pr_watch's shared read (PLX-1018)
-    // once that lands, so a hit costs nothing.
+    // ponytail: reads the head and base with its own call; take them from pr_watch's shared read
+    // (PLX-1018) once that lands, so a hit costs nothing.
     pub async fn shared_diff(&self, url: &str) -> Result<PrDiffResult, PrError> {
         timeout(SHARED_DIFF_TIMEOUT, async {
-            let head = self
+            let read = self
                 .gh(
                     &std::env::temp_dir(),
-                    &["pr", "view", url, "--json=headRefOid", "--jq=.headRefOid"],
+                    &[
+                        "pr",
+                        "view",
+                        url,
+                        "--json=headRefOid,baseRefName",
+                        "--jq=.headRefOid,.baseRefName",
+                    ],
                 )
                 .await?;
-            let key = format!("{url}@{}", head.trim());
-            let diffs = || self.pr_diffs.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((_, diff)) = diffs().iter().find(|(read, _)| *read == key) {
-                return Ok(diff.clone());
+            // One on each line.
+            let mut lines = read.lines();
+            let head = lines.next().unwrap_or_default();
+            let base = lines.next().unwrap_or_default();
+            if let Some(diff) = self.kept_diff(url, head, base) {
+                return Ok(diff);
             }
             // A push between the head's read and this one keeps the newer head's diff under the
             // older head. Only a caller that still sees the older head is served it, and the
             // next read of the newer head misses and reads its own.
             let diff = self.diff_pr(url).await?;
-            let mut kept = diffs();
-            if kept.len() >= SHARED_DIFFS {
-                kept.pop_front();
-            }
-            kept.push_back((key, diff.clone()));
+            self.keep_diff(url, head, base, diff.clone());
             Ok(diff)
         })
         .await
@@ -198,6 +206,24 @@ impl WorktreeManager {
                 SHARED_DIFF_TIMEOUT.as_secs()
             )))
         })
+    }
+
+    /// The diff kept for pull request `url` at `head` against `base`.
+    pub(crate) fn kept_diff(&self, url: &str, head: &str, base: &str) -> Option<PrDiffResult> {
+        let kept = self.pr_diffs.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.iter()
+            .find(|(of, _)| *of == [url, head, base])
+            .map(|(_, diff)| diff.clone())
+    }
+
+    /// Keeps `diff` for pull request `url` at `head` against `base`, in place of one it has.
+    pub(crate) fn keep_diff(&self, url: &str, head: &str, base: &str, diff: PrDiffResult) {
+        let mut kept = self.pr_diffs.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|(of, _)| *of != [url, head, base]);
+        if kept.len() >= SHARED_DIFFS {
+            kept.pop_front();
+        }
+        kept.push_back(([url, head, base].map(str::to_owned), diff));
     }
 
     /// Runs `gh args` in `repo_root` and returns its stdout, turning a missing `gh`, a sign-in
@@ -954,10 +980,11 @@ mod tests {
         assert!(cut.ends_with("Pass paths to read the rest.]\n"), "{cut}");
     }
 
-    /// A second read of a head already read runs only `gh pr view`, never a second `gh pr diff`.
+    /// A second read of a head and base already read runs only `gh pr view`, never a second
+    /// `gh pr diff`, and a diff kept again replaces the first.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_head_already_read_shares_its_diff() {
+    async fn a_head_and_base_already_read_share_their_diff() {
         use std::os::unix::fs::PermissionsExt;
 
         use crate::backend::process::{Environment, Launcher};
@@ -972,12 +999,14 @@ mod tests {
             format!(
                 "#!/bin/sh\necho \"$1 $2\" >> '{}'\nif [ \"$2\" = view ]; then cat '{}'; else echo 'diff --git a/x b/x'; fi\n",
                 log.display(),
-                bin.path().join("head").display()
+                bin.path().join("view").display()
             ),
         )
         .unwrap();
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let head = |sha: &str| std::fs::write(bin.path().join("head"), format!("{sha}\n")).unwrap();
+        let view = |head: &str, base: &str| {
+            std::fs::write(bin.path().join("view"), format!("{head}\n{base}\n")).unwrap();
+        };
         let data = tempfile::tempdir().unwrap();
         let path = format!(
             "{}:{}",
@@ -991,16 +1020,26 @@ mod tests {
         );
         let url = "https://github.com/me/app/pull/42";
 
-        head("abc");
+        view("abc", "main");
         let first = manager.shared_diff(url).await.unwrap();
         assert_eq!(manager.shared_diff(url).await.unwrap(), first);
-        head("def");
+        view("def", "main");
+        manager.shared_diff(url).await.unwrap();
+        view("def", "next");
         manager.shared_diff(url).await.unwrap();
         let calls = std::fs::read_to_string(&log).unwrap();
         assert_eq!(
-            calls, "pr view\npr diff\npr view\npr view\npr diff\n",
-            "a new head reads its diff again"
+            calls, "pr view\npr diff\npr view\npr view\npr diff\npr view\npr diff\n",
+            "a new head or base reads its diff again"
         );
+
+        let newer = PrDiffResult {
+            diff: "newer".to_owned(),
+            truncated: false,
+        };
+        manager.keep_diff(url, "abc", "main", newer.clone());
+        assert_eq!(manager.kept_diff(url, "abc", "main"), Some(newer));
+        assert_eq!(manager.pr_diffs.lock().unwrap().len(), 3);
     }
 
     #[test]

@@ -9,7 +9,8 @@ import { TerminalView } from "./Terminal";
  * A terminal running a sign-in on a host, in this computer's plxd, as the window's terminal
  * `sign-in`: a CLI's own (0004), a provider instance's `login`, a CLI's install, or an SSH host's
  * login (0007). `onExit` runs when it ends; a terminal that fails says why in a notification.
- * Closing the pane (`onClose`, or unmounting) ends it if it's still running.
+ * Closing the pane (`onClose`, told whether it had ended, or unmounting) ends it if it's still
+ * running.
  */
 export function SignInTerminal({
   target,
@@ -22,7 +23,7 @@ export function SignInTerminal({
   /** What signs in, as people know it, such as "Claude Code". */
   name: string;
   onExit: () => void;
-  onClose: () => void;
+  onClose: (ended: boolean) => void;
 }) {
   const [ended, setEnded] = useState(false);
   // It opens under the button that asked for it, which can be at the bottom of a scrolled page.
@@ -46,7 +47,7 @@ export function SignInTerminal({
         </span>
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => onClose(ended)}
           className="-my-1 rounded-md px-2.5 py-1 text-body text-muted-foreground hover:bg-hover hover:text-foreground"
         >
           {ended ? t("Close") : t("Cancel")}

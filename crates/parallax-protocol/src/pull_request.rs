@@ -20,7 +20,7 @@ use ts_rs::TS;
 
 use crate::RunId;
 
-/// Params of `pr/view`, of `pr/diff`, and of `pr/link` and `pr/unlink`.
+/// Params of `pr/view`, and of `pr/link` and `pr/unlink`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PrViewParams {
@@ -445,6 +445,25 @@ pub enum PrFileViewed {
     Unviewed,
     /// Marked viewed, then changed by a later commit.
     Dismissed,
+}
+
+/// Params of `pr/diff`. With both `headSha` and `baseBranch`, a diff plxd keeps for them answers
+/// at once (PLX-1855). Without them, as after Refresh, plxd reads the diff from GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PrDiffParams {
+    /// The run.
+    pub run_id: RunId,
+    /// The pull request's web URL, as the run's `pullRequests` lists it.
+    pub url: String,
+    /// The head commit the app shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub head_sha: Option<String>,
+    /// The base branch the app shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_branch: Option<String>,
 }
 
 /// Result of `pr/diff`: a pull request's changes as one unified diff, as `gh pr diff` prints it.

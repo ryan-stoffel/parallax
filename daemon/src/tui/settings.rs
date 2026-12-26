@@ -37,7 +37,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::draw::{BLUE, CORAL, clip};
-use super::{App, CALL_TIMEOUT, Loaded, read_providers};
+use super::{App, CALL_TIMEOUT, Loaded};
 use crate::peer::Plxd;
 
 /// How often the screen reads again while it waits on a browser sign-in or an install.
@@ -219,7 +219,7 @@ impl App {
     /// it shows.
     pub(super) fn open_settings(&mut self, login: bool) {
         self.settings = Some(Settings::default());
-        self.refresh_settings(false);
+        self.refresh_settings();
         let rows = self.settings_rows();
         let first = |wanted: &dyn Fn(&Row) -> bool| rows.iter().position(wanted);
         let signed_out = |row: &Row| match row {
@@ -240,18 +240,18 @@ impl App {
     }
 
     /// Reads everything the screen shows, in the background; [`App::take`] puts it in place.
-    /// `probe` has plxd check each provider again rather than answer from its cache.
-    pub(super) fn refresh_settings(&self, probe: bool) {
+    /// plxd probes each provider again, since it does that for one that's off only when asked.
+    /// That takes seconds, so the rest doesn't wait for it.
+    pub(super) fn refresh_settings(&self) {
+        self.refresh_providers(true);
         let (plxd, loads) = (self.plxd.clone(), self.loads.clone());
         tokio::spawn(async move {
-            let (providers, github, keys, host) = tokio::join!(
-                read_providers(&plxd, probe),
+            let (github, keys, host) = tokio::join!(
                 within::<GithubStatusGet>(&plxd, GithubStatusParams {}),
                 within::<AccountsKeysList>(&plxd, AccountsKeysListParams {}),
                 within::<HostSettingsGet>(&plxd, HostSettingsGetParams {}),
             );
             for load in [
-                providers.ok(),
                 github.ok().map(Loaded::Github),
                 keys.ok().map(|keys| Loaded::Keys(keys.accounts)),
                 host.ok().map(Loaded::Host),
@@ -341,7 +341,7 @@ impl App {
         }
         settings.polled = Some(Instant::now());
         // A browser sign-in shows up only in a fresh probe.
-        self.refresh_settings(true);
+        self.refresh_settings();
     }
 
     /// The screen's rows, from what plxd has said so far.
@@ -409,7 +409,7 @@ impl App {
             KeyCode::End => settings.selected = step(rows.len().saturating_sub(1), 0),
             KeyCode::Char('r') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 settings.note = Some("Checking again…".to_owned());
-                self.refresh_settings(true);
+                self.refresh_settings();
             }
             KeyCode::Enter => {
                 if let Some(row) = row {
@@ -563,7 +563,7 @@ impl App {
                 return match self.call::<CursorSignOut>(params).await {
                     Ok(_) => {
                         self.note(format!("Signed out of {name}."));
-                        self.refresh_settings(true);
+                        self.refresh_settings();
                     }
                     Err(error) => self.note(format!("Couldn't sign out of {name}: {error}")),
                 };

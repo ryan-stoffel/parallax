@@ -564,6 +564,112 @@ describe("with plxd's run options", () => {
       effort: "low",
     });
   });
+
+  /**
+   * Opens New Thread, with Manual saved, on `mini`, a computer no other test asks for its
+   * providers. Resolves to what answers its `providers/list`, which waits.
+   */
+  async function openOn(mini: string, its: Capabilities = { runOptions: {}, providers: {} }) {
+    newThreadPrefs.set({
+      ...newThreadDefaults,
+      model: { provider: "claude", id: "claude-fable-5-1" },
+      effort: "low",
+      permission: "manual",
+    });
+    window.parallax.hosts = async () => [{ id: mini, name: "mac mini", destination: "mini" }];
+    window.parallax.connectionState = async (host) => ({
+      status: "connected",
+      plxd: "0.1.0",
+      protocol: 1,
+      capabilities: host === mini ? its : capabilities,
+    });
+    let list: (answer: RpcResponse<unknown>) => void = () => {};
+    answers["providers/list"] = () => new Promise((resolve) => (list = resolve));
+    await renderApp();
+    await choose("Runs on", "mac miniSSH · mini");
+    return async (answer: RpcResponse<unknown>) => {
+      await act(async () => list(answer));
+      await settle();
+    };
+  }
+
+  test("a send waits for its computer's providers, then carries the saved access, model, and effort (PLX-1846)", async () => {
+    const list = await openOn("ssh-slow");
+    await send("Fix it");
+    act(
+      () =>
+        void composer().dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
+        ),
+    );
+    await settle();
+    expect(calls("thread/start")).toEqual([]);
+    expect(composer().textContent).toBe("Fix it");
+    const sendButton = button("Send") as HTMLButtonElement;
+    expect(sendButton.disabled).toBe(true);
+    expect(sendButton.title).toBe("Waiting for mac mini to answer");
+
+    const [claude] = runnable.result.providers;
+    await list({
+      result: { providers: [{ ...claude, permissions: ["manual", "edit"], efforts: true }] },
+    });
+    await send();
+    expect(calls("thread/start")).toEqual([
+      expect.objectContaining({
+        model: "claude-fable-5-1",
+        effort: "low",
+        permission: "manual",
+      }),
+    ]);
+  });
+
+  test("a computer that can't list its providers starts a thread with the saved access (PLX-1846)", async () => {
+    const list = await openOn("ssh-unlistable");
+    await list({ error: { code: -32000, message: "timed out" } });
+    await send("Fix it");
+    expect(calls("thread/start")).toEqual([expect.objectContaining({ permission: "manual" })]);
+  });
+
+  test("a draft's own access goes to a computer that can't list its providers (PLX-1846)", async () => {
+    const list = await openOn("ssh-draft", {
+      runOptions: {},
+      providers: {},
+      fileUploads: { maxBytes: 1000 },
+    });
+    await list({ error: { code: -32000, message: "timed out" } });
+    // Manual was picked for this draft only. Its file matters: the box is empty while one uploads.
+    act(() => {
+      newThreadPrefs.set(newThreadDefaults);
+      drafts.put({
+        id: "d-manual",
+        hostId: "ssh-draft",
+        groupId: parallax.id,
+        text: "",
+        doc: { type: "doc" },
+        images: [],
+        files: [new File(["abc"], "a.txt")],
+        threads: [],
+        permission: "manual",
+      });
+    });
+    answers["host/upload"] = () => ({ result: { path: "/uploads/a.txt" } });
+    await act(async () =>
+      document.querySelector<HTMLElement>('#sidebar li[data-kind="draft"] button')!.click(),
+    );
+    await settle();
+    await send();
+    await act(() => vi.waitFor(() => expect(calls("thread/start")).toHaveLength(1)));
+    expect(calls("thread/start")[0]).toMatchObject({ permission: "manual" });
+  });
+
+  test.each([
+    ["ssh-no-providers", { runOptions: {} }, "manual"],
+    ["ssh-no-run-options", {}, undefined],
+  ])("an older plxd starts a thread at once (PLX-1846): %s", async (mini, its, permission) => {
+    await openOn(mini, its);
+    await send("Fix it");
+    expect(calls("thread/start").map((p) => p["permission"])).toEqual([permission]);
+  });
 });
 
 test("A send while the picked computer adds the repository waits, then starts the thread there (PLX-905)", async () => {
