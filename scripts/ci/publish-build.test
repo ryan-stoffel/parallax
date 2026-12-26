@@ -68,6 +68,7 @@ run() {
   shift
   rm -rf "$GH_LOG" "$FAIL_FILE" "$UPLOADS" "$STARTED"
   mkdir "$UPLOADS" "$STARTED"
+  touch "$GH_LOG"
   if [ $# -gt 0 ]; then echo "$2 $1" > "$FAIL_FILE"; fi
   set +e
   OUTPUT=$("$work/repo/scripts/ci/$script" 2>&1)
@@ -141,6 +142,12 @@ expect_calls 1 "done: parallax-1-mac-arm64.dmg"
 expect_calls 1 "done: parallax-1-mac-arm64.zip.blockmap"
 expect_calls 0 "nightly-mac.yml"
 expect_calls 0 "release edit"
+
+# The build wrote no update metadata for its channel: nothing goes up, not even the installer.
+CHANNEL=latest publish
+expect_status 1
+expect_calls 0 "release"
+[[ $OUTPUT == *"no latest"*.yml* ]] || { echo "publish-build failed on something else"; echo "$OUTPUT"; exit 1; }
 
 # Every file is there already, as in a re-run of the whole workflow: nothing is replaced.
 FAKE_ASSETS="parallax-1-mac-arm64.dmg parallax-1-mac-arm64.zip parallax-1-mac-arm64.zip.blockmap parallax-plxd-1-mac-arm64 parallax-plxd-1-mac-arm64.sha256 nightly-mac.yml" publish

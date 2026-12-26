@@ -53,6 +53,8 @@ if [ -f "$CHANNEL.yml" ]; then
 fi
 metadata=()
 for f in "$CHANNEL"*.yml; do [ -f "$f" ] && metadata+=("$f"); done
+# Without it the installer would be up and the job green, but no updater would find the release.
+if [ ${#metadata[@]} = 0 ]; then echo "publish-build: no $CHANNEL*.yml in $PWD" >&2; exit 1; fi
 
 if [ "${DRY_RUN:-}" = 1 ]; then
   existing=
@@ -63,7 +65,7 @@ fi
 # A build whose files are all attached already (a re-run) leaves them alone, so a rebuilt
 # installer never replaces the one the release's metadata describes.
 missing=0
-for f in "${files[@]}" ${sums[@]+"${sums[@]}"} ${metadata[@]+"${metadata[@]}"}; do
+for f in "${files[@]}" ${sums[@]+"${sums[@]}"} "${metadata[@]}"; do
   grep -qxF -- "$f" <<< "$existing" || missing=1
 done
 if [ "$missing" = 0 ]; then
@@ -77,7 +79,7 @@ else
   # arrive.
   upload ${sums[@]+"${sums[@]}"}
   upload "${files[@]}"
-  upload ${metadata[@]+"${metadata[@]}"}
+  upload "${metadata[@]}"
 fi
 
 # Publishing creates the tag at the commit plan named. Every build does it once its own files are
