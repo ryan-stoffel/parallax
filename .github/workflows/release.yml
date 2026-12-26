@@ -244,9 +244,9 @@ jobs:
           node-version-file: apps/desktop/.node-version
 
       # corepack provides the pnpm pinned in package.json's packageManager. It puts it on the
-      # runner's temporary drive, which on Windows takes 2 s less than on C:. pnpm's store isn't
-      # cached: getting the cache back takes macOS and Windows about 10 s longer than downloading
-      # the packages does (PLX-1881). install-pnpm tries pnpm's download three times. A commit from
+      # runner's temporary drive, which on Windows takes 2 s less than on C:. The builds don't cache
+      # pnpm's store: getting it back usually takes macOS and Windows longer than downloading the
+      # packages does (PLX-1881). install-pnpm tries pnpm's download three times. A commit from
       # before that script (PLX-1890) gets one try, as it did then. That can go with the steps above
       # (PLX-1913). web runs this same step.
       - &install-pnpm
