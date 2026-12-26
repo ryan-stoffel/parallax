@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 
 import type { ProviderInfo, ProviderInstance } from "../protocol/generated/protocol";
-import { agents, plan } from "./firstRun";
+import { agents, plan, setUpAgents } from "./firstRun";
+import { listedProviders, loadProviders } from "./providers";
 
 /** An agent's instance as setup adds it, with `found` and any `change` the user made. */
 const info = (
@@ -68,4 +69,27 @@ test("leaves alone any instance the user made or changed", () => {
   const { remove, save } = plan([work, keyed, info("opencode")]);
   expect(remove).toEqual([]);
   expect(save.map((i) => [i.id, i.enabled])).toEqual([["opencode", true]]);
+});
+
+test("setting up takes a check already on its way as its first list, and checks none twice", async () => {
+  let providers = [info("claude", { enabled: true, signedIn: true })];
+  const request = vi.fn(
+    async (
+      _host: string,
+      method: string,
+      params: { refresh?: boolean; id?: string; instance?: ProviderInstance },
+    ) => {
+      const { instance, id, refresh } = params;
+      if (refresh) await new Promise((done) => setTimeout(done));
+      if (instance) providers = [...providers, info(instance.id, { installed: false })];
+      if (method === "providers/remove") providers = providers.filter((p) => p.instance.id !== id);
+      return { result: { providers, checkedAt: "2026-12-24T00:00:00Z" } };
+    },
+  );
+  Object.assign(window, { parallax: { request } });
+  void loadProviders("setup-test", true);
+  expect(await setUpAgents("setup-test")).toBeUndefined();
+  const lists = request.mock.calls.filter(([, method]) => method === "providers/list");
+  expect(lists.map(([, , { refresh }]) => refresh)).toEqual([true, false]);
+  expect(listedProviders("setup-test")!.providers.map((p) => p.instance.id)).toEqual(["claude"]);
 });

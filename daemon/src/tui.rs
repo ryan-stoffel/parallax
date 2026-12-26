@@ -194,7 +194,7 @@ pub async fn run(plxd: Plxd) -> Result<(), String> {
         }
     }
     // In the background: the screen shows before plxd has probed every provider's CLI.
-    app.refresh_providers();
+    app.refresh_providers(false);
     let (sender, mut keys) = mpsc::unbounded_channel();
     let reader = Reader::start(sender);
     let mut terminal = ratatui::init();
@@ -666,7 +666,7 @@ impl App {
         if let Some(settings) = &mut self.settings {
             settings.note = Some(note);
         }
-        self.refresh_settings(true);
+        self.refresh_settings();
         Ok(())
     }
 
@@ -721,11 +721,12 @@ impl App {
         }
     }
 
-    /// Reads them again in the background; [`Self::take`] puts them in place.
-    fn refresh_providers(&self) {
+    /// Reads them again in the background, probed again when `refresh`; [`Self::take`] puts them
+    /// in place.
+    fn refresh_providers(&self, refresh: bool) {
         let (plxd, loads) = (self.plxd.clone(), self.loads.clone());
         tokio::spawn(async move {
-            if let Ok(load) = read_providers(&plxd, false).await {
+            if let Ok(load) = read_providers(&plxd, refresh).await {
                 let _ = loads.send(load);
             }
         });
@@ -1497,7 +1498,7 @@ impl App {
                 if self.providers.is_empty() {
                     self.load_providers().await;
                 } else {
-                    self.refresh_providers();
+                    self.refresh_providers(false);
                 }
                 let menu = if name == "/provider" {
                     self.providers_menu()

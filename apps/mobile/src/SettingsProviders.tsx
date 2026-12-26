@@ -110,7 +110,16 @@ export function ProvidersPage({ m }: { m: Computer }) {
   const [adding, setAdding] = useState(false);
   const supported = can(m, "providers");
   useEffect(() => {
-    if (supported && m.connectedNow) void load(id).then(setError);
+    if (!supported || !m.connectedNow) return;
+    // With `refresh`, as plxd checks one that's off only then. That takes seconds, so a computer
+    // with no list yet first shows what its plxd has.
+    const open = async () => {
+      setChecking(true);
+      const failed = !lists.has(id) && (await load(id));
+      setError(failed || (await load(id, true)));
+      setChecking(false);
+    };
+    void open();
   }, [id, supported, m.connectedNow]);
 
   if (!supported) return <Section><Note>{t("Update plxd on this computer to manage its providers here.")}</Note></Section>;

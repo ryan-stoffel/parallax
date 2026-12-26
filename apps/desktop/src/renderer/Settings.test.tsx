@@ -32,10 +32,14 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 HTMLElement.prototype.hidePopover = () => {};
 HTMLElement.prototype.showPopover = () => {};
 
-// xterm.js needs a real canvas; the stand-in only marks where the terminal is.
+// xterm.js needs a real canvas; the stand-in only marks where the terminal is, still running.
 vi.mock("./SignInTerminal", () => ({
-  SignInTerminal: ({ name }: { name: string }) => (
-    <div role="group" aria-label={`${name} sign-in terminal`} />
+  SignInTerminal: ({ name, onClose }: { name: string; onClose: (ended: boolean) => void }) => (
+    <div role="group" aria-label={`${name} sign-in terminal`}>
+      <button type="button" onClick={() => onClose(false)}>
+        Cancel
+      </button>
+    </div>
   ),
 }));
 
@@ -807,6 +811,43 @@ describe("on a plxd with providers", () => {
     await act(async () => dialog().querySelector("form")!.requestSubmit());
     await settle();
   };
+
+  test("opening shows what plxd has, then has it check each provider again", async () => {
+    // A host not listed before, with a provider that's off, which only `refresh` checks again.
+    const studio: SshHost = { id: "h-studio", name: "Studio", destination: "studio" };
+    window.parallax.hosts = async () => [mini, studio];
+    states[studio.id] = states["local"]!;
+    const codex = (version: string) => ({
+      ...listed[1]!,
+      version,
+      instance: { ...listed[1]!.instance, enabled: false },
+    });
+    listed = [listed[0]!, codex("0.156.1")];
+    let checked = () => {};
+    answers["providers/list"] = (p) =>
+      p["refresh"] ? new Promise((done) => (checked = () => done(result()))) : result();
+    await renderSettings("providers", [], studio.id);
+    await click(tab("Codex"));
+    expect(document.body.textContent).toContain("0.156.1");
+    expect(document.body.textContent).toContain("Checking…");
+
+    listed = [listed[0]!, codex("0.157.0")];
+    checked();
+    await settle();
+    expect(document.body.textContent).toContain("0.157.0");
+    expect(document.body.textContent).not.toContain("Checking…");
+    expect(calls("providers/list").map(({ params }) => params["refresh"])).toEqual([false, true]);
+  });
+
+  test("cancelling a sign-in checks again, since Pi's may be done by then", async () => {
+    await renderSettings();
+    await click(tab("Codex"));
+    await click(visible('[aria-label="Sign in to Codex"]'));
+    request.mockClear();
+    await click(button(visible('[aria-label="Codex sign-in terminal"]'), "Cancel"));
+    expect(visible('[aria-label="Codex sign-in terminal"]')).toBeUndefined();
+    expect(calls("providers/list").map(({ params }) => params["refresh"])).toEqual([true]);
+  });
 
   test("a signed-in provider re-authenticates in its terminal, and labels stay on it", async () => {
     await renderSettings();

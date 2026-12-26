@@ -37,7 +37,7 @@ import { ClaudeLogo, CursorLogo, OpenAILogo, OpenCodeLogo, ParallaxMark } from "
 import { dismiss, notify } from "./notifications";
 import { agents, finishOnboarding, infoOf, ready, setUpAgents, type Agent } from "./firstRun";
 import { Avatar, useProfile } from "./profile";
-import { kindOf, loadProviders, useProviders } from "./providers";
+import { kindOf, loadProviders, pollProviders, useProviders } from "./providers";
 import { ImportStepBody } from "./ImportSessions";
 import { capitalized } from "./settings/shared";
 import { IconButton } from "./ui";
@@ -362,7 +362,11 @@ function AgentsStep({ titleId, hostName }: { titleId: string; hostName: string }
   }, []);
   const connected = connection?.status === "connected";
   useEffect(() => {
-    if (connected) setUp(false);
+    if (!connected) return;
+    // With `refresh`, as plxd may have checked them on an earlier launch, and checks one that's
+    // off again only then. The setup's first list is this one, so none is checked twice.
+    void loadProviders(localId, true);
+    setUp(false);
   }, [connected, setUp]);
 
   // While plxd installs one, or Cursor's browser sign-in waits, list again every two seconds;
@@ -374,8 +378,7 @@ function AgentsStep({ titleId, hostName }: { titleId: string; hostName: string }
   );
   useEffect(() => {
     if (!installing && !cursorWaiting) return;
-    const timer = setInterval(() => void loadProviders(localId, cursorWaiting), 2000);
-    return () => clearInterval(timer);
+    return pollProviders(localId, cursorWaiting);
   }, [installing, cursorWaiting]);
   const wasInstalling = useRef(false);
   useEffect(() => {
@@ -554,7 +557,11 @@ function AgentsStep({ titleId, hostName }: { titleId: string; hostName: string }
               }
               name={terminal.agent.name}
               onExit={() => setUp(true)}
-              onClose={() => setTerminal(undefined)}
+              onClose={(ended) => {
+                setTerminal(undefined);
+                // Pi's sign-in may be done: the `pi` it runs in stays open after it.
+                if (!ended) setUp(true);
+              }}
             />
           </Suspense>
         </div>

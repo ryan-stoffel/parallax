@@ -131,8 +131,9 @@ function kept(hostId: string, answer: HostResponse<ProvidersListResult>) {
 export const listedProviders = (hostId: string) => lists.get(hostId);
 
 /**
- * Lists `hostId`'s instances again, probing each with `refresh`. A load already on its way answers
- * one without `refresh`. Resolves to an error for people.
+ * Lists `hostId`'s instances again, probing each with `refresh`, the only time plxd probes one
+ * that's off again. A load already on its way answers one without `refresh`. Resolves to an error
+ * for people.
  */
 export function loadProviders(hostId: string, refresh = false): Promise<string | undefined> {
   const pending = loading.get(hostId);
@@ -151,6 +152,21 @@ export function loadProviders(hostId: string, refresh = false): Promise<string |
   });
   loading.set(hostId, load);
   return load;
+}
+
+/**
+ * Lists `hostId`'s instances every two seconds, while one installs or signs in, until the function
+ * it returns is called. Each waits for the last one's answer, which it would drop: probing can take
+ * longer than two seconds.
+ */
+export function pollProviders(hostId: string, refresh: boolean): () => void {
+  let asking = false;
+  const timer = setInterval(() => {
+    if (asking) return;
+    asking = true;
+    void loadProviders(hostId, refresh).finally(() => (asking = false));
+  }, 2000);
+  return () => clearInterval(timer);
 }
 
 /**
