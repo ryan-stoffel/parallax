@@ -118,6 +118,89 @@ test("a new thread's branch opens a list, and picking one changes it", async () 
   await expect(branch).toBeFocused();
 });
 
+test("text that wraps goes over the actions, with one editor and one left edge, until the box is empty", async () => {
+  const { page } = await start();
+  const message = page.getByRole("textbox", { name: "Message" });
+  const read = () =>
+    page.evaluate(() => {
+      const box = document.querySelector<HTMLElement>(".composer-shell")!;
+      const input = box.querySelector<HTMLElement>(".composer-input")!;
+      const text = document.createRange();
+      text.selectNodeContents(input.querySelector("p")!);
+      const rect = (el: Element | Range) => el.getBoundingClientRect().toJSON() as DOMRect;
+      return {
+        stacked: box.hasAttribute("data-stacked"),
+        kept: input.hasAttribute("data-kept"),
+        lines: Math.round(
+          rect(text).height / Number.parseFloat(getComputedStyle(input).lineHeight),
+        ),
+        text: rect(text),
+        attach: rect(box.querySelector(".composer-attach")!),
+        place: rect(document.querySelector(".composer-place")!),
+        image: box.querySelector("fieldset img") && rect(box.querySelector("fieldset img")!),
+      };
+    });
+  await message.click();
+  // A mark of its own, which a new editor wouldn't have.
+  await message.evaluate((el) => el.setAttribute("data-kept", ""));
+  await page.keyboard.type("one line");
+  let now = await read();
+  expect(now).toMatchObject({ stacked: false, lines: 1 });
+  expect(now.text.left).toBeGreaterThan(now.attach.right);
+
+  // A character at a time to just past the row's room, which fits on one line at full width.
+  for (let i = 0; i < 300 && !now.stacked; i++) {
+    await page.keyboard.type("n");
+    now = await read();
+    // Checked at each: a word that has wrapped has already moved.
+    expect(now.lines).toBe(1);
+    if (i % 6 === 5) await page.keyboard.type(" ");
+  }
+  expect(now).toMatchObject({ stacked: true, lines: 1 });
+  expect(now.text.bottom).toBeLessThan(now.attach.top + 1);
+  expect(Math.abs(now.text.left - now.place.left)).toBeLessThan(1.5);
+  // Typing goes on where it was, and one line again doesn't put it back.
+  await page.keyboard.type("END");
+  await expect(message).toHaveText(/END$/);
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Backspace");
+  expect(await read()).toMatchObject({ stacked: true, lines: 1 });
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await expect.poll(async () => (await read()).stacked).toBe(false);
+
+  // An image's thumbnail starts at the same edge, and its tag is no taller than a line.
+  await message.evaluate((el) => {
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const clipboardData = new DataTransfer();
+    const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+    clipboardData.items.add(new File([bytes], "a.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+  });
+  const tag = message.locator('[data-chip="imageRef"]');
+  await expect(tag).toHaveText("Image 1");
+  expect((await tag.boundingBox())!.height).toBeLessThan(23);
+  now = await read();
+  expect(now).toMatchObject({ stacked: true, kept: true, lines: 1 });
+  expect(Math.abs(now.image!.left - now.place.left)).toBeLessThan(1.5);
+});
+
+test("the box is as far from the window's bottom in a narrow column as in a wide one", async () => {
+  const { page } = await thread();
+  const gaps = await page.evaluate(() =>
+    [900, 400].map((width) => {
+      const composer = document.querySelector<HTMLElement>(".composer")!;
+      const column = composer.closest<HTMLElement>("[class~='@container']")!;
+      column.style.width = `${width}px`;
+      const bottom = column.getBoundingClientRect().bottom;
+      return [".composer-shell", ".composer-settings"].map(
+        (s) => bottom - composer.querySelector(s)!.getBoundingClientRect().bottom,
+      );
+    }),
+  );
+  expect(gaps[1]).toEqual(gaps[0]);
+});
+
 test("the pull request under the box is never cut, in any language or width", async () => {
   test.setTimeout(120_000);
   const { page } = await thread();

@@ -182,8 +182,8 @@ test("a pasted image sits in the composer, goes with the message, and outlives a
   await paste();
   const thumbnail = page.getByRole("img", { name: "Image 1" });
   await expect(thumbnail).toBeVisible();
-  // It also takes its place in the text, where it was pasted, with its size.
-  await expect(message).toHaveText(/^Image 1\d+(?: bytes| KB)\s*$/);
+  // It also takes its place in the text, where it was pasted, as a tag.
+  await expect(message).toHaveText(/^Image 1\s*$/);
   // e2e/ has no DOM types.
   const width = (img: unknown) => (img as { naturalWidth: number }).naturalWidth;
   expect(await thumbnail.evaluate(width)).toBe(2000);

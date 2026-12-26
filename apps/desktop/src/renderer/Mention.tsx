@@ -40,7 +40,7 @@ export function Chip({
   onOpen,
   children,
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
   tone?: keyof typeof tones;
   title?: string;
   end?: ReactNode;
