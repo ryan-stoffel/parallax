@@ -574,7 +574,7 @@ impl WorktreeManager {
         )
         .await?;
         drop(guard);
-        if let Err(error) = self.check_out(&path).await {
+        if let Err(error) = self.write_files(&path).await {
             if let Err(cleanup) = self.remove(&repo_root, &path, &branch).await {
                 warn!(path = %path.display(), %cleanup, "could not remove a worktree whose checkout failed");
             }
@@ -600,7 +600,7 @@ impl WorktreeManager {
     /// Writes the files of the worktree at `path`, just added with `--no-checkout`. Git uses a
     /// worker per core, up to [`MAX_CHECKOUT_WORKERS`], unless its own config sets
     /// `checkout.workers`.
-    async fn check_out(&self, path: &Path) -> Result<(), WorktreeError> {
+    async fn write_files(&self, path: &Path) -> Result<(), WorktreeError> {
         const RESET: [&str; 3] = ["reset", "--hard", "--quiet"];
         let configured = self
             .run_git(path, &["config", "--get", "checkout.workers"])
@@ -1010,7 +1010,7 @@ impl WorktreeManager {
         drop(guard);
         // The one moment the worktree's `.git` file is trusted, as in `create_named` (#166).
         let checked_out = async {
-            self.check_out(path).await?;
+            self.write_files(path).await?;
             self.run_git_ok(path, &["rev-parse", "--absolute-git-dir"])
                 .await
         }
