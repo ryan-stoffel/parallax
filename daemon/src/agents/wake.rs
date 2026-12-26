@@ -890,8 +890,8 @@ pub(crate) fn one_line(text: &str, max: usize) -> String {
 fn message(summaries: &[String]) -> String {
     format!(
         "Parallax, not the user: these threads ended, started, asked, or proposed memory.\n\n{}\n\nReview \
-         them with thread_read, message them with thread_send or launch more if needed, and tell \
-         the user where things stand.",
+         the ones that ended with thread_read, and send fixes and follow-ups to the thread that did \
+         the work with thread_send. Message the user only if there's something they'd want to know.",
         summaries.join("\n")
     )
 }

@@ -1035,6 +1035,22 @@ pub(crate) async fn start(
         explore,
         ..
     } = params;
+    // An orchestrator's child is a thread (0042), so it has a row to keep its title in, and plxd
+    // names it with the user's naming model (0058). A retry isn't named again.
+    let child = orchestrator_thread.is_some();
+    let naming = if child {
+        store(&daemon, move |db| {
+            let taken = db.get_run(run_id.into()).map_err(|e| store_error(&e))?;
+            Ok(taken
+                .is_none()
+                .then(|| crate::naming::of_host(db))
+                .transpose()?
+                .flatten())
+        })
+        .await?
+    } else {
+        None
+    };
     let new = NewRun {
         run_id,
         scope: project,
@@ -1053,9 +1069,13 @@ pub(crate) async fn start(
         },
         approvals,
         explore,
-        thread: None,
+        thread: child.then(NewThread::default),
     };
-    Ok(create(daemon, new).await?.run)
+    let run = create(Arc::clone(&daemon), new).await?.run;
+    if let Some(naming) = naming {
+        crate::naming::start_title(&daemon, &run, naming);
+    }
+    Ok(run)
 }
 
 /// A run to create: a project's worker, or a normal thread (#110), which belongs to a repo entry
@@ -1082,7 +1102,8 @@ pub(crate) struct NewRun {
     pub thread: Option<NewThread>,
 }
 
-/// What a normal thread adds to a run.
+/// What a normal thread adds to a run. The default is an orchestrator's child's.
+#[derive(Default)]
 pub(crate) struct NewThread {
     /// A thread with no repo's own scratch repository, which the caller made. Its worktree is
     /// cut from this instead of from the scope's path.

@@ -215,7 +215,7 @@ impl Tools for Server {
     }
 
     fn definitions(&self) -> Value {
-        let mut tools = definitions(self.project.is_some());
+        let mut tools = definitions(self.project.is_some(), self.orchestrator);
         if let Some(list) = tools.as_array_mut() {
             if self.project.is_some() {
                 list.extend(question::definitions(self.orchestrator));
@@ -289,11 +289,54 @@ impl Tools for Server {
     }
 }
 
+/// `thread_launch`'s entry. An orchestrator's offers only what [`launch_child`] takes, and says what
+/// is decided for it.
+fn launch_definition(orchestrator: bool, threads: &Value, computer: &Value) -> Value {
+    let mut properties = json!({
+        "prompt": {"type": "string", "description": "The first message, at most 64 KiB. Make it self-contained."},
+        "threads": threads,
+        "backend": {"type": "string", "description": "The CLI to run it on with the user's own login, such as claude, codex, or cursor. Omit it for the user's default."},
+        "account": {"type": "string", "description": "A key account's id to run it on instead of a backend's login."},
+        "model": {"type": "string", "description": "The model, such as claude-sonnet-4-6. Omit it for the CLI's default."},
+        "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
+        "notify": {"type": "boolean", "description": "Wake you with a message from Parallax each time it finishes or stops, so you needn't wait on it. Default true."},
+    });
+    if orchestrator {
+        properties["backend"]["description"] = json!(
+            "The CLI to run it on with the user's own login, such as claude, codex, or cursor. Leave out both backend and model to use your orchestrator's default for threads, unless the user or the task calls for another."
+        );
+        return tool(
+            "thread_launch",
+            "Start a new thread as your child and return it at once. It runs on its own, and Parallax wakes you when it finishes. It works in a new worktree cut from your orchestrator's integration branch, or in a scratch repository if you have no repository, in your orchestrator's permission mode. Parallax names it from the prompt.",
+            object(properties, &["prompt"]),
+            false,
+        );
+    }
+    let own = json!({
+        "title": {"type": "string", "description": "Its title in the sidebar, at most 256 bytes."},
+        "mode": {"type": "string", "enum": ["auto", "manual", "edit", "plan", "bypass"], "description": "Its permission mode. Omit it for yours, on the same backend."},
+        "workspace": {"type": "string", "enum": ["worktree", "checkout", "none"], "description": "worktree: a new git worktree of the repository; checkout: the repository's own checkout, whose changes stay uncommitted there; none: no repository."},
+        "repo": {"type": "string", "description": "The repository, by absolute path or thread_list's repo id. Default: yours. With computer, a repo id from thread_list on that computer; the default is its copy of yours, by origin."},
+        "base": {"type": "string", "description": "With worktree, the ref it starts from, such as origin/develop. Default HEAD."},
+        "branch": {"type": "string", "description": "With checkout, the branch to switch the checkout to first."},
+        "computer": computer,
+    });
+    if let (Some(all), Value::Object(own)) = (properties.as_object_mut(), own) {
+        all.extend(own);
+    }
+    tool(
+        "thread_launch",
+        "Start a new thread as your child, on any backend, model, and mode, and return it at once. It runs on its own: use thread_wait to wait for it and thread_read to read what it did. Without a workspace it works in a new worktree of your repository, or with no repository if you have none. With computer, it runs on that computer, in that computer's copy of your repository, from origin's default branch or base, with that computer's accounts. Commits you haven't pushed aren't there, so push first, and get its results from its last message and what it pushes.",
+        object(properties, &["prompt"]),
+        false,
+    )
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one schema per tool, read side by side"
 )]
-fn definitions(project: bool) -> Value {
+fn definitions(project: bool, orchestrator: bool) -> Value {
     let run_id = |what: &str| json!({"type": "string", "description": what});
     let target = run_id("The thread's run id, from thread_list or thread_launch.");
     let threads = json!({
@@ -345,30 +388,7 @@ fn definitions(project: bool) -> Value {
             ),
             true,
         ),
-        tool(
-            "thread_launch",
-            "Start a new thread as your child, on any backend, model, and mode, and return it at once. It runs on its own: use thread_wait to wait for it and thread_read to read what it did. Without a workspace it works in a new worktree of your repository, or with no repository if you have none. With computer, it runs on that computer, in that computer's copy of your repository, from origin's default branch or base, with that computer's accounts. Commits you haven't pushed aren't there, so push first, and get its results from its last message and what it pushes.",
-            object(
-                json!({
-                    "prompt": {"type": "string", "description": "The first message, at most 64 KiB. Make it self-contained."},
-                    "threads": threads,
-                    "title": {"type": "string", "description": "Its title in the sidebar, at most 256 bytes."},
-                    "backend": {"type": "string", "description": "The CLI to run it on with the user's own login, such as claude, codex, or cursor. Omit it for the user's default. As an orchestrator, leave out both backend and model to use your orchestrator's default for threads, unless the user or the task calls for another."},
-                    "account": {"type": "string", "description": "A key account's id to run it on instead of a backend's login."},
-                    "model": {"type": "string", "description": "The model, such as claude-sonnet-4-6. Omit it for the CLI's default."},
-                    "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
-                    "mode": {"type": "string", "enum": ["auto", "manual", "edit", "plan", "bypass"], "description": "Its permission mode. Omit it for yours, on the same backend."},
-                    "workspace": {"type": "string", "enum": ["worktree", "checkout", "none"], "description": "worktree: a new git worktree of the repository; checkout: the repository's own checkout, whose changes stay uncommitted there; none: no repository."},
-                    "repo": {"type": "string", "description": "The repository, by absolute path or thread_list's repo id. Default: yours. With computer, a repo id from thread_list on that computer; the default is its copy of yours, by origin."},
-                    "base": {"type": "string", "description": "With worktree, the ref it starts from, such as origin/develop. Default HEAD."},
-                    "branch": {"type": "string", "description": "With checkout, the branch to switch the checkout to first."},
-                    "notify": {"type": "boolean", "description": "Wake you with a message from Parallax each time it finishes or stops, so you needn't wait on it. Default true."},
-                    "computer": computer,
-                }),
-                &["prompt"]
-            ),
-            false,
-        ),
+        launch_definition(orchestrator, &threads, &computer),
         tool(
             "thread_fork",
             "Fork a thread at one of its turns as your child: a new thread, in the same kind of workspace, whose conversation is the original's up to the end of that turn. It runs in the original's mode and starts nothing until you thread_send it a message. A turn the thread is still running can't be forked.",
@@ -644,9 +664,9 @@ struct PrArgs {
 }
 
 /// `thread_list`: the host's threads, newest first, after the caller's orchestrator's runs. A
-/// orchestrator's runs are listed from `agent/list`, since only those `thread/start` made with
-/// `project` have thread rows (PLX-398). Those rows are left out of the host's threads, so no run
-/// is listed twice.
+/// orchestrator's runs are listed from `agent/list`, since those started before plxd named them
+/// (0058) have no thread rows. The rest's rows are left out of the host's threads, so no run is
+/// listed twice.
 async fn list(server: &Server, args: ListArgs) -> Result<String, String> {
     let caller = server.binding.run;
     let plxd = &server.binding.plxd;
@@ -658,6 +678,7 @@ async fn list(server: &Server, args: ListArgs) -> Result<String, String> {
         let listed = described(&plxd, &threads, caller).await?;
         return Ok(pretty(&json!({"threads": listed})));
     }
+    let mut threads = plxd.call::<ThreadList>(ThreadListParams {}).await?.threads;
     let mut listed = Vec::new();
     let mut in_orchestrator = HashSet::new();
     if let Some(project) = server.project {
@@ -668,14 +689,15 @@ async fn list(server: &Server, args: ListArgs) -> Result<String, String> {
             .await?
             .runs;
         in_orchestrator.extend(runs.iter().map(|run| run.id));
-        listed.extend(
-            runs.iter()
-                .rev()
-                .filter(|run| run.id != caller)
-                .map(|run| describe(run, None, &[], caller)),
-        );
+        listed.extend(runs.iter().rev().filter(|run| run.id != caller).map(|run| {
+            let mut run_entry = describe(run, None, &[], caller);
+            // What the app shows for it, for the link the orchestrator names it with.
+            if let Some(row) = threads.iter().find(|thread| thread.id == run.id) {
+                run_entry["title"] = json!(row.title);
+            }
+            run_entry
+        }));
     }
-    let mut threads = plxd.call::<ThreadList>(ThreadListParams {}).await?.threads;
     threads.reverse();
     threads.retain(|thread| {
         (args.include_archived || !thread.archived) && !in_orchestrator.contains(&thread.id)
@@ -1583,7 +1605,7 @@ mod tests {
             (false, TOOLS.to_vec()),
             (true, [TOOLS, CONTEXT_TOOLS].concat()),
         ] {
-            let listed: Vec<String> = definitions(project)
+            let listed: Vec<String> = definitions(project, false)
                 .as_array()
                 .unwrap()
                 .iter()

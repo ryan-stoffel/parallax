@@ -354,7 +354,8 @@ fn capabilities_advertised(orchestrator_computer: bool) -> Capabilities {
 /// `relayPushKey` (0100): `relay/pushKey`. `agentWork` (0101): `agentWork` in `host/settings`, `load` in
 /// `host/health`, `POST /api/auth/peer` on the remote listener, `computers` and `remoteThreads` on
 /// `thread/start` and `agent/send`, and `peer/*`. `modelMentions` (0110): `models` on
-/// `thread/start`, `agent/send`, and `turnStarted`.
+/// `thread/start`, `agent/send`, and `turnStarted`. `hostNaming` (0058): `naming` in
+/// `host/settings`, which names an orchestrator's threads.
 const PLAIN_CAPABILITIES: &[&str] = &[
     "accountAccess",
     "accountHomes",
@@ -390,6 +391,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "githubStatus",
     "guestLinks",
     "hostFolders",
+    "hostNaming",
     "hostUpdate",
     "hostedClient",
     "hubAccounts",
@@ -895,6 +897,7 @@ pub(crate) async fn set_settings(
         relay_push,
         relay_webhooks,
         agent_work,
+        naming,
         device_name,
         device_icon,
     } = params;
@@ -1029,6 +1032,11 @@ pub(crate) async fn set_settings(
                     "changed whether agents on other computers work here"
                 );
             }
+            if let Some(naming) = naming {
+                let text = serde_json::to_string(&naming)
+                    .map_err(|e| ErrorObject::internal_error(e.to_string()))?;
+                db.set_naming(&text).map_err(|e| store_error(&e))?;
+            }
             if let Some(name) = device_name {
                 db.set_device_name(name.as_deref())
                     .map_err(|e| store_error(&e))?;
@@ -1152,6 +1160,7 @@ fn read_settings(db: &parallax_store::Store) -> Result<HostSettings, ErrorObject
         relay_push: Some(db.relay_push().map_err(|e| store_error(&e))?),
         relay_webhooks: Some(db.relay_webhooks().map_err(|e| store_error(&e))?),
         agent_work: Some(db.agent_work().map_err(|e| store_error(&e))?),
+        naming: crate::naming::of_host(db)?,
         device_name: db.device_name().map_err(|e| store_error(&e))?,
         device_icon: db.device_icon().map_err(|e| store_error(&e))?,
     })

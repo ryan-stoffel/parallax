@@ -104,8 +104,9 @@ pub(super) fn render(state: &State, run: RunId) -> String {
     ];
     let head = "Parallax, not the user: this is a new session of this chat. Your earlier \
                 conversation isn't in it, so here is the orchestrator's state as Parallax keeps it. \
-                Treat it as orientation, and read more with read_context, memory_read, and \
-                thread_list.";
+                Treat it as orientation. If the message that starts this session asks for work, \
+                hand it off first. Read more with read_context, memory_read, and thread_list only \
+                when you need it.";
     let tail = format!(
         "Older conversation: thread_search and thread_read on this thread, run {run}, have it \
          word for word."

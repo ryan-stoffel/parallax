@@ -9173,6 +9173,12 @@ export type HostSettings = {
 	 */
 	agentWork?: boolean,
 	/**
+	 * The app's naming model and title instructions, which plxd names the threads an orchestrator
+	 * starts with (0058), since no app is there to send them. Absent until an app sets it, when
+	 * those threads aren't named, and from an older plxd, without the `hostNaming` capability.
+	 */
+	naming?: ThreadNaming,
+	/**
 	 * This device's nickname for Parallax Connect, when one is set.
 	 */
 	deviceName?: string,
@@ -9270,6 +9276,10 @@ export type HostSettingsSetParams = {
 	 * Off closes the sessions it gave, and answers with `remote` as it stands.
 	 */
 	agentWork?: boolean,
+	/**
+	 * The new `naming`, behind the `hostNaming` capability (0058). Absent leaves it.
+	 */
+	naming?: ThreadNaming,
 	/**
 	 * The new `deviceName`, behind the `connect` capability. `""` clears it. Control characters
 	 * are dropped and the rest trimmed to at most 64 characters.

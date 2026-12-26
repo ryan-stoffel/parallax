@@ -2,25 +2,34 @@
 //! binary, speaking MCP on stdio, against an in-process plxd whose runs use the fake backend in a
 //! real git repository.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use parallax_protocol::methods::{AgentList, ContextList, ThreadStart};
-use parallax_protocol::{AgentListParams, AgentRun, ContextListParams, Orchestrator, ScopeId};
+use parallax_protocol::methods::{
+    AgentList, ContextList, HostSettingsSet, ThreadList, ThreadStart, ThreadUpdate,
+};
+use parallax_protocol::{
+    AgentListParams, AgentRun, ContextListParams, HostSettingsSetParams, Orchestrator, Provider,
+    RunId, ScopeId, ThreadListParams, ThreadNaming, ThreadUpdateParams,
+};
 use plxd::backend::fake::Step;
+use plxd::backend::namer::Name;
 use plxd::mcp::question::ORCHESTRATOR_TOOLS;
 use plxd::mcp::thread::{CONTEXT_TOOLS, TOOLS};
 use plxd::mcp::{
     board, delegation, device, files, groups, html, land, orchestrators, preview, triggers,
 };
+use plxd::routing::BackendRegistry;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::agents::{Conn, Host, create, end_turn, init, orchestrator_params, text};
+use crate::agents::{
+    Conn, Host, create, end_turn, fake_backend, git, init, orchestrator_params, text,
+};
 use crate::orchestrator::{plan, roles};
 use crate::support::{PATIENCE, temp_dir};
 
@@ -384,4 +393,212 @@ async fn the_context_tools_reach_only_the_callers_orchestrator() {
         .await;
     assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
     host.server.stop().await;
+}
+
+/// An orchestrator's `thread_launch` offers only what it accepts: each option it lists starts a
+/// thread, and each other option of a thread's is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_orchestrators_thread_launch_offers_only_what_it_accepts() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let host = Host::start(
+        temp_dir(),
+        roles(
+            worker(),
+            vec![vec![init("orchestrator-1"), Step::Hang]],
+            &seen,
+        ),
+    );
+    let mut client = host.client().await;
+    let (_, _, mut mcp) = orchestrator(&host, &mut client).await;
+    let thread = client
+        .call::<ThreadStart>(crate::open_pr::thread(None))
+        .await
+        .unwrap()
+        .run
+        .id
+        .to_string();
+    let mut outside = Mcp::spawn(mcp_command(host.dir.path(), &["--thread", &thread])).await;
+
+    let offered = launch_options(&mut mcp).await;
+    assert_eq!(
+        offered,
+        [
+            "account", "backend", "effort", "model", "notify", "prompt", "threads"
+        ]
+    );
+    let refused: Vec<String> = launch_options(&mut outside)
+        .await
+        .into_iter()
+        .filter(|name| !offered.contains(name))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            "base",
+            "branch",
+            "computer",
+            "mode",
+            "repo",
+            "title",
+            "workspace"
+        ]
+    );
+    for name in refused {
+        let value = match name.as_str() {
+            "mode" => "auto",
+            "workspace" => "worktree",
+            _ => "x",
+        };
+        let error = mcp
+            .refused("thread_launch", json!({"prompt": "Go.", name: value}))
+            .await;
+        assert!(error.contains("orchestrator's child"), "{error}");
+    }
+    // The options that don't depend on the host's accounts or models.
+    mcp.ok(
+        "thread_launch",
+        json!({"prompt": "Go.", "backend": "fake", "notify": false, "threads": [thread]}),
+    )
+    .await;
+    host.server.stop().await;
+}
+
+/// The names of `thread_launch`'s options as `mcp` lists them, sorted.
+async fn launch_options(mcp: &mut Mcp) -> Vec<String> {
+    let listed = mcp.request("tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let launch = tools
+        .iter()
+        .find(|tool| tool["name"] == "thread_launch")
+        .unwrap();
+    let options = launch["inputSchema"]["properties"].as_object().unwrap();
+    let mut names: Vec<String> = options.keys().cloned().collect();
+    names.sort();
+    names
+}
+
+/// A thread an orchestrator starts is named by the host's naming model (0058), and lands under its
+/// task's first line, not its title. One whose naming fails, or that starts with no model set,
+/// keeps showing its first line, and a title the user typed stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_orchestrators_thread_gets_a_title_and_lands_under_its_first_line() {
+    let dir = temp_dir();
+    // The orchestrator hangs, so it never answers a wake-up, and its threads finish.
+    let mut backends = BackendRegistry::new();
+    backends.register(
+        Provider::Anthropic,
+        Arc::new(
+            fake_backend(vec![
+                init("s"),
+                Step::WriteFile {
+                    path: "search.txt".to_owned(),
+                    content: "search\n".to_owned(),
+                },
+                end_turn("Done."),
+            ])
+            .with_name(Name {
+                title: "Search Command".to_owned(),
+                branch: "search-command".to_owned(),
+            }),
+        ),
+    );
+    let host = Host::start(dir, backends);
+    let mut client = host.client().await;
+    let (project, _, mut mcp) = orchestrator(&host, &mut client).await;
+    let task = json!({"prompt": "feat: add a search command\n\nThe details.", "backend": "fake"});
+
+    // No app has sent its naming model yet.
+    let unnamed = launched(&mut mcp, &task).await;
+    set_naming(&mut client, "fake").await;
+    let named = launched(&mut mcp, &task).await;
+    let deadline = Instant::now() + PATIENCE;
+    while title(&mut client, named).await.as_deref() != Some("Search Command") {
+        assert!(Instant::now() < deadline, "never named");
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(title(&mut client, unnamed).await, None);
+    let listed = mcp.ok("thread_list", json!({})).await;
+    let entry = listed["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|thread| thread["runId"] == named.to_string())
+        .unwrap();
+    assert_eq!(entry["title"], "Search Command");
+
+    // Its branch keeps its name, and its commits and its landing their subject.
+    let waited = wait_until(&mut mcp, &named.to_string(), |waited| {
+        waited["thread"]["status"] == "completed"
+    })
+    .await;
+    let run = &waited["thread"];
+    assert_ne!(run["branch"], "parallax/search-command");
+    let worktree = PathBuf::from(run["worktreePath"].as_str().unwrap());
+    assert_eq!(
+        git(&worktree, &["log", "-1", "--format=%s"]),
+        "parallax: feat: add a search command"
+    );
+    crate::landing::lands_automatically(&mut client, project.id).await;
+    mcp.ok("land", json!({"runId": named})).await;
+    crate::landing::item(&mut client, project.id, named, |item| {
+        item.text.contains("landed on the integration branch")
+    })
+    .await;
+    let repo = PathBuf::from(&project.repo_path);
+    assert_eq!(
+        git(&repo, &["log", "-1", "--format=%s", "parallax/app"]),
+        "feat: add a search command"
+    );
+
+    // The user's own title replaces the model's.
+    let renamed = client
+        .call::<ThreadUpdate>(ThreadUpdateParams {
+            run_id: named,
+            seen: false,
+            snoozed_until: None,
+            title: Some("Mine".to_owned()),
+            settled: None,
+            pinned: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(renamed.thread.title.as_deref(), Some("Mine"));
+
+    // A model that isn't on the host leaves the thread as it was.
+    set_naming(&mut client, "gone").await;
+    let failed = launched(&mut mcp, &task).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(title(&mut client, failed).await, None);
+    host.server.stop().await;
+}
+
+async fn launched(mcp: &mut Mcp, task: &Value) -> RunId {
+    let launched = mcp.ok("thread_launch", task.clone()).await;
+    launched["runId"].as_str().unwrap().parse().unwrap()
+}
+
+async fn set_naming(client: &mut Conn, backend: &str) {
+    let naming = ThreadNaming {
+        backend: backend.to_owned(),
+        model: "small".to_owned(),
+        effort: None,
+        title_instructions: None,
+    };
+    let saved = client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            naming: Some(naming.clone()),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved.naming, Some(naming));
+}
+
+async fn title(client: &mut Conn, run: RunId) -> Option<String> {
+    let listed = client
+        .call::<ThreadList>(ThreadListParams {})
+        .await
+        .unwrap();
+    let thread = listed.threads.into_iter().find(|thread| thread.id == run);
+    thread.expect("an orchestrator's thread is listed").title
 }

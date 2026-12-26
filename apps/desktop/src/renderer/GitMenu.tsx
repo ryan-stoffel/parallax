@@ -19,7 +19,7 @@ import type { RpcError } from "../preload/bridge";
 import type { AgentRun, GitStatus, RepoId } from "../protocol/generated/protocol";
 import { useConnectedNow, useShownConnection } from "./ConnectionStatus";
 import { describeError, githubProblem } from "./errors";
-import { titleOf } from "./threads";
+import { subjectOf } from "./threads";
 import { isRunning } from "./transcript";
 import { notify, type Notice } from "./notifications";
 import { DetailsCard } from "./DetailsCard";
@@ -228,7 +228,7 @@ export function GitMenu({
     let failed: RpcError | undefined;
     let done: Notice | undefined;
     if (action === "pr") {
-      const prTitle = title ?? titleOf(run);
+      const prTitle = subjectOf(run, title);
       const answer = await window.parallax.request(hostId, "agent/openPr", {
         runId: run.id,
         title: prTitle,
@@ -281,7 +281,7 @@ export function GitMenu({
     menu.current?.hidePopover();
     if (action !== "commit") return void perform(action);
     if (!run || !status) return;
-    setMessage(title ?? titleOf(run));
+    setMessage(subjectOf(run, title));
     dialog.current?.showModal();
   };
 
