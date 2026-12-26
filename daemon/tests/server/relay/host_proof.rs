@@ -190,6 +190,8 @@ impl Opens {
     fn recount(&mut self, limits: &serde_json::Value) {
         let all: usize = limits["opens"]["all"].as_u64().unwrap().try_into().unwrap();
         self.at.resize(self.at.len().max(all), Instant::now());
+        // Each time, so the script knows both numbers for a host it had to stop (PLX-1912).
+        report("opens", &serde_json::json!({"all":all,"dials":self.dials}));
     }
 
     /// Waits until `due`, or this host's first turn after it that has room, and counts the client
@@ -288,17 +290,27 @@ async fn held(host: &str) -> BTreeMap<String, usize> {
     held
 }
 
-/// [`held`], once it stayed the same for a second, so nothing of the gates' clients is left in it.
+/// [`held`], once it has no stream and stayed the same for a second, so nothing of the gates'
+/// clients is left in it. Staying the same isn't enough. A last stream that ends a second late is
+/// in both readings with its tasks, which the host then seems to lose by the end (PLX-1912).
 async fn held_at_rest(host: &str) -> BTreeMap<String, usize> {
     let deadline = Instant::now() + PATIENCE;
     let mut last = held(host).await;
     loop {
         sleep(Duration::from_secs(1)).await;
         let now = held(host).await;
-        if now == last {
+        let streams = now.iter().filter(|(name, _)| name.ends_with("streams"));
+        let left: BTreeMap<_, _> = streams.filter(|(_, count)| **count != 0).collect();
+        if left.is_empty() && now == last {
             return now;
         }
-        assert!(Instant::now() < deadline, "was {last:?}, now {now:?}");
+        if Instant::now() >= deadline {
+            assert!(!left.is_empty(), "was {last:?}, now {now:?}");
+            // As `let_go` does, so the script names this leak too.
+            let none: BTreeMap<_, _> = left.keys().map(|name| (name, 0)).collect();
+            report("held", &serde_json::json!({"before":none,"after":left}));
+            panic!("the gates' clients are gone, but not their streams: {left:?}");
+        }
         last = now;
     }
 }
@@ -497,13 +509,7 @@ async fn fresh_clients_use_persistent_host_carrier_for_real_rpc() {
     // By then the proof's last host is up too. Starting one takes much of the runner, which would
     // slow the first clients.
     sleep_until(opens.at[0] + Duration::from_secs(15)).await;
-    let mut before = held_at_rest(&host).await;
-    // The gates' clients are gone too, so a stream that's still here leaked.
-    for (name, count) in &mut before {
-        if name.ends_with("streams") {
-            *count = 0;
-        }
-    }
+    let before = held_at_rest(&host).await;
     gate("clients");
     let pin = &paired.fingerprint;
     let failures = run_samples(&route, pin, phone.path(), pairs(), &mut opens).await;

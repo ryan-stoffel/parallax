@@ -39,7 +39,9 @@ and host id, so the six share only the runner. Their data is in memory, in `/dev
 a runner with a slow disk they held up each other's clients. Each runs every gate, and half of its
 delay's clients. The run fails, and its last lines say which host and which gate or client, unless
 every host passed every gate in order and every client of every delay made its 50 calls on one of
-them. Hosts that leaked come first in those lines, since a leak can be why a client failed.
+them. Hosts that leaked come first in those lines, since a leak can be why a client failed. A host
+that ended without a panic gets the signal that killed it, why its relay didn't start, or its last
+line of output. One that was killed or stopped also gets its opens and dials so far (PLX-1912).
 
 The runner removes inherited credentials/proxy configuration but keeps cargo's
 build settings, so it reuses what the job already built. It uses a temporary
@@ -96,13 +98,16 @@ start at the same time.
 Before the first counted client and again after the last, the proof reads what the host and
 its relay hold for clients: streams, spares, pending opens and joins, tickets, sockets, and
 the tasks of plxd's process. Every count must be back where it was, and no stream may be left,
-the earlier gates' included. PLX-1605 left streams in plxd's carrier, which failed a client only
+the earlier gates' included. The first reading counts once no stream is left and nothing changed for
+a second, so a gate's stream that ends late isn't in it. If one is still there after 10 seconds, the
+host fails (PLX-1912). PLX-1605 left streams in plxd's carrier, which failed a client only
 once 16 were stuck, after 22 to 29 candidates on one host. A host now runs 15 candidates, so all
 of them would pass with such a leak, and this check is what fails, from the first stream left
 behind.
 
 PLX-1605 also had every candidate open a second stream. So the proof compares the opens the
-relay counted with the dials it made itself, and fails when there are over a quarter more.
+relay counted with the dials it made itself, and fails when there are over a quarter more. When it
+passes, its last line has both numbers and names each host with any extra opens (PLX-1912).
 
 Startup records control-online separately from host-start through the first usable
 candidate connection in a fresh child. This startup case explicitly includes fake

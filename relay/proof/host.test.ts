@@ -27,6 +27,18 @@ async function closeThenUnregister(f: Awaited<ReturnType<typeof fixture>>) {
   await Promise.all([f.control.closed, f.carrier.closed]);
   await f.stub.unregister(f.user);
 }
+/** Holds each call of HostRelay's `method` until the function this returns is called. */
+function hold(method: "armStream" | "report") {
+  const relay = HostRelay.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const original = relay[method]!;
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const spy = vi.spyOn(relay, method).mockImplementation(async function(this: HostRelay, ...args) {
+    await waiting;
+    return original.apply(this, args);
+  });
+  return () => { release(); spy.mockRestore(); };
+}
 it("shares 16 durable claims with a legacy spare and refuses the 17th pending proof open", async () => {
   const f = await fixture();
   try {
@@ -42,13 +54,7 @@ it("shares 16 durable claims with a legacy spare and refuses the 17th pending pr
 });
 it("forwards final bytes before FIN, accounts original frame minimum, and keeps carrier for a fresh stream", async () => {
   const f = await fixture();
-  const report = HostRelay.prototype.report;
-  let release!: () => void;
-  let waiting = new Promise<void>(resolve => { release = resolve; });
-  const spy = vi.spyOn(HostRelay.prototype, "report").mockImplementation(async function(this: HostRelay, ...args) {
-    await waiting;
-    return report.apply(this, args);
-  });
+  let release = hold("report");
   try {
     for (let n = 0; n < 2; n++) {
       const clientPromise = socket(`/v1/hosts/${f.host.id}/proof-connect`, {authorization:`Bearer ${f.token}`});
@@ -69,9 +75,9 @@ it("forwards final bytes before FIN, accounts original frame minimum, and keeps 
       release();
       expect(JSON.parse(await f.carrier.next() as string).t).toBe("fin");
       await expect.poll(async () => (await f.stub.status(f.user))?.usage.bytes).toBe((n + 1) * MIN_FRAME_BYTES);
-      waiting = new Promise<void>(resolve => { release = resolve; });
+      release = hold("report");
     }
-  } finally { release(); spy.mockRestore(); await closeThenUnregister(f); }
+  } finally { release(); await closeThenUnregister(f); }
 });
 // A client's TLS ClientHello goes right behind its upgrade (PLX-1568). The stream object holds it
 // until plxd joins (PLX-1579), so the proof host must too, or every candidate's first stream ends.
@@ -112,12 +118,22 @@ it("answers plxd's join or fin of a stream that already ended with fin", async (
     expect(JSON.parse(await f.carrier.next() as string)).toEqual(fin);
   } finally { await closeThenUnregister(f); }
 });
-// The native proof reads these before its clients and once they're gone (PLX-1886).
+// The native proof reads these before its clients and once they're gone (PLX-1886). The two tests
+// below compare all of them with exact numbers, and in one or the other each count is both 0 and not,
+// so a count that's stuck or counts something else fails (PLX-1912).
+const nothing = {streams:0, spares:0, "pending opens":0, "carrier streams":0, "carrier joins awaited":0,
+  "carrier sockets":0, tickets:0, "opens awaiting plxd":0, "control sockets":1};
 it("counts what it holds for a client, and is back where it was once the client is gone", async () => {
   const f = await fixture();
+  let release = () => {};
   try {
     const held = async () => (await f.stub.proofCarrier(f.user)).held;
-    const before = await held();
+    expect(await held()).toEqual(nothing);
+    f.control.ws.send(JSON.stringify({t:"spare"}));
+    expect(JSON.parse(await f.control.next() as string).spare).toBe(true);
+    for (let n = 0; n < 2; n++) expect(await f.stub.ticket(f.user)).toHaveProperty("ticket");
+    const before = {...nothing, spares:1, tickets:2};
+    expect(await held()).toEqual(before);
     const response = socket(`/v1/hosts/${f.host.id}/proof-connect`, {authorization:`Bearer ${f.token}`});
     const message = JSON.parse(await f.control.next() as string);
     const client = opened(await response);
@@ -126,10 +142,35 @@ it("counts what it holds for a client, and is back where it was once the client 
     f.carrier.ws.send(JSON.stringify({t:"join",id:message.stream,token:message.token}));
     expect(await client.next()).toBe("ready");
     expect(await held()).toEqual(open);
+    release = hold("report");
     client.ws.close();
     await client.closed;
+    await expect.poll(held).toEqual({...open, "carrier sockets":0});
+    release();
     await expect.poll(held).toEqual(before);
-  } finally { await closeThenUnregister(f); }
+  } finally { release(); await closeThenUnregister(f); }
+});
+it("counts an open that's being armed, one that waits for plxd to come back, and no control socket then", async () => {
+  const f = await fixture();
+  const release = hold("armStream");
+  try {
+    // Not through `proofCarrier`, which answers only while plxd is connected.
+    const held = () => runInDurableObject(f.stub, (host: ProofHost) =>
+      (host as unknown as {counts(): Promise<object>}).counts());
+    const armed = f.stub.open(f.user);
+    await expect.poll(held).toEqual({...nothing, streams:1, "pending opens":1});
+    release();
+    expect(await armed).toHaveProperty("stream");
+    expect(await held()).toEqual({...nothing, streams:1});
+    f.control.ws.close();
+    await f.control.closed;
+    const waited = f.stub.open(f.user);
+    await expect.poll(held).toEqual({...nothing, streams:1, "opens awaiting plxd":1, "control sockets":0});
+    f.control = (await connectHost(f.host)).control;
+    expect(await waited).toHaveProperty("stream");
+    // With the first open's, which the relay asks plxd to join again.
+    await expect.poll(held).toEqual({...nothing, streams:2});
+  } finally { release(); await closeThenUnregister(f); }
 });
 // The native proof paces its clients by these, so a client that opens two streams, as each candidate
 // did before PLX-1605, counts twice (PLX-1886).
