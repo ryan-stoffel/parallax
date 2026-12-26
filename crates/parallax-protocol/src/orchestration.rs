@@ -8,7 +8,8 @@
 //!   what a sidebar shows: host events and every scope's events with each `agent.output` cut
 //!   down to its permission requests, as `events/subscribe`'s `shell` filter does (PLX-454).
 //! - `orchestration/subscribeThread` answers with a [`ThreadSnapshot`] at its `seq`, then sends
-//!   that thread's events, as `events/subscribe`'s `run` filter does.
+//!   that thread's events. Unlike `events/subscribe`'s `run` filter, which keeps to one `project`,
+//!   it follows the thread into and out of an orchestrator.
 //! - With `afterSeq`, either one replays the events after it instead, when there are at most
 //!   [`MAX_REPLAY_EVENTS`] of them and [`MAX_REPLAY_BYTES`] of JSON still in plxd's window, and
 //!   answers with a fresh snapshot otherwise (T3 Code's `decideThreadResume`).

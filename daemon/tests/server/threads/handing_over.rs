@@ -6,23 +6,23 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use parallax_protocol::methods::{
-    AgentEvents, AgentSend, OrchestrationDispatch, OrchestrationThreadRuns, OrchestratorAdopt,
-    OrchestratorCreate, OrchestratorDelete, OrchestratorFork, OrchestratorRelease,
-    OrchestratorStart, ThreadStart,
+    AgentEvents, AgentSend, OrchestrationDispatch, OrchestrationSubscribeThread,
+    OrchestrationThreadRuns, OrchestratorAdopt, OrchestratorCreate, OrchestratorDelete,
+    OrchestratorFork, OrchestratorRelease, OrchestratorStart, ThreadStart,
 };
 use parallax_protocol::{
     AccountChoice, AgentEventsParams, AgentOutputItem, AgentPermission, AgentRun, AgentStatus,
     OrchestrationCommand, OrchestratorAdoptParams, OrchestratorCreateParams,
     OrchestratorDeleteParams, OrchestratorForkParams, OrchestratorPermission,
     OrchestratorReleaseParams, OrchestratorStartParams, ParallaxEvent, RunId, ScopeId,
-    ThreadRunStatus, ThreadRunsParams,
+    SubscribeThreadParams, SubscribeThreadResult, ThreadRunStatus, ThreadRunsParams,
 };
 use plxd::backend::fake::Step;
 use plxd::backend::{Event, RunRequest, ToolStatus};
 use tokio::time::Instant;
 
 use super::{Host, message, real_repo, start_params};
-use crate::agents::{Conn, end_turn, init};
+use crate::agents::{Conn, end_turn, init, until};
 use crate::orchestrator::{nth_launch, orchestrator_launches, roles_mapping};
 use crate::support::PATIENCE;
 
@@ -365,5 +365,154 @@ async fn an_orchestrators_chat_forks_and_goes_back() {
         "{}",
         told.prompt
     );
+    host.server.stop().await;
+}
+
+async fn adopt(client: &mut Conn, orchestrator: ScopeId, thread: RunId) {
+    let adopted = client
+        .call::<OrchestratorAdopt>(OrchestratorAdoptParams {
+            orchestrator,
+            threads: vec![thread],
+            quiet: Some(true),
+        })
+        .await
+        .unwrap();
+    assert_eq!(adopted.adopted, [thread]);
+}
+
+async fn release(client: &mut Conn, orchestrator: ScopeId, thread: RunId) {
+    let released = client
+        .call::<OrchestratorRelease>(OrchestratorReleaseParams {
+            orchestrator,
+            threads: vec![thread],
+            quiet: Some(true),
+        })
+        .await
+        .unwrap();
+    assert_eq!(released.released, [thread]);
+}
+
+/// Sends `thread` a message and waits for its `turns`th turn to end.
+async fn turn(client: &mut Conn, thread: RunId, text: &str, turns: usize) {
+    client
+        .call::<AgentSend>(message(thread, text))
+        .await
+        .unwrap();
+    rests(client, thread, turns).await;
+}
+
+async fn subscribe(
+    client: &mut Conn,
+    thread_id: RunId,
+    after_seq: Option<u64>,
+) -> SubscribeThreadResult {
+    client
+        .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+            thread_id,
+            after_seq,
+        })
+        .await
+        .unwrap()
+}
+
+/// Checks that `subscribed`, whose one subscription is to `thread` from `after`, gets every event
+/// `thread` has stored since, and no other, and that they were logged in each of `scopes`.
+async fn gets_all_since(
+    subscribed: &mut Conn,
+    client: &mut Conn,
+    thread: RunId,
+    after: u64,
+    scopes: &[ScopeId],
+) {
+    let stored: Vec<u64> = client
+        .call::<AgentEvents>(AgentEventsParams {
+            before: None,
+            run_id: thread,
+            after,
+            limit: None,
+        })
+        .await
+        .unwrap()
+        .events
+        .iter()
+        .map(|logged| logged.seq)
+        .collect();
+    let last = *stored.last().expect("the thread has worked since");
+    let sent = until(subscribed, |event| event.seq >= last).await;
+    let seqs: Vec<u64> = sent.iter().map(|event| event.seq).collect();
+    assert_eq!(seqs, stored);
+    for scope in scopes {
+        assert!(
+            sent.iter().any(|event| event.project == Some(*scope)),
+            "nothing from {scope}"
+        );
+    }
+}
+
+/// PLX-1902: joining an orchestrator changes a thread's scope, and its open subscription follows.
+#[tokio::test]
+async fn an_open_thread_stays_live_when_it_joins_an_orchestrator() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let host = host(&seen, &["Hi.", "Noted.", "Noted."]);
+    let path = real_repo(host.work.path(), "app");
+    let mut client = host.client().await;
+    let repo = client.add(&path).await;
+    let thread = thread(&mut client, repo.id, "Fix the login bug.").await;
+    let (id, _) = orchestrator(&mut client, &path).await;
+    let mut open = host.client().await;
+    let opened = subscribe(&mut open, thread.id, None).await;
+    let after = opened.snapshot.unwrap().seq;
+
+    adopt(&mut client, id, thread.id).await;
+    turn(&mut client, thread.id, "Go on.", 2).await;
+    gets_all_since(&mut open, &mut client, thread.id, after, &[id]).await;
+    host.server.stop().await;
+}
+
+/// The same when it goes back to its repository.
+#[tokio::test]
+async fn an_open_thread_stays_live_when_it_leaves_an_orchestrator() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let host = host(&seen, &["Hi.", "Noted.", "Noted."]);
+    let path = real_repo(host.work.path(), "app");
+    let mut client = host.client().await;
+    let repo = client.add(&path).await;
+    let thread = thread(&mut client, repo.id, "Fix the login bug.").await;
+    let (id, _) = orchestrator(&mut client, &path).await;
+    adopt(&mut client, id, thread.id).await;
+    let mut open = host.client().await;
+    let opened = subscribe(&mut open, thread.id, None).await;
+    let after = opened.snapshot.unwrap().seq;
+
+    release(&mut client, id, thread.id).await;
+    turn(&mut client, thread.id, "Go on.", 2).await;
+    gets_all_since(&mut open, &mut client, thread.id, after, &[thread.project]).await;
+    host.server.stop().await;
+}
+
+/// A client that was away while the thread moved gets what it missed on both sides of the move.
+#[tokio::test]
+async fn a_resume_replays_a_threads_events_from_before_and_after_it_moved() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let host = host(&seen, &["Hi.", "Noted.", "Noted."]);
+    let path = real_repo(host.work.path(), "app");
+    let mut client = host.client().await;
+    let repo = client.add(&path).await;
+    let thread = thread(&mut client, repo.id, "Fix the login bug.").await;
+    let (id, _) = orchestrator(&mut client, &path).await;
+    let mut away = host.client().await;
+    let opened = subscribe(&mut away, thread.id, None).await;
+    let after = opened.snapshot.unwrap().seq;
+    drop(away);
+
+    turn(&mut client, thread.id, "Before the move.", 2).await;
+    adopt(&mut client, id, thread.id).await;
+    turn(&mut client, thread.id, "After the move.", 3).await;
+
+    let mut back = host.client().await;
+    let resumed = subscribe(&mut back, thread.id, Some(after)).await;
+    assert!(resumed.snapshot.is_none(), "a short gap replays");
+    let scopes = [thread.project, id];
+    gets_all_since(&mut back, &mut client, thread.id, after, &scopes).await;
     host.server.stop().await;
 }
