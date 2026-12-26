@@ -24,6 +24,11 @@ defaults:
 # without it would restore nothing that rust-cache.yml saved.
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # GitHub sometimes sends a checkout nothing for 4 to 6 minutes. With these, git gives up after 30 s
+  # below 1,000 bytes a second, and actions/checkout tries again (PLX-1928). rust-cache.yml has them
+  # too, as plxd-key wants the same env in both.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
 
 jobs:
   # Whether the PR changes Rust or anything the rust and browser-tls jobs build or run (PLX-961,
@@ -45,6 +50,15 @@ jobs:
       # Only the files these steps run or read. Git lists the changed files and what plxd is built
       # from without the rest (PLX-1905).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # git gets a sparse checkout's files only while it writes them, and the action tries that part
+        # just once. This names the repo a second time, as another remote that has them, so git asks
+        # again when GitHub went silent (PLX-1928). Every sparse checkout needs it.
+        env: &ask-again
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: remote.again.url
+          GIT_CONFIG_VALUE_0: ${{ github.server_url }}/${{ github.repository }}
+          GIT_CONFIG_KEY_1: remote.again.promisor
+          GIT_CONFIG_VALUE_1: "true"
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -958,6 +972,7 @@ jobs:
       # Only what e2e-app and the tests read, since most of the rest is screenshots and docs
       # (PLX-1882). start-over.spec.ts signs in with a key from daemon's fixtures.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *ask-again
         with:
           persist-credentials: false
           sparse-checkout: |

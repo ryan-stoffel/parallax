@@ -27,6 +27,11 @@ nothing() {
   exit
 }
 
+# Runs git, and again if it fails, as it gives up when GitHub goes silent (PLX-1928).
+git_twice() {
+  git "$@" || git "$@"
+}
+
 # From anywhere else it would be another copy of the workflow, whose builds no release accepts.
 [ "$GITHUB_REF" = "refs/heads/$branch" ] || fail "start this workflow on $branch"
 
@@ -44,8 +49,8 @@ if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
   [ "$base" = "$branch" ] || fail "#$PR doesn't merge into $branch"
   # This run may have waited for another. The pull request may have merged since, and develop moved.
   [ "$state" = open ] || nothing "#$PR isn't open. The push to $branch builds a merged one."
-  tip=$(git ls-remote origin "refs/heads/$branch" | cut -f 1)
-  git fetch -q origin "$tip" "$head"
+  tip=$(git_twice ls-remote origin "refs/heads/$branch" | cut -f 1)
+  git_twice fetch -q origin "$tip" "$head"
   # What a squash merge would leave on develop. GitHub's own refs/pull/$PR/merge can be many commits
   # behind it. merge-tree works on git's data and runs nothing.
   source=$(git merge-tree --write-tree --no-messages "$tip" "$head") || fail "#$PR conflicts with $branch"
