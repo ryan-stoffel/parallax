@@ -5,13 +5,17 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tempfile::TempDir;
 
 use super::CliDetector;
 use crate::backend::process::{Environment, Launcher};
+use crate::keystore::MemoryKeyStore;
 use crate::paths::DataDir;
+use crate::providers::Providers;
+use crate::routing::BackendRegistry;
 use parallax_protocol::{AuthKind, CliKind, DetectedCli};
 
 const FAKE_CLAUDE: &str = include_str!("fixtures/fake-claude.sh");
@@ -141,7 +145,7 @@ async fn reading_one_cli_asks_only_its_version_and_keeps_its_sign_in_and_plan() 
 
     fs::write(&version, "codex-cli 0.161.0\n").unwrap();
     fs::remove_file(&asked).unwrap();
-    let one = detector.refresh_one(CliKind::Codex).await;
+    let one = detector.locate_one(CliKind::Codex).await;
     assert_eq!(fs::read_to_string(&asked).unwrap(), "--version\n");
     assert_eq!(one.path, full.path);
     assert_eq!(one.version.as_deref(), Some("0.161.0"));
@@ -151,4 +155,35 @@ async fn reading_one_cli_asks_only_its_version_and_keeps_its_sign_in_and_plan() 
         ..full.clone()
     };
     assert_eq!(find(&detector.list().await.clis, CliKind::Codex), &kept);
+}
+
+/// Someone who signs in and refreshes the providers isn't asked to sign in again: the account
+/// chooser reads `accounts/list`, which may still hold the check from before.
+#[tokio::test]
+async fn refreshing_the_providers_updates_the_sign_in_accounts_list_serves() {
+    let fixture = Fixture::new();
+    fixture.install("claude", "#!/bin/sh\ncat \"${0%/*}/status\"\n");
+    let status = fixture.bin.join("status");
+    let launcher = fixture.launcher(fixture.env());
+    let detector = CliDetector::new(launcher.clone(), Duration::from_secs(10));
+    fs::write(
+        fixture.root().join("providers.json"),
+        r#"[{"id":"claude","kind":"claude","name":"Claude Code","enabled":true}]"#,
+    )
+    .unwrap();
+    let providers = Providers::load(
+        &fixture.root(),
+        Arc::new(MemoryKeyStore::new()),
+        &launcher,
+        &BackendRegistry::new(),
+    );
+
+    fs::write(&status, r#"{"loggedIn":false}"#).unwrap();
+    let before = detector.refresh().await.clis;
+    assert_eq!(find(&before, CliKind::Claude).signed_in, Some(false));
+
+    fs::write(&status, r#"{"loggedIn":true}"#).unwrap();
+    providers.list(&detector, true).await;
+    let after = detector.list().await.clis;
+    assert_eq!(find(&after, CliKind::Claude).signed_in, Some(true));
 }

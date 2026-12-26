@@ -89,7 +89,7 @@ impl CliDetector {
     }
 
     /// Where one CLI is and its version, from the cache while it's fresh, else from
-    /// [`Self::refresh_one`]. For a run that starts on `cli`: [`Self::list`] would also wait on the
+    /// [`Self::locate_one`]. For a run that starts on `cli`: [`Self::list`] would also wait on the
     /// other two, and Cursor's status command takes seconds.
     pub async fn get(&self, cli: CliKind) -> DetectedCli {
         if let Some(found) = self.cached(cli).await {
@@ -101,11 +101,11 @@ impl CliDetector {
         if let Some(found) = self.cached(cli).await {
             return found;
         }
-        self.refresh_one(cli).await
+        self.locate_one(cli).await
     }
 
     /// `cli`'s status from either cache, while it's fresh. Claude's and Codex's sign-in is `None`
-    /// when only [`Self::refresh_one`] read them.
+    /// when only [`Self::locate_one`] read them.
     pub async fn cached(&self, cli: CliKind) -> Option<DetectedCli> {
         if let Some((checked, probe)) = &*self.cache.lock().await
             && checked.elapsed() < CACHE_TTL
@@ -121,28 +121,48 @@ impl CliDetector {
         None
     }
 
-    /// A fresh read of `cli` alone. Runs wait for it, so for Claude and Codex it reads only the path
-    /// and version: their sign-in and plan take longer, and Codex's plan starts an `app-server`
-    /// (PLX-1867). Updates what [`Self::get`] and [`Self::list`] serve for it.
+    /// Where `cli` is and its version, read fresh. Runs wait for it, so for Claude and Codex it
+    /// skips the sign-in and plan, which take longer: Codex's plan starts an `app-server`
+    /// (PLX-1867). [`Self::list`] keeps serving the ones it has.
+    pub async fn locate_one(&self, cli: CliKind) -> DetectedCli {
+        let program = match cli {
+            CliKind::Claude => "claude",
+            CliKind::Codex => "codex",
+            CliKind::Cursor | CliKind::Unknown => return self.refresh_one(cli).await,
+        };
+        let found = locate(&self.launcher, cli, program, self.timeout).await;
+        if let Some((_, probe)) = &mut *self.cache.lock().await
+            && let Some(entry) = probe.clis.iter_mut().find(|entry| entry.cli == cli)
+        {
+            if found.installed {
+                entry.installed = true;
+                entry.path.clone_from(&found.path);
+                entry.version.clone_from(&found.version);
+            } else {
+                // A CLI that's gone has no sign-in or plan to keep.
+                entry.clone_from(&found);
+            }
+        }
+        self.single
+            .lock()
+            .await
+            .insert(cli, (Instant::now(), found.clone()));
+        found
+    }
+
+    /// A fresh probe of `cli` alone, its sign-in and plan too, for a refresh the user asked for: they
+    /// may have just signed in. Updates what [`Self::get`] and [`Self::list`] serve for it.
     pub async fn refresh_one(&self, cli: CliKind) -> DetectedCli {
         let found = match cli {
-            CliKind::Claude => locate(&self.launcher, cli, "claude", self.timeout).await,
-            CliKind::Codex => locate(&self.launcher, cli, "codex", self.timeout).await,
+            CliKind::Claude => probe_claude(&self.launcher, self.timeout).await,
+            CliKind::Codex => probe_codex(&self.launcher, self.timeout).await,
             CliKind::Cursor => probe_cursor(&self.launcher, self.timeout).await,
             CliKind::Unknown => return not_installed(cli),
         };
         if let Some((_, probe)) = &mut *self.cache.lock().await
             && let Some(entry) = probe.clis.iter_mut().find(|entry| entry.cli == cli)
         {
-            if found.installed && cli != CliKind::Cursor {
-                // Its sign-in and plan weren't read, so the ones `list` serves stay.
-                entry.installed = true;
-                entry.path.clone_from(&found.path);
-                entry.version.clone_from(&found.version);
-            } else {
-                // Cursor's were read, and a CLI that's gone has none to keep.
-                entry.clone_from(&found);
-            }
+            entry.clone_from(&found);
         }
         self.single
             .lock()
