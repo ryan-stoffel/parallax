@@ -21,6 +21,7 @@ const fake = vi.hoisted(() => {
     retry = vi.fn();
     reconnect = vi.fn();
     heartbeat = vi.fn();
+    endRest = vi.fn();
     disposed = false;
     constructor(readonly options: ConnectionOptions) {
       made.push(this);
@@ -59,6 +60,8 @@ const fake = vi.hoisted(() => {
       code: number;
       /** What it writes to stderr, as plxd says why it failed. */
       stderr?: string;
+      /** How long it runs before it exits, when not at once. */
+      ms?: number;
       /** With this, a `--compare` run: it answers these and ends only on "allow" or "deny". */
       afterAllow?: string[];
     },
@@ -71,6 +74,8 @@ const fake = vi.hoisted(() => {
     online: true,
     /** Whether the account's last refresh couldn't reach Clerk. */
     clerkDown: false,
+    /** Whether account and LAN computers get a real `Connection`, over the faked `plxd dial`. */
+    realDials: false,
     /** What main last put on the clipboard. */
     clipboard: undefined as string | undefined,
   };
@@ -105,10 +110,14 @@ vi.mock("./windows", () => ({
   perWindow: () => new Map(),
   anyWindowVisible: () => fake.visible,
 }));
-vi.mock("./connection", async (actual) => ({
-  ...(await actual<typeof import("./connection")>()),
-  Connection: fake.FakeConnection,
-}));
+vi.mock("./connection", async (actual) => {
+  const real = await actual<typeof import("./connection")>();
+  const make = function (options: ConnectionOptions) {
+    const dials = fake.realDials && (options.account ?? options.lan);
+    return dials ? new real.Connection(options) : new fake.FakeConnection(options);
+  };
+  return { ...real, Connection: make };
+});
 vi.mock("./terminal", async (actual) => ({
   ...(await actual<typeof import("./terminal")>()),
   openTerminal: (_sender: unknown, _id: string, runner: unknown, params: unknown) => {
@@ -127,11 +136,12 @@ vi.mock("node:child_process", async (actual) => {
     return { record, ...fake.dialOutput };
   };
   const spawn = (_file: string, args: string[]) => {
-    const { record, lines, afterAllow, stderr, code } = run(args);
+    const { record, lines, afterAllow, stderr, code, ms } = run(args);
     const child = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
+      kill: () => {},
     });
     if (stderr) child.stderr.write(stderr);
     const end = (exit: number | null) => {
@@ -148,7 +158,7 @@ vi.mock("node:child_process", async (actual) => {
     });
     // A line every 10 ms, so a test sees where a sign-in stands between them.
     lines.forEach((line, i) => setTimeout(() => child.stdout.write(`${line}\n`), 10 * i));
-    if (!afterAllow) setTimeout(() => end(code), 10 * lines.length);
+    if (!afterAllow) setTimeout(() => end(code), ms ?? 10 * lines.length);
     return child;
   };
   const execFile = Object.assign(() => {}, {
@@ -2084,6 +2094,218 @@ test("a changed address asks for the account's computers only while someone is h
   } finally {
     fake.idle = 0;
     own.address = "192.168.1.5";
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+const LAN = "192.168.1.20:7341";
+const relayRoute = `relay:${studio}`;
+/** The routes of each `plxd dial` that connects to a computer, from run `from` on. */
+const dialedRoutes = (from = 0) =>
+  fake.dials
+    .slice(from)
+    .filter(({ args }) => /^--(account|remote)/.test(args[1]!))
+    .map(({ args }) => args.slice(args.indexOf("--") + 1));
+const accountStudio = (routes: string[]) => ({
+  accounts: [{ hostId: studio, name: "studio", routes }],
+});
+
+test.each<[string, object, number, { relay: number; all: number }]>([
+  ["on the LAN, after 10 s", accountStudio([LAN]), 10_000, { relay: 64, all: 182 }],
+  ["on the LAN, at once", accountStudio([LAN]), 0, { relay: 68, all: 363 }],
+  ["with only the relay, after 10 s", accountStudio([]), 10_000, { relay: 64, all: 64 }],
+  ["with only the relay, at once", accountStudio([]), 0, { relay: 68, all: 68 }],
+  [
+    "paired by code, at once",
+    { lan: [{ fingerprint: "a".repeat(64), name: "studio", routes: [LAN, relayRoute] }] },
+    0,
+    { relay: 68, all: 363 },
+  ],
+])(
+  "an hour of dials that fail to a computer %s: the relay at most once a minute after the first, a direct route as before (PLX-1869)",
+  async (_name, settings, ms, expected) => {
+    vi.useFakeTimers();
+    fake.answers.clear();
+    fake.realDials = true;
+    fake.dialOutput = { lines: [], code: 4, ms };
+    try {
+      await start(settings, signedIn().account);
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      const dials = dialedRoutes();
+      const relay = dials.filter((routes) => routes.includes(relayRoute)).length;
+      expect({ relay, all: dials.length }).toEqual(expected);
+      expect(dials.every((routes) => routes.length)).toBe(true);
+    } finally {
+      fake.realDials = false;
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
+
+/** The relay's list, and why it can't be read when it can't. */
+const relayList = { online: true, down: false };
+test.each<[string, number, () => unknown]>([
+  ["Retry", 0, () => fake.handlers.get("parallax:retry")!({}, `account:${studio}`)],
+  ["a network that comes back", 0, () => fake.handlers.get("parallax:network")!({}, "online")],
+  ["a changed address", 0, () => fake.handlers.get("parallax:network")!({}, "address")],
+  ["window focus", 10_000, () => fake.appEvents.get("browser-window-focus")!()],
+  [
+    "a route edit",
+    0,
+    () => fake.handlers.get("parallax:editRoutes")!({}, `account:${studio}`, { add: "10.0.0.9" }),
+  ],
+  [
+    "the list showing it back",
+    0,
+    async () => {
+      relayList.online = false;
+      await fake.handlers.get("parallax:discoverAccount")!();
+      relayList.online = true;
+      return fake.handlers.get("parallax:discoverAccount")!();
+    },
+  ],
+  [
+    "an outage's end",
+    0,
+    async () => {
+      relayList.down = true;
+      for (let read = 0; read < 3; read++) await fake.handlers.get("parallax:discoverAccount")!();
+      expect(fake.sent.get("parallax:connectNotice")).toBeTruthy();
+      relayList.down = false;
+      return fake.handlers.get("parallax:discoverAccount")!();
+    },
+  ],
+])(
+  "%s ends the relay's rest: a dial within %i ms takes it, and so do the next (PLX-1869)",
+  async (_name, within, trigger) => {
+    vi.useFakeTimers();
+    fake.answers.clear();
+    fake.realDials = true;
+    fake.dialOutput = { lines: [], code: 4, ms: 0 };
+    try {
+      fake.answers.set("relay/hosts", () =>
+        relayList.down
+          ? { error: { code: -32000, message: "down", data: { kind: "relayUnreachable" } } }
+          : {
+              result: {
+                hosts: [
+                  { hostId: studio, name: "studio", online: relayList.online, thisComputer: false },
+                ],
+              },
+            },
+      );
+      const local = await start(accountStudio([LAN]), signedIn().account);
+      local.set(connected());
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      while (!dialedRoutes().at(-1)!.includes(relayRoute)) await vi.advanceTimersByTimeAsync(1_000);
+      let from = fake.dials.length;
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(dialedRoutes(from)).toEqual([[LAN]]);
+
+      from = fake.dials.length;
+      await trigger();
+      await vi.advanceTimersByTimeAsync(within);
+      const [first, ...rest] = dialedRoutes(from);
+      expect(first).toContain(relayRoute);
+      expect(rest).toEqual([]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(dialedRoutes(from).length).toBeGreaterThan(1);
+      expect(dialedRoutes(from).every((routes) => routes.includes(relayRoute))).toBe(true);
+    } finally {
+      fake.realDials = false;
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a network that comes back while a dial leaves the relay out gives the next dial the relay (PLX-1869)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  fake.realDials = true;
+  fake.dialOutput = { lines: [], code: 4, ms: 10_000 };
+  try {
+    await start(accountStudio([LAN]), signedIn().account);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    while (!dialedRoutes().at(-1)!.includes(relayRoute)) await vi.advanceTimersByTimeAsync(1_000);
+    const from = fake.dials.length;
+    await vi.advanceTimersByTimeAsync(21_000);
+    fake.handlers.get("parallax:network")!({}, "online");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(dialedRoutes(from)).toEqual([[LAN], [LAN, relayRoute]]);
+  } finally {
+    fake.realDials = false;
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a computer that connects ends its relay's rest, so once it drops, a minute of dials take the relay (PLX-1869)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  fake.realDials = true;
+  fake.dialOutput = { lines: [], code: 4, ms: 0 };
+  try {
+    await start(accountStudio([LAN]), signedIn().account);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    while (dialedRoutes().at(-1)!.includes(relayRoute)) await vi.advanceTimersByTimeAsync(1_000);
+
+    // It answers over the LAN, and the connection drops 5 s later.
+    const result = {
+      protocol: 1,
+      plxd: "1.0.0",
+      logId: "log",
+      startId: "start",
+      maxFrameBytes: 1024,
+      capabilities: {},
+    };
+    fake.dialOutput = {
+      lines: [JSON.stringify({ jsonrpc: "2.0", id: 1, result })],
+      code: 1,
+      ms: 5_000,
+    };
+    await vi.advanceTimersByTimeAsync(10_000);
+    const states = () => fake.sent.get("parallax:state");
+    expect(states()).toBe(`account:${studio}`);
+    const from = fake.dials.length;
+    fake.dialOutput = { lines: [], code: 4, ms: 0 };
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(dialedRoutes(from).length).toBeGreaterThan(4);
+    expect(dialedRoutes(from).every((routes) => routes.includes(relayRoute))).toBe(true);
+  } finally {
+    fake.realDials = false;
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a new computer that's listed online but silent is probed once a minute after the first, and at once on focus (PLX-1869)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    fake.answers.set("relay/hosts", () => ({
+      result: {
+        hosts: [{ hostId: buildBox, name: "mac-mini", online: true, thisComputer: false }],
+      },
+    }));
+    fake.answers.set("access/get", accessState([]));
+    fake.dialOutput = { lines: [], code: 4 };
+    const local = await start({}, signedIn().account);
+    local.set(connected({ accountAccess: {} }));
+    await vi.advanceTimersByTimeAsync(0);
+    accountConnection(buildBox)!.set(refused);
+    fake.visible = true;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(fake.dials.every(({ args }) => args[1] === "--probe")).toBe(true);
+    expect(fake.dials.length).toBe(63);
+
+    fake.appEvents.get("browser-window-focus")!();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.dials.length).toBe(64);
+  } finally {
+    fake.visible = false;
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }

@@ -396,6 +396,63 @@ export class Routes {
   }
 }
 
+/** How long a computer fails before `Rest` slows its tries, and how far apart they are then. */
+export const REST_MS = 60_000;
+
+/**
+ * Slows tries that cost the relay requests while a computer doesn't answer (0091): once they've
+ * failed for `REST_MS`, it's on until `REST_MS` after the last one started. It looks at time alone,
+ * since a dial's error can hide what the relay said behind a direct route's.
+ */
+export class Rest {
+  private failingSince?: number;
+  private triedAt = 0;
+
+  get on(): boolean {
+    const now = performance.now();
+    return (
+      this.failingSince !== undefined &&
+      now - this.failingSince >= REST_MS &&
+      now - this.triedAt < REST_MS
+    );
+  }
+
+  /** A try starts. */
+  tried(): void {
+    this.triedAt = performance.now();
+  }
+
+  failed(): void {
+    this.failingSince ??= performance.now();
+  }
+
+  /** The next try is due now, and the ones after it at the usual pace for `REST_MS`. */
+  end(): void {
+    this.failingSince = undefined;
+  }
+}
+
+/** The rest of the relay route among a connection's `routes`. Its direct ones keep their pace. */
+export class RelayRest extends Rest {
+  constructor(private readonly routes: () => string[]) {
+    super();
+  }
+
+  /** The routes a dial starting now tries: never none, which would stop the connection for good. */
+  dial(): string[] {
+    const routes = this.routes();
+    const direct = routes.filter((route) => !isRelay(route));
+    if (this.on && direct.length) return direct;
+    if (direct.length < routes.length) this.tried();
+    return routes;
+  }
+
+  /** Whether the relay rests and there's no other route, so a retry waits. */
+  get holds(): boolean {
+    return this.on && this.routes().every(isRelay);
+  }
+}
+
 /** What `plxd dial --account --sign-in` prints, a line each. */
 export type SignInAnswer =
   | { status: "approved"; name: string; routes: string[] }
