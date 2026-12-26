@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { expect, _electron, type ElectronApplication, type Page } from "@playwright/test";
 
@@ -70,7 +72,13 @@ export async function launch(
     env: env as Record<string, string>,
     ...(recordVideo && { recordVideo }),
   });
-  return { app, page: await app.firstWindow(), dataDir };
+  try {
+    return { app, page: await app.firstWindow(), dataDir };
+  } catch (error) {
+    // The caller never gets this app, so no hook could close it.
+    kill(app);
+    throw error;
+  }
 }
 
 /**
@@ -99,18 +107,44 @@ export async function openThread(page: Page, text: RegExp) {
   }).toPass();
 }
 
-/** After a test that failed: plxd's log and the window's text. */
+/**
+ * After a test that failed: plxd's log and the window's text. A stuck window's error is printed in
+ * place of its text, since throwing it would skip the `close` that comes next.
+ */
 export async function printFailure({ page, dataDir }: Launched) {
   const log = path.join(dataDir, "logs/plxd.log");
   if (existsSync(log)) console.log(`--- ${log}\n${readFileSync(log, "utf8")}`);
-  console.log(`--- the window's text\n${await page.locator("body").innerText()}`);
+  console.log(`--- the window's text\n${await page.locator("body").innerText().catch(String)}`);
 }
 
-/** Closes the app, and stops the `serve` that `plxd attach` started. */
-export async function close(launched: Launched | undefined) {
+/**
+ * Closes the app, and stops the `serve` that `plxd attach` started. Playwright sets no limit on
+ * how long an app takes to quit, so one still there after `patience` ms is killed, and the test
+ * fails (PLX-1510). A quit takes 0.3 s in CI, and 20 s still fits in the hook's 60 s after
+ * printFailure has waited 30 s for the same stuck app.
+ */
+export async function close(launched: Launched | undefined, patience = 20_000) {
   if (!launched) return;
-  await launched.app.close();
-  await stopServe(launched.dataDir);
+  const { app, dataDir } = launched;
+  const quit = await Promise.race([app.close().then(() => true), sleep(patience, false)]);
+  if (!quit) kill(app);
+  await stopServe(dataDir);
+  if (!quit) throw new Error(`the app didn't quit in ${patience / 1000} s, so it was killed`);
+}
+
+/**
+ * Kills `app` and every process it started. Playwright does the same, but only when its worker
+ * exits, up to a minute after the test failed.
+ */
+function kill(app: ElectronApplication) {
+  try {
+    const pid = app.process().pid!;
+    // On Windows this is the shell Playwright starts Electron in. Elsewhere it leads its own group.
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"]);
+    else process.kill(-pid, "SIGKILL");
+  } catch {
+    // It has already exited.
+  }
 }
 
 /** Stops the `serve` that `plxd attach` started for `dataDir`, and waits until it exits. */
