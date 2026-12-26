@@ -16,6 +16,13 @@
 //! only way in, and one that refused waits [`REFUSED_PULLS`] pulls before the next try. A computer
 //! on both is pulled twice, which changes nothing the second time.
 //!
+//! A list costs the relay a billed request for each of the account's computers and a few more, so
+//! a pull takes one up to [`LISTED_PULLS`] pulls old, and asks for none while no computer but this
+//! one is approved here, since it could dial nobody (PLX-1825). A computer that comes online can
+//! then take that long to be noticed here, which delays only what was written on it. Its own first
+//! pull reaches this one at once: it has no list yet, or one too old by the wall clock if it slept.
+//! A computer whose dial failed waits [`FAILED_PULLS`] pulls before the next one.
+//!
 //! A machine's id in the version vectors is its tailnet node ID while Tailscale answers, else its
 //! relay id. Only that machine counts under either, so a clock stays right across a change.
 
@@ -29,7 +36,7 @@ use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::methods::{MemorySyncList, MemorySyncRead};
 use parallax_protocol::{
     MemoryMachine, MemoryScope, MemorySyncEntry, MemorySyncListParams, MemorySyncListResult,
-    MemorySyncReadParams, MemorySyncReadResult,
+    MemorySyncReadParams, MemorySyncReadResult, RelayHost,
 };
 use parallax_store::YouEntry;
 use tokio::time::{self, MissedTickBehavior};
@@ -493,6 +500,12 @@ pub(crate) async fn run(daemon: Arc<Daemon>, every: Duration, port: u16, stop: C
     }
 }
 
+/// How many pulls old the relay's list of computers may be: five minutes at the default minute.
+const LISTED_PULLS: u32 = 5;
+
+/// How many pulls a computer waits out before it's dialed again, after a dial that didn't connect.
+const FAILED_PULLS: u32 = 5;
+
 /// How many pulls a computer that refused this one a session for good, such as one with `agentWork`
 /// off, waits out before it's dialed again: ten minutes at the default minute.
 const REFUSED_PULLS: u32 = 10;
@@ -525,14 +538,16 @@ async fn pull_all(daemon: &Arc<Daemon>, peers: &Peers, every: Duration) -> Resul
         }
     }
     if relay {
-        match daemon.relay_peers.hosts(daemon).await {
+        match relay_hosts(daemon, every).await {
             Ok(hosts) => {
                 for host in hosts {
                     if !host.online || host.this_computer {
                         continue;
                     }
                     let (client, link) = daemon.relay_peers.client(daemon, &host.host_id);
-                    if !link.session_refused_within(every * REFUSED_PULLS) {
+                    if !link.session_refused_within(every * REFUSED_PULLS)
+                        && !link.dial_failed_within(every * FAILED_PULLS)
+                    {
                         clients.push((host.name, client));
                     }
                 }
@@ -550,6 +565,26 @@ async fn pull_all(daemon: &Arc<Daemon>, peers: &Peers, every: Duration) -> Resul
     });
     futures_util::future::join_all(pulls).await;
     Ok(())
+}
+
+/// The account's computers as the relay listed them, at most [`LISTED_PULLS`] pulls ago, or none,
+/// without asking it, while no computer but this one is approved here.
+async fn relay_hosts(daemon: &Daemon, every: Duration) -> Result<Vec<RelayHost>, String> {
+    let own = crate::relay::signer(daemon)
+        .await
+        .map_err(|error| error.to_string())?
+        .thumbprint();
+    let approved = crate::server::remote::access::approved_another_host(daemon, &own)
+        .await
+        .map_err(|error| error.message)?;
+    if !approved {
+        return Ok(Vec::new());
+    }
+    daemon
+        .relay_peers
+        .hosts(daemon, every * LISTED_PULLS)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// `peer`'s versions, and the text of each one this host may take, or `None` for a peer without
