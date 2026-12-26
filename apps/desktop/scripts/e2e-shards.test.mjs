@@ -33,10 +33,13 @@ test.each(Object.entries(recorded()))(
 function matrix() {
   const ci = readFileSync(path.join(app, "../../.github/workflows/ci.yml"), "utf8");
   const [, systems, shards] =
-    /^ {2}e2e:\n(?: {4}.*\n)*? {6}matrix:\n {8}os: \[(.+)\]\n {8}shard: \[(.+)\]\n {4}\w/m.exec(
+    /^ {2}e2e:\n(?: {4}.*\n)*? {6}matrix:\n {8}os: \[([^\]]+)\]\n {8}shard: \[([^\]]+)\]\n {4}\w/m.exec(
       ci.replaceAll("\r", ""),
     ) ?? [];
   if (!shards) throw new Error("the e2e job's matrix in ci.yml isn't one os and one shard line");
+  // Set to anything else, every job could run the same shard (PLX-1882).
+  if (!/^ {10}PLX_E2E_SHARD: \$\{\{ matrix\.shard \}\}\r?$/m.test(ci))
+    throw new Error("the e2e job in ci.yml doesn't run the shard it's named for");
   return { systems: systems.split(", "), shards: shards.split(", ") };
 }
 
