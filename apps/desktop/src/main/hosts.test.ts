@@ -64,6 +64,8 @@ const fake = vi.hoisted(() => {
     opened: [] as { runner: unknown; params: unknown }[],
     /** Whether a window is on screen. */
     visible: false,
+    /** Seconds since someone last used this computer, or what the OS says instead. */
+    idle: 0 as number | "locked" | "unknown",
     /** Whether the OS says this computer has a network. */
     online: true,
     /** Whether the account's last refresh couldn't reach Clerk. */
@@ -86,7 +88,11 @@ vi.mock("electron", () => ({
     on: (channel: string, handler: (...args: unknown[]) => unknown) =>
       fake.handlers.set(channel, handler),
   },
-  powerMonitor: { on: () => {} },
+  powerMonitor: {
+    on: () => {},
+    getSystemIdleState: (threshold: number) =>
+      typeof fake.idle === "string" ? fake.idle : fake.idle < threshold ? "active" : "idle",
+  },
   net: { isOnline: () => fake.online },
   clipboard: { writeText: (text: string) => void (fake.clipboard = text) },
 }));
@@ -410,7 +416,7 @@ test("streamFile answers ranges in agent/file slices, and refuses what isn't a f
   }
 });
 
-test("the account's computers are asked for on sign-in, focus, the network, Settings opening, and a timer only while a window shows", async () => {
+test("the account's computers are asked for on sign-in, focus, the network, Settings opening, and a timer only while a window shows and someone is here", async () => {
   vi.useFakeTimers();
   fake.answers.clear();
   try {
@@ -457,8 +463,26 @@ test("the account's computers are asked for on sign-in, focus, the network, Sett
     expect(listed(newBox)?.name).toBe("new-box");
     hosts = hosts.slice(0, 2);
     await vi.advanceTimersByTimeAsync(15_000);
+
+    // Nobody is here behind a locked screen or after 15 minutes without a touch, so the timer stops
+    // asking until someone comes back.
+    const looksInAnHour = async (idle: typeof fake.idle) => {
+      fake.idle = idle;
+      asked = 0;
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      return asked;
+    };
+    expect(await looksInAnHour(15 * 60 - 1)).toBe(240);
+    expect(await looksInAnHour("unknown")).toBe(240);
+    expect(await looksInAnHour(15 * 60)).toBe(0);
+    expect(await looksInAnHour("locked")).toBe(0);
+    fake.idle = 0;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(asked).toBe(1);
+
+    // The rest ask at once, whether or not a window shows or anyone is here.
     fake.visible = false;
-    asked = 1;
+    fake.idle = "locked";
 
     const triggers = [
       () => fake.appEvents.get("browser-window-focus")!(),
@@ -492,6 +516,7 @@ test("the account's computers are asked for on sign-in, focus, the network, Sett
     expect(connection.disposed).toBe(true);
     expect(listed(studio)).toBeUndefined();
   } finally {
+    fake.idle = 0;
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }
