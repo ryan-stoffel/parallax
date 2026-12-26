@@ -375,6 +375,55 @@ async fn a_client_reaches_its_host_and_webhooks_arrive_through_the_relay() {
     relay_status(&mut client, |s| s.connected).await;
     fired(&mut client, 2).await;
 
+    // Withdraw just webhooks. Once the relay sees the empty list, it rejects new
+    // deliveries even while plxd is offline. Restoring it republishes the same URL.
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay_webhooks: Some(false),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    relay_status(&mut client, |s| s.connected && s.hook_url.is_none()).await;
+    let deadline = Instant::now() + PATIENCE;
+    while post(&hook, body, "sha256=00").await.0 != 404 {
+        assert!(Instant::now() < deadline, "relay kept the hook listed");
+        sleep(Duration::from_millis(100)).await;
+    }
+    set_relay(&mut client, false).await;
+    relay_status(&mut client, |s| !s.connected).await;
+    assert_eq!(post(&hook, body, &signed).await.0, 404);
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay: Some(true),
+            relay_webhooks: Some(true),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    relay_status(&mut client, |s| s.hook_url.as_ref() == Some(&hook_url)).await;
+    let deadline = Instant::now() + PATIENCE;
+    while post(&hook, body, &signed).await.0 == 404 {
+        assert!(Instant::now() < deadline, "relay did not restore the hook");
+        sleep(Duration::from_millis(100)).await;
+    }
+    fired(&mut client, 3).await;
+
+    // One settings request turns off both switches. The relay must receive the
+    // withdrawal before plxd closes the control connection.
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            relay: Some(false),
+            relay_webhooks: Some(false),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    relay_status(&mut client, |s| !s.connected).await;
+    assert_eq!(post(&hook, body, &signed).await.0, 404);
+    set_relay(&mut client, true).await;
+    relay_status(&mut client, |s| s.connected && s.hook_url.is_none()).await;
+
     // The account's hosts on the relay, and removing this one, which frees its place. The other
     // test's computer may be on the same account at the same time.
     let listed = client
@@ -1382,6 +1431,8 @@ struct ProxyShared {
     silent: AtomicBool,
     /// How many connections plxd has opened of any kind.
     connections: AtomicUsize,
+    /// Bytes crossing the host's relay proxy in either direction.
+    bytes: AtomicUsize,
     /// Streams among the first this many connections are silent, and any opened after aren't.
     silent_streams: AtomicUsize,
     /// The same for control connections.
@@ -1417,6 +1468,7 @@ struct Tap {
 
 impl Tap {
     fn feed(&mut self, bytes: &[u8]) {
+        self.shared.bytes.fetch_add(bytes.len(), Ordering::SeqCst);
         self.buffer.extend_from_slice(bytes);
         if !self.past_head {
             let Some(at) = self.buffer.windows(4).position(|w| w == b"\r\n\r\n") else {
@@ -1692,6 +1744,148 @@ async fn online_through(
     let hook_url = status.hook_url.unwrap();
     let host_id = hook_url.rsplit('/').next().unwrap().to_owned();
     (server, client, host_id)
+}
+
+/// Wait for a whole round trip without a byte at the relay proxy. A control ping can
+/// coincide with a direct request, so retry with a fresh id.
+#[cfg(feature = "fake-backend")]
+async fn assert_direct(
+    write: &mut (impl futures_util::Sink<String, Error = tokio_util::codec::LinesCodecError> + Unpin),
+    mut next: impl AsyncFnMut() -> String,
+    bytes: impl Fn() -> usize,
+    first_id: u64,
+) {
+    tokio::time::timeout(PATIENCE, async {
+        for id in first_id.. {
+            let health = json!({"jsonrpc":"2.0","id":id,"method":"host/health","params":{}});
+            let before = bytes();
+            write.send(health.to_string()).await.unwrap();
+            let reply: Value = serde_json::from_str(&next().await).unwrap();
+            assert_eq!(reply["id"], id, "{reply}");
+            assert!(reply.get("result").is_some(), "{reply}");
+            if bytes() == before {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a health check over the direct path");
+}
+
+/// Keep both directions busy past the direct path's acknowledgement window. A stalled
+/// reader here leaves the host waiting for credit while the client still has requests to send.
+#[cfg(feature = "fake-backend")]
+async fn pipeline_upload_reads(
+    write: &mut (impl futures_util::Sink<String, Error = tokio_util::codec::LinesCodecError> + Unpin),
+    mut next: impl AsyncFnMut() -> String,
+) {
+    let data = "A".repeat(128 * 1024);
+    let upload = json!({
+        "jsonrpc": "2.0", "id": 999, "method": "host/upload",
+        "params": {"name": "test.bin", "data": data},
+    });
+    write.send(upload.to_string()).await.unwrap();
+    let saved: Value = serde_json::from_str(&next().await).unwrap();
+    assert_eq!(saved["id"], 999);
+    let path = saved["result"]["path"].as_str().expect("upload succeeded");
+    let ids = 1000..1000 + 192;
+    let mut pending: std::collections::HashSet<_> = ids.clone().collect();
+    let send = async {
+        let params = json!({"path": path, "padding": "x".repeat(1536)});
+        for id in ids {
+            let request = json!({
+                "jsonrpc": "2.0", "id": id, "method": "host/readUpload", "params": params,
+            });
+            write.send(request.to_string()).await.unwrap();
+        }
+    };
+    let receive = async {
+        while !pending.is_empty() {
+            let reply: Value = serde_json::from_str(&next().await).unwrap();
+            let id = reply["id"].as_u64().unwrap();
+            assert!(pending.remove(&id), "unexpected or duplicate reply {id}");
+            assert!(reply["result"]["data"] == data, "wrong data for {id}");
+        }
+    };
+    tokio::time::timeout(PATIENCE, async { tokio::join!(send, receive) })
+        .await
+        .unwrap_or_else(|_| panic!("{} upload reads still pending", pending.len()));
+}
+
+/// Run under `relay/scripts/e2e.mjs` with `--features fake-backend` and `PLXD_TEST_DIRECT_LOOPBACK=1`.
+#[cfg(feature = "fake-backend")]
+#[tokio::test]
+async fn an_approved_dial_goes_direct_until_the_host_revokes_it() {
+    use tokio::time::timeout;
+    use tokio_util::codec::{Framed, LinesCodec};
+
+    let (Ok(url), Ok(token), Ok("1")) = (
+        std::env::var("PLXD_TEST_RELAY_URL"),
+        std::env::var("PLXD_TEST_RELAY_TOKEN"),
+        std::env::var("PLXD_TEST_DIRECT_LOOPBACK").as_deref(),
+    ) else {
+        return;
+    };
+    let proxy = Proxy::start(&url).await;
+    let (dir, laptop) = (temp_dir(), temp_dir());
+    let (host, mut client, id) = online_through(dir.path(), &proxy, &token).await;
+    let route = format!("relay:{id}");
+    relay::sign_in(url.clone(), token.clone());
+    pair_through(&mut client, &route, &id, laptop.path()).await;
+    let local = InProcess::start(InProcess::config(laptop.path()));
+    Client::ready(&local.socket)
+        .await
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_hosts: vec![id.clone()],
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+
+    let bytes = || proxy.shared.bytes.load(Ordering::SeqCst);
+    let before = bytes();
+    let stream = plxd::transport::connect(&local.socket).await.unwrap();
+    let (mut write, mut read) = Framed::new(stream, LinesCodec::new()).split();
+    let mut next = async || {
+        timeout(PATIENCE, read.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    };
+    write.send("PLXD-DIAL/1".to_owned()).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&next().await).unwrap()["dial"],
+        1
+    );
+    let request = json!({
+        "routes": [route], "account": id, "direct": true,
+        "relay": [url, token], "lines": [INITIALIZE],
+    });
+    write.send(request.to_string()).await.unwrap();
+    let answer: Value = serde_json::from_str(&next().await).unwrap();
+    assert_eq!(answer["connected"]["route"], route, "{answer}");
+    let initialized: Value = serde_json::from_str(&next().await).unwrap();
+    assert!(initialized["result"].is_object(), "{initialized}");
+    assert!(bytes() > before, "the dial started through the relay");
+
+    assert_direct(&mut write, &mut next, bytes, 2).await;
+    pipeline_upload_reads(&mut write, &mut next).await;
+    assert_direct(&mut write, &mut next, bytes, 2000).await;
+
+    client
+        .call::<AccessRemove>(AccessRemoveParams {
+            thumbprint: crate::account::thumbprint(laptop.path()),
+        })
+        .await
+        .unwrap();
+    let end = timeout(REMOVAL_ARRIVES, next())
+        .await
+        .expect("revocation ends the dial");
+    assert!(end.starts_with('\x01'), "{end}");
+    local.stop().await;
+    host.stop().await;
 }
 
 /// How long plxd's control connection may take to notice a silent link (PLX-1547): two of its 4 s

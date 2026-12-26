@@ -80,6 +80,12 @@ pub(super) struct Lists {
 }
 
 impl Lists {
+    /// Allow alone isn't proof of the computer's identity (0091). A stale list can
+    /// carry both marks, in which case the restriction still wins.
+    fn trusts_direct_host(&self, id: &str) -> bool {
+        self.approved_hosts.contains(id) && !self.allowed_hosts.contains(id)
+    }
+
     /// Adds `other`'s entries. A key removed on either side ends up removed and not approved. A
     /// key read-only on either side ends up read-only, and a removal doesn't touch that list.
     fn merge(&mut self, other: Self) {
@@ -628,6 +634,29 @@ pub(crate) fn issuer_for(daemon: &Daemon, named: Option<&str>, fallback: &str) -
 /// Whether the account approved the computer with relay id `host_id` (0091).
 pub(crate) async fn approved_host(daemon: &Daemon, host_id: &str) -> Result<bool, ErrorObject> {
     Ok(lists(daemon).await?.approved_hosts.contains(host_id))
+}
+
+/// Watch before checking local approval, so forgetting a host as it connects still ends
+/// the dial. A device with no local list continues to use the encrypted relay.
+pub(crate) async fn direct_host(daemon: &Daemon, id: &str) -> Option<watch::Receiver<u64>> {
+    let changes = daemon.remote.access.version.subscribe();
+    lists(daemon)
+        .await
+        .ok()?
+        .trusts_direct_host(id)
+        .then_some(changes)
+}
+
+/// Ends a negotiated dial when this computer no longer vouches for its peer.
+pub(crate) async fn lost_approval(daemon: &Daemon, host: &str, mut changes: watch::Receiver<u64>) {
+    while changes.changed().await.is_ok() {
+        if !lists(daemon)
+            .await
+            .is_ok_and(|lists| lists.trusts_direct_host(host))
+        {
+            return;
+        }
+    }
 }
 
 /// Changes the stored lists with `change`, ends the sessions of every removed key and of each
@@ -1311,6 +1340,18 @@ mod tests {
 
     const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     const OTHER: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+    #[test]
+    fn direct_host_needs_local_approval_and_no_allow_only_mark() {
+        let mut lists = Lists::default();
+        assert!(!lists.trusts_direct_host(KEY));
+        lists.approved_hosts.insert(KEY.to_owned());
+        assert!(lists.trusts_direct_host(KEY));
+        let mut other = Lists::default();
+        other.allowed_hosts.insert(KEY.to_owned());
+        lists.merge(other);
+        assert!(!lists.trusts_direct_host(KEY));
+    }
 
     #[test]
     fn a_waiting_request_takes_one_value_and_is_never_replaced_unless_denied() {

@@ -175,6 +175,7 @@ const bridge: ParallaxBridge = {
   answerAccess: (id, allow, readOnly) =>
     ipcRenderer.invoke("parallax:answerAccess", id, allow, readOnly),
   browserLink: () => ipcRenderer.invoke("parallax:browserLink"),
+  localWebUrls: () => ipcRenderer.invoke("parallax:localWebUrls"),
   shareWithGuest: (hostId, threadId, canSuggest) =>
     ipcRenderer.invoke("parallax:shareWithGuest", hostId, threadId, canSuggest),
   copyGuestLink: (link) => ipcRenderer.invoke("parallax:copyGuestLink", link),

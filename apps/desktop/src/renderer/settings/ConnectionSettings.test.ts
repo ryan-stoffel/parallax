@@ -49,7 +49,16 @@ test("a computer's card says how it's connected, and under that the one thing wr
   expect(computerStatus({ kind: "account", state: up, route: "relay:abc" }).text).toBe(
     "Connected · Over Parallax Connect",
   );
-  expect(computerStatus({ kind: "lan", state: up }).text).toBe("Connected · Same network");
+  expect(computerStatus({ kind: "lan", state: up }).text).toBe("Connected");
+  expect(computerStatus({ kind: "lan", state: up, route: "192.168.1.20:7341" }).text).toBe(
+    "Connected · Same network",
+  );
+  expect(computerStatus({ kind: "lan", state: up, route: "100.64.1.1:7341" }).text).toBe(
+    "Connected · Tailscale",
+  );
+  expect(computerStatus({ kind: "lan", state: up, route: "relay:abc" }).text).toBe(
+    "Connected · Parallax Connect",
+  );
   expect(computerStatus({ kind: "ssh", state: up, destination: "ryan@devbox" }).text).toBe(
     "Connected · SSH · ryan@devbox",
   );

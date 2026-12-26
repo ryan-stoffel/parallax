@@ -522,6 +522,8 @@ export interface ParallaxBridge {
    * fragment, and no secret. Resolves to an error for people when plxd can't say its id.
    */
   browserLink(): Promise<{ link: string } | string>;
+  /** Private HTTPS URLs reported by this desktop's local plxd, without starting pairing. */
+  localWebUrls(): Promise<string[]>;
   /**
    * Makes a guest link to thread `threadId` on `hostId` (0108), which ends the thread's last one.
    * Main keeps its secret and no window gets it: `copyGuestLink` is the only way out. Resolves to

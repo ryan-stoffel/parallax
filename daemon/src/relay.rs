@@ -92,7 +92,7 @@ const MAX_CLOCK_OFFSET_MS: i64 = 24 * 60 * 60 * 1000;
 /// costs only a reconnect. Each ping is a twentieth of a billed Durable Object request: 1,080 a day
 /// per host. Cloudflare closes a WebSocket idle for 100 s.
 const PING: Duration = Duration::from_secs(4);
-/// How often plxd's end of a client's stream sends a protocol ping, which Cloudflare's runtime
+/// How often a host or direct-capable client sends a protocol ping, which Cloudflare's runtime
 /// answers without waking the stream's object or charging for it. Slower than [`PING`], since ending
 /// a working stream is what a client would see, and its answer can queue behind a transfer.
 const STREAM_PING: Duration = Duration::from_secs(30);
@@ -174,6 +174,11 @@ fn client() -> Option<(String, String)> {
     }
 }
 
+/// A direct UDP path must not bypass the proxy selected for this relay connection.
+pub(crate) fn unproxied(url: &str) -> bool {
+    Base::parse(url).is_ok_and(|base| matches!(base.proxy(), Ok(None)))
+}
+
 /// The relay's scheme, host, and port.
 struct Base {
     tls: bool,
@@ -246,15 +251,18 @@ impl Base {
         }
     }
 
+    fn proxy(&self) -> io::Result<Option<Proxy>> {
+        if local_host(&self.host) {
+            Ok(None)
+        } else {
+            Proxy::from_env(&self.host, self.port)
+        }
+    }
+
     /// A TCP connection to this host, through `HTTPS_PROXY` unless `NO_PROXY` names it or it's
     /// this computer.
     async fn tcp(&self) -> io::Result<TcpStream> {
-        let through = if local_host(&self.host) {
-            None
-        } else {
-            Proxy::from_env(&self.host, self.port)?
-        };
-        let tcp = match through {
+        let tcp = match self.proxy()? {
             Some(proxy) => proxy.tunnel(&self.host, self.port).await?,
             None => TcpStream::connect(resolve(&self.host, self.port).await?.as_slice()).await?,
         };
@@ -1064,7 +1072,14 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
         match opened {
             Ok(socket) => {
                 *end.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                pipe_into(socket, None, end, ours);
+                // App heartbeats switch to QUIC too. Keep the fallback WebSocket alive
+                // independently, without the host's control-link change notifications.
+                let keepalive = crate::local_dial::current()
+                    .filter(|scope| {
+                        scope.wants_direct(&format!("{}{host_id}", remote::RELAY_ROUTE))
+                    })
+                    .map(|_| Keepalive::new(watch::channel(()).1));
+                pipe_into(socket, keepalive, end, ours);
             }
             // Kept before `ours` drops, so the caller reads why the stream ended.
             Err(error) => {
@@ -1355,8 +1370,10 @@ pub(crate) struct Relay {
     pub url: String,
     /// Wakes [`run`] when `relay` or `remote` changes, or a registration succeeds.
     pub changed: Notify,
-    /// Wakes the connection to send the relay its webhook URLs again, after a scheduled task
-    /// is saved or deleted.
+    /// Events after this sequence may be pushed. None while notifications are disabled.
+    push_since: watch::Sender<Option<u64>>,
+    webhooks: AtomicBool,
+    /// Resend the public webhook list after a task or its publishing setting changes.
     pub hooks_changed: Notify,
     /// Wakes the connection to send the relay the live guest links again, after one starts or
     /// ends (0108).
@@ -1473,6 +1490,8 @@ impl Relay {
             #[cfg(feature = "host-routing-proof")]
             proof: tokio::sync::Mutex::new(None),
             changed: Notify::new(),
+            push_since: watch::channel(Some(0)).0,
+            webhooks: AtomicBool::new(true),
             hooks_changed: Notify::new(),
             guests_changed: Notify::new(),
             clock_offset: AtomicI64::new(0),
@@ -1549,6 +1568,22 @@ impl Relay {
         }
     }
 
+    pub(crate) fn set_push(&self, on: bool, log: &EventLog) {
+        self.push_since.send_if_modified(|since| {
+            if on == since.is_some() {
+                return false;
+            }
+            *since = on.then(|| log.head());
+            true
+        });
+    }
+
+    pub(crate) fn set_webhooks(&self, on: bool) {
+        if self.webhooks.swap(on, Ordering::Relaxed) != on {
+            self.hooks_changed.notify_one();
+        }
+    }
+
     fn set(&self, status: Status) {
         *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     }
@@ -1567,6 +1602,7 @@ impl Relay {
             connected: status.connected.is_some(),
             hook_url: status
                 .connected
+                .filter(|_| self.webhooks.load(Ordering::Relaxed))
                 .map(|id| format!("{}/v1/hooks/{id}", self.url)),
             problem: status.problem,
         }
@@ -1585,8 +1621,7 @@ impl Relay {
     }
 }
 
-/// Whether plxd should be connected: `relay` on. Pushes and webhooks need nothing else
-/// (PLX-1146).
+/// Whether plxd should be connected. Push, webhooks and remote access each have their own switch.
 pub(crate) async fn wanted(daemon: &Daemon) -> bool {
     daemon
         .reader
@@ -1888,8 +1923,7 @@ impl Link {
         }
     }
 
-    /// Starts from how things are now, for a new connection: it's on whatever link there is, and
-    /// nothing looked while `relay` was off or the handshake ran.
+    /// Take the route the handshake starts on, since nothing looked while `relay` was off.
     fn start_over(&mut self) {
         self.wall = SystemTime::now();
         self.outward = (self.look)();
@@ -2170,8 +2204,9 @@ fn backoff(failures: u32) -> Duration {
 /// `tcp_eof` (TCP ended with no WebSocket close), `ping_timeout` (nothing heard for a ping's
 /// round), `io_error`, or `websocket_error`. `relay link closed` is plxd ending it, for a
 /// `shutdown`, the setting going `off`, or a wake or network change (`moved`). Clients' streams
-/// outlive the link (PLX-1419), so neither line means a client dropped. An attempt that never linked logs `could not connect to
-/// the relay` instead.
+/// outlive the link (PLX-1419), so neither line means a client dropped. A failed handshake logs
+/// `could not connect to the relay` unless the host is unregistered. An interrupted handshake
+/// logs no connection failure.
 async fn connected(
     daemon: &Arc<Daemon>,
     stop: &CancellationToken,
@@ -2185,12 +2220,12 @@ async fn connected(
     // The time in milliseconds, signed: the relay takes each proof once, from 5 minutes behind its
     // clock to 30 s ahead, so there's no challenge to wait on and no pending socket a stranger can
     // push out. Signed by the relay's clock once it said this one is off.
-    let held = &streams.held;
+    let held = Arc::clone(&streams.held);
     let handshake = |at: i64| {
         let signature = key.sign(host_message(&host_id, at).as_bytes());
         let proof = format!("{at}.{}", remote::base64url(&signature));
         let path = format!("/v1/hosts/{host_id}/host");
-        let listed = listed(held);
+        let listed = listed(&held);
         async move {
             let headers = [(PROOF_HEADER, proof.as_str()), (STREAMS_HEADER, &listed)];
             let mut socket = websocket(url, &path, &headers).await?;
@@ -2209,10 +2244,43 @@ async fn connected(
             .map_err(|_| Error::Protocol("the relay didn't answer in time".to_owned()))?
     };
     let relay = &daemon.relay;
-    let (socket, checks) = match timed(now_ms() + relay.clock_offset.load(Ordering::Relaxed)).await
-    {
-        Err(Error::Clock(relay_ms)) => timed(now_ms() + adopt_clock(relay, relay_ms)?).await?,
-        other => other?,
+    // A route change can strand the upgrade until its timeout. Watch the same signals as
+    // an established link, including while waiting for ready or retrying a clock correction.
+    link.start_over();
+    let (socket, checks) = {
+        let opening = async {
+            match timed(now_ms() + relay.clock_offset.load(Ordering::Relaxed)).await {
+                Err(Error::Clock(relay_ms)) => {
+                    timed(now_ms() + adopt_clock(relay, relay_ms)?).await
+                }
+                other => other,
+            }
+        };
+        tokio::pin!(opening);
+        let mut changed = false;
+        loop {
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => return Ok(Ended::Stopped),
+                () = link.changed() => {
+                    streams.doubt_link();
+                    return Ok(Ended::Moved);
+                }
+                () = relay.changed.notified() => {
+                    if !wanted(daemon).await {
+                        return Ok(Ended::Off);
+                    }
+                    changed = true;
+                }
+                result = &mut opening => {
+                    // A registration during a failed attempt still wakes the retry in run.
+                    if changed && result.is_err() {
+                        relay.changed.notify_one();
+                    }
+                    break result?;
+                }
+            }
+        }
     };
     info!(%host_id, "connected to the relay");
     daemon.relay.set(Status {
@@ -2364,8 +2432,9 @@ async fn serve(
     let removals = removal_queue(daemon);
     let local = local_listener(daemon);
     let mut events = daemon.log.watch();
+    let mut publishing = daemon.relay.push_since.subscribe();
+    pushes.publish(*publishing.borrow_and_update());
     pushes.catch_up(&daemon.log, Instant::now());
-    link.start_over();
     // A spare asked for on the last connection that the relay didn't announce never will be.
     if streams.spare.as_ref().is_some_and(|spare| !spare.opened) {
         streams.spare = None;
@@ -2374,7 +2443,15 @@ async fn serve(
     let failed = |error: tungstenite::Error| Lost::from_socket(&error);
     // The webhook URLs this plxd serves, so the relay refuses the rest for free.
     let hooks = || async {
-        let keys = crate::schedules::hook_keys(daemon).await;
+        let mut keys = if daemon.relay.webhooks.load(Ordering::Relaxed) {
+            crate::schedules::hook_keys(daemon).await
+        } else {
+            Vec::new()
+        };
+        // The host can withdraw its URLs while the store is reading the tasks.
+        if !daemon.relay.webhooks.load(Ordering::Relaxed) {
+            keys.clear();
+        }
         Message::text(json!({ "t": "hooks", "keys": keys }).to_string())
     };
     sink.send(hooks().await).await.map_err(failed)?;
@@ -2386,7 +2463,7 @@ async fn serve(
     }
     // Any removal the last connection didn't send. None waiting wakes nothing.
     daemon.relay.sent_removals(&[]);
-    loop {
+    let ended = loop {
         // `remote` on with no spare asks for one; `remote` off closes it.
         match (serving(daemon).await, &streams.spare) {
             (true, None) => {
@@ -2409,14 +2486,10 @@ async fn serve(
         // judged, or a stall of one ping calls a live relay silent (PLX-1426).
         tokio::select! {
             biased;
-            () = stop.cancelled() => {
-                let _ = sink.close().await;
-                return Ok(Ended::Stopped);
-            }
+            () = stop.cancelled() => break Ended::Stopped,
             () = daemon.relay.changed.notified() => {
                 if !wanted(daemon).await {
-                    let _ = sink.close().await;
-                    return Ok(Ended::Off);
+                    break Ended::Off;
                 }
             }
             Some(()) = streams.spare_ended.recv() => streams.spare = None,
@@ -2441,23 +2514,29 @@ async fn serve(
                     daemon.relay.sent_removals(&keys);
                 }
             }
-            Ok(()) = events.changed() => {
-                for (run, state) in pushes.read(&daemon.log, Instant::now()) {
-                    let push = message(daemon, host_id, run, state).await;
-                    sink.send(Message::text(push)).await.map_err(failed)?;
-                }
+            Ok(()) = publishing.changed() => {
+                pushes.publish(*publishing.borrow_and_update());
             }
-            () = time::sleep_until(held.unwrap_or_else(Instant::now)), if held.is_some() => {
-                // An event ready at this moment too may cancel a hold, so events go first.
-                for (run, state) in pushes.read(&daemon.log, Instant::now()) {
-                    let push = message(daemon, host_id, run, state).await;
-                    sink.send(Message::text(push)).await.map_err(failed)?;
+            () = async {
+                tokio::select! {
+                    _ = events.changed() => {}
+                    () = time::sleep_until(held.unwrap_or_else(Instant::now)), if held.is_some() => {}
                 }
-                // Each stays held until it's sent, so a socket that fails sends it on the next.
-                for (run, state) in pushes.due(Instant::now()) {
+            } => {
+                // Read first, since a new event may cancel a hold even when the timer wins.
+                let now = Instant::now();
+                let immediate = pushes.read(&daemon.log, now);
+                for (run, state) in immediate.into_iter().chain(pushes.due(now)) {
                     let push = message(daemon, host_id, run, state).await;
+                    // Sealing may have waited on the store while publishing was switched off.
+                    if publishing.has_changed().unwrap_or(true) {
+                        break;
+                    }
                     sink.send(Message::text(push)).await.map_err(failed)?;
-                    pushes.holds.remove(&run);
+                    // An immediate approval may precede a new hold in the same batch.
+                    if state != "needsYou" {
+                        pushes.holds.remove(&run);
+                    }
                 }
             }
             frame = frames.next() => {
@@ -2541,7 +2620,14 @@ async fn serve(
                 sink.send(Message::text("ping")).await.map_err(failed)?;
             }
         }
+    };
+    // Closing can win the select before hooks_changed, including when both switches
+    // changed together. Flush the empty allowlist before closing the control socket.
+    if !daemon.relay.webhooks.load(Ordering::Relaxed) {
+        let _ = sink.send(Message::text(r#"{"t":"hooks","keys":[]}"#)).await;
     }
+    let _ = sink.close().await;
+    Ok(ended)
 }
 
 /// Where this computer reaches its own remote listener.
@@ -2717,7 +2803,11 @@ async fn hook(daemon: &Daemon, frame: &[u8]) -> Option<Value> {
     let head: Head = serde_json::from_slice(rest.get(..length)?).ok()?;
     let body = &rest[length..];
     let delivery = uuid::Uuid::parse_str(&head.id).ok()?;
-    let (status, answer) = if head.path.starts_with("/api/hooks/") {
+    // A delivery may already be queued when we withdraw its URL. A 503 keeps such a
+    // delivery in the relay's retry queue until publishing resumes or the delivery expires.
+    let (status, answer) = if !daemon.relay.webhooks.load(Ordering::Relaxed) {
+        (503, json!({ "error": "webhooks_disabled" }))
+    } else if head.path.starts_with("/api/hooks/") {
         let headers = head
             .headers
             .into_iter()
@@ -2769,6 +2859,7 @@ struct Hold {
 /// What plxd has told the relay about runs, which outlives a connection, so a hold goes on through
 /// a reconnect, and a run that waits still does.
 struct Pushes {
+    since: Option<u64>,
     /// The last event read: [`Pushes::read`] moves past each, so none goes twice.
     after: u64,
     waiting: Waiting,
@@ -2780,10 +2871,20 @@ struct Pushes {
 impl Pushes {
     fn new(after: u64) -> Self {
         Self {
+            since: Some(0),
             after,
             waiting: Waiting::default(),
             completed: HashSet::new(),
             holds: HashMap::new(),
+        }
+    }
+
+    /// An off/on pair can happen entirely between connections. Cancel pending notifications,
+    /// leaving the run's state intact so a later end to its last wait is still news.
+    fn publish(&mut self, since: Option<u64>) {
+        if self.since != since {
+            self.holds.clear();
+            self.since = since;
         }
     }
 
@@ -2794,10 +2895,10 @@ impl Pushes {
         loop {
             let (holds, completed) = (&self.holds, &self.completed);
             let kept = |e: &Entry| {
+                // A wait ending after re-enabling publication may finish an earlier turn.
                 e.approvals
                     || match e.kind() {
-                        "agent.finished" | "agent.background" | "pr.watches" => true,
-                        // Frequent, and it only matters to a held or completed run.
+                        "agent.background" | "pr.watches" | "agent.finished" => true,
                         "agent.updated" => e.run.is_some_and(|run| {
                             holds.contains_key(&run) || completed.contains(&run)
                         }),
@@ -2807,7 +2908,13 @@ impl Pushes {
             match log.next_matching(self.after, kept) {
                 Ok((Some(entry), seq)) => {
                     self.after = seq;
-                    pushes.extend(self.apply(&entry.event(), now));
+                    let push = self.apply(&entry.event(), now);
+                    if self.since.is_some_and(|since| entry.seq > since) {
+                        pushes.extend(push);
+                    } else {
+                        // Keep state, but never send or hold an alert for a muted event.
+                        self.holds.clear();
+                    }
                 }
                 Ok((None, head)) => {
                     self.after = head;
@@ -3236,6 +3343,51 @@ mod tests {
     }
 
     #[test]
+    fn publishing_resumes_with_waits_preserved_and_disabled_events_skipped() {
+        let mut f = Fixture::new();
+        f.see(f.background(true));
+        f.pushes.publish(None);
+        f.see(f.completed());
+        assert_eq!(f.see(f.approval()), NOTHING);
+        f.log(f.watches(true)); // The socket was down when this watch began.
+        f.log(f.failed());
+        f.pushes.publish(Some(f.log.head()));
+        f.see(f.completed());
+        assert!(f.pushes.waiting.background.contains(&f.run));
+        assert_eq!(f.wait(HOLD), NOTHING, "a Monitor and a watch are active");
+        f.see(f.background(false));
+        assert_eq!(f.wait(HOLD), NOTHING, "the watch is still active");
+        f.see(f.watches(false));
+        assert_eq!(f.wait(HOLD), ["done"]);
+
+        f.see(f.background(true));
+        f.pushes.publish(None);
+        f.log(f.background(false));
+        f.pushes.publish(Some(f.log.head()));
+        f.see(f.completed());
+        assert_eq!(f.wait(HOLD), ["done"], "the Monitor stopped while off");
+    }
+
+    #[test]
+    fn only_a_last_wait_ending_after_reenable_sends_done() {
+        let mut f = Fixture::new();
+        f.see(f.watches(true));
+        f.see(f.completed());
+        f.pushes.publish(None);
+        f.pushes.publish(Some(f.log.head()));
+        f.see(f.watches(false));
+        assert_eq!(f.wait(HOLD), ["done"]);
+
+        f.see(f.watches(true));
+        f.pushes.publish(None);
+        f.log(f.completed());
+        f.log(f.watches(false));
+        f.pushes.publish(Some(f.log.head()));
+        f.pushes.read(&f.log, f.now);
+        assert_eq!(f.wait(HOLD), NOTHING);
+    }
+
+    #[test]
     fn a_reconnect_keeps_holds_and_waiting_and_sends_nothing_old() {
         let mut f = Fixture::new();
         let held = f.run;
@@ -3358,7 +3510,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_stream_that_answers_stays_and_one_that_stops_ends_within_two_pings() {
-        let (mut plxd, mut relay, _check) = piped().await;
+        let (mut plxd, mut relay, check) = piped().await;
+        // An upgraded client's relay socket has no control link to trigger a check.
+        drop(check);
         assert_eq!(answer_pings(&mut relay, STREAM_PING * 5 / 2).await, 2);
         plxd.write_all(b"hi").await.unwrap();
         plxd.flush().await.unwrap();
@@ -3428,6 +3582,78 @@ mod tests {
         ));
         assert!(slept(before, before + LINK_CHECK + LINK_JUMP));
         assert!(!slept(before, before - Duration::from_hours(1)), "set back");
+    }
+
+    /// Take the host's upgrade but never answer it. Only the route lookup is simulated.
+    async fn stalled_upgrade(interrupt: Ended) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        Arc::get_mut(&mut daemon).unwrap().relay.url =
+            format!("http://{}", listener.local_addr().unwrap());
+        let stop = CancellationToken::new();
+        let mut pushes = Pushes::new(daemon.log.head());
+        let mut streams = Streams::new(&stop);
+        let check = streams.check.subscribe();
+        let moved = Arc::new(AtomicBool::new(false));
+        let route = Arc::clone(&moved);
+        let mut link = Link::new(Box::new(move || {
+            let ip = route
+                .load(Ordering::Relaxed)
+                .then_some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            (ip, None)
+        }));
+        let attempt = connected(&daemon, &stop, &mut pushes, &mut streams, &mut link);
+        tokio::pin!(attempt);
+        let _socket = tokio::select! {
+            _ = &mut attempt => panic!("ended before the upgrade"),
+            socket = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut byte = [0];
+                socket.read_exact(&mut byte).await.unwrap();
+                socket
+            } => socket,
+        };
+        match interrupt {
+            Ended::Stopped => stop.cancel(),
+            Ended::Off => daemon.relay.changed.notify_one(), // Off in the test store.
+            Ended::Moved => {
+                moved.store(true, Ordering::Relaxed);
+                time::pause();
+                time::advance(LINK_CHECK).await;
+            }
+            Ended::Lost(_) => unreachable!(),
+        }
+        let ended = time::timeout(Duration::from_secs(1), attempt)
+            .await
+            .expect("still waiting for the stale upgrade")
+            .unwrap();
+        assert!(matches!(
+            (&interrupt, ended),
+            (Ended::Stopped, Ended::Stopped)
+                | (Ended::Off, Ended::Off)
+                | (Ended::Moved, Ended::Moved)
+        ));
+        assert_eq!(
+            check.has_changed().unwrap(),
+            matches!(interrupt, Ended::Moved)
+        );
+        assert!(!daemon.relay.status().connected);
+    }
+
+    #[tokio::test]
+    async fn a_route_change_interrupts_a_stalled_upgrade() {
+        stalled_upgrade(Ended::Moved).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_interrupts_a_stalled_upgrade() {
+        stalled_upgrade(Ended::Stopped).await;
+    }
+
+    #[tokio::test]
+    async fn unlink_interrupts_a_stalled_upgrade() {
+        stalled_upgrade(Ended::Off).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -3567,6 +3793,67 @@ mod tests {
         streams.spare.as_mut().unwrap().opened = true;
         connect(&mut streams, false).await;
         assert!(streams.spare.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn switching_off_cancels_held_pushes_and_skips_events_until_reenabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
+        let stop = CancellationToken::new();
+        let (mut streams, mut link) = lasting(&stop);
+        let mut pushes = Pushes::new(daemon.log.head());
+        let append = |event| {
+            daemon
+                .log
+                .append_in_memory(jiff::Timestamp::now(), None, event);
+        };
+        append(Fixture::new().completed());
+        pushes.read(&daemon.log, Instant::now());
+        assert!(pushes.next_due().is_some());
+
+        let (plxd, mut relay) = socket().await;
+        let after = Fixture::new();
+        let (ended, ()) = tokio::join!(
+            serve(
+                &daemon,
+                plxd,
+                "host",
+                &stop,
+                &mut pushes,
+                &mut streams,
+                &mut link
+            ),
+            async {
+                assert_eq!(next_frame(&mut relay).await["t"], "hooks");
+                daemon.relay.set_push(false, &daemon.log);
+                append(Fixture::new().approval());
+                append(Fixture::new().completed());
+                daemon.relay.set_push(true, &daemon.log);
+                time::advance(HOLD).await;
+                append(after.approval());
+                let push = next_frame(&mut relay).await;
+                assert_eq!(push["run"], after.run.to_string());
+                assert_eq!(push["state"], "needsYou");
+                stop.cancel();
+            }
+        );
+        assert!(matches!(ended, Ok(Ended::Stopped)));
+        assert_eq!(pushes.next_due(), None);
+    }
+
+    #[tokio::test]
+    async fn a_queued_webhook_is_retryable_when_publishing_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        daemon.relay.set_webhooks(false);
+        let id = uuid::Uuid::new_v4().to_string();
+        let header =
+            json!({"id":id,"method":"POST","path":"/api/hooks/id/token","headers":{}}).to_string();
+        let mut frame = u32::try_from(header.len()).unwrap().to_be_bytes().to_vec();
+        frame.extend_from_slice(header.as_bytes());
+        let reply = hook(&daemon, &frame).await.unwrap();
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["status"], 503);
     }
 
     #[tokio::test(start_paused = true)]

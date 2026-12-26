@@ -63,17 +63,17 @@
 
 pub(crate) mod access;
 pub(crate) mod guest;
-mod tls;
+pub(crate) mod tls;
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use futures_util::{SinkExt as _, StreamExt as _};
+use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
 use parallax_protocol::RemoteSession;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_store::Store;
@@ -86,9 +86,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::time;
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
+use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, info, info_span, warn};
 
@@ -194,9 +194,44 @@ pub(crate) struct Remote {
     /// The `DPoP` proofs seen lately, by key thumbprint and `jti`, so none is used twice.
     proofs: Mutex<HashMap<String, Instant>>,
     /// Each session's connections close when its token is cancelled.
-    sessions: Mutex<HashMap<String, CancellationToken>>,
+    sessions: Mutex<HashMap<String, Arc<SessionWatch>>>,
     /// Account sign-in's approvals (0091).
     pub access: access::Access,
+}
+
+/// Owned by the WebSocket reader until it closes, even if replies are still draining.
+#[derive(Debug, Default)]
+struct SocketRead {
+    early: Option<Arc<tls::Handshake>>,
+}
+
+/// Kept between connections until revoke or listener shutdown.
+#[derive(Debug)]
+struct SessionWatch {
+    closing: CancellationToken,
+    sockets: Mutex<Vec<Weak<SocketRead>>>,
+}
+
+impl SessionWatch {
+    fn accepted(&self, reader: &Arc<SocketRead>) {
+        let mut sockets = lock(&self.sockets);
+        sockets.retain(|socket| socket.strong_count() != 0);
+        sockets.push(Arc::downgrade(reader));
+    }
+
+    fn connected(&self) -> bool {
+        // A resumed upgrade may precede the client's TLS Finished.
+        !self.closing.is_cancelled()
+            && lock(&self.sockets)
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|reader| {
+                    reader
+                        .early
+                        .as_ref()
+                        .is_none_or(|handshake| handshake.done())
+                })
+    }
 }
 
 impl Remote {
@@ -395,25 +430,27 @@ impl Remote {
         (Instant::now() < expires).then_some(session)
     }
 
-    /// A token that closes one connection of `session`'s, when the listener `closing` closes or
-    /// the session is revoked.
-    fn watch(&self, session: &str, closing: &CancellationToken) -> CancellationToken {
+    /// Watches a session until the listener closes or the session is revoked.
+    fn watch(&self, session: &str, closing: &CancellationToken) -> Arc<SessionWatch> {
+        let fresh = || {
+            Arc::new(SessionWatch {
+                closing: closing.child_token(),
+                sockets: Mutex::default(),
+            })
+        };
         let mut sessions = lock(&self.sessions);
-        let token = sessions
-            .entry(session.to_owned())
-            .or_insert_with(|| closing.child_token());
-        // A session's token from a listener that has since closed.
-        if token.is_cancelled() {
-            *token = closing.child_token();
+        let watch = sessions.entry(session.to_owned()).or_insert_with(fresh);
+        if watch.closing.is_cancelled() {
+            *watch = fresh();
         }
-        token.child_token()
+        Arc::clone(watch)
     }
 
     /// Closes every connection of `session`'s.
     pub(crate) fn revoke(&self, session: &str) {
-        let token = lock(&self.sessions).remove(session);
-        if let Some(token) = token {
-            token.cancel();
+        let watch = lock(&self.sessions).remove(session);
+        if let Some(watch) = watch {
+            watch.closing.cancel();
         }
     }
 }
@@ -1493,6 +1530,7 @@ async fn serve_socket(
             read_only: true,
             computer: false,
             guest: Some(Arc::clone(link)),
+            direct: false,
         };
         let (key, closing) = (key.to_owned(), closing.clone());
         return open_socket(
@@ -1505,6 +1543,7 @@ async fn serve_socket(
             peer,
             relayed,
             level,
+            None,
         )
         .await;
     }
@@ -1529,10 +1568,10 @@ async fn serve_socket(
     };
     let session = session.clone();
     // Watched before the session is checked, so a revoke that lands in between still closes it.
-    let closing = daemon.remote.watch(&session, closing);
+    let watch = daemon.remote.watch(&session, closing);
     // A session revoked after its ticket was made, or a browser's after `remoteWeb` went off. A
     // device made read-only after this has the connection closed too, as a revoke does.
-    let Some((read_only, computer, hosted)) = session_kind(&daemon, &session).await else {
+    let Some((mut level, hosted)) = session_kind(&daemon, &session).await else {
         let refusal = refused("a revoked session");
         let _ = respond(&mut stream, refusal.0, &refusal.1).await;
         return;
@@ -1543,11 +1582,16 @@ async fn serve_socket(
         let _ = respond(&mut stream, refusal.0, &refusal.1).await;
         return;
     }
-    let level = Level {
-        read_only,
-        computer,
-        guest: None,
-    };
+    // This bit is capability negotiation only. No candidates are sent in the 101 or
+    // before the TLS Finished, even for a resumed DPoP upgrade.
+    level.direct = level.direct
+        && relayed.is_some()
+        && mark == Mark::None
+        && request.query("wsTicket").is_none()
+        && request.header("origin").is_none()
+        && request.header(remote::DIRECT_HEADER) == Some("1")
+        && remote::direct_enabled(daemon.data_dir.root())
+        && crate::relay::unproxied(&daemon.relay.url);
     let key = key.to_owned();
     open_socket(
         stream,
@@ -1555,10 +1599,11 @@ async fn serve_socket(
         &key,
         daemon,
         stop_reading,
-        closing,
+        watch.closing.child_token(),
         peer,
         relayed,
         level,
+        Some(&watch),
     )
     .await;
 }
@@ -1569,6 +1614,7 @@ struct Level {
     read_only: bool,
     computer: bool,
     guest: Option<Arc<guest::Link>>,
+    direct: bool,
 }
 
 /// Answers a checked `/ws` upgrade whose `Sec-WebSocket-Key` is `key`, and serves the socket at
@@ -1587,15 +1633,22 @@ async fn open_socket(
     peer: SocketAddr,
     relay_stream: Option<Arc<RelayStream>>,
     level: Level,
+    watch: Option<&SessionWatch>,
 ) {
     let Level {
         read_only,
         computer,
         guest,
+        direct,
     } = level;
     let accept = derive_accept_key(key.as_bytes());
+    let capability = if direct {
+        "X-Parallax-Direct: 1\r\n"
+    } else {
+        ""
+    };
     let switching = format!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{capability}\r\n"
     );
     if stream.write_all(switching.as_bytes()).await.is_err() {
         return;
@@ -1603,19 +1656,28 @@ async fn open_socket(
     info!(%peer, "accepted a remote WebSocket");
     // Before the client's Finished, what the socket reads came as early data (PLX-1585).
     let handshake = stream.handshake();
-    let handshake = (!handshake.done()).then_some(handshake);
+    let role = direct.then(|| crate::direct::Role::Host(Arc::clone(&handshake)));
+    let reader = Arc::new(SocketRead {
+        early: (!handshake.done()).then_some(handshake),
+    });
+    if let Some(watch) = watch {
+        watch.accepted(&reader);
+    }
     let (early, config) = (request.early.clone(), Some(remote::websocket_config()));
     let socket = WebSocketStream::from_partially_read(stream, early, Role::Server, config).await;
+    let socket = crate::direct::adapt(socket, role);
     let (local, plain) = tokio::io::duplex(64 * 1024);
     let (local_in, local_out) = tokio::io::split(local);
     let over_relay = relay_stream.is_some();
-    let ended = closing.clone();
+    // A normal writer shutdown must still let the pump drain. Revocation cancels both
+    // the connection and the adapter, including a stalled direct negotiation or write.
+    let ended = closing.child_token();
     // Another computer's peer session is one of the user's computers, as Connect's is (0101).
     let serve = connection::serve(
         plain,
         daemon,
         stop_reading,
-        closing,
+        ended.clone(),
         computer,
         read_only,
         over_relay,
@@ -1627,9 +1689,16 @@ async fn open_socket(
         local_in,
         local_out,
         over_relay.then_some(&ended),
-        handshake,
+        reader,
     );
-    let (mut closed, (pumped, socket_end)) = tokio::join!(serve, pumped);
+    let watched = async {
+        tokio::select! {
+            biased;
+            () = closing.cancelled(), if direct => (Ok(()), None),
+            result = pumped => result,
+        }
+    };
+    let (mut closed, (pumped, socket_end)) = tokio::join!(serve, watched);
     if let Err(error) = pumped {
         debug!(%peer, %error, "a remote WebSocket failed");
     }
@@ -1761,24 +1830,26 @@ impl Window {
 /// the connection closes. A client's close ends what the connection reads, so it still answers
 /// what it read. Answers with how the socket ended, if it did first. Over the relay, `relay` is the
 /// connection's `closing`, and what's sent waits for the client's pongs ([`Window`]) until then.
-/// With `early`, the TLS handshake isn't done yet: until it is, only what [`remote::EarlyGate`]
+/// With `reader.early`, the TLS handshake isn't done yet: until it is, only what [`remote::EarlyGate`]
 /// admits goes on, and the rest waits for it, in order (PLX-1585).
 async fn pump<S, I, O>(
-    socket: WebSocketStream<S>,
+    socket: S,
     local_in: I,
     mut local_out: O,
     relay: Option<&CancellationToken>,
-    early: Option<Arc<tls::Handshake>>,
+    reader: Arc<SocketRead>,
 ) -> (io::Result<()>, Option<SocketEnd>)
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: Stream<Item = Result<Message, tungstenite::Error>>
+        + Sink<Message, Error = tungstenite::Error>
+        + Unpin,
     I: AsyncRead + Unpin,
     O: AsyncWrite + Unpin,
 {
     let (mut sink, frames) = socket.split();
     let window = Window::default();
     let over_relay = relay.is_some();
-    let incoming = incoming(frames, &mut local_out, &window, over_relay, early);
+    let incoming = incoming(frames, &mut local_out, &window, over_relay, reader);
     let outgoing = async {
         let ping = |sent: u64| Message::Ping(sent.to_be_bytes().to_vec().into());
         if over_relay {
@@ -1834,16 +1905,17 @@ where
 
 /// [`pump`]'s frames from the client to the connection, until the client closes: how it ended.
 async fn incoming<S, O>(
-    mut frames: futures_util::stream::SplitStream<WebSocketStream<S>>,
+    mut frames: S,
     local_out: &mut O,
     window: &Window,
     over_relay: bool,
-    early: Option<Arc<tls::Handshake>>,
+    reader: Arc<SocketRead>,
 ) -> io::Result<SocketEnd>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: Stream<Item = Result<Message, tungstenite::Error>> + Unpin,
     O: AsyncWrite + Unpin,
 {
+    let early = &reader.early;
     let mut end = SocketEnd::Ended;
     let mut gate = remote::EarlyGate::default();
     // Messages that came before the handshake was done and wait for it, oldest first.
@@ -1899,6 +1971,7 @@ where
             Ok(_) => {}
         }
     }
+    drop(reader);
     // What waited for a handshake that never finished never runs.
     local_out.shutdown().await?;
     Ok(end)
@@ -1977,24 +2050,38 @@ async fn session_for(daemon: &Daemon, token: &str) -> Option<StoredSession> {
 /// (0101), and whether a hosted client's sign-in made it (0108), if it may have a socket now: it
 /// exists, a browser's only while `remoteWeb` is on, and a hosted client's only while
 /// `hostedClient` is on. Lists it can't read leave it no socket, rather than full access.
-async fn session_kind(daemon: &Daemon, id: &str) -> Option<(bool, bool, bool)> {
+async fn session_kind(daemon: &Daemon, id: &str) -> Option<(Level, bool)> {
     let id = id.to_owned();
-    let (browser, hosted, read_only, peer) = daemon
+    let (browser, hosted, level) = daemon
         .reader
         .run(&CancellationToken::new(), move |db| {
             let lists = access::read_lists(db)?;
             let sessions = read_sessions(db)?;
             let session = sessions.iter().find(|s| s.id == id);
-            Ok(session.map(|s| {
-                let read_only = lists.read_only_clients.contains(&s.thumbprint);
-                (s.browser, s.hosted, read_only, s.peer)
-            }))
+            Ok(session.map(|s| (s.browser, s.hosted, s.level(&lists))))
         })
         .await
         .ok()
         .flatten()?;
     let allowed = (!browser || web_on(daemon).await) && (!hosted || hosted_on(daemon).await);
-    allowed.then_some((read_only, peer, hosted))
+    allowed.then_some((level, hosted))
+}
+
+impl StoredSession {
+    fn level(&self, lists: &access::Lists) -> Level {
+        let read_only = lists.read_only_clients.contains(&self.thumbprint);
+        Level {
+            read_only,
+            computer: self.peer,
+            guest: None,
+            direct: !read_only
+                && !self.peer
+                && !self.browser
+                && !self.hosted
+                && lists.approved_clients.contains(&self.thumbprint)
+                && !lists.removed_clients.contains(&self.thumbprint),
+        }
+    }
 }
 
 /// Closes every browser's connections, as `remoteWeb` turns off. Their sessions stay, for when it
@@ -2059,6 +2146,7 @@ fn listed(sessions: Vec<StoredSession>, lists: &access::Lists) -> Vec<RemoteSess
     sessions
         .into_iter()
         .map(|s| RemoteSession {
+            connected: None,
             read_only: lists.read_only_clients.contains(&s.thumbprint),
             id: s.id,
             name: s.name,
@@ -2207,9 +2295,19 @@ fn ordered(lan: Option<String>, tailnet: Option<String>, relay: Option<String>) 
 /// `remote/sessions`' answer: the sessions, and whether the listener is bound and why not.
 pub(crate) fn listed_with_status(
     daemon: &Daemon,
-    sessions: Vec<RemoteSession>,
+    mut sessions: Vec<RemoteSession>,
 ) -> parallax_protocol::RemoteSessionsResult {
     let remote = &daemon.remote;
+    {
+        let watches = lock(&remote.sessions);
+        for session in &mut sessions {
+            session.connected = Some(
+                watches
+                    .get(&session.id)
+                    .is_some_and(|watch| watch.connected()),
+            );
+        }
+    }
     parallax_protocol::RemoteSessionsResult {
         sessions,
         listening: remote.listening.load(Ordering::Relaxed),
@@ -2257,6 +2355,38 @@ mod tests {
         Closed, MAX_HOOK_BYTES, Message, Ordering, READ_CHUNK, Reason, RelayStream, Role, Route,
         SocketEnd, StreamEnd, WebSocketStream, explain, read_request, route_of, time,
     };
+
+    #[test]
+    fn only_an_approved_full_device_session_can_upgrade_to_direct() {
+        let mut session = super::StoredSession {
+            id: "session".into(),
+            name: "laptop".into(),
+            token_hash: String::new(),
+            thumbprint: "client".into(),
+            created_at: String::new(),
+            browser: false,
+            hosted: false,
+            peer: false,
+        };
+        let mut lists = super::access::Lists::default();
+        assert!(!session.level(&lists).direct);
+        lists.approved_clients.insert(session.thumbprint.clone());
+        assert!(session.level(&lists).direct);
+        session.hosted = true;
+        assert!(!session.level(&lists).direct);
+        session.hosted = false;
+        session.browser = true;
+        assert!(!session.level(&lists).direct);
+        session.browser = false;
+        session.peer = true;
+        assert!(!session.level(&lists).direct);
+        session.peer = false;
+        lists.read_only_clients.insert(session.thumbprint.clone());
+        assert!(!session.level(&lists).direct);
+        lists.read_only_clients.clear();
+        lists.removed_clients.insert(session.thumbprint.clone());
+        assert!(!session.level(&lists).direct);
+    }
 
     #[test]
     fn a_remote_connection_routes_by_its_peer_and_registration() {
@@ -2442,9 +2572,16 @@ mod tests {
         let (_input, local_in) = tokio::io::duplex(64 * 1024);
         let (local_out, handed) = tokio::io::duplex(64 * 1024);
         let handshake = Arc::new(super::tls::Handshake::default());
-        let early = Some(Arc::clone(&handshake));
+        let reader = Arc::new(super::SocketRead {
+            early: Some(Arc::clone(&handshake)),
+        });
+        let watch = super::SessionWatch {
+            closing: CancellationToken::new(),
+            sockets: std::sync::Mutex::default(),
+        };
+        watch.accepted(&reader);
         tokio::spawn(async move {
-            let _ = super::pump(server, local_in, local_out, None, early).await;
+            let _ = super::pump(server, local_in, local_out, None, reader).await;
         });
         let call = |id: u32, method: &str| {
             format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{}}}}"#)
@@ -2466,10 +2603,24 @@ mod tests {
         assert_eq!(next().await, Some(call(1, "initialize")));
         assert_eq!(next().await, Some(call(2, "events/subscribe")));
         assert_eq!(next().await, None, "a write ran on early data");
+        assert!(!watch.connected());
         handshake.finish();
+        assert!(watch.connected());
         assert_eq!(next().await, Some(call(3, "host/settings/set")));
         assert_eq!(next().await, Some(call(4, "events/subscribe")));
         assert_eq!(next().await, Some(call(5, "thread/list")));
+        client.close(None).await.unwrap();
+        assert!(
+            time::timeout(PATIENCE, handed.next_line())
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            !watch.connected(),
+            "the reader closed while the writer drains"
+        );
     }
 
     struct RelayPump {
@@ -2488,7 +2639,14 @@ mod tests {
         let closing = CancellationToken::new();
         let token = closing.clone();
         let pump = tokio::spawn(async move {
-            let _ = super::pump(server, local_in, tokio::io::sink(), Some(&token), None).await;
+            let _ = super::pump(
+                server,
+                local_in,
+                tokio::io::sink(),
+                Some(&token),
+                Arc::default(),
+            )
+            .await;
         });
         RelayPump {
             client,
@@ -2569,7 +2727,7 @@ mod tests {
         let (local_out, mut requests) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move {
             let closing = CancellationToken::new();
-            let _ = super::pump(server, local_in, local_out, Some(&closing), None).await;
+            let _ = super::pump(server, local_in, local_out, Some(&closing), Arc::default()).await;
         });
         answer_once(&mut client).await;
 
@@ -2627,7 +2785,7 @@ mod tests {
         let (local_out, mut requests) = tokio::io::duplex(64 * 1024);
         tokio::spawn(async move {
             let closing = CancellationToken::new();
-            let _ = super::pump(server, local_in, local_out, Some(&closing), None).await;
+            let _ = super::pump(server, local_in, local_out, Some(&closing), Arc::default()).await;
         });
         answer_once(&mut client).await;
         client.send(Message::text("request")).await.unwrap();

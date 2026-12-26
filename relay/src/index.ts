@@ -229,6 +229,14 @@ async function listHosts(env: Env, user: string) {
   return json(200, { hosts: hosts.filter(Boolean), removed: await account.removed() });
 }
 
+/** Race the new objects from plxd's data edge (PLX-1781). hostJoined writes nothing. */
+function fastest(env: Env, ids: string[]) {
+  return Promise.any(ids.map(async (id) => {
+    await env.STREAMS.get(env.STREAMS.idFromString(id)).hostJoined();
+    return id;
+  }));
+}
+
 /**
  * A WebSocket to host `hostId`: plxd's control socket goes to the host's object; a client's
  * stream, once the host's object admits it, and plxd's side of a stream, to that stream's object.
@@ -276,8 +284,15 @@ async function relayed(
     const joined = await object.fetch(url, { headers: { upgrade: "websocket" } });
     // plxd joined one of its streams: ids for the host's next streams, after the 101 goes. A
     // refused join, which anyone can try, adds none.
-    if (joined.status === 101)
-      ctx?.waitUntil(host.supply(Array.from({ length: JOIN_MINTED }, mint)).catch((error) => logError("worker.supply", { host: short(hostId) }, error)));
+    if (joined.status === 101 && ctx) {
+      const ids = Array.from({ length: JOIN_MINTED }, mint);
+      // Refill even if both probes fail. Only reorder after the refill commits.
+      const supplied = host.supply(ids);
+      ctx.waitUntil(supplied.catch((error) => logError("worker.supply", { host: short(hostId) }, error)));
+      ctx.waitUntil(Promise.all([supplied, fastest(env, ids)])
+        .then(([, first]) => host.prefer(first))
+        .catch(() => {}));
+    }
     return joined;
   }
   // Only a successful authenticated client open exposes numeric durations, never logs or IDs.

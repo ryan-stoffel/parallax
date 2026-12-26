@@ -7,20 +7,19 @@ import { ThisComputerHeading, ThisComputerNotices, VersionRow } from "./ConnectS
 import {
   ConnectCard,
   DevicesWithAccess,
-  MoreWaysIn,
+  NetworkAccess,
   SshCard,
   useAccountSignIn,
   useLocalAccess,
 } from "./LanSettings";
 import { PageTitle } from "./parts";
 
-/**
- * Settings > Sharing & access (PLX-1492): how this computer is reached, and what can reach it. Its
- * name, and what's wrong with it on the account, then the two main ways in, Parallax Connect and
- * SSH, then the less common ones, the devices with access, and its version. Another computer's
- * settings are in its card on Computers (`ConnectionSettings`).
- */
-export function SharingSettings() {
+/** Incoming connections and permissions on this computer. Computers manages outgoing connections. */
+export function SharingSettings({
+  onSection,
+}: {
+  onSection?: (section: "parallaxConnect" | "schedules") => void;
+}) {
   const hosts = useHosts();
   const connect = useConnect();
   const account = useAccountSignIn();
@@ -35,16 +34,17 @@ export function SharingSettings() {
       </PageTitle>
       <ThisComputerHeading host={here} connect={connect} />
       <ThisComputerNotices />
+      <NetworkAccess access={access} connect={connect} />
+      <DevicesWithAccess access={access} />
       <ConnectCard
         access={access}
         signedOut={account.signedOut}
         signingIn={account.signingIn}
         onSignIn={account.onSignIn}
+        onSection={onSection}
         {...(account.signedIn && { onShowCode: () => setShowingCode(true) })}
       />
       <SshCard />
-      <MoreWaysIn access={access} connect={connect} />
-      <DevicesWithAccess access={access} />
       <VersionRow />
       {showingCode && (
         <SetupCodeDialog

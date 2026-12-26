@@ -62,7 +62,9 @@ import { AccessibilitySettings } from "./settings/AccessibilitySettings";
 import { BrowserSettings } from "./settings/BrowserSettings";
 import { AppearanceSettings } from "./settings/AppearanceSettings";
 import { BetaSettings } from "./settings/BetaSettings";
+import { useProfile } from "./profile";
 import { ConnectionSettings } from "./settings/ConnectionSettings";
+import { ParallaxConnectSettings } from "./settings/ParallaxConnectSettings";
 import { SharingSettings } from "./settings/SharingSettings";
 import { DeviceSettings } from "./settings/DeviceSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
@@ -173,6 +175,10 @@ export function SettingsDialog({
   /** Set to what leaves the page it shows, for the app's own ways to, such as a shortcut. */
   leaveRef?: Ref<Leave>;
 }) {
+  const profile = useProfile();
+  const showConnect = !!profile && !window.parallax.web && !window.parallax.computers;
+  const section =
+    props.section === "parallaxConnect" && !showConnect ? "connections" : props.section;
   const dialog = useRef<HTMLDialogElement>(null);
   const saved = useRef<() => Promise<boolean>>(undefined);
   const { leave, asking } = useLeaving(
@@ -223,13 +229,11 @@ export function SettingsDialog({
         aria-label={t("Settings sections")}
         className="flex w-64 shrink-0 flex-col border-r border-border/50 bg-surface pt-3"
       >
-        <SettingsNav section={props.section} onSection={go} />
+        <SettingsNav section={section} onSection={go} showConnect={showConnect} />
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-13 shrink-0 items-center gap-2 border-b border-border/50 pr-3 pl-6">
-          <Breadcrumb
-            items={[{ label: t("Settings") }, { label: t(settingsNames[props.section]) }]}
-          />
+          <Breadcrumb items={[{ label: t("Settings") }, { label: t(settingsNames[section]) }]} />
           <div className="ml-auto">
             <IconButton label={t("Close settings")} onClick={close}>
               <X aria-hidden />
@@ -237,7 +241,7 @@ export function SettingsDialog({
           </div>
         </div>
         <Leaving value={leaving}>
-          <Settings {...props} onSection={go} />
+          <Settings {...props} section={section} onSection={go} />
         </Leaving>
       </div>
       {asking}
@@ -311,8 +315,10 @@ export function Settings({
           <AboutSettings />
         ) : section === "beta" ? (
           <BetaSettings />
+        ) : section === "parallaxConnect" ? (
+          <ParallaxConnectSettings onComputers={() => onSection?.("connections")} />
         ) : section === "sharing" ? (
-          <SharingSettings />
+          <SharingSettings {...(onSection && { onSection })} />
         ) : (
           <ConnectionSettings />
         )}

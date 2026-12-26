@@ -138,6 +138,7 @@ pub(crate) struct Tx {
     /// The `seq` before the open transaction, to go back to on rollback; `None` when none is open.
     begun: Option<u64>,
     staged: Vec<Entry>,
+    after_commit: Vec<Box<dyn FnOnce() + Send>>,
     /// Whether staging failed, which rolls the job back however it ends.
     failed: bool,
     /// The dispatcher command this job commits, which tags the events it stages (0059).
@@ -180,6 +181,7 @@ impl Tx {
             seq,
             begun: None,
             staged: Vec::new(),
+            after_commit: Vec::new(),
             failed: false,
             command_id: None,
             imported: HashSet::new(),
@@ -312,6 +314,12 @@ impl Tx {
         self.staged.last().map(|entry| entry.seq)
     }
 
+    /// Apply a live setting on the writer thread in commit order, even if the request
+    /// task has gone away. A failed write drops the callback.
+    pub fn after_commit(&mut self, apply: impl FnOnce() + Send + 'static) {
+        self.after_commit.push(Box::new(apply));
+    }
+
     /// Runs `job` in one transaction on the writer, and publishes what it staged once that
     /// commits. On the reader it just runs `job`.
     fn write<T>(
@@ -344,6 +352,9 @@ impl Tx {
                     if let Some(log) = &self.log {
                         log.publish(staged);
                     }
+                    for apply in self.after_commit.drain(..) {
+                        apply();
+                    }
                     return Ok(value);
                 }
                 Err(error) => Err(failed(&error)),
@@ -361,6 +372,7 @@ impl Tx {
             self.seq = seq;
         }
         self.staged.clear();
+        self.after_commit.clear();
         self.failed = false;
         self.command_id = None;
         self.effects = false;
@@ -1114,6 +1126,7 @@ mod tests {
 
         let failed = store
             .run(&cancel, |db| {
+                db.after_commit(|| panic!("a failed write must not publish"));
                 let (id, fields) = fields(new_orchestrator());
                 db.create_orchestrator(id, &fields)
                     .map_err(|error| store_error(&error))?;

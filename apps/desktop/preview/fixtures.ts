@@ -2527,29 +2527,16 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
         : [];
     });
   };
-  /** Files it presents, as `present_files` answers. */
-  const present = (...paths: string[]) =>
-    tool(
-      "mcp__plxd__present_files",
-      { files: paths },
-      JSON.stringify({
-        presentedFiles: paths.map((path) => ({
-          path,
-          name: path.split("/").at(-1)!,
-          kind: path.split(".").at(-1)!,
-        })),
-      }),
-    );
   withChat(ids.orchestratorChats, [
-      { title: "Message tool for orchestrators", status: "running", updated: 3 },
-      { title: "Design round with GPT 6.3 Astra", status: "completed", updated: 70 },
-      { title: "Review the stacked cards", status: "completed", updated: 160 },
-    ]);
+    { title: "Message tool for orchestrators", status: "running", updated: 3 },
+    { title: "Design round with GPT 6.3 Astra", status: "completed", updated: 70 },
+    { title: "Review the stacked cards", status: "completed", updated: 160 },
+  ]);
   withChat(ids.orchestratorRefresh, [
-      { title: "Dark gray theme", status: "running", updated: 5 },
-      { title: "Audit with Opus 5.6", status: "completed", updated: 400 },
-      { title: "Audit with GPT 6.3 Astra", status: "completed", updated: 380 },
-    ]);
+    { title: "Dark gray theme", status: "running", updated: 5 },
+    { title: "Audit with Opus 5.6", status: "completed", updated: 400 },
+    { title: "Audit with GPT 6.3 Astra", status: "completed", updated: 380 },
+  ]);
   withChat(ids.orchestratorMobile, [
     { title: "Offline drafts", status: "running", updated: 4 },
     { title: "Haptics on send", status: "completed", updated: 900 },

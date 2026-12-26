@@ -262,6 +262,10 @@ pub struct RemoteSession {
     pub name: String,
     /// When it paired, in RFC 3339.
     pub created_at: String,
+    /// Whether this session has a live authenticated socket. Older hosts omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub connected: Option<bool>,
     /// Whether its device is read-only, which refuses it everything but reads. Absent means full
     /// access.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

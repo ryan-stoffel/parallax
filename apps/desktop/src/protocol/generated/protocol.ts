@@ -9134,6 +9134,16 @@ export type HostSettings = {
 	 */
 	relay?: boolean,
 	/**
+	 * Whether plxd sends phone notifications about runs to the relay. On by default.
+	 * Older daemons without `relayPublishing` omit this and `relayWebhooks`.
+	 */
+	relayPush?: boolean,
+	/**
+	 * Whether the relay may accept webhooks for this host, even when offline. On by default.
+	 * Changes reach the relay when connected. Local HTTPS webhooks are separate.
+	 */
+	relayWebhooks?: boolean,
+	/**
 	 * Whether agents on the user's other computers may work here, labelled "Let agents on my
 	 * other computers work here" (0101). Off by default. An older plxd, without the `agentWork`
 	 * capability, leaves it out.
@@ -9223,6 +9233,14 @@ export type HostSettingsSetParams = {
 	 * The new `relay`, behind the `relay` capability. Absent leaves it.
 	 */
 	relay?: boolean,
+	/**
+	 * The new `relayPush`, behind `relayPublishing`. Off cancels pending notifications.
+	 */
+	relayPush?: boolean,
+	/**
+	 * The new `relayWebhooks`, behind `relayPublishing`. Absent leaves it.
+	 */
+	relayWebhooks?: boolean,
 	/**
 	 * The new `agentWork`, behind the `agentWork` capability (0101). Absent leaves it. On turns
 	 * `remote` on, and `remote` off turns it off, since other computers arrive at that listener.
@@ -9417,6 +9435,10 @@ export type RemoteSession = {
 	 * When it paired, in RFC 3339.
 	 */
 	createdAt: string,
+	/**
+	 * Whether this session has a live authenticated socket. Older hosts omit it.
+	 */
+	connected?: boolean,
 	/**
 	 * Whether its device is read-only, which refuses it everything but reads. Absent means full
 	 * access.

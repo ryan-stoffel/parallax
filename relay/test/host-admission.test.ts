@@ -99,6 +99,8 @@ it("counts pending arms while other admissions proceed without a global RPC gate
 it.each(["before", "after"] as const)("releases capacity when arm fails %s committing", async (stage) => {
   const { stub, user, control } = await fixture();
   const arm = StreamRelay.prototype.arm;
+  const standby = testEnv.STREAMS.newUniqueId().toString();
+  await stub.supply([standby]);
   let failedId = "";
   const spy = vi.spyOn(StreamRelay.prototype, "arm").mockImplementationOnce(async function (this: StreamRelay, args) {
     failedId = args.stream;
@@ -111,10 +113,13 @@ it.each(["before", "after"] as const)("releases capacity when arm fails %s commi
       catch (error) { return (error as Error).message; }
     });
     expect(error).toContain("injected arm failure");
+    expect(failedId).toBe(standby);
     expect(await ledger(stub)).toEqual({});
     const object = testEnv.STREAMS.get(testEnv.STREAMS.idFromString(failedId));
     expect(await runInDurableObject(object, (_, state) => state.storage.get("armed"))).toBeUndefined();
-    expect(await stub.open(user)).toHaveProperty("stream");
+    const retry = await stub.open(user);
+    expect(retry).toHaveProperty("stream");
+    expect(retry).not.toEqual({ stream: standby });
     expect(Object.keys(await ledger(stub))).toHaveLength(1);
   } finally { spy.mockRestore(); await stub.unregister(user, true); control.ws.close(); }
 });
@@ -181,6 +186,8 @@ it("counts a pending spare without exposing it before arm completes", async () =
   const resume = latch();
   const arm = StreamRelay.prototype.arm;
   let entered = false;
+  const standby = testEnv.STREAMS.newUniqueId().toString();
+  await stub.supply([standby]);
   let spare = "";
   const spy = vi.spyOn(StreamRelay.prototype, "arm").mockImplementationOnce(async function (this: StreamRelay, args) {
     spare = args.stream;
@@ -196,6 +203,7 @@ it("counts a pending spare without exposing it before arm completes", async () =
     expect(results.filter((r) => "stream" in r)).toHaveLength(15);
     expect(results.filter((r) => "error" in r)).toEqual(Array(2).fill({ status: 429, error: "too_many_streams" }));
     expect(results.some((r) => "stream" in r && r.stream === spare)).toBe(false);
+    expect(results.filter((r) => "stream" in r && r.stream === standby)).toHaveLength(1);
     expect(Object.keys(await ledger(stub))).toHaveLength(MAX_STREAMS);
     resume.release();
     await expect.poll(async () => (await ledger(stub))[spare]).toEqual({ spare: true });

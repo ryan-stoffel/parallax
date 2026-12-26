@@ -129,7 +129,7 @@ const refusal = (page: Page, id: string, method: string, params: object) =>
   );
 
 /**
- * Opens one of Settings' two Connections pages. `profile` is the Profile button's name: the
+ * Opens a Connections page in Settings. `profile` is the Profile button's name: the
  * account's email once signed in.
  */
 const openSettings = async (
@@ -207,6 +207,16 @@ test("a removed device, then a read-only one, starts over with a new key and get
     .click();
   await expect.poll(() => status(device, id)).toBe("connected");
   await signIn(laptop, fake.issuer);
+  // Keep the laptop as a client without publishing it or allowing agents to work there.
+  const setup = device.getByRole("dialog", { name: "Set up Parallax Connect" });
+  await setup.getByRole("button", { name: "Not now" }).click();
+  await expect(setup).toBeHidden();
+  expect(
+    await device.evaluate('window.parallax.request("local", "host/settings/get", {})'),
+  ).toMatchObject({
+    result: { remote: false, agentWork: false },
+  });
+  await expect.poll(() => status(device, id)).toBe("connected");
   const key = () => device.evaluate<string>(`window.parallax.deviceKey()`);
   const firstKey = await key();
   // The laptop's computers, where its key's standing shows, are on Computers.

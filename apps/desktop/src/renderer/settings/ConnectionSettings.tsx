@@ -25,7 +25,7 @@ function AppComputers() {
   const hosts = useHosts();
   const connect = useConnect();
   const account = useAccountSignIn();
-  const access = useLocalAccess();
+  const access = useLocalAccess({ watchSessions: false });
   const [devices, setDevices] = useState<DeviceHost[]>([]);
   useEffect(() => window.parallax.onDevices(setDevices), []);
   const [appVersion, setAppVersion] = useState<string>();

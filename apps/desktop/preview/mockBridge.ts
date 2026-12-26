@@ -3449,6 +3449,7 @@ export const mockBridge: ParallaxBridge = {
     for (const l of hostsListeners) l([...lan.hosts]);
     return undefined;
   },
+  localWebUrls: async () => ["https://192.168.1.31:7341"],
   registerRelay: () => delay(undefined, 400),
   relayHosts: () => delay([...relayHosts], 300),
   removeRelayHost: (hostId) => {

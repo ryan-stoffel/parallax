@@ -397,6 +397,13 @@ test("the setting, naming a computer and its thread, and the Load Balancer", asy
   const pairing = page.getByRole("switch", { name: "Pair on this network" });
   await expect(here).not.toBeChecked();
   await here.click();
+  const consent = page.getByRole("dialog", { name: "Agents can work here" });
+  await expect(consent).toContainText("even just for notifications or webhooks");
+  expect((await request("local", "host/settings/get", {})).result).toMatchObject({
+    agentWork: false,
+    remote: false,
+  });
+  await consent.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(here).toBeChecked();
   await expect(pairing).toBeChecked();
   await pairing.click();

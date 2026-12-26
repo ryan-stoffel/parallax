@@ -11,7 +11,7 @@
 //
 //     node scripts/bench/t3-compare.mjs --token-file ~/.config/parallax/probe-token --out t3-compare.jsonl
 //
-// Other options: [--parallax-tag <exact-release-tag>] [--gap-ms 2200] [--plxd <path>] [--parallax-only]
+// Other options: [--parallax-tag <exact-release-tag>] [--gap-ms 2200] [--plxd <path>] [--parallax-only] [--client-daemon]
 // --plxd times a plxd built here instead of a release's. --parallax-only skips T3, for comparing
 // two Parallax builds on one network.
 // Sampling gap defaults to 2200 ms on both sides to respect the relay's 30 opens/minute, and can't
@@ -65,6 +65,7 @@ const { values: options } = parseArgs({
     timings: { type: "boolean", default: false },
     "parallax-tag": { type: "string" },
     plxd: { type: "string" },
+    "client-daemon": { type: "boolean" },
     "parallax-only": { type: "boolean", default: false },
     "gap-ms": { type: "string", default: "2200" },
     version: { type: "string", default: "latest" },
@@ -369,7 +370,8 @@ if (options["parallax-only"]) {
       "A connect skips the relay call a client makes to get its first session.",
       "Parallax includes a new dial process per connect, pinned inner TLS and DPoP. T3 uses this existing Node process and Cloudflare terminates TLS.",
       "First events and RPCs differ: T3 lifecycle/server.probe; Parallax event replay/host/health. Setup, approval and tunnel provisioning are excluded.",
-      "One warm-up precedes counted connects and RPCs. OS DNS and host state may be warm; each Parallax dial starts fresh. Spares are not guaranteed by a fixed gap.",
+      "One warm-up precedes counted connects and RPCs. OS DNS and host state may be warm. Spares are not guaranteed by a fixed gap.",
+      options["client-daemon"] ? "Parallax dials share a client plxd." : "Each Parallax dial starts fresh.",
     ],
     ...(await measure(base, token)),
   };
@@ -390,7 +392,7 @@ if (!probeEnv.PROBE_CLERK_REFRESH_TOKEN && !process.env.PROBE_CLERK_REFRESH_TOKE
 const probeFile = join(dirname(fileURLToPath(import.meta.url)), "relay-probe.mjs");
 const outDir = mkdtempSync(join(tmpdir(), "t3-compare-probe-"));
 try {
-  execFileSync(process.execPath, [probeFile, "--out", outDir, "--connects", options.connects, "--trips", options.trips, "--gap-ms", options["gap-ms"], ...(options.timings ? ["--timings"] : []), ...(options["parallax-tag"] ? ["--tag", options["parallax-tag"]] : []), ...(options.plxd ? ["--plxd", absolute(options.plxd)] : [])], {
+  execFileSync(process.execPath, [probeFile, "--out", outDir, "--connects", options.connects, "--trips", options.trips, "--gap-ms", options["gap-ms"], ...(options.timings ? ["--timings"] : []), ...(options["client-daemon"] ? ["--client-daemon"] : []), ...(options["parallax-tag"] ? ["--tag", options["parallax-tag"]] : []), ...(options.plxd ? ["--plxd", absolute(options.plxd)] : [])], {
     env: { ...process.env, ...probeEnv, PATH: env.PATH },
     stdio: "inherit",
   });

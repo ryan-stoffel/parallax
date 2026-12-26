@@ -72,8 +72,18 @@ export async function launch(
   });
   const page = await app.firstWindow();
   const [w, h] = (process.env["TMP_SIZE"] ?? "1200x800").split("x").map(Number);
-  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!), [w, h]);
-  if (process.env["TMP_WIN"]) await page.addInitScript(() => addEventListener("DOMContentLoaded", () => { const s = document.createElement("style"); s.textContent = ".window-controls-inset{padding-right:138px!important}"; document.head.append(s); }));
+  await app.evaluate(
+    ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setContentSize(w!, h!),
+    [w, h],
+  );
+  if (process.env["TMP_WIN"])
+    await page.addInitScript(() =>
+      addEventListener("DOMContentLoaded", () => {
+        const s = document.createElement("style");
+        s.textContent = ".window-controls-inset{padding-right:138px!important}";
+        document.head.append(s);
+      }),
+    );
   return { app, page, dataDir };
 }
 

@@ -115,6 +115,7 @@ import {
   type OrchestratorSettingsHandle,
 } from "./OrchestratorSettingsDialog";
 import { ThreadQuestion, ThreadsPanel, waitingCount } from "./ThreadsPanel";
+import { ConnectAfterSignIn } from "./settings/ParallaxConnectSettings";
 import { SidePanel } from "./SidePanel";
 import { browserSettingsAsked } from "./browserSettings";
 import { anchorOf } from "./settings/search";
@@ -243,6 +244,7 @@ export type SettingsSection =
   | "schedules"
   | "secrets"
   | "storage"
+  | "parallaxConnect"
   | "connections"
   | "sharing"
   | "beta"
@@ -2043,6 +2045,9 @@ export function App() {
           runs={orchestratorRuns(threads.state, orchestrator.id, inOrchestrator).length}
           onOpenNotifications={() => openSettings("general")}
         />
+      )}
+      {!window.parallax.web && !window.parallax.computers && (
+        <ConnectAfterSignIn onboarding={onboarding} />
       )}
       {onboarding && <Onboarding onStart={() => picker.current?.open()} />}
       {moveDialog && (

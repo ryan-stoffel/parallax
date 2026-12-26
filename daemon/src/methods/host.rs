@@ -350,6 +350,7 @@ fn capabilities_advertised(orchestrator_computer: bool) -> Capabilities {
 /// account in its own home, so several accounts of one kind run apart (0088). `accountAccess`:
 /// `relay/id`, `access/*`, and account sign-in on the remote listener (0091). `readOnlyDevices`
 /// (PLX-1364): `access/setReadOnly`, and a read-only device is refused what isn't a read.
+/// `relayPublishing` (PLX-1799): `relayPush` and `relayWebhooks` in `host/settings`.
 /// `relayPushKey` (0100): `relay/pushKey`. `agentWork` (0101): `agentWork` in `host/settings`, `load` in
 /// `host/health`, `POST /api/auth/peer` on the remote listener, `computers` and `remoteThreads` on
 /// `thread/start` and `agent/send`, and `peer/*`. `modelMentions` (0110): `models` on
@@ -432,6 +433,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "queue",
     "readOnlyDevices",
     "relay",
+    "relayPublishing",
     "relayPushKey",
     "remote",
     "remoteWeb",
@@ -484,9 +486,13 @@ fn list_folders(input: &str, home: Option<&Path>) -> Result<HostFoldersResult, E
         .map_err(cant)?
         .filter_map(|entry| {
             let entry = entry.ok()?;
-            // `metadata` follows a symbolic link, so a linked folder counts too.
             let path = entry.path();
-            fs::metadata(&path).ok()?.is_dir().then(|| HostFolder {
+            let is_dir = match entry.file_type() {
+                Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+                // Follow links and fall back when the directory entry can't tell us its type.
+                _ => fs::metadata(&path).ok()?.is_dir(),
+            };
+            is_dir.then(|| HostFolder {
                 name: entry.file_name().to_string_lossy().into_owned(),
                 path: path.to_string_lossy().into_owned(),
             })
@@ -883,6 +889,8 @@ pub(crate) async fn set_settings(
         remote_web,
         hosted_client,
         relay,
+        relay_push,
+        relay_webhooks,
         agent_work,
         device_name,
         device_icon,
@@ -918,6 +926,7 @@ pub(crate) async fn set_settings(
         ));
     }
     let stored_prefix = branch_prefix.clone();
+    let daemon = context.daemon.clone();
     let settings = context
         .daemon
         .store
@@ -1000,6 +1009,12 @@ pub(crate) async fn set_settings(
                     "changed the host's hosted client setting"
                 );
             }
+            if let Some(on) = relay_push {
+                db.set_relay_push(on).map_err(|e| store_error(&e))?;
+            }
+            if let Some(on) = relay_webhooks {
+                db.set_relay_webhooks(on).map_err(|e| store_error(&e))?;
+            }
             if let Some(on) = relay {
                 db.set_relay(on).map_err(|e| store_error(&e))?;
                 info!(relay = on, "changed the host's relay setting");
@@ -1019,6 +1034,23 @@ pub(crate) async fn set_settings(
                 db.set_device_icon(icon.as_deref())
                     .map_err(|e| store_error(&e))?;
             }
+            if relay_push.is_some()
+                || relay_webhooks.is_some()
+                || remote.is_some()
+                || relay.is_some()
+            {
+                db.after_commit(move || {
+                    if let Some(on) = relay_push {
+                        daemon.relay.set_push(on, &daemon.log);
+                    }
+                    if let Some(on) = relay_webhooks {
+                        daemon.relay.set_webhooks(on);
+                    }
+                    if remote.is_some() || relay.is_some() {
+                        daemon.relay.changed.notify_one();
+                    }
+                });
+            }
             read_settings(db)
         })
         .await?;
@@ -1027,9 +1059,6 @@ pub(crate) async fn set_settings(
     }
     if remote.is_some() {
         context.daemon.remote.changed.notify_one();
-    }
-    if remote.is_some() || relay.is_some() {
-        context.daemon.relay.changed.notify_one();
     }
     if remote_web == Some(false) {
         crate::server::remote::close_browsers(&context.daemon).await;
@@ -1117,6 +1146,8 @@ fn read_settings(db: &parallax_store::Store) -> Result<HostSettings, ErrorObject
         remote_web: Some(db.remote_web().map_err(|e| store_error(&e))?),
         hosted_client: Some(db.hosted_client().map_err(|e| store_error(&e))?),
         relay: Some(db.relay().map_err(|e| store_error(&e))?),
+        relay_push: Some(db.relay_push().map_err(|e| store_error(&e))?),
+        relay_webhooks: Some(db.relay_webhooks().map_err(|e| store_error(&e))?),
         agent_work: Some(db.agent_work().map_err(|e| store_error(&e))?),
         device_name: db.device_name().map_err(|e| store_error(&e))?,
         device_icon: db.device_icon().map_err(|e| store_error(&e))?,
@@ -1148,8 +1179,31 @@ mod tests {
 
     use parallax_protocol::HostUploadParams;
 
-    use super::{CHUNK_BYTES, MAX_UPLOAD_BYTES, read_upload_at, save_upload};
+    use super::{CHUNK_BYTES, MAX_UPLOAD_BYTES, list_folders, read_upload_at, save_upload};
     use crate::images;
+
+    #[test]
+    fn lists_only_folders_including_links_to_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("Folder")).unwrap();
+        std::fs::write(root.join("file"), b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            symlink("Folder", root.join("alias")).unwrap();
+            symlink("file", root.join("linked-file")).unwrap();
+            symlink("missing", root.join("broken")).unwrap();
+        }
+
+        let listing = list_folders("~", Some(root)).unwrap();
+        let names: Vec<_> = listing.folders.iter().map(|f| f.name.as_str()).collect();
+        #[cfg(unix)]
+        assert_eq!(names, ["alias", "Folder"]);
+        #[cfg(not(unix))]
+        assert_eq!(names, ["Folder"]);
+    }
 
     #[test]
     fn saves_an_upload_under_its_own_name_and_refuses_paths() {

@@ -393,6 +393,14 @@ pub struct HostSettingsSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub relay: Option<bool>,
+    /// The new `relayPush`, behind `relayPublishing`. Off cancels pending notifications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relay_push: Option<bool>,
+    /// The new `relayWebhooks`, behind `relayPublishing`. Absent leaves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relay_webhooks: Option<bool>,
     /// The new `agentWork`, behind the `agentWork` capability (0101). Absent leaves it. On turns
     /// `remote` on, and `remote` off turns it off, since other computers arrive at that listener.
     /// Off closes the sessions it gave, and answers with `remote` as it stands.
@@ -501,6 +509,16 @@ pub struct HostSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub relay: Option<bool>,
+    /// Whether plxd sends phone notifications about runs to the relay. On by default.
+    /// Older daemons without `relayPublishing` omit this and `relayWebhooks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relay_push: Option<bool>,
+    /// Whether the relay may accept webhooks for this host, even when offline. On by default.
+    /// Changes reach the relay when connected. Local HTTPS webhooks are separate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub relay_webhooks: Option<bool>,
     /// Whether agents on the user's other computers may work here, labelled "Let agents on my
     /// other computers work here" (0101). Off by default. An older plxd, without the `agentWork`
     /// capability, leaves it out.
