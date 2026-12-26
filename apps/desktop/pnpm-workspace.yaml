@@ -1,6 +1,12 @@
 # One package, not a workspace (0022). This file exists because pnpm 11
 # reads these settings only from here, not from package.json.
-#
+
+# Without this pnpm also counts shims/react-native when it checks node_modules
+# before running a script. It then finds that "the workspace structure has
+# changed" and starts an install every time, a second on Windows (PLX-1881).
+packages:
+  - .
+
 # Electron 44 has no install script. It downloads its binary the first time
 # `electron` is required (scripts/dev.mjs does that).
 allowBuilds:
