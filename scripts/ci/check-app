@@ -42,7 +42,8 @@ packages() {
 # None of the checks beside the unit tests may write a file they read.
 app() {
   check "install" pnpm install --frozen-lockfile || return
-  check "unit tests" node --run test >"$out/tests.log" 2>&1 &
+  check "unit tests" node --run test -- --maxWorkers="$PLX_TMP_WORKERS" --reporter=default --reporter=json --outputFile.json="$PLX_TMP_REPORT" >"$out/tests.log" 2>&1 &
+  tests=$!
   # Electron downloads itself when it's first needed. If that fails here, launch-app tries again.
   [ -z "$launch" ] || node_modules/.bin/install-electron &
   electron=$!
@@ -57,11 +58,25 @@ app() {
 launch=
 [ "${1:-}" != --launch ] || launch=yes
 
+# TEMPORARY (PLX-1883): how busy the machine is.
+tests=
+case "$(uname)" in
+  Darwin)
+    mdutil -s / >"$out/zz1.log" 2>&1
+    iostat -C -w 5 -n 0 >"$out/zz2.log" 2>&1 & samplers=$!
+    vm_stat 5 >"$out/zz3.log" 2>&1 & samplers="$samplers $!"
+    (while sleep 10; do date +%T; sysctl -n vm.swapusage; ps -Ao %cpu,rss,comm -r | head -9; done) >"$out/zz4.log" 2>&1 & samplers="$samplers $!" ;;
+  Linux) vmstat -t 5 >"$out/zz2.log" 2>&1 & samplers=$! ;;
+  *) typeperf '\Processor(_Total)\% Processor Time' '\Memory\Available MBytes' '\PhysicalDisk(_Total)\% Disk Time' -si 5 >"$out/zz2.log" 2>&1 & samplers=$! ;;
+esac
 packages >"$out/packages.log" 2>&1 &
+packages=$!
 echo "node $(node --version), pnpm $(pnpm --version)"
 app
 echo "=== waiting for the checks in the background"
-wait
+wait "$packages" $tests
+echo "=== all done"
+kill $samplers
 cat "$out"/*.log
 
 failed=$(cat "$out/failed")
