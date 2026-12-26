@@ -132,3 +132,41 @@ fn a_hidden_call_with_no_codex_home_reads_the_home_folders_config() {
         ]
     );
 }
+
+/// A Codex that refuses the arguments answers without them, and a failed turn isn't run again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hidden_call_codex_exits_from_runs_once_more_without_the_server_arguments() {
+    use super::CodexBackend;
+    use crate::backend::process::Launcher;
+    use crate::backend::{Backend as _, Overrides, namer};
+    use crate::paths::DataDir;
+
+    // The program is `sh`, which reads its first argument, `exec`, as a script in its folder.
+    let refuses = r#"echo run >> runs
+case "$*" in *features.plugins=false*) exit 1;; esac
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$(cat)""#;
+    let fails = r#"echo run >> runs
+echo '{"type":"turn.failed","error":{"message":"no"}}'"#;
+    let answered = Ok(serde_json::json!({"text": "Hello."}));
+    for (script, expected, runs) in [
+        (refuses, answered, "run\nrun\n"),
+        (fails, Err("no".to_owned()), "run\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("exec"), script).unwrap();
+        let base: Environment = [("PATH", "/usr/bin:/bin")].into_iter().collect();
+        let launcher = Launcher::new(DataDir::new(dir.path().join("data")).unwrap(), base);
+        let backend = CodexBackend::new(launcher).with_overrides(Overrides {
+            program: Some("/bin/sh".into()),
+            home: Some(dir.path().to_owned()),
+            ..Overrides::default()
+        });
+        let probe = backend.namer(dir.path(), "m", None).unwrap().unwrap();
+        let limit = std::time::Duration::from_secs(10);
+        let answer = namer::ask::<serde_json::Value>(probe, "Hello.", limit).await;
+        assert_eq!(answer, expected);
+        let ran = std::fs::read_to_string(dir.path().join("runs")).unwrap();
+        assert_eq!(ran, runs);
+    }
+}

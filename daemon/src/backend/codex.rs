@@ -325,7 +325,8 @@ impl Backend for CodexBackend {
     /// `codex exec` on this backend's login, ephemeral and read-only, answering in the shape of
     /// the schema in `dir` ([`namer::codex`]). The instance's arguments are `app-server`'s,
     /// so it gets only its program and variables. The user's MCP servers stay off
-    /// (`no_servers`).
+    /// (`no_servers`), unless Codex exits over those arguments: a wrapper can pick another home, and
+    /// a managed configuration can pin plugins on. Then it runs once more without them.
     fn namer(
         &self,
         dir: &Path,
@@ -346,8 +347,6 @@ impl Backend for CodexBackend {
             "--model".into(),
             model.into(),
         ];
-        let env = self.launcher.environment(&spec);
-        spec.args.extend(no_servers(&env));
         let parse = if schema.exists() {
             spec.args.extend(["--output-schema".into(), schema.into()]);
             namer::codex
@@ -361,10 +360,15 @@ impl Backend for CodexBackend {
                 format!("model_reasoning_effort=\"{level}\"").into(),
             ]);
         }
+        let mut fallback = spec.clone();
+        fallback.args.push("-".into());
+        let env = self.launcher.environment(&spec);
+        spec.args.extend(no_servers(&env));
         spec.args.push("-".into());
         Ok(Some(NameProbe {
             process: self.launcher.spawn(&spec)?,
             parse,
+            fallback: Some((self.launcher.clone(), fallback)),
         }))
     }
 
