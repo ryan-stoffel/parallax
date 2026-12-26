@@ -1,13 +1,14 @@
 //! `plxd attach` and `plxd serve` on Windows (0023): attach starts a detached `serve`, which
 //! answers over the named pipe, outlives attach, holds the lock, and gets none of attach's
 //! handles. And `plxd service`'s logon task (PLX-576), which attach starts, and `host/update`
-//! replacing a running plxd.exe, with and without that task (PLX-825).
+//! replacing a running plxd.exe, with and without that task (PLX-825). And Stop on the fake agent,
+//! which the app's end-to-end tests run (PLX-1510).
 #![cfg(windows)]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use parallax_protocol::framing::FrameCodec;
@@ -18,6 +19,11 @@ use parallax_protocol::{
     InitializeParams, ProtocolRange,
 };
 use plxd::attach::{self, Options};
+use plxd::backend::fake::{FakeBackend, Script, Step};
+use plxd::backend::process::{Environment, Launcher};
+use plxd::backend::{
+    AccountRef, Backend as _, Credential, Event, Outcome, RunId, RunRequest, ToolPolicy,
+};
 use plxd::launch_agent::LaunchAgent;
 use plxd::paths::DataDir;
 use sha2::Digest as _;
@@ -542,4 +548,68 @@ async fn host_update_starts_serve_itself_when_the_logon_task_isnt_running() {
     assert!(status.contains("running: false"), "{status}");
     update.listened(3).await;
     kill(&data).await;
+}
+
+/// Stop ends the fake agent at once. Windows has no signal to send it, so plxd used to wait out the
+/// 10 s it gives an agent to react to one, in every end-to-end test that presses Stop (PLX-1510).
+#[tokio::test]
+async fn stopping_the_fake_agent_ends_it_at_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let launcher = Launcher::new(DataDir::new(temp.path()).unwrap(), Environment::inherited());
+    let init = Step::Init {
+        session_id: "fake".to_owned(),
+        model: None,
+    };
+    let script = Script {
+        steps: vec![init, Step::Hang],
+    };
+    let mut started = FakeBackend::new(launcher, script)
+        .start(RunRequest {
+            run_id: RunId::generate(),
+            turn_id: None,
+            cwd: temp.path().to_owned(),
+            prompt: "hang".to_owned(),
+            images: Vec::new(),
+            policy: ToolPolicy::NoWrite,
+            sandbox: None,
+            account: AccountRef {
+                id: "fake".to_owned(),
+                credential: Credential::Subscription { config_home: None },
+            },
+            resume: None,
+            model: None,
+            effort: None,
+            permission: None,
+            context_window: None,
+            fast: None,
+            orchestrator_tools: None,
+            thread_tools: None,
+            approvals: false,
+            thread: false,
+            instructions: None,
+        })
+        .unwrap();
+    // It's running once it has printed its session.
+    loop {
+        let event = timeout(PATIENCE, started.events.next()).await;
+        match event.expect("the fake agent started") {
+            Some(Event::SessionStarted { .. }) => break,
+            Some(_) => {}
+            None => panic!("the fake agent ended before Stop"),
+        }
+    }
+
+    let stop = Instant::now();
+    started.run.cancel();
+    let outcome = loop {
+        let event = timeout(PATIENCE, started.events.next()).await;
+        match event.expect("the fake agent ended") {
+            Some(Event::Finished { outcome, .. }) => break outcome,
+            Some(_) => {}
+            None => panic!("no outcome"),
+        }
+    };
+    let took = stop.elapsed();
+    assert_eq!(outcome, Outcome::Cancelled);
+    assert!(took < Duration::from_secs(5), "Stop took {took:?}");
 }
