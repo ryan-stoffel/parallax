@@ -12,9 +12,10 @@
 //! and a `HEAD` that is on `origin` or is one of a merged pull request's commits. A worktree kept
 //! from an earlier sweep's merge is checked again only every [`RECHECK_EVERY`] sweeps. The thread,
 //! its transcript, and its worktree row stay, and a later message makes the worktree again at the
-//! same path before it resumes (PLX-856). A merged pull request never changes, so each is read
-//! from GitHub once per plxd run, and a closed one is read again only every [`RECHECK_EVERY`]
-//! sweeps.
+//! same path before it resumes (PLX-856). A thread's pull requests are read from GitHub newest
+//! first, up to the first open one, which is enough to leave the thread alone (PLX-1837). A merged
+//! one is read once per plxd run, since it never changes, a closed one again only every
+//! [`RECHECK_EVERY`] sweeps, and an open one once a sweep, however many threads link it.
 //!
 //! Every [`RECHECK_EVERY`] sweeps also apply the host's worktree rules, each off by default,
 //! behind the `worktreeRules` capability (PLX-1524), whatever a thread's pull requests. They are
@@ -92,10 +93,13 @@ pub(crate) async fn run(daemon: Arc<Daemon>, stop: CancellationToken) {
             crate::methods::host::sweep_uploads(&daemon).await;
             daemon.bundles.sweep();
         }
-        // The merge that woke this sweep may be of a pull request known closed, since reopened.
-        if recheck || woken {
-            known.retain(|_, pull| pull.state == PrState::Merged);
-        }
+        // An open pull request may have merged since the last sweep. The merge that woke this one
+        // may be of a pull request known closed, since reopened.
+        known.retain(|_, pull| match pull.state {
+            PrState::Merged => true,
+            PrState::Closed => !recheck && !woken,
+            PrState::Open | PrState::Unknown => false,
+        });
         sweep(&daemon, &stop, &mut known, recheck).await;
         if recheck {
             sweep_rules(&daemon, &daemon.agents.worktrees, &stop, Timestamp::now()).await;
@@ -311,9 +315,10 @@ async fn still_as_read(daemon: &Daemon, run: &Run, rule: Rule) -> bool {
 }
 
 /// Archives every thread whose pull requests merged since the user's last message, and removes
-/// every merged worktree when the host's setting is on, stopping early for `stop`. `known` holds
-/// the merged and closed pull requests read so far, by URL. Without `recheck`, a worktree whose
-/// pull requests were all known merged before this sweep stays unless its thread archives now.
+/// every merged worktree when the host's setting is on, stopping early for `stop`. `known` holds,
+/// by URL, the merged and closed pull requests read so far and the open ones this sweep read.
+/// Without `recheck`, a worktree whose pull requests were all known merged before this sweep stays
+/// unless its thread archives now.
 async fn sweep(
     daemon: &Arc<Daemon>,
     stop: &CancellationToken,
@@ -384,7 +389,7 @@ async fn sweep(
         let branch = tokio::select! {
             biased;
             () = stop.cancelled() => return,
-            branch = removable(daemon, &run, &worktree, &pulls) => branch,
+            branch = removable(daemon, &thread, &run, &worktree, &pulls) => branch,
         };
         let Some(branch) = branch else {
             continue;
@@ -409,44 +414,46 @@ async fn sweep(
     }
 }
 
-/// `run`'s linked pull requests, reading only those not in `known` and adding the merged and
-/// closed ones, and whether this read a merge for the first time. A closed one in `known` is read
-/// again when the others' merge would archive `thread` or remove its worktree now, since it may
-/// have reopened. None when one can't be read.
+/// `run`'s linked pull requests, newest first, reading only those not in `known`, and whether this
+/// read a merge for the first time. A closed one in `known` is read again when the others' merge
+/// would archive `thread` or remove its worktree now, since it may have reopened. None at the first
+/// one still open, without reading the rest, or when one can't be read.
 async fn read(
     daemon: &Daemon,
     thread: &Thread,
     run: &Run,
     known: &mut HashMap<String, Pull>,
 ) -> Option<(Vec<Pull>, bool)> {
-    let urls = &run.state.pull_requests;
     let mut pulls = Vec::new();
     let mut fresh = false;
     let mut stale = Vec::new();
-    for (index, url) in urls.iter().enumerate() {
+    for url in run.state.pull_requests.iter().rev() {
         let pull = match known.get(url) {
             Some(pull) => {
                 if pull.state == PrState::Closed {
-                    stale.push(index);
+                    stale.push((pulls.len(), url));
                 }
                 pull.clone()
             }
             None => live(daemon, run, url, known, &mut fresh).await?,
         };
+        if !matches!(pull.state, PrState::Merged | PrState::Closed) {
+            return None;
+        }
         pulls.push(pull);
     }
     let acts = fresh || (!thread.archived && merged_since(&pulls, last_activity(thread)));
     if merged(&pulls) && acts {
-        for index in stale {
-            known.remove(&urls[index]);
-            pulls[index] = live(daemon, run, &urls[index], known, &mut fresh).await?;
+        for (index, url) in stale {
+            known.remove(url);
+            pulls[index] = live(daemon, run, url, known, &mut fresh).await?;
         }
     }
     Some((pulls, fresh))
 }
 
-/// Pull request `url` read from GitHub, added to `known` when merged or closed, with `fresh` set
-/// when merged. None when it can't be read.
+/// Pull request `url` read from GitHub and added to `known`, with `fresh` set when merged. None
+/// when it can't be read.
 async fn live(
     daemon: &Daemon,
     run: &Run,
@@ -456,10 +463,8 @@ async fn live(
 ) -> Option<Pull> {
     match read_one(daemon, url).await {
         Ok(pull) => {
-            if matches!(pull.state, PrState::Merged | PrState::Closed) {
-                *fresh |= pull.state == PrState::Merged;
-                known.insert(url.to_owned(), pull.clone());
-            }
+            *fresh |= pull.state == PrState::Merged;
+            known.insert(url.to_owned(), pull.clone());
             Some(pull)
         }
         Err(error) => {
@@ -535,10 +540,12 @@ fn last_activity(thread: &Thread) -> Timestamp {
         })
 }
 
-/// The branch to delete with `run`'s `worktree`, when the worktree can go: it is on its own branch
-/// and holds nothing the merged `pulls` don't, nor anything the host's `worktreeKeep` keeps.
+/// The branch to delete with `thread`'s `worktree`, when the worktree can go: it is on its own
+/// branch and holds nothing the merged `pulls` don't, nor anything the host's `worktreeKeep` keeps,
+/// and `thread` and its `run` are still as the sweep judged them.
 async fn removable(
     daemon: &Daemon,
+    thread: &Thread,
     run: &Run,
     worktree: &Worktree,
     pulls: &[Pull],
@@ -571,18 +578,27 @@ async fn removable(
         info!(run = %run.id, "kept a merged worktree that has work its pull request doesn't");
         return None;
     };
-    // ponytail: rechecks the run is idle right before removing, which narrows but doesn't close
-    // the window for a message sent mid-sweep; route through the run's actor if that ever bites.
-    still_idle(daemon, run.id).await.then_some(branch)
+    // ponytail: rechecks right before removing, which narrows but doesn't close the window for a
+    // message sent mid-sweep; route through the run's actor if that ever bites.
+    still_judged(daemon, thread, run).await.then_some(branch)
 }
 
-/// Whether run `id` is idle now, read again from the store.
-async fn still_idle(daemon: &Daemon, id: Uuid) -> bool {
+/// Whether the sweep's judgement of `thread` and its `run` still holds, read again from the store,
+/// since reading many pull requests from GitHub can take minutes: the run is idle and links the
+/// same ones, the thread is archived or settled and the user hasn't brought it back since, and no
+/// other thread works in its worktree (0063).
+async fn still_judged(daemon: &Daemon, thread: &Thread, run: &Run) -> bool {
+    let (id, links) = (run.id, run.state.pull_requests.clone());
+    let activity = last_activity(thread);
     store(daemon, move |db| {
-        Ok(db
-            .get_run(id)
-            .map_err(|e| store_error(&e))?
-            .is_some_and(|run| idle(&run)))
+        let run = db.get_run(id).map_err(|e| store_error(&e))?;
+        let thread = db.get_thread(id).map_err(|e| store_error(&e))?;
+        let users = db.shared_users(id).map_err(|e| store_error(&e))?;
+        Ok(users.is_empty()
+            && run.is_some_and(|run| idle(&run) && run.state.pull_requests == links)
+            && thread.is_some_and(|thread| {
+                (thread.archived || thread.settled) && last_activity(&thread) == activity
+            }))
     })
     .await
     .unwrap_or(false)
@@ -647,12 +663,17 @@ fn branch_to_delete(pulls: &[Pull], stored: &str, current: Option<&str>) -> Opti
 #[cfg(test)]
 mod tests {
 
+    use std::time::Duration;
+
     use jiff::Timestamp;
     use parallax_protocol::PrState;
-    use parallax_store::{Thread, ThreadFields};
+    use parallax_store::{Lineage, RunState, Thread, ThreadFields};
     use uuid::Uuid;
 
-    use super::{Pull, branch_to_delete, last_activity, merged_since};
+    use super::{Pull, branch_to_delete, last_activity, merged_since, still_judged};
+    use crate::agents::tests::run_fields;
+    use crate::agents::{convert, store, store_error};
+    use crate::server::Daemon;
 
     fn pull(state: PrState, commits: &[&str]) -> Pull {
         Pull {
@@ -726,6 +747,80 @@ mod tests {
         // Unarchiving after the merge still keeps it out.
         thread.unarchived_at = Some(at("2026-10-27T21:00:00Z"));
         assert!(!merged_since(&pulls, last_activity(&thread)));
+    }
+
+    /// A thread that links a new pull request, gets another thread in its worktree, or is brought
+    /// back while the sweep reads its pull requests keeps its worktree.
+    #[tokio::test]
+    async fn a_thread_changed_mid_sweep_keeps_its_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        let id = Uuid::now_v7();
+        let one = RunState {
+            status: convert::COMPLETED.to_owned(),
+            pull_requests: vec!["https://github.com/me/app/pull/1".to_owned()],
+            ..RunState::default()
+        };
+        let mut two = one.clone();
+        two.pull_requests
+            .push("https://github.com/me/app/pull/2".to_owned());
+        let first = one.clone();
+        let (thread, run) = store(&daemon, move |db| {
+            let repo = Uuid::now_v7();
+            let fields = ThreadFields::default();
+            db.create_thread_run(id, repo, &run_fields(repo), &first, None, &fields)
+                .map_err(|e| store_error(&e))?;
+            // Creating a run doesn't save its links.
+            let run = db.update_run(id, &first).map_err(|e| store_error(&e))?;
+            let thread = db
+                .set_thread_archived(id, true)
+                .map_err(|e| store_error(&e))?;
+            Ok((thread, run))
+        })
+        .await
+        .unwrap();
+
+        // As judged, with another link, then with only the judged one again.
+        assert!(still_judged(&daemon, &thread, &run).await);
+        for (state, holds) in [(two, false), (one, true)] {
+            store(&daemon, move |db| {
+                db.update_run(id, &state).map_err(|e| store_error(&e))
+            })
+            .await
+            .unwrap();
+            assert_eq!(still_judged(&daemon, &thread, &run).await, holds);
+        }
+
+        // While a task delegated into its worktree is there, and once it is gone.
+        let task = Uuid::now_v7();
+        store(&daemon, move |db| {
+            let lineage = Lineage {
+                relationship: Some("subagent".to_owned()),
+                workspace_of: Some(id),
+                payload: "{}".to_owned(),
+            };
+            db.create_run(task, &run_fields(Uuid::now_v7()), &RunState::default())
+                .and_then(|_| db.put_lineage(task, &lineage))
+                .map_err(|e| store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert!(!still_judged(&daemon, &thread, &run).await);
+        store(&daemon, move |db| {
+            db.delete_lineage(task).map_err(|e| store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert!(still_judged(&daemon, &thread, &run).await);
+
+        // Unarchived.
+        store(&daemon, move |db| {
+            db.set_thread_archived(id, false)
+                .map_err(|e| store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert!(!still_judged(&daemon, &thread, &run).await);
     }
 
     /// The rules sweep against real worktrees of a real repository, with a real `git`, as

@@ -21,6 +21,8 @@
 //! [`merge_when_ready`], `pr/mergeWhenReady` (PLX-1022), records a merge in a watch. Each pass
 //! that finds the pull request ready by [`blockers`] reads it again fresh and merges it, pinned to
 //! that read's head, through `crate::pr_write`'s queue, then wakes the run and ends the watch.
+//! While GitHub hasn't worked out whether it can merge, as after a merge moved its base, the pass
+//! reads it again in a few seconds ([`Rechecks`], PLX-1888), unless its head is new to the watch.
 //!
 //! A watch ends when its pull request merges or closes, when its thread settles or is archived
 //! unless it is an orchestrator's, which the news brings back (0093), after [`WAKE_LIMIT`] comment-only wakes in a row, or after [`READ_FAILURE_LIMIT`] failed reads
@@ -55,6 +57,21 @@ use crate::worktree::PrError;
 /// Time between passes. Checks take minutes, so a faster pass mostly spends the user's GitHub
 /// rate limit.
 const SWEEP: Duration = Duration::from_mins(2);
+
+/// Time before a pass reads a pull request again while GitHub works out whether it can merge, and
+/// how often it does. GitHub took 3 to 7 s after the merges watched for PLX-1888.
+const RECHECK: Duration = Duration::from_secs(3);
+const RECHECKS: u32 = 3;
+
+/// The most [`RECHECK`]s in one sweep, 30 s, so a long queue doesn't hold up the other watches.
+const SWEEP_RECHECKS: u32 = 10;
+
+/// Passes in a row that hold back the news that checks passed while GitHub is undecided.
+const HOLDS: u32 = 3;
+
+/// Merges in a row GitHub refuses because the base moved before the agent is told and plxd stops
+/// trying.
+const REFUSALS: u32 = 3;
 
 /// How long a read of a pull request serves every later read of it.
 const SHARE: Duration = Duration::from_secs(30);
@@ -239,6 +256,12 @@ struct Watch {
     /// The merge `merge_when_ready` asked for, until plxd makes it or GitHub refuses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merge: Option<PrMergeMethod>,
+    /// Passes in a row that held back the news that this head's checks passed, up to [`HOLDS`].
+    #[serde(default)]
+    held: u32,
+    /// Merges of this head GitHub refused in a row because the base moved, up to [`REFUSALS`].
+    #[serde(default)]
+    refusals: u32,
 }
 
 impl Watch {
@@ -254,6 +277,8 @@ impl Watch {
             conflicting: false,
             wakes: 0,
             merge: None,
+            held: 0,
+            refusals: 0,
         }
     }
 }
@@ -475,30 +500,89 @@ fn blockers(url: &str, detail: &Detail) -> Vec<String> {
     reasons
 }
 
+/// Whether all that may hold `detail`'s merge is that GitHub is still working out whether it can
+/// merge. A merge state beside an `UNKNOWN` `mergeable` isn't trusted either.
+fn undecided(url: &str, detail: &Detail) -> bool {
+    if detail.mergeable != "UNKNOWN" && detail.merge_state != "UNKNOWN" {
+        return false;
+    }
+    let mut decided = detail.clone();
+    if decided.mergeable == "UNKNOWN" {
+        "MERGEABLE".clone_into(&mut decided.mergeable);
+    }
+    "CLEAN".clone_into(&mut decided.merge_state);
+    blockers(url, &decided).is_empty()
+}
+
+/// A sweep's waits for GitHub to work out whether a pull request can merge.
+struct Rechecks<'a> {
+    /// Ends a wait at once.
+    stop: &'a CancellationToken,
+    /// Waits left in the sweep. None are once a pull request was still undecided after
+    /// [`RECHECKS`] reads, since GitHub is slow then.
+    left: u32,
+}
+
+impl<'a> Rechecks<'a> {
+    fn new(stop: &'a CancellationToken) -> Self {
+        Self {
+            stop,
+            left: SWEEP_RECHECKS,
+        }
+    }
+
+    /// Waits [`RECHECK`] and says to read an undecided pull request again, or says not to.
+    /// `tries` counts that pull request's waits.
+    async fn wait(&mut self, tries: &mut u32) -> bool {
+        if *tries == RECHECKS {
+            self.left = 0;
+        }
+        if self.left == 0 {
+            return false;
+        }
+        self.left -= 1;
+        *tries += 1;
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => false,
+            () = tokio::time::sleep(RECHECK) => true,
+        }
+    }
+}
+
 /// What a pass did about a watch's merge.
 #[derive(Debug, PartialEq, Eq)]
 enum Merging {
     /// It isn't ready, for these reasons.
     Waiting(Vec<String>),
+    /// GitHub is still working out whether it can merge, and nothing else holds it.
+    Deciding,
     /// Merged at this head.
     Merged(String),
     /// Added to the base's merge queue at this head.
     Queued(String),
     /// Someone merged it already, such as another run's `merge_when_ready`.
     AlreadyMerged,
-    /// Not this pass: a rate limit, a busy queue, a failed read, or a head that moved.
+    /// Not this pass: a rate limit, a busy queue, a failed read, a head that moved, or a watch
+    /// that ended or changed since the pass read it.
     Later,
+    /// GitHub refused it, saying this, because the base moved.
+    BaseMoved(String),
     /// GitHub refused it, saying this.
     Refused(String),
 }
 
 /// Merges a pull request `shared`, a read that may be shared, shows ready by [`blockers`], once a
 /// fresh read by `fetch` agrees, with `merge` pinned to the fresh read's head. A shared read can
-/// predate a push, so only a read made for this merge decides it. A merge that ran out of time
-/// may have gone through, so another fresh read tells.
+/// predate a push, so only a read made for this merge decides it. While either read is
+/// [`undecided`], it reads again as `rechecks` allows, but only for `known`, the head an earlier
+/// pass saw: just after a push, checks that haven't started yet aren't listed. A merge that ran
+/// out of time may have gone through, so another fresh read tells.
 async fn try_merge<Fetch, Merge>(
     url: &str,
     shared: &Detail,
+    known: Option<&str>,
+    rechecks: &mut Rechecks<'_>,
     fetch: impl Fn() -> Fetch,
     merge: impl FnOnce(String) -> Merge,
 ) -> Merging
@@ -506,12 +590,36 @@ where
     Fetch: Future<Output = Result<Detail, PrError>>,
     Merge: Future<Output = Result<(), Refusal>>,
 {
-    let reasons = blockers(url, shared);
-    if !reasons.is_empty() {
-        return Merging::Waiting(reasons);
+    let is_new = |detail: &Detail| known.is_none() || detail.head_sha.as_deref() != known;
+    let mut deciding = undecided(url, shared);
+    if deciding {
+        if is_new(shared) {
+            return Merging::Deciding;
+        }
+    } else {
+        let reasons = blockers(url, shared);
+        if !reasons.is_empty() {
+            return Merging::Waiting(reasons);
+        }
     }
-    let Ok(fresh) = fetch().await else {
-        return Merging::Later;
+    let mut tries = 0;
+    let fresh = loop {
+        if deciding && !rechecks.wait(&mut tries).await {
+            return Merging::Deciding;
+        }
+        let fresh = match fetch().await {
+            Ok(fresh) => fresh,
+            Err(_) if deciding => return Merging::Deciding,
+            Err(_) => return Merging::Later,
+        };
+        let again = undecided(url, &fresh);
+        deciding |= again;
+        if deciding && is_new(&fresh) {
+            return Merging::Deciding;
+        }
+        if !again {
+            break fresh;
+        }
     };
     if fresh.state == "MERGED" {
         return Merging::AlreadyMerged;
@@ -526,6 +634,10 @@ where
         Err(Refusal::Later(why)) => {
             info!(%url, %why, "merging again next pass");
             Merging::Later
+        }
+        Err(Refusal::BaseMoved(why)) => {
+            info!(%url, %why, "the base moved; merging again next pass");
+            Merging::BaseMoved(why)
         }
         Err(Refusal::Unsure(why)) => match fetch().await {
             Ok(after) if after.state == "MERGED" => Merging::Merged(head),
@@ -857,7 +969,7 @@ pub(crate) async fn run(daemon: Arc<Daemon>, stop: CancellationToken) {
         }
         tokio::select! {
             () = stop.cancelled() => return,
-            () = tokio::time::sleep(SWEEP) => sweep(&daemon).await,
+            () = tokio::time::sleep(SWEEP) => sweep(&daemon, &stop).await,
         }
     }
 }
@@ -885,8 +997,8 @@ fn watch_ended(db: &Store, run: Uuid) -> Result<bool, ErrorObject> {
             .is_some_and(|thread| thread.settled || thread.archived))
 }
 
-/// One pass over every watched pull request.
-async fn sweep(daemon: &Daemon) {
+/// One pass over every watched pull request. `stop` ends its waits.
+async fn sweep(daemon: &Daemon, stop: &CancellationToken) {
     let found = daemon
         .reader
         .run(&CancellationToken::new(), |db| {
@@ -913,6 +1025,7 @@ async fn sweep(daemon: &Daemon) {
         .pr_watches
         .failures()
         .retain(|url, _| found.contains_key(url));
+    let mut rechecks = Rechecks::new(stop);
     for (url, targets) in found {
         let (ended, targets): (Vec<_>, Vec<_>) =
             targets.into_iter().partition(|target| target.ended);
@@ -920,13 +1033,13 @@ async fn sweep(daemon: &Daemon) {
             record(daemon, &url, &target, None, None, "settled").await;
         }
         if !targets.is_empty() {
-            pass(daemon, &url, &targets).await;
+            pass(daemon, &url, &targets, &mut rechecks).await;
         }
     }
 }
 
 /// Reads `url` once for `targets`, and records what each should hear.
-async fn pass(daemon: &Daemon, url: &str, targets: &[Target]) {
+async fn pass(daemon: &Daemon, url: &str, targets: &[Target], rechecks: &mut Rechecks<'_>) {
     let detail = match read(daemon, url, false).await {
         Ok(detail) => detail,
         Err(error) if error.to_string().to_lowercase().contains("rate limit") => {
@@ -983,7 +1096,8 @@ async fn pass(daemon: &Daemon, url: &str, targets: &[Target]) {
     for target in targets {
         let mut report = evaluate(&target.watch, &detail);
         if let Some(method) = target.watch.merge
-            && let Some(text) = merge_step(daemon, url, &detail, method, &mut report).await
+            && let Some(text) =
+                merge_step(daemon, url, &detail, target, method, rechecks, &mut report).await
         {
             record(daemon, url, target, None, Some(text), "merged").await;
             continue;
@@ -999,20 +1113,45 @@ async fn pass(daemon: &Daemon, url: &str, targets: &[Target]) {
     }
 }
 
-/// Acts on a watch's merge with `method` after a pass read `detail`: adds what became of it to
-/// `report`, or returns the wake that ends the watch once the pull request is merged.
+/// Acts on `target`'s merge with `method` after a pass read `detail`, and tells what became of it
+/// as [`merge_news`] does.
 async fn merge_step(
     daemon: &Daemon,
     url: &str,
     detail: &Detail,
+    target: &Target,
     method: PrMergeMethod,
+    rechecks: &mut Rechecks<'_>,
     report: &mut Report,
 ) -> Option<String> {
     let gh = daemon.agents.worktrees();
-    let merge = |head: String| async move { crate::pr_write::merge(gh, url, method, &head).await };
+    let merge = |head: String| async move {
+        if !still_asked(daemon, url, target).await {
+            return Err(Refusal::Later("its watch ended or changed".to_owned()));
+        }
+        crate::pr_write::merge(gh, url, method, &head).await
+    };
+    let known = target.watch.head_sha.as_deref();
+    let fresh = || fetch(daemon, url, false);
+    let outcome = try_merge(url, detail, known, rechecks, fresh, merge).await;
+    merge_news(url, detail, method, outcome, report)
+}
+
+/// Adds `outcome`, what became of a watch's merge with `method`, to `report`, or returns the wake
+/// that ends the watch once the pull request is merged.
+fn merge_news(
+    url: &str,
+    detail: &Detail,
+    method: PrMergeMethod,
+    outcome: Merging,
+    report: &mut Report,
+) -> Option<String> {
     let how = format!("{method:?}").to_lowercase();
     let short = |head: &str| head[..head.len().min(7)].to_owned();
-    match try_merge(url, detail, || fetch(daemon, url, false), merge).await {
+    // Each count goes on only through the outcomes below that keep it.
+    let waited = std::mem::take(&mut report.next.held);
+    let refusals = std::mem::take(&mut report.next.refusals);
+    match outcome {
         Merging::Merged(head) => {
             return Some(format!(
                 "Parallax merged pull request {url} ({how}) at {}, as merge_when_ready asked, \
@@ -1042,15 +1181,82 @@ async fn merge_step(
                  fixed."
             )));
         }
-        Merging::Waiting(reasons) if !report.changes.is_empty() => {
+        // A refused merge was only logged, so what holds the next one is told even alone.
+        Merging::Waiting(reasons) if !report.changes.is_empty() || refusals > 0 => {
             report.changes.push(Change::Merge(format!(
                 "Parallax merges it ({how}) once it is ready, which it isn't yet: {}.",
                 reasons.join("; ")
             )));
         }
-        Merging::Waiting(_) | Merging::Later => {}
+        Merging::BaseMoved(why) if refusals + 1 >= REFUSALS => {
+            report.next.merge = None;
+            report.changes.push(Change::Merge(format!(
+                "Parallax could not merge it: GitHub refused {REFUSALS} times in a row, last \
+                 with {why:?}. Call merge_when_ready to try again."
+            )));
+        }
+        Merging::BaseMoved(_) => {
+            report.next.refusals = refusals + 1;
+            hold_passed(report);
+        }
+        Merging::Deciding => {
+            report.next.refusals = refusals;
+            if waited < HOLDS {
+                if hold_passed(report) {
+                    report.next.held = waited + 1;
+                }
+            } else if !report.changes.is_empty() {
+                report.changes.push(Change::Merge(format!(
+                    "Parallax merges it ({how}) once GitHub has worked out whether it can merge."
+                )));
+            }
+        }
+        Merging::Later => report.next.refusals = refusals,
+        Merging::Waiting(_) => {}
     }
     None
+}
+
+/// Whether `target`'s watch is still on, its thread hasn't settled or been archived, and it asks
+/// for the same merge. Read just before merging,
+/// since a pass can take minutes and an unwatch during it wins.
+async fn still_asked(daemon: &Daemon, url: &str, target: &Target) -> bool {
+    let (run, key) = (target.run, url.to_owned());
+    let current = daemon
+        .reader
+        .run(&CancellationToken::new(), move |db| {
+            if watch_ended(db, run)? {
+                return Ok(None);
+            }
+            db.pr_watch(run, &key).map_err(|e| store_error(&e))
+        })
+        .await;
+    match current {
+        Ok(payload) => payload
+            .and_then(|payload| serde_json::from_str::<Watch>(&payload).ok())
+            .is_some_and(|watch| {
+                watch.started_at == target.watch.started_at && watch.merge == target.watch.merge
+            }),
+        Err(error) => {
+            warn!(%run, %url, error = %error.message, "could not read a watch before merging");
+            false
+        }
+    }
+}
+
+/// Takes the news that checks passed out of `report`, so a later pass tells it with what came of
+/// the merge. Says whether there was any.
+fn hold_passed(report: &mut Report) -> bool {
+    let told = report.changes.len();
+    report
+        .changes
+        .retain(|change| !matches!(change, Change::ChecksPassed { .. }));
+    let held = report.changes.len() < told;
+    if held {
+        report.next.passed = false;
+        report.next.passed_checks.clear();
+    }
+    held
 }
 
 /// Records `target`'s next watch, or ends it with `None`, and wakes its run with `text`, in its
@@ -1180,6 +1386,8 @@ fn evaluate(watch: &Watch, detail: &Detail) -> Report {
             conflicting,
             wakes,
             merge: watch.merge,
+            held: if head_moved { 0 } else { watch.held },
+            refusals: if head_moved { 0 } else { watch.refusals },
         },
         exhausted: comments_only && wakes >= WAKE_LIMIT,
     }
