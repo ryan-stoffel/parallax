@@ -21,6 +21,7 @@ pub mod app_server;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -31,7 +32,7 @@ use super::commands::{self, CommandsProbe};
 use super::event::FailureKind;
 use super::limits::{self, LimitsProbe};
 use super::namer::{self, NameProbe};
-use super::process::{Launcher, Process};
+use super::process::{Environment, Launcher, Process};
 use super::{
     AgentEffort, AgentPermission, Backend, Capabilities, ImageMediaType, Overrides, PromptImage,
     Rewind, RunRequest, StartError, Started, check_argument,
@@ -119,6 +120,64 @@ impl CodexBackend {
 /// [`StartError::Unsupported`] for an effort this version doesn't know.
 pub fn effort_level(effort: AgentEffort) -> Result<&'static str, StartError> {
     super::effort_level(effort, "Codex has no such reasoning effort")
+}
+
+/// The arguments that keep `codex exec` from starting the user's MCP servers, for a CLI started with
+/// `env`: plugins off, and each server in its `config.toml` off by name, since
+/// `-c mcp_servers={}` stops none (codex-cli 0.180.0). A config that can't be read adds no names.
+fn no_servers(env: &Environment) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["-c".into(), "features.plugins=false".into()];
+    let config = config_home(env)
+        .and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok())
+        .unwrap_or_default();
+    for name in server_names(&config) {
+        args.extend([
+            "-c".into(),
+            format!("mcp_servers.{name}.enabled=false").into(),
+        ]);
+    }
+    args
+}
+
+/// The configuration folder of a Codex started with `env`: its `CODEX_HOME`, else `~/.codex`.
+fn config_home(env: &Environment) -> Option<PathBuf> {
+    let folder = |name: &str| {
+        env.get(name)
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    };
+    folder(CONFIG_DIR_ENV).or_else(|| {
+        // Windows' home folder doesn't come from `HOME`.
+        let home = if cfg!(windows) { None } else { folder("HOME") };
+        Some(home.or_else(std::env::home_dir)?.join(".codex"))
+    })
+}
+
+/// The MCP servers with a `[mcp_servers.NAME]` line in `config`, a `config.toml`. Codex refuses the
+/// whole call for a name it can't match, so a quoted or dotted name is left out, and so is a line
+/// inside a multi-line string.
+fn server_names(config: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut in_string = false;
+    for line in config.lines() {
+        let name = line
+            .trim_start()
+            .strip_prefix("[mcp_servers.")
+            .and_then(|rest| rest.split_once(']'))
+            .map(|(name, _)| name);
+        if let Some(name) = name
+            && !in_string
+            && !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            names.push(name);
+        }
+        let quotes = line.matches("\"\"\"").count() + line.matches("'''").count();
+        in_string ^= quotes % 2 == 1;
+    }
+    names
 }
 
 /// Writes `images` as files into a new folder in `dir` (plxd's data folder's `tmp/`), named by
@@ -265,7 +324,8 @@ impl Backend for CodexBackend {
 
     /// `codex exec` on this backend's login, ephemeral and read-only, answering in the shape of
     /// the schema in `dir` ([`namer::codex`]). The instance's arguments are `app-server`'s,
-    /// so it gets only its program and variables.
+    /// so it gets only its program and variables. The user's MCP servers stay off
+    /// (`no_servers`).
     fn namer(
         &self,
         dir: &Path,
@@ -286,6 +346,8 @@ impl Backend for CodexBackend {
             "--model".into(),
             model.into(),
         ];
+        let env = self.launcher.environment(&spec);
+        spec.args.extend(no_servers(&env));
         let parse = if schema.exists() {
             spec.args.extend(["--output-schema".into(), schema.into()]);
             namer::codex
