@@ -11,20 +11,25 @@ set -eu
 cd "$(dirname "$0")/../.."
 set -x
 
-# On a Mac the build compiles the Fn key add-on with xcrun. Xcode's xcrun starts Xcode's simulator
-# service first, which can keep a core busy for over a minute. The command line tools' doesn't
-# (PLX-1883). Set only for what compiles, so the app is tested with the Mac's own setting.
+# On a Mac the app has an add-on for the Fn key, compiled with xcrun. Xcode's xcrun starts Xcode's
+# simulator service first, which can keep a core busy for over a minute. The command line tools'
+# doesn't (PLX-1883). Set only for that compile, so the app is tested with the Mac's own setting.
 tools=/Library/Developer/CommandLineTools
 [ -d "$tools" ] || tools=
 
 install_packages() {
-  # On a fresh Mac runner the build waits 5 s for clang and AppKit's headers to come off the disk, to
-  # compile the Fn key add-on. Reading them once while pnpm installs gets that out of the way.
+  # That compile takes a fresh Mac runner 4 s and more, so it's done while pnpm installs. The package
+  # with its headers isn't there yet, but Node brings the same ones, and the add-on is the same with
+  # them, byte for byte (PLX-1905). If this fails, the add-on is compiled beside the build.
   if [ "$(uname)" = Darwin ]; then
-    echo '#import <AppKit/AppKit.h>' | env ${tools:+"DEVELOPER_DIR=$tools"} \
-      xcrun clang++ -x objective-c++ - -bundle -framework AppKit -o "$(mktemp)" &
+    env ${tools:+"DEVELOPER_DIR=$tools"} \
+      FN_KEY_HEADERS="$(node -p 'path.resolve(process.execPath, "../../include/node")')" \
+      node scripts/voice-assets.mjs fn-key &
   fi
-  pnpm install --frozen-lockfile
+  installed=0
+  pnpm install --frozen-lockfile || installed=$?
+  wait # Also after a failed install, so its second try doesn't compile at the same time.
+  return "$installed"
 }
 
 started=${RUNNER_TEMP:-}/e2e-install
@@ -56,15 +61,20 @@ fi
   ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron -e 0
 } &
 electron=$!
-# The two halves of the build script, side by side, which takes 1 to 3 s less (PLX-1905).
-node --run build:main &
+# What `pnpm build` does, side by side, which takes 1 to 3 s less (PLX-1905). Not with `node --run`,
+# here or for Playwright below: when a signal kills the script's program, Node 24 and 26 exit 0, so a
+# shard that ran out of memory would pass (PLX-1890).
+node_modules/.bin/vp pack &
 main=$!
-env ${tools:+"DEVELOPER_DIR=$tools"} node --run build:renderer
+env ${tools:+"DEVELOPER_DIR=$tools"} node scripts/voice-assets.mjs fn-key &
+fn_key=$!
+node_modules/.bin/vp build
 wait "$main"
+wait "$fn_key"
 wait "$electron" || node_modules/.bin/install-electron
 # Electron needs a display; a Linux runner has none.
 if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-  xvfb-run -a node --run e2e
+  xvfb-run -a node_modules/.bin/playwright test -c e2e
 else
-  node --run e2e
+  node_modules/.bin/playwright test -c e2e
 fi

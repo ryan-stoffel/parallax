@@ -3,7 +3,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
-import { prepareVoice } from "../scripts/voice-assets.mjs";
+import { prepareModel } from "../scripts/voice-assets.mjs";
 import { defineConfig, type Plugin } from "vite-plus";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -32,7 +32,7 @@ export default defineConfig({
   root,
   base: "./",
   plugins: [
-    { name: "parallax-voice-assets", buildStart: prepareVoice },
+    { name: "parallax-voice-assets", buildStart: prepareModel },
     react(),
     tailwindFromDesktop(),
   ],
