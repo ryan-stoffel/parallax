@@ -1,5 +1,13 @@
 import { t } from "i18next";
-import { ChevronLeft, Circle, CircleCheck, FileText, Folder, GitMerge } from "lucide-react";
+import {
+  ChevronLeft,
+  Circle,
+  CircleCheck,
+  Download,
+  FileText,
+  Folder,
+  GitMerge,
+} from "lucide-react";
 import { useEffect, useState, type SVGProps } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -7,11 +15,14 @@ import remarkGfm from "remark-gfm";
 import type { SubscribeParams } from "../preload/bridge";
 import type { ContextFile, ParallaxEvent } from "../protocol/generated/protocol";
 import { useConnectedNow } from "./ConnectionStatus";
+import { download, readSlices, retried, sizeOf } from "./documents";
 import { describeError } from "./errors";
 import { dayLabel, locale } from "./locale";
 import { clockOptions } from "./prefs";
 import { GitHubLogo } from "./logos";
 import { codeComponents, highlight } from "./AgentChat";
+import { Button } from "./ui/controls";
+import { Spinner } from "./ui/marks";
 
 /** The status board the orchestrator keeps, as `orchestrator.md` asks; the orchestrator tab shows it as its plan. */
 export const board = "notes.md";
@@ -167,6 +178,119 @@ function ContextDoc({
         content !== undefined && <ContextMarkdown text={content} components={components} />
       )}
     </article>
+  );
+}
+
+const isMarkdown = (path: string) => /\.(?:md|markdown)$/i.test(path);
+
+/**
+ * Whether `context/read` answers a context file as text. An artifact it never does, and one the
+ * user added (0111) only where it's short UTF-8, whatever its name, so those are read as bytes.
+ */
+const isNote = (path: string) => isMarkdown(path) && !/^(?:artifacts|files)\//.test(path);
+
+/** The most of a file that shows as text; a longer one is only to download. */
+const maxText = 512 * 1024;
+
+/** `bytes` as text, or undefined for a file that isn't, or is too long to show. */
+function textOf(bytes: Uint8Array): string | undefined {
+  if (bytes.length > maxText) return undefined;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return text.includes("\0") ? undefined : text;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A context file that may be of any type, such as a CSV or an image: its text, Markdown with
+ * `components`, or a way to download it.
+ */
+function OtherFile({
+  hostId,
+  orchestrator,
+  file,
+  components,
+}: {
+  hostId: string;
+  orchestrator: string;
+  file: ContextFile;
+  components: Components;
+}) {
+  const [read, setRead] = useState<{ bytes: Uint8Array } | { error: string }>();
+  // A long file is read only to download it.
+  const small = file.size <= maxText;
+  const load = () =>
+    readSlices(hostId, async (at) => {
+      const answer = await retried(hostId, () =>
+        window.parallax.request(hostId, "context/readBytes", {
+          project: orchestrator,
+          path: file.path,
+          ...at,
+        }),
+      );
+      if ("error" in answer) throw new Error(describeError(answer.error));
+      return { data: answer.result.content, size: answer.result.file.size };
+    }).then(
+      (bytes) => ({ bytes }),
+      (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
+    );
+  useEffect(() => {
+    if (!small) return;
+    let stopped = false;
+    void load().then((next) => !stopped && setRead(next));
+    return () => {
+      stopped = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a changed file is a new `file`.
+  }, [hostId, orchestrator, file, small]);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    const got = read && "bytes" in read ? read : await load();
+    setSaving(false);
+    if ("bytes" in got) download(file.path.split("/").at(-1)!, got.bytes);
+    else setRead(got);
+  };
+  if (small && !read) return <Spinner label={t("Opening…")} className="mx-auto mt-10" />;
+  const text = read && "bytes" in read ? textOf(read.bytes) : undefined;
+  if (text !== undefined && isMarkdown(file.path))
+    return (
+      <article
+        aria-label={file.path}
+        className="context-doc min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-4"
+      >
+        <ContextMarkdown text={text} components={components} />
+      </article>
+    );
+  if (text !== undefined)
+    return (
+      <pre
+        aria-label={file.path}
+        className="min-h-0 flex-1 overflow-auto px-4 pt-2 pb-4 font-mono text-meta wrap-anywhere whitespace-pre-wrap select-text"
+      >
+        {text}
+      </pre>
+    );
+  return (
+    <div className="flex flex-col items-start gap-3 px-4 pt-3">
+      {read && "error" in read ? (
+        <p role="alert" className="text-body text-danger">
+          {read.error}
+        </p>
+      ) : (
+        <p className="text-body text-muted-foreground">
+          {t("{{size}}. Parallax can't show this kind of file, but you can download it.", {
+            size: sizeOf(file.size),
+          })}
+        </p>
+      )}
+      <Button size="sm" variant="outline" disabled={saving} onClick={() => void save()}>
+        {saving ? <Spinner size="sm" /> : <Download aria-hidden />}
+        {t("Download")}
+      </Button>
+    </div>
   );
 }
 
@@ -380,6 +504,7 @@ export function ContextReader({
   onOpen: (path: string) => void;
   onBack: () => void;
 }) {
+  const Reader = isNote(file.path) ? ContextDoc : OtherFile;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <button
@@ -390,7 +515,7 @@ export function ContextReader({
         <ChevronLeft aria-hidden className="size-4 shrink-0" />
         <span className="truncate">{file.path}</span>
       </button>
-      <ContextDoc
+      <Reader
         key={file.path}
         hostId={hostId}
         orchestrator={orchestrator}

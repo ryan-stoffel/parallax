@@ -268,15 +268,23 @@ test("creates an orchestrator on a repository it adds, and opens it (PLX-166)", 
   await page.locator("#sidebar").getByRole("button", { name: "New thread", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "New thread in" });
   await picker.locator("fieldset label", { hasText: "Orchestrator" }).click();
-  await picker.getByRole("option", { name: /^New orchestrator thread/ }).click();
-  const dialog = page.getByRole("dialog", { name: "New project" });
+  const dialog = page.getByRole("dialog", { name: "New orchestrator thread" });
+  await dialog.getByLabel("What do you want to work on?").fill("Keep the ember lit");
   await dialog.getByRole("button", { name: /^Workspace/ }).click();
   await page.getByRole("menuitem", { name: "Choose folder…" }).click();
-  // The palette's folder step, opened on the repository itself, adds it.
-  await dialog.getByRole("combobox", { name: "Folder" }).fill(repo + path.sep);
-  await dialog.getByRole("button", { name: /^Add/ }).click();
+  // The add palette opens over it, at its folder step. Opened on the repository itself, it adds it.
+  const palette = page.getByRole("dialog", { name: "New project" });
+  await palette.getByRole("combobox", { name: "Folder" }).fill(repo + path.sep);
+  await palette.getByRole("button", { name: /^Add/ }).click();
+  await expect(palette).toBeHidden();
   await expect(dialog.getByRole("button", { name: /^Workspace: ember on / })).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("ember");
+  const chooser = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "Add context" }).click();
+  await page.getByRole("menuitem", { name: "Add files…" }).click();
+  await (
+    await chooser
+  ).setFiles({ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("Tinder first") });
   await dialog.getByRole("button", { name: "Create orchestrator" }).click();
 
   await expect(dialog).toBeHidden();

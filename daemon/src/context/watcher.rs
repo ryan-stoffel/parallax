@@ -79,9 +79,12 @@ fn observe(daemon: &Daemon, context_root: &Path, path: &Path) {
     let Some((project, name)) = relative_file(context_root, path) else {
         return;
     };
-    // plxd copies artifacts in itself and reports them then; reading one here to hash it could
-    // mean reading hundreds of MiB.
-    if validate_relative_path(&name).is_err() || name.starts_with("artifacts/") {
+    // plxd copies artifacts and the user's files in itself and reports them then; reading one here
+    // to hash it could mean reading hundreds of MiB.
+    if validate_relative_path(&name).is_err()
+        || name.starts_with("artifacts/")
+        || name.starts_with(super::FILES)
+    {
         return;
     }
     let metadata = match std::fs::symlink_metadata(path) {

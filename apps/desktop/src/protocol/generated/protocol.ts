@@ -246,6 +246,16 @@ export type ParallaxRequests = {
 	 */
 	"context/saveArtifact": { params: ContextSaveArtifactParams, result: ContextWriteResult },
 	/**
+	 * `context/addFile`: copies a file uploaded with `host/upload` into an orchestrator's
+	 * `files/`, for its agents to read. Behind `orchestratorFiles`.
+	 */
+	"context/addFile": { params: ContextAddFileParams, result: ContextWriteResult },
+	/**
+	 * `context/removeFile`: deletes one of those files, and lists what is left. Behind
+	 * `orchestratorFiles`.
+	 */
+	"context/removeFile": { params: ContextRemoveFileParams, result: ContextListResult },
+	/**
 	 * `agent/start`: starts a worker in its own worktree of the project's repository, with
 	 * the worker sandbox (0013) and the shared context folder, idempotent on its
 	 * client-generated run id. Gated on the `agents` capability, like every `agent/*`
@@ -1332,6 +1342,8 @@ export const REQUEST_METHODS = [
 	"context/write",
 	"context/readBytes",
 	"context/saveArtifact",
+	"context/addFile",
+	"context/removeFile",
 	"agent/start",
 	"agent/send",
 	"agent/cancel",
@@ -3706,6 +3718,45 @@ export type ContextSaveArtifactParams = {
 	runId: RunId,
 	/**
 	 * The file's path in the child's working folder, as `agent/file` takes it.
+	 */
+	path: string,
+};
+
+/**
+ * Params of `context/addFile`, behind `orchestratorFiles` (0111): copies a file the user uploaded
+ * with `host/upload` into an orchestrator's `files/`, replacing one already at that path, so a
+ * retry changes nothing. The orchestrator and every child it starts are told the files are there.
+ * Fails with `invalidParams` for a path that wasn't uploaded, and `contextTooLarge` when the
+ * orchestrator has no room for it.
+ */
+export type ContextAddFileParams = {
+	/**
+	 * The orchestrator to add it to.
+	 */
+	project: ScopeId,
+	/**
+	 * The uploaded file's path, as `host/upload` returned it.
+	 */
+	upload: string,
+	/**
+	 * Its path under `files/`: its name, after its folders when the user added a folder, such as
+	 * `design/spec.pdf`. No part of it may be hidden.
+	 */
+	path: string,
+};
+
+/**
+ * Params of `context/removeFile`, behind `orchestratorFiles` (0111): deletes a file the user added
+ * to an orchestrator. Succeeds when it's already gone, and fails with `invalidParams` for a path
+ * outside `files/`.
+ */
+export type ContextRemoveFileParams = {
+	/**
+	 * The file's orchestrator.
+	 */
+	project: ScopeId,
+	/**
+	 * The file's path, as `context/list` gives it, such as `files/design/spec.pdf`.
 	 */
 	path: string,
 };

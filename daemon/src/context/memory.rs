@@ -237,17 +237,19 @@ pub(crate) const INDEX_BYTES: usize = 8 * 1024;
 /// Room kept under [`INDEX_BYTES`] for the note that ends an index over the cap.
 const NOTE_BYTES: usize = 160;
 
-/// What an orchestrator's child starts with (0044): the brief, and the memory index. `over` says
-/// the index left entries out, which the orchestrator's next wake-up asks it to fix.
+/// What an orchestrator's child starts with (0044): the brief, the files the user added (0111), as
+/// [`files`] lists them, and the memory index. `over` says the index left entries out, which the
+/// orchestrator's next wake-up asks it to fix.
 #[derive(Debug, Default)]
 pub(crate) struct Start {
     pub brief: Option<String>,
+    pub files: String,
     pub index: String,
     pub over: bool,
 }
 
 /// Reads Orchestrator `project`'s brief and builds its memory index from the You, Repo, and
-/// Orchestrator folders. Repo is left out when no repo entry has the orchestrator's repository. A
+/// Orchestrator folders, and lists its files. Repo is left out when no repo entry has the orchestrator's repository. A
 /// file that can't be read is left out too.
 pub(crate) async fn start(daemon: &Daemon, project: ScopeId) -> Result<Start, ErrorObject> {
     let (repo_path, repos) = daemon
@@ -273,10 +275,46 @@ pub(crate) async fn start(daemon: &Daemon, project: ScopeId) -> Result<Start, Er
         scopes.extend(repo_dir.as_deref().map(|dir| ("repo", dir)));
         scopes.push(("orchestrator", project_dir.as_path()));
         let (index, over) = index(&scopes);
-        Start { brief, index, over }
+        Start {
+            brief,
+            files: files(&project_dir),
+            index,
+            over,
+        }
     })
     .await;
     Ok(built.unwrap_or_default())
+}
+
+/// How many of the user's files [`files`] names.
+const MAX_FILES_LISTED: usize = 50;
+
+/// The files the user added to the orchestrator whose context folder is `dir` (0111), named where
+/// an agent can open them: one line each, then how many more there are. Empty with none.
+fn files(dir: &Path) -> String {
+    let folder = dir.join(super::FILES);
+    let listed = super::list_files(dir).unwrap_or_default();
+    let names: Vec<&str> = listed
+        .iter()
+        .filter_map(|(path, _)| path.strip_prefix(super::FILES))
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    let mut text = format!(
+        "The user added these files to the orchestrator, in {}. Read the ones that bear on the \
+         work:\n",
+        folder.display()
+    );
+    for name in names.iter().take(MAX_FILES_LISTED) {
+        text.push_str("- ");
+        text.push_str(name);
+        text.push('\n');
+    }
+    if let Some(more) = names.len().checked_sub(MAX_FILES_LISTED).filter(|n| *n > 0) {
+        let _ = writeln!(text, "- and {more} more");
+    }
+    text
 }
 
 /// The context folder of the repo entry whose repository is at `repo_path`, if one has it. Repo
@@ -401,7 +439,7 @@ mod tests {
 
     use std::path::Path;
 
-    use super::{index, render};
+    use super::{MAX_FILES_LISTED, files, index, render};
 
     /// Writes an entry titled `title` at `path` in `dir`.
     fn entry(dir: &Path, path: &str, title: &str) {
@@ -409,6 +447,20 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let text = render(MemoryKind::Decision, title, "s", "d", "w", &[], "Body.");
         std::fs::write(file, text).unwrap();
+    }
+
+    #[test]
+    fn a_long_list_of_files_is_counted_after_the_first() {
+        let project = tempfile::tempdir().unwrap();
+        assert_eq!(files(project.path()), "");
+        let folder = project.path().join("files");
+        std::fs::create_dir_all(&folder).unwrap();
+        for i in 0..MAX_FILES_LISTED + 2 {
+            std::fs::write(folder.join(format!("{i:03}.png")), "").unwrap();
+        }
+        let text = files(project.path());
+        assert_eq!(text.lines().count(), MAX_FILES_LISTED + 2, "{text}");
+        assert!(text.ends_with("- 049.png\n- and 2 more\n"), "{text}");
     }
 
     #[test]

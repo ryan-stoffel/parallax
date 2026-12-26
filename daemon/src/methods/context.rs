@@ -1,5 +1,6 @@
 //! `context/list`, `context/read`, and `context/write` (0005, #155), and behind
-//! `orchestratorArtifacts`, `context/readBytes` and `context/saveArtifact` (PLX-941).
+//! `orchestratorArtifacts`, `context/readBytes` and `context/saveArtifact` (PLX-941), and behind
+//! `orchestratorFiles`, `context/addFile` and `context/removeFile` (0111).
 //!
 //! File I/O runs on tokio's blocking pool (`spawn_blocking`), not the request's own task, since
 //! reading, writing, and listing a project's shared context folder are ordinary blocking
@@ -9,9 +10,10 @@ use std::sync::Arc;
 
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    ContextListParams, ContextListResult, ContextReadBytesParams, ContextReadBytesResult,
-    ContextReadParams, ContextReadResult, ContextSaveArtifactParams, ContextWriteParams,
-    ContextWriteResult, ErrorKind, InboxKind, ParallaxEvent, RunId, ScopeId,
+    ContextAddFileParams, ContextListParams, ContextListResult, ContextReadBytesParams,
+    ContextReadBytesResult, ContextReadParams, ContextReadResult, ContextRemoveFileParams,
+    ContextSaveArtifactParams, ContextWriteParams, ContextWriteResult, ErrorKind, InboxKind,
+    ParallaxEvent, RunId, ScopeId,
 };
 use parallax_store::StoreError;
 use tracing::info;
@@ -42,6 +44,9 @@ pub(crate) async fn list(
     .await
 }
 
+/// The largest file the user added that `context/read` answers whole, as text.
+const MAX_ADDED_TEXT_BYTES: u64 = 512 * 1024;
+
 pub(crate) async fn read(
     context: &Context,
     params: ContextReadParams,
@@ -58,9 +63,28 @@ pub(crate) async fn read(
     let daemon = Arc::clone(&context.daemon);
     run_blocking(move || {
         let dir = context::ensure_dir(&daemon.data_dir, project).map_err(io_error(&name))?;
+        // What the user added can be as large, and of any type (0111).
+        let added = name.starts_with(context::FILES);
+        let not_text = || {
+            ErrorObject::invalid_params(format!(
+                "{name} isn't text of at most {} KiB; read it in slices with context/readBytes",
+                MAX_ADDED_TEXT_BYTES / 1024
+            ))
+        };
+        if added {
+            let (_, metadata) = context::open_file(&dir, &name).map_err(io_error(&name))?;
+            if metadata.len() > MAX_ADDED_TEXT_BYTES {
+                return Err(not_text());
+            }
+        }
         let (bytes, metadata) = context::read_file(&dir, &name).map_err(io_error(&name))?;
-        let text = String::from_utf8(bytes)
-            .map_err(|_| ErrorObject::internal_error(format!("{name} is not valid UTF-8 text")))?;
+        let text = String::from_utf8(bytes).map_err(|_| {
+            if added {
+                not_text()
+            } else {
+                ErrorObject::internal_error(format!("{name} is not valid UTF-8 text"))
+            }
+        })?;
         let writer = daemon.context.writer_of(project, &name);
         let file = context::context_file(&name, &metadata, writer);
         Ok(ContextReadResult {
@@ -159,6 +183,100 @@ pub(crate) async fn save_artifact(
     // Reported whether or not the copy then worked: the deletions happened either way.
     pruned_item(&context.daemon, project, run_id, &pruned).await;
     Ok(ContextWriteResult { file: saved? })
+}
+
+/// `context/addFile` (0111): copies an uploaded file into the orchestrator's `files/<path>`,
+/// deleting the oldest artifacts first when the bulk folders would pass their cap, with a
+/// `needsYou` inbox item saying so.
+pub(crate) async fn add_file(
+    context: &Context,
+    params: ContextAddFileParams,
+) -> Result<ContextWriteResult, ErrorObject> {
+    let ContextAddFileParams {
+        project,
+        upload,
+        path,
+    } = params;
+    let name = format!("{}{path}", context::FILES);
+    context::validate_relative_path(&name)?;
+    ensure_orchestrator_exists(context, project).await?;
+    let daemon = Arc::clone(&context.daemon);
+    let (pruned, saved) = run_blocking(move || {
+        let source = crate::projects::check_files(&daemon.data_dir.uploads_dir(), &[upload])?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ErrorObject::invalid_params("upload must name a file"))?;
+        let source = std::fs::File::open(source).map_err(io_error(&name))?;
+        let size = source.metadata().map_err(io_error(&name))?.len();
+        let too_large = || {
+            ErrorObject::parallax(
+                ErrorKind::ContextTooLarge,
+                format!("the orchestrator has no room for {name}"),
+            )
+        };
+        if size > MAX_ARTIFACT_BYTES {
+            return Err(too_large());
+        }
+        let dir = context::ensure_dir(&daemon.data_dir, project).map_err(io_error(&name))?;
+        let pruned = context::make_room(&dir, &name, size)
+            .map_err(io_error(&name))?
+            .ok_or_else(too_large)?;
+        let saved = context::copy_file(&dir, &name, source, size)
+            .map_err(io_error(&name))
+            .map(|metadata| {
+                let file = context::context_file(&name, &metadata, None);
+                let seq = daemon.store.append_blocking(
+                    jiff::Timestamp::now(),
+                    Some(project),
+                    ParallaxEvent::ContextChanged { file: file.clone() },
+                );
+                info!(project = %project, path = name, seq, "added a file to an orchestrator");
+                file
+            });
+        Ok((pruned, saved))
+    })
+    .await?;
+    // Only an orchestrator's children make artifacts, so one with some to delete has a run.
+    if !pruned.is_empty()
+        && let Some(run) = context
+            .daemon
+            .reader
+            .run(&context.cancel, move |db| {
+                crate::agents::orchestrator::orchestrator_of(db, project.into())
+            })
+            .await?
+    {
+        pruned_item(&context.daemon, project, run, &pruned).await;
+    }
+    Ok(ContextWriteResult { file: saved? })
+}
+
+/// `context/removeFile` (0111): deletes a file the user added, and the folders it leaves empty.
+pub(crate) async fn remove_file(
+    context: &Context,
+    params: ContextRemoveFileParams,
+) -> Result<ContextListResult, ErrorObject> {
+    let ContextRemoveFileParams { project, path } = params;
+    context::validate_relative_path(&path)?;
+    if !path.starts_with(context::FILES) {
+        return Err(ErrorObject::invalid_params(
+            "context/removeFile takes a file under files/, which the user added",
+        ));
+    }
+    ensure_orchestrator_exists(context, project).await?;
+    let daemon = Arc::clone(&context.daemon);
+    run_blocking(move || {
+        let dir = context::ensure_dir(&daemon.data_dir, project).map_err(io_error(&path))?;
+        match context::delete_file(&dir, &path) {
+            Ok(()) => info!(project = %project, path, "removed a file from an orchestrator"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(context::io_error(&path, &error)),
+        }
+        context::remove_empty_folders(&dir, &path);
+        Ok(())
+    })
+    .await?;
+    list(context, ContextListParams { project }).await
 }
 
 /// The Orchestrator `run` is a child of, or `invalidParams` for a run in a repo entry.

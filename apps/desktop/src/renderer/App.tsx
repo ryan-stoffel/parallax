@@ -20,7 +20,6 @@ import {
   MessageCircleQuestion,
   Minimize2,
   PanelBottom,
-  PanelLeftOpen,
   PanelRight,
 } from "lucide-react";
 import {
@@ -37,8 +36,7 @@ import { flushSync } from "react-dom";
 
 import type { InboxItem, PreviewTab, Repo, RepoId, Thread } from "../protocol/generated/protocol";
 import { type RepoAction } from "./Actions";
-import type { AddDialogHandle } from "./AddDialog";
-import type { Workspace } from "./WorkspaceMenu";
+import { AddDialog, type AddDialogHandle } from "./AddDialog";
 import { CrashScreen } from "./Crash";
 import { CommandMenu, type CommandMenuHandle, type MenuItem } from "./CommandMenu";
 import { AgentChat } from "./AgentChat";
@@ -64,7 +62,7 @@ import { DocumentView } from "./DocumentView";
 import type { DocRef } from "./documents";
 import { doctorDraft, drafts, freshDraftId } from "./drafts";
 import { OpenDocumentContext } from "./FileCards";
-import { panelMax, panelSizes, panelWidths, SIDEBAR_MIN } from "./PanelResize";
+import { panelMax, panelSizes, panelWidths, RAIL_WIDTH, SIDEBAR_MIN } from "./PanelResize";
 import {
   NewThreadPicker,
   type NewThreadPickerHandle,
@@ -74,7 +72,7 @@ import { Notifications } from "./notifications";
 import { Onboarding } from "./Onboarding";
 import { Splash } from "./Splash";
 import { useOnboarding } from "./firstRun";
-import { localId, useHosts } from "./hosts";
+import { localId, useHosts, type Host } from "./hosts";
 import { useProviderLink } from "./linkedProviders";
 import { iconImageBytes } from "./images";
 import { useRepoLogos } from "./repoLogos";
@@ -92,7 +90,14 @@ import { IssuesPage } from "./IssuesPage";
 import { PullRequestsPage } from "./PullRequestsPage";
 import { NewChatProject, ProjectsPage } from "./ProjectsPage";
 import { projectEntries, projectsBeta, useProjectsOn, type ProjectEntry } from "./projectList";
-import { pinnedProjects, togglePinnedProject } from "./sidebarPrefs";
+import {
+  pinnedProjects,
+  setSidebarView,
+  sidebarView,
+  togglePinnedProject,
+  toggleSidebar,
+} from "./sidebarPrefs";
+import { SidebarToggle } from "./SidebarToggle";
 import { RunTargetMenu } from "./RunTargetMenu";
 import { ThreadBar } from "./ThreadBar";
 import { ProjectContext, ProjectHeader, ProjectThreads } from "./ProjectHome";
@@ -351,19 +356,22 @@ export function App() {
     openSettings("browser");
     if (askedSettings.title) setSettingsFocus({ anchor: anchorOf(askedSettings.title) });
   }, [askedSettings]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // All of the sidebar, a rail of icons, or none of it (0111).
+  const sidebarShown = sidebarView.use();
+  const sidebarOpen = sidebarShown === "full";
+  const rail = sidebarShown === "rail";
   // A hidden sidebar peeks over the workspace while the pointer is at the window's left edge or on
   // it. Undefined until the first peek, so hiding a docked sidebar still slides the workspace with
   // it, then false between peeks, so a peek slides away floating. Docking ends it.
   const [peek, setPeek] = useState<boolean>();
-  if (sidebarOpen && peek !== undefined) setPeek(undefined);
+  if (sidebarShown !== "hidden" && peek !== undefined) setPeek(undefined);
   // An orchestrator's menu items, from the sidebar, which holds their dialogs and icon picker. Each
   // shows the sidebar first, since a modal in a hidden sidebar would leave the window inert.
   const orchestratorActions = (entry: ProjectEntry) =>
     (orchestratorMenu.current?.actionsFor(entry) ?? []).map((action) => ({
       ...action,
       run: (square: HTMLElement) => {
-        if (!sidebarOpen) flushSync(() => setSidebarOpen(true));
+        if (sidebarShown === "hidden") flushSync(() => setSidebarView("full"));
         action.run(square);
       },
     }));
@@ -1064,19 +1072,9 @@ export function App() {
     start.id === host.id ? newThread(groupId) : openOnHost(start.id, { kind: "new", groupId });
   // Mod+N's picker of the repository a new thread goes in.
   const picker = useRef<NewThreadPickerHandle>(null);
-  // Mod+K's command menu (PLX-993), and the sidebar's add palette, which its New orchestrator and
-  // Add repository open. The palette shows with the thread list, so Settings closes first.
+  // Mod+K's command menu (PLX-993), and the add palette, which its Add repository opens too.
   const commandMenu = useRef<CommandMenuHandle>(null);
   const addDialog = useRef<AddDialogHandle>(null);
-  const openAdd = (start?: "orchestrator", workspace?: Workspace) => {
-    // Inside a hidden sidebar, the palette would open with no size.
-    flushSync(() => {
-      setSettings(null);
-      setMainPage(undefined);
-      setSidebarOpen(true);
-    });
-    addDialog.current?.open(start, workspace);
-  };
   // Create Project (0090), from the orchestrators page or the add palette, where the open host makes
   // them.
   const newProject =
@@ -1211,7 +1209,7 @@ export function App() {
       text: t("Add repository"),
       keywords: "folder clone github new",
       icon: <FolderGit2 />,
-      run: () => openAdd(),
+      run: () => addDialog.current?.open(),
     },
     {
       id: "theme",
@@ -1334,8 +1332,9 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const command = appShortcut(e);
-      // A new thread waits for an open dialog, the picker included, to close.
+      // A new thread waits for an open dialog to close, but its own, which switches to what was asked.
       const dialog = !!document.querySelector("dialog[open]");
+      const picking = !dialog || !!picker.current?.isOnTop();
       // The command menu's shortcuts work in it too: its own toggles it, the others go to a page.
       const menuOpen = [...document.querySelectorAll("dialog[open]")].some(
         (d) => d.getAttribute("aria-label") === t("Command menu"),
@@ -1352,13 +1351,13 @@ export function App() {
           setPanelOpen(true);
           setBrowse({});
         }
-      } else if (command === "sidebar") setSidebarOpen((open) => !open);
+      } else if (command === "sidebar") toggleSidebar();
       else if (command === "terminal") {
         if (panelsAllowed && folder) toggleDrawer();
       } else if (command === "newThread") {
-        if (!dialog) picker.current?.open();
+        if (picking) picker.current?.open();
       } else if (command === "newOrchestrator") {
-        if (!dialog) picker.current?.open("orchestrator");
+        if (picking) picker.current?.open("orchestrator");
       } else if (command === "newTab") {
         if (!tabsOn || dialog || settings) return;
         setMainPage(undefined);
@@ -1435,18 +1434,6 @@ export function App() {
     return () => window.removeEventListener("mouseup", onMouseUp);
   });
 
-  // Shown in the main pane's top row only while the sidebar is hidden.
-  const showSidebar = !sidebarOpen && (
-    <IconButton
-      label={t("Show sidebar")}
-      command="sidebar"
-      aria-expanded={false}
-      aria-controls="sidebar"
-      onClick={() => setSidebarOpen(true)}
-    >
-      <PanelLeftOpen />
-    </IconButton>
-  );
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const requestedWidths = panelSizes.use();
   useEffect(() => {
@@ -1457,7 +1444,7 @@ export function App() {
   const sidePanelOpen = panelsAllowed && panelOpen;
   const expanded = sidePanelOpen && panelExpanded;
   const [leftWidth, rightWidth] = panelWidths(
-    viewportWidth,
+    viewportWidth - (rail ? RAIL_WIDTH : 0),
     sidebarOpen ? requestedWidths[0] : 0,
     sidePanelOpen && !expanded ? requestedWidths[1] : 0,
   );
@@ -1466,7 +1453,8 @@ export function App() {
   const resizePanel = (side: 0 | 1, value: number) => {
     const other =
       side === 0 ? (sidePanelOpen && !expanded ? rightWidth : 0) : sidebarOpen ? leftWidth : 0;
-    const maximum = Math.max(0, viewportWidth - Math.min(400, viewportWidth / 2) - other);
+    const room = viewportWidth - (rail && side === 1 ? RAIL_WIDTH : 0);
+    const maximum = Math.max(0, room - Math.min(400, viewportWidth / 2) - other);
     const next: [number, number] = [...panelSizes.get()];
     next[side] = Math.max(
       Math.min(side === 0 ? SIDEBAR_MIN : 200, maximum),
@@ -1477,10 +1465,8 @@ export function App() {
   };
   // A page's top row meets the traffic lights without the sidebar, and Windows' window buttons
   // without the side panel.
-  const topBarInset = [
-    sidebarOpen ? "" : "traffic-light-inset",
-    sidePanelOpen ? "" : "window-controls-inset",
-  ].join(" ");
+  const leadingInset = sidebarOpen ? "" : `traffic-light-inset ${rail ? "over-rail" : ""}`;
+  const topBarInset = [leadingInset, sidePanelOpen ? "" : "window-controls-inset"].join(" ");
 
   // The PR view takes over from Thread details when it opens a pull request.
   const openPrFromDetails = (url?: string) => {
@@ -1594,6 +1580,14 @@ export function App() {
         <ChevronRight />
       </IconButton>
     </div>
+  );
+  // In the page's top row only while the sidebar, collapsed, has none of its own. Over a rail it
+  // brings Back and Forward, which the full sidebar's row holds, and leads the whole window.
+  const showSidebar = !sidebarOpen && (
+    <>
+      <SidebarToggle at="main" />
+      {rail && historyButtons}
+    </>
   );
   // The top bar's buttons: in the top right card's row of tabs, or the classic top bar's right end.
   const panelButtons = (
@@ -1775,8 +1769,8 @@ export function App() {
     );
 
   // A full page, as one card on the window's background, or with tabs off, the main pane itself.
-  const pageCard =
-    "pane-edge pane-card m-1.5 flex min-h-0 flex-1 flex-col overflow-clip rounded-prompt bg-pane";
+  // Beside a rail its top row spans the rail too, so the card starts under that row.
+  const pageCard = `relative pane-edge pane-card m-1.5 flex min-h-0 flex-1 flex-col overflow-clip rounded-prompt bg-pane ${rail ? "under-top-row" : ""}`;
   const pagePlain = "flex min-h-0 flex-1 flex-col";
 
   const page = (
@@ -1872,6 +1866,7 @@ export function App() {
       />
       <NewThreadPicker
         ref={picker}
+        hosts={hosts}
         groups={startGroups.filter((g) => !g.project)}
         repos={startState.repos}
         hostId={start.id}
@@ -1880,7 +1875,16 @@ export function App() {
         onPick={pickStartRepo}
         onPickElsewhere={pickRepoOn}
         orchestrators={pickerOrchestrators}
-        onNewOrchestrator={(workspace) => openAdd("orchestrator", workspace)}
+        openHost={host.id}
+        createOrchestrator={threads.createOrchestrator}
+        onOrchestrator={(hostId, orchestrator) => openOrchestrator(hostId, orchestrator.id)}
+        onAddWorkspace={(source, onAdded) => addDialog.current?.open(source, onAdded)}
+      />
+      <AddDialog
+        ref={addDialog}
+        hosts={hosts}
+        unbrowsable={unbrowsable(listed)}
+        onNewProject={newProject}
       />
       {settings && (
         <SettingsDialog
@@ -1902,21 +1906,22 @@ export function App() {
           }}
         />
       )}
-      {!sidebarOpen && (
+      {sidebarShown === "hidden" && (
         <div aria-hidden className="sidebar-peek-edge" onMouseEnter={() => setPeek(true)} />
       )}
       <Sidebar
         history={sidebarOpen && historyButtons}
         width={sidebarOpen ? leftWidth : peekWidth}
-        onResize={sidebarOpen ? (width) => resizePanel(0, width) : undefined}
-        open={sidebarOpen || peek === true}
-        peek={!sidebarOpen && peek !== undefined}
+        onResize={sidebarShown === "hidden" ? undefined : (width) => resizePanel(0, width)}
+        onRail={(on) => setSidebarView(on ? "rail" : "full")}
+        open={sidebarShown !== "hidden" || peek === true}
+        rail={rail}
+        peek={sidebarShown === "hidden" && peek !== undefined}
         onPeekLeave={() => setPeek(false)}
-        onClose={() => setSidebarOpen(false)}
-        onDock={() => setSidebarOpen(true)}
         onNewThread={() => newThread()}
       >
         <ThreadList
+          rail={rail}
           hosts={listed}
           host={host}
           selection={selection}
@@ -1927,7 +1932,6 @@ export function App() {
             // An orchestrator opens on its orchestrator's chat and the orchestrator tab (0083).
             if (next.kind === "orchestrator") setShowHome({});
           }}
-          onOpenOrchestrator={openOrchestrator}
           onOpenSettings={openSettings}
           page={mainPage}
           onOpenPage={openMainPage}
@@ -1937,9 +1941,8 @@ export function App() {
               : undefined
           }
           orchestratorMenu={orchestratorMenu}
-          onNewProject={newProject}
           onDelete={deleteThread}
-          addDialog={addDialog}
+          onAdd={() => addDialog.current?.open()}
           onNewThread={() => picker.current?.open()}
           onOpenBeside={(threadId) => setWorkspace((state) => openBeside(state, host.id, threadId))}
           onOpenInTab={
@@ -1955,8 +1958,9 @@ export function App() {
       </Sidebar>
 
       <div
-        className={`relative flex min-w-0 flex-1 overflow-clip ${tabsOn ? "bg-pane-sidebar" : "workspace-shell"}`}
+        className={`relative flex min-w-0 flex-1 overflow-clip ${tabsOn ? "bg-pane-sidebar bg-clip-content" : "workspace-shell"}`}
         data-sidebar-open={sidebarOpen}
+        data-rail={rail || undefined}
       >
         {/* An expanded side panel takes the main pane's place. */}
         <OpenDocumentContext value={openDoc}>
@@ -2057,11 +2061,12 @@ export function App() {
                         onResize={(cuts) => setWorkspace((state) => ({ ...state, cuts }))}
                         maximized={!!workspace.maximized}
                         leading={showSidebar}
-                        leadingClass={sidebarOpen ? "" : "traffic-light-inset"}
+                        leadingClass={leadingInset}
                         controls={topControls}
                         controlsClass={sidePanelOpen ? "" : "window-controls-inset"}
                         closable={closableTab}
                         hideTabs={!closableTab && !group.project}
+                        underRow={rail}
                         onSelectTab={(tabId) => setWorkspace((state) => selectTab(state, tabId))}
                         onCloseTab={(tabId) => setWorkspace((state) => closeTab(state, tabId))}
                         onNewTab={(paneId) => {
@@ -2300,7 +2305,8 @@ export function App() {
           expanded={expanded}
           onExpandedChange={setPanelExpanded}
           leading={expanded && showSidebar}
-          topBarClassName={expanded && !sidebarOpen ? "traffic-light-inset" : ""}
+          topBarClassName={expanded ? leadingInset : ""}
+          underTopRow={expanded && rail}
           remoteHost={host.id === localId ? undefined : host.name}
           browse={browse}
           changes={showChanges}
@@ -2480,6 +2486,24 @@ export function App() {
   );
   return <SharedRepoIcons value={repoIcons}>{page}</SharedRepoIcons>;
 }
+
+/**
+ * Why Local folder can't browse a computer, by id. This computer's folders are read by main, so it
+ * always can; another needs a connected plxd with `hostFolders`.
+ */
+const unbrowsable = (listed: { host: Host; view: ThreadsView }[]) =>
+  new Map(
+    listed.flatMap(({ host, view }): [string, string][] =>
+      host.id === localId || "hostFolders" in view.capabilities
+        ? []
+        : [
+            [
+              host.id,
+              Object.keys(view.capabilities).length ? t("Update plxd to browse") : t("Offline"),
+            ],
+          ],
+    ),
+  );
 
 const stepButton =
   "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground enabled:hover:bg-hover enabled:hover:text-foreground disabled:opacity-35 [&_svg]:size-4";

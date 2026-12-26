@@ -21,16 +21,20 @@ import type {
 } from "../protocol/generated/protocol";
 import { App } from "./App";
 import { threadTabs } from "./tabState";
+import { pinLayout } from "./pins";
 import { scopeStore } from "./scope";
 import { sectionsStore } from "./Sidebar";
 import { moreShown } from "./SidebarNav";
 import {
   navDefaults,
   pinnedProjects,
+  setSidebarView,
+  sidebarCollapsed,
   sidebarDefaults,
   sidebarMode,
   sidebarNav,
   sidebarPrefs,
+  sidebarView,
 } from "./sidebarPrefs";
 import { fakeWatch } from "./fakeWatch";
 import { projectsBeta } from "./projectList";
@@ -104,6 +108,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now, toFake: ["Date"] });
   request.mockClear();
   localStorage.clear();
+  sidebarView.set("full");
+  sidebarCollapsed.set("hidden");
   sidebarPrefs.set(sidebarDefaults);
   sidebarNav.set(navDefaults);
   // These tests are Traditional's head (0090); one below covers Inbox and Traditional's list (0094).
@@ -224,11 +230,6 @@ const crumbs = () =>
     ),
   ];
 const dialog = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="New project"]')!;
-const inDialog = (name: string) =>
-  [...dialog().querySelectorAll("button")].find(
-    (b) => b.textContent === name || b.getAttribute("aria-label") === name,
-  );
-const nameBox = () => dialog().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
 // The main pane's composer, whose editor Tiptap keeps on its element for tests.
 const composer = () =>
   document.querySelector<TiptapEditorHTMLElement>('main [role="textbox"][aria-label="Message"]');
@@ -274,10 +275,14 @@ const openNewOrchestrator = async () => {
   );
   const picker = document.querySelector('dialog[aria-label="New thread in"]')!;
   await click(picker.querySelector('input[type="radio"][value="orchestrator"]'));
-  await click(picker.querySelector('[role="option"]'));
 };
-const workspaceButton = () =>
-  dialog().querySelector('button[aria-haspopup="menu"]')!.getAttribute("aria-label");
+/** New thread's dialog, on its Orchestrator side. */
+const creation = () =>
+  document.querySelector<HTMLDialogElement>('dialog[aria-label="New orchestrator thread"]');
+const nameBox = () =>
+  creation()!.querySelector<HTMLInputElement>('input[placeholder="Orchestrator name"]')!;
+const createButton = () =>
+  creation()!.querySelector<HTMLButtonElement>('button[type="submit"]:not([name])')!;
 
 test("lists plxd's orchestrators as rows, most recently active first, and adds one from orchestrator.created", async () => {
   await renderApp();
@@ -310,28 +315,28 @@ test("Create orchestrator names it after its repository, shows plxd's error, ret
   });
   await renderApp();
   await openNewOrchestrator();
-  expect(dialog().open).toBe(true);
-  // A large name under the orchestrator's icon, then the Workspace: the open host's first
-  // repository.
+  expect(creation()!.open).toBe(true);
+  // Filled in for the repository last used, so Enter alone would create it.
   expect(nameBox().value).toBe("parallax");
-  expect(nameBox().placeholder).toBe("New orchestrator");
-  expect(workspaceButton()).toBe("Workspace: parallax on This Mac");
-  // The orchestrator's model is picked per message (PLX-46), not here.
-  expect(dialog().querySelector('[aria-label^="Model"]')).toBeNull();
+  expect(document.activeElement).toBe(nameBox());
+  expect(creation()!.querySelector('[aria-label="Workspace: parallax on This Mac"]')).toBeTruthy();
+  // This plxd keeps no brief or files for an orchestrator, so neither is asked for.
+  expect(creation()!.querySelector("textarea")).toBeNull();
+  expect(creation()!.textContent).not.toContain("Context");
   typeInto(nameBox(), "");
-  expect(inDialog("Create orchestrator")!.disabled).toBe(true);
+  expect(createButton().disabled).toBe(true);
   typeInto(nameBox(), "parallax");
 
-  await click(inDialog("Create orchestrator"));
-  expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+  await click(createButton());
+  expect(creation()!.querySelector('[role="alert"]')?.textContent).toBe(
     "/src/parallax is not the top folder of a git repository: it has no .git.",
   );
-  expect(dialog().open).toBe(true);
+  expect(creation()!.open).toBe(true);
 
   answers["orchestrator/create"] = (p) => ({
     result: { orchestrator: { ...orchestrator("parallax", "2026-09-29T12:00:00Z"), id: p["id"] } },
   });
-  await click(inDialog("Create orchestrator"));
+  await click(createButton());
   const [first, retry] = calls("orchestrator/create");
   expect(first).toEqual({
     id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7/),
@@ -340,7 +345,7 @@ test("Create orchestrator names it after its repository, shows plxd's error, ret
   });
   expect(retry).toEqual(first);
   expect(hostsOf("orchestrator/create")).toEqual(["local", "local"]);
-  expect(dialog().open).toBe(false);
+  expect([...document.querySelectorAll("dialog")].some((d) => d.open)).toBe(false);
   expect(crumbs()).toEqual(["parallax"]);
   expect(orchestratorRows()).toContain("parallax");
 });
@@ -441,22 +446,21 @@ test("with orchestratorPermission and orchestratorAutonomy, Create orchestrator 
         };
   await renderApp();
   await openNewOrchestrator();
-  expect(modeChoice(dialog())).toEqual([]);
-  expect(dialog().textContent).toContain(
-    "Agents in this orchestrator run commands and edit files without asking.",
-  );
-  const fullAccess = dialog().querySelector<HTMLInputElement>('input[role="switch"]')!;
-  expect(fullAccess.checked).toBe(true);
-  const autonomy = (value: string) =>
-    dialog().querySelector<HTMLInputElement>(
-      `fieldset[aria-label="Autonomy"] input[value="${value}"]`,
-    )!;
-  expect(autonomy("routine").checked).toBe(true);
+  expect(modeChoice(creation()!)).toEqual([]);
+  const fullAccess = creation()!.querySelector<HTMLButtonElement>(
+    '[role="switch"][aria-label="Full access"]',
+  )!;
+  expect(fullAccess.getAttribute("aria-checked")).toBe("true");
+  expect(creation()!.querySelector('[aria-label="Autonomy: Routine"]')).toBeTruthy();
 
-  await click(inDialog("Create orchestrator"));
+  await click(createButton());
   await click(fullAccess);
-  await click(autonomy("ask"));
-  await click(inDialog("Create orchestrator"));
+  await click(
+    [...creation()!.querySelectorAll('[role="menuitemradio"]')].find((b) =>
+      b.textContent?.startsWith("Ask me"),
+    ),
+  );
+  await click(createButton());
   const [first, second] = calls("orchestrator/create");
   expect(first).toEqual({
     id: expect.any(String),
@@ -467,7 +471,7 @@ test("with orchestratorPermission and orchestratorAutonomy, Create orchestrator 
   });
   expect(second).toEqual({ ...first, id: expect.any(String), permission: "auto", autonomy: "ask" });
   expect(second!["id"]).not.toBe(first!["id"]);
-  expect(dialog().open).toBe(false);
+  expect([...document.querySelectorAll("dialog")].some((d) => d.open)).toBe(false);
 });
 
 test("with orchestratorPermission, an orchestrator not in Bypass offers Full access…, a one-way move to Bypass, and one in Bypass offers no mode", async () => {
@@ -850,6 +854,7 @@ test("Delete… asks first, shows plxd's error in the dialog, then deletes the o
   await click(rowButton("ember"));
   expect(crumbs()).toEqual(["ember"]);
   expect(menuItems("ember").map((b) => b.textContent)).toEqual([
+    "Pin to top",
     "Rename…",
     "Change icon…",
     "Delete…",
@@ -936,6 +941,143 @@ test("a hidden sidebar peeks from the window's left edge until the pointer leave
   expect(sidebar.dataset["peek"]).toBeUndefined();
   expect(workspace.getAttribute("data-sidebar-open")).toBe("true");
   expect(document.querySelector(".sidebar-peek-edge")).toBeNull();
+});
+
+/** The rail's pinned icons, by name, and its lists. */
+const railPins = () =>
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '#sidebar ul[aria-label="Pinned orchestrator threads"] button[data-row]',
+    ),
+  ].map((b) => b.getAttribute("aria-label"));
+const inSidebar = (label: string) =>
+  document.querySelector<HTMLButtonElement>(`#sidebar button[aria-label="${label}"]`)!;
+
+test("the icon rail shows New thread, the pinned orchestrators, and every other thread in a flyout", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember"]);
+  sidebarView.set("rail");
+  await renderApp();
+  expect(railPins()).toEqual(["ember"]);
+  // Nothing is working, snoozed, or archived, so only All threads has an icon.
+  expect(
+    [...document.querySelectorAll('#sidebar [role="group"][aria-label="Threads"] > button')].map(
+      (b) => b.getAttribute("aria-label"),
+    ),
+  ).toEqual(["All threads"]);
+  await click(inSidebar("ember"));
+  expect(crumbs()).toEqual(["ember"]);
+  expect(inSidebar("ember").getAttribute("aria-current")).toBe("page");
+
+  const flyout = document.querySelector<HTMLElement>("#sidebar .rail-flyout")!;
+  await act(async () => flyout.showPopover());
+  await settle();
+  const titles = () => [...flyout.querySelectorAll("[data-title]")].map((n) => n.textContent);
+  expect(titles()).toEqual(expect.arrayContaining(["ember", "photon"]));
+  typeInto(flyout.querySelector<HTMLInputElement>('input[type="search"]')!, "phot");
+  expect(titles()).toEqual(["photon"]);
+  const count = Number(/^\d+/.exec(inSidebar("All threads").dataset["detail"]!)![0]);
+  expect(flyout.querySelector("h2")!.nextElementSibling!.textContent).toBe(`1 of ${count}`);
+
+  act(() => inSidebar("New thread").click());
+  expect(
+    document.querySelector<HTMLDialogElement>('dialog[aria-label="New thread in"]')?.open,
+  ).toBe(true);
+});
+
+test("Mod+S goes between the full sidebar and the collapsed view last chosen, and Alt+Down moves a rail icon", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember", "local/p-photon"]);
+  await renderApp();
+  const modS = () => pressKey("s", { code: "KeyS", metaKey: true });
+  modS();
+  expect(sidebarView.get()).toBe("hidden");
+  modS();
+  expect(sidebarView.get()).toBe("full");
+  act(() => setSidebarView("rail"));
+  modS();
+  expect(sidebarView.get()).toBe("full");
+  modS();
+  expect(sidebarView.get()).toBe("rail");
+
+  const [first, second] = railPins();
+  act(() => {
+    inSidebar(first!).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }),
+    );
+  });
+  expect(railPins()).toEqual([second, first]);
+});
+
+test("a move on the rail leaves the full sidebar's other pins where they are", async () => {
+  sidebarMode.set("inbox");
+  capabilities = { pins: {} };
+  pinnedProjects.set(["local/p-ember", "local/p-photon"]);
+  // Another pin between them, which the rail doesn't show.
+  pinLayout.set({ order: ["local/p-ember", "local/other", "local/p-photon", "local/last"] });
+  sidebarView.set("rail");
+  await renderApp();
+  expect(railPins()).toEqual(["ember", "photon"]);
+  act(() => {
+    inSidebar("photon").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }),
+    );
+  });
+  expect(railPins()).toEqual(["photon", "ember"]);
+  expect(pinLayout.get().order).toEqual([
+    "local/p-photon",
+    "local/p-ember",
+    "local/other",
+    "local/last",
+  ]);
+  pinLayout.set({ order: [] });
+});
+
+test("on the rail, / opens All threads, and picked threads get their bar in it", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  withThread();
+  await renderApp();
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  pressKey("/", { code: "Slash" });
+  await settle();
+  const flyout = document.querySelector<HTMLElement>("#sidebar .rail-flyout")!;
+  expect(flyout.getAttribute("aria-label")).toBe("All threads");
+  expect(flyout.querySelector('input[type="search"]')).toBeTruthy();
+  const row = flyout.querySelector<HTMLElement>('[data-kind="thread"] [data-row]')!;
+  await act(async () =>
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true, ctrlKey: true })),
+  );
+  const bars = () => [
+    ...document.querySelectorAll('#sidebar [role="toolbar"][aria-label="Selected threads"]'),
+  ];
+  expect(bars()).toHaveLength(1);
+  expect(flyout.contains(bars()[0]!)).toBe(true);
+});
+
+test("toasts show in the rail's open list, and on the page again once the rail goes with it open", async () => {
+  sidebarMode.set("inbox");
+  sidebarView.set("rail");
+  await renderApp();
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  pressKey("/", { code: "Slash" });
+  // happy-dom has no popovers, so this is the event a browser sends once the list is open.
+  await act(async () =>
+    document
+      .querySelector("#sidebar .rail-flyout")!
+      .dispatchEvent(Object.assign(new Event("toggle"), { newState: "open" })),
+  );
+  const toasts = () => [
+    ...document.querySelectorAll('#sidebar [role="status"][aria-live="polite"]'),
+  ];
+  const inFlyout = () => toasts().map((n) => n.closest(".rail-flyout") !== null);
+  expect(inFlyout()).toEqual([true]);
+  act(() => setSidebarView("full"));
+  expect(inFlyout()).toEqual([false]);
+  act(() => setSidebarView("rail"));
+  expect(inFlyout()).toEqual([false]);
 });
 
 test("without orchestratorDelete there's no Delete…, and another client's orchestrator.deleted removes the open orchestrator's row and leaves its page", async () => {

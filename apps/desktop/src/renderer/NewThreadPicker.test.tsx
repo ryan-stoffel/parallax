@@ -3,13 +3,25 @@ import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
+import type { ParallaxBridge } from "../preload/bridge";
 import type { Repo } from "../protocol/generated/protocol";
+import type { Host } from "./hosts";
 import { NewThreadPicker, type NewThreadPickerHandle } from "./NewThreadPicker";
 import { pickerPrefs } from "./prefs";
 import { noRepo, type OtherRepo } from "./threads";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-Object.assign(window, { parallax: { platform: "darwin" } });
+window.parallax = {
+  platform: "darwin",
+  connectionState: async () => ({
+    status: "connected",
+    plxd: "0.1.0",
+    protocol: 1,
+    capabilities: { memory: {} },
+  }),
+  onConnectionState: () => () => {},
+  request: async () => ({ logId: "l", result: {} }) as never,
+} as Partial<ParallaxBridge> as ParallaxBridge;
 HTMLDialogElement.prototype.showModal = function () {
   this.setAttribute("open", "");
 };
@@ -26,7 +38,15 @@ const scrolled = vi.fn();
 let root: Root;
 let handle: { current: NewThreadPickerHandle | null };
 const onPick = vi.fn();
-const onNewOrchestrator = vi.fn();
+const onOrchestrator = vi.fn();
+const createOrchestrator = vi.fn();
+const making = {
+  hosts: [{ id: "local", name: "This Mac" }] as Host[],
+  openHost: "local",
+  createOrchestrator,
+  onOrchestrator,
+  onAddWorkspace: vi.fn(),
+};
 
 function render(lastUsed: [string, number][] = [], elsewhere: OtherRepo[] = []) {
   handle = createRef();
@@ -48,7 +68,7 @@ function render(lastUsed: [string, number][] = [], elsewhere: OtherRepo[] = []) 
         orchestrators={[
           { key: "local/o1", name: "photon", icon: null, hint: "main", open: vi.fn() },
         ]}
-        onNewOrchestrator={onNewOrchestrator}
+        {...making}
       />,
     ),
   );
@@ -58,9 +78,9 @@ function render(lastUsed: [string, number][] = [], elsewhere: OtherRepo[] = []) 
 const box = () => document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
 const names = () =>
   [...document.querySelectorAll('[role="option"]')].map(
-    (o) => o.querySelector(".text-reading")!.textContent,
+    (o) => o.querySelector(".font-medium")!.textContent,
   );
-const activeName = () => document.querySelector("[data-active] .text-reading")!.textContent;
+const activeName = () => document.querySelector("[data-active] .font-medium")!.textContent;
 const press = (key: string) =>
   act(() => {
     box().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
@@ -99,24 +119,103 @@ test("a mouse move with no movement, as a scroll under a resting pointer sends, 
   expect(activeName()).toBe("cobalt");
 });
 
-test("Tab switches to Orchestrator, where a repository starts one in it, without No repo", () => {
-  render();
-  press("Tab");
-  expect(names()).toEqual(["atlas", "beacon", "cobalt", "photon"]);
-  press("ArrowDown");
+const nameBox = () =>
+  document.querySelector<HTMLInputElement>('input[placeholder="Orchestrator name"]')!;
+const goal = () => document.querySelector<HTMLTextAreaElement>("textarea")!;
+const type = (el: HTMLInputElement | HTMLTextAreaElement, text: string) =>
   act(() => {
-    box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const prototype = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(prototype.prototype, "value")!.set!.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  expect(onNewOrchestrator).toHaveBeenCalledWith({ hostId: "local", repo: repos[1] });
+const buttonNamed = (name: string) =>
+  [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === name || b.getAttribute("aria-label") === name,
+  )!;
+const side = () =>
+  document.querySelector<HTMLInputElement>('fieldset[aria-label="Start"] input:checked')!.value;
+
+test("Tab in the search goes to a new orchestrator thread, named for the repository last used", async () => {
+  pickerPrefs.set({ order: "name", compact: false, orchestrators: true });
+  createOrchestrator.mockResolvedValueOnce({ id: "o2", name: "beacon" });
+  render([
+    ["local/beacon", 9],
+    ["local/atlas", 3],
+  ]);
+  press("Tab");
+  expect(side()).toBe("orchestrator");
+  // Whatever order the list is in.
+  expect(nameBox().value).toBe("beacon");
+  expect(document.activeElement).toBe(nameBox());
+  await act(async () => nameBox().form!.requestSubmit());
+  expect(createOrchestrator.mock.calls[0]!.slice(1, 3)).toEqual(["beacon", "/code/beacon"]);
+  expect(onOrchestrator).toHaveBeenCalledWith("local", { id: "o2", name: "beacon" });
+  expect(document.querySelector("dialog")!.open).toBe(false);
   expect(onPick).not.toHaveBeenCalled();
 });
 
-test("open('orchestrator') starts there, and closing goes back to Thread", () => {
+test("open() switches the open dialog, and it opens on Thread again after", () => {
   render();
+  expect(side()).toBe("thread");
   act(() => handle.current!.open("orchestrator"));
-  expect(names()).not.toContain("No repo");
+  expect(side()).toBe("orchestrator");
   act(() => document.querySelector("dialog")!.close());
-  expect(names()).toContain("No repo");
+  act(() => handle.current!.open());
+  expect(side()).toBe("thread");
+  // Nothing was typed, so there's no draft to keep.
+  expect(nameBox()).toBeNull();
+});
+
+test("a new orchestrator thread's draft stays through Thread and a close, until Cancel", async () => {
+  render();
+  await act(async () => handle.current!.open("orchestrator"));
+  type(goal(), "Ship the winter release");
+  act(() => handle.current!.open("thread"));
+  act(() => handle.current!.open("orchestrator"));
+  expect(goal().value).toBe("Ship the winter release");
+  act(() => document.querySelector("dialog")!.close());
+  await act(async () => handle.current!.open("orchestrator"));
+  expect(goal().value).toBe("Ship the winter release");
+  act(() => buttonNamed("Cancel").click());
+  expect(document.querySelector("dialog")!.open).toBe(false);
+  await act(async () => handle.current!.open("orchestrator"));
+  expect(goal().value).toBe("");
+});
+
+test("a draft kept from before stays in its repository as others are used", async () => {
+  const picker = (used: [string, number][]) => (
+    <NewThreadPicker
+      ref={handle}
+      groups={repos.map((r) => ({ id: r.id, name: r.name }))}
+      repos={repos}
+      hostId="local"
+      elsewhere={[]}
+      lastUsed={new Map(used)}
+      onPick={onPick}
+      onPickElsewhere={vi.fn()}
+      {...making}
+    />
+  );
+  const open = async (used: [string, number][]) => {
+    act(() => document.querySelector("dialog")?.close());
+    act(() => root.render(picker(used)));
+    await act(async () => handle.current!.open("orchestrator"));
+  };
+  handle = createRef();
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  act(() => root.render(picker([])));
+  await open([["local/beacon", 9]]);
+  expect(nameBox().value).toBe("beacon");
+  // With nothing in it, it starts in the one used last each time.
+  await open([["local/cobalt", 10]]);
+  expect(nameBox().value).toBe("cobalt");
+  type(goal(), "Ship the winter release");
+  await open([["local/atlas", 11]]);
+  expect(goal().value).toBe("Ship the winter release");
+  expect(nameBox().value).toBe("cobalt");
+  createOrchestrator.mockResolvedValueOnce({ id: "o2", name: "cobalt" });
+  await act(async () => document.querySelector("form")!.requestSubmit());
+  expect(createOrchestrator.mock.calls[0]!.slice(1, 3)).toEqual(["cobalt", "/code/cobalt"]);
 });
 
 test("search finds a row by its path too, with name matches first", () => {
@@ -170,6 +269,7 @@ test("a repository used while the picker is open keeps its place until it opens 
       lastUsed={new Map(used)}
       onPick={onPick}
       onPickElsewhere={vi.fn()}
+      {...making}
     />
   );
   handle = createRef();

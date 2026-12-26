@@ -1,6 +1,6 @@
 # 0093: Orchestrator threads replace Projects, and Spaces become Projects
 
-- Status: accepted; amends [0042](0042-project-children-are-threads.md), [0043](0043-project-inbox-and-autonomy.md), [0069](0069-spaces.md), [0087](0087-sidebar-rows-no-areas-or-folders.md), [0090](0090-projects-page-and-spaces.md), and [0094](0094-sidebar-modes-drafts-pins.md)
+- Status: accepted; amends [0042](0042-project-children-are-threads.md), [0043](0043-project-inbox-and-autonomy.md), [0069](0069-spaces.md), [0087](0087-sidebar-rows-no-areas-or-folders.md), [0090](0090-projects-page-and-spaces.md), and [0094](0094-sidebar-modes-drafts-pins.md); [0111](0111-sidebar-rail-create-orchestrator.md) puts the form that creates one in New thread's picker
 - Date: 2026-10-30
 - Issue: PLX-1173, PLX-1174, PLX-1175
 

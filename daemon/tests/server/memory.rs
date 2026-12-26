@@ -7,22 +7,25 @@ use std::time::Duration;
 
 use parallax_protocol::jsonrpc::{ErrorObject, INVALID_PARAMS};
 use parallax_protocol::methods::{
-    AgentList, ContextList, ContextSaveArtifact, ContextWrite, InboxList, MemoryDelete, MemoryList,
+    AgentList, AgentSend, ContextAddFile, ContextList, ContextRead, ContextRemoveFile,
+    ContextSaveArtifact, ContextWrite, HostUpload, InboxList, MemoryDelete, MemoryList,
     MemoryPropose, MemoryRead, MemoryWrite, RepoAdd,
 };
 use parallax_protocol::{
-    AgentListParams, AgentRun, AgentStatus, ContextListParams, ContextSaveArtifactParams,
-    ContextWriteId, ContextWriteParams, ErrorKind, InboxKind, InboxListParams, MemoryDeleteParams,
-    MemoryFile, MemoryKind, MemoryListParams, MemoryProposeParams, MemoryReadParams,
-    MemoryReadResult, MemoryScope, MemoryWriteParams, Orchestrator, Repo, RepoAddParams, RepoId,
-    RunId, ScopeId,
+    AgentListParams, AgentOutputItem, AgentRun, AgentStatus, ContextAddFileParams,
+    ContextListParams, ContextReadParams, ContextRemoveFileParams, ContextSaveArtifactParams,
+    ContextWriteId, ContextWriteParams, ErrorKind, HostUploadParams, InboxKind, InboxListParams,
+    MemoryDeleteParams, MemoryFile, MemoryKind, MemoryListParams, MemoryProposeParams,
+    MemoryReadParams, MemoryReadResult, MemoryScope, MemoryWriteParams, Orchestrator, Repo,
+    RepoAddParams, RepoId, RunId, ScopeId, TurnId,
 };
 use plxd::backend::RunRequest;
 use plxd::backend::fake::Step;
 use serde_json::json;
 
 use crate::agents::{
-    Conn, Host, create, end_turn, fake, init, orchestrator_params, real_repo, until, updated_to,
+    Conn, Host, create, end_turn, fake, init, items, orchestrator_params, real_repo, send_params,
+    until, updated_to,
 };
 use crate::mcp::{Mcp, mcp_command};
 use crate::orchestrator::{plan, roles, spawn};
@@ -383,5 +386,191 @@ async fn a_symlinked_source_is_never_saved_as_an_artifact() {
             .all(|file| !file.path.starts_with("artifacts/")),
         "{listed:?}"
     );
+    host.server.stop().await;
+}
+
+/// Uploads a file named `name` as the app does, and returns its path on the host.
+async fn upload(client: &mut Conn, name: &str) -> String {
+    let params = HostUploadParams {
+        name: name.to_owned(),
+        // "%PDF", which isn't text.
+        data: "JVBERv8=".to_owned(),
+        upload_id: None,
+        offset: None,
+        last: None,
+    };
+    client.call::<HostUpload>(params).await.unwrap().path
+}
+
+/// 0111: what the user says and adds when they create an orchestrator reaches the orchestrator, in
+/// its system prompt, and each child, in its first message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_brief_and_the_users_files_reach_an_orchestrator_and_its_children() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backends = roles(
+        vec![init("worker-1"), Step::Hang],
+        vec![vec![init("orchestrator-1"), end_turn("Planned.")]],
+        &seen,
+    );
+    let host = Host::start(temp_dir(), backends);
+    let (mut client, project) = host.orchestrator_client().await;
+    let scope = MemoryScope::Orchestrator { id: project.id };
+    let brief = write(scope, "brief.md", "Bring p95 under 200 ms.", None);
+    client.call::<MemoryWrite>(brief).await.unwrap();
+    let uploaded = upload(&mut client, "spec.pdf").await;
+    let add = |upload: &str, path: &str| ContextAddFileParams {
+        project: project.id,
+        upload: upload.to_owned(),
+        path: path.to_owned(),
+    };
+    // Twice, as a retry sends it.
+    for _ in 0..2 {
+        let params = add(&uploaded, "design/spec.pdf");
+        let added = client.call::<ContextAddFile>(params).await.unwrap().file;
+        assert_eq!(
+            (added.path.as_str(), added.size),
+            ("files/design/spec.pdf", 5)
+        );
+    }
+
+    let orchestrator = plan(&mut client, project.id).await;
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+    spawn(&mut client, &orchestrator, "Cache the slowest query.").await;
+    let folder = host.dir.path().join("context").join(project.id.to_string());
+    let listed = format!("in {}", folder.join("files/").display());
+    {
+        let seen = seen.lock().unwrap();
+        let instructions = seen[0].instructions.as_deref().unwrap();
+        let child = seen[1].prompt.as_str();
+        for text in [instructions, child] {
+            assert!(text.contains("Bring p95 under 200 ms."), "{text}");
+            assert!(text.contains(&listed), "{text}");
+            assert!(text.contains("\n- design/spec.pdf"), "{text}");
+        }
+    }
+
+    let remove = |path: &str| ContextRemoveFileParams {
+        project: project.id,
+        path: path.to_owned(),
+    };
+    let brief = client.call::<ContextRemoveFile>(remove("brief.md")).await;
+    assert_eq!(
+        brief.unwrap_err().code,
+        INVALID_PARAMS,
+        "not the user's file"
+    );
+    for _ in 0..2 {
+        let params = remove("files/design/spec.pdf");
+        let left = client.call::<ContextRemoveFile>(params).await.unwrap();
+        assert!(left.files.iter().all(|file| file.path == "brief.md"));
+    }
+    assert!(!folder.join("files/design").exists());
+    host.server.stop().await;
+}
+
+/// 0111: only a file the user uploaded is copied in, and only under `files/`.
+#[tokio::test]
+async fn an_orchestrator_takes_only_uploaded_files_under_its_own_folder() {
+    let host = Host::start(temp_dir(), fake(vec![init("s-1"), end_turn("Done.")]));
+    let mut client = host.client().await;
+    let project = create(&mut client, orchestrator_params(host.dir.path())).await;
+    let uploaded = upload(&mut client, "a.pdf").await;
+    let outside = temp_dir();
+    let secret = outside.path().join("secret.pdf");
+    std::fs::write(&secret, b"secret").unwrap();
+    let secret = secret.to_str().unwrap();
+    for (upload, path) in [
+        (secret, "a.pdf"),
+        (uploaded.as_str(), "../a.pdf"),
+        (uploaded.as_str(), ".env"),
+        (uploaded.as_str(), ""),
+    ] {
+        let params = ContextAddFileParams {
+            project: project.id,
+            upload: upload.to_owned(),
+            path: path.to_owned(),
+        };
+        let refused = client.call::<ContextAddFile>(params).await;
+        assert_eq!(refused.unwrap_err().code, INVALID_PARAMS, "{path}");
+    }
+
+    // One that isn't text is only read in slices.
+    let params = ContextAddFileParams {
+        project: project.id,
+        upload: uploaded,
+        path: "a.pdf".to_owned(),
+    };
+    let added = client.call::<ContextAddFile>(params).await.unwrap().file;
+    let read = client
+        .call::<ContextRead>(ContextReadParams {
+            project: project.id,
+            path: added.path.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(read.code, INVALID_PARAMS);
+    assert!(read.message.contains("context/readBytes"), "{read:?}");
+    let folder = host.dir.path().join("context").join(project.id.to_string());
+    let long = folder.join("files/long.txt");
+    std::fs::write(&long, "a".repeat(512 * 1024 + 1)).unwrap();
+    let read = client
+        .call::<ContextRead>(ContextReadParams {
+            project: project.id,
+            path: "files/long.txt".to_owned(),
+        })
+        .await;
+    assert_eq!(read.unwrap_err().code, INVALID_PARAMS);
+}
+
+/// 0111: a session keeps the system prompt it started with, so a brief the user changes after that
+/// goes ahead of their next message, once.
+#[tokio::test]
+async fn a_brief_changed_while_an_orchestrator_is_idle_goes_with_the_next_message() {
+    let script = vec![
+        init("orchestrator-1"),
+        end_turn("Planned."),
+        Step::AwaitFollowUp,
+        end_turn("On it."),
+        Step::AwaitFollowUp,
+        end_turn("Noted."),
+        Step::AwaitFollowUp,
+        end_turn("Done."),
+        Step::Hang,
+    ];
+    let host = Host::start(temp_dir(), fake(script));
+    let (mut client, project) = host.orchestrator_client().await;
+    let scope = MemoryScope::Orchestrator { id: project.id };
+    let brief = |content: &str| write(scope, "brief.md", content, None);
+    client
+        .call::<MemoryWrite>(brief("Ship by May."))
+        .await
+        .unwrap();
+    let run = plan(&mut client, project.id).await;
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+
+    client
+        .call::<MemoryWrite>(brief("Ship by June."))
+        .await
+        .unwrap();
+    let mut heard = Vec::new();
+    // A command has to come first in its message, so the note waits for the next one.
+    for text in ["/goal Ship it.", "Carry on.", "And now?"] {
+        client
+            .call::<AgentSend>(send_params(run.id, TurnId::generate(), text))
+            .await
+            .unwrap();
+        let events = until(&mut client, updated_to(AgentStatus::Completed)).await;
+        heard.extend(items(&events).into_iter().filter_map(|item| match item {
+            AgentOutputItem::Text { text, .. } => Some(text),
+            _ => None,
+        }));
+    }
+    let [goal, first, second] = heard.as_slice() else {
+        panic!("{heard:?}");
+    };
+    assert_eq!(goal, "/goal Ship it.");
+    assert!(first.contains("Ship by June."), "{first}");
+    assert!(first.ends_with("Carry on."), "{first}");
+    assert_eq!(second, "And now?");
     host.server.stop().await;
 }
