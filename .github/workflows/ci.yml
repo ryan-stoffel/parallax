@@ -744,6 +744,9 @@ jobs:
     timeout-minutes: 15
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      # Where corepack unpacks pnpm. Its own choice on Windows is the slow C: drive, which adds about
+      # 3 s (PLX-1883).
+      COREPACK_HOME: ${{ github.workspace }}/../corepack
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -753,17 +756,10 @@ jobs:
         with:
           node-version-file: apps/desktop/.node-version
 
-      # corepack provides the pnpm pinned in package.json's packageManager.
+      # corepack provides the pnpm pinned in package.json's packageManager. No store is restored, since
+      # that and installing from it take longer than downloading the packages (PLX-1883).
       - name: Install pnpm
-        id: pnpm
         run: scripts/ci/install-pnpm apps/desktop
-
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/pnpm-lock.yaml') }}
-          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
 
       # The voice model voice-assets.mjs downloads from Hugging Face on a miss (PLX-1640).
       # rust-cache.yml saves it from develop on Linux, and enableCrossOsArchive lets every OS restore
@@ -782,17 +778,14 @@ jobs:
           key: whistle-${{ steps.whistle.outputs.sha }}
           enableCrossOsArchive: true
 
-      - name: Install, check, test, and build
-        run: scripts/ci/check-app
-
       # Ubuntu 24.04's AppArmor blocks the unprivileged user namespaces Chromium's sandbox needs.
       # Lift that on the runner instead of launching with --no-sandbox.
       - name: Allow Chromium's sandbox
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Launch the app
-        run: scripts/ci/launch-app
+      - name: Install, check, test, build, and launch
+        run: scripts/ci/check-app --launch
 
   # The mobile app (PLX-653): type check and unit tests only. Its native build needs Xcode and runs
   # by hand in the iOS Simulator.
