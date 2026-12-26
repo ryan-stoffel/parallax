@@ -1,7 +1,12 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+
+// In memory on Linux. Miniflare keeps the objects' and the rate limiter's storage in the temporary
+// folder and syncs each write, so a busy disk held tests up past their limit (PLX-1924).
+if (existsSync("/dev/shm")) process.env.TMPDIR = "/dev/shm";
 
 // A local Clerk: tests sign session tokens with this key, and the relay checks them against its
 // JWKS instead of fetching Clerk's.
