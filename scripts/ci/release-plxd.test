@@ -341,11 +341,14 @@ rm -rf "$ANSWERS"; mkdir "$ANSWERS"
 grep -qx "plxd_key=$own" "$work/out.plan" || fail "it used the checkout's plxd-key: $(head -n 1 "$work/out.plan"), not $own"
 git -C "$origin" reset -q --hard "$third"
 
-# One from before release-plxd.yml, though with a plxd-key.
+# One from before release-plxd.yml, though with a plxd-key, as an earlier nightly's is: no key, so its
+# builds do without the scripts it lacks.
 git -C "$origin" rm -q .github/workflows/release-plxd.yml
 commit
-if plan; then fail "planned a release of a commit without release-plxd.yml"; fi
-grep -q "::error::.* is from before release-plxd.yml .*Publish a nightly" "$work/log" || fail "it doesn't say what to do"
+plan || fail "can't plan a release of a commit from before release-plxd.yml"
+[ "$(cat "$work/out.plan")" = "plxd_key=
+plxd_building=[]" ] || { cat "$work/out.plan" >&2; fail "a commit from before release-plxd.yml has a key"; }
+grep -q "::notice::.* is from before release-plxd.yml .*compiles plxd" "$work/log" || fail "it doesn't say that plxd gets compiled"
 git -C "$origin" reset -q --hard "$first"
 
 # --- plan-plxd
@@ -562,6 +565,19 @@ targets=$(sed -n 's/^targets=(\(.*\))$/\1/p' "$root/scripts/ci/saved-plxd")
 jq -e "$uses | all(.[]; .concurrency.queue == \"max\" and (.concurrency.group |
   contains(\"format('release-plxd-{0}-{1}', matrix.os, needs.plan.outputs.plxd_key)\")))" <<< "$release" > /dev/null ||
   fail "a build job in release.yml doesn't wait for a running plxd build"
+
+# The jobs that check out the commit being released run its scripts, and a promoted one can be older
+# than this workflow. So a step whose script it may lack is left out for it, and its own package-app
+# compiles plxd. A new script goes on this list once the last nightly has it.
+everywhere='["scripts/ci/package-app", "scripts/ci/publish-build"]'
+steps=$(jq '[.jobs[] | select(any(.steps[]?; .with.ref == "${{ needs.plan.outputs.sha }}")) | .steps[]] | unique' <<< "$release")
+new=$(jq -r --argjson everywhere "$everywhere" '[.[]
+  | select(.if != "needs.plan.outputs.plxd_key != \u0027\u0027" and .if != "steps.plxd.outputs.saved == \u0027false\u0027")
+  | .run // "" | scan("scripts/ci/[a-z-]+")] - $everywhere | unique | join(" ")' <<< "$steps")
+[ -z "$new" ] || fail "release.yml runs $new for every commit, but a promoted nightly from before it was added doesn't have it"
+jq -e '[.[] | select(.if == "needs.plan.outputs.plxd_key == \u0027\u0027").run]
+  | length == 1 and (.[0] | contains("rustup toolchain install") and contains("musl-tools"))' <<< "$steps" > /dev/null ||
+  fail "release.yml doesn't set up what an older commit's package-app compiles plxd with"
 
 # Every file the key covers is there. This one runs in the repository itself, so git writes the tree
 # it makes to another folder.

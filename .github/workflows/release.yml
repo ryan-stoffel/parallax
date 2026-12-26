@@ -93,7 +93,8 @@ jobs:
         run: scripts/ci/plan-release
 
       # The key of this commit's release plxd, and the targets release-plxd.yml is building it for
-      # right now (0114). Before the draft, since it fails on a commit from before that workflow.
+      # right now (0114). No key for a commit from before that workflow. Before the draft, so that a
+      # failure here leaves none behind.
       - name: Look for running plxd builds
         id: plxd
         if: steps.plan.outputs.build == 'true'
@@ -156,6 +157,7 @@ jobs:
       # version from a file the package step writes beside it (0030), so one build serves any version.
       - name: Get the saved plxd
         id: plxd
+        if: needs.plan.outputs.plxd_key != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -166,8 +168,21 @@ jobs:
           echo "saved=$saved" >> "$GITHUB_OUTPUT"
 
       - name: Build plxd
-        if: steps.plxd.outputs.saved != 'true'
+        if: steps.plxd.outputs.saved == 'false'
         run: scripts/ci/build-plxd "$PLXD_BIN"
+
+      # These steps run the scripts of the commit being released. One from before release-plxd.yml, such
+      # as an earlier nightly's that gets promoted, has neither of the two above: its own package-app
+      # compiles plxd, and needs only this. Not needed once a nightly that has them is promoted
+      # (PLX-1913).
+      - name: Set up Rust for an older commit
+        if: needs.plan.outputs.plxd_key == ''
+        run: |
+          rustup toolchain install --no-self-update
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends musl-tools
+          fi
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

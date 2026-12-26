@@ -5,7 +5,8 @@
 #   saved-plxd get <target> <key> <file>  Writes the saved plxd to <file>, a path from the repo's
 #                                         root, or says why not and exits 1.
 #   saved-plxd plan <commit>              For release.yml's plan: the commit's `plxd_key`, and
-#                                         `plxd_building`, the targets it's being built for now.
+#                                         `plxd_building`, the targets it's being built for now. No
+#                                         key for a commit from before release-plxd.yml.
 #   saved-plxd missing <key>              For release-plxd.yml's plan: the targets left to build.
 #
 # What get accepts is signed and sent to everyone, and an artifact's name proves nothing: a pull
@@ -141,7 +142,7 @@ get() {
 }
 
 plan() {
-  local commit=$1 depth='' script now
+  local commit=$1 depth='' workflow script now
   # A stable release promotes a commit this checkout may lack. A runner's checkout is shallow, and
   # gets that commit alone. Any other clone gets its history too: --depth would make the whole clone
   # shallow, and with it every worktree that shares it. Without GIT_NO_LAZY_FETCH, a clone that lacks
@@ -150,10 +151,12 @@ plan() {
     if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=--depth=1; fi
     git fetch -q ${depth:+"$depth"} origin "$commit"
   fi
-  if [ -z "$(git ls-tree "$commit" -- "$WORKFLOW")" ]; then
-    echo "::error::$commit is from before release-plxd.yml (0114), and this workflow can't build it." \
-      "Publish a nightly of $BRANCH and promote that one." >&2
-    exit 1
+  workflow=$(git ls-tree "$commit" -- "$WORKFLOW")
+  if [ -z "$workflow" ]; then
+    echo "::notice::$commit is from before release-plxd.yml (0114), so each build compiles plxd." >&2
+    echo "plxd_key="
+    echo "plxd_building=[]"
+    return
   fi
   # With the commit's own plxd-key, as its builds were saved. This checkout's may cover other files.
   script=$(git show "$commit:scripts/ci/plxd-key")
