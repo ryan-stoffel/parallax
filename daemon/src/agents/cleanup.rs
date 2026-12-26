@@ -389,7 +389,7 @@ async fn sweep(
         let branch = tokio::select! {
             biased;
             () = stop.cancelled() => return,
-            branch = removable(daemon, &run, &worktree, &pulls) => branch,
+            branch = removable(daemon, &thread, &run, &worktree, &pulls) => branch,
         };
         let Some(branch) = branch else {
             continue;
@@ -540,10 +540,12 @@ fn last_activity(thread: &Thread) -> Timestamp {
         })
 }
 
-/// The branch to delete with `run`'s `worktree`, when the worktree can go: it is on its own branch
-/// and holds nothing the merged `pulls` don't, nor anything the host's `worktreeKeep` keeps.
+/// The branch to delete with `thread`'s `worktree`, when the worktree can go: it is on its own
+/// branch and holds nothing the merged `pulls` don't, nor anything the host's `worktreeKeep` keeps,
+/// and `thread` and its `run` are still as the sweep judged them.
 async fn removable(
     daemon: &Daemon,
+    thread: &Thread,
     run: &Run,
     worktree: &Worktree,
     pulls: &[Pull],
@@ -576,20 +578,26 @@ async fn removable(
         info!(run = %run.id, "kept a merged worktree that has work its pull request doesn't");
         return None;
     };
-    // ponytail: rechecks the run right before removing, which narrows but doesn't close the window
-    // for a message sent mid-sweep; route through the run's actor if that ever bites.
-    still_judged(daemon, run).await.then_some(branch)
+    // ponytail: rechecks right before removing, which narrows but doesn't close the window for a
+    // message sent mid-sweep; route through the run's actor if that ever bites.
+    still_judged(daemon, thread, run).await.then_some(branch)
 }
 
-/// Whether `run` is idle now and still links the pull requests the sweep judged it by, read again
-/// from the store, since reading many from GitHub can take minutes.
-async fn still_judged(daemon: &Daemon, run: &Run) -> bool {
-    let (id, judged) = (run.id, run.state.pull_requests.clone());
+/// Whether the sweep's judgement of `thread` and its `run` still holds, read again from the store,
+/// since reading many pull requests from GitHub can take minutes: the run is idle and links the
+/// same ones, and the thread is archived or settled and the user hasn't brought it back since.
+async fn still_judged(daemon: &Daemon, thread: &Thread, run: &Run) -> bool {
+    let (id, links) = (run.id, run.state.pull_requests.clone());
+    let activity = last_activity(thread);
     store(daemon, move |db| {
-        Ok(db
-            .get_run(id)
-            .map_err(|e| store_error(&e))?
-            .is_some_and(|run| idle(&run) && run.state.pull_requests == judged))
+        let run = db.get_run(id).map_err(|e| store_error(&e))?;
+        let thread = db.get_thread(id).map_err(|e| store_error(&e))?;
+        Ok(
+            run.is_some_and(|run| idle(&run) && run.state.pull_requests == links)
+                && thread.is_some_and(|thread| {
+                    (thread.archived || thread.settled) && last_activity(&thread) == activity
+                }),
+        )
     })
     .await
     .unwrap_or(false)
@@ -740,35 +748,53 @@ mod tests {
         assert!(!merged_since(&pulls, last_activity(&thread)));
     }
 
-    /// A thread that links a new pull request while the sweep reads its others keeps its worktree.
+    /// A thread that links a new pull request, or is brought back, while the sweep reads its
+    /// others keeps its worktree.
     #[tokio::test]
-    async fn a_pull_request_linked_mid_sweep_stops_the_removal() {
+    async fn a_thread_changed_mid_sweep_keeps_its_worktree() {
         let dir = tempfile::tempdir().unwrap();
         let daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
         let id = Uuid::now_v7();
-        let mut state = RunState {
+        let one = RunState {
             status: convert::COMPLETED.to_owned(),
             pull_requests: vec!["https://github.com/me/app/pull/1".to_owned()],
             ..RunState::default()
         };
-        let first = state.clone();
-        let judged = store(&daemon, move |db| {
-            db.create_run(id, &run_fields(Uuid::now_v7()), &first)
+        let mut two = one.clone();
+        two.pull_requests
+            .push("https://github.com/me/app/pull/2".to_owned());
+        let first = one.clone();
+        let (thread, run) = store(&daemon, move |db| {
+            let repo = Uuid::now_v7();
+            let fields = ThreadFields::default();
+            let (_, run, _) = db
+                .create_thread_run(id, repo, &run_fields(repo), &first, None, &fields)
+                .map_err(|e| store_error(&e))?;
+            let thread = db
+                .set_thread_archived(id, true)
+                .map_err(|e| store_error(&e))?;
+            Ok((thread, run))
+        })
+        .await
+        .unwrap();
+
+        // As judged, with another link, with only the judged one again, then unarchived.
+        assert!(still_judged(&daemon, &thread, &run).await);
+        for (state, holds) in [(two, false), (one, true)] {
+            store(&daemon, move |db| {
+                db.update_run(id, &state).map_err(|e| store_error(&e))
+            })
+            .await
+            .unwrap();
+            assert_eq!(still_judged(&daemon, &thread, &run).await, holds);
+        }
+        store(&daemon, move |db| {
+            db.set_thread_archived(id, false)
                 .map_err(|e| store_error(&e))
         })
         .await
         .unwrap();
-        assert!(still_judged(&daemon, &judged).await);
-
-        state
-            .pull_requests
-            .push("https://github.com/me/app/pull/2".to_owned());
-        store(&daemon, move |db| {
-            db.update_run(id, &state).map_err(|e| store_error(&e))
-        })
-        .await
-        .unwrap();
-        assert!(!still_judged(&daemon, &judged).await);
+        assert!(!still_judged(&daemon, &thread, &run).await);
     }
 
     /// The rules sweep against real worktrees of a real repository, with a real `git`, as
