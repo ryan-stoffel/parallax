@@ -392,6 +392,28 @@ async function phoneSession(box) {
 }
 
 /**
+ * Waits for Google Play services to restart. On a new device it unpacks its modules, then ends itself
+ * to load them, which in CI was 38 to 110 seconds after the boot. Android ends Chrome with it, as Chrome
+ * uses it, and the sign-in Chrome has open is lost. That failed 2 of 10 drives once a saved build let
+ * them start this soon (PLX-1910). A device that has been up for 4 minutes is past it.
+ */
+async function playServices() {
+  const answer = await until(
+    "Play services to restart",
+    () => {
+      let said = "";
+      try {
+        said = adb("shell", "cat /proc/uptime; dumpsys activity exit-info com.google.android.gms").toString();
+      } catch {}
+      if (said.includes("process=com.google.android.gms.persistent ")) return "Play services has restarted";
+      return Number.parseFloat(said) > 240 && "Play services didn't restart in 4 minutes";
+    },
+    300_000,
+  );
+  log(answer);
+}
+
+/**
  * Replaces what's in `element`, the field labelled `label`, with `text`, then puts the keyboard away, as
  * it covers the rest of the form and takes taps meant for what's under it. Returns `next`, once one read
  * of the screen has both that and the text in that field.
@@ -462,6 +484,8 @@ try {
   // The launcher can be stuck from a slow boot, with its dialog up from before the setting above.
   adb("shell", "am", "force-stop", "com.google.android.apps.nexuslauncher");
   adb("shell", "am", "start", "-n", `${APP}/.MainActivity`);
+  // The app loads meanwhile.
+  await playServices();
   const [signIn] = await waitFor(["Sign in"], { timeoutMs: 300_000 });
   shot("1-sign-in");
   tap(signIn);
