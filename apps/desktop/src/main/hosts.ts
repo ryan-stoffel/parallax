@@ -2334,7 +2334,9 @@ const ownAddresses = () =>
 
 /**
  * Finds a switch of network that no window heard of, every `DISCOVERY_MS`: this computer's
- * addresses changed. While it has none, nothing is done, since the same network may come back.
+ * addresses changed. While it has none at all, nothing is done, since the same network may come back.
+ * With one that Tailscale, a VPN or a bridge keeps, losing the network counts as a change, and so
+ * does getting it back.
  */
 function lookAtAddresses(): void {
   const now = ownAddresses();
@@ -2344,9 +2346,11 @@ function lookAtAddresses(): void {
 /**
  * A network change: as `lookAgain`, with each account computer's routes read again first. `event` is
  * what a window heard, `online` or the connection's `change`, or `address` from `lookAtAddresses`.
+ * An `address` asks the relay for the account's list only while someone is here, since an interface
+ * that comes and goes would ask all night (PLX-1839).
  */
 async function networkChanged(event: unknown): Promise<void> {
-  void discoverAccounts();
+  if (event !== "address" || someoneHere()) void discoverAccounts();
   if (event === "online" || event === "address") await networkBack(event);
   await Promise.all([...accountRoutes.keys()].map(readRoutes));
   for (const routes of accountRoutes.values()) void routes.recheck();

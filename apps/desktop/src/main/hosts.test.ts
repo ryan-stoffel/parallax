@@ -2056,6 +2056,39 @@ test("a switch of network no window heard of is found by this computer's address
   }
 });
 
+test("a changed address asks for the account's computers only while someone is here, and checks connections either way (PLX-1857)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    let asked = 0;
+    const hosts = [{ hostId: studio, name: "studio", online: true, thisComputer: false }];
+    fake.answers.set("relay/hosts", () => (asked++, { result: { hosts, removed: [] } }));
+    const local = await start({}, signedIn().account);
+    local.set(connected());
+    await vi.advanceTimersByTimeAsync(0);
+    const up = accountConnection(studio)!;
+    up.set(connected());
+    asked = 0;
+
+    fake.idle = "locked";
+    own.address = "172.20.10.2";
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(up.heartbeat).toHaveBeenCalledTimes(1);
+    expect(asked).toBe(0);
+
+    fake.idle = 0;
+    own.address = "192.168.1.5";
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(up.heartbeat).toHaveBeenCalledTimes(2);
+    expect(asked).toBe(1);
+  } finally {
+    fake.idle = 0;
+    own.address = "192.168.1.5";
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("a new account computer that's offline or doesn't answer waits in Settings, and is asked for its code once it answers", async () => {
   vi.useFakeTimers();
   fake.answers.clear();
