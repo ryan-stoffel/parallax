@@ -2,7 +2,8 @@ name: CI
 
 # Pull requests only: develop and main take changes only through PRs that passed these checks, so a
 # push to develop runs just rust-cache.yml, which saves what these jobs restore: the Rust caches, the
-# fake-backend plxd, the mobile app's pnpm store, and the Whistle voice model.
+# fake-backend plxd, the mobile app's pnpm store, the Android build's Gradle and C++ caches, and the
+# Whistle voice model.
 on:
   pull_request:
 
@@ -118,7 +119,7 @@ jobs:
         id: diff
         run: |
           git diff --name-only --no-renames HEAD^1 HEAD | tee "$RUNNER_TEMP/changed"
-          rust_inputs='^(daemon/|crates/|sidecar/|relay/|packages/clerk-verify/|packages/relay-tls/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|clippy\.toml$|apps/desktop/src/protocol/generated/|apps/desktop/\.node-version$|\.gitattributes$|scripts/ci/(check-rust|check-ssh-attach|ssh-localhost)|\.github/workflows/ci\.yml$)'
+          rust_inputs='^(daemon/|crates/|sidecar/|relay/|packages/clerk-verify/|packages/relay-tls/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|rustfmt\.toml$|clippy\.toml$|apps/desktop/src/protocol/generated/|apps/desktop/\.node-version$|\.gitattributes$|scripts/ci/(check-rust|check-ssh-attach|install-pnpm|ssh-localhost)|\.github/workflows/ci\.yml$)'
           if grep -qE "$rust_inputs" "$RUNNER_TEMP/changed"; then
             echo rust=true >> "$GITHUB_OUTPUT"
           else
@@ -129,7 +130,7 @@ jobs:
           else
             echo mobile=false >> "$GITHUB_OUTPUT"
           fi
-          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|web/|daemon/|crates/|sidecar/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+          hosted_inputs='^(apps/desktop/(src/|shims/|patches/|e2e/(hosted/|browser\.cjs$|launch\.ts$)|vite\.config\.ts$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|scripts/(build-hosted|voice-assets)\.mjs$)|packages/relay-tls/|web/|daemon/|crates/|sidecar/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts/ci/install-pnpm$|\.github/workflows/ci\.yml$)'
           if grep -qE "$hosted_inputs" "$RUNNER_TEMP/changed"; then
             echo hosted=true >> "$GITHUB_OUTPUT"
           else
@@ -336,7 +337,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         working-directory: relay
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
           node scripts/e2e.mjs cargo test --workspace --test server --locked relay::
 
@@ -423,7 +424,7 @@ jobs:
 
       - name: Install the relay's packages
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
 
       - name: Record the proof's sources
@@ -504,7 +505,7 @@ jobs:
           shared-key: plxd-${{ runner.os }}-${{ runner.arch }}
           save-if: false
 
-      # plxd-key covers this command and the env above, which match rust-cache.yml's.
+      # plxd-key covers this command, the env, and the matrix, which match rust-cache.yml's.
       - name: Build plxd with the fake backend
         run: cargo build -p plxd --locked --features fake-backend
 
@@ -541,7 +542,7 @@ jobs:
 
       - name: Install, type-check, and test
         run: |
-          corepack enable
+          ../scripts/ci/install-pnpm relay
           pnpm install --frozen-lockfile
           pnpm check
           pnpm test
@@ -669,10 +670,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/desktop
 
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -746,10 +744,7 @@ jobs:
       # corepack provides the pnpm pinned in package.json's packageManager.
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/desktop
 
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -805,10 +800,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/mobile
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/mobile
 
       # rust-cache.yml saves this on develop (PLX-1818).
       - name: Restore the pnpm store
@@ -866,10 +858,7 @@ jobs:
 
       - name: Install pnpm
         id: pnpm
-        working-directory: apps/mobile
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: scripts/ci/install-pnpm apps/mobile
 
       # rust-cache.yml saves this on develop (PLX-1818).
       - name: Restore the pnpm store
@@ -981,7 +970,7 @@ jobs:
           node-version-file: apps/desktop/.node-version
 
       - name: Install pnpm
-        run: corepack enable
+        run: scripts/ci/install-pnpm apps/desktop
 
       # Beside the downloads below, and e2e-app waits for it. There's no store to restore first: that
       # and installing from it take longer than downloading. Not on Windows, where leaving a process

@@ -50,11 +50,14 @@ fi
   ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron -e 0
 } &
 electron=$!
-node --run build
+# Not with `node --run`, here or for Playwright below, though it starts a second faster than pnpm:
+# when a signal kills the script's program, Node 24 and 26 exit 0, so a shard that ran out of memory
+# would pass (PLX-1890).
+pnpm build
 wait "$electron" || node_modules/.bin/install-electron
 # Electron needs a display; a Linux runner has none.
 if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-  xvfb-run -a node --run e2e
+  xvfb-run -a node_modules/.bin/playwright test -c e2e
 else
-  node --run e2e
+  node_modules/.bin/playwright test -c e2e
 fi
