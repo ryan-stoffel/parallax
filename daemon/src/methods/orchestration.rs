@@ -9,9 +9,9 @@ use std::sync::Arc;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     DispatchResult, LoggedEvent, MAX_REPLAY_BYTES, MAX_REPLAY_EVENTS, OrchestrationCommand, RunId,
-    RunWaiting, ScopeId, ShellSnapshot, SubscribeShellParams, SubscribeShellResult,
-    SubscribeThreadParams, SubscribeThreadResult, SubscriptionId, ThreadHistoryParams,
-    ThreadHistoryResult, ThreadSnapshot,
+    RunWaiting, ShellSnapshot, SubscribeShellParams, SubscribeShellResult, SubscribeThreadParams,
+    SubscribeThreadResult, SubscriptionId, ThreadHistoryParams, ThreadHistoryResult,
+    ThreadSnapshot,
 };
 use parallax_store::Store;
 
@@ -143,8 +143,8 @@ pub(super) async fn subscribe_shell(
     Ok((result, cursor))
 }
 
-/// `orchestration/subscribeThread`: one thread's events, as `events/subscribe`'s `run` filter
-/// keeps them (PLX-454).
+/// `orchestration/subscribeThread`: one thread's events, whatever scope they are logged in, since
+/// joining or leaving an orchestrator changes a run's scope (PLX-1902).
 pub(super) async fn subscribe_thread(
     context: &Context,
     params: SubscribeThreadParams,
@@ -154,21 +154,18 @@ pub(super) async fn subscribe_thread(
         after_seq,
     } = params;
     let daemon = &context.daemon;
-    let project = daemon
+    daemon
         .reader
         .run(&context.cancel, move |db| {
-            let row = db
-                .get_run(thread_id.into())
+            db.get_run(thread_id.into())
                 .map_err(|error| store_error(&error))?
-                .ok_or_else(|| agents::run_not_found(thread_id))?;
-            ScopeId::try_from(row.fields.project_id)
-                .map_err(|_| ErrorObject::internal_error("a stored project id is not a UUIDv7"))
+                .ok_or_else(|| agents::run_not_found(thread_id))
         })
         .await?;
     let mut cursor = Cursor {
         subscription: SubscriptionId::generate(),
-        project: Some(project),
-        all: false,
+        project: None,
+        all: true,
         after: 0,
         run: Some(thread_id),
         shell: false,

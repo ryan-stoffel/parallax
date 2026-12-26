@@ -22,11 +22,13 @@ pub(crate) struct Cursor {
     /// The project whose events it gets, or `None` for host-level events.
     pub project: Option<ScopeId>,
     /// Every project's events and the host's, whatever `project` says: a shell subscription's
-    /// (0059's `orchestration/subscribeShell`).
+    /// (0059's `orchestration/subscribeShell`), and with `run` a thread subscription's, which
+    /// follows its run from one scope to another (`orchestration/subscribeThread`, PLX-1902).
     pub all: bool,
     /// The `seq` of the last event delivered or skipped.
     pub after: u64,
-    /// Only this run's events (PLX-453).
+    /// Only this run's events (PLX-453). `events/subscribe`'s are also only those in the `project`
+    /// its caller names.
     pub run: Option<RunId>,
     /// `agent.output` cut down to its approval items, and left out when it has none (PLX-453).
     pub shell: bool,
