@@ -518,7 +518,8 @@ impl Store {
     /// Moves run `id` into Orchestrator `project` as the child of its orchestrator `parent`
     /// (decision 0042): a thread made into an orchestrator's child. Like a child the orchestrator
     /// starts, it wakes `parent` when a CLI process of its ends and asks through the inbox, so
-    /// `notify_parent` and `approvals` are set. Returns the updated row.
+    /// `notify_parent` and `approvals` are set. `updated_at` stays, which says when its agent last
+    /// ended, so a restart doesn't take an old end for a new one. Returns the updated row.
     ///
     /// # Errors
     ///
@@ -530,15 +531,9 @@ impl Store {
         parent: Uuid,
     ) -> Result<Run, StoreError> {
         let changed = self.conn.execute(
-            "UPDATE runs SET project_id = ?2, parent = ?3, notify_parent = 1, approvals = 1,
-                             updated_at = ?4
+            "UPDATE runs SET project_id = ?2, parent = ?3, notify_parent = 1, approvals = 1
              WHERE id = ?1",
-            params![
-                id.to_string(),
-                project.to_string(),
-                parent.to_string(),
-                timestamp::now()
-            ],
+            params![id.to_string(), project.to_string(), parent.to_string()],
         )?;
         updated(&self.conn, id, changed)
     }
@@ -552,9 +547,9 @@ impl Store {
     pub fn leave_orchestrator(&self, id: Uuid) -> Result<Run, StoreError> {
         let changed = self.conn.execute(
             "UPDATE runs SET project_id = (SELECT repo_id FROM threads WHERE id = ?1),
-                             parent = NULL, notify_parent = 0, updated_at = ?2
+                             parent = NULL, notify_parent = 0
              WHERE id = ?1 AND EXISTS (SELECT 1 FROM threads WHERE id = ?1)",
-            params![id.to_string(), timestamp::now()],
+            params![id.to_string()],
         )?;
         updated(&self.conn, id, changed)
     }

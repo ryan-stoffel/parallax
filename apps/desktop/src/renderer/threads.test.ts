@@ -58,6 +58,20 @@ test("repo.added, thread.started, and orchestrator.created add entries, and repe
   expect(state.orchestrators).toEqual([orchestrator]);
 });
 
+test("an orchestrator plxd started from threads gets its chat from its thread", () => {
+  const orchestrator = {
+    id: "p-1",
+    name: "parallax",
+    repoPath: "/src/parallax",
+    createdAt: "2026-09-26T12:00:00Z",
+    updatedAt: "2026-09-26T12:00:00Z",
+  };
+  const chat = { ...started.thread, id: "run-1", orchestrator: "p-1" };
+  const created: ParallaxEvent = { kind: "orchestrator.created", orchestrator };
+  const state = apply(emptyThreads, created, { kind: "thread.started", thread: chat });
+  expect(state.orchestrators[0]?.run).toBe("run-1");
+});
+
 test("orchestrator.deleted drops the orchestrator and its runs, and keeps the rest", () => {
   const orchestrator = (id: string) => ({
     id,

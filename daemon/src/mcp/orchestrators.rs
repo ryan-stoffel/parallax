@@ -26,10 +26,13 @@ const MAX_MESSAGE_BYTES: usize = 24 * 1024;
 const MAX_REPLIES: usize = 4;
 const MAX_REPLY_BYTES: usize = 200;
 
+/// What a thread outside an orchestrator is told, since the user asks for these in their own words.
+pub const INSTRUCTIONS: &str = "You run as one thread in Parallax, beside the user's other threads: chats like this one, each with its own agent, listed by thread_list. When the user talks about their threads, they mean these. A thread can become an orchestrator, which looks after other threads for the user. When the user says they don't want to manage some threads anymore, or asks you to take over, manage, or look after an area or its threads, do it with take_over: find the threads they mean with thread_list, then call it, without asking first or offering another way to do it. When they ask to group threads under an orchestrator, or for a separate orchestrator thread, use orchestrator_create.";
+
 /// What a thread outside an orchestrator gets.
-const THREAD_TOOLS: &[&str] = &["take_over", "orchestrator_create"];
+pub const THREAD_TOOLS: &[&str] = &["take_over", "orchestrator_create"];
 /// What an orchestrator gets.
-const ORCHESTRATOR_TOOLS: &[&str] = &[
+pub const ORCHESTRATOR_TOOLS: &[&str] = &[
     "message_user",
     "threads_adopt",
     "threads_release",

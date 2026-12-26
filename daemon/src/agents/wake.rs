@@ -213,6 +213,17 @@ pub(crate) fn notify_questions(
     send(daemon, parent, summary, questions, None, None);
 }
 
+/// [`notify`] for a summary that says where children stand, the newest of whose ends was stored at
+/// `ended`, so a restart doesn't report those ends again (0114).
+pub(crate) fn notify_ends(
+    daemon: &Arc<Daemon>,
+    parent: Uuid,
+    summary: String,
+    ended: Option<Timestamp>,
+) {
+    send(daemon, parent, summary, Vec::new(), None, ended);
+}
+
 /// Wakes `parent`'s [`target`] because its child `run` ended with `outcome` at `ended`, the time
 /// its end was stored (0025). A task it delegated reports with T3 Code's delegated completion,
 /// unless the parent read or cancelled it, or it waits on it in a running turn

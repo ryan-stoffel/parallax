@@ -22,8 +22,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use jiff::Timestamp;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    AgentPolicy, AgentStatus, ErrorKind, InboxKind, LandApproveParams, LandQueueParams, LandResult,
-    LandSendBackParams, Landing, LandingStatus, RunId, ScopeId, TurnId,
+    AgentPolicy, AgentStatus, ErrorKind, InboxKind, LandApproveParams, LandListParams,
+    LandListResult, LandQueueParams, LandResult, LandSendBackParams, Landing, LandingStatus, RunId,
+    ScopeId, TurnId,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -59,6 +60,24 @@ static ORCHESTRATOR_LOCKS: LazyLock<Mutex<HashMap<ScopeId, Arc<tokio::sync::Mute
 
 fn refused(message: impl Into<String>) -> ErrorObject {
     ErrorObject::parallax(ErrorKind::LandRefused, message)
+}
+
+/// `land/list` (0114): see [`LandListParams`].
+pub(super) async fn list(
+    context: &Context,
+    params: LandListParams,
+) -> Result<LandListResult, ErrorObject> {
+    let id = params.orchestrator;
+    context
+        .daemon
+        .reader
+        .run(&context.cancel, move |store| {
+            let landings = store.landings(id.into()).map_err(|e| store_error(&e))?;
+            Ok(LandListResult {
+                landings: landings.iter().map(landing).collect::<Result<_, _>>()?,
+            })
+        })
+        .await
 }
 
 /// `land/queue`: queues an orchestrator's completed child, refusing an orchestrator, a run outside

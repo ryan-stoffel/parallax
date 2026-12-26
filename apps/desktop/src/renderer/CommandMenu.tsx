@@ -32,7 +32,7 @@ import { marks, queryWords, rank } from "./commandSearch";
 import { useShortcutLabel, type Command } from "./keybindings";
 import { age, ProjectIcon, RepoIcon, type HostThreads } from "./Sidebar";
 import { FileIcon } from "./TurnChanges";
-import { useAddedThemes, type Mode } from "./vscodeThemes";
+import { useAddedThemes } from "./vscodeThemes";
 
 /** A page of the menu: its root, or one an item opened. */
 export type MenuPage = "root" | "repos" | "theme" | "appearance" | "files" | "contents";

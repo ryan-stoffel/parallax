@@ -344,6 +344,12 @@ export function threadsReducer(state: ThreadsState, action: ThreadsAction): Thre
           const title = e.thread.title ?? (run && titleOf(run));
           return {
             ...state,
+            // An orchestrator started elsewhere, or by plxd from threads (0114), has its chat now.
+            orchestrators: e.thread.orchestrator
+              ? state.orchestrators.map((o) =>
+                  o.id === e.thread.orchestrator && !o.run ? { ...o, run: e.thread.id } : o,
+                )
+              : state.orchestrators,
             threads: upsert(state.threads, e.thread),
             titles: title ? { ...state.titles, [e.thread.id]: title } : state.titles,
           };

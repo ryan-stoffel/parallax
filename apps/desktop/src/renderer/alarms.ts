@@ -70,21 +70,25 @@ export function useSnoozeAlarms(
 /**
  * A notification for an orchestrator's new Needs you inbox item (0043). Its action opens the
  * orchestrator, whose orchestrator chat shows the item. Returns what each host's thread list calls
- * with the item (`useThreads`'s `onNeedsYou`). None for one whose settings turn them off (0112).
+ * with the item (`useThreads`'s `onNeedsYou`). None for one whose settings turn them off (0112), or
+ * whose chat is on screen, which shows the item itself.
  */
 export function useNeedsYouAlarm(
   hosts: HostThreads[],
   onOpen: (hostId: string, orchestratorId: string) => void,
+  openKeys: readonly string[],
 ) {
-  const latest = useRef({ hosts, onOpen });
+  const latest = useRef({ hosts, onOpen, openKeys });
   useEffect(() => {
-    latest.current = { hosts, onOpen };
+    latest.current = { hosts, onOpen, openKeys };
   });
   return useCallback((hostId: string, orchestratorId: string, item: InboxItem) => {
     if (!alertsOf(`${hostId}/${orchestratorId}`, "needsYou")) return;
     const orchestrator = latest.current.hosts
       .find((h) => h.host.id === hostId)
       ?.view.state.orchestrators.find((p) => p.id === orchestratorId);
+    const chat = `${hostId}/${orchestrator?.run}`;
+    if (latest.current.openKeys.includes(chat) && document.hasFocus()) return;
     notify({
       tone: "attention",
       title: orchestrator?.name ?? t("Orchestrator"),
@@ -193,11 +197,17 @@ export function useThreadAlarms(
         if (before === undefined || thread.archived) continue;
         if (thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now) continue;
         if (latest.current.openKeys.includes(key) && document.hasFocus()) continue;
-        const notice = threadNotice(before, mark, view.state.titles[thread.id] ?? t("Thread"), run);
+        // An orchestrator's chat goes by the orchestrator's name, as everywhere else.
+        const own = view.state.orchestrators.find((o) => o.run === thread.id);
+        const name = own?.name ?? view.state.titles[thread.id] ?? t("Thread");
+        const notice = threadNotice(before, mark, name, run);
         if (!notice) continue;
         const orchestrator = inOrchestrator.get(thread.id);
-        if (mark === "done" && view.state.orchestrators.some((o) => o.run === thread.id)) {
-          notice.title = view.state.titles[thread.id] ?? notice.title;
+        // Its orchestrator's chat, on screen, already says how the thread is doing.
+        const chat = view.state.orchestrators.find((o) => o.id === orchestrator)?.run;
+        if (latest.current.openKeys.includes(`${host.id}/${chat}`) && document.hasFocus()) continue;
+        if (mark === "done" && own) {
+          notice.title = name;
           notice.body = t("New message");
         }
         if (

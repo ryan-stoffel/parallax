@@ -17,7 +17,7 @@ use plxd::backend::RunRequest;
 use plxd::backend::fake::Step;
 use plxd::mcp::question::{CHILD_TOOLS, ORCHESTRATOR_TOOLS};
 use plxd::mcp::thread::{CONTEXT_TOOLS, TOOLS};
-use plxd::mcp::{board, land};
+use plxd::mcp::{board, land, orchestrators};
 use plxd::paths::DataDir;
 use plxd::routing::BackendRegistry;
 use serde_json::json;
@@ -118,7 +118,13 @@ async fn a_childs_question_wakes_the_orchestrator_whose_different_answer_reaches
     let child_tools = [TOOLS, CONTEXT_TOOLS, CHILD_TOOLS, child_memory].concat();
     assert_eq!(tool_names(&mut asker).await, child_tools);
     let memory: &[&str] = &["memory_read", "memory_propose", "memory_write"];
-    let own = [ORCHESTRATOR_TOOLS, land::TOOLS, board::TOOLS].concat();
+    let own = [
+        ORCHESTRATOR_TOOLS,
+        land::TOOLS,
+        board::TOOLS,
+        orchestrators::ORCHESTRATOR_TOOLS,
+    ]
+    .concat();
     let tools = [TOOLS, CONTEXT_TOOLS, &own, memory].concat();
     assert_eq!(tool_names(&mut boss).await, tools);
 

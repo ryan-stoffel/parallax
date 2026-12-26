@@ -990,6 +990,11 @@ export type ParallaxRequests = {
 	 */
 	"land/sendBack": { params: LandSendBackParams, result: LandResult },
 	/**
+	 * `land/list`: an orchestrator's children in its landing queue, and those that landed
+	 * (0114). Gated on the `landList` capability.
+	 */
+	"land/list": { params: LandListParams, result: LandListResult },
+	/**
 	 * `agent/wait`: waits until any or all of up to 50 runs are idle, or for at most 60 s,
 	 * without polling (PLX-451). Gated on the `agentWait` capability.
 	 */
@@ -1505,6 +1510,7 @@ export const REQUEST_METHODS = [
 	"land/queue",
 	"land/approve",
 	"land/sendBack",
+	"land/list",
 	"agent/wait",
 	"orchestrator/fromThreads",
 	"orchestrator/adopt",
@@ -11443,6 +11449,27 @@ export type LandSendBackParams = {
 	 * What the child should change, sent as the user's message.
 	 */
 	text: string,
+};
+
+/**
+ * Params of `land/list` (0114): the children of an orchestrator that were ever queued to land,
+ * behind the `landList` capability. Fails with `orchestratorNotFound`.
+ */
+export type LandListParams = {
+	/**
+	 * The orchestrator.
+	 */
+	orchestrator: ScopeId,
+};
+
+/**
+ * Result of `land/list`.
+ */
+export type LandListResult = {
+	/**
+	 * Each child's landing as it stands, the one queued first ahead.
+	 */
+	landings: Array<Landing>,
 };
 
 /**

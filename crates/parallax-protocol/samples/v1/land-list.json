@@ -1,0 +1,24 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "land/list",
+    "params": {
+      "orchestrator": "01a0f755-f200-74dd-8cfc-06d0b225c5e0"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "landings": [
+        {
+          "runId": "01a0f755-f200-74dd-8cfc-06d0b225c5e1",
+          "orchestrator": "01a0f755-f200-74dd-8cfc-06d0b225c5e0",
+          "status": "waiting",
+          "queuedAt": "2026-10-04T12:00:00Z"
+        }
+      ]
+    }
+  }
+]

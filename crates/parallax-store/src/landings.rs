@@ -80,6 +80,20 @@ impl Store {
         Ok(())
     }
 
+    /// `orchestrator`'s landings, the one queued first ahead.
+    ///
+    /// # Errors
+    ///
+    /// A database error, or an error if a stored id or time is corrupt.
+    pub fn landings(&self, orchestrator: Uuid) -> Result<Vec<Landing>, StoreError> {
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM landings WHERE orchestrator_id = ?1 ORDER BY queued_at, run_id"
+        ))?;
+        let rows =
+            statement.query_map(params![orchestrator.to_string()], |row| Raw::try_from(row))?;
+        rows.map(|row| into_landing(row?)).collect()
+    }
+
     /// `orchestrator`'s oldest landing whose status is `status`.
     ///
     /// # Errors

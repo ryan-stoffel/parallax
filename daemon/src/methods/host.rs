@@ -397,6 +397,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "inbox",
     "integrationBranch",
     "issues",
+    "landList",
     "landing",
     "memory",
     "modelMentions",

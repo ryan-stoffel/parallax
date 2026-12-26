@@ -313,7 +313,9 @@ pub(crate) async fn adopt(
             }
             if !quiet && !adopted.is_empty() {
                 let lines = thread_lines(&daemon, adopted.clone()).await?;
-                agents::wake::notify(&daemon, run.into(), orchestrator::adopted_line(&lines));
+                let ended = last_end(&daemon, adopted.clone()).await?;
+                let line = orchestrator::adopted_line(&lines);
+                agents::wake::notify_ends(&daemon, run.into(), line, ended);
             }
             Ok(adopted)
         })
@@ -599,6 +601,25 @@ async fn scope_of(daemon: &Daemon, run: RunId) -> Result<Uuid, ErrorObject> {
                 .map_err(|error| store_error(&error))?
                 .map(|row| row.fields.project_id)
                 .ok_or_else(|| agents::run_not_found(run))
+        })
+        .await
+}
+
+/// When the last of `threads` to rest did, if any has.
+async fn last_end(daemon: &Daemon, threads: Vec<RunId>) -> Result<Option<Timestamp>, ErrorObject> {
+    daemon
+        .store
+        .run(&CancellationToken::new(), move |db| {
+            let mut last = None;
+            for thread in threads {
+                let run = db.get_run(thread.into()).map_err(|e| store_error(&e))?;
+                let rests = run.filter(|run| {
+                    let status = run.state.status.as_str();
+                    ![agents::convert::STARTING, agents::convert::RUNNING].contains(&status)
+                });
+                last = last.max(rests.map(|run| run.updated_at));
+            }
+            Ok(last)
         })
         .await
 }

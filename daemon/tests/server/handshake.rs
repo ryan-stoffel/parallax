@@ -99,6 +99,7 @@ async fn the_handshake_agrees_on_a_version_and_reports_the_host() {
             ("inbox".to_owned(), serde_json::Map::new()),
             ("integrationBranch".to_owned(), serde_json::Map::new()),
             ("issues".to_owned(), serde_json::Map::new()),
+            ("landList".to_owned(), serde_json::Map::new()),
             ("landing".to_owned(), serde_json::Map::new()),
             ("memory".to_owned(), serde_json::Map::new()),
             ("modelMentions".to_owned(), serde_json::Map::new()),

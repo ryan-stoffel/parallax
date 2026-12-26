@@ -963,9 +963,7 @@ export const withheldMethods = [
   "context/write",
   "host/update",
   "host/announceUpdate",
-  "land/approve",
   "land/queue",
-  "land/sendBack",
   "memory/propose",
   // Another plxd's, which pulls You memory with them (0082).
   "memory/syncList",

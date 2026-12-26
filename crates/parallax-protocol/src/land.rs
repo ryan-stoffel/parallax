@@ -51,6 +51,23 @@ pub struct Landing {
     pub queued_at: Timestamp,
 }
 
+/// Params of `land/list` (0114): the children of an orchestrator that were ever queued to land,
+/// behind the `landList` capability. Fails with `orchestratorNotFound`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LandListParams {
+    /// The orchestrator.
+    pub orchestrator: ScopeId,
+}
+
+/// Result of `land/list`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LandListResult {
+    /// Each child's landing as it stands, the one queued first ahead.
+    pub landings: Vec<Landing>,
+}
+
 /// Params of `land/queue`: queues a finished child of an orchestrator to land on its integration
 /// branch, as the orchestrator's `land` tool does. It waits for the user's approval unless the
 /// orchestrator's `autoLand` is on. A child already waiting, queued, or sent back stays as it is.

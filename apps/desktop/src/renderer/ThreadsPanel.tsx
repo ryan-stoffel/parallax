@@ -133,7 +133,8 @@ export function ThreadsPanel({
 
   const open = (row: Row) => {
     onOpen(row.run.id);
-    const asks = row.approval || row.secret ? 1 : 0;
+    const lands = inbox.landings.some((l) => l.runId === row.run.id && l.status === "waiting");
+    const asks = row.approval || row.secret || lands ? 1 : 0;
     const read = row.unread
       .filter((i) => !waitsOnAnswer(i, inbox.questions, asks))
       .map((i) => i.id);

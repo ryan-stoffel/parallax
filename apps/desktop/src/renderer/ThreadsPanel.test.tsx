@@ -123,7 +123,14 @@ async function threads({ questions = [] }: { questions?: Question[] } = {}) {
     onAnswered: vi.fn(),
   };
   const agents = { runs, waiting: {}, asks: {} };
-  const inbox = { items, questions, seen: spies.seen, answer: spies.answer };
+  const inbox = {
+    items,
+    questions,
+    landings: [],
+    seen: spies.seen,
+    answer: spies.answer,
+    land: vi.fn(),
+  };
   let set: (props: { openId?: string; reveal?: object }) => void = () => {};
   function Panel() {
     const [props, setProps] = useState<{ openId?: string; reveal?: object }>({});
@@ -198,7 +205,14 @@ test("a thread that waits for a secret needs the user, as its card in the sideba
     request: { requestId: "s-1", label: "Deploy token", reason: "To deploy." },
   } as Item;
   const agents = { runs, waiting: { works: [] }, asks: { works: [secret] } };
-  const inbox = { items, questions: [], seen: vi.fn(), answer: vi.fn() };
+  const inbox = {
+    items,
+    questions: [],
+    landings: [],
+    seen: vi.fn(),
+    answer: vi.fn(),
+    land: vi.fn(),
+  };
   await render(
     <ThreadsPanel
       orchestrator={orchestrator}
@@ -395,7 +409,7 @@ test("the chat's count takes focus once, not again when the list next shows", as
       key={key}
       orchestrator={orchestrator}
       agents={{ runs, waiting: {}, asks: {} }}
-      inbox={{ items, questions: [], seen: vi.fn(), answer: vi.fn() }}
+      inbox={{ items, questions: [], landings: [], seen: vi.fn(), answer: vi.fn(), land: vi.fn() }}
       answerable={false}
       onOpen={() => {}}
       reveal={reveal}
@@ -427,6 +441,8 @@ test("answering a finished thread's question leaves focus on the group it folds 
             setRead(true);
             return undefined;
           },
+          landings: [],
+          land: async () => undefined,
         }}
         answerable
         onOpen={() => {}}

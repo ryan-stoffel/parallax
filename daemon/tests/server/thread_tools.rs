@@ -18,6 +18,7 @@ use parallax_protocol::{
     SubscribeShellParams, TaskDelegateParams, Thread, ThreadDeleteParams, ThreadListParams, TurnId,
 };
 use plxd::backend::fake::Step;
+use plxd::mcp::orchestrators::THREAD_TOOLS;
 use plxd::mcp::thread::TOOLS;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -121,7 +122,10 @@ async fn a_thread_launches_waits_on_reads_searches_and_messages_a_child() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     let memory: &[&str] = &["memory_read", "memory_propose"];
-    assert_eq!(names, [TOOLS, memory, &every_callers_tools(),].concat());
+    assert_eq!(
+        names,
+        [TOOLS, THREAD_TOOLS, memory, &every_callers_tools()].concat()
+    );
 
     let child = mcp
         .ok(

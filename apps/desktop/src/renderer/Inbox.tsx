@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { SubscribeParams } from "../preload/bridge";
-import type { InboxItem, Question } from "../protocol/generated/protocol";
+import type { InboxItem, Landing, Question } from "../protocol/generated/protocol";
 import { useConnectedNow } from "./ConnectionStatus";
 import { describeError } from "./errors";
 
@@ -52,16 +52,24 @@ export interface InboxView {
   items: InboxItem[];
   /** The orchestrator's questions, which Needs you and Decided items are about. */
   questions: Question[];
+  /** Its threads that wait to land, or landed (0114). */
+  landings: Landing[];
   /** Marks items seen with `inbox/seen`. */
   seen: (ids: string[]) => Promise<void>;
   /** The user's answer to `question`, which then marks `item` seen. Resolves to an error message. */
   answer: (item: InboxItem, question: Question, text: string) => Promise<string | undefined>;
+  /**
+   * Lands `run`, which waits for the user's go-ahead, or with `text` sends it back to change that,
+   * and marks its items seen. Resolves to an error message.
+   */
+  land: (run: string, text?: string) => Promise<string | undefined>;
 }
 
 /**
  * An orchestrator's inbox (0043), kept live: `inbox/list`, then the orchestrator's events after its
  * `seq` for `inbox.added` and `inbox.seen`, starting over on `resync`. With `answerable` (the `questions`
- * capability), also `question/list`, read again when a Needs you or Decided item arrives. Loads
+ * capability), also `question/list`, read again when a Needs you or Decided item arrives, and with
+ * `landable` (`landList`), `land/list`, read again at every item, as each step of a landing adds one. Loads
  * only while `enabled`: connected to a plxd with `inbox`. Key its caller by host and orchestrator.
  */
 export function useInbox(
@@ -69,9 +77,11 @@ export function useInbox(
   orchestrator: string,
   enabled: boolean,
   answerable: boolean,
+  landable = false,
 ): InboxView {
   const [items, setItems] = useState<InboxItem[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [landings, setLandings] = useState<Landing[]>([]);
   const connectedNow = useConnectedNow(hostId);
 
   useEffect(() => {
@@ -83,6 +93,11 @@ export function useInbox(
       const answer = await window.parallax.request(hostId, "question/list", { orchestrator });
       if (!stopped && "result" in answer) setQuestions(answer.result.questions);
     };
+    const loadLandings = async () => {
+      if (!landable) return;
+      const answer = await window.parallax.request(hostId, "land/list", { orchestrator });
+      if (!stopped && "result" in answer) setLandings(answer.result.landings);
+    };
     async function load() {
       unsubscribe();
       const list = await window.parallax.request(hostId, "inbox/list", { orchestrator });
@@ -90,6 +105,7 @@ export function useInbox(
       if (stopped || "error" in list) return;
       setItems(list.result.items);
       void loadQuestions();
+      void loadLandings();
       // `shell` leaves out the runs' output, which only the transcript reads (PLX-453).
       const since: SubscribeParams = {
         after: list.result.seq,
@@ -107,6 +123,7 @@ export function useInbox(
         const { item } = event;
         setItems((prev) => (prev.some((i) => i.id === item.id) ? prev : [...prev, item]));
         if (item.kind === "needsYou" || item.kind === "decided") void loadQuestions();
+        void loadLandings();
       });
     }
     void load();
@@ -114,7 +131,7 @@ export function useInbox(
       stopped = true;
       unsubscribe();
     };
-  }, [hostId, orchestrator, enabled, answerable, connectedNow]);
+  }, [hostId, orchestrator, enabled, answerable, landable, connectedNow]);
 
   const seen = useCallback(
     async (ids: string[]) => {
@@ -143,5 +160,20 @@ export function useInbox(
     [hostId, seen],
   );
 
-  return { items, questions, seen, answer };
+  const land = useCallback(
+    async (run: string, text?: string) => {
+      const answer = await (text === undefined
+        ? window.parallax.request(hostId, "land/approve", { runId: run })
+        : window.parallax.request(hostId, "land/sendBack", { runId: run, text }));
+      if ("error" in answer) return describeError(answer.error);
+      const { landing } = answer.result;
+      setLandings((prev) => prev.map((l) => (l.runId === run ? landing : l)));
+      const about = items.filter((i) => i.run === run && i.kind === "needsYou" && !i.seenAt);
+      if (about.length) await seen(about.map((i) => i.id));
+      return undefined;
+    },
+    [hostId, items, seen],
+  );
+
+  return { items, questions, landings, seen, answer, land };
 }

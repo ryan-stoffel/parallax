@@ -693,7 +693,11 @@ export function App() {
     orchestrator?.id ?? "",
     connected && !!orchestrator && "inbox" in connection.capabilities,
     answerable,
+    connected && "landList" in connection.capabilities,
   );
+  // The orchestrator's threads that land once the user says so.
+  const toLand = (run: string) =>
+    inbox.landings.some((l) => l.runId === run && l.status === "waiting");
   // The orchestrator's context files, which its Context tab lists and its greeting counts.
   const context = useOrchestratorContext(
     host.id,
@@ -956,6 +960,29 @@ export function App() {
             });
           }
         }
+        if (toLand(run.id)) {
+          const land = (text?: string) =>
+            void inbox
+              .land(run.id, text)
+              .then(
+                (failed) =>
+                  failed &&
+                  notify({ tone: "error", title: t("Couldn't land the thread"), body: failed }),
+              );
+          const files = run.diff?.files;
+          found.push({
+            ...from,
+            key: `land/${run.id}/${inbox.landings.find((l) => l.runId === run.id)?.queuedAt}`,
+            text: files
+              ? t("It's ready to land, with {{count}} files changed. Land it?", { count: files })
+              : t("It's ready to land. Land it?"),
+            options: [
+              { label: t("Land it"), run: () => land() },
+              { label: t("Look at it first"), run: from.open },
+            ],
+            other: { placeholder: t("Or say what to change first"), run: land },
+          });
+        }
         for (const item of agents.asks[run.id] ?? [])
           if (item.kind === "secret")
             found.push({
@@ -1064,7 +1091,17 @@ export function App() {
   };
 
   useSnoozeAlarms(listed, openHostThread);
-  useThreadAlarms(listed, openHostThread, settings ? [] : panes.map((id) => `${host.id}/${id}`));
+  // What's read as it comes needs no notice: the threads on screen, and an orchestrator's chat.
+  const chats = workspace.panes.flatMap((pane) => {
+    const { selection: open, hostId } = shownTab(pane);
+    const run =
+      open.kind === "orchestrator" && hostId === host.id
+        ? threads.state.orchestrators.find((o) => o.id === open.orchestratorId)?.run
+        : undefined;
+    return run ? [run] : [];
+  });
+  const onScreen = settings ? [] : [...panes, ...chats].map((id) => `${host.id}/${id}`);
+  useThreadAlarms(listed, openHostThread, onScreen);
   useConnectionAlarms(hosts);
   useForgetRemoved(hosts);
   useOutdatedAlarms(listed);
@@ -1074,8 +1111,10 @@ export function App() {
   useConnectNotices();
   useRelayCapNotices();
   useUpdateAlarms();
-  const needsYou = useNeedsYouAlarm(listed, (hostId, orchestratorId) =>
-    openOnHost(hostId, { kind: "orchestrator", orchestratorId }),
+  const needsYou = useNeedsYouAlarm(
+    listed,
+    (hostId, orchestratorId) => openOnHost(hostId, { kind: "orchestrator", orchestratorId }),
+    onScreen,
   );
 
   // The open thread's parent and children or siblings, on a plxd that keeps them (0041).
@@ -2653,7 +2692,11 @@ export function App() {
                       news={inbox.items.flatMap((i) =>
                         i.run === agentId &&
                         !i.seenAt &&
-                        !waitsOnAnswer(i, inbox.questions, asksOf(threads.state, agentId))
+                        !waitsOnAnswer(
+                          i,
+                          inbox.questions,
+                          asksOf(threads.state, agentId) + (toLand(agentId) ? 1 : 0),
+                        )
                           ? [i.id]
                           : [],
                       )}

@@ -211,10 +211,11 @@ async fn answer(binding: &impl Tools, request: &Request) -> Result<Value, ErrorO
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": SERVER, "version": crate::version()},
             });
-            // The CLI puts these in the model's instructions, so documents get shown unasked, pull
-            // requests are read and waited on through plxd, and devices show only in Parallax.
+            // The CLI puts these in the model's instructions, so a thread takes an area over when
+            // asked to in the user's words (0114), documents get shown unasked, pull requests are read and waited on through plxd, and devices show only in Parallax.
             let names = binding.names();
             let instructions: Vec<&str> = [
+                ("take_over", orchestrators::INSTRUCTIONS),
                 ("present_files", files::INSTRUCTIONS),
                 ("pull_request_status", triggers::INSTRUCTIONS),
                 ("device_open", device::INSTRUCTIONS),
