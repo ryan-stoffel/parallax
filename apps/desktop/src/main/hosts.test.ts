@@ -2333,6 +2333,30 @@ test("a web browser's request shows as one, and Allow says whether it's read-onl
   }
 });
 
+test("a wait for new devices' requests that ran out is asked again in any language, and one that failed isn't", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    // How two waits end: the first ran out, in an app shown in German, and the second failed.
+    const ends = [
+      { code: -32800, message: "access/get hat nach 3600000 ms das Zeitlimit überschritten" },
+      { code: -32603, message: "timed out" },
+    ];
+    let waits = 0;
+    fake.answers.set("access/get", (params: { after?: number }) => {
+      const error = params.after === undefined ? undefined : ends[waits++];
+      return error ? { error } : accessState([])(params);
+    });
+    const local = await start({});
+    local.set(connected({ accountAccess: {} }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(waits).toBe(2);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("a guest link's secret stays in main's memory until it's copied: no window, file, or log gets it (0108)", async () => {
   vi.useFakeTimers();
   fake.answers.clear();
