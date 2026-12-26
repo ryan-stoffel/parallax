@@ -15,13 +15,19 @@ const files = [
   ...(process.platform === "darwin" ? ["native/fn-key.node"] : []),
 ];
 
+// The build compiles the Fn key add-on with xcrun (voice-assets.mjs). Xcode's xcrun starts Xcode's
+// simulator service first, which can keep a core busy for over a minute, here while the app is
+// signed and packed. The command line tools' doesn't (PLX-1883).
+const tools = "/Library/Developer/CommandLineTools";
+const env = existsSync(tools) ? { ...process.env, DEVELOPER_DIR: tools } : process.env;
+
 let built;
 
 async function build(appDir) {
   // So one from an earlier build can't stand in for one that this build leaves out.
   for (const file of files) rmSync(path.join(appDir, file), { force: true });
   // Not `node --run build`, which exits 0 when a signal kills the script it runs.
-  const pnpm = spawn("pnpm build", { cwd: appDir, stdio: "inherit", shell: true });
+  const pnpm = spawn("pnpm build", { cwd: appDir, env, stdio: "inherit", shell: true });
   const [code, signal] = await once(pnpm, "close");
   if (code !== 0) throw new Error(`the app's build failed (${signal ?? `exit ${code}`})`);
   const missing = files.filter((file) => !existsSync(path.join(appDir, file)));
