@@ -241,7 +241,14 @@ export default defineConfig({
     // Packages with many small files are bundled once per run, and every test process loads the
     // bundles (PLX-1883).
     globalSetup: ["scripts/test-packages.mjs"],
-    execArgv: ["--import", new URL("scripts/test-packages-hook.mjs", import.meta.url).href],
+    // TEMPORARY (PLX-1883): the second one.
+    execArgv: [
+      "--import",
+      new URL("scripts/test-packages-hook.mjs", import.meta.url).href,
+      ...(process.env["PLX_TMP_NO_STACKS"]
+        ? ["--import", new URL("../../scripts/ci/tmp-no-stacks.mjs", import.meta.url).href]
+        : []),
+    ],
     // Loaded in Node, Electron's package only gives its binary's path, and downloads the binary
     // first if it's missing. With a path set it doesn't (PLX-1883).
     env: { ELECTRON_OVERRIDE_DIST_PATH: "unused" },
