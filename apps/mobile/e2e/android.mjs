@@ -393,9 +393,10 @@ async function phoneSession(box) {
 
 /**
  * Waits for Google Play services to restart. On a new device it unpacks its modules, then ends itself
- * to load them, which in CI was 38 to 110 seconds after the boot. Android ends Chrome with it, as Chrome
- * uses it, and the sign-in Chrome has open is lost. That failed 2 of 10 drives once a saved build let
- * them start this soon (PLX-1910). A device that has been up for 4 minutes is past it.
+ * with a signal to load them, which in CI was 38 to 177 seconds after the boot. Android ends Chrome with
+ * it, as Chrome uses it, and the sign-in Chrome has open is lost. That failed 2 of 10 drives once a saved
+ * build let them start this soon (PLX-1910). On a slow machine Android can also end it before that, for
+ * hanging, and lists another reason. A device that has been up for 8 minutes is past it.
  */
 async function playServices() {
   const answer = await until(
@@ -405,10 +406,11 @@ async function playServices() {
       try {
         said = adb("shell", "cat /proc/uptime; dumpsys activity exit-info com.google.android.gms").toString();
       } catch {}
-      if (said.includes("process=com.google.android.gms.persistent ")) return "Play services has restarted";
-      return Number.parseFloat(said) > 240 && "Play services didn't restart in 4 minutes";
+      if (said.includes("process=com.google.android.gms.persistent reason=2 (SIGNALED)"))
+        return "Play services has restarted";
+      return Number.parseFloat(said) > 480 && "Play services didn't restart in 8 minutes";
     },
-    300_000,
+    600_000,
   );
   log(answer);
 }
