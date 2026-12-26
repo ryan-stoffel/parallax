@@ -169,7 +169,7 @@ const INTEGRATION_DIR: &str = "integration";
 
 /// The folder under the data directory holding each orchestrator's worktree (0042). It keeps its
 /// name from before 0093, since existing orchestrators' worktrees are there.
-const ORCHESTRATORS_DIR: &str = "coordinators";
+pub(crate) const ORCHESTRATORS_DIR: &str = "coordinators";
 
 /// Environment variables scrubbed from every git invocation, on top of
 /// [`crate::backend::process::ALWAYS_SCRUBBED`]: anything that could redirect git to a different

@@ -182,6 +182,21 @@ async fn main() -> ExitCode {
   ],
 ]);
 const binaryFiles: Record<string, string> = {};
+/** A screenshot, drawn, as a PNG's base64: a page with a title, lines of text, and a button. */
+function drawnPicture() {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 1200, height: 675 });
+  const draw = canvas.getContext("2d")!;
+  const box = (color: string, x: number, y: number, width: number, height: number) => {
+    draw.fillStyle = color;
+    draw.fillRect(x, y, width, height);
+  };
+  box("#f4f4f5", 0, 0, 1200, 675);
+  box("#ffffff", 200, 80, 800, 515);
+  box("#18181b", 250, 130, 300, 28);
+  for (let line = 0; line < 6; line++) box("#d4d4d8", 250, 200 + line * 40, 700 - line * 60, 14);
+  box("#2563eb", 850, 520, 100, 36);
+  return canvas.toDataURL("image/png").split(",")[1]!;
+}
 // So a preview session can change a file "on disk", as an agent would.
 Object.assign(window, { previewFiles: mockFiles });
 /** Not SHA-256, which is only for telling content apart here. */
@@ -2309,8 +2324,11 @@ const handlers: { [M in Method]?: Handler<M> } = {
     return { entries: [...seen.values()], truncated: false, folder: "/Users/ryan/parallax" };
   },
   "agent/file": (p) => {
+    // An orchestrator's saved copy of a thread's file reads as the file it came from.
+    const source = p.path.replace(/^artifacts\/[^/]+\//, "");
     // A document's or picture's bytes (0114).
-    const binary = binaryFiles[p.path];
+    if (source.endsWith(".png")) binaryFiles[source] ??= drawnPicture();
+    const binary = binaryFiles[source];
     if (binary) {
       const size = atob(binary).length;
       return {
@@ -2322,7 +2340,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
         tooLarge: false,
       };
     }
-    const text = mockFiles.get(p.path);
+    const text = mockFiles.get(source);
     if (text === undefined && p.path.includes("/")) {
       if (![...mockFiles.keys()].some((k) => k.startsWith(`${p.path}/`)))
         return { path: p.path, side: p.side, exists: false, tooLarge: false };

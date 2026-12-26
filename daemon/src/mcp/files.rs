@@ -2,13 +2,15 @@
 //! the transcript, images and videos large in it (PLX-785), and any other file as one to download
 //! (0074). The app reads each through `agent/file`'s working side, in slices, and shows it,
 //! view-only, with Download. An orchestrator's child's files are also copied into the
-//! orchestrator's `artifacts/<thread>/`, so they outlive its worktree (PLX-941).
+//! orchestrator's `artifacts/<thread>/`, so they outlive its worktree (PLX-941). An orchestrator
+//! shows those copies in its own chat with the same tool ([`show`]).
 
 use std::path::{Component, Path, PathBuf};
 
 use parallax_protocol::methods::{AgentFile, AgentFiles, ContextSaveArtifact};
 use parallax_protocol::{
-    AgentFileParams, AgentFileSide, AgentFilesParams, ContextSaveArtifactParams,
+    AgentFileParams, AgentFileResult, AgentFileSide, AgentFilesParams, ContextSaveArtifactParams,
+    ScopeId,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,13 +36,30 @@ const KINDS: &[&str] = &[
 ];
 const MAX_FILES: usize = 10;
 
-/// `tools/list`'s entries for [`TOOLS`].
+/// What `present_files` does for a thread, and its `paths`.
+const FOR_THREADS: [&str; 2] = [
+    "Show finished files to the reader in this thread. A document (.docx, .xlsx, .pptx, .pdf) shows as a card with a preview of its first pages, which the reader can open in Parallax's side panel; an image or video (.png, .jpg, .jpeg, .gif, .webp, .mp4, .webm, .mov) shows full width, playable; a Markdown (.md) or HTML (.html) file opens in the side panel rendered, with its source a click away; any other file, such as a .zip or .csv, shows as a file to download. The reader can download each. Call it after you create or rebuild the files and before your final reply, which should not repeat what they show. Takes files of at most 256 MiB. Save them in your working folder; a document, image, or video elsewhere, such as in /tmp, is copied into its top level first, replacing a file of the same name.",
+    "The files, relative to your working folder or absolute, in the order to show them.",
+];
+
+/// What `present_files` does for an orchestrator, and its `paths`.
+const FOR_ORCHESTRATORS: [&str; 2] = [
+    "Show files to the user in your chat: images and videos inline, and documents and other files as cards they can open and download. Pass what your threads presented by its path in your shared context, artifacts/<thread>/..., which read_context lists, or a file you made in your own working folder. Call it when the user asks to see something, or when a thread's result is easier to see than to describe; message_user can't carry files. A file no thread presented isn't there yet: ask its thread to call present_files with it first.",
+    "The files, in the order to show them: each a path under artifacts/ in your shared context, or in your own working folder, relative or absolute.",
+];
+
+/// `tools/list`'s entries for [`TOOLS`], for an orchestrator or any other thread.
 #[must_use]
-pub fn definitions() -> Vec<Value> {
+pub fn definitions(orchestrator: bool) -> Vec<Value> {
+    let [description, paths] = if orchestrator {
+        FOR_ORCHESTRATORS
+    } else {
+        FOR_THREADS
+    };
     vec![json!({
         "name": "present_files",
         "title": "Present files",
-        "description": "Show finished files to the reader in this thread. A document (.docx, .xlsx, .pptx, .pdf) shows as a card with a preview of its first pages, which the reader can open in Parallax's side panel; an image or video (.png, .jpg, .jpeg, .gif, .webp, .mp4, .webm, .mov) shows full width, playable; a Markdown (.md) or HTML (.html) file opens in the side panel rendered, with its source a click away; any other file, such as a .zip or .csv, shows as a file to download. The reader can download each. Call it after you create or rebuild the files and before your final reply, which should not repeat what they show. Takes files of at most 256 MiB. Save them in your working folder; a document, image, or video elsewhere, such as in /tmp, is copied into its top level first, replacing a file of the same name.",
+        "description": description,
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -49,7 +68,7 @@ pub fn definitions() -> Vec<Value> {
                     "minItems": 1,
                     "maxItems": MAX_FILES,
                     "items": {"type": "string", "minLength": 1},
-                    "description": "The files, relative to your working folder or absolute, in the order to show them.",
+                    "description": paths,
                 },
             },
             "required": ["paths"],
@@ -79,10 +98,7 @@ pub async fn call(
     if name != "present_files" {
         return Err(format!("no tool is named {name:?}"));
     }
-    let args: PresentArgs = parse(arguments)?;
-    if args.paths.is_empty() || args.paths.len() > MAX_FILES {
-        return Err(format!("paths must list 1 to {MAX_FILES} files"));
-    }
+    let args = present_args(arguments)?;
     // plxd's word for the thread's folder, since a CLI may start this server elsewhere, as Codex
     // does in plxd's data folder. ponytail: lists the folder's top level to learn its path; add a
     // method of its own if that's ever slow.
@@ -101,10 +117,7 @@ pub async fn call(
     let mut files = Vec::new();
     let mut copied = Vec::new();
     for asked in &args.paths {
-        let known = Path::new(asked)
-            .extension()
-            .map(|ext| ext.to_string_lossy().to_lowercase())
-            .filter(|ext| KINDS.contains(&ext.as_str()));
+        let known = known_kind(asked);
         let path = if let Some(path) = relative(&folder, asked)? {
             path
         } else {
@@ -125,27 +138,14 @@ pub async fn call(
             copied.push(format!("{asked} to {path}"));
             path
         };
-        let file = binding
-            .plxd
-            .call::<AgentFile>(AgentFileParams {
-                run_id: binding.run,
-                path: path.clone(),
-                side: AgentFileSide::Working,
-                size_only: Some(true),
-                offset: None,
-                length: None,
-                hash: None,
-            })
-            .await?;
+        let file = stat(binding, &path).await?;
         if !file.exists {
             return Err(format!("{asked} isn't in your working folder"));
         }
         if file.size.unwrap_or(0) > MAX_BYTES {
             return Err(format!("{asked} is over 256 MiB, too large to show"));
         }
-        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        let kind = known.unwrap_or_else(|| "file".to_owned());
-        files.push(json!({"path": path, "name": name, "kind": kind}));
+        files.push(shown(&path));
     }
     let mut message = if copied.is_empty() {
         "Shown to the reader above your reply.".to_owned()
@@ -161,6 +161,105 @@ pub async fn call(
     Ok(pretty(&json!({
         "presentedFiles": files,
         "message": message,
+    }))
+    .into())
+}
+
+/// `present_files`' arguments, with as many paths as it takes.
+fn present_args(arguments: Value) -> Result<PresentArgs, String> {
+    let args: PresentArgs = parse(arguments)?;
+    if args.paths.is_empty() || args.paths.len() > MAX_FILES {
+        return Err(format!("paths must list 1 to {MAX_FILES} files"));
+    }
+    Ok(args)
+}
+
+/// The one of [`KINDS`] a file at `path` is, by its extension.
+fn known_kind(path: &str) -> Option<String> {
+    Path::new(path)
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .filter(|ext| KINDS.contains(&ext.as_str()))
+}
+
+/// The file at `path` as the app reads it from a result.
+fn shown(path: &str) -> Value {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let kind = known_kind(path).unwrap_or_else(|| "file".to_owned());
+    json!({"path": path, "name": name, "kind": kind})
+}
+
+/// Whether the caller has a file at `path`, and its size, as the app will read it.
+async fn stat(binding: &Binding, path: &str) -> Result<AgentFileResult, String> {
+    binding
+        .plxd
+        .call::<AgentFile>(AgentFileParams {
+            run_id: binding.run,
+            path: path.to_owned(),
+            side: AgentFileSide::Working,
+            size_only: Some(true),
+            offset: None,
+            length: None,
+            hash: None,
+        })
+        .await
+}
+
+/// `present_files` for `orchestrator`'s own thread: shows files saved in its shared context's
+/// `artifacts/`, which plxd serves as that thread's own through `agent/file`, so its cards last as
+/// long as the saved copies do. A file in its working folder, which is made again for each CLI
+/// process, is saved there first.
+///
+/// # Errors
+///
+/// What went wrong and what to do instead, for the model.
+pub async fn show(
+    binding: &Binding,
+    orchestrator: ScopeId,
+    arguments: Value,
+) -> Result<Reply, String> {
+    let args = present_args(arguments)?;
+    let context = binding.data_dir.context_dir(orchestrator);
+    let own = binding
+        .data_dir
+        .root()
+        .join(crate::worktree::ORCHESTRATORS_DIR)
+        .join(orchestrator.to_string());
+    let mut files = Vec::new();
+    for asked in &args.paths {
+        let refused = |why: String| {
+            format!(
+                "Can't show {asked}: {why}. You can show what your threads presented, by its path under artifacts/ in your shared context, which read_context lists, and files in your own working folder. For any other file, ask the thread that has it to call present_files with it, then show the copy that saves."
+            )
+        };
+        let artifact = relative(&context, asked)
+            .map_err(&refused)?
+            .filter(|path| path.starts_with("artifacts/"));
+        let path = if let Some(path) = artifact {
+            path
+        } else {
+            let path = relative(&own, asked)
+                .map_err(&refused)?
+                .ok_or_else(|| refused("it's in neither place you can show files from".into()))?;
+            let params = ContextSaveArtifactParams {
+                run_id: binding.run,
+                path,
+            };
+            let saved = binding.plxd.call::<ContextSaveArtifact>(params).await;
+            saved.map_err(&refused)?.file.path
+        };
+        let file = stat(binding, &path).await.map_err(&refused)?;
+        if !file.exists {
+            return Err(refused("no such file is saved".to_owned()));
+        }
+        if file.size.unwrap_or(0) > MAX_BYTES {
+            return Err(refused("it's over 256 MiB".to_owned()));
+        }
+        files.push(shown(&path));
+    }
+    Ok(pretty(&json!({
+        "presentedFiles": files,
+        "message": "Shown to the user in your chat.",
     }))
     .into())
 }

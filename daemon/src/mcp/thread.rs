@@ -230,7 +230,7 @@ impl Tools for Server {
                 list.extend(memory.definitions());
             }
             list.extend(super::html::definitions());
-            list.extend(super::files::definitions());
+            list.extend(super::files::definitions(self.orchestrator));
             list.extend(super::preview::definitions());
             list.extend(device::definitions());
             list.extend(super::triggers::definitions());
@@ -251,6 +251,9 @@ impl Tools for Server {
             return self.computer.call(&self.binding, name, arguments).await;
         }
         if super::files::TOOLS.contains(&name) {
+            if let Some(orchestrator) = self.coordinated() {
+                return super::files::show(&self.binding, orchestrator, arguments).await;
+            }
             let child = self.project.is_some() && !self.orchestrator;
             return super::files::call(&self.binding, child, name, arguments).await;
         }

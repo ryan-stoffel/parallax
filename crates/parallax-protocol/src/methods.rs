@@ -477,6 +477,7 @@ method_table! {
         /// `agent/file`: one file of a run's diff, on its base or head side, base64-encoded and
         /// size-capped, for a diff editor. Its `working` side, behind the `files` capability,
         /// reads the file on disk now, and behind `fileChunks` (decision 0074), one slice of it.
+        /// For an orchestrator, it reads the files saved in its shared context's `artifacts/`.
         AgentFile = "agent/file": AgentFileParams => AgentFileResult;
         /// `agent/files`: one folder of a run's worktree, or a Current checkout thread's
         /// checkout, without `.git` or what git ignores, for browsing (PLX-296). Gated on the

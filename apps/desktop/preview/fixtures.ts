@@ -559,6 +559,16 @@ export function createFixtures(now = Date.now()): Fixtures {
       { text, ...(about && { about: about.id }), ...(replies.length > 0 && { replies }) },
       JSON.stringify({ delivered: true }),
     );
+  /** What its threads presented, as it shows them: the copies saved in its shared context. */
+  const presented = [
+    { path: `artifacts/${brief.id}/shots/brief-editor.png`, name: "brief-editor.png", kind: "png" },
+    { path: `artifacts/${brief.id}/docs/brief-editor.md`, name: "brief-editor.md", kind: "file" },
+    {
+      path: `artifacts/${retry.id}/docs/update-retries.md`,
+      name: "update-retries.md",
+      kind: "file",
+    },
+  ];
   /** One of its threads by name, as it names one in a message. */
   const named = (run: AgentRun, title: string) => `[${title}](thread:${run.id})`;
   log(orchestratorRun)
@@ -662,16 +672,14 @@ Review them with thread_read, message them with thread_send or launch more if ne
         `${named(palette, "Command palette")} asked if ⌘K should open over a dialog. I told it to wait for the dialog to close, same as ⌘N.`,
       ),
       ...say(
-        `${named(brief, "Brief editor")} is done too. I wrote up how both work, if you want to skim them.`,
+        `${named(brief, "Brief editor")} is done too. Here's how it looks, and how both work, if you want to skim them.`,
       ),
       ...tool(
         "mcp__plxd__present_files",
-        { files: ["docs/brief-editor.md", "docs/update-retries.md"] },
+        { paths: presented.map((file) => file.path) },
         JSON.stringify({
-          presentedFiles: [
-            { path: "docs/brief-editor.md", name: "brief-editor.md", kind: "file" },
-            { path: "docs/update-retries.md", name: "update-retries.md", kind: "file" },
-          ],
+          presentedFiles: presented,
+          message: "Shown to the user in your chat.",
         }),
       ),
       ...say(
