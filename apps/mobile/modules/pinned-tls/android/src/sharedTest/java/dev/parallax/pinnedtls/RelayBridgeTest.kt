@@ -5,6 +5,7 @@ package dev.parallax.pinnedtls
 
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -34,6 +35,9 @@ class RelayBridgeTest {
   private val issued = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
   private val firstBytes = CopyOnWriteArrayList<Byte>()
   private val bridges = mutableListOf<RelayBridge>()
+
+  /** Counts a warm-up's two requests in, as neither is answered before both have come. */
+  private val warming = CountDownLatch(2)
 
   /** Host `idle`'s streams, which reach no host and stay open until a test closes them. */
   private val idleStreams = CopyOnWriteArrayList<WebSocket>()
@@ -109,7 +113,13 @@ class RelayBridgeTest {
       val hostKey = parts.getOrNull(3)
       val action = parts.getOrNull(4)
       val auth = request.getHeader("Authorization")
-      if (url.encodedPath == "/cdn-cgi/trace") return MockResponse().setBody("h=relay\n")
+      if (url.encodedPath == "/cdn-cgi/trace") {
+        // The real relay's answer takes a round trip. Answered at once, the first request could be
+        // over before the second began, which then took its connection and opened none (PLX-1910).
+        warming.countDown()
+        warming.finished()
+        return MockResponse().setBody("h=relay\n")
+      }
       if (hostKey == "offline") {
         if (action == "tickets") offlineTicketAsks.incrementAndGet()
         return refuse(503)
@@ -228,7 +238,10 @@ class RelayBridgeTest {
     warmRelay(relay.url("/").toString())
     val deadline = System.currentTimeMillis() + 15_000
     while (relayClient.connectionPool.idleConnectionCount() < 2) {
-      check(System.currentTimeMillis() < deadline) { "the warm opened no connections" }
+      check(System.currentTimeMillis() < deadline) {
+        val pool = relayClient.connectionPool
+        "the warm's 2 connections aren't ready: ${pool.connectionCount()} open, ${pool.idleConnectionCount()} idle"
+      }
       Thread.sleep(10)
     }
     val good = bridge(connect)
