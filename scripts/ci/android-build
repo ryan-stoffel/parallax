@@ -56,9 +56,10 @@ until "${gradle[@]}" "$@" 2>&1 | tee "$work/gradle.log"; do
   if [ "$try" = 3 ] || ! only_downloads_failed "$work/gradle.log"; then exit 1; fi
   echo "::warning title=A download failed::Gradle couldn't download something, so it runs again."
   # When it was the NDK, its folder stays without a source.properties, and the next run would stop on
-  # it with [CXX1101] instead of downloading it again (PLX-1890).
+  # it with [CXX1101] instead of downloading it again. Only folders named by a version count: a
+  # developer's ndk folder can itself be an NDK (PLX-1890).
   if [ -n "${ANDROID_HOME:-}" ]; then
-    for ndk in "$ANDROID_HOME"/ndk/*; do
+    for ndk in "$ANDROID_HOME"/ndk/[0-9]*; do
       [ -e "$ndk/source.properties" ] || rm -rf "$ndk"
     done
   fi
