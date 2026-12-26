@@ -164,7 +164,10 @@ async fn refreshing_the_providers_updates_the_sign_in_accounts_list_serves() {
     let fixture = Fixture::new();
     fixture.install("claude", "#!/bin/sh\ncat \"${0%/*}/status\"\n");
     let status = fixture.bin.join("status");
-    let launcher = fixture.launcher(fixture.env());
+    let mut env = fixture.env();
+    // Listing Claude would otherwise install its Agent SDK with npm, where the host has one.
+    env.set(crate::backend::claude::sdk::OVERRIDE_ENV, "unused");
+    let launcher = fixture.launcher(env);
     let detector = CliDetector::new(launcher.clone(), Duration::from_secs(10));
     fs::write(
         fixture.root().join("providers.json"),
