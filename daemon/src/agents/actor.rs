@@ -32,6 +32,7 @@
 //! in the same place, told the conversation so far. Clients list, edit, reorder, and cancel what
 //! waits, and a steer goes into the running turn instead, through the backend, or by cancelling
 //! the CLI and resuming it with the message where the backend takes no messages while it runs.
+//! Hidden messages that wait together go as one turn (PLX-1845).
 //!
 //! An orchestrator (0024) differs in three places: it starts in a detached worktree at the
 //! integration branch's tip, refreshed before each CLI process (0042), with a thread's Parallax
@@ -119,6 +120,10 @@ const MAX_BATCH_BYTES: usize = 256 * 1024;
 /// The inbox item an orchestrator adds when its wake-ups pause (PLX-401, 0043).
 const WAKEUPS_PAUSED: &str =
     "Wake-ups paused. Your next message to the orchestrator lets them through.";
+
+/// Between the texts of hidden messages that go as one turn, so the agent reads each as an update
+/// of its own (PLX-1845).
+const BETWEEN_UPDATES: &str = "\n\n---\n\n";
 
 /// The inbox item for a child's CLI ending (PLX-401, 0043): `done` with its diff stats, or
 /// `failed`. A cancelled or interrupted child adds none, since the user or plxd stopped it.
@@ -631,6 +636,9 @@ pub(super) struct Actor {
     /// The messages clients draw nothing for ([`Queued::hidden`]), by turn id. Kept as
     /// [`Self::turns`] keeps its text, since an account fallback starts the same turn again.
     hidden_turns: HashSet<TurnId>,
+    /// The waiting messages last joined as one turn, and that turn's id ([`Self::join_hidden`]).
+    /// Kept in case its CLI drops it.
+    joined: Option<(TurnId, Vec<Queued>)>,
     /// Whether an orchestrator's provider compacted its session since its last turn began, so the
     /// next one carries the orchestrator's state again (PLX-937). Lost on a restart.
     compacted: bool,
@@ -686,6 +694,7 @@ impl Actor {
             cursor: None,
             parallax_turns: HashSet::new(),
             hidden_turns: HashSet::new(),
+            joined: None,
             compacted: false,
         }
     }
@@ -2465,7 +2474,12 @@ impl Actor {
 
     /// Keeps a message until the run's CLI can take it.
     async fn queue(&mut self, queued: Queued) -> Result<AgentRun, ErrorObject> {
-        info!(run = %self.id, turn = %queued.turn_id, "a message waits for the run's CLI");
+        info!(
+            run = %self.id,
+            turn = %queued.turn_id,
+            hidden = queued.hidden,
+            "a message waits for the run's CLI"
+        );
         self.queued.push_back(queued);
         // A message plxd couldn't store must not look queued.
         if let Err(error) = self.store_queue(&self.queued.clone(), None).await {
@@ -2473,6 +2487,39 @@ impl Actor {
             return Err(error);
         }
         self.snapshot()
+    }
+
+    /// `next`, the first waiting message, as its turn, and how many waiting messages that holds.
+    /// Hidden messages that wait together with nothing but a text go as one hidden message, oldest
+    /// first, with a turn id of its own (PLX-1845), up to the size the log keeps whole. They stay
+    /// in the queue until a CLI has it.
+    fn join_hidden(&mut self, mut next: Queued) -> (Queued, usize) {
+        // One its CLI dropped comes apart again, so a CLI that can't start costs one message, not
+        // all of them.
+        if let Some((_, parts)) = self.joined.take_if(|(turn_id, _)| *turn_id == next.turn_id) {
+            self.queued.pop_front();
+            self.queued = parts.into_iter().chain(self.queued.drain(..)).collect();
+        }
+        let mut size = 0;
+        let parts = self.queued.iter().take_while(|queued| {
+            size += queued.text.len() + BETWEEN_UPDATES.len();
+            size <= convert::MAX_TEXT_ITEM_BYTES
+                && queued.hidden
+                && queued.images.is_empty()
+                && queued.attachments == Attachments::default()
+                && queued.options == RunOptions::default()
+                && queued.account.is_none()
+        });
+        let parts: Vec<Queued> = parts.cloned().collect();
+        let count = parts.len();
+        if count < 2 {
+            return (next, 1);
+        }
+        let texts: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
+        next.text = texts.join(BETWEEN_UPDATES);
+        next.turn_id = TurnId::generate();
+        self.joined = Some((next.turn_id, parts));
+        (next, count)
     }
 
     /// Sends what waits as far as the run can take it now: while no CLI runs, the next message
@@ -2500,12 +2547,13 @@ impl Actor {
             if !self.slot_ready().await {
                 break;
             }
+            let (next, count) = self.join_hidden(next);
             // At least once (0048): the CLI gets the message before its stored row is deleted,
             // so a crash between the two resends it once after a restart, as `record_turn` does,
             // rather than losing it.
             let why = match self.hand_over(&next).await {
                 Ok(Ok(seen)) => {
-                    self.queued.pop_front();
+                    self.queued.drain(..count);
                     self.handed_over(next, seen).await;
                     self.save_queue().await;
                     continue;
@@ -2515,8 +2563,7 @@ impl Actor {
                 Ok(Err(SendError::IdConflict)) => "its turn id was already used".to_owned(),
                 Err(error) => error.message,
             };
-            self.queued.pop_front();
-            self.dropped(next.turn_id, &why).await;
+            self.dropped(&why).await;
             self.save_queue().await;
         }
     }
@@ -2529,9 +2576,10 @@ impl Actor {
             if !self.slot_ready().await {
                 return;
             }
-            let Some(next) = self.queued.pop_front() else {
+            let Some(next) = self.queued.front().cloned() else {
                 return;
             };
+            let (next, count) = self.join_hidden(next);
             let Queued {
                 turn_id,
                 text,
@@ -2559,14 +2607,20 @@ impl Actor {
                 Err(error) => Some(error.message),
             };
             if let Some(why) = why {
-                self.dropped(turn_id, &why).await;
+                self.dropped(&why).await;
+            } else {
+                self.queued.drain(..count);
             }
             self.save_queue().await;
         }
     }
 
-    /// Logs that waiting message `turn_id` couldn't be sent, and why.
-    async fn dropped(&mut self, turn_id: TurnId, why: &str) {
+    /// Drops the first waiting message and logs why it couldn't be sent. Any joined with it stay,
+    /// to be tried again.
+    async fn dropped(&mut self, why: &str) {
+        let Some(Queued { turn_id, .. }) = self.queued.pop_front() else {
+            return;
+        };
         warn!(run = %self.id, turn = %turn_id, %why, "a waiting message couldn't be sent");
         self.push(AgentOutputItem::Warning {
             detail: format!("A message couldn't be sent: {why}"),
@@ -3353,7 +3407,19 @@ impl Actor {
     /// forgetting a turn was ever sent), and strictly better: a duplicate is visible in the
     /// transcript, a lost retry silently drops the user's message.
     async fn record_turn(&mut self, turn_id: TurnId, text: String, seen: Vec<(Uuid, u64)>) {
-        self.turns.insert(turn_id, text.clone());
+        // Joined messages count as sent too, each with its own id and text, so a replay of one does
+        // nothing. They go first, so the run's latest turn is the one that ran.
+        let mut sent = Vec::new();
+        if let Some((joined, parts)) = &self.joined
+            && *joined == turn_id
+        {
+            info!(run = %self.id, turn = %turn_id, joined = parts.len(), "hidden messages joined");
+            sent.extend(parts.iter().map(|part| (part.turn_id, part.text.clone())));
+            self.hidden_turns.insert(turn_id);
+            self.parallax_turns.insert(turn_id);
+        }
+        sent.push((turn_id, text));
+        self.turns.extend(sent.iter().cloned());
         let (run_id, id) = (self.row.id, self.id);
         // Not plxd's own, a wake-up, a usage limit's resume, or another thread's (PLX-937).
         let from_user = !self.parallax_turns.remove(&turn_id)
@@ -3361,8 +3427,10 @@ impl Actor {
             && !self.wakes.sends(turn_id)
             && !self.resumes.sends(turn_id);
         let stored = store(&self.daemon, move |db| {
-            db.record_turn_from(run_id, turn_id.into(), &text, from_user)
-                .map_err(|error| store_error(&error))?;
+            for (turn_id, text) in sent {
+                db.record_turn_from(run_id, turn_id.into(), &text, from_user)
+                    .map_err(|error| store_error(&error))?;
+            }
             db.record_attached_seen(run_id, &seen)
                 .map_err(|error| store_error(&error))?;
             // A message to an archived thread brings it back; it stays out only until re-archived.
@@ -5063,6 +5131,220 @@ mod tests {
         assert!(actor.queue_held);
         actor.flush().await;
         assert_eq!(logged_drops(&daemon, actor.id).await, [mine]);
+    }
+
+    /// A stored run's actor that was sent `messages` during a turn.
+    async fn sent_mid_turn(daemon: &Arc<Daemon>, messages: &[super::Queued]) -> Actor {
+        let mut actor = waiting_actor(daemon, Vec::new()).await;
+        for message in messages {
+            // Boxed: with the actor held beside it, its future could pass clippy's limit.
+            Box::pin(actor.on_send(message.clone(), super::Delivery::Queue))
+                .await
+                .unwrap();
+        }
+        actor
+    }
+
+    /// Hands what waits for `actor` to a new session, each turn ending before the next starts, and
+    /// returns the turns.
+    async fn run_queue(actor: &mut Actor) -> Vec<TurnId> {
+        let (run, _sink) = hold_session(actor);
+        for _ in 0..actor.queued.len() {
+            actor.in_flight = 0;
+            actor.deliver().await;
+        }
+        assert!(actor.queued.is_empty());
+        run.sent.lock().unwrap().clone()
+    }
+
+    /// The messages a restarted plxd would take up for `actor`'s run.
+    async fn stored_queue(daemon: &Arc<Daemon>, actor: &Actor) -> Vec<super::Queued> {
+        let id = actor.row.id;
+        let rows = crate::agents::store(daemon, move |db| Ok(db.queue(id).unwrap()))
+            .await
+            .unwrap();
+        rows.into_iter()
+            .map(|row| super::Queued::from_row(row).unwrap().0)
+            .collect()
+    }
+
+    /// PLX-1845: hidden messages sent during a turn run as one turn after it, where the same
+    /// messages run as one turn each when clients show them. That turn holds every text, oldest
+    /// first, and stays hidden when an account fallback starts it again.
+    #[tokio::test]
+    async fn hidden_messages_that_wait_together_run_as_one_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
+        let messages = |hidden| ["one", "two", "three"].map(|text| message(text, hidden));
+
+        let mut actor = sent_mid_turn(&daemon, &messages(false)).await;
+        assert_eq!(run_queue(&mut actor).await.len(), 3);
+
+        let mut actor = sent_mid_turn(&daemon, &messages(true)).await;
+        let turns = run_queue(&mut actor).await;
+        assert_eq!(turns.len(), 1);
+        assert!(stored_queue(&daemon, &actor).await.is_empty());
+        for _ in 0..2 {
+            let started = Event::TurnStarted {
+                turn_id: Some(turns[0]),
+            };
+            let mut item = super::output_item(&started).unwrap();
+            actor.fill_turn_started(&mut item);
+            let AgentOutputItem::TurnStarted {
+                text, wake, hidden, ..
+            } = item
+            else {
+                unreachable!();
+            };
+            assert!(wake && hidden);
+            assert_eq!(text.unwrap(), "one\n\n---\n\ntwo\n\n---\n\nthree");
+        }
+    }
+
+    /// PLX-1845: a visible message keeps the hidden ones on either side of it apart, and a hidden
+    /// one with more than a text, or too long for the log beside another, goes alone.
+    #[tokio::test]
+    async fn only_hidden_messages_with_nothing_else_join() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
+        let messages = [
+            message("one", true),
+            message("mine", false),
+            message("two", true),
+        ];
+        let mut actor = sent_mid_turn(&daemon, &messages).await;
+        let ids = messages.map(|message| message.turn_id);
+        assert_eq!(run_queue(&mut actor).await, ids);
+
+        let with_image = super::Queued {
+            images: vec![parallax_protocol::PromptImage {
+                media_type: parallax_protocol::ImageMediaType::Png,
+                data: String::new(),
+            }],
+            ..message("two", true)
+        };
+        let with_thread = super::Queued {
+            attachments: super::Attachments {
+                threads: vec![RunId::generate()],
+                ..super::Attachments::default()
+            },
+            ..message("two", true)
+        };
+        let with_options = super::Queued {
+            options: super::RunOptions {
+                fast: Some(true),
+                ..super::RunOptions::default()
+            },
+            ..message("two", true)
+        };
+        let with_account = super::Queued {
+            account: Some(super::session_account("other")),
+            ..message("two", true)
+        };
+        let long = message(&"x".repeat(super::convert::MAX_TEXT_ITEM_BYTES), true);
+        for second in [with_image, with_thread, with_options, with_account, long] {
+            let first = message("one", true);
+            actor.queued = [first.clone(), second].into();
+            let (next, count) = actor.join_hidden(first.clone());
+            assert_eq!((next.turn_id, count), (first.turn_id, 1));
+        }
+    }
+
+    /// PLX-1845: each joined message counts as sent, in memory and for a restart, so a replay of
+    /// one does nothing and its id with another text is refused. The turn that ran is the run's
+    /// latest, which a fork looks for in the log.
+    #[tokio::test]
+    async fn a_joined_message_is_sent_only_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
+        let messages = [message("one", true), message("two", true)];
+        let mut actor = sent_mid_turn(&daemon, &messages).await;
+        let turns = run_queue(&mut actor).await;
+
+        let id = actor.row.id;
+        let (stored, latest) = crate::agents::store(&daemon, move |db| {
+            Ok((db.run_turns(id).unwrap(), db.latest_turn(id).unwrap()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(latest, Some(uuid::Uuid::from(turns[0])));
+        // During a turn, so one not known as sent would wait.
+        actor.in_flight = 1;
+        for sent in messages {
+            assert!(stored.contains(&(sent.turn_id.into(), sent.text.clone())));
+            let another = super::Queued {
+                text: "three".to_owned(),
+                ..sent.clone()
+            };
+            actor.on_send(sent, super::Delivery::Queue).await.unwrap();
+            actor
+                .on_send(another, super::Delivery::Queue)
+                .await
+                .unwrap_err();
+            assert!(actor.queued.is_empty());
+        }
+    }
+
+    /// PLX-1845: hidden messages whose CLI refuses their turn wait as they were. When it takes the
+    /// turn and drops it, after a cancel or not, they wait hidden with every text, a restart
+    /// included, clients see no dropped message, and they go as one turn again.
+    #[tokio::test]
+    async fn a_joined_turn_that_never_starts_keeps_its_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
+        for cancelled in [false, true] {
+            let messages = [message("one", true), message("two", true)];
+            let mut actor = sent_mid_turn(&daemon, &messages).await;
+            let (_sink, events) = EventSink::channel(4, Vec::new());
+            actor.live = Some(Live::new(Arc::new(NoopRun), events, None));
+            actor.in_flight = 0;
+            actor.deliver().await;
+            let waiting: Vec<TurnId> = actor.queued.iter().map(|q| q.turn_id).collect();
+            assert_eq!(waiting, messages.map(|message| message.turn_id));
+
+            let turn_id = run_queue(&mut actor).await[0];
+            if cancelled {
+                actor.cancel(None).await;
+                assert!(actor.queue_held);
+            }
+            actor
+                .on_event(Some(Event::FollowUpDropped { turn_id }))
+                .await;
+            let stored: Vec<_> = stored_queue(&daemon, &actor)
+                .await
+                .into_iter()
+                .map(|queued| (queued.text, queued.hidden, queued.parallax))
+                .collect();
+            assert_eq!(stored, [("one\n\n---\n\ntwo".to_owned(), true, true)]);
+            actor.flush().await;
+            assert!(logged_drops(&daemon, actor.id).await.is_empty());
+
+            actor.queue_held = false;
+            let again = run_queue(&mut actor).await;
+            assert_eq!(again.len(), 1);
+            assert_eq!(actor.turns[&again[0]], "one\n\n---\n\ntwo");
+        }
+    }
+
+    /// PLX-1845: a CLI that can't start costs one joined message a try, with its warning, as when
+    /// each was a turn of its own, not all of them at once.
+    #[tokio::test]
+    async fn a_failed_start_drops_one_joined_message_a_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
+        let messages = [message("one", true), message("two", true)];
+        let mut actor = sent_mid_turn(&daemon, &messages).await;
+        // No CLI runs, and this plxd has no backend to start one on.
+        actor.live = None;
+
+        actor.deliver().await;
+
+        assert!(actor.queued.is_empty());
+        let warnings = logged_kinds(&daemon, actor.id)
+            .iter()
+            .filter(|kind| *kind == "agent.output")
+            .count();
+        assert_eq!(warnings, 2);
     }
 
     /// The turns run `id`'s log says were dropped.
