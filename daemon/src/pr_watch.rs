@@ -75,12 +75,15 @@ const SNIPPET: usize = 200;
 /// times, head and base, size, labels, review requests, commits, auto-merge, changed files, checks
 /// with whether each is required and its Actions run and job, the head's check suites,
 /// mergeability, merge state, whether the base has a merge queue, review decision, and its newest
-/// comments, reviews, and review threads, resolved or not. It serves `pr/view` too (PLX-1151), at
-/// about two points of the GraphQL quota.
+/// comments, reviews, and review threads, resolved or not. It serves `pr/view` too (PLX-1151).
+/// With `$compare` it also says how far `$head`, the pull request's own ref, is behind the base
+/// (PLX-1831). It costs one point of the GraphQL quota either way.
 // ponytail: reads the first 100 files, 20 labels and review requests, the newest 100 commits,
 // comments, reviews, and threads, and each thread's first 50 comments per read; page them if a
 // pull request ever gets more than that.
-const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) {
+const QUERY: &str = "query(
+  $owner: String!, $name: String!, $number: Int!, $head: String!, $compare: Boolean!
+) {
   viewer { login }
   rateLimit { remaining resetAt }
   repository(owner: $owner, name: $name) {
@@ -105,6 +108,7 @@ const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) {
       baseRefName
       headRefName
       headRefOid
+      baseRef @include(if: $compare) { compare(headRef: $head) { behindBy headTarget { oid } } }
       headRepository { nameWithOwner }
       mergeable
       isMergeQueueEnabled
@@ -154,7 +158,7 @@ const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) {
   }
 }";
 
-/// How far `$head` is behind `$base`, for [`status`].
+/// How far `$head` is behind `$base`, for [`behind_of`] when the read doesn't say.
 const BEHIND: &str = "query($owner: String!, $name: String!, $base: String!, $head: String!) {
   repository(owner: $owner, name: $name) { ref(qualifiedName: $base) { compare(headRef: $head) {
     behindBy
@@ -264,8 +268,8 @@ struct Detail {
     head_sha: Option<String>,
     head_branch: String,
     base_branch: String,
-    /// How far the head is behind the base, or why GitHub couldn't compare them, once
-    /// [`behind_of`] has asked.
+    /// How far the head is behind the base, or why GitHub couldn't compare them, once [`fetch`]
+    /// or [`behind_of`] has asked.
     compared: Option<Result<u64, String>>,
     files: Vec<PrStatusFile>,
     checks: Vec<Check>,
@@ -370,7 +374,7 @@ pub(crate) async fn watch(
             "the thread is settled or archived; unsettle it before watching a pull request",
         ));
     }
-    let detail = read(daemon, &url)
+    let detail = read(daemon, &url, false)
         .await
         .map_err(|error| crate::agents::pr_error(&error))?;
     if detail.state != "OPEN" {
@@ -554,7 +558,7 @@ pub(crate) async fn status(
     };
     let shared = daemon.pr_watches.shared(&url, Instant::now());
     let url = &url;
-    let fresh = move || async move { fetch(daemon, url).await.map_err(unreadable) };
+    let fresh = move || async move { fetch(daemon, url, true).await.map_err(unreadable) };
     let judge = move |detail: Detail| async move {
         let behind_by = behind_of(daemon, url, &detail).await.map_err(unreadable)?;
         Ok(verdict(url.clone(), detail, behind_by, watching))
@@ -583,9 +587,9 @@ async fn behind_of(daemon: &Daemon, url: &str, detail: &Detail) -> Result<u64, P
 /// answer may come from a shared read: the app pins its merge to the head it shows.
 pub(crate) async fn view(daemon: &Daemon, url: &str, fresh: bool) -> Result<PrView, PrError> {
     let detail = if fresh {
-        fetch(daemon, url).await?
+        fetch(daemon, url, true).await?
     } else {
-        read(daemon, url).await?
+        read(daemon, url, true).await?
     };
     // A base branch that is gone can't be compared; the rest still shows.
     let behind_by = behind_of(daemon, url, &detail)
@@ -620,7 +624,7 @@ pub(crate) async fn head_to_delete(
     daemon: &Daemon,
     url: &str,
 ) -> Result<(String, String), PrError> {
-    let detail = fetch(daemon, url).await?;
+    let detail = fetch(daemon, url, false).await?;
     if detail.state == "OPEN" {
         return Err(PrError::Gh(
             "the pull request is still open; merge or close it before deleting its branch"
@@ -923,7 +927,7 @@ async fn sweep(daemon: &Daemon) {
 
 /// Reads `url` once for `targets`, and records what each should hear.
 async fn pass(daemon: &Daemon, url: &str, targets: &[Target]) {
-    let detail = match read(daemon, url).await {
+    let detail = match read(daemon, url, false).await {
         Ok(detail) => detail,
         Err(error) if error.to_string().to_lowercase().contains("rate limit") => {
             return info!(%url, "GitHub is rate limiting reads; watching again next pass");
@@ -1008,7 +1012,7 @@ async fn merge_step(
     let merge = |head: String| async move { crate::pr_write::merge(gh, url, method, &head).await };
     let how = format!("{method:?}").to_lowercase();
     let short = |head: &str| head[..head.len().min(7)].to_owned();
-    match try_merge(url, detail, || fetch(daemon, url), merge).await {
+    match try_merge(url, detail, || fetch(daemon, url, false), merge).await {
         Merging::Merged(head) => {
             return Some(format!(
                 "Parallax merged pull request {url} ({how}) at {}, as merge_when_ready asked, \
@@ -1414,14 +1418,14 @@ fn snippet(body: &str) -> String {
     format!("{cut}...")
 }
 
-/// Reads pull request `url` with one `gh api graphql` call, or takes the last read of it while
-/// that is under [`SHARE`] old.
+/// Reads pull request `url` as [`fetch`] does, or takes the last read of it while that is under
+/// [`SHARE`] old.
 // ponytail: two reads that start together both call GitHub; share the call in flight if that
 // shows up in the rate limit.
-async fn read(daemon: &Daemon, url: &str) -> Result<Detail, PrError> {
+async fn read(daemon: &Daemon, url: &str, compare: bool) -> Result<Detail, PrError> {
     match daemon.pr_watches.shared(url, Instant::now()) {
         Some(detail) => Ok(detail),
-        None => fetch(daemon, url).await,
+        None => fetch(daemon, url, compare).await,
     }
 }
 
@@ -1431,23 +1435,52 @@ pub(crate) fn forget_read(daemon: &Daemon, url: &str) {
 }
 
 /// Reads pull request `url` from GitHub with one `gh api graphql` call, and shares the read.
-async fn fetch(daemon: &Daemon, url: &str) -> Result<Detail, PrError> {
+/// `compare` asks how far its head is behind its base too. `gh` fails the whole answer when that
+/// fails, so the pull request is then read once more without it, keeping why it failed, unless
+/// GitHub gave up on a slow query: [`behind_of`]'s shorter one may still get an answer.
+async fn fetch(daemon: &Daemon, url: &str, compare: bool) -> Result<Detail, PrError> {
     let started = Instant::now();
     let (owner, name, number) = parts(url)?;
-    let answer = graphql(
-        daemon,
-        QUERY,
-        &[
+    let ask = |compare: bool| async move {
+        let fields = [
             ("-f", format!("owner={owner}")),
             ("-f", format!("name={name}")),
             ("-F", format!("number={number}")),
-        ],
-    )
-    .await?;
+            ("-f", format!("head=refs/pull/{number}/head")),
+            ("-F", format!("compare={compare}")),
+        ];
+        graphql(daemon, QUERY, &fields).await
+    };
+    let (answer, uncompared) = match ask(compare).await {
+        Err(error) if compare && compare_may_be_why(&error) => {
+            let why = error.to_string();
+            let gave_up = why.contains("HTTP 5") || why.contains("timeout");
+            (ask(false).await?, (!gave_up).then_some(why))
+        }
+        answer => (answer?, None),
+    };
     crate::gh_shim::record_graphql(&daemon.data_dir, &answer);
-    let detail = parse(&answer)?;
+    let mut detail = parse(&answer)?;
+    if let Some(error) = uncompared {
+        detail.compared = Some(Err(error));
+    }
     daemon.pr_watches.share(url, started, &detail);
     Ok(detail)
+}
+
+/// Whether the comparison may be why a read that asked for it failed with `error`. GitHub has to
+/// have answered, which `gh` starts with `gh: `, so a network or plxd timeout isn't. Nor is a
+/// refused token, an organization's SAML refusal, a rate limit, or a pull request GitHub can't
+/// find. GitHub giving up on a slow query may be.
+fn compare_may_be_why(error: &PrError) -> bool {
+    let PrError::Gh(error) = error else {
+        return false;
+    };
+    error.contains("failed: gh: ")
+        && !error.contains("HTTP 401")
+        && !error.contains("SAML enforcement")
+        && !error.contains("Could not resolve to a ")
+        && crate::pr_media::limit(error).is_none()
 }
 
 /// How many commits `base` has that `head` doesn't, in `url`'s repository.
@@ -1591,6 +1624,12 @@ fn parse(answer: &str) -> Result<Detail, PrError> {
         );
     }
     remarks.sort_by_key(|remark| remark.at);
+    // Only of the head this answer names. One that moved as GitHub answered is left to `behind_of`.
+    let compared = pr
+        .base_ref
+        .and_then(|base| base.compare)
+        .filter(|compare| pr.head_ref_oid.as_ref() == Some(&compare.head_target.oid))
+        .map(|compare| Ok(compare.behind_by));
     Ok(Detail {
         title: pr.title,
         body: pr.body,
@@ -1599,7 +1638,7 @@ fn parse(answer: &str) -> Result<Detail, PrError> {
         head_sha: pr.head_ref_oid,
         head_branch: pr.head_ref_name,
         base_branch: pr.base_ref_name,
-        compared: None,
+        compared,
         files: pr
             .files
             .map(|files| files.nodes.into_iter().flatten().map(status_file).collect())
@@ -2022,6 +2061,7 @@ struct PullRequest {
     #[serde(default)]
     head_ref_name: String,
     head_ref_oid: Option<String>,
+    base_ref: Option<BaseRef>,
     head_repository: Option<HeadRepository>,
     mergeable: String,
     #[serde(default)]
@@ -2051,6 +2091,25 @@ struct PullRequest {
 struct Login {
     login: String,
     avatar_url: Option<String>,
+}
+
+/// The base branch, when [`QUERY`] asks to compare the head with it.
+#[derive(Deserialize)]
+struct BaseRef {
+    compare: Option<Compare>,
+}
+
+/// How far `head_target`, the head GitHub compared, is behind the base.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Compare {
+    behind_by: u64,
+    head_target: HeadTarget,
+}
+
+#[derive(Deserialize)]
+struct HeadTarget {
+    oid: String,
 }
 
 #[derive(Deserialize)]

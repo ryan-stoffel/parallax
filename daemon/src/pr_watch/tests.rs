@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    Change, Check, CheckState, Detail, Merging, Remark, Watch, Watches, blockers, evaluate, judged,
-    message, parse, try_merge, verdict, viewed,
+    Change, Check, CheckState, Detail, Merging, Remark, Watch, Watches, blockers,
+    compare_may_be_why, evaluate, judged, message, parse, try_merge, verdict, viewed,
 };
 use crate::pr_write::Refusal;
+use crate::worktree::PrError;
 use parallax_protocol::{
     PrCheckState, PrCommentKind, PrDiffSide, PrFileViewed, PrMergeMethod, PrMergeState,
     PrReviewDecision, PrReviewState, PrState, PrStatusCheck, PrStatusFile, PrStatusThread,
@@ -1070,6 +1071,31 @@ fn a_failed_compare_isn_t_ready_and_is_kept_for_the_read() {
         Some(Err("ref: null".to_owned())),
         "the next caller within the read's 30 s doesn't compare again"
     );
+}
+
+#[test]
+fn only_a_failure_the_comparison_may_have_caused_is_read_again() {
+    let failed = |why: &str| PrError::Gh(format!("`gh api graphql` failed: {why}"));
+    for why in [
+        "gh: Could not resolve head ref 'refs/pull/7/head'.",
+        "gh: Something went wrong while executing your query. This may be the result of a timeout.",
+        "gh: HTTP 502",
+    ] {
+        assert!(compare_may_be_why(&failed(why)), "{why}");
+    }
+    for error in [
+        PrError::GhUnavailable("GitHub CLI isn't signed in on the host".to_owned()),
+        PrError::Gh("`gh api graphql` timed out after 300s".to_owned()),
+        PrError::Gh("could not run gh: Too many open files".to_owned()),
+        failed("gh: Bad credentials (HTTP 401)"),
+        failed("gh: Resource protected by organization SAML enforcement."),
+        failed("gh: API rate limit already exceeded for user ID 1."),
+        failed("gh: You have exceeded a secondary rate limit."),
+        failed("Post \"https://api.github.com/graphql\": dial tcp 1.2.3.4:443: i/o timeout"),
+        failed("gh: Could not resolve to a PullRequest with the number of 7."),
+    ] {
+        assert!(!compare_may_be_why(&error), "{error}");
+    }
 }
 
 #[test]
