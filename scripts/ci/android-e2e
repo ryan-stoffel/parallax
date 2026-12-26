@@ -11,9 +11,7 @@ cd "$(dirname "$0")/../../apps/mobile"
 export PATH="${ANDROID_HOME:+$ANDROID_HOME/platform-tools:}$PATH"
 set -x
 
-# Metro needs the app's packages, which android-build has installed if this PR needed a build.
-(cd ../../relay && pnpm install --frozen-lockfile) &
-relay=$!
+(cd ../../relay && pnpm install --frozen-lockfile)
+# What Metro bundles. android-build has installed them already if this PR needed a build.
 pnpm install --frozen-lockfile
-wait "$relay"
 node e2e/android.mjs

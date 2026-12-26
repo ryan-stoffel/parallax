@@ -236,12 +236,10 @@ class RelayBridgeTest {
   fun warmedConnectionsCarryTheNextStreams() {
     relayClient.connectionPool.evictAll()
     warmRelay(relay.url("/").toString())
+    check(warming.finished()) { "the warm didn't send 2 requests at once" }
     val deadline = System.currentTimeMillis() + 15_000
     while (relayClient.connectionPool.idleConnectionCount() < 2) {
-      check(System.currentTimeMillis() < deadline) {
-        val pool = relayClient.connectionPool
-        "the warm's 2 connections aren't ready: ${pool.connectionCount()} open, ${pool.idleConnectionCount()} idle"
-      }
+      check(System.currentTimeMillis() < deadline) { "the warm didn't keep 2 connections" }
       Thread.sleep(10)
     }
     val good = bridge(connect)

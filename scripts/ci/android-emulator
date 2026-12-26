@@ -84,7 +84,7 @@ create_avd() {
 device() { timeout 30 adb -s emulator-5554 "$@"; }
 
 # android-e2e needs root to block an address. adbd restarts for it, which takes seconds, and once
-# failed a run right after a boot. So it's while the device still boots (PLX-1910).
+# failed a run right after a boot. So this gets it while the device still boots (PLX-1910).
 become_root() {
   timeout 300 adb -s emulator-5554 wait-for-device
   device root
@@ -127,7 +127,7 @@ boot() {
     sleep 1
   done
   wait "$root" || say "adb isn't root yet, so android-e2e tries again"
-  device shell "input keyevent 82
+  timeout 120 adb -s emulator-5554 shell "input keyevent 82
     settings put global window_animation_scale 0.0
     settings put global transition_animation_scale 0.0
     settings put global animator_duration_scale 0.0"
