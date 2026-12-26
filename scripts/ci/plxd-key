@@ -64,8 +64,8 @@ published=$(yq '.jobs.changes.steps[] |
   select(.uses == "actions/upload-artifact@*" and .with.path == "saved-plxd/*") |
   (.with.path | split("/") | .[1]) + " as " + .with.name' .github/workflows/ci.yml | sort)
 uploaded=$(yq '.jobs.plxd | .strategy.matrix.os[] as $os | .steps[] |
-  select(.uses == "actions/upload-artifact@*") | $os + " as " +
-  (.with.name | sub("\$\{\{ *matrix\.os *\}\}", $os))' .github/workflows/ci.yml | sort)
+  select(.uses == "actions/upload-artifact@*" and .with.path == "target/debug/plxd*") |
+  $os + " as " + (.with.name | sub("\$\{\{ *matrix\.os *\}\}", $os))' .github/workflows/ci.yml | sort)
 [ "$published" = "$uploaded" ] || fail "in ci.yml, changes publishes plxd for" \
   "${published//$'\n'/, }, but the plxd job uploads it for ${uploaded//$'\n'/, }"
 
@@ -74,8 +74,10 @@ uploaded=$(yq '.jobs.plxd | .strategy.matrix.os[] as $os | .steps[] |
 # Any file or folder of this repo that a job names counts too, such as a script it runs (PLX-1890).
 # What that script runs or reads in turn doesn't: add it to inputs.
 named=$(grep -oFf <(git ls-tree -rt --name-only HEAD) <<< "$jobs") || [ $? -eq 1 ]
-# shellcheck disable=SC2086 # One path a word.
-files=$(git ls-tree HEAD -- "${inputs[@]}" $named)
+! grep -qxE 'apps(/(desktop|mobile))?' <<< "$named" || fail "a plxd job names a whole app folder," \
+  "so every app PR would build its own plxd: name the files instead"
+# shellcheck disable=SC2086 # One path a line.
+files=$(IFS=$'\n'; set -f; git ls-tree HEAD -- "${inputs[@]}" $named)
 
 # Logged, to tell what made two keys differ.
 printf '%s\n' "$version" "$jobs" "$files" >&2
