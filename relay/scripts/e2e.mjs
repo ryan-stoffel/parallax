@@ -75,19 +75,27 @@ const stop = () => {
   } catch {}
   rmSync(scratch, { recursive: true, force: true });
 };
+/** Ends without a result from the command, and says `why` in a line that host-proof.mjs repeats. */
+const fail = (why) => {
+  stop();
+  console.error(`e2e.mjs: ${why}`);
+  process.exit(1);
+};
 
 let url = `http://127.0.0.1:${port}`;
-const deadline = Date.now() + 60_000;
+// Aborted, with why, once the relay can't start any more. That also ends a request that nobody
+// answers, as when something else holds the port, which would otherwise wait 5 minutes (PLX-1912).
+const over = new AbortController();
+wrangler.on("error", (error) => over.abort(error.message));
+wrangler.on("exit", (code, signal) => over.abort(`wrangler dev ended with ${signal ?? `exit code ${code}`}`));
+const limit = setTimeout(() => over.abort("it didn't answer within 60 s"), 60_000);
 for (;;) {
-  const answer = await fetch(`${url}/v1/hosts`).catch(() => null);
+  const answer = await fetch(`${url}/v1/hosts`, { signal: over.signal }).catch(() => null);
   if (answer?.status === 401) break;
-  if (Date.now() > deadline || wrangler.exitCode !== null) {
-    stop();
-    console.error("wrangler dev didn't start");
-    process.exit(1);
-  }
+  if (over.signal.aborted) fail(`the relay didn't start: ${over.signal.reason}`);
   await new Promise((resolve) => setTimeout(resolve, 250));
 }
+clearTimeout(limit);
 
 let front;
 let delayed;
@@ -129,8 +137,7 @@ if (fronted) {
     openssl([...verify, "-verify_ip", "127.0.0.1", leaf]);
     console.log("host-proof fixture PKI: CA/leaf constraints, server purpose, localhost/IP chain verified");
   } catch (error) {
-    stop();
-    throw error;
+    fail(error.message);
   }
   front = createHttpsServer({key:readFileSync(key), cert:readFileSync(leaf)}, (req,res) => {
     const upstream = httpRequest({hostname:"127.0.0.1",port,method:req.method,path:req.url,headers:req.headers}, answer => {
@@ -179,8 +186,9 @@ const test = spawn(command, args, {
     PLXD_TEST_RELAY_MOVE_TOKEN: sessionToken("user_e2e_moved", production),
   },
 });
-test.on("exit", (code) => {
+test.on("exit", (code, signal) => {
   front?.close(); delayed?.close();
+  if (signal) fail(`${command} was killed by ${signal}`);
   stop();
-  process.exit(code ?? 1);
+  process.exit(code);
 });
