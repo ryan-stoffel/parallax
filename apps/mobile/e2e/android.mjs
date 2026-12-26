@@ -398,21 +398,26 @@ async function phoneSession(box) {
  * Google Play services ends, as Chrome uses it. That loses an open sign-in, and the app's button says Sign
  * in again. On a new device Play services ends itself once, to load the modules it has unpacked, in CI 38
  * to 177 seconds after the boot. A saved build lets the drive get here that soon, and 2 of its first 10
- * sign-ins were lost (PLX-1910). So this signs in once more, but only when Android lists that as why it
- * ended Chrome.
+ * sign-ins were lost (PLX-1910). So this signs in once more, but only when Android's log shows that it
+ * ended Chrome that way with the sign-in's page still open. The answer to the app closes that page, so an
+ * app that had one and still says Sign in has a bug, which a second sign-in would hide.
  */
 async function signIn(again = true) {
-  const chromeEnds = () =>
-    [...adb("shell", "dumpsys activity exit-info com.android.chrome").toString().matchAll(/ reason=12 \(DEPENDENCY DIED\)/g)].length;
   const [button] = await waitFor(["Sign in"], { timeoutMs: 300_000 });
   shot("1-sign-in");
-  const before = chromeEnds();
+  const since = adb("shell", "date +%s.000").toString().trim();
   tap(button);
+  // Why Chrome ended, then that its page was open. A busy Android can lose lines of its log, so it's these
+  // two that are looked for, and not that an answer is missing.
+  const lost = () =>
+    /,com\.android\.chrome,-?\d+,depends on .*,com\.android\.chrome\/[^,]*,proc died without state saved\]/s.test(
+      adb("logcat", "-b", "events", "-t", since, "-s", "am_kill", "wm_finish_activity").toString(),
+    );
   const [, pairOne] = await waitFor(["Your computers", /^Pair a computer on this/], {
     timeoutMs: 120_000,
     dismiss: ["Use without an account", "No thanks", "Accept & continue", "Got it"],
     // The button says Signing in… for as long as the app waits for Chrome's answer.
-    or: (element) => again && element.label === "Sign in" && chromeEnds() > before,
+    or: (element) => again && element.label === "Sign in" && lost(),
   });
   if (pairOne) return pairOne;
   log("Android ended Chrome, and the sign-in with it, so this signs in again");
