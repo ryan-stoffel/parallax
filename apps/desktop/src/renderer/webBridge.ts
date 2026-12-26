@@ -58,7 +58,8 @@ const LOCAL = "local";
 const HEARTBEAT_MS = 30_000;
 const LIVENESS_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
-// plxd drops a connection that has sent it nothing for this long (0007).
+// plxd drops a connection that has sent it nothing for this long (0007). Its timer can stop while
+// its own computer sleeps, so the connection may still be there.
 const IDLE_MS = 90_000;
 
 // Marks text for `i18next-cli extract`, as ../i18n's `msg` does, which this chunk doesn't import.
@@ -413,7 +414,7 @@ export class WebHost {
 
   /**
    * Sends `host/health`, and reconnects if nothing comes back within 10 s. Reconnects at once
-   * after a silence plxd has already dropped the connection for, as when a phone wakes.
+   * after a silence longer than plxd allows, as when a phone wakes.
    */
   heartbeat(): void {
     if (this.state.status !== "connected") return;
