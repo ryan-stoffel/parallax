@@ -737,6 +737,9 @@ jobs:
     timeout-minutes: 15
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      # Where corepack unpacks pnpm. Its own choice on Windows is the slow C: drive, which adds about
+      # 3 s (PLX-1883).
+      COREPACK_HOME: ${{ github.workspace }}/../corepack
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

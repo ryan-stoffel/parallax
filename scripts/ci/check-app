@@ -36,9 +36,15 @@ package() (
   cd "../../packages/$1" && npm ci && npm run check && npm test
 )
 
+launch=
+[ "${1:-}" != --launch ] || launch=yes
+
+echo "node $(node --version)"
+installed=
+check "install" pnpm install --frozen-lockfile && installed=yes
+
 # None of the checks beside the unit tests may write a file they read.
-app() {
-  check "install" pnpm install --frozen-lockfile || return
+if [ -n "$installed" ]; then
   check "unit tests" node --run test >"$out/tests.log" 2>&1 &
   # Electron downloads itself when it's first needed. If that fails here, launch-app tries again.
   [ -z "$launch" ] || node_modules/.bin/install-electron &
@@ -47,19 +53,17 @@ app() {
   # en.json holds every string the desktop and phone code shows, and no others (0105). Without
   # --dry-run this also rewrites a stale en.json, which the unit tests read.
   check "strings" node_modules/.bin/i18next-cli extract --ci --dry-run
-  check "build" node --run build || return
-  [ -z "$launch" ] || { wait "$electron"; check "launch" ../../scripts/ci/launch-app; }
-}
-
-launch=
-[ "${1:-}" != --launch ] || launch=yes
-
-echo "node $(node --version)"
-app
+fi
 # plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
 check "plx" package plx
 # clerk-verify, the Parallax account token check the relay shares (0067).
 check "clerk-verify" package clerk-verify
+# These two come last, since each keeps two of a Mac runner's three cores busy. The slowest unit tests
+# run first, and beside the launch one that took under a second took 3.3 of its 5 (PLX-1883).
+if [ -n "$installed" ] && check "build" node --run build && [ -n "$launch" ]; then
+  wait "$electron"
+  check "launch" ../../scripts/ci/launch-app
+fi
 echo "=== waiting for the unit tests"
 wait
 [ ! -f "$out/tests.log" ] || cat "$out/tests.log"
