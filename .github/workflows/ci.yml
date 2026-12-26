@@ -491,7 +491,7 @@ jobs:
           shared-key: plxd-${{ runner.os }}-${{ runner.arch }}
           save-if: false
 
-      # plxd-key covers this command and the env above, which match rust-cache.yml's.
+      # plxd-key covers this command, the env, and the matrix, which match rust-cache.yml's.
       - name: Build plxd with the fake backend
         run: cargo build -p plxd --locked --features fake-backend
 

@@ -137,7 +137,7 @@ jobs:
           enableCrossOsArchive: true
           lookup-only: true
 
-      # plxd-key covers this command and the env above, which match ci.yml's.
+      # plxd-key covers this command, the env, and the matrix, which match ci.yml's.
       - name: Build plxd with the fake backend
         if: steps.cache.outputs.cache-hit != 'true' || steps.saved.outputs.cache-hit != 'true'
         run: cargo build -p plxd --locked --features fake-backend

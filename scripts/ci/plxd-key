@@ -43,10 +43,10 @@ if [ "${1:-}" = --check ]; then
   exit
 fi
 
-# The env a workflow's plxd job builds with, at any level, and its command.
+# The env a workflow's plxd job builds with, at any level, its matrix, and its command.
 build() {
-  yq -o=json -I=0 '[.env, .jobs.plxd.env, (.jobs.plxd.steps[] | select(.run == "*cargo build*") |
-    (.env, .run))] | sort_keys(..)' ".github/workflows/$1.yml"
+  yq -o=json -I=0 '[.env, .jobs.plxd.env, .jobs.plxd.strategy.matrix, (.jobs.plxd.steps[] |
+    select(.run == "*cargo build*") | (.env, .run))] | sort_keys(..)' ".github/workflows/$1.yml"
 }
 build=$(build ci)
 [[ $build == *"cargo build"* ]] || fail "ci.yml's plxd job has no cargo build step"
@@ -54,13 +54,28 @@ build=$(build ci)
   fail "the plxd jobs in ci.yml and rust-cache.yml build differently, so no PR could reuse develop's"
 
 # Both jobs whole, so that a PR that edits one builds its own plxd: develop's would hide a broken
-# step, or one that changes the build. Not the matrix, since changes publishes a fixed three: an OS
-# added to it then fails in the PR that adds it, for want of a plxd.
-jobs=$(yq -o=json -I=0 '[.env, .defaults, (.jobs.plxd | del(.strategy))] | sort_keys(..)' \
+# step, or one that changes the build. Only the list of OSes stays out: each OS has its own plxd.
+jobs=$(yq -o=json -I=0 '[.env, .defaults, (.jobs.plxd | del(.strategy.matrix.os))] | sort_keys(..)' \
   .github/workflows/ci.yml .github/workflows/rust-cache.yml)
 
-files=$(git ls-tree HEAD -- "${inputs[@]}")
-[ "$(wc -l <<< "$files")" -eq "${#inputs[@]}" ] || fail "one of these is gone: ${inputs[*]}"
+# changes publishes develop's plxds under the names the plxd job gives its own. A PR that renamed
+# only the job's would pass, since it builds its own, and later PRs would fail (PLX-1890).
+published=$(yq '.jobs.changes.steps[] |
+  select(.uses == "actions/upload-artifact@*" and .with.path == "saved-plxd/*") |
+  (.with.path | split("/") | .[1]) + " as " + .with.name' .github/workflows/ci.yml | sort)
+uploaded=$(yq '.jobs.plxd | .strategy.matrix.os[] as $os | .steps[] |
+  select(.uses == "actions/upload-artifact@*") | $os + " as " +
+  (.with.name | sub("\$\{\{ *matrix\.os *\}\}", $os))' .github/workflows/ci.yml | sort)
+[ "$published" = "$uploaded" ] || fail "in ci.yml, changes publishes plxd for" \
+  "${published//$'\n'/, }, but the plxd job uploads it for ${uploaded//$'\n'/, }"
+
+[ "$(git ls-tree HEAD -- "${inputs[@]}" | wc -l)" -eq "${#inputs[@]}" ] ||
+  fail "one of these is gone: ${inputs[*]}"
+# Any file or folder of this repo that a job names counts too, such as a script it runs (PLX-1890).
+# What that script runs or reads in turn doesn't: add it to inputs.
+named=$(grep -oFf <(git ls-tree -rt --name-only HEAD) <<< "$jobs") || [ $? -eq 1 ]
+# shellcheck disable=SC2086 # One path a word.
+files=$(git ls-tree HEAD -- "${inputs[@]}" $named)
 
 # Logged, to tell what made two keys differ.
 printf '%s\n' "$version" "$jobs" "$files" >&2
