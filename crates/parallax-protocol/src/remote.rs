@@ -330,8 +330,8 @@ pub struct RelayPushKeyResult {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessGetParams {
-    /// A `version` the caller already has: the answer waits until the state changes from it, or
-    /// the connection closes. Absent answers at once.
+    /// A `version` the caller already has: the answer waits until the state changes from it, the
+    /// request is cancelled, or the connection closes. Absent answers at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub after: Option<u64>,
