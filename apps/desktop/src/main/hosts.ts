@@ -2005,13 +2005,43 @@ function addAccountConnection(saved: SavedAccount): void {
     },
     {
       account: saved.name,
-      env: () => relayEnv(saved.hostId),
+      env: () => {
+        const env = relayEnv(saved.hostId);
+        if (!env) void redialWithToken(saved.hostId);
+        return env;
+      },
       onRoute: (route) => {
         routes.route = route;
         broadcast("parallax:devices", deviceHosts());
       },
     },
   );
+}
+
+/** Account computers waiting for the token their dial went out without, by host id. */
+const awaitingToken = new Set<string>();
+
+/**
+ * Dials account computer `relayId` again as soon as the token its dial went out without arrives
+ * (PLX-1849), as at launch. `plxd dial` takes a token only as it starts, so its relay route failed
+ * at once, and away from home no other route may answer. Leaves alone a computer that's connected,
+ * whose dial named its route, that refused this app, or that's being signed in to.
+ */
+async function redialWithToken(relayId: string): Promise<void> {
+  const id = accountId(relayId);
+  // A development session's refreshes aren't shared, so asking here would start another (PLX-1465).
+  if (awaitingToken.has(id) || account?.move.pending()) return;
+  awaitingToken.add(id);
+  const token = await account?.accessToken(relayId);
+  awaitingToken.delete(id);
+  // `relayEnv` too, so the new dial carries a token and never waits for another.
+  if (!token || !relayEnv(relayId)) return;
+  // By id, since the computer may have been removed meanwhile.
+  const host = connections.get(id);
+  if (!host || accountRoutes.get(id)?.route || accountAccess.has(id)) return;
+  const { state } = host;
+  if (state.status === "connecting" || (state.status === "failed" && state.retrying))
+    host.reconnect();
 }
 
 /**
