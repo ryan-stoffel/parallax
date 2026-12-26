@@ -11,7 +11,9 @@
 //   preload error, a failed load, or a crash exits 1. Once the page loads it checks that
 //   `window.parallax` answers over IPC and React rendered, then quits normally.
 
-const TIMEOUT_MS = 60_000;
+// Only there to catch a launch that hangs, not to measure speed. In CI it runs beside the unit
+// tests, where a Mac took up to 29 s (PLX-1883).
+const TIMEOUT_MS = 120_000;
 
 // Runs in the page. Resolves to '' when fine, else what went wrong.
 const PAGE_CHECK = `(async () => {
