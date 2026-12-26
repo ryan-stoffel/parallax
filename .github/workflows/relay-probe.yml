@@ -7,7 +7,8 @@ name: Relay probe
 # With it, the repo variable PROBE_CLERK_USER_ID must name the test account, or that part fails
 # before registering anything. Only a failed check fails a run: a slow number doesn't. A call from
 # release.yml passes advisory, so a failed check shows on this job and in the notes but leaves the
-# Release run's conclusion to the release itself (PLX-1431). PLX-1385 has how to add them.
+# Release run's conclusion to the release itself (PLX-1431). It passes files as later too, since the
+# release's other builds may still be running (PLX-1879). PLX-1385 has how to add them.
 #
 # A manual run picks the relay, production or staging (PLX-1495, relay/README.md), and also keeps
 # each connect's stages. The schedule and release.yml's call can't, so they test production.
@@ -43,6 +44,11 @@ on:
         required: false
         type: boolean
         default: false
+      files:
+        description: "later leaves out the release's files, which the caller then checks."
+        required: false
+        type: string
+        default: now
     secrets:
       PROBE_CLERK_REFRESH_TOKEN:
         required: false
@@ -120,12 +126,13 @@ jobs:
           RELAY: ${{ inputs.relay }}
           STAGING: ${{ inputs.relay == 'staging' && 'https://parallax-relay-staging.stoffel-thomas-ryan.workers.dev' || '' }}
           CONNECTS: ${{ inputs.connects }}
+          FILES: ${{ inputs.files }}
           GITHUB_TOKEN: ${{ github.token }}
           PROBE_CLERK_REFRESH_TOKEN: ${{ secrets.PROBE_CLERK_REFRESH_TOKEN }}
           PROBE_CLERK_USER_ID: ${{ vars.PROBE_CLERK_USER_ID }}
           PROBE_ROTATED_FILE: ${{ runner.temp }}/rotated-token
           PROBE_SKIP_SIGNIN: ${{ steps.token.outputs.skip }}
-        run: node scripts/bench/relay-probe.mjs --out relay-probe ${TAG:+--tag "$TAG"} ${STAGING:+--relay "$STAGING"} ${RELAY:+--timings} ${CONNECTS:+--connects "$CONNECTS"}
+        run: node scripts/bench/relay-probe.mjs --out relay-probe ${TAG:+--tag "$TAG"} ${STAGING:+--relay "$STAGING"} ${RELAY:+--timings} ${CONNECTS:+--connects "$CONNECTS"} ${FILES:+--files "$FILES"}
 
       # Clerk replaces the refresh token on each use, so this keeps the next run signed in. The
       # writer reaches only this step and the check above.
