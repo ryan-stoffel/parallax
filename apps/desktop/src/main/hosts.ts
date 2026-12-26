@@ -607,7 +607,10 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   });
 
   powerMonitor.on("resume", () => {
-    for (const each of connections.values()) each.heartbeat();
+    for (const each of connections.values()) {
+      each.heartbeat();
+      each.endRest();
+    }
   });
   app.on("will-quit", () => {
     for (const each of connections.values()) each.dispose();

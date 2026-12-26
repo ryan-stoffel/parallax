@@ -95,7 +95,7 @@ vi.mock("electron", () => ({
       fake.handlers.set(channel, handler),
   },
   powerMonitor: {
-    on: () => {},
+    on: (event: string, listener: () => void) => fake.appEvents.set(event, listener),
     getSystemIdleState: (threshold: number) =>
       typeof fake.idle === "string" ? fake.idle : fake.idle < threshold ? "active" : "idle",
   },
@@ -2150,6 +2150,7 @@ test.each<[string, number, () => unknown]>([
   ["Retry", 0, () => fake.handlers.get("parallax:retry")!({}, `account:${studio}`)],
   ["a network that comes back", 0, () => fake.handlers.get("parallax:network")!({}, "online")],
   ["a changed address", 0, () => fake.handlers.get("parallax:network")!({}, "address")],
+  ["waking", 10_000, () => fake.appEvents.get("resume")!()],
   ["window focus", 10_000, () => fake.appEvents.get("browser-window-focus")!()],
   [
     "a route edit",

@@ -336,7 +336,7 @@ export class Connection {
     this.connect();
   }
 
-  /** Lets the next dial take the relay route, as when the user is back or the network changed. */
+  /** Lets the next dial take the relay route, as when the user is back, or on wake or a network change. */
   endRest(): void {
     this.options.rest?.end();
   }
