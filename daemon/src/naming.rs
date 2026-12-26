@@ -7,11 +7,16 @@
 //! model goes first. When its instance isn't on the host, can't name threads, or fails, the
 //! default model of the thread's own instance goes next ([`default_model`]). A call that fails,
 //! or takes longer than [`LIMIT`], is only logged, and the thread keeps its first name.
+//!
+//! An orchestrator's child is started by plxd, not by an app that could send `naming`, so it's
+//! named with the host's own copy of the setting ([`of_host`]), and only its title is
+//! ([`start_title`]): its prompt's first line stays the subject its work lands under.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     AgentEffort, AgentRun, MAX_THREAD_TITLE_BYTES, MAX_TITLE_INSTRUCTIONS_BYTES, ParallaxEvent,
     ProviderKind, RunId, ThreadNaming,
@@ -82,8 +87,25 @@ const MESSAGE: &str = "
 User message:
 ";
 
-/// Names thread `run`, just started with `naming`, in the background.
+/// The naming model in the app's settings, as the host was last given it (`host/settings`' `naming`),
+/// for a thread no app starts. `None` until an app has sent it: such a thread isn't named.
+pub(crate) fn of_host(db: &parallax_store::Store) -> Result<Option<ThreadNaming>, ErrorObject> {
+    let stored = db.naming().map_err(|e| store_error(&e))?;
+    // One a newer plxd wrote, which this one can't read, is as none.
+    Ok(stored.and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+/// Names thread `run`, just started with `naming`, in the background: its title and its branch.
 pub(crate) fn start(daemon: &Arc<Daemon>, run: &AgentRun, naming: ThreadNaming) {
+    name(daemon, run, naming, true);
+}
+
+/// [`start`] for the title alone.
+pub(crate) fn start_title(daemon: &Arc<Daemon>, run: &AgentRun, naming: ThreadNaming) {
+    name(daemon, run, naming, false);
+}
+
+fn name(daemon: &Arc<Daemon>, run: &AgentRun, naming: ThreadNaming, branch: bool) {
     // The app's end-to-end tests run threads on the fake backend, where a real CLI on the
     // developer's machine would rename them mid-test.
     if run.prompt.trim().is_empty() || std::env::var_os(fake::SCRIPT_ENV).is_some() {
@@ -93,13 +115,16 @@ pub(crate) fn start(daemon: &Arc<Daemon>, run: &AgentRun, naming: ThreadNaming) 
     let (run_id, backend) = (run.id, run.backend.clone());
     let owned = Arc::clone(daemon);
     daemon.agents.background(async move {
-        let name = match ask(&owned, &prompt, naming, &backend).await {
+        let mut name = match ask(&owned, &prompt, naming, &backend).await {
             Ok(name) => name,
             Err(error) => {
                 warn!(run = %run_id, %error, "could not name a thread");
                 return;
             }
         };
+        if !branch {
+            name.branch.clear();
+        }
         if let Err(error) = apply(&owned, run_id, name).await {
             warn!(run = %run_id, %error, "could not apply a thread's name");
         }
@@ -197,7 +222,8 @@ fn ensure(dir: std::path::PathBuf) -> Result<std::path::PathBuf, String> {
         .map_err(|error| format!("could not make plxd's temp folder: {error}"))
 }
 
-/// Sets thread `run_id`'s title from `name` unless it has one, and renames its branch.
+/// Sets thread `run_id`'s title from `name` unless it has one, and renames its branch, unless
+/// `name` has none.
 async fn apply(daemon: &Arc<Daemon>, run_id: RunId, name: Name) -> Result<(), String> {
     if let Some(title) = title(&name.title) {
         store(daemon, move |db| {
@@ -259,9 +285,13 @@ fn slug(raw: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use parallax_protocol::MAX_TITLE_INSTRUCTIONS_BYTES;
+    use std::time::Duration;
 
-    use super::{INSTRUCTIONS, prompt, slug};
+    use parallax_protocol::{MAX_TITLE_INSTRUCTIONS_BYTES, ThreadUpdateParams};
+
+    use super::{INSTRUCTIONS, Name, apply, prompt, slug};
+    use crate::agents::orchestrator::tests::{plain_thread, thread};
+    use crate::server::Daemon;
 
     /// PLX-1523: the user's title instructions go after plxd's rules and before the message,
     /// cut to the cap, and a prompt without any is the one plxd has always sent.
@@ -289,6 +319,35 @@ mod tests {
         let cut = prompt("m", Some(&format!("x{long}")));
         let kept = format!("x{}", "é".repeat((MAX_TITLE_INSTRUCTIONS_BYTES - 1) / 2));
         assert!(cut.contains(&format!(":\n{kept}\n\nUser message:\nm")));
+    }
+
+    /// The model's title is set only while the thread has none, so one the user typed meanwhile
+    /// stays.
+    #[tokio::test]
+    async fn a_title_the_user_typed_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        let name = |title: &str| Name {
+            title: title.to_owned(),
+            branch: String::new(),
+        };
+        for typed in [None, Some("Mine")] {
+            let run = plain_thread(&daemon).await;
+            if let Some(title) = typed {
+                let rename = ThreadUpdateParams {
+                    run_id: run,
+                    seen: false,
+                    snoozed_until: None,
+                    title: Some(title.to_owned()),
+                    settled: None,
+                    pinned: None,
+                };
+                crate::threads::update(&daemon, rename, None).await.unwrap();
+            }
+            apply(&daemon, run, name("The Model's")).await.unwrap();
+            let shown = thread(&daemon, run).await.fields.title;
+            assert_eq!(shown.as_deref(), typed.or(Some("The Model's")));
+        }
     }
 
     #[test]

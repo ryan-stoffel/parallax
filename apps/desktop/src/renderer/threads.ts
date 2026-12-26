@@ -29,6 +29,7 @@ import type {
   ParallaxEvent,
 } from "../protocol/generated/protocol";
 import { describeError } from "./errors";
+import { useHostNaming } from "./hostNaming";
 import type { Host } from "./hosts";
 import type { Catalog, RunOptions } from "./models";
 import { slugify } from "./naming";
@@ -423,6 +424,13 @@ export function titleOf(run: AgentRun): string {
       t("Image"))
   );
 }
+
+/**
+ * What a commit or pull request of `run`'s is called: its title, or for an orchestrator's thread
+ * its task's first line, which is written as one (0042) and which its title no longer shows (0058).
+ */
+export const subjectOf = (run: AgentRun, title: string | undefined): string =>
+  run.orchestratorThread ? titleOf(run) : (title ?? titleOf(run));
 
 // A thread's generated title, which earlier versions kept in this app for a plxd without
 // `threadLineage`, which keeps no title. `useThreads` moves any kept here to a lineage host. Run
@@ -955,6 +963,7 @@ export function useThreads(
   const lineage = has("threadLineage");
   const naming = has("threadNaming");
   const titleInstructions = has("threadTitleInstructions");
+  useHostNaming(hostId, has("hostNaming"));
   const [state, dispatch] = useReducer(threadsReducer, emptyThreads);
   const [error, setError] = useState<string>();
   const [outdated, setOutdated] = useState(false);

@@ -44,6 +44,10 @@ const WORKTREE_KEEP: &str = "worktree_keep";
 /// The `host_settings` key for what a new thread's branch starts with (PLX-1249).
 const BRANCH_PREFIX: &str = "branch_prefix";
 
+/// The `host_settings` key for the model that names the threads plxd starts itself, as the
+/// protocol's JSON (0058).
+const NAMING: &str = "naming";
+
 /// The `host_settings` key for whether plxd listens on its Tailscale address (decision 0056).
 const CONNECT: &str = "connect";
 
@@ -339,6 +343,24 @@ impl Store {
     /// A database error.
     pub fn set_branch_prefix(&self, prefix: &str) -> Result<(), StoreError> {
         self.set_text(BRANCH_PREFIX, Some(prefix))
+    }
+
+    /// The model that names the threads plxd starts itself, as JSON, if it was ever set.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn naming(&self) -> Result<Option<String>, StoreError> {
+        self.text(NAMING)
+    }
+
+    /// Sets the model that names the threads plxd starts itself, as JSON.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn set_naming(&self, naming: &str) -> Result<(), StoreError> {
+        self.set_text(NAMING, Some(naming))
     }
 
     /// Whether plxd listens for this user's other devices on its Tailscale address (decision

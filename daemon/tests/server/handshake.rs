@@ -92,6 +92,7 @@ async fn the_handshake_agrees_on_a_version_and_reports_the_host() {
             ("githubStatus".to_owned(), serde_json::Map::new()),
             ("guestLinks".to_owned(), serde_json::Map::new()),
             ("hostFolders".to_owned(), serde_json::Map::new()),
+            ("hostNaming".to_owned(), serde_json::Map::new()),
             ("hostUpdate".to_owned(), serde_json::Map::new()),
             ("hostedClient".to_owned(), serde_json::Map::new()),
             ("hubAccounts".to_owned(), serde_json::Map::new()),

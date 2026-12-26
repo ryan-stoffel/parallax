@@ -1,8 +1,8 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
-use crate::ProtocolRange;
 use crate::id::uuid_v7_id;
+use crate::{ProtocolRange, ThreadNaming};
 
 uuid_v7_id! {
     /// A chunked upload's id (`fileChunks`, decision 0074): a version 7 UUID plxd generates for
@@ -407,6 +407,10 @@ pub struct HostSettingsSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent_work: Option<bool>,
+    /// The new `naming`, behind the `hostNaming` capability (0058). Absent leaves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub naming: Option<ThreadNaming>,
     /// The new `deviceName`, behind the `connect` capability. `""` clears it. Control characters
     /// are dropped and the rest trimmed to at most 64 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -525,6 +529,12 @@ pub struct HostSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent_work: Option<bool>,
+    /// The app's naming model and title instructions, which plxd names the threads an orchestrator
+    /// starts with (0058), since no app is there to send them. Absent until an app sets it, when
+    /// those threads aren't named, and from an older plxd, without the `hostNaming` capability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub naming: Option<ThreadNaming>,
     /// This device's nickname for Parallax Connect, when one is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

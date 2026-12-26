@@ -11,7 +11,7 @@ import { lookOf, repoOf } from "./pr/parts";
 import { notify } from "./notifications";
 import { majorityLook, type PullRequests } from "./PullRequests";
 import { hostIcon } from "./RunTargetMenu";
-import { titleOf } from "./threads";
+import { subjectOf } from "./threads";
 import { Menu, menuItem } from "./ui";
 
 /** The computer a thread runs on. In a narrow box only the icon shows, and the name stays its title
@@ -210,7 +210,7 @@ export function ThreadBar({
   const urls = run.pullRequests ?? [];
   const openPr = async () => {
     setOpening(true);
-    const prTitle = title ?? titleOf(run);
+    const prTitle = subjectOf(run, title);
     const answer = await window.parallax.request(hostId, "agent/openPr", {
       runId: run.id,
       title: prTitle,

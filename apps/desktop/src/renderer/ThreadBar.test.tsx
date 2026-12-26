@@ -203,3 +203,18 @@ test("Create PR opens one titled like the thread and hands it on", async () => {
   render({ run, canOpenPr: false });
   expect(document.body.textContent).not.toContain("Create PR");
 });
+
+test("Create PR on an orchestrator's thread keeps its task's first line, not the title it shows", async () => {
+  const request = vi.fn(async () => ({ result: { url: "https://github.com/acme/web/pull/43" } }));
+  window.parallax = { request } as unknown as ParallaxBridge;
+  const prompt = "feat: add a README\n\nThe details.";
+  render({ run: { ...run, prompt, orchestratorThread: "o" }, canOpenPr: true });
+  const create = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Create PR",
+  )!;
+  await act(async () => create.click());
+  expect(request).toHaveBeenCalledExactlyOnceWith(localId, "agent/openPr", {
+    runId: run.id,
+    title: "feat: add a README",
+  });
+});

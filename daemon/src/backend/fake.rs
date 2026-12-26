@@ -28,10 +28,11 @@ use std::collections::{HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use parallax_protocol::AgentPermission;
+use parallax_protocol::{AgentEffort, AgentPermission};
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
@@ -39,6 +40,7 @@ use tokio::sync::mpsc;
 use super::event::{
     ApprovalRequest, Event, Failure, FailureKind, ModelUsage, Outcome, WarningKind,
 };
+use super::namer::{self, Name, NameProbe};
 use super::process::{
     CancelPolicy, Exit, Launcher, Output, OutputLimits, Process, ProcessSpec, StdinMode, StdinPipe,
 };
@@ -213,6 +215,8 @@ pub struct FakeBackend {
     cancel: CancelPolicy,
     limits: OutputLimits,
     follow_ups: bool,
+    /// What it answers when asked to name a thread (0058), if it can.
+    name: Option<Name>,
 }
 
 impl FakeBackend {
@@ -225,7 +229,15 @@ impl FakeBackend {
             cancel: CancelPolicy::default(),
             limits: OutputLimits::default(),
             follow_ups: true,
+            name: None,
         }
+    }
+
+    /// Names every thread `name` when asked to (0058), rather than refuse as it does by default.
+    #[must_use]
+    pub fn with_name(mut self, name: Name) -> Self {
+        self.name = Some(name);
+        self
     }
 
     /// Cancels with `policy` instead of the default.
@@ -287,6 +299,34 @@ impl Backend for FakeBackend {
         rewind: super::Rewind,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
         Box::pin(std::future::ready(Ok(rewind.session_id)))
+    }
+
+    fn namer(
+        &self,
+        dir: &Path,
+        _model: &str,
+        _effort: Option<AgentEffort>,
+    ) -> Result<Option<NameProbe>, StartError> {
+        let Some(Name { title, branch }) = &self.name else {
+            return Ok(None);
+        };
+        let answer = serde_json::json!({
+            "type": "result",
+            "structured_output": {"title": title, "branch": branch},
+        });
+        let mut spec = ProcessSpec::new("sh", dir);
+        // Reads the prompt first, as a CLI does.
+        spec.args = vec![
+            "-c".into(),
+            "cat > prompt.txt; printf '%s\\n' \"$1\"".into(),
+            "fake-namer".into(),
+            answer.to_string().into(),
+        ];
+        spec.stdin = StdinMode::Piped;
+        Ok(Some(NameProbe {
+            process: self.launcher.spawn(&spec)?,
+            parse: namer::claude,
+        }))
     }
 
     /// An orchestrator's two modes (0042), so the app's end-to-end tests can run one. The fake CLI

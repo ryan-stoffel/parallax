@@ -34,7 +34,7 @@ A thread is the user's own CLI in its thread mode (0034, 0035, 0036, 0040): thei
 
 ### Dispatch
 
-- **Every message goes to the coordinator** (PLX-569, replacing the composer's New task and Ask targets). It starts a child for each feature or bug the user sends, without waiting for a go-ahead, and the user can send messages back to back: the first opens the chat at once, and the rest queue to the coordinator.
+- **Every message goes to the coordinator** (PLX-569, replacing the composer's New task and Ask targets). It starts a child for each feature or bug the user sends, at once: without waiting for a go-ahead, and without looking for the cause or reading the code first, which is the child's work (added 2026-12-25). A follow-up about the same area as an open child goes to that child instead. The user can send messages back to back: the first opens the chat at once, and the rest queue to the coordinator.
 - **`thread/start` gains `project`.** With it, plxd sets `parent` to the Project's coordinator, cuts the worktree from the integration branch's tip ([0045](0045-integration-branch.md)), builds the first message, places the run ([0046](0046-project-scheduler.md)), and starts it.
 - **A child's start wakes the coordinator**, batched as 0025 batches, so it can step in early ("2 and 5 touch the same file"). Starts typed together make one wake-up turn, which counts toward the cap ([0043](0043-project-inbox-and-autonomy.md#wake-ups)).
 - **The first message** is a short header naming the Project and the child's tools, the brief, the memory index (0044), and then the user's words. A child the coordinator launches gets the same header with the coordinator's task in place of the user's words.

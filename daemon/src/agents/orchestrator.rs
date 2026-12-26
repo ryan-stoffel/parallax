@@ -444,8 +444,8 @@ pub(super) fn instructions(
     let place = match repo {
         Some(repo) => format!(
             "The orchestrator's repository is {repo}, the user's own checkout: leave it alone. \
-             Read the code in your working directory instead, a copy of the integration branch's \
-             latest commit that Parallax resets each time it starts you, so it doesn't have the \
+             When you need a look at the code, use your working directory, a copy of the integration \
+             branch's latest commit that Parallax resets each time it starts you, so it doesn't have the \
              user's uncommitted changes, and nothing written there is kept."
         ),
         None => "The orchestrator has no repository, so it has no integration branch and nothing \
