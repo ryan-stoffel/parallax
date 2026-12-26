@@ -114,7 +114,9 @@ export function IconPicker({
     else options[next]?.focus();
   };
 
-  const searchInput = (
+  // These three are functions, so a closed picker, which App draws several of on every render,
+  // makes no elements for its grid of over a hundred icons (PLX-1883).
+  const searchInput = () => (
     <>
       <Search aria-hidden className="size-4 shrink-0 text-faint-foreground" />
       <input
@@ -146,7 +148,7 @@ export function IconPicker({
       />
     </>
   );
-  const colors = (
+  const colors = () => (
     <fieldset
       aria-label={t("Color")}
       className={inline ? "flex shrink-0 gap-2" : "flex justify-between px-3 pt-3 pb-1"}
@@ -182,7 +184,7 @@ export function IconPicker({
       })}
     </fieldset>
   );
-  const glyphs =
+  const glyphs = () =>
     shown.length > 0 ? (
       <div
         ref={grid}
@@ -243,10 +245,10 @@ export function IconPicker({
         className="flex flex-col gap-3 px-4 pt-1 pb-4"
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <label className={`${searchField} min-w-48 flex-1`}>{searchInput}</label>
-          {colors}
+          <label className={`${searchField} min-w-48 flex-1`}>{searchInput()}</label>
+          {colors()}
         </div>
-        {glyphs}
+        {glyphs()}
       </div>
     );
 
@@ -272,7 +274,7 @@ export function IconPicker({
       {open && (
         <>
           <label className="flex items-center gap-2 border-b border-border px-3 py-2.5 focus-within:border-ring">
-            {searchInput}
+            {searchInput()}
             {maxImageBytes !== undefined && (
               <>
                 <button
@@ -308,8 +310,8 @@ export function IconPicker({
               </>
             )}
           </label>
-          {colors}
-          {glyphs}
+          {colors()}
+          {glyphs()}
         </>
       )}
     </div>

@@ -25,7 +25,12 @@ overrides:
 # an icon before a link's text. Both worth offering upstream. It also stops globalStyles.js writing
 # its two rules into <style> elements, which the hosted client's CSP refuses (0108): index.css has
 # them.
+#
+# i18next-cli sorts every language's strings, and did the slow part of that for each two it compared.
+# The patch does it once per string, so `extract` takes half the time and writes the same files
+# (PLX-1883).
 patchedDependencies:
+  i18next-cli@1.87.0: patches/i18next-cli@1.87.0.patch
   react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee: patches/react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee.patch
 
 # Vite+ core is Vite 8 under its own version number, so Vite plugins'

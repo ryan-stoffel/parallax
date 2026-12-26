@@ -1,0 +1,64 @@
+diff --git a/dist/esm/extractor/core/translation-manager.js b/dist/esm/extractor/core/translation-manager.js
+index 3381a1091be9f7cdf00039ee894230a0498f23d3..774c15055b58553ac8fb75685a0707f156576b3e 100644
+--- a/dist/esm/extractor/core/translation-manager.js
++++ b/dist/esm/extractor/core/translation-manager.js
+@@ -10,6 +10,9 @@ import { usesMessageFormat } from '../../utils/message-format.js';
+ import { isContextVariantOfAcceptingKey } from '../../utils/context-variants.js';
+ 
+ const pluralForms = ['zero', 'one', 'two', 'few', 'many', 'other'];
++// localeCompare with options makes a collator like these on every call.
++const baseCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
++const caseCollator = new Intl.Collator(undefined, { sensitivity: 'case' });
+ /**
+  * Detects a nesting conflict for `key` against the object being built.
+  * Returns the conflicting ancestor/descendant key path as a string when a
+@@ -81,15 +84,16 @@ function sortObject(obj, config, customSort) {
+         if (customSort)
+             return customSort(a, b);
+         // Default: case-insensitive, then by case
+-        const caseInsensitiveComparison = a.localeCompare(b, undefined, { sensitivity: 'base' });
++        const caseInsensitiveComparison = baseCollator.compare(a, b);
+         if (caseInsensitiveComparison === 0) {
+-            return a.localeCompare(b, undefined, { sensitivity: 'case' });
++            return caseCollator.compare(a, b);
+         }
+         return caseInsensitiveComparison;
+     };
++    const keyInfo = new Map(Object.keys(obj).map((key) => [key, getKeyInfo(key)]));
+     const keys = Object.keys(obj).sort((a, b) => {
+-        const aInfo = getKeyInfo(a);
+-        const bInfo = getKeyInfo(b);
++        const aInfo = keyInfo.get(a);
++        const bInfo = keyInfo.get(b);
+         // Always compare by base key first. Comparing base keys for plural/plural
+         // pairs but full keys for every other pair made the comparator
+         // intransitive, so the result depended on the input order and `extract`
+@@ -512,6 +516,10 @@ function buildNewTranslationsForNs(nsKeys, existingTranslations, config, locale,
+     // preserve any existing plural forms that are NOT being explicitly generated.
+     // This ensures that locale-specific forms (like _few, _many) added by translators are preserved.
+     if (locale !== primaryLanguage && removeUnusedKeys) {
++        const extractedBases = new Set(filteredKeys.map(({ key }) => {
++            const form = pluralForms.find((form) => key.endsWith(`${pluralSeparator}${form}`));
++            return form ? key.slice(0, -(pluralSeparator.length + form.length)) : key;
++        }));
+         const existingKeys = getNestedKeys(existingTranslations, keySeparator ?? '.');
+         for (const existingKey of existingKeys) {
+             // Check if this is a plural form variant (ends with _form)
+@@ -528,16 +536,7 @@ function buildNewTranslationsForNs(nsKeys, existingTranslations, config, locale,
+             }
+             if (isPluralForm && foundForm) {
+                 // Check if the base key is in our filtered keys (meaning it's a plural key we're handling)
+-                const isBaseInExtracted = filteredKeys.some(({ key }) => {
+-                    let extractedBase = key;
+-                    for (const form of pluralForms) {
+-                        if (extractedBase.endsWith(`${pluralSeparator}${form}`)) {
+-                            extractedBase = extractedBase.slice(0, -(pluralSeparator.length + form.length));
+-                            break;
+-                        }
+-                    }
+-                    return extractedBase === baseKey;
+-                });
++                const isBaseInExtracted = extractedBases.has(baseKey);
+                 if (isBaseInExtracted) {
+                     // This is a plural form for a key we're handling.
+                     // Check if it's already in newTranslations (will be set by the normal flow)

@@ -1,12 +1,22 @@
 #!/bin/sh
 # Checks the desktop app, plx, and clerk-verify. The app's unit tests take longer than the rest put
-# together and leave most of a core idle, so the rest run beside them, one at a time (PLX-1820). A
-# check that fails doesn't stop the others, and the last line names it.
+# together, so the rest run beside them, one at a time (PLX-1820). plx and clerk-verify need nothing
+# from the app, so they start beside its install (PLX-1883). A check that fails doesn't stop the
+# others, and the last line names it.
+#
+# --launch also launches the app once it's built (launch-app), as CI does.
 set -u
 
 cd "$(dirname "$0")/../../apps/desktop" || exit
 
-failed=
+# What runs in the background keeps its output here, printed whole at the end, beside the names of
+# the checks that failed.
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+touch "$out/failed"
+# Ctrl-C reaches the commands themselves. This stops the script from going on to the next one.
+trap 'exit 130' INT TERM
+
 # check <name> <command>: runs a check under its name, then says how long it took.
 check() {
   name=$1 start=$(date +%s) result=passed
@@ -14,7 +24,7 @@ check() {
   echo "=== $name"
   "$@" || result=failed
   echo "=== $name $result in $(($(date +%s) - start)) s"
-  [ $result = passed ] || { failed="${failed:+$failed, }$name"; return 1; }
+  [ $result = passed ] || { printf ', %s' "$name" >>"$out/failed"; return 1; }
 }
 
 # package <folder>: installs and checks a package that has its own lockfile.
@@ -22,31 +32,38 @@ package() (
   cd "../../packages/$1" && npm ci && npm run check && npm test
 )
 
+packages() {
+  # plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
+  check "plx" package plx
+  # clerk-verify, the Parallax account token check the relay shares (0067).
+  check "clerk-verify" package clerk-verify
+}
+
+# None of the checks beside the unit tests may write a file they read.
+app() {
+  check "install" pnpm install --frozen-lockfile || return
+  check "unit tests" node --run test >"$out/tests.log" 2>&1 &
+  # Electron downloads itself when it's first needed. If that fails here, launch-app tries again.
+  [ -z "$launch" ] || node_modules/.bin/install-electron &
+  electron=$!
+  check "format, lint, and types" node --run check
+  # en.json holds every string the desktop and phone code shows, and no others (0105). Without
+  # --dry-run this also rewrites a stale en.json, which the unit tests read.
+  check "strings" node_modules/.bin/i18next-cli extract --ci --dry-run
+  check "build" node --run build || return
+  [ -z "$launch" ] || { wait "$electron"; check "launch" ../../scripts/ci/launch-app; }
+}
+
+launch=
+[ "${1:-}" != --launch ] || launch=yes
+
+packages >"$out/packages.log" 2>&1 &
 echo "node $(node --version), pnpm $(pnpm --version)"
-check "install" pnpm install --frozen-lockfile || exit
+app
+echo "=== waiting for the checks in the background"
+wait
+cat "$out"/*.log
 
-# Kept in a file and printed whole at the end.
-tests_output=$(mktemp)
-check "unit tests" pnpm test >"$tests_output" 2>&1 &
-tests=$!
-trap 'rm -f "$tests_output"' EXIT
-# Ctrl-C reaches the commands themselves. This stops the script from going on to the next one.
-trap 'exit 130' INT TERM
-
-# None of these may write a file the unit tests read.
-check "format, lint, and types" pnpm check
-# en.json holds every string the desktop and phone code shows, and no others (0105). Without
-# --dry-run this also rewrites a stale en.json, which the unit tests read.
-check "strings" pnpm exec i18next-cli extract --ci --dry-run
-check "build" pnpm build
-# plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
-check "plx" package plx
-# clerk-verify, the Parallax account token check the relay shares (0067).
-check "clerk-verify" package clerk-verify
-
-echo "=== waiting for the unit tests"
-wait "$tests" || failed="${failed:+$failed, }unit tests"
-cat "$tests_output"
-
-[ -z "$failed" ] || { echo "=== FAILED: $failed"; exit 1; }
+failed=$(cat "$out/failed")
+[ -z "$failed" ] || { echo "=== FAILED: ${failed#, }"; exit 1; }
 echo "=== everything passed"
