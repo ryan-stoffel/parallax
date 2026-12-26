@@ -103,16 +103,11 @@ cd apps/desktop
 node --version
 pnpm install --frozen-lockfile
 
-# How hard 7-Zip packs the Mac's zip and Windows' installer, chosen from times on the release runners
-# (PLX-1881). electron-builder's own levels, 7 for the zip and 9 for the installer, take 32 and 6 s
-# longer to save half a percent. 3 would save Windows about 20 s more, but make its installer 6%
-# bigger. A new level makes every user's next update a full download, once.
+# How hard 7-Zip packs the Mac's zip and Windows' installer, chosen from times on the release
+# runners (PLX-1881). electron-builder's own levels, 7 for the zip and 9 for the installer, take 32
+# and 6 s longer to save half a percent. 3 would save Windows 17 to 28 s more, but make its
+# installer 6% bigger. A new level makes every user's next update a full download, once.
 export ELECTRON_BUILDER_COMPRESSION_LEVEL=5
-# electron-builder's own 7-Zip for Windows is 32-bit. The runners' is 64-bit and 4 s faster. Both use
-# the filter electron-builder names, the only one the installer's own, older 7-Zip can read (0029).
-if [ -n "$exe" ] && [ -f "$PROGRAMFILES\\7-Zip\\7z.exe" ]; then
-  export ELECTRON_BUILDER_7ZIP_PATH="$PROGRAMFILES\\7-Zip\\7z.exe"
-fi
 
 # electron-builder downloads its packaging tools without retrying, so one 5xx there failed
 # a whole build (PLX-1489). Runs it up to three times, again only after a 5xx. Not with `pnpm exec`,

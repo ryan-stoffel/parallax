@@ -31,10 +31,10 @@ The releases 0028 publishes carried only notes. The app needs `plxd` inside its 
   | --- | --- | --- | --- | --- |
   | macOS zip | 7-Zip level 7 | level 5 | 54 s, now 21 | +0.6% |
   | macOS dmg | UDZO (zlib 9) | ULFO (lzfse) | 13 s, now 4 | -1% |
-  | Windows x64 installer | 7-Zip level 9 | level 5 | 52 s, now 42 | +0.3% |
-  | Windows arm64 installer | 7-Zip level 9 | level 5 | 40 s, now 30 | +0.4% |
+  | Windows x64 installer | 7-Zip level 9 | level 5 | 52 s, now 47 | +0.3% |
+  | Windows arm64 installer | 7-Zip level 9 | level 5 | 39 s, now 33 | +0.4% |
 
-  The runners' own 64-bit 7-Zip packs Windows' installers, 4 s faster than the 32-bit one electron-builder brings. The installer itself unpacks with 7-Zip 19.00. That leaves out any file packed with a filter it doesn't know, such as the ARM64 one 7-Zip has picked by itself since version 23, and still reports success. electron-builder asks for the BCJ filter, which it knows, whichever 7-Zip packs. After a change to either, install the result and compare its files, since no test does. Level 3 would take another 7 to 25 s off them, but make each download 6% bigger. ULMO (lzma) would make the dmg 20% smaller, but takes 45 s. The AppImages are zstd, with no level to set. A new level makes each user's next update a full download, once, because no block of the new file matches the old one. After that an update again gets only the blocks that changed.
+  Level 3 would take another 17 to 28 s off the Windows installers, but make each download 6% bigger. The 7-Zip on the runners would take 4 to 9 s off them, but it changes with GitHub's image, and nothing opens an installer before people get it, so electron-builder's own pinned one packs them. ULMO (lzma) would make the dmg 20% smaller, but takes 45 s. The AppImages are zstd, with no level to set. A new level makes each user's next update a full download, once, because no block of the new file matches the old one. After that an update again gets only the blocks that changed.
 - **`release.yml`** is a `plan` job, a build job per OS, and a job for each thing done with the builds' files. PLX-211 made publishing per OS, to get the macOS update out in about two minutes. PLX-1879 split what was one `build` matrix of the five runners, since a job waits for a whole matrix: each later job now waits only for the builds whose files it reads.
 
   | Job | Waits for | When one of those fails |
