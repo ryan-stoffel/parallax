@@ -60,8 +60,8 @@ When something comes up mid-work (a bug, a follow-up, a question, out-of-scope w
 
 ## Rust builds
 
-- Set `CARGO_PROFILE_DEV_DEBUG=0` on every cargo command. Changing it between commands rebuilds every crate. A panic still names its file and line.
-- Leave incremental builds on when the disk has 15 GB free. After a one-line edit, `plxd`'s unit tests rebuild in about 18 seconds with them and 109 without (PLX-1821, on a CI runner), but `target/` grows to about 7 GB instead of 1.6. With less free, set `CARGO_INCREMENTAL=0`.
+- Set `CARGO_PROFILE_DEV_DEBUG=0` on every cargo command. A command without it builds a second copy of every crate into `target/`. A panic still names its file and line.
+- Before a worktree's first build, check the free disk space and choose once. With 15 GB free, leave incremental builds on: after a one-line edit, `plxd`'s unit tests rebuild in about 18 seconds with them and 109 without (PLX-1821, on a CI runner), but `target/` grows to about 7 GB instead of 1.6. With less free, set `CARGO_INCREMENTAL=0`. To switch later, delete `target/` first.
 - Each worktree keeps its own `target/`, deleted once its work is handed off. A shared or copied one can run another branch's code.
 
 ## CI/CD
