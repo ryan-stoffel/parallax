@@ -9,7 +9,8 @@
 # changes only that is tested whole on develop's APKs.
 #
 # android-build runs `android-key --watch` before a build and `android-key --check` after it, which
-# fails when the build read a file of this repo that the key doesn't cover.
+# fails when the build read a file of this repo that the key doesn't cover. `android-key --compare`
+# prints no key, and only checks that both workflows build the app the same way.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -30,19 +31,20 @@ inputs=(
   # It sets the line endings of all these files.
   .gitattributes
 
-  # What Metro bundles.
+  # What Metro bundles. A folder in modules that starts with @ holds more modules, any of which could be
+  # called test or ios, so [!@] keeps all of it in the key.
   ':(exclude,glob)apps/mobile/index.ts'
   ':(exclude,glob)apps/mobile/src/**/*.ts'
   ':(exclude,glob)apps/mobile/src/**/*.tsx'
-  ':(exclude,glob)apps/mobile/modules/*/index.ts'
+  ':(exclude,glob)apps/mobile/modules/[!@]*/index.ts'
   # iOS alone.
-  ':(exclude,glob)apps/mobile/modules/*/ios/**'
+  ':(exclude,glob)apps/mobile/modules/[!@]*/ios/**'
   ':(exclude,glob)apps/mobile/plugins/notification-service/**'
   ':(exclude,glob)apps/mobile/plugins/thread-widget/**'
   # Tests that aren't built, and docs. Of the .md files only the app's own, as Gradle packs one in a
   # module's assets or resources like any other file.
   ':(exclude,glob)apps/mobile/e2e/**'
-  ':(exclude,glob)apps/mobile/modules/*/test/**'
+  ':(exclude,glob)apps/mobile/modules/[!@]*/test/**'
   ':(exclude,glob)apps/mobile/store/**'
   ':(exclude,glob)apps/mobile/*.md'
 )
@@ -83,6 +85,8 @@ build=$(build ci)
 [[ $build == *scripts/ci/android-build* ]] || fail "ci.yml's android job doesn't run android-build"
 [ "$build" = "$(build rust-cache)" ] ||
   fail "the android jobs in ci.yml and rust-cache.yml build differently, so no PR could reuse develop's"
+# All that ci.yml's actionlint job asks, on every PR, so it needs neither a JDK nor an SDK.
+if [ "${1:-}" = --compare ]; then exit; fi
 
 # Both jobs whole, as in plxd-key: develop's build would hide a step that a PR broke.
 jobs=$(yq -o=json -I=0 '[.env, .defaults, .jobs.android] | sort_keys(..)' \
