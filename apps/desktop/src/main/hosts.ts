@@ -3073,7 +3073,7 @@ function watchAccess(hostId: string): void {
       const answer = await host.request("access/get", params, ACCESS_WAIT_MS);
       // Only a wait that ran out is asked again; anything else ends with the connection.
       if ("error" in answer) {
-        if (/timed out/.test(answer.error.message)) continue;
+        if (answer.error.code === ErrorCodes.RequestCancelled) continue;
         break;
       }
       after = answer.result.version;
