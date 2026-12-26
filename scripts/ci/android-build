@@ -1,13 +1,64 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 
-# The phone app's Android build (PLX-1370): pinned-tls's tests on the JVM, then the debug APK for an
-# x86_64 emulator. The emulator's half is android-e2e.
-cd "$(dirname "$0")/../../apps/mobile"
-set -x
+# The phone app's Android build (PLX-1370), all in one Gradle run (PLX-1819): pinned-tls's tests on
+# the JVM and, for an x86_64 emulator, the app's debug APK and pinned-tls's tests as an APK. The
+# emulator's half is android-e2e. Arguments go to Gradle, such as --profile.
+root=$(cd "$(dirname "$0")/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$root/apps/mobile"
+
+# Whether every failure in a Gradle log is a download, or the wrapper couldn't fetch Gradle itself.
+only_downloads_failed() {
+  awk '
+    /^\* What went wrong:/ { failures++; reading = 1; next }
+    /^\* Try:/ { reading = 0 }
+    reading && /Could not (GET|HEAD|get resource|download) |was not found in any of the following sources|Failed to install the following SDK components/ { downloads++; reading = 0 }
+    /org\.gradle\.wrapper\.(Download|Install)/ { wrapper = 1 }
+    END { exit !(failures ? downloads == failures : wrapper) }
+  ' "$1"
+}
+
+# Over half of the build is C++, which Gradle doesn't cache, so ccache does. It stays off the PATH,
+# where React Native would find it and wrap the app's own files a second time.
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  version=4.14.4 sha256=fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
+  curl -fsSL --retry 5 --retry-all-errors -o "$work/ccache.tar.xz" \
+    "https://github.com/ccache/ccache/releases/download/v$version/ccache-$version-linux-x86_64-musl-static.tar.xz"
+  echo "$sha256  $work/ccache.tar.xz" | sha256sum --check --strict
+  tar -xJf "$work/ccache.tar.xz" -C "$work" --strip-components 1
+  mkdir "$work/slots"
+  export PLX_CCACHE=$work/ccache PLX_CCACHE_SLOTS=$work/slots CCACHE_DIR=$HOME/.cache/ccache
+  export CMAKE_C_COMPILER_LAUNCHER=$root/scripts/ci/android-ccache CMAKE_CXX_COMPILER_LAUNCHER=$root/scripts/ci/android-ccache
+  "$PLX_CCACHE" --zero-stats
+fi
 
 pnpm install --frozen-lockfile
 CI=1 pnpm exec expo prebuild --platform android --no-install
 cd android
-./gradlew --console=plain -PreactNativeArchitectures=x86_64 \
-  :pinned-tls:testDebugUnitTest :app:assembleDebug
+
+# The native libraries come first: Gradle otherwise starts their C++ once all the Kotlin is done. In
+# this order, a build with no caches kept every core busy up to its last 10 seconds (PLX-1819).
+# --rerun runs the JVM tests even when the build cache has their result. No task here may be called
+# connected...AndroidTest: that changes expo-modules-core's flags, so its C++ compiles again.
+gradle=(
+  ./gradlew --console=plain --build-cache -PreactNativeArchitectures=x86_64
+  :app:mergeDebugNativeLibs
+  :pinned-tls:testDebugUnitTest --rerun
+  :app:assembleDebug
+  :pinned-tls:assembleDebugAndroidTest
+)
+
+# A download can fail once on a runner (PLX-1774). A failed build or test isn't run again.
+try=1
+until "${gradle[@]}" "$@" 2>&1 | tee "$work/gradle.log"; do
+  if [ "$try" = 3 ] || ! only_downloads_failed "$work/gradle.log"; then exit 1; fi
+  echo "::warning title=A download failed::Gradle couldn't download something, so it runs again."
+  sleep $((try * 15))
+  try=$((try + 1))
+done
+
+# The daemons hold gigabytes the emulator and Metro can use.
+./gradlew --stop
+if [ -n "${PLX_CCACHE:-}" ]; then "$PLX_CCACHE" --show-stats; fi

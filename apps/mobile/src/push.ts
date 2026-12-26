@@ -26,6 +26,7 @@ import { ThreadStatus } from "../modules/thread-status";
 import { lastReplyIn, type Alert } from "./alerts";
 import { forgetAndroidPushKeys, saveAndroidPushKey } from "./androidPush";
 import { forgetThreads, keepSeen, RUNNING } from "./androidThreads";
+import { tappedIn, type Tapped } from "./tapped";
 import type { ThreadStatusUpdate } from "./threadStatus";
 
 /** Parallax Relay (0068), or the local one a test's bundle names. */
@@ -192,14 +193,17 @@ export async function registerWithRelay(
   return answer.ok ? undefined : t("Parallax Connect refused this phone ({{status}}).", { status: answer.status });
 }
 
-/** Calls `open` with the thread a tapped notification is about, including the one that launched the app. */
-export function onOpened(open: (data: { hostId?: string; runId: string }) => void): () => void {
+/**
+ * Calls `open` with the thread a tapped notification is about, including the one that launched the
+ * app. That one may come twice, as the last response and as an event, with the same `id`.
+ */
+export function onOpened(open: (tapped: Tapped) => void): () => void {
   const handle = (response: Notifications.NotificationResponse | null) => {
-    const data = response?.notification.request.content.data as
-      | { hostId?: string; runId?: string; run?: string }
-      | undefined;
-    const runId = data?.runId ?? data?.run;
-    if (runId) open({ hostId: data?.runId ? data.hostId : undefined, runId });
+    if (!response) return;
+    const { date, request } = response.notification;
+    // A thread's notifications share an identifier, so the date tells two of them apart.
+    const tapped = tappedIn(`${request.identifier}@${date}`, request.content.data);
+    if (tapped) open(tapped);
   };
   void Notifications.getLastNotificationResponseAsync().then(handle);
   const subscription = Notifications.addNotificationResponseReceivedListener(handle);
