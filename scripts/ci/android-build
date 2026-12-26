@@ -14,7 +14,7 @@ only_downloads_failed() {
   awk '
     /^\* What went wrong:/ { failures++; reading = 1; next }
     /^\* Try:/ { reading = 0 }
-    reading && /Could not (GET|HEAD|get resource|download) |was not found in any of the following sources|Searched in the following locations/ { downloads++; reading = 0 }
+    reading && /Could not (GET|HEAD|get resource|download) |was not found in any of the following sources|Failed to install the following SDK components/ { downloads++; reading = 0 }
     /org\.gradle\.wrapper\.(Download|Install)/ { wrapper = 1 }
     END { exit !(failures ? downloads == failures : wrapper) }
   ' "$1"

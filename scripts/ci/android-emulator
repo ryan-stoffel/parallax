@@ -51,7 +51,7 @@ boot() {
   echo no | avdmanager create avd --force --name test --package "$image"
   printf '%s\n' hw.cpu.ncore=4 hw.ramSize=4096M disk.dataPartition.size=6G >> "$ANDROID_AVD_HOME/test.avd/config.ini"
   "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-window -skin 412x892 \
-    -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none &
+    -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-metrics &
   emulator=$!
 
   deadline=$((SECONDS + 600))
