@@ -74,27 +74,36 @@ export const redirectsFile = () =>
 
 /**
  * `Cache-Control` for `cachedFiles`: a browser keeps each for a week without asking again, since a
- * page can't connect until its scripts have run. A file's name holds a hash of its content and each
- * page that loads it lists its SHA-384, so a kept copy is never the wrong version. A week, not a
- * year, because a browser that kept a file from a tampered deploy blocks it once the release is
- * back, and shows a blank or unstyled page until the copy expires (README.md).
+ * page can't start without them. A file's name holds a hash of its content and each page that loads
+ * it lists its SHA-384, so a kept copy is never the wrong version. A week, not a year, because a
+ * browser that kept a file from a tampered deploy blocks it once the release is back, and shows a
+ * blank or unstyled page until the copy expires (README.md).
  */
 export const WEEK_CACHE = "public, max-age=604800, immutable";
 
 /** Cloudflare's own `Cache-Control`, on every other path: a browser asks again on each load. */
 export const DEFAULT_CACHE = "public, max-age=0, must-revalidate";
 
+/** The files `html` names in its tags, in order, each with its tag's kind. @param {string} html */
+const tagsOf = (html) =>
+  [...html.matchAll(/<(?:script\b|link rel="(\w+)")[^>]*?\s(?:src|href)="([^"]+)"/g)].map(([, rel, path]) => ({ kind: rel ?? "script", path }));
+
+/** Every file `html` names in a tag that loads it. @param {string} html */
+export const taggedFiles = (html) => tagsOf(html).map(({ path }) => path);
+
 /**
- * The files a browser keeps, each once, as the paths they're served at: the ones that every page
- * loading them names in a tag, which holds their SHA-384. That's each page's own `script`, which
- * no other file loads, and the `link`s that all of `pages` name. A `link` on only some pages is
- * left out, since another page can load it with `import()`, which checks no hash.
+ * The files a browser keeps, each once, as the paths they're served at: each page's own `script`,
+ * and the stylesheets that all of `pages` name. Every browser checks the SHA-384 on those two tags,
+ * and nothing loads one of the files without its tag. Every other file is left out, since a page
+ * can run it unchecked: Safari ignores the hash on a `modulepreload`, and `import()` has none.
+ * A `script` tag ahead of the page's own doesn't help: Safari refuses it there, and can still run
+ * the file for the script that imports it.
  * @param {string[]} pages Every page's HTML.
  */
 export function cachedFiles(pages) {
-  const tags = pages.map((html) => [...html.matchAll(/<(script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/g)].map(([, tag, path]) => ({ tag, path })));
+  const tags = pages.map(tagsOf);
   const onEveryPage = (path) => tags.every((page) => page.some((tag) => tag.path === path));
-  return [...new Set(tags.flat().filter(({ tag, path }) => tag === "script" || onEveryPage(path)).map(({ path }) => path))];
+  return [...new Set(tags.flat().filter(({ kind, path }) => kind === "script" || (kind === "stylesheet" && onEveryPage(path))).map(({ path }) => path))];
 }
 
 /** Cloudflare's limit on `_headers`, `/*` included. Wrangler drops the rest with only a warning. */
@@ -108,9 +117,8 @@ const MAX_HEADER_RULES = 100;
 export function cacheProblems(files, built) {
   const problems = [
     ...files.filter((path) => !built.includes(path.slice(1))).map((path) => `its pages load ${path}, which it doesn't have`),
-    // Vite's names: `/assets/<name>-<8 characters of base64url>.<extension>`. All lowercase letters
-    // is taken for a word, as in `guest-renderer.js`, though 1 hash in about 1,350 is too.
-    ...files.filter((path) => !/^\/assets\/[^/]+-(?![a-z]{8}\.)[\w-]{8}\.\w+$/.test(path)).map((path) => `its pages load ${path}, which has no content hash in its name`),
+    // Vite's names: `/assets/<name>-<8 characters of base64url>.<extension>`.
+    ...files.filter((path) => !/^\/assets\/[^/]+-[\w-]{8}\.\w+$/.test(path)).map((path) => `its pages load ${path}, which has no content hash in its name`),
   ];
   const rules = 1 + files.length;
   if (rules > MAX_HEADER_RULES) problems.push(`_headers would hold ${rules} rules, over Cloudflare's ${MAX_HEADER_RULES}`);
@@ -119,9 +127,9 @@ export function cacheProblems(files, built) {
 
 /**
  * Build `name`'s `_headers` file: every header on every path, then `WEEK_CACHE` on each of `files`,
- * its `cachedFiles`, in a rule of its own. It's not in the `/*` rule, because
- * Cloudflare joins the values when two rules set a header, and no rule covers `/assets/*`, because
- * a path with no file answers with index.html, which a browser would keep under a script's name.
+ * its `cachedFiles`, in a rule of its own. It's not in the `/*` rule, because Cloudflare joins the
+ * values when two rules set a header, and no rule covers `/assets/*`, because a path with no file
+ * answers with index.html, which a browser would keep under a script's name.
  * @param {BuildName} name @param {string[]} files
  */
 export function headersFile(name, files) {

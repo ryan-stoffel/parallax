@@ -13,7 +13,7 @@
 // deploy-staging.mjs runs it after every deploy. Exits 1 and lists each difference.
 import { createHash } from "node:crypto";
 
-import { BUILDS, cachedFiles, DEFAULT_CACHE, headersFor, originOf, ROUTES, WEEK_CACHE } from "../builds.mjs";
+import { BUILDS, cachedFiles, DEFAULT_CACHE, headersFor, originOf, ROUTES, taggedFiles, WEEK_CACHE } from "../builds.mjs";
 
 const [name, origin] = /** @type {[import("../builds.mjs").BuildName, string | undefined]} */ (/** @type {unknown} */ (process.argv.slice(2)));
 if (!BUILDS.includes(name) || process.argv.length > 4) {
@@ -33,7 +33,7 @@ const listed = [...hashes.keys()];
 const html = await Promise.all(["/", "/g"].map(async (page) => (await get(page)).text()));
 /** The files a browser keeps, and every file the pages name, which may be more. */
 const files = cachedFiles(html);
-const named = new Set(html.flatMap((page) => cachedFiles([page])));
+const named = new Set(html.flatMap(taggedFiles));
 /** @type {Record<string, string>} The page each path must serve. */
 const pages = { "/": "index.html", "/oauth/callback": "index.html", ...ROUTES, "/no-such-path": "index.html", "/assets/no-such-file.js": "index.html" };
 const paths = [
