@@ -367,7 +367,8 @@ async fn acts_reach_gh(client: &mut Conn, tools: &Tools, run_id: RunId) {
 }
 
 /// PLX-1831: one read says how far a pull request is behind too, unless its head moved as GitHub
-/// answered. A comparison that fails costs one more read, and never reads as up to date.
+/// answered. A comparison that fails costs one more read, and never reads as up to date. One that
+/// GitHub gave up on is asked for alone.
 #[tokio::test]
 async fn one_read_says_how_far_behind_a_pull_request_is() {
     let tools = Tools::new();
@@ -425,6 +426,12 @@ async fn one_read_says_how_far_behind_a_pull_request_is() {
         .unwrap_err();
     assert!(refused.message.contains("head ref"), "{refused:?}");
     assert_eq!(calls(), [read(4, true), read(4, false)]);
+
+    tools.mode("too-slow");
+    let slow = "https://github.com/me/app/pull/6";
+    let judged = client.call::<PrStatus>(view(run_id, slow)).await.unwrap();
+    assert_eq!(judged.behind_by, 3);
+    assert_eq!(calls(), [read(6, true), read(6, false), pinned.to_owned()]);
 
     tools.mode("signed-out");
     let other = "https://github.com/me/app/pull/5";

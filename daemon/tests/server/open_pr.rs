@@ -27,7 +27,8 @@ const URL: &str = "https://github.com/example/app/pull/7";
 /// one `pr create` made, answers `pr view` with what [`Tools::view`] wrote, or for `--jq=.state`
 /// with what [`Tools::state`] wrote, else `OPEN`, `pr diff` with a one-line diff, succeeds at
 /// `pr merge`, `pr ready`, and `pr close`, and fails as `gh-mode` says: `signed-out` (exit 4, as gh
-/// does), `fail`, or `uncomparable`, only a read that also compares the head with its base.
+/// does), `fail`, or, only for a read that also compares the head with its base, `uncomparable` or
+/// `too-slow`.
 pub(crate) struct Tools(TempDir);
 
 impl Tools {
@@ -54,6 +55,7 @@ esac
 case "$mode $*" in
   uncomparable*compare=true*)
     echo "gh: Could not resolve head ref 'refs/pull/4/head'." >&2; exit 1 ;;
+  too-slow*compare=true*) echo 'gh: HTTP 502' >&2; exit 1 ;;
 esac
 case "$1 $2" in
   'pr list')

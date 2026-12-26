@@ -1088,6 +1088,7 @@ fn only_a_failure_the_comparison_may_have_caused_is_read_again() {
         PrError::Gh("`gh api graphql` timed out after 300s".to_owned()),
         PrError::Gh("could not run gh: Too many open files".to_owned()),
         failed("gh: Bad credentials (HTTP 401)"),
+        failed("gh: Resource protected by organization SAML enforcement."),
         failed("gh: API rate limit already exceeded for user ID 1."),
         failed("gh: You have exceeded a secondary rate limit."),
         failed("Post \"https://api.github.com/graphql\": dial tcp 1.2.3.4:443: i/o timeout"),

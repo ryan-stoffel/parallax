@@ -1429,7 +1429,8 @@ pub(crate) fn forget_read(daemon: &Daemon, url: &str) {
 
 /// Reads pull request `url` from GitHub with one `gh api graphql` call, and shares the read.
 /// `compare` asks how far its head is behind its base too. `gh` fails the whole answer when that
-/// fails, so the pull request is then read once more without it, keeping why it failed.
+/// fails, so the pull request is then read once more without it, keeping why it failed, unless
+/// GitHub gave up on a slow query: [`behind_of`]'s shorter one may still get an answer.
 async fn fetch(daemon: &Daemon, url: &str, compare: bool) -> Result<Detail, PrError> {
     let started = Instant::now();
     let (owner, name, number) = parts(url)?;
@@ -1445,7 +1446,9 @@ async fn fetch(daemon: &Daemon, url: &str, compare: bool) -> Result<Detail, PrEr
     };
     let (answer, uncompared) = match ask(compare).await {
         Err(error) if compare && compare_may_be_why(&error) => {
-            (ask(false).await?, Some(error.to_string()))
+            let why = error.to_string();
+            let gave_up = why.contains("HTTP 5") || why.contains("timeout");
+            (ask(false).await?, (!gave_up).then_some(why))
         }
         answer => (answer?, None),
     };
@@ -1460,14 +1463,15 @@ async fn fetch(daemon: &Daemon, url: &str, compare: bool) -> Result<Detail, PrEr
 
 /// Whether the comparison may be why a read that asked for it failed with `error`. GitHub has to
 /// have answered, which `gh` starts with `gh: `, so a network or plxd timeout isn't. Nor is a
-/// refused token, a rate limit, or a pull request GitHub can't find. GitHub giving up on a slow
-/// query may be.
+/// refused token, an organization's SAML refusal, a rate limit, or a pull request GitHub can't
+/// find. GitHub giving up on a slow query may be.
 fn compare_may_be_why(error: &PrError) -> bool {
     let PrError::Gh(error) = error else {
         return false;
     };
     error.contains("failed: gh: ")
         && !error.contains("HTTP 401")
+        && !error.contains("SAML enforcement")
         && !error.contains("Could not resolve to a ")
         && crate::pr_media::limit(error).is_none()
 }
