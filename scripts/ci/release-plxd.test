@@ -122,6 +122,7 @@ jobs="actions/runs/70/jobs?filter=all&per_page=100"
 compare="compare/$SHA...develop"
 file=actions/artifacts/7/zip
 running="actions/workflows/release-plxd.yml/runs?branch=develop&per_page=50"
+all='["macos-26","ubuntu-24.04","ubuntu-24.04-arm","windows-2025","windows-11-arm"]'
 
 # Sets GitHub's answer for the path $1 to stdin.
 answer() {
@@ -133,6 +134,11 @@ change() {
   local file=$ANSWERS/${1//[^A-Za-z0-9.-]/_}
   jq "$2" "$file" > "$work/changed"
   mv "$work/changed" "$file"
+}
+
+# Leaves the path $1 without an answer.
+unanswered() {
+  rm "$ANSWERS/${1//[^A-Za-z0-9.-]/_}"
 }
 
 # GitHub as it is after a push to develop saved the plxd of source $K for macOS: what a release accepts.
@@ -152,9 +158,10 @@ JSON
 JSON
   answer "$compare" <<< '{"status": "ahead"}'
   answer "$jobs" << JSON
-{"jobs": [{"name": "plan", "status": "completed", "conclusion": "success"},
-  {"name": "macos-26 $K", "status": "completed", "conclusion": "success"},
-  {"name": "ubuntu-24.04 $K", "status": "completed", "conclusion": "failure"}]}
+{"jobs": [{"name": "plan", "status": "completed", "conclusion": "success", "runner_id": 11},
+  {"name": "macos-26 $K", "status": "completed", "conclusion": "success", "runner_id": 12},
+  {"name": "ubuntu-24.04 $K", "status": "completed", "conclusion": "failure", "runner_id": 13},
+  {"name": "check $K", "status": "in_progress", "conclusion": null, "runner_id": 14}]}
 JSON
 }
 
@@ -169,21 +176,33 @@ accepted() {
   [ -x "$work/out/plxd" ] || fail "$1: plxd can't be run"
 }
 
-# refused <what> <reason>: nothing is written, the log gives the reason, and says plxd gets compiled.
-refused() {
+# compiled <what> <why>: nothing is written, and a warning says that plxd gets compiled, and why.
+compiled() {
   if get; then fail "accepted $1"; fi
   if [ -d "$work/out" ] && [ -n "$(ls -A "$work/out")" ]; then fail "$1: left a file behind"; fi
-  grep -qF -- "$2" "$work/log" || fail "$1: the log doesn't say \"$2\""
-  grep -q "^::warning::.*compiles" "$work/log" || fail "$1: no warning that plxd gets compiled"
+  grep -qxF -- "::warning::This build compiles plxd for macos-26 (0114): $2." "$work/log" || fail "$1: no warning says \"$2\""
+}
+
+# refused <what> <reason>: the same, because a release may not ship what is saved.
+refused() {
+  compiled "$1" "what is saved was refused ($2)"
 }
 
 saved; accepted "a push's build"
 saved; change "$run" '.event = "workflow_dispatch"'; accepted "a pull request's build, started by hand"
 saved; change "$compare" '.status = "identical"'; accepted "a build of develop's newest commit"
-# All of the run's jobs were run again, and that attempt found every target saved. GitHub lists the
-# build job it skipped with its name not filled in.
-skipped='{name: "${{ matrix.os }} ${{ needs.plan.outputs.key }}", status: "completed", conclusion: "skipped"}'
-saved; change "$jobs" ".jobs += [.jobs[0], $skipped]"; accepted "a build whose run was run again"
+# not_run <conclusion> <runner>: GitHub's list of the jobs an attempt never got to. Their names aren't
+# filled in, and they have no runner, or 0.
+not_run() {
+  echo '(({name: "${{ matrix.os }} ${{ needs.plan.outputs.key }}"}, {name: "check ${{ needs.plan.outputs.key }}"})' \
+    "| . + {status: \"completed\", conclusion: \"$1\", runner_id: $2})"
+}
+saved; change "$jobs" ".jobs += [.jobs[0], $(not_run skipped null)]"
+accepted "a build whose run was run again, and found every target saved"
+saved; change "$jobs" ".jobs += [(.jobs[0] | .conclusion = \"cancelled\"), $(not_run cancelled null)]"
+accepted "a build whose run was cancelled while it planned, and run again"
+saved; change "$jobs" ".jobs += [.jobs[0], $(not_run cancelled 0)]"
+accepted "a build whose run was cancelled while it waited for a runner, and run again"
 
 # A fork's pull request, whose CI run saves a file by this name, from a branch it calls develop.
 saved; change "$artifacts" '.artifacts[0].workflow_run.head_repository_id = 2'
@@ -205,58 +224,109 @@ saved; change "$run" '.path = ".github/workflows/rust-cache.yml"'
 refused "another workflow on develop" "another workflow made it"
 # A tag called develop, on a commit that never reached develop.
 saved; change "$compare" '.status = "diverged"'
-refused "a commit develop never had" "its run's commit is not in develop's history"
+refused "a commit develop never had" "its run was of a commit that is not in the history of develop"
 saved; change "$compare" '.status = "behind"'
-refused "a commit develop doesn't have yet" "its run's commit is not in develop's history"
+refused "a commit develop doesn't have yet" "its run was of a commit that is not in the history of develop"
 # A pull request's code that saves a file under another source's key, from its own run.
 saved; change "$jobs" '.jobs[1:][].name |= sub("1{40}"; "3333333333333333333333333333333333333333")'
 refused "a run that built another source" "its run built another source too"
-saved; change "$jobs" '.jobs += [{name: "macos-26 3333333333333333333333333333333333333333", status: "completed", conclusion: "success"}]'
-refused "a run that built two sources" "its run built another source too"
+# Even one that failed or was cut off, since its code ran.
+for conclusion in '"success"' '"failure"' '"cancelled"' null; do
+  saved; change "$jobs" ".jobs += [{name: \"macos-26 3333333333333333333333333333333333333333\", conclusion: $conclusion, runner_id: 15}]"
+  refused "a run that built two sources, the other with conclusion $conclusion" "its run built another source too"
+done
 saved; change "$jobs" '.jobs[1].conclusion = "failure"'
 refused "a failed job's build" "no job of its run built this and passed"
 saved; change "$jobs" '.jobs[1] |= (.status = "in_progress" | .conclusion = null)'
 refused "a build whose job hasn't ended" "no job of its run built this and passed"
 saved; change "$jobs" 'del(.jobs[1])'
 refused "a build no job made" "no job of its run built this and passed"
-saved; change "$jobs" ".jobs |= [.[0], $skipped]"
+saved; change "$jobs" ".jobs |= [.[0], $(not_run skipped null)]"
 refused "a build from a run that skipped its builds" "no job of its run built this and passed"
+saved; change "$jobs" ".jobs |= [.[0], $(not_run cancelled null)]"
+refused "a build from a run that never got to its builds" "no job of its run built this and passed"
 saved; change "$artifacts" '.artifacts[0].expired = true'
 refused "an expired artifact" "it has expired"
 saved; change "$artifacts" 'del(.artifacts[0].expired)'
 refused "an artifact that doesn't say whether it has expired" "it has expired"
 # The file isn't what GitHub has the digest of, or GitHub has none.
 saved; echo "something else" | answer "$file"
-refused "a changed file" "isn't the file GitHub has a digest of"
+compiled "a changed file" "artifact 7 isn't the file GitHub has a digest of"
 saved; printf 'plxd' | answer "$file"
-refused "half a file" "isn't the file GitHub has a digest of"
+compiled "half a file" "artifact 7 isn't the file GitHub has a digest of"
 saved; change "$artifacts" '.artifacts[0].digest = null'
-refused "an artifact with no digest" "isn't the file GitHub has a digest of"
+compiled "an artifact with no digest" "artifact 7 isn't the file GitHub has a digest of"
 # GitHub doesn't answer.
-for path in "$run" "$compare" "$jobs" "$file"; do
-  saved; rm "$ANSWERS/${path//[^A-Za-z0-9.-]/_}"
-  refused "a build with no answer for $path" "HTTP 404"
-done
+saved; unanswered "$run"
+refused "a build with no answer about its run" "GitHub gave no answer about its run"
+saved; unanswered "$compare"
+refused "a build with no answer about its commit" "GitHub gave no answer about its commit"
+saved; unanswered "$jobs"
+refused "a build with no answer about its jobs" "GitHub gave no answer about its jobs"
+saved; unanswered "$file"
+compiled "a build with no answer for its file" "artifact 7 couldn't be downloaded"
 saved; touch "$ANSWERS/down"
-refused "a build while GitHub is down" "HTTP 404"
+compiled "a build while GitHub is down" "GitHub gave no list of the saved ones"
 # GitHub answers with nothing, which gh doesn't take for an error, or with what it wasn't asked for.
 saved; answer "$run" < /dev/null
 refused "a build with an empty answer about its run" "GitHub gave an empty answer about its run"
 saved; answer "$compare" < /dev/null
-refused "a build with an empty answer about its commit" "its run's commit is not in develop's history"
+refused "a build with an empty answer about its commit" "GitHub gave an empty answer about its commit"
 saved; answer "$jobs" < /dev/null
 refused "a build with an empty answer about its jobs" "GitHub gave an empty answer about its jobs"
 saved; change "$artifacts" '.artifacts[0].name |= sub("macos-26"; "windows-11-arm")'
-refused "another target's artifact" "No saved plxd for macos-26"
+compiled "another target's artifact" "none is saved for source $K"
 saved; change "$artifacts" '.artifacts[0].name |= sub("1{40}"; "3333333333333333333333333333333333333333")'
-refused "another source's artifact" "No saved plxd for macos-26"
+compiled "another source's artifact" "none is saved for source $K"
 # Nothing was saved for this target.
 saved
 if get windows-2025; then fail "found a plxd nobody saved"; fi
-grep -q "^::warning::No saved plxd for windows-2025 " "$work/log" || fail "it doesn't say that none is saved"
-# A refused one in front doesn't hide the right one.
+grep -qxF "::warning::This build compiles plxd for windows-2025 (0114): none is saved for source $K." "$work/log" ||
+  fail "it doesn't say that none is saved"
+# A refused one in front doesn't hide the right one, and with several the warning gives each reason once.
 saved; change "$artifacts" '.artifacts |= [(.[0] | .id = 8 | .workflow_run.head_repository_id = 2)] + .'
 accepted "the right build behind a fork's"
+saved; change "$artifacts" '.artifacts[0].workflow_run.head_repository_id = 2 | .artifacts += [(.artifacts[0] | .expired = true)] + .artifacts'
+refused "three builds" "a fork made it; it has expired"
+[ "$(grep -c "^saved-plxd: refused artifact 7 for macos-26: " "$work/log")" = 3 ] || fail "the log doesn't list each one it refused"
+
+# What release-plxd.yml's last job asks. The five plxd of source $K, saved by one run.
+saved_all() {
+  local target
+  saved
+  change "$jobs" ".jobs |= [.[0], .[3]] + ($all | map({name: \"\\(.) $K\", status: \"completed\", conclusion: \"success\", runner_id: 12}))"
+  cp "$ANSWERS/${artifacts//[^A-Za-z0-9.-]/_}" "$work/list"
+  for target in $(jq -r '.[]' <<< "$all"); do
+    sed "s/macos-26/$target/" "$work/list" | answer "${artifacts/macos-26/$target}"
+  done
+}
+
+last_job() {
+  "$origin/scripts/ci/saved-plxd" check "$K" > "$work/log" 2>&1
+}
+
+# last_job_fails <what> <errors>: it does, and says why for each target a release would compile.
+last_job_fails() {
+  if last_job; then fail "nobody is told about $1"; fi
+  [ "$(grep '^::error::' "$work/log")" = "$2" ] || fail "$1: not the errors expected"
+}
+
+would='::error::A release would compile plxd for'
+saved_all; last_job || fail "it fails though a release can use every plxd"
+# GitHub writes something the lookup reads another way, so every release would compile.
+saved_all; change "$run" '.path = "release-plxd.yml"'
+last_job_fails "a build that every release refuses" \
+  "$(jq -r --arg would "$would" '.[] | "\($would) \(.) (0114): what is saved was refused (another workflow made it)."' <<< "$all")"
+saved_all; change "$artifacts" 'del(.artifacts[0].digest)'
+last_job_fails "a build with no digest" "$would macos-26 (0114): artifact 7 isn't the file GitHub has a digest of."
+saved_all; unanswered "${artifacts/macos-26/windows-2025}"
+last_job_fails "a build that isn't there" "$would windows-2025 (0114): none is saved for source $K."
+# Unless another run is building it now. That one has a last job too.
+answer "$running" <<< '{"workflow_runs": [{"id": 500, "status": "in_progress"}, {"id": 80, "status": "in_progress"}]}'
+answer "actions/runs/80/jobs?per_page=100" <<< "{\"jobs\": [{\"name\": \"windows-2025 $K\", \"status\": \"queued\"}]}"
+last_job || fail "it fails for a target that another run is building"
+saved_all; touch "$ANSWERS/down"
+if last_job; then fail "it passes though GitHub doesn't answer"; fi
 
 plan() {
   "$origin/scripts/ci/saved-plxd" plan "$(git -C "$origin" rev-parse HEAD)" > "$work/out.plan" 2> "$work/log"
@@ -307,6 +377,12 @@ answer "actions/runs/78/jobs?per_page=100" <<< '{"jobs": []}'
 plan
 [ "$(grep -c "actions/runs/78" "$ANSWERS/asked")" = 1 ] || fail "it waited for a run that waits for another"
 expect_plan '["macos-26","windows-11-arm"]' "a run that waits for another"
+
+# Nor for one that has built everything and checks it.
+building
+answer "actions/runs/80/jobs?per_page=100" <<< "{\"jobs\": [{\"name\": \"macos-26 $start\", \"status\": \"completed\"}, {\"name\": \"check $start\", \"status\": \"in_progress\"}]}"
+plan
+expect_plan '[]' "a run whose builds are done"
 
 # GitHub doesn't answer: the release goes on, and waits for nothing.
 building; touch "$ANSWERS/down"; plan || fail "the release stopped because GitHub didn't answer"
@@ -396,8 +472,6 @@ expect_build() {
 targets=$2" ] || { cat "$work/out.plan" >&2; fail "expected key $1 and targets $2"; }
 }
 
-all='["macos-26","ubuntu-24.04","ubuntu-24.04-arm","windows-2025","windows-11-arm"]'
-
 # A push builds every target of the commit, from a bundle with only what the key covers.
 clone
 GITHUB_EVENT_NAME=push PR='' plan_plxd || fail "couldn't plan a push"
@@ -417,6 +491,8 @@ answer "$running" <<< '{"workflow_runs": [{"id": 500, "status": "in_progress"}, 
 answer "actions/runs/80/jobs?per_page=100" <<< "{\"jobs\": [{\"name\": \"windows-2025 $start\", \"status\": \"queued\"}]}"
 GITHUB_EVENT_NAME=push PR='' plan_plxd || fail "couldn't plan around saved builds"
 expect_build "$start" '["ubuntu-24.04","ubuntu-24.04-arm","windows-11-arm"]'
+grep -qxF "ubuntu-24.04: to build, as what is saved was refused (its run was not on develop)" "$work/log" ||
+  fail "it doesn't say why it builds a target that is saved"
 
 # A second run for a source whose targets are all being built builds nothing.
 clone
@@ -570,7 +646,11 @@ check "$builder" "give the job that runs the source's code no access" '.jobs.bui
 check "$builder" "have no secrets" 'all(.. | strings; test("secrets") | not) and all(.jobs[]; has("secrets") or has("environment") | not)'
 check "$builder" "have no expression in a run step" 'all(.jobs[].steps[].run // ""; contains("${{") | not)'
 check "$builder" "name each job after its target and key" \
-  '(.jobs | keys) == ["build", "plan"] and .jobs.build.name == "${{ matrix.os }} ${{ needs.plan.outputs.key }}"'
+  '(.jobs | keys) == ["build", "check", "plan"] and .jobs.build.name == "${{ matrix.os }} ${{ needs.plan.outputs.key }}"'
+check "$builder" "fail when a release would have to compile what it built" \
+  '.jobs.check | .needs == ["plan", "build"] and .name == "check ${{ needs.plan.outputs.key }}" and .permissions.actions == "read"
+    and (.steps[-1] | .run == "scripts/ci/saved-plxd check \"$KEY\"" and .env.KEY == "${{ needs.plan.outputs.key }}")
+    and all(., .steps[]; has("if") or has("continue-on-error") | not)'
 check "$builder" "let a release wait for a build" \
   '.jobs.build.concurrency == {group: "release-plxd-${{ matrix.os }}-${{ needs.plan.outputs.key }}", queue: "max"}'
 
@@ -581,9 +661,22 @@ uses='[.jobs[] | select(any(.steps[]?.run // ""; contains("saved-plxd get")))]'
 targets=$(sed -n 's/^targets=(\(.*\))$/\1/p' "$root/scripts/ci/saved-plxd")
 [ "$(jq -r "$uses | [.[].strategy.matrix.os[]] | sort | join(\" \")" <<< "$release")" = "$(tr ' ' '\n' <<< "$targets" | sort | paste -sd ' ' -)" ] ||
   fail "release.yml doesn't build the targets in saved-plxd: $targets"
-jq -e "$uses | all(.[]; .concurrency.queue == \"max\" and (.concurrency.group |
-  contains(\"format('release-plxd-{0}-{1}', matrix.os, needs.plan.outputs.plxd_key)\")))" <<< "$release" > /dev/null ||
-  fail "a build job in release.yml doesn't wait for a running plxd build"
+group="\${{ contains(fromJSON(needs.plan.outputs.plxd_building || '[]'), matrix.os) && format('release-plxd-{0}-{1}', matrix.os, needs.plan.outputs.plxd_key) || format('release-{0}-{1}', github.run_id, matrix.os) }}"
+jq -e --arg group "$group" "$uses"' | all(.[]; .concurrency == {group: $group, queue: "max"})' <<< "$release" > /dev/null ||
+  fail "a build job in release.yml doesn't wait for a running plxd build, or waits for something else"
+
+# They get the plxd of this commit for their own runner, from plan's key, and put it where package-app
+# looks for it. With any of this wrong every release compiles, and only a note on its page says so.
+jq -e '.jobs.plan | .permissions.actions == "read"
+  and .outputs.plxd_key == "${{ steps.plxd.outputs.plxd_key }}" and .outputs.plxd_building == "${{ steps.plxd.outputs.plxd_building }}"
+  and any(.steps[]; .id == "plxd" and .env.COMMIT == "${{ steps.plan.outputs.sha }}"
+    and .run == "scripts/ci/saved-plxd plan \"$COMMIT\" >> \"$GITHUB_OUTPUT\"")' <<< "$release" > /dev/null ||
+  fail "release.yml's plan doesn't pass on the key of the commit being released, or can't ask which builds are running"
+jq -e "$uses"' | all(.[]; .permissions.actions == "read" and (.env | has("PLXD_BIN")) and all(.steps[].env // {}; has("PLXD_BIN") | not)
+  and any(.steps[]; .id == "plxd" and .env == {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}",
+      TARGET: "${{ matrix.os }}", KEY: "${{ needs.plan.outputs.plxd_key }}"}
+    and (.run | startswith("if scripts/ci/saved-plxd get \"$TARGET\" \"$KEY\" \"$PLXD_BIN\"; then saved=true; else saved=false; fi\necho \"saved=$saved\" >> \"$GITHUB_OUTPUT\""))))' <<< "$release" > /dev/null ||
+  fail "a build in release.yml doesn't get the plxd saved for its commit and runner, or not to where package-app looks for it"
 
 # They check out the commit being released and nothing else, so that none can ship another commit's
 # plxd or app under this version.
@@ -597,7 +690,7 @@ newer="needs.plan.outputs.plxd_key != ''"
 jq -e --arg newer "$newer" "$uses"' | all(.[].steps; (map(.id == "plxd") | index(true)) as $get
   | (.[$get] | .if == $newer and ."timeout-minutes" == 5 and ."continue-on-error" == true)
     and (.[$get + 1] | .if == $newer + " && steps.plxd.outputs.saved != \u0027true\u0027"
-      and (.run | startswith("scripts/ci/build-plxd "))))' <<< "$release" > /dev/null ||
+      and .run == "scripts/ci/build-plxd \"$PLXD_BIN\""))' <<< "$release" > /dev/null ||
   fail "a build in release.yml can wait forever for GitHub, or doesn't compile plxd after that"
 
 # The jobs that check out the commit being released run its scripts, and a promoted one can be older

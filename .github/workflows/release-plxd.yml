@@ -129,3 +129,27 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           overwrite: true
+
+  # Gets every plxd the way a release does, and fails if one is missing or refused. The release itself
+  # would only compile it and take longer, and nobody would be told. The name ends with the key because
+  # saved-plxd takes any other job for a build of another source.
+  check:
+    needs: [plan, build]
+    name: check ${{ needs.plan.outputs.key }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Get each plxd as a release does
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ needs.plan.outputs.key }}
+        run: scripts/ci/saved-plxd check "$KEY"
