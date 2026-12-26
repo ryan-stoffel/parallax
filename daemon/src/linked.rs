@@ -47,7 +47,7 @@ use uuid::Uuid;
 use crate::agents::convert::{option_name, option_value};
 use crate::agents::wake;
 use crate::methods::Context;
-use crate::peer::Plxd;
+use crate::peer::{HOSTS_FRESH, Plxd};
 use crate::remote;
 use crate::server::Daemon;
 use crate::store::store_error;
@@ -112,7 +112,7 @@ struct Computer {
 /// The computer `named`, by relay id, or by a name one computer on the account has. Never this
 /// computer: that's a tool call without `computer`.
 async fn resolve(daemon: &Daemon, named: &str) -> Result<Computer, ErrorObject> {
-    let hosts = daemon.relay_peers.hosts(daemon).await;
+    let hosts = daemon.relay_peers.hosts(daemon, HOSTS_FRESH).await;
     let computer = if remote::is_host_id(named) {
         let name = hosts.as_ref().ok().and_then(|hosts| {
             let host = hosts.iter().find(|host| host.host_id == named)?;
@@ -167,7 +167,7 @@ pub(crate) async fn computers(context: &Context) -> Result<PeerComputersResult, 
     let daemon = &context.daemon;
     let hosts = daemon
         .relay_peers
-        .hosts(daemon)
+        .hosts(daemon, HOSTS_FRESH)
         .await
         .map_err(|error| refused(format!("can't list this account's computers: {error}")))?;
     Ok(PeerComputersResult {
