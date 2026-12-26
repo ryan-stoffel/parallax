@@ -129,9 +129,9 @@ jobs:
       # Where package-app keeps the release plxd between runs (see "Restore plxd").
       PLXD_BIN: target/release-plxd/plxd${{ startsWith(matrix.os, 'windows') && '.exe' || '' }}
     steps: &build-steps
-      # git by itself takes Windows 6 s. actions/checkout takes it 15 to 22, most of that to look for
-      # submodules, which there are none of (PLX-1881). This fetches without a token, so if GitHub
-      # refuses, or anything else fails, the action checks out after all.
+      # git by itself takes Windows 6 s. actions/checkout takes it 17 to 22 with its clean-up, most
+      # of that to look for submodules, which there are none of (PLX-1881). This fetches without a
+      # token, so if GitHub refuses, or anything else fails, the action checks out after all.
       - name: Check out with git
         id: git
         continue-on-error: true
@@ -220,10 +220,10 @@ jobs:
         with:
           node-version-file: apps/desktop/.node-version
 
-      # corepack provides the pnpm pinned in package.json's packageManager. It keeps it on the
-      # runner's temporary drive, where it writes 3 s faster than on Windows' C:. pnpm's store isn't
-      # cached: getting the cache back takes macOS and Windows about 10 s longer than downloading the
-      # packages does (PLX-1881).
+      # corepack provides the pnpm pinned in package.json's packageManager. It puts it on the
+      # runner's temporary drive, which on Windows takes 2 s less than on C:. pnpm's store isn't
+      # cached: getting the cache back takes macOS and Windows about 10 s longer than downloading
+      # the packages does (PLX-1881).
       - name: Install pnpm
         working-directory: apps/desktop
         run: |

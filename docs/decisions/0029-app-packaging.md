@@ -10,7 +10,7 @@ The releases 0028 publishes carried only notes. The app needs `plxd` inside its 
 
 ## Decision
 
-- **Tool: electron-builder**, a dev dependency of `apps/desktop/` configured in `electron-builder.yml`. It runs after `vp build` and `vp pack`, which still produce `dist/`. 0022 rejected Electron Forge for tying the build to packaging.
+- **Tool: electron-builder**, a dev dependency of `apps/desktop/` configured in `electron-builder.yml`. `vp build` and `vp pack` still produce `dist/`. Its hooks, `scripts/pack-hooks.mjs`, run them while it unpacks Electron (PLX-1881). 0022 rejected Electron Forge for tying the build to packaging.
 - **One installer per OS.** [0030](0030-release-versions.md) adds a macOS zip for the updater. More formats (deb and rpm) are config lines for later.
 
   | Target | Runner | Installer | `plxd` |
@@ -21,20 +21,20 @@ The releases 0028 publishes carried only notes. The app needs `plxd` inside its 
   | Windows x86_64 | `windows-2025` | `nsis` | `x86_64-pc-windows-msvc` |
   | Windows arm64 | `windows-11-arm` | `nsis` | `aarch64-pc-windows-msvc` |
 
-- **Each installer is built on its own runner**, with no cross-compiling. `scripts/ci/package-app` builds `plxd --release` for the runner's target, then `dist/`, then the installer, into `apps/desktop/release/`. It puts `plxd` (`plxd.exe`) in the package's resources folder, through `extraResources`, with the Cursor SDK sidecar's own files in `cursor-sdk/` but not the SDK, which plxd installs on first use ([0053](0053-cursor-sdk.md)). The same script builds an installer on a developer's machine.
-- **Native modules** were unpacked from `app.asar`: `node-pty` (the prebuild for the build's own OS and arch, with macOS's `spawn-helper`) until PLX-637 moved terminals into plxd, and `node-llama-cpp` with its `@node-llama-cpp/<platform>` package until [0058](0058-thread-naming.md) removed them. The app now has no `dependencies`; everything the bundles inline is a dev dependency, so electron-builder doesn't copy it into the package too. pnpm's strict `node_modules` needed no workaround, because electron-builder reads pnpm's layout itself. Since PLX-1881 it doesn't look there at all: the `beforeBuild` hook, `scripts/before-build.mjs`, tells it there is nothing to package as long as `package.json` lists no `dependencies`.
+- **Each installer is built on its own runner**, with no cross-compiling. `scripts/ci/package-app` builds `plxd --release` for the runner's target, then `dist/` and the installer, into `apps/desktop/release/`. It puts `plxd` (`plxd.exe`) in the package's resources folder, through `extraResources`, with the Cursor SDK sidecar's own files in `cursor-sdk/` but not the SDK, which plxd installs on first use ([0053](0053-cursor-sdk.md)). The same script builds an installer on a developer's machine.
+- **Native modules** were unpacked from `app.asar`: `node-pty` (the prebuild for the build's own OS and arch, with macOS's `spawn-helper`) until PLX-637 moved terminals into plxd, and `node-llama-cpp` with its `@node-llama-cpp/<platform>` package until [0058](0058-thread-naming.md) removed them. The app now has no `dependencies`; everything the bundles inline is a dev dependency, so electron-builder doesn't copy it into the package too. pnpm's strict `node_modules` needed no workaround, because electron-builder reads pnpm's layout itself. Since PLX-1881 it doesn't look there at all: the `beforeBuild` hook tells it there is nothing to package as long as `package.json` lists no `dependencies`.
 - **Version** is stamped at build time with `-c.extraMetadata.version` and never committed. [0030](0030-release-versions.md) sets it (`YYMM.1DDHH.1MMSS`, plus `-nightly` off `main`). A local build is `0.0.0-local`.
 - **Builds are unsigned**, except the macOS release build, which [0030](0030-release-versions.md) signs and notarizes. Without a certificate (`CSC_KEYCHAIN` or `CSC_LINK`), `package-app` sets `CSC_IDENTITY_AUTO_DISCOVERY=false` unless it is already set, so a local build doesn't pick up a Developer ID from the keychain. An unsigned macOS arm64 app launches without ad-hoc signing. Known limitation: Windows Smart App Control, which clean Windows 11 installs start in evaluation mode and many end up with on, blocks an unsigned `plxd.exe` or installer outright, not just with a warning, and a self-signed certificate doesn't pass it. Ryan chose to leave Windows unsigned for now; the Windows installers won't run on machines with it on until PLX-65 signs them.
 - **How hard each file is packed** was chosen from times and sizes on the release runners (PLX-1881), since a release waits for the packing and every user downloads the result:
 
   | File | electron-builder's default | Here | Packing | Size |
   | --- | --- | --- | --- | --- |
-  | macOS zip | 7-Zip level 7 | level 5 | 52 s, now 21 | +0.6% |
+  | macOS zip | 7-Zip level 7 | level 5 | 54 s, now 21 | +0.6% |
   | macOS dmg | UDZO (zlib 9) | ULFO (lzfse) | 13 s, now 4 | -1% |
-  | Windows x64 installer | 7-Zip level 9 | level 3 | 52 s, now 18 | +6% |
-  | Windows arm64 installer | 7-Zip level 9 | level 3 | 40 s, now 14 | +6% |
+  | Windows x64 installer | 7-Zip level 9 | level 5 | 52 s, now 42 | +0.3% |
+  | Windows arm64 installer | 7-Zip level 9 | level 5 | 40 s, now 30 | +0.4% |
 
-  Windows has no useful level between the two: 5 takes 43 s on x64. The runners' own 64-bit 7-Zip packs it, a little faster than the 32-bit one electron-builder brings. ULMO (lzma) would make the dmg 20% smaller, but takes 45 s. The AppImages are zstd, with no level to set. A new level makes each user's next update a full download, once, because no block of the new file matches the old one. After that an update again gets only the blocks that changed.
+  The runners' own 64-bit 7-Zip packs Windows' installers, 4 s faster than the 32-bit one electron-builder brings. Level 3 would take another 7 to 25 s off them, but make each download 6% bigger. ULMO (lzma) would make the dmg 20% smaller, but takes 45 s. The AppImages are zstd, with no level to set. A new level makes each user's next update a full download, once, because no block of the new file matches the old one. After that an update again gets only the blocks that changed.
 - **`release.yml`** is a `plan` job, a build job per OS, and a job for each thing done with the builds' files. PLX-211 made publishing per OS, to get the macOS update out in about two minutes. PLX-1879 split what was one `build` matrix of the five runners, since a job waits for a whole matrix: each later job now waits only for the builds whose files it reads.
 
   | Job | Waits for | When one of those fails |
@@ -53,7 +53,8 @@ The releases 0028 publishes carried only notes. The app needs `plxd` inside its 
   - `windows-update` joins the Windows builds' metadata as attached to the release (0030).
   - `finish` writes `SHA256SUMS` from the digests GitHub keeps for each file, so nothing big is downloaded.
   - `notarize` notarizes the published dmg (0030).
-  - Only the jobs that write to the release have `contents: write`: `plan`, the builds, `publish-web`, `windows-update`, `finish`, and `report`. In a build only the publish step has the token in its environment, so electron-builder never sees it; checkout and setup-node still get it through their default `token` input.
+  - Only the jobs that write to the release have `contents: write`: `plan`, the builds, `publish-web`, `windows-update`, `finish`, and `report`. In a build only the publish step has the token in its environment, so electron-builder never sees it; checkout and setup-node still get it through their default `token` input, when they run.
+  - A build checks out with git itself and uses the Node that comes with its runner. On Windows, `actions/checkout` and `setup-node` take about 15 s longer to get the same (PLX-1881). Each still runs when its shortcut fails.
   - Releases must stay mutable (the repository's immutable releases setting off): the builds attach to a release after it is published.
   - `workflow_dispatch` runs every job on any branch, signing and notarizing included, and never creates or publishes a release: the release steps print what they would do. Its installers stay in the run's artifacts, uploaded uncompressed since they are compressed already, and `windows-update` joins the Windows metadata from artifacts instead of the release.
 - **The app's updater is unchanged.** It still follows a channel's branch by git (PLX-204). Reading these releases is PLX-68, against the metadata 0030 adds.
@@ -68,7 +69,7 @@ The releases 0028 publishes carried only notes. The app needs `plxd` inside its 
 ## Consequences
 
 - The macOS update is out as soon as the macOS build is, about two minutes after a push that changes no Rust and three and a half when Rust changes (PLX-211; 7.5 minutes before). The whole run still takes as long as the slowest of five native builds, and the next push's run waits for it (one run per branch keeps the notes in order). Pushes that queue behind a running build collapse to the newest, as in 0028.
-- Every release adds about 1.3 GB (the dmg 182 MB, the macOS zip 180, the AppImages 183 and 182, the Windows installers 181 and 174, and five `plxd` of 31 to 50), and nothing prunes them (0028's consequence, now bigger).
+- Every release adds about 1.3 GB (the dmg 182 MB, the macOS zip 180, the AppImages 183 and 182, the Windows installers 172 and 165, and five `plxd` of 31 to 50), and nothing prunes them (0028's consequence, now bigger).
 - Installers aren't smoke-tested in CI. Launching a packaged build is a manual check, recorded on PLX-66: on all five runners the unpacked app launched, connected to its bundled `plxd`, spawned a shell through `node-pty`, and loaded `node-llama-cpp`, once, from a temporary step that was removed before merge.
 - The `musl` Linux builds are new to CI: `check-rust` builds the glibc target, so `musl-tools` is installed on the release runners for bundled SQLite.
 - 0023's line that each package also bundles `plxd` for remote hosts is PLX-28's, not this record's.

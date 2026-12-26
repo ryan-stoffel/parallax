@@ -1,10 +1,10 @@
 #!/bin/sh
 # Builds the app's installer and its update metadata for this OS and arch into
-# apps/desktop/release/ (0029, 0030): a release `plxd` for the target, the app's dist/, then
-# electron-builder. PLX_VERSION is the version to stamp into the build (default 0.0.0-local); it
-# is never committed. PLXD_BIN, if set, is where a release `plxd` for this target is kept
-# between builds (release.yml caches it): packaged as is when the file exists, else built and
-# copied there. Unsigned unless CSC_KEYCHAIN (or CSC_LINK) names a certificate, which on macOS
+# apps/desktop/release/ (0029, 0030): a release `plxd` for the target, then electron-builder,
+# whose hooks build the app's dist/. PLX_VERSION is the version to stamp into the build (default
+# 0.0.0-local); it is never committed. PLXD_BIN, if set, is where a release `plxd` for this target
+# is kept between builds (release.yml caches it): packaged as is when the file exists, else built
+# and copied there. Unsigned unless CSC_KEYCHAIN (or CSC_LINK) names a certificate, which on macOS
 # signs with it (and notarizes if APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER are set
 # too).
 set -eu
@@ -104,16 +104,13 @@ node --version
 pnpm install --frozen-lockfile
 
 # How hard 7-Zip packs the Mac's zip and Windows' installer, chosen from times on the release runners
-# (PLX-1881). The zip takes 21 s at 5 against 52 at electron-builder's own 7, and is 0.6% bigger. The
-# installer takes 43 s at 5 against 47 at electron-builder's 9, so it gets 3: 18 s, and 6% bigger. A
-# new level makes every user's next update a full download, once.
+# (PLX-1881). electron-builder's own levels, 7 for the zip and 9 for the installer, take 32 and 6 s
+# longer to save half a percent. 3 would save Windows about 20 s more, but make its installer 6%
+# bigger. A new level makes every user's next update a full download, once.
 export ELECTRON_BUILDER_COMPRESSION_LEVEL=5
-if [ -n "$exe" ]; then
-  ELECTRON_BUILDER_COMPRESSION_LEVEL=3
-  # electron-builder's own 7-Zip for Windows is 32-bit. The runners' is 64-bit and a little faster.
-  if [ -f "$PROGRAMFILES\\7-Zip\\7z.exe" ]; then
-    export ELECTRON_BUILDER_7ZIP_PATH="$PROGRAMFILES\\7-Zip\\7z.exe"
-  fi
+# electron-builder's own 7-Zip for Windows is 32-bit. The runners' is 64-bit and 4 s faster.
+if [ -n "$exe" ] && [ -f "$PROGRAMFILES\\7-Zip\\7z.exe" ]; then
+  export ELECTRON_BUILDER_7ZIP_PATH="$PROGRAMFILES\\7-Zip\\7z.exe"
 fi
 
 # electron-builder downloads its packaging tools without retrying, so one 5xx there failed

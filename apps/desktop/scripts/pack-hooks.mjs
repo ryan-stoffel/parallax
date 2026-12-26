@@ -1,5 +1,5 @@
 // electron-builder's hooks, which build dist/ while it unpacks Electron. Neither needs the other, and
-// one after the other they took a release build about 5 s longer (PLX-1881).
+// one after the other they took most release builds 3 to 6 s longer (PLX-1881).
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
