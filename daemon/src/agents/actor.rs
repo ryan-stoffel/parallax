@@ -10,6 +10,9 @@
 //! queue until it ends, and commit, push, Open PR, Accept, and delete refuse the run as busy. A
 //! cancel lets it finish, since a push stopped halfway leaves `origin` in a state nobody knows.
 //!
+//! A git status is read off the loop too (PLX-1898), one at a time and beside a running turn. What
+//! commits, changes, or removes the run's folder waits for it.
+//!
 //! It also keeps the permission requests its CLI waits on (PLX-222, decision 0031): it logs each
 //! one, passes `agent/approve`'s answer to the CLI, and logs how each one ended, including when a
 //! cancel, a stop, or the CLI's exit ends it first. A request has no timer (PLX-726).
@@ -577,6 +580,9 @@ pub(super) struct Actor {
     slot_wait: Option<SlotWait>,
     /// The push or Open PR running for the run, off this loop (PLX-458).
     effect: Option<JoinHandle<Finished>>,
+    /// The newest git status being read, off this loop, which ends after those before it
+    /// (PLX-1898).
+    status_read: Option<JoinHandle<()>>,
     batch: Batch,
     /// Messages sent to the run, by turn id, reloaded from the store after a restart. They make
     /// `agent/send` idempotent across CLI processes and fill in the logged `TurnStarted.text`.
@@ -671,6 +677,7 @@ impl Actor {
             shared_slot: None,
             slot_wait: None,
             effect: None,
+            status_read: None,
             batch: Batch::default(),
             turns,
             images: HashMap::new(),
@@ -1021,7 +1028,8 @@ impl Actor {
                     }
                 }
                 slot = slot_came(&mut self.slot_wait) => self.slotted(slot).await,
-                finished = effect_done(&mut self.effect) => self.finish_effect(finished).await,
+                finished = task_done(&mut self.effect) => self.finish_effect(finished).await,
+                _ = task_done(&mut self.status_read) => self.status_read = None,
                 event = next_event(&mut self.live) => self.on_event(event).await,
             }
             // A stop waits for a push or Open PR too, so its request gets its answer.
@@ -1040,13 +1048,13 @@ impl Actor {
     }
 
     /// Whether the actor holds nothing that only memory keeps (PLX-459): no CLI, push or Open
-    /// PR, unsent output, waiting message, wake-up, permission request, resume timer, or killed
-    /// CLI's resume. A fresh
-    /// actor reloads `turns`, the wake-up count, and the run from the store, and what the rest
+    /// PR, git status being read, unsent output, waiting message, wake-up, permission request,
+    /// resume timer, or killed CLI's resume. A fresh actor reloads `turns`, the wake-up count, and the run from the store, and what the rest
     /// keep for a CLI's messages until their turns start has no CLI left to start them.
     fn idle(&self) -> bool {
         self.live.is_none()
             && self.effect.is_none()
+            && self.status_read.is_none()
             && self.batch.items.is_empty()
             && (self.queued.is_empty() || self.queue_held)
             && self.handed.is_empty()
@@ -1287,6 +1295,7 @@ impl Actor {
             return Ok(());
         }
         let (repo, old) = (PathBuf::from(&worktree.repo_path), worktree.branch.clone());
+        self.wait_for_status().await;
         let renamed = self
             .daemon
             .agents
@@ -1567,7 +1576,7 @@ impl Actor {
     /// thread's scratch folders ([`crate::threads::purge`]), and drops this actor from the map,
     /// which then stops. Running here, between commands, it never races a resume or an accept. A
     /// push or Open PR, which works in the run's folder, makes it wait for the effect to finish
-    /// with `wait`, and otherwise refuses it (`gitRefused`).
+    /// with `wait`, and otherwise refuses it (`gitRefused`). It always waits for a git status.
     async fn delete(&mut self, wait: bool, command_id: Option<Uuid>) -> Result<(), ErrorObject> {
         if wait && let Some(effect) = &mut self.effect {
             let finished = effect.await;
@@ -1583,6 +1592,7 @@ impl Actor {
             self.drain().await;
         }
         self.flush().await;
+        self.wait_for_status().await;
         // The thread's lane (0059) holds off a concurrent create/actor_for retry for this run id
         // while its rows are deleted and this actor is dropped (#110).
         let lane = self.daemon.dispatcher.lane(self.id).await;
@@ -1643,6 +1653,7 @@ impl Actor {
         let Some(worktree) = self.worktree.clone() else {
             return Err(super::no_worktree(self.id));
         };
+        self.wait_for_status().await;
         let shared = self.check_shared_workspace(&commit).await?;
         // Its worktree goes, so its idle session ends first (0060).
         self.end_session().await;
@@ -4246,6 +4257,7 @@ impl Actor {
         let committed = if self.is_orchestrator() || self.row.fields.checkout {
             Ok(None)
         } else {
+            self.wait_for_status().await;
             self.commit(&commit_message(&self.last_message, self.id))
                 .await
         };
@@ -4686,9 +4698,9 @@ async fn slot_came(wait: &mut Option<SlotWait>) -> OwnedSemaphorePermit {
     }
 }
 
-/// The run's push or Open PR, once it ends; never while there is none.
-async fn effect_done(effect: &mut Option<JoinHandle<Finished>>) -> Result<Finished, JoinError> {
-    match effect {
+/// The run's push or Open PR, or its git status, once it ends; never while there is none.
+async fn task_done<T>(task: &mut Option<JoinHandle<T>>) -> Result<T, JoinError> {
+    match task {
         Some(task) => task.await,
         None => std::future::pending().await,
     }
@@ -5483,6 +5495,26 @@ mod tests {
         assert!(counted(&actor), "counted toward the cap once it ended");
         actor.release_idle();
         assert!(!held(), "released once its window passes");
+    }
+
+    /// PLX-1898: a git status being read keeps its actor, since a fresh one wouldn't know to wait
+    /// for it, and a stopping plxd drops it.
+    #[tokio::test]
+    async fn a_status_being_read_keeps_its_actor_but_not_a_stopping_plxd() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
+        let (row, worktree) = fake_row_and_worktree();
+        let mut actor = Actor::new(Arc::clone(&daemon), row, Some(worktree), HashMap::new());
+        assert!(actor.idle());
+        actor.status_read = Some(daemon.agents.background(std::future::pending()));
+        assert!(!actor.idle());
+
+        // Less than the 15 s a stop waits for runs.
+        tokio::time::timeout(Duration::from_secs(10), daemon.agents.shutdown())
+            .await
+            .expect("the stop waited for the status");
+        actor.wait_for_status().await;
+        assert!(actor.idle());
     }
 
     /// The kinds of `run`'s logged events, in order.
