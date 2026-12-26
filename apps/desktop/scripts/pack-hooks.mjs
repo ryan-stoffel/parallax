@@ -1,25 +1,41 @@
-// electron-builder's hooks, which build dist/ while it unpacks Electron. Neither needs the other, and
-// one after the other they took most release builds 3 to 6 s longer (PLX-1881).
+// electron-builder's hooks, which build dist/ while it unpacks Electron. Neither needs the other,
+// and one after the other they took most release builds 3 to 6 s longer (PLX-1881).
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
-let dist;
+// What the build makes and the app can't do without. electron-builder would pack an app with no
+// renderer, whose window stays empty, and only warns about a missing fn-key.node.
+const files = [
+  "dist/main/main.cjs",
+  "dist/preload/preload.cjs",
+  "dist/renderer/index.html",
+  "dist/renderer/web.html",
+  ...(process.platform === "darwin" ? ["native/fn-key.node"] : []),
+];
+
+let built;
+
+async function build(appDir) {
+  // So one from an earlier build can't stand in for one that this build leaves out.
+  for (const file of files) rmSync(path.join(appDir, file), { force: true });
+  // Not `node --run build`, which exits 0 when a signal kills the script it runs.
+  const pnpm = spawn("pnpm build", { cwd: appDir, stdio: "inherit", shell: true });
+  const [code, signal] = await once(pnpm, "close");
+  if (code !== 0) throw new Error(`the app's build failed (${signal ?? `exit ${code}`})`);
+  const missing = files.filter((file) => !existsSync(path.join(appDir, file)));
+  if (missing.length) throw new Error(`the app's build left out ${missing.join(", ")}`);
+}
 
 // Starts the build. Returns whether electron-builder should look in node_modules for packages to
 // rebuild and ship. There are none, since the build bundles every dependency (vite.config.ts,
 // PLX-66), and to find that out it ran pnpm for 3 to 5 s of a Windows build. Should package.json
 // ever list some, it looks.
 export function beforeBuild({ appDir }) {
-  dist = new Promise((resolve, reject) => {
-    spawn(process.execPath, ["--run", "build"], { cwd: appDir, stdio: "inherit" })
-      .on("error", reject)
-      .on("close", (code) =>
-        code === 0 ? resolve() : reject(new Error(`the app's build failed (exit ${code})`)),
-      );
-  });
+  built = build(appDir);
   // afterExtract is what reports a failure, and it may come before afterExtract waits for one.
-  dist.catch(() => {});
+  built.catch(() => {});
 
   const { dependencies, optionalDependencies } = JSON.parse(
     readFileSync(path.join(appDir, "package.json"), "utf8"),
@@ -29,5 +45,6 @@ export function beforeBuild({ appDir }) {
 
 // Electron is unpacked, and what electron-builder does next reads dist/.
 export async function afterExtract() {
-  await dist;
+  if (!built) throw new Error("electron-builder didn't call beforeBuild, which builds the app");
+  await built;
 }

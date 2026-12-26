@@ -10,7 +10,7 @@ The releases 0028 publishes carried only notes. The app needs `plxd` inside its 
 
 ## Decision
 
-- **Tool: electron-builder**, a dev dependency of `apps/desktop/` configured in `electron-builder.yml`. `vp build` and `vp pack` still produce `dist/`. Its hooks, `scripts/pack-hooks.mjs`, run them while it unpacks Electron (PLX-1881). 0022 rejected Electron Forge for tying the build to packaging.
+- **Tool: electron-builder**, a dev dependency of `apps/desktop/` configured in `electron-builder.yml`. `vp build` and `vp pack` still produce `dist/`. Its hooks, `scripts/pack-hooks.mjs`, run them while it unpacks Electron, and fail the package when one crashes or leaves out a file the app needs (PLX-1881). 0022 rejected Electron Forge for tying the build to packaging.
 - **One installer per OS.** [0030](0030-release-versions.md) adds a macOS zip for the updater. More formats (deb and rpm) are config lines for later.
 
   | Target | Runner | Installer | `plxd` |
