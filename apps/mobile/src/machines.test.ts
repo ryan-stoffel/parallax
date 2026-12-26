@@ -11,6 +11,7 @@ const { made, FakeHost } = vi.hoisted(() => {
     state: ConnectionState = { status: "connecting" };
     readonly stateListeners = new Set<(hostId: string, state: ConnectionState) => void>();
     retries = 0;
+    heartbeat = () => {};
     constructor(readonly open: () => Promise<unknown>) {
       made.push(this);
     }
@@ -156,4 +157,15 @@ test("a computer removed during a hidden drop and restored is a first connect, s
   fleet.add(m);
   expect(shown).toEqual(["connected", "connecting"]);
   stop();
+});
+
+test("a wake that redials doesn't also move the new connection to a better route", async () => {
+  const { fleet, host, recheck } = await onRoute("relay:h", lan);
+  // As WebHost does when a wake finds the connection dead: it opens again within `heartbeat`.
+  let opening: Promise<unknown> | undefined;
+  host.heartbeat = () => void (opening = host.open());
+  fleet.wake();
+  await opening;
+  expect(recheck).not.toHaveBeenCalled();
+  fleet.close();
 });
