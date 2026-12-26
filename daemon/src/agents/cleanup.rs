@@ -585,19 +585,20 @@ async fn removable(
 
 /// Whether the sweep's judgement of `thread` and its `run` still holds, read again from the store,
 /// since reading many pull requests from GitHub can take minutes: the run is idle and links the
-/// same ones, and the thread is archived or settled and the user hasn't brought it back since.
+/// same ones, the thread is archived or settled and the user hasn't brought it back since, and no
+/// other thread works in its worktree (0063).
 async fn still_judged(daemon: &Daemon, thread: &Thread, run: &Run) -> bool {
     let (id, links) = (run.id, run.state.pull_requests.clone());
     let activity = last_activity(thread);
     store(daemon, move |db| {
         let run = db.get_run(id).map_err(|e| store_error(&e))?;
         let thread = db.get_thread(id).map_err(|e| store_error(&e))?;
-        Ok(
-            run.is_some_and(|run| idle(&run) && run.state.pull_requests == links)
-                && thread.is_some_and(|thread| {
-                    (thread.archived || thread.settled) && last_activity(&thread) == activity
-                }),
-        )
+        let users = db.shared_users(id).map_err(|e| store_error(&e))?;
+        Ok(users.is_empty()
+            && run.is_some_and(|run| idle(&run) && run.state.pull_requests == links)
+            && thread.is_some_and(|thread| {
+                (thread.archived || thread.settled) && last_activity(&thread) == activity
+            }))
     })
     .await
     .unwrap_or(false)
@@ -666,7 +667,7 @@ mod tests {
 
     use jiff::Timestamp;
     use parallax_protocol::PrState;
-    use parallax_store::{RunState, Thread, ThreadFields};
+    use parallax_store::{Lineage, RunState, Thread, ThreadFields};
     use uuid::Uuid;
 
     use super::{Pull, branch_to_delete, last_activity, merged_since, still_judged};
@@ -748,8 +749,8 @@ mod tests {
         assert!(!merged_since(&pulls, last_activity(&thread)));
     }
 
-    /// A thread that links a new pull request, or is brought back, while the sweep reads its
-    /// others keeps its worktree.
+    /// A thread that links a new pull request, gets another thread in its worktree, or is brought
+    /// back while the sweep reads its pull requests keeps its worktree.
     #[tokio::test]
     async fn a_thread_changed_mid_sweep_keeps_its_worktree() {
         let dir = tempfile::tempdir().unwrap();
@@ -778,7 +779,7 @@ mod tests {
         .await
         .unwrap();
 
-        // As judged, with another link, with only the judged one again, then unarchived.
+        // As judged, with another link, then with only the judged one again.
         assert!(still_judged(&daemon, &thread, &run).await);
         for (state, holds) in [(two, false), (one, true)] {
             store(&daemon, move |db| {
@@ -788,6 +789,30 @@ mod tests {
             .unwrap();
             assert_eq!(still_judged(&daemon, &thread, &run).await, holds);
         }
+
+        // While a task delegated into its worktree is there, and once it is gone.
+        let task = Uuid::now_v7();
+        store(&daemon, move |db| {
+            let lineage = Lineage {
+                relationship: Some("subagent".to_owned()),
+                workspace_of: Some(id),
+                payload: "{}".to_owned(),
+            };
+            db.create_run(task, &run_fields(Uuid::now_v7()), &RunState::default())
+                .and_then(|_| db.put_lineage(task, &lineage))
+                .map_err(|e| store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert!(!still_judged(&daemon, &thread, &run).await);
+        store(&daemon, move |db| {
+            db.delete_lineage(task).map_err(|e| store_error(&e))
+        })
+        .await
+        .unwrap();
+        assert!(still_judged(&daemon, &thread, &run).await);
+
+        // Unarchived.
         store(&daemon, move |db| {
             db.set_thread_archived(id, false)
                 .map_err(|e| store_error(&e))
