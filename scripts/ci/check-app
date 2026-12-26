@@ -63,7 +63,8 @@ check "plx" package plx
 # clerk-verify, the Parallax account token check the relay shares (0067).
 check "clerk-verify" package clerk-verify
 # These two come last, since each keeps two of a Mac runner's three cores busy. The slowest unit tests
-# run first, and beside the launch one that took under a second took 3.3 of its 5 (PLX-1883).
+# run first, and beside the launch one that took under a second took 3.3. vite.config.ts gives the
+# tests more time in CI for that (PLX-1883).
 if [ -n "$installed" ] && check "build" pnpm build && [ -n "$launch" ]; then
   wait "$electron"
   check "launch" ../../scripts/ci/launch-app
