@@ -231,6 +231,8 @@ fn level(method: RequestName) -> Level {
         | M::AgentAutoResume
         | M::PreviewCall
         | M::PreviewList
+        | M::PreviewShare
+        | M::PreviewFetch
         | M::PreviewFrame
         | M::PreviewInputSend
         | M::DeviceSetup

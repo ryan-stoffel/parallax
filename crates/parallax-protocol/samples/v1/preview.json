@@ -76,5 +76,27 @@
     "jsonrpc": "2.0",
     "id": 4,
     "result": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 201,
+    "method": "preview/share",
+    "params": { "action": "start", "sessionId": "selected", "port": 5173 }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 201,
+    "result": { "preview": { "id": "sample", "sessionId": "selected", "port": 5173, "remainingMs": 900000 } }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 202,
+    "method": "preview/fetch",
+    "params": { "id": "sample", "path": "/index.html" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 202,
+    "result": { "mediaType": "text/html", "data": "SGk=" }
   }
 ]

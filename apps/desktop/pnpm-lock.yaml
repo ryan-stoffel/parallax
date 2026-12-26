@@ -190,6 +190,9 @@ importers:
       node-api-headers:
         specifier: 1.9.0
         version: 1.9.0
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       pdfjs-dist:
         specifier: ^6.4.299
         version: 6.4.299

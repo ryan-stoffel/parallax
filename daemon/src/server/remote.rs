@@ -64,6 +64,7 @@
 pub(crate) mod access;
 pub(crate) mod guest;
 pub(crate) mod tls;
+mod tunnel;
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -197,6 +198,7 @@ pub(crate) struct Remote {
     sessions: Mutex<HashMap<String, Arc<SessionWatch>>>,
     /// Account sign-in's approvals (0091).
     pub access: access::Access,
+    pub preview: Arc<tunnel::Tunnel>,
 }
 
 /// Owned by the WebSocket reader until it closes, even if replies are still draining.
@@ -255,6 +257,7 @@ impl Remote {
             proofs: Mutex::default(),
             sessions: Mutex::default(),
             access: access::Access::default(),
+            preview: Arc::default(),
         }
     }
 
@@ -459,6 +462,7 @@ impl Remote {
 
     /// Closes every connection of `session`'s.
     pub(crate) fn revoke(&self, session: &str) {
+        self.preview.revoke(session);
         let watch = lock(&self.sessions).remove(session);
         if let Some(watch) = watch {
             watch.closing.cancel();
@@ -568,6 +572,7 @@ pub(super) async fn run(serving: Serving, stop: CancellationToken) {
                     info!("stopped listening for remote clients: remote is off");
                     bound.take().expect("bound").closing.cancel();
                     remote.end_pairing(None);
+                    remote.preview.stop();
                 }
                 (Ok(false), false) => {
                     retry = false;
@@ -1541,7 +1546,7 @@ async fn serve_socket(
             read_only: true,
             computer: false,
             guest: Some(Arc::clone(link)),
-            direct: false,
+            verified_session: None,
         };
         let (key, closing) = (key.to_owned(), closing.clone());
         return open_socket(
@@ -1593,16 +1598,12 @@ async fn serve_socket(
         let _ = respond(&mut stream, refusal.0, &refusal.1).await;
         return;
     }
-    // This bit is capability negotiation only. No candidates are sent in the 101 or
-    // before the TLS Finished, even for a resumed DPoP upgrade.
-    level.direct = level.direct
-        && relayed.is_some()
-        && mark == Mark::None
-        && request.query("wsTicket").is_none()
-        && request.header("origin").is_none()
-        && request.header(remote::DIRECT_HEADER) == Some("1")
-        && remote::direct_enabled(daemon.data_dir.root())
-        && crate::relay::unproxied(&daemon.relay.url);
+    if mark != Mark::None
+        || request.query("wsTicket").is_some()
+        || request.header("origin").is_some()
+    {
+        level.verified_session = None;
+    }
     let key = key.to_owned();
     open_socket(
         stream,
@@ -1625,7 +1626,7 @@ struct Level {
     read_only: bool,
     computer: bool,
     guest: Option<Arc<guest::Link>>,
-    direct: bool,
+    verified_session: Option<Arc<str>>,
 }
 
 /// Answers a checked `/ws` upgrade whose `Sec-WebSocket-Key` is `key`, and serves the socket at
@@ -1650,8 +1651,15 @@ async fn open_socket(
         read_only,
         computer,
         guest,
-        direct,
+        verified_session,
     } = level;
+    // This bit is capability negotiation only. No candidates are sent in the 101 or
+    // before the TLS Finished, even for a resumed DPoP upgrade.
+    let direct = verified_session.is_some()
+        && relay_stream.is_some()
+        && request.header(remote::DIRECT_HEADER) == Some("1")
+        && remote::direct_enabled(daemon.data_dir.root())
+        && crate::relay::unproxied(&daemon.relay.url);
     let accept = derive_accept_key(key.as_bytes());
     let capability = if direct {
         "X-Parallax-Direct: 1\r\n"
@@ -1692,7 +1700,10 @@ async fn open_socket(
         computer,
         read_only,
         over_relay,
-        true,
+        Some(verified_session.map_or(
+            connection::RemoteAccess::Other,
+            connection::RemoteAccess::VerifiedDevice,
+        )),
         guest,
     );
     let pumped = pump(
@@ -2085,12 +2096,13 @@ impl StoredSession {
             read_only,
             computer: self.peer,
             guest: None,
-            direct: !read_only
+            verified_session: (!read_only
                 && !self.peer
                 && !self.browser
                 && !self.hosted
                 && lists.approved_clients.contains(&self.thumbprint)
-                && !lists.removed_clients.contains(&self.thumbprint),
+                && !lists.removed_clients.contains(&self.thumbprint))
+            .then(|| Arc::from(self.id.as_str())),
         }
     }
 }
@@ -2158,6 +2170,7 @@ fn listed(sessions: Vec<StoredSession>, lists: &access::Lists) -> Vec<RemoteSess
         .into_iter()
         .map(|s| RemoteSession {
             connected: None,
+            can_preview: s.level(lists).verified_session.is_some(),
             read_only: lists.read_only_clients.contains(&s.thumbprint),
             id: s.id,
             name: s.name,
@@ -2189,6 +2202,7 @@ pub(crate) async fn revoke(
     id: String,
 ) -> Result<Vec<RemoteSession>, ErrorObject> {
     let gone = id.clone();
+    let preview = Arc::clone(&daemon.remote.preview);
     let (sessions, approved) = daemon
         .store
         .run(cancel, move |db| {
@@ -2198,11 +2212,19 @@ pub(crate) async fn revoke(
             let peer = found.is_some_and(|s| s.peer);
             sessions.retain(|s| s.id != gone);
             write_sessions(db, &sessions)?;
+            // The caller may disappear before the reply closes the session's sockets.
+            preview.revoke(&gone);
             if peer && let Some(key) = &thumbprint {
                 access::refuse_peer(db, key)?;
             }
             let lists = access::read_lists(db)?;
             let approved = thumbprint.filter(|key| lists.approved_clients.contains(key));
+            // Key removal below may never run if the caller disconnects after this write.
+            if let Some(key) = &approved {
+                for session in sessions.iter().filter(|s| &s.thumbprint == key) {
+                    preview.revoke(&session.id);
+                }
+            }
             Ok((listed(sessions, &lists), approved))
         })
         .await?;
@@ -2380,23 +2402,23 @@ mod tests {
             peer: false,
         };
         let mut lists = super::access::Lists::default();
-        assert!(!session.level(&lists).direct);
+        assert!(session.level(&lists).verified_session.is_none());
         lists.approved_clients.insert(session.thumbprint.clone());
-        assert!(session.level(&lists).direct);
+        assert!(session.level(&lists).verified_session.is_some());
         session.hosted = true;
-        assert!(!session.level(&lists).direct);
+        assert!(session.level(&lists).verified_session.is_none());
         session.hosted = false;
         session.browser = true;
-        assert!(!session.level(&lists).direct);
+        assert!(session.level(&lists).verified_session.is_none());
         session.browser = false;
         session.peer = true;
-        assert!(!session.level(&lists).direct);
+        assert!(session.level(&lists).verified_session.is_none());
         session.peer = false;
         lists.read_only_clients.insert(session.thumbprint.clone());
-        assert!(!session.level(&lists).direct);
+        assert!(session.level(&lists).verified_session.is_none());
         lists.read_only_clients.clear();
         lists.removed_clients.insert(session.thumbprint.clone());
-        assert!(!session.level(&lists).direct);
+        assert!(session.level(&lists).verified_session.is_none());
     }
 
     #[test]

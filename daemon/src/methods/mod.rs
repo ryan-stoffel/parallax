@@ -110,6 +110,8 @@ pub(crate) struct Context {
     /// The connection came through the remote listener, from a paired device or another
     /// computer's agents (0065, 0101). It may not go on to a third computer with `peer/*`.
     pub over_remote: bool,
+    /// A full session authenticated by its approved device key and bound to this socket.
+    pub verified_session: Option<Arc<str>>,
     /// The connection is a guest link's (0108). [`dispatch`] lets it make only what
     /// [`guest::admits`] does: reads of the link's one thread, and suggestions if the link takes
     /// them.
@@ -447,6 +449,8 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         AgentAttach => |p| agents::attach(daemon, p),
         PreviewCall => |p| async move { Ok(daemon.previews.call(daemon, p).await) },
         PreviewList => |p| async move { Ok(daemon.previews.list(p).await) },
+        PreviewShare => |p| daemon.remote.preview.share(context, p),
+        PreviewFetch => |p| daemon.remote.preview.fetch(context, p),
         PreviewFrame => |p| daemon.previews.frame(p),
         PreviewInputSend => |p| daemon.previews.input(p),
         DeviceState => |p| async move { Ok(daemon.devices.state(p).await) },
@@ -664,6 +668,7 @@ mod tests {
             read_only: false,
             over_relay: false,
             over_remote: false,
+            verified_session: None,
             guest: None,
         };
         let request = Request {

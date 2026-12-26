@@ -810,6 +810,13 @@ export const settingsIndex: SettingEntry[] = [
       msg("open in a browser web link qr code hosted"),
     ],
     [
+      msg("Preview tunnel"),
+      msg(
+        "Choose a computer running Parallax Desktop. Share a static site for 15 minutes with scripts disabled.",
+      ),
+      msg("Port"),
+    ],
+    [
       "SSH",
       msg("How another computer adds this one over SSH"),
       msg("ssh remote login sshd server"),

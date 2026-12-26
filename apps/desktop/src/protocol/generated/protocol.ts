@@ -290,6 +290,14 @@ export type ParallaxRequests = {
 	 */
 	"preview/list": { params: PreviewListParams, result: PreviewListResult },
 	/**
+	 * Manage a local preview or check its availability.
+	 */
+	"preview/share": { params: PreviewShareParams, result: PreviewShareResult },
+	/**
+	 * Read a resource of the host-selected preview.
+	 */
+	"preview/fetch": { params: PreviewFetchParams, result: PreviewFetchResult },
+	/**
 	 * `preview/frame`: a tab's newest frame, waiting up to 10 s for a new one.
 	 */
 	"preview/frame": { params: PreviewFrameParams, result: PreviewFrameResult },
@@ -1341,6 +1349,8 @@ export const REQUEST_METHODS = [
 	"agent/attach",
 	"preview/call",
 	"preview/list",
+	"preview/share",
+	"preview/fetch",
 	"preview/frame",
 	"preview/input",
 	"device/state",
@@ -5592,6 +5602,80 @@ export type PreviewTab = {
 };
 
 /**
+ * The host alone can change the grant. A client can only ask whether one exists.
+ */
+export type PreviewShareParams = { "action": "start",
+	/**
+	 * The single full-access recipient selected by the host.
+	 */
+	sessionId: string,
+	/**
+	 * The port on this host.
+	 */
+	port: number, } | { "action": "stop" } | { "action": "status"
+};
+
+/**
+ * An active preview grant, or no grant.
+ */
+export type PreviewShareResult = {
+	/**
+	 * Omitted when sharing is off.
+	 */
+	preview?: SharedPreview,
+};
+
+/**
+ * A host-selected preview. No credential travels in this descriptor.
+ */
+export type SharedPreview = {
+	/**
+	 * The selected session from remote/sessions.
+	 */
+	sessionId: string,
+	/**
+	 * A new grant always starts a new origin, even for the same port.
+	 */
+	id: string,
+	/**
+	 * For display only. A client cannot choose this port.
+	 */
+	port: number,
+	/**
+	 * Time remaining according to the host, in milliseconds.
+	 */
+	remainingMs: number,
+};
+
+/**
+ * One bounded GET via an already authenticated Connect session.
+ */
+export type PreviewFetchParams = {
+	/**
+	 * Which grant the client opened.
+	 */
+	id: string,
+	/**
+	 * Origin-form path and query, e.g. /index.js.
+	 */
+	path: string,
+};
+
+/**
+ * Only the content type and bytes of a successful response are forwarded.
+ */
+export type PreviewFetchResult = {
+	/**
+	 * The media type with an optional charset.
+	 */
+	mediaType: string,
+	/**
+	 * Body in standard base64.
+	 */
+	data: string,
+};
+
+/**
  * Params of `preview/frame`: the tab's newest frame after `after`. plxd waits up to 10 s for
  * one, then answers with the last.
  */
@@ -9340,6 +9424,10 @@ export type RelayStatus = {
  * A paired client's session.
  */
 export type RemoteSession = {
+	/**
+	 * Eligible for the local user's choice of one preview recipient.
+	 */
+	canPreview?: boolean,
 	/**
 	 * Its id, which `remote/revoke` takes.
 	 */

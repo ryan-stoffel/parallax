@@ -22,6 +22,7 @@ export function registerAppScheme(): void {
       scheme: "app",
       privileges: { standard: true, secure: true, codeCache: true, supportFetchAPI: true },
     },
+    { scheme: "plx-preview", privileges: { standard: true, secure: true } },
     { scheme: "plx-render", privileges: { standard: true, secure: true, stream: true } },
     {
       scheme: "plx-file",

@@ -218,3 +218,65 @@ pub enum PreviewMouse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewInputResult {}
+
+/// The host alone can change the grant. A client can only ask whether one exists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PreviewShareParams {
+    /// Share one HTTP server on 127.0.0.1 for fifteen minutes.
+    Start {
+        /// The single full-access recipient selected by the host.
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        /// The port on this host.
+        port: u16,
+    },
+    /// End the grant, including active fetches.
+    Stop,
+    /// Return the grant this connection may use.
+    Status,
+}
+
+/// An active preview grant, or no grant.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewShareResult {
+    /// Omitted when sharing is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub preview: Option<SharedPreview>,
+}
+
+/// A host-selected preview. No credential travels in this descriptor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedPreview {
+    /// The selected session from remote/sessions.
+    pub session_id: String,
+    /// A new grant always starts a new origin, even for the same port.
+    pub id: String,
+    /// For display only. A client cannot choose this port.
+    pub port: u16,
+    /// Time remaining according to the host, in milliseconds.
+    pub remaining_ms: u32,
+}
+
+/// One bounded GET via an already authenticated Connect session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewFetchParams {
+    /// Which grant the client opened.
+    pub id: String,
+    /// Origin-form path and query, e.g. /index.js.
+    pub path: String,
+}
+
+/// Only the content type and bytes of a successful response are forwarded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFetchResult {
+    /// The media type with an optional charset.
+    pub media_type: String,
+    /// Body in standard base64.
+    pub data: String,
+}

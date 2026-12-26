@@ -12,6 +12,7 @@ import {
   useAccountSignIn,
   useLocalAccess,
 } from "./LanSettings";
+import { PreviewTunnel } from "./PreviewTunnel";
 import { PageTitle } from "./parts";
 
 /** Incoming connections and permissions on this computer. Computers manages outgoing connections. */
@@ -44,6 +45,13 @@ export function SharingSettings({
         onSection={onSection}
         {...(account.signedIn && { onShowCode: () => setShowingCode(true) })}
       />
+      {!window.parallax.web && (
+        <PreviewTunnel
+          hosts={hosts}
+          sessions={access.status?.sessions ?? []}
+          published={!!access.on && !!access.relay}
+        />
+      )}
       <SshCard />
       <VersionRow />
       {showingCode && (
