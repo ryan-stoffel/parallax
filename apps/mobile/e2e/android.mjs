@@ -302,9 +302,9 @@ const matches = (wanted, element) =>
 /**
  * Waits until one read of the screen has everything in `wanted`, and returns those elements, tapping
  * any of `dismiss` it sees meanwhile. It closes a warning toast first, once, as that covers what's next
- * to be tapped.
+ * to be tapped. An element that `or` accepts ends the wait too, and is then all this returns.
  */
-async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [] } = {}) {
+async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [], or = () => false } = {}) {
   log(`waiting for ${wanted.join(" and ")} on screen, up to ${timeoutMs / 1000}s`);
   const deadline = Date.now() + timeoutMs;
   let toast = true;
@@ -320,6 +320,8 @@ async function waitFor(wanted, { timeoutMs = 60_000, dismiss = [] } = {}) {
       }
       const found = wanted.map((one) => last.find((element) => matches(one, element)));
       if (found.every(Boolean)) return found;
+      const other = last.find(or);
+      if (other) return [other];
       // A busy emulator can leave a system "isn't responding" dialog over everything. Wait leaves another
       // app's window stuck, and the dialog comes back.
       const stuck = last.find((element) => element.label.endsWith("isn't responding"));
@@ -392,27 +394,29 @@ async function phoneSession(box) {
 }
 
 /**
- * Waits for Google Play services to restart. On a new device it unpacks its modules, then ends itself
- * with a signal to load them, which in CI was 38 to 177 seconds after the boot. Android ends Chrome with
- * it, as Chrome uses it, and the sign-in Chrome has open is lost. That failed 2 of 10 drives once a saved
- * build let them start this soon (PLX-1910). On a slow machine Android can also end it before that, for
- * hanging, and lists another reason. A device that has been up for 8 minutes is past it.
+ * Signs the app in, through Chrome, and returns the button that pairs a computer. Android ends Chrome when
+ * Google Play services ends, as Chrome uses it. That loses an open sign-in, and the app's button says Sign
+ * in again. On a new device Play services ends itself once, to load the modules it has unpacked, in CI 38
+ * to 177 seconds after the boot. A saved build lets the drive get here that soon, and 2 of its first 10
+ * sign-ins were lost (PLX-1910). So this signs in once more, but only when Android lists that as why it
+ * ended Chrome.
  */
-async function playServices() {
-  const answer = await until(
-    "Play services to restart",
-    () => {
-      let said = "";
-      try {
-        said = adb("shell", "cat /proc/uptime; dumpsys activity exit-info com.google.android.gms").toString();
-      } catch {}
-      if (said.includes("process=com.google.android.gms.persistent reason=2 (SIGNALED)"))
-        return "Play services has restarted";
-      return Number.parseFloat(said) > 480 && "Play services didn't restart in 8 minutes";
-    },
-    600_000,
-  );
-  log(answer);
+async function signIn(again = true) {
+  const chromeEnds = () =>
+    [...adb("shell", "dumpsys activity exit-info com.android.chrome").toString().matchAll(/ reason=12 \(DEPENDENCY DIED\)/g)].length;
+  const [button] = await waitFor(["Sign in"], { timeoutMs: 300_000 });
+  shot("1-sign-in");
+  const before = chromeEnds();
+  tap(button);
+  const [, pairOne] = await waitFor(["Your computers", /^Pair a computer on this/], {
+    timeoutMs: 120_000,
+    dismiss: ["Use without an account", "No thanks", "Accept & continue", "Got it"],
+    // The button says Signing in… for as long as the app waits for Chrome's answer.
+    or: (element) => again && element.label === "Sign in" && chromeEnds() > before,
+  });
+  if (pairOne) return pairOne;
+  log("Android ended Chrome, and the sign-in with it, so this signs in again");
+  return signIn(false);
 }
 
 /**
@@ -486,15 +490,7 @@ try {
   // The launcher can be stuck from a slow boot, with its dialog up from before the setting above.
   adb("shell", "am", "force-stop", "com.google.android.apps.nexuslauncher");
   adb("shell", "am", "start", "-n", `${APP}/.MainActivity`);
-  // The app loads meanwhile.
-  await playServices();
-  const [signIn] = await waitFor(["Sign in"], { timeoutMs: 300_000 });
-  shot("1-sign-in");
-  tap(signIn);
-  const [, pairOne] = await waitFor(["Your computers", /^Pair a computer on this/], {
-    timeoutMs: 120_000,
-    dismiss: ["Use without an account", "No thanks", "Accept & continue", "Got it"],
-  });
+  const pairOne = await signIn();
 
   // A computer paired on the LAN, by its address and code. It advertises over mDNS once it has a
   // code. When the phone's look ends, one computer found fills the address: its real one, which is
