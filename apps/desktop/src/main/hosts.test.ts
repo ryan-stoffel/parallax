@@ -20,6 +20,7 @@ const fake = vi.hoisted(() => {
     state: ConnectionState = { status: "connecting" };
     retry = vi.fn();
     reconnect = vi.fn();
+    heartbeat = vi.fn();
     disposed = false;
     constructor(readonly options: ConnectionOptions) {
       made.push(this);
@@ -166,6 +167,15 @@ vi.mock("node:child_process", async (actual) => {
   });
   return { ...(await actual<typeof import("node:child_process")>()), spawn, execFile };
 });
+/** This computer's own IPv4 address, or none while it has no network. */
+const own = vi.hoisted(() => ({ address: "192.168.1.5" }));
+vi.mock("node:os", async (actual) => ({
+  ...(await actual<typeof import("node:os")>()),
+  networkInterfaces: () => ({
+    lo0: [{ family: "IPv4", address: "127.0.0.1", internal: true }],
+    en0: own.address ? [{ family: "IPv4", address: own.address, internal: false }] : undefined,
+  }),
+}));
 
 /** A Clerk token as the account hands it out: a JWT for user `user_1`, unsigned here. */
 const clerkToken = (use: string) =>
@@ -1959,6 +1969,121 @@ test("an account computer's routes are read again from relay/id once it connects
       expect(dialed()).toEqual(["10.0.0.12:7400", `relay:${studio}`]);
     }
   } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a network that comes back checks a connected computer, dials a waiting one, and leaves a refused one alone; one that only changes does none of it (PLX-1857)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    await start({
+      accounts: [
+        { hostId: studio, name: "studio", routes: ["192.168.1.20:7341"] },
+        { hostId: buildBox, name: "build-box", routes: [] },
+        { hostId: newBox, name: "new-box", routes: [] },
+      ],
+    });
+    const { startConnectionLog } = await import("./connectionLogFile");
+    startConnectionLog(fake.userData);
+    const up = accountConnection(studio)!;
+    const waiting = accountConnection(buildBox)!;
+    const stopped = accountConnection(newBox)!;
+    // On the relay, over a connection that's dead: reading its routes never ends.
+    fake.answers.set("relay/id", () => new Promise(() => {}));
+    up.options.onRoute!(`relay:${studio}`);
+    up.set(connected());
+    waiting.set({
+      status: "failed",
+      error: { reason: "exited", message: "Couldn't reach build-box." },
+      retrying: true,
+    });
+    stopped.set(refused);
+    fake.dialOutput = { lines: ['{"route":"192.168.1.20:7341"}'], code: 0 };
+    const network = async (type: string) => {
+      fake.handlers.get("parallax:network")!({}, type);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    await network("change");
+    expect(up.heartbeat).not.toHaveBeenCalled();
+    expect(waiting.retry).not.toHaveBeenCalled();
+
+    await network("online");
+    expect(up.heartbeat).toHaveBeenCalledTimes(1);
+    expect(waiting.retry).toHaveBeenCalledTimes(1);
+    expect(stopped.retry).not.toHaveBeenCalled();
+    // Its LAN route answers, so it moves there without waiting for the read.
+    expect(up.reconnect).toHaveBeenCalledTimes(1);
+    expect(readFileSync(path.join(fake.userData, "connection.log"), "utf8")).toMatch(
+      /^\S+Z network event=online\n$/,
+    );
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a switch of network no window heard of is found by this computer's address, once, and not while it has none (PLX-1857)", async () => {
+  vi.useFakeTimers();
+  try {
+    await start({ accounts: [{ hostId: studio, name: "studio", routes: [] }] });
+    const up = accountConnection(studio)!;
+    up.set(connected());
+    const look = () => vi.advanceTimersByTimeAsync(15_000);
+
+    own.address = "";
+    await look();
+    own.address = "192.168.1.5";
+    await look();
+    expect(up.heartbeat).not.toHaveBeenCalled();
+
+    own.address = "172.20.10.2";
+    await look();
+    await look();
+    expect(up.heartbeat).toHaveBeenCalledTimes(1);
+
+    // One that a window did hear of isn't looked at twice.
+    own.address = "192.168.1.5";
+    fake.handlers.get("parallax:network")!({}, "online");
+    await look();
+    expect(up.heartbeat).toHaveBeenCalledTimes(2);
+  } finally {
+    own.address = "192.168.1.5";
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a changed address asks for the account's computers only while someone is here, and checks connections either way (PLX-1857)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    let asked = 0;
+    const hosts = [{ hostId: studio, name: "studio", online: true, thisComputer: false }];
+    fake.answers.set("relay/hosts", () => (asked++, { result: { hosts, removed: [] } }));
+    const local = await start({}, signedIn().account);
+    local.set(connected());
+    await vi.advanceTimersByTimeAsync(0);
+    const up = accountConnection(studio)!;
+    up.set(connected());
+    asked = 0;
+
+    fake.idle = "locked";
+    own.address = "172.20.10.2";
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(up.heartbeat).toHaveBeenCalledTimes(1);
+    expect(asked).toBe(0);
+
+    fake.idle = 0;
+    own.address = "192.168.1.5";
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(up.heartbeat).toHaveBeenCalledTimes(2);
+    expect(asked).toBe(1);
+  } finally {
+    fake.idle = 0;
+    own.address = "192.168.1.5";
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }
