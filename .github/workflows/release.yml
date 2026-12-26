@@ -114,7 +114,7 @@ jobs:
           SOURCE: ${{ github.repository }}@${{ steps.plan.outputs.sha }} (${{ github.ref_name }})
           TAG: ${{ steps.plan.outputs.tag }}
           CHANNEL: ${{ steps.plan.outputs.channel }}
-          GITHUB_SHA: ${{ steps.plan.outputs.sha }}
+          COMMIT: ${{ steps.plan.outputs.sha }}
           DRY_RUN: ${{ steps.plan.outputs.dry_run }}
         run: scripts/ci/draft-release >> "$GITHUB_OUTPUT"
 
