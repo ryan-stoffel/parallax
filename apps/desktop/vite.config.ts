@@ -196,6 +196,9 @@ export default defineConfig({
   ],
   // Only the build PARALLAX_HOSTED names: its relay, Clerk instance, and OAuth client id.
   ...(hostedName && { define: { __PARALLAX_HOSTED__: JSON.stringify(HOSTED_BUILDS[hostedName]) } }),
+  // The tests load en.json as one JSON.parse call, not a module with an export per string and a
+  // source map, which all of them loaded (PLX-1883).
+  ...(process.env["VITEST"] && { json: { namedExports: false, stringify: true } }),
   optimizeDeps: { exclude: ["cactus-needle"] },
   build: {
     outDir: hostedName ? hostedOut(hostedName) : "../../dist/renderer",
@@ -234,13 +237,29 @@ export default defineConfig({
     root: ".",
     include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
     // English, so tests read the strings as the code writes them, plurals included.
-    setupFiles: ["src/i18n/testSetup.ts"],
-    // Its ES modules import each other without file extensions, which only a bundler resolves,
-    // so tests bundle it too (browserTheme.ts). Enriched Markdown's web build is what the app
-    // bundles, by its `browser` field, which Node's resolution in tests skips.
+    setupFiles: ["src/i18n/testSetup.ts", ...(process.env["CI"] ? ["scripts/test-waits.mjs"] : [])],
+    // Packages with many small files are bundled once per run, and every test process loads the
+    // bundles (PLX-1883).
+    globalSetup: ["scripts/test-packages.mjs"],
+    execArgv: ["--import", new URL("scripts/test-packages-hook.mjs", import.meta.url).href],
+    // CI launches the app beside the tests (check-app), which on a Mac can hold one up for seconds. A
+    // limit is only there to catch a hang, so there a test gets 10 s instead of 5, and a wait 5
+    // instead of 1. test-waits.mjs, above, is that for `vi.waitFor` (PLX-1883).
+    ...(process.env["CI"] && { testTimeout: 10_000, expect: { poll: { timeout: 5_000 } } }),
+    // Loaded in Node, Electron's package only gives its binary's path, and downloads the binary
+    // first if it's missing. With a path set it doesn't (PLX-1883).
+    env: { ELECTRON_OVERRIDE_DIST_PATH: "unused" },
     server: {
-      deps: { inline: ["@material/material-color-utilities", "react-native-enriched-markdown"] },
+      deps: {
+        // Its ES modules import each other without file extensions, which only a bundler resolves,
+        // so tests bundle it too (browserTheme.ts).
+        inline: ["@material/material-color-utilities"],
+        // The same goes for this one, which test-packages.mjs bundles, so Vitest leaves it alone.
+        external: [/react-native-enriched-markdown/],
+      },
     },
+    // Enriched Markdown's web build is what the app bundles, by its `browser` field, which Node's
+    // resolution in tests skips.
     alias: {
       "react-native-enriched-markdown": fileURLToPath(
         import.meta.resolve("react-native-enriched-markdown/lib/module/index.web.js"),

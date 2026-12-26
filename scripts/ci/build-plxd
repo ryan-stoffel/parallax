@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# `build-plxd <file>` builds the release plxd for this machine and writes it to <file>, a path from
+# the repo's root. release-plxd.yml runs it to save builds ahead of a release, and release.yml when
+# none is saved for its source, so both make the same plxd (0114). It counts toward the key they're
+# saved under, so changing it builds every target again. Needs rustup, and on Linux Docker and
+# musl-tools, which it installs in CI.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+file=$1
+
+# The Windows arm64 image may not ship rustup.
+if [ "${RUNNER_OS:-}" = Windows ] && ! command -v rustup > /dev/null; then
+  arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x86_64)
+  curl -fsSL --retry 3 -o "$RUNNER_TEMP/rustup-init.exe" \
+    "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe"
+  "$RUNNER_TEMP/rustup-init.exe" -y --default-toolchain none --profile minimal --no-modify-path
+  PATH=$(cygpath "$USERPROFILE")/.cargo/bin:$PATH
+fi
+rustup toolchain install --no-self-update
+
+# plxd is built for the runner's own arch.
+host=$(rustc -vV | sed -n 's/^host: //p')
+triple=$host
+features=
+exe=
+case $host in
+  *-windows-*) exe=.exe ;;
+  *-linux-*)
+    # Linux ships the static musl build (0023), which compiles bundled SQLite with musl-gcc.
+    if [ -n "${CI:-}" ] && ! command -v musl-gcc > /dev/null; then
+      sudo apt-get update
+      sudo apt-get install -y --no-install-recommends musl-tools
+    fi
+    triple=${host%%-*}-unknown-linux-musl
+    rustup target add "$triple"
+    # It carries static bwrap and socat for Claude Code's worker sandbox (PLX-895).
+    scripts/ci/build-sandbox-tools target/sandbox-tools
+    export PLX_SANDBOX_TOOLS=$PWD/target/sandbox-tools
+    features=sandbox-tools
+    ;;
+esac
+
+cargo build --release --locked -p plxd --target "$triple" --features "$features"
+mkdir -p "$(dirname "$file")"
+cp "target/$triple/release/plxd$exe" "$file"

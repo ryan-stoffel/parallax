@@ -2,3 +2,10 @@
 # Bundled SQLite without the extensions libsqlite3-sys turns on that plxd never uses (PLX-611).
 # FTS5 and JSON stay: thread search and the event log use them.
 LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_ENABLE_STAT4 -USQLITE_SOUNDEX -USQLITE_ENABLE_COLUMN_METADATA"
+
+# Dev and test builds optimize SQLite as releases do (PLX-1911): nearly every test that starts plxd
+# opens a new store, which runs all the migrations. SQLite takes 30 to 50 s longer to compile on a
+# Mac, once per target folder. This isn't in the workspace's Cargo.toml because rust-cache's key
+# leaves that file out: CI would keep its old caches and compile SQLite again in every Rust job.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3

@@ -1,0 +1,10 @@
+# Two keys GitHub documents and actionlint 1.7.12 doesn't know yet (its issues 762 and 654). Drop
+# this file once it does.
+paths:
+  .github/workflows/release-plxd.yml:
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/release.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

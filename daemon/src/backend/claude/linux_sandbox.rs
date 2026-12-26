@@ -29,7 +29,7 @@ use crate::backend::process::{Launcher, ProcessSpec};
 use crate::detect::{PROBE_TIMEOUT, Ran, resolve, run, run_spec};
 
 /// The static `bwrap` and `socat` this plxd carries, by name. `scripts/ci/build-sandbox-tools`
-/// builds them, and `scripts/ci/package-app` embeds them with the `sandbox-tools` feature and
+/// builds them, and `scripts/ci/build-plxd` embeds them with the `sandbox-tools` feature and
 /// `PLX_SANDBOX_TOOLS` naming their folder. Other builds carry none and use the host's.
 pub const BUNDLED: &[(&str, &[u8])] = &[
     #[cfg(feature = "sandbox-tools")]

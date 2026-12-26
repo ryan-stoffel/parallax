@@ -7,6 +7,10 @@
 #
 # `plxd-key --check <plxd.d>` reads Cargo's list of the files it built plxd from, and fails when the
 # key doesn't cover one. It needs no yq, so it runs on Windows too.
+#
+# `plxd-key --release [commit]` prints the key for that commit's release plxd (0114): git's id for a
+# tree of only the files the key covers, which it writes to this clone. release-plxd.yml builds from
+# that tree and nothing else, and release.yml looks for a build of it. It needs no yq either.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -36,10 +40,25 @@ if [ "${1:-}" = --check ]; then
   missed=$(tracked "${inputs[@]/#/:(exclude)}")
   if [ -n "$missed" ]; then
     fail "plxd is built from files its key doesn't cover, so a PR that changes only those would" \
-      "test an old plxd. Add them here, to rust_inputs in ci.yml, and to release.yml's plxd key:" \
+      "test an old plxd, and a release would ship one. Add them here and to rust_inputs in ci.yml:" \
       "${missed//$'\n'/ }"
   fi
   echo "The key covers all $(wc -l <<< "$built" | tr -d ' ') files of this repo that plxd is built from."
+  exit
+fi
+
+if [ "${1:-}" = --release ]; then
+  commit=${2:-HEAD}
+  # What builds it, beside what it's built from. The workflow names the runners.
+  inputs+=(.github/workflows/release-plxd.yml scripts/ci/build-plxd scripts/ci/build-sandbox-tools)
+  [ "$(git ls-tree "$commit" -- "${inputs[@]}" | wc -l)" -eq "${#inputs[@]}" ] ||
+    fail "$commit lacks one of these: ${inputs[*]}"
+  index=$(mktemp -d)
+  trap 'rm -rf "$index"' EXIT
+  export GIT_INDEX_FILE=$index/index
+  git ls-tree -rz "$commit" -- "${inputs[@]}" | git update-index -z --index-info
+  # The clone may lack the files' contents. Their ids are enough.
+  git write-tree --missing-ok
   exit
 fi
 

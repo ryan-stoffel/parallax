@@ -88,8 +88,9 @@ function buildFnKey() {
   }
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  // `fn-key` makes the add-on alone. scripts/ci/e2e-app runs that beside other work, since clang takes
-  // 4 s and more on a fresh macOS runner, and no bundle reads the add-on (PLX-1905).
+  // `fn-key` makes the add-on alone. `pnpm build` and scripts/ci/e2e-app run that beside other work,
+  // since clang takes 4 s and more on a fresh macOS runner, and no bundle reads the add-on (PLX-1881,
+  // PLX-1905).
   if (process.argv[2] !== "fn-key") await prepareModel();
   buildFnKey();
 }

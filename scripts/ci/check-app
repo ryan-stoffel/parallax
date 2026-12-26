@@ -1,10 +1,21 @@
 #!/bin/sh
-# Checks the desktop app, plx, and clerk-verify. The app's unit tests take longer than the rest put
-# together and leave most of a core idle, so the rest run beside them, one at a time (PLX-1820). A
-# check that fails doesn't stop the others, and the last line names it.
+# Checks the desktop app, plx, and clerk-verify. The app's unit tests take about as long as the rest
+# put together, so the rest run beside them, one at a time (PLX-1820). A check that fails doesn't
+# stop the others, and the last line names it.
+#
+# --launch also launches the app once it's built (launch-app), as CI does.
 set -u
 
 cd "$(dirname "$0")/../../apps/desktop" || exit
+
+# The build compiles the Fn key add-on with xcrun clang++ (voice-assets.mjs). Xcode's xcrun starts
+# Xcode's simulator service first, which can keep a core busy for over a minute. The command line
+# tools' xcrun doesn't (PLX-1883).
+tools=/Library/Developer/CommandLineTools
+[ ! -x "$tools/usr/bin/clang++" ] || export DEVELOPER_DIR="$tools"
+
+launch=
+[ "${1:-}" != --launch ] || launch=yes
 
 failed=
 # check <name> <command>: runs a check under its name, then says how long it took.
@@ -22,31 +33,48 @@ package() (
   cd "../../packages/$1" && npm ci && npm run check && npm test
 )
 
-echo "node $(node --version), pnpm $(pnpm --version)"
-check "install" pnpm install --frozen-lockfile || exit
-
-# Kept in a file and printed whole at the end.
-tests_output=$(mktemp)
-check "unit tests" pnpm test >"$tests_output" 2>&1 &
-tests=$!
+# The unit tests' output is kept in a file and printed whole at the end.
+tests_output=$(mktemp) || exit
 trap 'rm -f "$tests_output"' EXIT
 # Ctrl-C reaches the commands themselves. This stops the script from going on to the next one.
 trap 'exit 130' INT TERM
 
-# None of these may write a file the unit tests read.
-check "format, lint, and types" pnpm check
-# en.json holds every string the desktop and phone code shows, and no others (0105). Without
-# --dry-run this also rewrites a stale en.json, which the unit tests read.
-check "strings" pnpm exec i18next-cli extract --ci --dry-run
-check "build" pnpm build
+echo "node $(node --version)"
+installed=
+check "install" pnpm install --frozen-lockfile && installed=yes
+
+# All that package.json's test and check scripts do is run vp, so it's run directly, which saves
+# pnpm's start. `node --run` saves that too, but exits 0 when a signal kills what it runs (PLX-1883).
+tests=
+if [ -n "$installed" ]; then
+  # None of the checks beside the unit tests may write a file they read.
+  check "unit tests" node_modules/.bin/vp test run >"$tests_output" 2>&1 &
+  tests=$!
+  # Electron downloads itself when it's first needed. If that fails here, launch-app tries again.
+  [ -z "$launch" ] || node_modules/.bin/install-electron &
+  electron=$!
+  check "format, lint, and types" node_modules/.bin/vp check
+  # en.json holds every string the desktop and phone code shows, and no others (0105). Without
+  # --dry-run this also rewrites a stale en.json, which the unit tests read.
+  check "strings" node_modules/.bin/i18next-cli extract --ci --dry-run
+fi
 # plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
 check "plx" package plx
 # clerk-verify, the Parallax account token check the relay shares (0067).
 check "clerk-verify" package clerk-verify
+# These two come last, since each keeps two of a Mac runner's three cores busy. The slowest unit tests
+# run first, and beside the launch one that took under a second took 3.3. vite.config.ts gives the
+# tests more time in CI for that (PLX-1883).
+if [ -n "$installed" ] && check "build" pnpm build && [ -n "$launch" ]; then
+  wait "$electron"
+  check "launch" ../../scripts/ci/launch-app
+fi
 
-echo "=== waiting for the unit tests"
-wait "$tests" || failed="${failed:+$failed, }unit tests"
-cat "$tests_output"
+if [ -n "$tests" ]; then
+  echo "=== waiting for the unit tests"
+  wait "$tests" || failed="${failed:+$failed, }unit tests"
+  cat "$tests_output"
+fi
 
 [ -z "$failed" ] || { echo "=== FAILED: $failed"; exit 1; }
 echo "=== everything passed"
