@@ -768,9 +768,10 @@ mod tests {
         let (thread, run) = store(&daemon, move |db| {
             let repo = Uuid::now_v7();
             let fields = ThreadFields::default();
-            let (_, run, _) = db
-                .create_thread_run(id, repo, &run_fields(repo), &first, None, &fields)
+            db.create_thread_run(id, repo, &run_fields(repo), &first, None, &fields)
                 .map_err(|e| store_error(&e))?;
+            // Creating a run doesn't save its links.
+            let run = db.update_run(id, &first).map_err(|e| store_error(&e))?;
             let thread = db
                 .set_thread_archived(id, true)
                 .map_err(|e| store_error(&e))?;
