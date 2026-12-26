@@ -15,11 +15,14 @@ const files = [
   ...(process.platform === "darwin" ? ["native/fn-key.node"] : []),
 ];
 
-// The build compiles the Fn key add-on with xcrun (voice-assets.mjs). Xcode's xcrun starts Xcode's
-// simulator service first, which can keep a core busy for over a minute, here while the app is
-// signed and packed. The command line tools' doesn't (PLX-1883).
+// The build compiles the Fn key add-on with xcrun clang++ (voice-assets.mjs). Xcode's xcrun starts
+// Xcode's simulator service first, which can keep a core busy for over a minute, here while the app
+// is signed and packed. The command line tools' doesn't (PLX-1883). A folder without the compiler
+// would fail the build.
 const tools = "/Library/Developer/CommandLineTools";
-const env = existsSync(tools) ? { ...process.env, DEVELOPER_DIR: tools } : process.env;
+const env = existsSync(`${tools}/usr/bin/clang++`)
+  ? { ...process.env, DEVELOPER_DIR: tools }
+  : process.env;
 
 let built;
 
