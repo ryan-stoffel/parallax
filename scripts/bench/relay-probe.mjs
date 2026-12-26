@@ -3,7 +3,7 @@
 // relay-probe.yml runs it on a schedule and on each nightly, whose notes get the result.
 //
 //     node scripts/bench/relay-probe.mjs [--relay <url>] [--tag <release tag>] [--plxd <path>] [--out <dir>]
-//         [--connects 5] [--trips 6] [--gap-ms 2200] [--timings] [--client-daemon]
+//         [--connects 5] [--trips 6] [--gap-ms 2200] [--timings] [--client-daemon] [--files later|only]
 //
 // --client-daemon keeps a local plxd across dials, like the desktop app. For a split run use
 // --role host or --role client --host-id <id> with separate enrollments (connect-timings.md).
@@ -11,6 +11,11 @@
 //
 // With no secret it checks the relay's TLS, routes, and refusals, a release's published assets, and
 // times the Worker and its stream objects (relay-objects.mjs). It stores nothing on the relay.
+//
+// release.yml runs it as soon as a nightly has its Linux builds, when others may still be building
+// (PLX-1879). So `--files later` leaves out the check of the release's assets, and `--files only`,
+// once every build is done, makes that check alone and writes one file, release-files-notes.md: what's
+// missing, for the notes, or nothing.
 //
 // With PROBE_CLERK_REFRESH_TOKEN, a dedicated test account's Clerk refresh token from
 // relay-probe-enroll.mjs, it also runs the release's real plxd as a throwaway host on that account:
@@ -79,6 +84,7 @@ const { values: options } = parseArgs({
     "token-file": { type: "string" },
     network: { type: "string" },
     tag: { type: "string" },
+    files: { type: "string", default: "now" },
     plxd: { type: "string" },
     out: { type: "string", default: "." },
   },
@@ -147,6 +153,8 @@ if (role !== undefined || options["host-id"] !== undefined || options["token-fil
 }
 if (network !== undefined && !["loopback", "wifi", "ethernet", "hotspot", "cellular", "simulated"].includes(network))
   throw new Error("Use --network loopback|wifi|ethernet|hotspot|cellular|simulated.");
+
+if (!["now", "later", "only"].includes(options.files)) throw new Error("Use --files now|later|only.");
 
 const plxdSha256 = options.plxd && createHash("sha256").update(readFileSync(options.plxd)).digest("hex");
 const secrets = new Set(refreshToken ? [refreshToken] : []);
@@ -819,13 +827,28 @@ function tailLines() {
   return lines;
 }
 
+/** A verdict in bold, with a link to the run on GitHub, and a line for each failed check. */
+function headline(verdict) {
+  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
+  const run = GITHUB_RUN_ID && `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`;
+  return [
+    run ? `**${verdict}** ([run](${run}))` : `**${verdict}**`,
+    "",
+    ...checks.filter((item) => !item.ok).map(({ name, detail }) => `- Failed: ${name}: ${detail}`),
+  ];
+}
+
+/** `--files only`'s result for the release's notes, which say nothing when no check failed. */
+function reportFiles() {
+  const ok = checks.every((item) => item.ok);
+  mkdirSync(options.out, { recursive: true });
+  writeFileSync(join(options.out, "release-files-notes.md"), ok ? "" : clean(`\n${headline("Release check: FAILED").join("\n")}\n`));
+  return ok;
+}
+
 /** The results as the three files, and the job summary when there is one. */
 function report(release, signedIn) {
   const ok = checks.every((item) => item.ok);
-  const failed = checks.filter((item) => !item.ok);
-  const run = process.env.GITHUB_RUN_ID
-    ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
-    : undefined;
   const revokes = skipReason ? ", and an older token would make Clerk revoke the test account's tokens" : "";
   const skipped = `${withoutToken}${revokes}, so real sign-in, approval, and streams weren't tested`;
   // A run without the signed-in part didn't test sign-in, approval, or streams, so it doesn't say
@@ -873,9 +896,7 @@ function report(release, signedIn) {
   );
 
   const notes = [
-    run ? `**${verdict}** ([run](${run}))` : `**${verdict}**`,
-    "",
-    ...failed.map(({ name, detail }) => `- Failed: ${name}: ${detail}`),
+    ...headline(verdict),
     relayLine && `- Relay: ${relayLine}`,
     signedIn ? accountLine && `- Signed in: ${accountLine}` : `- Signed-in test skipped: ${skipped}`,
     signedIn && appLine && `- App dial away from home (a LAN route off this computer's networks, then the relay): ${appLine}`,
@@ -925,13 +946,17 @@ if (role) {
   await checkSignedIn(undefined, controller.signal);
   process.exit(report(undefined, true) ? 0 : 1);
 }
-if (new URL(relay).protocol === "https:") await check("TLS: the relay's certificate and version", checkTls);
-await checkRoutes();
+if (options.files !== "only") {
+  if (new URL(relay).protocol === "https:") await check("TLS: the relay's certificate and version", checkTls);
+  await checkRoutes();
+}
 await check("Release: found", async () => {
-  release = await findRelease(options.tag);
+  // Twice, since release.yml asks for a release published seconds earlier.
+  release = await findRelease(options.tag).catch(() => sleep(15_000).then(() => findRelease(options.tag)));
   return release.tag_name;
 });
-if (release) await checkAssets(release);
+if (release && options.files !== "later") await checkAssets(release);
+if (options.files === "only") process.exit(reportFiles() ? 0 : 1);
 
 const signedIn = Boolean(refreshToken);
 let usable = false;

@@ -7,9 +7,10 @@ name: Release
 # Latest. dry-run, the default manual choice, builds and signs any branch and never publishes. A
 # manual dev run publishes any branch as Parallax (Dev) to the private repo parallax-dev, with the
 # DEV_RELEASE_TOKEN secret, which only Ryan's installs read (0103).
-# Each build attaches its own files as soon as it's done; the dmg is notarized after. The hosted
-# browser client is built once and attached with its manifest (0108). Only
-# this workflow can write releases. It runs no tests or lint; the pull request already passed CI.
+# Each build attaches its own files as soon as it's done, and each later job waits only for the
+# builds whose files it reads (PLX-1879). The hosted browser client is built once and attached with
+# its manifest (0108). Only this workflow can write releases. It runs no tests or lint; the pull
+# request already passed CI.
 on:
   schedule:
     # Away from minute zero, when scheduled jobs pile up.
@@ -117,34 +118,35 @@ jobs:
         run: scripts/ci/draft-release >> "$GITHUB_OUTPUT"
 
   # The installer on each target's own runner (0023, 0029), the same five as ci.yml's rust job,
-  # attached to the release as soon as it's built (0028).
-  build:
+  # attached to the release as soon as it's built (0028). A job waits for a whole matrix, so each OS
+  # is a job of its own (PLX-1879). build-windows and build-linux run these same steps, through the
+  # YAML anchors named build-*: a change here changes all five builds.
+  build-mac:
     needs: plan
     if: needs.plan.outputs.build == 'true'
     # actions to get the saved plxd, contents to publish. Of the run steps, only those two have the
     # token in their environment: in the others it made electron-builder try to publish. checkout and
     # setup-node still get it through their default `token` input.
-    permissions:
+    permissions: &build-permissions
       actions: read
       contents: write
     strategy:
-      fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     # While release-plxd.yml is building this plxd, joins that build's group, so GitHub holds this job
     # back, with no runner, until that build ends (0114). Otherwise a group of its own.
-    concurrency:
+    concurrency: &build-concurrency
       group: ${{ contains(fromJSON(needs.plan.outputs.plxd_building || '[]'), matrix.os) && format('release-plxd-{0}-{1}', matrix.os, needs.plan.outputs.plxd_key) || format('release-{0}-{1}', github.run_id, matrix.os) }}
       queue: max
     timeout-minutes: 45
-    env:
+    env: &build-env
       CARGO_TERM_COLOR: always
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       PLX_VERSION: ${{ needs.plan.outputs.version }}
       # Where package-app finds the release plxd that the first steps get or build.
       PLXD_BIN: target/release-plxd/plxd${{ startsWith(matrix.os, 'windows') && '.exe' || '' }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -268,7 +270,7 @@ jobs:
           compression-level: 0
           overwrite: true
 
-      # On a dry run, what finish's dry run joins. A published release is read from GitHub instead.
+      # On a dry run, what windows-update joins. A published release is read from GitHub instead.
       - name: Upload the Windows update metadata
         if: needs.plan.outputs.dry_run == '1' && runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -279,11 +281,39 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  build-windows:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    permissions: *build-permissions
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    concurrency: *build-concurrency
+    timeout-minutes: 45
+    env: *build-env
+    steps: *build-steps
+
+  build-linux:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    permissions: *build-permissions
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    concurrency: *build-concurrency
+    timeout-minutes: 45
+    env: *build-env
+    steps: *build-steps
+
   # The hosted browser client's production build (0108), once per release: built as ci.yml's hosted
   # job builds it, finished for its Worker (web/scripts/finish.mjs writes _headers and
   # manifest.sha256), and packed as parallax-web-<version>.tar.gz with the manifest beside it, for
-  # finish to attach. It runs third-party build scripts, so it gets no write access. Ryan deploys
-  # app.parallax.codes from those files, by hand. No workflow deploys it.
+  # publish-web to attach. It runs third-party build scripts, so it gets no write access. Ryan
+  # deploys app.parallax.codes from those files, by hand. No workflow deploys it.
   web:
     needs: plan
     if: needs.plan.outputs.build == 'true'
@@ -384,38 +414,26 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  # After every build and the hosted client, off the path to the update: attaches the hosted client
-  # the web job packed, joins the Windows builds' update metadata, as attached to the release, and
-  # when all five and the hosted client succeeded writes SHA256SUMS, with each of the hosted
-  # client's files. A dry run reads the builds' artifacts and prints the writes.
-  finish:
-    needs: [plan, build, web]
-    if: ${{ !cancelled() && needs.plan.outputs.build == 'true' }}
+  # Attaches the hosted client the web job packed. A dry run prints the writes.
+  publish-web:
+    needs: [plan, web]
     runs-on: ubuntu-24.04
-    # Up to six gh calls, each of which gh-retry can stretch past three minutes.
-    timeout-minutes: 20
+    # Three gh calls, each of which gh-retry can stretch past three minutes.
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: scripts/ci
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.plan.outputs.dry_run == '1'
-        with:
-          pattern: windows-update-*
-          path: windows
-          merge-multiple: true
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.web.result == 'success'
         with:
           name: hosted-client
           path: hosted-client
 
       - name: Attach the hosted client
-        if: needs.web.result == 'success'
         env:
           GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
           GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
@@ -424,22 +442,70 @@ jobs:
           DRY_RUN: ${{ needs.plan.outputs.dry_run }}
         run: scripts/ci/publish-web hosted-client
 
+  # Windows gets its update here: joins both Windows builds' update metadata, as attached to the
+  # release, into the one file the updater reads. When either build fails this skips, since a file
+  # that lists one arch would give computers of the other the wrong installer (0030). A dry run reads
+  # the builds' artifacts and prints the write.
+  windows-update:
+    needs: [plan, build-windows]
+    runs-on: ubuntu-24.04
+    # Four gh calls, each of which gh-retry can stretch past three minutes.
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.dry_run == '1'
+        with:
+          pattern: windows-update-*
+          path: windows
+          merge-multiple: true
+
+      - name: Publish the Windows update
+        env:
+          GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
+          GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+        run: scripts/ci/publish-windows-update windows
+
+  # After every job that attaches files, off the path to the update: writes SHA256SUMS, with each of
+  # the hosted client's files, which marks the release complete. When any of them fails this skips.
+  finish:
+    needs: [plan, build-mac, build-linux, windows-update, publish-web]
+    runs-on: ubuntu-24.04
+    # Three gh calls, each of which gh-retry can stretch past three minutes.
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
       - name: Finish the release
         env:
           GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
           GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
           CHANNEL: ${{ needs.plan.outputs.channel }}
-          ALL_BUILT: ${{ needs.build.result == 'success' && needs.web.result == 'success' }}
           DRY_RUN: ${{ needs.plan.outputs.dry_run }}
-        run: scripts/ci/finish-release windows
+        run: scripts/ci/finish-release
 
   # Points the AUR's parallax-nightly-bin at the nightly's AppImages, so `yay -S
   # parallax-nightly-bin` installs it on Arch and Omarchy and `yay` updates it (PLX-889). Off the
-  # path to the update. Stable releases aren't on the AUR. A dry run prints the package.
+  # path to the update. When a Linux build fails this skips, and the AUR stays on the last nightly.
+  # Stable releases aren't on the AUR. A dry run prints the package.
   aur:
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.outputs.build == 'true' && needs.plan.outputs.channel == 'nightly' }}
+    needs: [plan, build-linux]
+    if: needs.plan.outputs.channel == 'nightly'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -460,12 +526,13 @@ jobs:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: scripts/ci/publish-aur
 
-  # Tests the deployed relay with this nightly's own plxd once its files are all attached, so a
+  # Tests the deployed relay with this nightly's own plxd, the Linux one, once that's attached, so a
   # failure lands on the nightly that caused it (PLX-1360). Off the path to the update: a failure
   # shows on this job and in the notes, and leaves the release published and this run's conclusion
-  # alone (PLX-1431). relay-probe.yml's own schedule is the alert.
+  # alone (PLX-1431). relay-probe.yml's own schedule is the alert. The other builds may still be
+  # running, so report checks the release's files.
   probe:
-    needs: [plan, finish]
+    needs: [plan, build-linux]
     if: ${{ !cancelled() && needs.plan.outputs.build == 'true' && needs.plan.outputs.channel == 'nightly' && needs.plan.outputs.dry_run != '1' }}
     # The probe reads when this attempt started (PLX-1460).
     permissions:
@@ -475,31 +542,48 @@ jobs:
     with:
       tag: ${{ needs.plan.outputs.tag }}
       advisory: true
+      files: later
     secrets:
       PROBE_CLERK_REFRESH_TOKEN: ${{ secrets.PROBE_CLERK_REFRESH_TOKEN }}
       PROBE_SECRET_WRITER: ${{ secrets.PROBE_SECRET_WRITER }}
 
-  # Puts the probe's result at the end of the nightly's notes, in place of any earlier attempt's.
-  # The update popover shows these notes, so relay-probe-notes.md stays a few lines.
+  # Once no other job has anything to add, checks that the release has all its files, then puts the
+  # probe's result, and what's missing if anything is, at the end of the nightly's notes, in place of
+  # any earlier attempt's. The update popover shows these notes, so both stay a few lines.
   report:
-    needs: [plan, probe]
+    needs: [plan, finish, probe]
     if: ${{ !cancelled() && needs.plan.outputs.build == 'true' && needs.plan.outputs.channel == 'nightly' && needs.plan.outputs.dry_run != '1' }}
     runs-on: ubuntu-24.04
-    # Two gh calls, each of which gh-retry can stretch past three minutes.
-    timeout-minutes: 10
+    # The file check, then two gh calls, each of which gh-retry can stretch past three minutes.
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            packages/plx
+            scripts/bench
+            scripts/ci
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: relay-probe
           path: relay-probe
+
+      - name: Check the release's files
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node scripts/bench/relay-probe.mjs --files only --tag "$TAG" --out relay-probe
 
       - name: Add the result to the release notes
         env:
@@ -513,40 +597,40 @@ jobs:
             echo '<!-- relay-probe -->'
             cat relay-probe/relay-probe-notes.md 2> /dev/null ||
               echo "**Connect check: didn't finish** ([run]($RUN))"
+            cat relay-probe/release-files-notes.md 2> /dev/null ||
+              printf "\n**Release check: didn't finish** ([run](%s))\n" "$RUN"
           } > notes.md
           scripts/ci/gh-retry release edit "$TAG" --notes-file notes.md
 
   # Notarizes the published dmg, which also notarizes the app inside it, off the path to the
   # update: Squirrel.Mac needs the update signed, not notarized (0030). Until it's done, a dmg
   # downloaded by hand may get a Gatekeeper prompt. Without a staple, Gatekeeper finds the ticket
-  # online. A failure fails this job and leaves the release published. With no dmg, because the
-  # macOS build failed, it skips: that build's own failure is the alert.
+  # online. A failure fails this job and leaves the release published. When the macOS build fails it
+  # skips: that build's own failure is the alert.
   notarize:
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.outputs.build == 'true' }}
+    needs: [plan, build-mac]
     runs-on: macos-26
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
       - name: Download the published dmg
         if: needs.plan.outputs.dry_run != '1'
         env:
           GH_TOKEN: ${{ needs.plan.outputs.dev == 'true' && secrets.DEV_RELEASE_TOKEN || github.token }}
           GH_REPO: ${{ needs.plan.outputs.dev == 'true' && 'ryan-stoffel/parallax-dev' || github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          mkdir dmg
-          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          if grep -q '^parallax-.*\.dmg$' <<< "$assets"; then
-            gh release download "$TAG" --pattern 'parallax-*.dmg' --dir dmg
-          fi
+        run: scripts/ci/gh-retry release download "$TAG" --pattern 'parallax-*.dmg' --dir dmg --clobber
 
       - name: Download the built dmg
         if: needs.plan.outputs.dry_run == '1'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: installer-macos-26
+          name: installer-macos-26
           path: dmg
-          merge-multiple: true
 
       # The API key reaches only this step.
       - name: Notarize the dmg and verify the app
@@ -556,12 +640,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          shopt -s nullglob
           dmg=(parallax-*.dmg)
-          if [ ${#dmg[@]} = 0 ]; then
-            echo "::notice::No dmg to notarize: the macOS build didn't produce one."
-            exit 0
-          fi
           key=$RUNNER_TEMP/apple-api-key.p8
           (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$key")
           unset APPLE_API_KEY_P8
