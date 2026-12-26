@@ -186,6 +186,12 @@ jobs:
       - name: Lint and type-check
         run: scripts/ci/check-rust lint
 
+      # Fails when a test is in neither of macOS's two test jobs, or in both (PLX-1816). It builds
+      # nothing. Here because this job finishes long before they do.
+      - name: Check that macOS's two test jobs run every test
+        if: runner.os == 'macOS'
+        run: scripts/ci/check-rust-halves
+
   # plxd on every OS and arch its hosts run (0023): macOS arm64, Linux x86_64 and arm64 (PLX-17),
   # and Windows x86_64 and arm64 (PLX-21). Only when the PR changes Rust.
   rust:
@@ -194,7 +200,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+        include:
+          # macOS takes longest, over half of it building, and plxd compiled twice: as the library
+          # its integration tests use, and with its unit tests inside. So it has two jobs, and each
+          # compiles one (PLX-1816). The longer one is first, to get a runner first.
+          - { os: macos-26, tests: rest }
+          - { os: macos-26, tests: lib }
+          - { os: ubuntu-24.04 }
+          - { os: ubuntu-24.04-arm }
+          - { os: windows-2025 }
+          - { os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -299,7 +314,7 @@ jobs:
           printf 'TMP=%s\nTEMP=%s\n' "$temp" "$temp" >> "$GITHUB_ENV"
 
       - name: Build and test
-        run: scripts/ci/check-rust test
+        run: scripts/ci/check-rust ${{ matrix.tests || 'test' }}
 
       - name: Test the Claude Agent SDK sidecar against the process supervisor
         if: runner.os == 'Linux'
@@ -336,8 +351,9 @@ jobs:
 
       # scripts/ci/ssh-localhost sets up key-based ssh to localhost; check-ssh-attach runs
       # `plxd attach` through it (#95). On a runner, "ssh not ready" fails instead of skipping.
+      # The libraries' unit tests don't build the plxd it runs.
       - name: Check plxd attach over ssh
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.tests != 'lib'
         env:
           PLX_E2E_REQUIRE_SSH: "1"
         run: |
@@ -1118,6 +1134,21 @@ jobs:
           workflow_jobs=$(yq -o=json '.jobs' .github/workflows/ci.yml)
           if ! jq -e '(keys - ["ci"]) == (.ci.needs | sort)' <<< "$workflow_jobs" > /dev/null; then
             echo "::error file=.github/workflows/ci.yml::ci.needs must list exactly the other jobs: $(jq -c 'keys - ["ci"]' <<< "$workflow_jobs")"
+            exit 1
+          fi
+
+      # Without one of the two rows, that half of macOS's tests would stop running and nothing else
+      # would fail (PLX-1816). The matrix may hold only `include`: with an `os` list too, GitHub adds
+      # both rows to that list's one macOS job, where the second row's half replaces the first's.
+      - name: Require both of macOS's Rust test jobs
+        run: |
+          rust=$(yq -o=json '.jobs.rust' .github/workflows/ci.yml)
+          if ! jq -e '
+            (.strategy.matrix | keys) == ["include"]
+            and ([.strategy.matrix.include[] | select(.os | startswith("macos")) | .tests] | sort) == ["lib", "rest"]
+            and any(.steps[]; .if == null and (.run // "" | test("^scripts/ci/check-rust .*matrix\\.tests")))
+          ' <<< "$rust" > /dev/null; then
+            echo "::error file=.github/workflows/ci.yml::The rust job's matrix must hold only include, with macOS twice, as tests: rest and tests: lib, and the job must pass matrix.tests to check-rust."
             exit 1
           fi
 
