@@ -201,7 +201,13 @@ pub(super) async fn subscribe_thread(
             let requests = graph::requests(db, Some(thread_id.into()))?;
             let watching = crate::pr_watch::urls(db, thread_id.into())?;
             let (stored, more) = db
-                .run_events_before(thread_id.into(), seq + 1, PAGE_EVENTS, SNAPSHOT_PAGE_BYTES)
+                .run_events_before(
+                    thread_id.into(),
+                    seq + 1,
+                    PAGE_EVENTS,
+                    SNAPSHOT_PAGE_BYTES,
+                    None,
+                )
                 .map_err(error)?;
             let events = stored
                 .into_iter()
@@ -246,13 +252,19 @@ async fn page(
     params: ThreadHistoryParams,
 ) -> Result<(Vec<LoggedEvent>, bool), ErrorObject> {
     let log = Arc::clone(&context.daemon.log);
-    let max_bytes = if params.chat {
-        SNAPSHOT_PAGE_BYTES
+    let (max_bytes, known_compacted) = if params.chat {
+        (SNAPSHOT_PAGE_BYTES, params.known_compacted)
     } else {
-        MAX_EVENTS_PAGE_BYTES
+        (MAX_EVENTS_PAGE_BYTES, None)
     };
     let (entries, more) = tokio::task::spawn_blocking(move || {
-        log.run_events_before(params.thread_id, params.before, PAGE_EVENTS, max_bytes)
+        log.run_events_before(
+            params.thread_id,
+            params.before,
+            PAGE_EVENTS,
+            max_bytes,
+            known_compacted,
+        )
     })
     .await
     .map_err(ErrorObject::internal_error)?

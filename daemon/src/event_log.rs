@@ -501,6 +501,7 @@ impl EventLog {
         before: u64,
         limit: usize,
         max_bytes: usize,
+        known_compacted: Option<u64>,
     ) -> Result<(Vec<Arc<Entry>>, bool), StoreError> {
         if let Some(reader) = &self.reader {
             let db = reader.lock().unwrap_or_else(PoisonError::into_inner);
@@ -509,6 +510,7 @@ impl EventLog {
                 before,
                 limit,
                 max_bytes,
+                known_compacted,
             )?));
         }
         let inner = self.inner();
@@ -521,6 +523,7 @@ impl EventLog {
         if let Some(compacted) = inner.events.iter().find(|entry| {
             entry.seq >= before
                 && entry.run == Some(run)
+                && Some(entry.seq) != known_compacted
                 && entry.compacted_from.is_some_and(|from| from < before)
         }) {
             entries.insert(0, Arc::clone(compacted));

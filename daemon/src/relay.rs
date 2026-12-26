@@ -3080,7 +3080,7 @@ async fn sealed(daemon: &Daemon, host_id: &str, run: RunId, state: &str) -> Opti
         let key = remote::push_key(&data_dir).ok()?;
         let head = log.head();
         let (entries, _) = log
-            .run_events_before(run, head + 1, REPLY_EVENTS, REPLY_BYTES)
+            .run_events_before(run, head + 1, REPLY_EVENTS, REPLY_BYTES, None)
             .ok()?;
         Some((
             key,

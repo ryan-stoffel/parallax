@@ -13616,6 +13616,11 @@ export type ThreadHistoryParams = {
 	 * Keep the page as small as the opening snapshot so chat actions need not wait on it.
 	 */
 	chat?: boolean,
+	/**
+	 * The compacted output covering `before` that chat already has, by its rewritten row's
+	 * `seq`. Omit only that duplicate (0052). An unmodified output at the same `seq` does not count.
+	 */
+	knownCompacted?: number,
 };
 
 /**

@@ -119,6 +119,7 @@ pub(super) async fn history(
 ) -> Result<GuestHistoryResult, ErrorObject> {
     let GuestHistoryParams { thread_id, before } = params;
     let full = ThreadHistoryParams {
+        known_compacted: None,
         thread_id,
         before,
         chat: false,

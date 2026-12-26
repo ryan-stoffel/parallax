@@ -260,6 +260,7 @@ async fn a_resume_replays_a_short_gap_and_snapshots_a_long_one() {
     let first = seen.events.first().map_or(seen.seq + 1, |event| event.seq);
     let history = fresh
         .call::<OrchestrationThreadHistory>(ThreadHistoryParams {
+            known_compacted: None,
             chat: false,
             thread_id: thread,
             before: first,
@@ -282,6 +283,7 @@ async fn chat_history_limits_bytes_and_advances_past_an_oversized_event() {
         dispatch(&mut client, edit(thread, turn, &"x".repeat(kib * 1024))).await;
     }
     let mut params = ThreadHistoryParams {
+        known_compacted: None,
         thread_id: thread,
         before: snapshot(&mut client, thread).await.seq + 1,
         chat: false,
