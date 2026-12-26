@@ -5,14 +5,13 @@
 //     node scripts/finish.mjs production    # web/dist
 //     node scripts/finish.mjs staging       # web/dist-staging
 //
-// Writes `_headers`, which caches the files the finished pages name in their tags, and `_redirects`
-// (builds.mjs), fails when the build lacks a page, a page names a file that can't be cached, or a
-// file or the file count is past Workers' limits, then writes `manifest.sha256` last, so it lists
-// both.
+// Writes `_headers`, which has a browser keep the finished pages' `cachedFiles`, and `_redirects`
+// (builds.mjs), fails when the build lacks a page, one of those files can't be cached, or a file or
+// the file count is past Workers' limits, then writes `manifest.sha256` last, so it lists both.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { BUILDS, cacheProblems, distOf, headersFile, PAGES, redirectsFile, taggedFiles } from "../builds.mjs";
+import { BUILDS, cachedFiles, cacheProblems, distOf, headersFile, PAGES, redirectsFile } from "../builds.mjs";
 import { limitProblems, listFiles, MANIFEST, manifestOf } from "../manifest.mjs";
 
 const name = /** @type {import("../builds.mjs").BuildName} */ (process.argv[2] ?? "");
@@ -22,10 +21,10 @@ if (process.argv.length !== 3 || !BUILDS.includes(name)) {
 }
 const dir = distOf(name);
 
-/** The files its pages name in their tags. @type {string[]} */
+/** The files a browser keeps. @type {string[]} */
 let files;
 try {
-  files = taggedFiles(PAGES.map((page) => readFileSync(join(dir, page), "utf8")).join("\n"));
+  files = cachedFiles(PAGES.map((page) => readFileSync(join(dir, page), "utf8")));
 } catch (error) {
   console.error(`finish: ${dir} isn't built, or lacks a page. Run corepack pnpm build:hosted ${name} in apps/desktop first.`);
   throw error;

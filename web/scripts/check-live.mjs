@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Checks that a deployed hosted client sends every header builds.mjs lists, exactly, on the page,
-// the OAuth callback, the guest page, the manifest, the files the pages name in their tags, a
-// script they don't, a .wasm, and paths with no file. `Cache-Control` must be a week's on the files
-// the pages name and Cloudflare's default on the rest. Each of `/`, `/oauth/callback`, `/g`, and
-// the paths with no file must serve the page the live manifest lists for it (builds.mjs's ROUTES,
-// else index.html):
+// the OAuth callback, the guest page, the manifest, the files a browser keeps (builds.mjs's
+// `cachedFiles`), every other file the pages name in a tag, another script, a .wasm, and paths with
+// no file. `Cache-Control` must be a week's on the files a browser keeps and Cloudflare's default on
+// the rest. Each of `/`, `/oauth/callback`, `/g`, and the paths with no file must serve the page the
+// live manifest lists for it (builds.mjs's ROUTES, else index.html):
 //
 //     node scripts/check-live.mjs staging       # parallax-web-staging's workers.dev URL
 //     node scripts/check-live.mjs production    # https://app.parallax.codes
@@ -13,7 +13,7 @@
 // deploy-staging.mjs runs it after every deploy. Exits 1 and lists each difference.
 import { createHash } from "node:crypto";
 
-import { BUILDS, DEFAULT_CACHE, headersFor, originOf, ROUTES, TAGGED_CACHE, taggedFiles } from "../builds.mjs";
+import { BUILDS, cachedFiles, DEFAULT_CACHE, headersFor, originOf, ROUTES, WEEK_CACHE } from "../builds.mjs";
 
 const [name, origin] = /** @type {[import("../builds.mjs").BuildName, string | undefined]} */ (/** @type {unknown} */ (process.argv.slice(2)));
 if (!BUILDS.includes(name) || process.argv.length > 4) {
@@ -30,22 +30,24 @@ const manifest = await get("/manifest.sha256");
 /** The live manifest's hashes, by path. */
 const hashes = new Map(manifest.ok ? (await manifest.text()).split("\n").filter(Boolean).map((line) => [line.slice(66), line.slice(0, 64)]) : []);
 const listed = [...hashes.keys()];
-/** The files the live pages name in their tags. */
-const files = taggedFiles((await Promise.all(["/", "/g"].map(async (page) => (await get(page)).text()))).join("\n"));
+const html = await Promise.all(["/", "/g"].map(async (page) => (await get(page)).text()));
+/** The files a browser keeps, and every file the pages name, which may be more. */
+const files = cachedFiles(html);
+const named = new Set(html.flatMap((page) => cachedFiles([page])));
 /** @type {Record<string, string>} The page each path must serve. */
 const pages = { "/": "index.html", "/oauth/callback": "index.html", ...ROUTES, "/no-such-path": "index.html", "/assets/no-such-file.js": "index.html" };
 const paths = [
   ...Object.keys(pages),
   "/manifest.sha256",
-  ...files,
-  `/${listed.find((path) => path.endsWith(".js") && !files.includes(`/${path}`)) ?? "assets/missing.js"}`,
+  ...named,
+  `/${listed.find((path) => path.endsWith(".js") && !named.has(`/${path}`)) ?? "assets/missing.js"}`,
   `/${listed.find((path) => path.endsWith(".wasm")) ?? "assets/missing.wasm"}`,
 ];
 
 let failed = false;
 for (const path of paths) {
   const response = await get(path);
-  const problems = Object.entries({ ...headers, "Cache-Control": files.includes(path) ? TAGGED_CACHE : DEFAULT_CACHE })
+  const problems = Object.entries({ ...headers, "Cache-Control": files.includes(path) ? WEEK_CACHE : DEFAULT_CACHE })
     .filter(([header, value]) => response.headers.get(header) !== value)
     .map(([header]) => `${header} is ${JSON.stringify(response.headers.get(header))}`);
   if (response.status !== 200) problems.unshift(`status ${response.status}`);
@@ -58,8 +60,8 @@ for (const path of paths) {
   failed ||= problems.length > 0;
 }
 if (failed) {
-  const expected = [...Object.entries(headers), ["Cache-Control", `${TAGGED_CACHE} (the files the pages name)`], ["Cache-Control", `${DEFAULT_CACHE} (the rest)`]];
+  const expected = [...Object.entries(headers), ["Cache-Control", `${WEEK_CACHE} (the files a browser keeps: ${files.join(", ")})`], ["Cache-Control", `${DEFAULT_CACHE} (the rest)`]];
   console.error(`\ncheck-live: ${base} doesn't send the ${name} build's headers. Expected:\n${expected.map(([h, v]) => `  ${h}: ${v}`).join("\n")}`);
   process.exit(1);
 }
-console.log(`\nEvery path on ${base} sends the ${name} build's ${Object.keys(headers).length} headers, each page is the one it should be, and the ${files.length} files the pages name are kept a week.`);
+console.log(`\nEvery path on ${base} sends the ${name} build's ${Object.keys(headers).length} headers, each page is the one it should be, and a browser keeps ${files.length} files for a week: ${files.join(", ")}.`);
