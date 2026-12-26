@@ -192,6 +192,11 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") host.heartbeat();
   });
+  // A network that comes back may have left it dead without an error, or waiting to retry (0007).
+  window.addEventListener("online", () => {
+    host.heartbeat();
+    host.retry();
+  });
   await import("./main");
   // main.tsx keys the title bar's drag and window-button room off the platform; a page has neither.
   document.documentElement.dataset["platform"] = "web";

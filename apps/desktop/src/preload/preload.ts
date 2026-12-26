@@ -251,9 +251,10 @@ const bridge: ParallaxBridge = {
 
 contextBridge.exposeInMainWorld("parallax", bridge);
 
-// Main has no network events, so each window tells it when the network comes back or changes:
-// account discovery and route re-checks run then (0091).
-const networkChanged = () => ipcRenderer.send("parallax:network");
+// Main has no network events, so each window tells it when the network comes back (`online`) or
+// changes (`change`): account discovery and route re-checks run then (0091), and `online` also
+// checks every connection (0007).
+const networkChanged = (event: Event) => ipcRenderer.send("parallax:network", event.type);
 const page = globalThis as unknown as EventTarget & { navigator: { connection?: EventTarget } };
 page.addEventListener("online", networkChanged);
 page.navigator.connection?.addEventListener("change", networkChanged);

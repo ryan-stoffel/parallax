@@ -49,11 +49,12 @@ vi.mock("./hosted/flow", async (original) => ({
     return new Promise<Reached>((resolve) => (flow.through = resolve));
   },
 }));
-// Past the confirm screen, a socket that never opens.
+// Past the confirm screen, a socket that never opens, unless a test gives one.
+const relay = vi.hoisted(() => ({ open: () => new Promise<WebSocket>(() => {}) }));
 vi.mock("./hosted/relay", () => ({
   listHosts: vi.fn(),
   post: vi.fn(),
-  openSocket: () => new Promise(() => {}),
+  openSocket: () => relay.open(),
 }));
 const kept = vi.hoisted(() => ({
   now: { hosts: {}, token: { token: "t", expiresAt: Date.now() + 60_000 } } as unknown as Kept,
@@ -152,6 +153,39 @@ test("opening a computer without Clerk reloads the page and runs no flow inside 
   // The loaded app never ran the flow again, so no compare screen could show beside a preview.
   expect(flow.runs).toBe(runs);
   expect(document.querySelector('[aria-label="Code"]')).toBeNull();
+});
+
+test("a network that comes back checks the app's socket, and opens a lost one without its wait (PLX-1857)", async () => {
+  const sent: { id: number; method: string }[] = [];
+  const socket = {
+    readyState: WebSocket.OPEN,
+    send: (line: string) => sent.push(JSON.parse(line)),
+    close: () => {},
+  } as unknown as WebSocket;
+  const open = vi.spyOn(relay, "open").mockResolvedValue(socket);
+  try {
+    loaded.length = 0;
+    flow.reached = { hostId: "S".repeat(43), name: "Studio", session: "s" };
+    await loadPage();
+    await vi.waitFor(() => expect(loaded).toEqual(["main"]));
+    const status = async () => (await window.parallax.connectionState("local")).status;
+    const networkBack = () => window.dispatchEvent(new Event("online"));
+
+    socket.onopen!({} as Event);
+    const result = { plxd: "1.0.0", protocol: 1, capabilities: {}, logId: "log-1" };
+    const answer = { jsonrpc: "2.0", id: sent[0]!.id, result };
+    socket.onmessage!({ data: JSON.stringify(answer) } as MessageEvent);
+    expect(await status()).toBe("connected");
+    networkBack();
+    expect(sent.at(-1)!.method).toBe("host/health");
+
+    socket.onclose!({} as CloseEvent);
+    expect(await status()).toBe("failed");
+    networkBack();
+    expect(await status()).toBe("connecting");
+  } finally {
+    open.mockRestore();
+  }
 });
 
 /** What another tab's Sign out does here, with what restores the page for the next test. */
