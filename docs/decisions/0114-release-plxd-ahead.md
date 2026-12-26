@@ -34,9 +34,9 @@ Ryan approved shipping a `plxd` compiled just before the merge. That moves the c
 
 ## Consequences
 
-- With all five saved, a release should take about 6 minutes instead of 22. When a merge changes `plxd`, the next release has to find that merge's build, wait for it, or compile.
+- With all five saved, a release takes about 5 minutes instead of 22: a dry run took 4.6, and uploading to a release takes a little longer. When a merge changes `plxd`, the next release has to find that merge's build, wait for it, or compile.
 - More is compiled, but nobody waits for it. In the 30 days to 2026-12-25 this would have built all five targets 26 times: about 400 macOS minutes, against about 200 the releases spent on it, and about 1,460 on Linux and Windows, against 740.
 - Changing `build-plxd`, `build-sandbox-tools`, `plxd-key`, or `release-plxd.yml` builds all five again. A pull request that edits one of the last two is built only by the push, since `develop`'s copies run until then.
-- `release.yml` runs from `develop`, but its builds run the scripts of the commit being released. A commit from before this record, such as an earlier nightly's that gets promoted, has none of the ones above. Its own `package-app` compiles `plxd`, as it did for that nightly. That path can go once a nightly that has them is promoted (PLX-1913).
+- `release.yml` runs from `develop`, but its builds run the scripts of the commit being released. A commit from before this record, such as an earlier nightly's that gets promoted, has none of the ones above. Its own `package-app` compiles `plxd`, on macOS in the step that signs, as it did for that nightly. That path can go once a nightly that has them is promoted (PLX-1913).
 - Whoever can start `release-plxd.yml` or push to `develop` decides nothing they couldn't before: a release only ever looks for a build of its own source.
 - All of a repository's workflow runs share its concurrency groups, a fork's pull request's included. So one that edits a workflow could hold back or cancel a release that waits, as it already could through `release-nightly`. It can't change what ships.
