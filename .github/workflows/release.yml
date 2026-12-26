@@ -312,12 +312,21 @@ jobs:
           unset CSC_LINK CSC_KEY_PASSWORD
           scripts/ci/package-app
 
-      # Before anything is published. Gatekeeper's own check (spctl) needs the notarization, so
-      # notarize runs it.
-      - name: Verify the app's signature
+      # Before anything is published. The updater installs the app from the zip, so that's the one
+      # checked here, unpacked with ditto as Squirrel.Mac does it: its signature, and, file by file,
+      # that it's the app that was signed. It takes both. codesign accepts an app that lost its
+      # executable bits or a translation, and mtree one with a file too many (PLX-1908). Gatekeeper's
+      # own check (spctl) needs the notarization, so notarize runs it.
+      - name: Verify the app in the update zip
         if: runner.os == 'macOS'
+        working-directory: apps/desktop/release
         # Parallax.app, or Parallax (Nightly).app or Parallax (Dev).app.
-        run: codesign --verify --deep --strict --verbose=2 apps/desktop/release/mac-arm64/*.app
+        run: |
+          update=$RUNNER_TEMP/update
+          ditto -x -k parallax-*-mac-arm64.zip "$update"
+          codesign --verify --deep --strict --verbose=2 "$update"/*.app &
+          mtree -c -k type,mode,link,sha256digest -p mac-arm64/*.app | mtree -p "$update"/*.app
+          wait $!
 
       # Straight from the runner to plan's draft, then publishes it: the first build done makes the
       # release visible. A dry run prints the writes.
