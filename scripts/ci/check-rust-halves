@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 // macOS runs the Rust tests in two jobs, `check-rust lib` and `check-rust rest` (PLX-1816). This
-// fails when something `check-rust test` tests is in neither of them or in both, or when one of them
-// would build dependencies other than the full run's, which are the ones CI caches. It compares
-// cargo's plans for the three, so it takes seconds and builds nothing.
+// fails unless they test what `check-rust test` does, with the same features and as many times, and
+// when one of them would build dependencies other than the full run's, which are the ones CI caches.
+// It compares cargo's plans for the three, so it takes seconds and builds nothing.
 
 const { spawnSync } = require('node:child_process');
 const { tmpdir } = require('node:os');
@@ -46,11 +46,12 @@ function plan(half) {
   };
 }
 
-/** Such as `plxd: test server` or `plxd: doc tests`. */
-function testName({ pkg_id: id, target, mode }) {
+/** Such as `plxd: test server` or `plxd: doc tests`, and the features the crate has on, if any. */
+function testName({ pkg_id: id, target, mode, features }) {
   // The id ends in `daemon#plxd@0.1.0`, or in `parallax-pin#0.1.0` where the folder has the crate's name.
   const [, crate] = /([\w-]+)[@#][^@#]*$/.exec(id);
-  return `${crate}: ${mode === 'doctest' ? 'doc tests' : `${target.kind[0]} ${target.name}`}`;
+  const tests = mode === 'doctest' ? 'doc tests' : `${target.kind[0]} ${target.name}`;
+  return `${crate}: ${tests}${features.length > 0 ? ` with ${features.join(' and ')}` : ''}`;
 }
 
 const full = plan('test');
@@ -59,10 +60,12 @@ const split = [...halves.lib.tests, ...halves.rest.tests];
 
 const problems = [];
 if (full.tests.length === 0) problems.push('cargo found no tests at all');
-for (const test of full.tests) {
-  const times = split.filter((other) => other === test).length;
+for (const test of new Set(full.tests)) {
+  const [wanted, times] = [full.tests, split].map((tests) => tests.filter((other) => other === test).length);
   if (times === 0) problems.push(`${test}: neither check-rust lib nor check-rust rest runs it`);
-  if (times > 1) problems.push(`${test}: check-rust lib and check-rust rest run it ${times} times in all`);
+  else if (times !== wanted) {
+    problems.push(`${test}: check-rust test runs it ${wanted}x, but check-rust lib and check-rust rest ${times}x in all`);
+  }
 }
 for (const [half, { dependencies }] of Object.entries(halves)) {
   for (const [build, { pkg_id: id, mode, profile }] of dependencies) {

@@ -1122,15 +1122,17 @@ jobs:
           fi
 
       # Without one of the two rows, that half of macOS's tests would stop running and nothing else
-      # would fail (PLX-1816).
+      # would fail (PLX-1816). The matrix may hold only `include`: with an `os` list too, GitHub adds
+      # both rows to that list's one macOS job, where the second row's half replaces the first's.
       - name: Require both of macOS's Rust test jobs
         run: |
           rust=$(yq -o=json '.jobs.rust' .github/workflows/ci.yml)
           if ! jq -e '
-            ([.strategy.matrix.include[] | select(.os | startswith("macos")) | .tests] | sort) == ["lib", "rest"]
+            (.strategy.matrix | keys) == ["include"]
+            and ([.strategy.matrix.include[] | select(.os | startswith("macos")) | .tests] | sort) == ["lib", "rest"]
             and any(.steps[]; .if == null and (.run // "" | test("^scripts/ci/check-rust .*matrix\\.tests")))
           ' <<< "$rust" > /dev/null; then
-            echo "::error file=.github/workflows/ci.yml::The rust job must have macOS twice, with tests: rest and tests: lib, and pass matrix.tests to check-rust."
+            echo "::error file=.github/workflows/ci.yml::The rust job's matrix must hold only include, with macOS twice, as tests: rest and tests: lib, and the job must pass matrix.tests to check-rust."
             exit 1
           fi
 

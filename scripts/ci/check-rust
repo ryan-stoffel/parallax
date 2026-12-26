@@ -30,8 +30,11 @@ case $half in
     # no debug info. The cached one has some. So it and every crate that uses it, tokio and serde
     # among them, would compile again, and plxd twice, since the doc tests' build uses the cached
     # ones. check-rust-halves fails when this no longer matches.
+    debug=${CARGO_PROFILE_DEV_DEBUG:-full}
+    # In TOML a word needs quotes, and a number, true, or false must have none.
+    case $debug in [012] | true | false) ;; *) debug="'$debug'" ;; esac
     cargo test --workspace --locked --bins --examples --test '*' \
-      --config "profile.dev.package.unicode-ident.debug='${CARGO_PROFILE_DEV_DEBUG:-full}'" "$@"
+      --config "profile.dev.package.unicode-ident.debug=$debug" "$@"
     cargo test --workspace --locked --doc "$@"
     ;;
 esac
