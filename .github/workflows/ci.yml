@@ -1144,7 +1144,7 @@ jobs:
           differ=$(yq -o=json '.jobs' .github/workflows/ci.yml .github/workflows/rust-cache.yml | jq -s '
             . as [$ci, $develop] | $ci.plxd.strategy.matrix.os as $oses
             | def filled($os): gsub("\\$\\{\\{ *(matrix\\.os|env\\.PLXD_OS) *\\}\\}"; $os) | gsub("\\$\\{\\{[^}]*key *\\}\\}"; "KEY");
-              def given($action): .steps[] | select(.uses // "" | startswith($action)) | .with;
+              def given($action): .steps[]? | select(.uses // "" | startswith($action)) | .with;
               def cached($os): given("actions/cache") | select(.path | startswith("saved-plxd/"))
                 | "\(.path) as \(.key), enableCrossOsArchive: \(.enableCrossOsArchive)" | filled($os);
               def downloaded($os): given("actions/download-artifact")
