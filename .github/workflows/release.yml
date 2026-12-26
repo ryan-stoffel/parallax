@@ -185,20 +185,12 @@ jobs:
         with:
           node-version-file: apps/desktop/.node-version
 
-      # corepack provides the pnpm pinned in package.json's packageManager.
+      # corepack provides the pnpm pinned in package.json's packageManager. Its store isn't cached:
+      # getting the cache back takes macOS and Windows about 10 s longer than downloading the
+      # packages does (PLX-1881).
       - name: Install pnpm
-        id: pnpm
         working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pnpm.outputs.store }}
-          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/pnpm-lock.yaml') }}
-          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+        run: corepack enable
 
       # As in ci.yml's app job: the voice model rust-cache.yml saves from develop (PLX-1640). On a
       # miss voice-assets.mjs downloads it, retrying for about a minute.
