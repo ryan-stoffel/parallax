@@ -1,16 +1,20 @@
 #!/bin/sh
-# Checks the desktop app, plx, and clerk-verify. The app's unit tests take longer than the rest put
-# together, so the rest run beside them, one at a time (PLX-1820). plx and clerk-verify need nothing
-# from the app, so they start beside its install (PLX-1883). A check that fails doesn't stop the
-# others, and the last line names it.
+# Checks the desktop app, plx, and clerk-verify. The app's unit tests take about as long as the rest
+# put together, so the rest run beside them, one at a time (PLX-1820). A check that fails doesn't
+# stop the others, and the last line names it.
 #
 # --launch also launches the app once it's built (launch-app), as CI does.
 set -u
 
 cd "$(dirname "$0")/../../apps/desktop" || exit
 
-# What runs in the background keeps its output here, printed whole at the end, beside the names of
-# the checks that failed.
+# The build compiles the Fn key add-on with xcrun (voice-assets.mjs). Xcode's xcrun starts Xcode's
+# simulator service first, which can keep a core busy for over a minute. The command line tools'
+# xcrun doesn't (PLX-1883).
+tools=/Library/Developer/CommandLineTools
+[ ! -d "$tools" ] || export DEVELOPER_DIR="$tools"
+
+# The unit tests' output, printed whole at the end, and the names of the checks that failed.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 touch "$out/failed"
@@ -32,18 +36,10 @@ package() (
   cd "../../packages/$1" && npm ci && npm run check && npm test
 )
 
-packages() {
-  # plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
-  check "plx" package plx
-  # clerk-verify, the Parallax account token check the relay shares (0067).
-  check "clerk-verify" package clerk-verify
-}
-
 # None of the checks beside the unit tests may write a file they read.
 app() {
   check "install" pnpm install --frozen-lockfile || return
-  check "unit tests" node --run test -- --maxWorkers="$PLX_TMP_WORKERS" --reporter=default --reporter=json --outputFile.json="$PLX_TMP_REPORT" >"$out/tests.log" 2>&1 &
-  tests=$!
+  check "unit tests" node --run test >"$out/tests.log" 2>&1 &
   # Electron downloads itself when it's first needed. If that fails here, launch-app tries again.
   [ -z "$launch" ] || node_modules/.bin/install-electron &
   electron=$!
@@ -58,26 +54,15 @@ app() {
 launch=
 [ "${1:-}" != --launch ] || launch=yes
 
-# TEMPORARY (PLX-1883): how busy the machine is.
-tests=
-case "$(uname)" in
-  Darwin)
-    mdutil -s / >"$out/zz1.log" 2>&1
-    iostat -C -w 5 -n 0 >"$out/zz2.log" 2>&1 & samplers=$!
-    vm_stat 5 >"$out/zz3.log" 2>&1 & samplers="$samplers $!"
-    (while sleep 10; do date +%T; sysctl -n vm.swapusage; ps -Ao %cpu,rss,comm -r | head -9; done) >"$out/zz4.log" 2>&1 & samplers="$samplers $!" ;;
-  Linux) vmstat -t 5 >"$out/zz2.log" 2>&1 & samplers=$! ;;
-  *) typeperf '\Processor(_Total)\% Processor Time' '\Memory\Available MBytes' '\PhysicalDisk(_Total)\% Disk Time' -si 5 >"$out/zz2.log" 2>&1 & samplers=$! ;;
-esac
-packages >"$out/packages.log" 2>&1 &
-packages=$!
-echo "node $(node --version), pnpm $(pnpm --version)"
+echo "node $(node --version)"
 app
-echo "=== waiting for the checks in the background"
-wait "$packages" $tests
-echo "=== all done"
-kill $samplers
-cat "$out"/*.log
+# plx, the npm package (plx-cli) that sets up Parallax Connect on a computer (0091).
+check "plx" package plx
+# clerk-verify, the Parallax account token check the relay shares (0067).
+check "clerk-verify" package clerk-verify
+echo "=== waiting for the unit tests"
+wait
+[ ! -f "$out/tests.log" ] || cat "$out/tests.log"
 
 failed=$(cat "$out/failed")
 [ -z "$failed" ] || { echo "=== FAILED: ${failed#, }"; exit 1; }

@@ -31,7 +31,6 @@ jobs:
   # base, so its first parent is the base. It also publishes develop's fake-backend plxd when that's
   # the one this PR would build (PLX-1818).
   changes:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -140,8 +139,8 @@ jobs:
   # cargo fmt and clippy, beside the rust job's tests, since neither needs the other (PLX-1814). On
   # the same runners, because each OS compiles code the others don't.
   lint:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -190,8 +189,8 @@ jobs:
   # plxd on every OS and arch its hosts run (0023): macOS arm64, Linux x86_64 and arm64 (PLX-17),
   # and Windows x86_64 and arm64 (PLX-21). Only when the PR changes Rust.
   rust:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -365,9 +364,9 @@ jobs:
   # `wrangler dev`, with a delay each way. One job per delay, beside the rust job, where all three
   # in turn were 30 of its 40 minutes (PLX-1812). Only when the PR changes Rust.
   host-proof:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     name: host-proof (${{ matrix.delay }} ms)
     needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -460,8 +459,8 @@ jobs:
   # one made it, and not when this one failed or was cancelled (PLX-1818). This job is part of
   # plxd's key, so a PR that edits it runs it.
   plxd:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: changes
+    if: needs.changes.outputs.plxd != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -511,7 +510,6 @@ jobs:
   # Parallax Relay's Worker (PLX-652, 0068): type-checked, and its tests run in Miniflare. Nothing
   # here deploys it.
   relay:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -539,8 +537,8 @@ jobs:
   # gzipped, and RelayTls run against the plxd job's Linux plxd through a WebSocket. Only when the PR
   # changes Rust or packages/relay-tls.
   browser-tls:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: [changes, plxd]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -610,8 +608,8 @@ jobs:
   # CSP, and each manifest (PLX-1621). Only when the PR changes the renderer, the browser's TLS,
   # plxd, which the test runs, or web/.
   hosted:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: [changes, plxd]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.hosted == 'true' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -718,33 +716,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: # TEMPORARY (PLX-1883)
-          - { os: macos-26, workers: 2, temp: own, run: 1 }
-          - { os: macos-26, workers: 2, temp: own, run: 2 }
-          - { os: macos-26, workers: 2, temp: own, run: 3 }
-          - { os: macos-26, workers: 3, temp: own, run: 1 }
-          - { os: macos-26, workers: 3, temp: own, run: 2 }
-          - { os: macos-26, workers: 3, temp: own, run: 3 }
-          - { os: ubuntu-24.04, workers: 3, temp: own, run: 1 }
-          - { os: ubuntu-24.04, workers: 3, temp: own, run: 2 }
-          - { os: ubuntu-24.04, workers: 3, temp: own, run: 3 }
-          - { os: ubuntu-24.04, workers: 4, temp: own, run: 1 }
-          - { os: ubuntu-24.04, workers: 4, temp: own, run: 2 }
-          - { os: ubuntu-24.04, workers: 4, temp: own, run: 3 }
-          - { os: windows-2025, workers: 3, temp: own, run: 1 }
-          - { os: windows-2025, workers: 3, temp: own, run: 2 }
-          - { os: windows-2025, workers: 3, temp: own, run: 3 }
-          - { os: windows-2025, workers: 3, temp: D, run: 1 }
-          - { os: windows-2025, workers: 3, temp: D, run: 2 }
-          - { os: windows-2025, workers: 3, temp: D, run: 3 }
-          - { os: windows-2025, workers: 4, temp: D, run: 1 }
-          - { os: windows-2025, workers: 4, temp: D, run: 2 }
-          - { os: windows-2025, workers: 4, temp: D, run: 3 }
+        os: [macos-26, ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
-      PLX_TMP_WORKERS: ${{ matrix.workers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -782,60 +758,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: TEMPORARY, temporary files on D (PLX-1883)
-        if: runner.os == 'Windows' && matrix.temp == 'D'
-        run: |
-          fsutil 8dot3name set "${RUNNER_TEMP%%\\*}" 0
-          mkdir "$RUNNER_TEMP/plxd-test-files"
-          temp=$(cygpath -d "$RUNNER_TEMP/plxd-test-files")
-          printf 'TMP=%s\nTEMP=%s\n' "$temp" "$temp" >> "$GITHUB_ENV"
-          echo "$temp"
-
       - name: Install, check, test, build, and launch
-        env:
-          PLX_TMP_REPORT: ${{ runner.temp }}/tests.json
         run: scripts/ci/check-app --launch
-
-      - name: TEMPORARY, keep the report (PLX-1883)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tests-${{ matrix.os }}-${{ matrix.workers }}-${{ matrix.temp }}-${{ matrix.run }}
-          path: ${{ runner.temp }}/tests.json
-          retention-days: 7
-
-  # TEMPORARY (PLX-1883): pnpm's ways of putting files into node_modules, each with an empty store.
-  install:
-    runs-on: macos-26
-    timeout-minutes: 15
-    env:
-      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: apps/desktop/.node-version
-
-      - run: |
-          corepack enable
-          cd apps/desktop
-          pnpm --version
-          for round in 1 2 3; do
-            for method in auto copy hardlink; do
-              store=$(mktemp -d)
-              echo "round $round, $method"
-              /usr/bin/time -p pnpm install --frozen-lockfile --reporter=silent --store-dir "$store" --package-import-method=$method
-              mv node_modules "$store/node_modules"
-            done
-          done
 
   # The mobile app (PLX-653): type check and unit tests only. Its native build needs Xcode and runs
   # by hand in the iOS Simulator.
   mobile:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -872,8 +800,8 @@ jobs:
   # test fails it. The app's drive only reports, as the emulator is too slow to be sure of. The
   # emulator installs and boots in the background while Gradle builds (PLX-1819).
   android:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: [changes, plxd]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.mobile == 'true' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -994,8 +922,8 @@ jobs:
   # runs 5 macOS jobs at once, so PRs would wait longer for each other, and on Linux and Windows one
   # file takes a third of the time or more and stays whole.
   e2e:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: [changes, plxd]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -1075,8 +1003,8 @@ jobs:
   # outside its set in scripts/bench/budgets.json (PLX-452). App frame times under xvfb are too
   # noisy to gate.
   load:
-    if: github.event_name == 'never' # TEMPORARY (PLX-1883)
     needs: [changes, plxd]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1167,7 +1095,7 @@ jobs:
   # Branch protection requires this job's name, ci, as the only check (#6). Renaming it blocks every merge.
   ci:
     if: always()
-    needs: [actionlint, android, app, browser-tls, changes, e2e, host-proof, hosted, install, lint, load, mobile, plxd, relay, rust]
+    needs: [actionlint, android, app, browser-tls, changes, e2e, host-proof, hosted, lint, load, mobile, plxd, relay, rust]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
