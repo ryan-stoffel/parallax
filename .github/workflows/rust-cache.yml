@@ -4,8 +4,8 @@ name: Rust cache
 # branch's caches but not another PR's, so they're saved here, on develop, and ci.yml saves none.
 # rust-cache keeps dependencies only and keys on Cargo.lock, so a push that hits the saved key
 # builds nothing. It also saves the fake-backend plxd, which it builds only when something that goes
-# into it changed, and the mobile app's pnpm store (PLX-1818), as well as the Whistle voice model
-# ci.yml and release.yml restore (PLX-1640).
+# into it changed, and the mobile app's pnpm store (PLX-1818), the Android build's Gradle and C++
+# caches (PLX-1819), and the Whistle voice model ci.yml and release.yml restore (PLX-1640).
 on:
   push:
     branches: [develop]

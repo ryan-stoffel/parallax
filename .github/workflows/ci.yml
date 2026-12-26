@@ -2,7 +2,8 @@ name: CI
 
 # Pull requests only: develop and main take changes only through PRs that passed these checks, so a
 # push to develop runs just rust-cache.yml, which saves what these jobs restore: the Rust caches, the
-# fake-backend plxd, the mobile app's pnpm store, and the Whistle voice model.
+# fake-backend plxd, the mobile app's pnpm store, the Android build's Gradle and C++ caches, and the
+# Whistle voice model.
 on:
   pull_request:
 
