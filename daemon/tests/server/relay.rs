@@ -6,11 +6,12 @@
 //!
 //! Runs only when `relay/scripts/e2e.mjs` starts a relay and passes its URL and a Clerk token in
 //! `PLXD_TEST_RELAY_URL`, `PLXD_TEST_RELAY_TOKEN`, `PLXD_TEST_RELAY_CHECK_TOKEN`,
-//! `PLXD_TEST_RELAY_PEERS_TOKEN`, `PLXD_TEST_RELAY_SYNC_TOKEN`, and `PLXD_TEST_RELAY_REMOVAL_TOKEN`. Elsewhere it passes without doing anything, but for the older
-//! relay's test, whose relay is its own.
+//! `PLXD_TEST_RELAY_PEERS_TOKEN`, `PLXD_TEST_RELAY_SYNC_TOKEN`, and `PLXD_TEST_RELAY_REMOVAL_TOKEN`. Elsewhere it passes without doing anything, but for the tests
+//! whose relay is their own: the older relay's, and how often You memory sync asks for the list of
+//! computers (PLX-1825).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -41,11 +42,12 @@ use tokio::time::{Instant, sleep};
 use crate::agents::{end_turn, fake, git, init, real_repo};
 use crate::connect::free_port;
 use crate::mcp::{Mcp, mcp_command};
+use crate::peers::approve;
 use crate::remote::{App, INITIALIZE, LOOPBACK, listening, new_code, open_account, set_remote};
-use crate::support::{Client, InProcess, PATIENCE, kind, temp_dir};
+use crate::support::{Client, InProcess, PATIENCE, eventually, kind, temp_dir};
 use crate::thread_tools::Keys;
 use crate::threads::start_params;
-use crate::you_sync::{TABS, body, list, write};
+use crate::you_sync::{TABS, body, list, until, write};
 
 #[cfg(feature = "host-routing-proof")]
 mod host_proof;
@@ -1314,6 +1316,117 @@ async fn you_memory_syncs_through_the_relay_with_tailscale_stopped() {
         });
         removed.await.unwrap();
     }
+}
+
+/// The path of the list of the account's computers.
+const LIST: &str = "/v1/hosts";
+
+/// A relay that lists `hosts` and answers anything else with a 503, as for a computer it can't
+/// reach: its URL, and the path of each request so far.
+async fn counting_relay(hosts: &Value) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let paths = Arc::clone(&asked);
+    let list = json!({ "hosts": hosts }).to_string();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = listener.accept().await {
+            let (paths, list) = (Arc::clone(&paths), list.clone());
+            tokio::spawn(async move {
+                let mut head: Vec<u8> = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    if tcp.read_buf(&mut head).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                }
+                let head = String::from_utf8_lossy(&head);
+                let path = head.split(' ').nth(1).unwrap().to_owned();
+                let (status, body) = if path == LIST {
+                    ("200 OK", list.as_str())
+                } else {
+                    ("503 Service Unavailable", "")
+                };
+                paths.lock().unwrap().push(path);
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = tcp.write_all(answer.as_bytes()).await;
+                // Until the client closes its side.
+                let _ = tcp.read_to_end(&mut Vec::new()).await;
+            });
+        }
+    });
+    (url, asked)
+}
+
+/// How many requests in `asked` were for `path`.
+fn times(asked: &Mutex<Vec<String>>, path: &str) -> usize {
+    let asked = asked.lock().unwrap();
+    asked.iter().filter(|asked| *asked == path).count()
+}
+
+/// While no other computer is approved, You memory sync never asks the relay for the list
+/// (PLX-1825), though this computer's own id is among the approved, where the app puts it.
+#[tokio::test]
+async fn you_memory_sync_asks_for_no_list_with_no_other_computer_approved() {
+    let (url, asked) = counting_relay(&json!([])).await;
+    let dir = temp_dir();
+    let every = Duration::from_millis(200);
+    let server = InProcess::start(Computer::config(dir.path(), free_port(), &url, every));
+    let mut client = Client::ready(&server.socket).await;
+    let own = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+    approve(&mut client, &own.host_id).await;
+    set_relay(&mut client, true).await;
+
+    // The pull that records the second entry starts after the one that recorded the first ended.
+    for path in [TABS, "memory/preference/names.md"] {
+        write(&mut client, path, "Tabs", "Use tabs.").await;
+        until("a pull to record the entry", async || {
+            let files = list(&mut client).await;
+            files
+                .iter()
+                .any(|file| file.path == path && file.machine.is_some())
+        })
+        .await;
+    }
+    assert_eq!(times(&asked, LIST), 0);
+
+    // The tools still ask for it.
+    let listed = client.call::<PeerComputers>(PeerComputersParams {});
+    listed.await.unwrap();
+    assert_eq!(times(&asked, LIST), 1);
+}
+
+/// Another computer the relay lists as online but can't reach costs You memory sync one list and
+/// one dial in five pulls, not one of each a pull (PLX-1825).
+#[tokio::test]
+async fn you_memory_sync_lists_and_dials_once_in_five_pulls() {
+    let other = remote::DpopKey::generate().thumbprint();
+    let hosts = json!([{ "hostId": other, "name": "Other", "online": true }]);
+    let (url, asked) = counting_relay(&hosts).await;
+    let dir = temp_dir();
+    let every = Duration::from_millis(200);
+    let started = Instant::now();
+    let server = InProcess::start(Computer::config(dir.path(), free_port(), &url, every));
+    let mut client = Client::ready(&server.socket).await;
+    approve(&mut client, &other).await;
+    set_relay(&mut client, true).await;
+
+    let dial = format!("/v1/hosts/{other}/connect");
+    let counts = || [LIST, dial.as_str()].map(|path| times(&asked, path));
+    eventually("it listed and dialed twice", || {
+        counts().iter().all(|&count| count >= 2)
+    })
+    .await;
+    // The time five pulls take passes between two of either, however slowly the pulls ran.
+    let [lists, dials] = counts();
+    let passed = started.elapsed().as_millis() / (every * 5).as_millis();
+    let most = 1 + usize::try_from(passed).unwrap();
+    assert!(
+        lists <= most && dials <= most,
+        "{lists} lists and {dials} dials, over {most}"
+    );
 }
 
 /// How many connections the relay benchmark times.

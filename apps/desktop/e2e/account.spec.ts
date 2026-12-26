@@ -43,6 +43,8 @@ test.afterEach(async () => {
   await close(launched);
   attach?.kill();
   if (boxData) await stopServe(boxData);
+  // Files after this one run in the same process, and shards change which those are (PLX-1817).
+  delete process.env["PLXD_RELAY_URL"];
 });
 
 /** A `tailscale` in `dir` that always fails, for `dir` to go first on PATH. */
