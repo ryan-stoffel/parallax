@@ -556,8 +556,11 @@ export class Connection {
   /**
    * Sends `host/health`. If nothing is received in the next 10 s, the child is killed and the
    * connection reconnects. Runs every 30 s, and the main process calls it on wake and when the
-   * network comes back or changes to another. Reconnects at once after a silence another computer's
-   * plxd has dropped the connection for, as after a sleep. The local plxd slept too, so it's asked.
+   * network comes back or changes to another.
+   *
+   * Reconnects to another computer at once after a silence its plxd drops a connection for, as
+   * after a sleep. If that computer slept too, the connection may still be alive, and a command
+   * terminal or device stream on it then ends. The local plxd always slept too, so it's asked.
    */
   heartbeat(): void {
     if (this.state.status !== "connected" || !this.client) return;
