@@ -68,7 +68,17 @@ unpack_emulator() {
   wait "$emulator" && [ "$unpacked" = image ] && chmod -R u+x "$ANDROID_HOME/emulator"
 }
 
-create_avd() { echo no | avdmanager create avd --force --name test --package "$image"; }
+# The device avdmanager would make, with our cores, memory, and disk. avdmanager takes only an emulator
+# that sdkmanager installed (PLX-1910).
+create_avd() {
+  local avd=$ANDROID_AVD_HOME/test.avd
+  rm -rf "$avd"
+  mkdir -p "$avd"
+  printf '%s\n' avd.ini.encoding=UTF-8 "path=$avd" target=android-34 > "$ANDROID_AVD_HOME/test.ini"
+  printf '%s\n' avd.ini.encoding=UTF-8 image.sysdir.1=system-images/android-34/google_apis/x86_64/ \
+    tag.id=google_apis 'tag.display=Google APIs' PlayStore.enabled=no abi.type=x86_64 hw.cpu.arch=x86_64 \
+    hw.cpu.ncore=4 hw.ramSize=4096M disk.dataPartition.size=6G > "$avd/config.ini"
+}
 
 # Every adb call has a limit, as one with none can hang.
 device() { timeout 30 adb -s emulator-5554 "$@"; }
@@ -84,15 +94,19 @@ become_root() {
 
 boot() {
   local emulator root deadline
-  export ANDROID_AVD_HOME=$HOME/.android/avd
-  mkdir -p "$ANDROID_AVD_HOME"
-  if ! unpack_emulator || ! create_avd; then
+  # The image is 4 GB, and the disk takes 220 MB a second, so writing it held up every other step. It
+  # can stay in memory, as nothing here has to outlive the machine (PLX-1910).
+  sudo -n sysctl -q -w vm.dirty_background_ratio=60 vm.dirty_ratio=80 vm.dirty_expire_centisecs=360000 || true
+  # Its server, before two calls at once below would each start one, and one of them fail.
+  timeout 60 adb start-server || true
+
+  if ! unpack_emulator; then
     say "that didn't work, so sdkmanager installs them"
     rm -rf "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images/android-34/google_apis"
     install emulator "$image"
-    create_avd
   fi
-  printf '%s\n' hw.cpu.ncore=4 hw.ramSize=4096M disk.dataPartition.size=6G >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+  export ANDROID_AVD_HOME=$HOME/.android/avd
+  create_avd
   say "installed the emulator"
   "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-window -skin 412x892 \
     -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-metrics &

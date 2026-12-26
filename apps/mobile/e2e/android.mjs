@@ -44,9 +44,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const adbWithin = (timeout, ...args) =>
   execFileSync("adb", args, { maxBuffer: 64 << 20, timeout, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"] });
 const adb = (...args) => adbWithin(30_000, ...args);
-/** The same for a slow call, without blocking this process, whose connections to plxd need their heartbeats. */
-const adbMeanwhile = (timeout, ...args) =>
-  promisify(execFile)("adb", args, { maxBuffer: 64 << 20, timeout, killSignal: "SIGKILL" });
 const cleanups = [];
 
 /** The app, the browser, or whatever else has the screen, for a failure to name. */
@@ -223,15 +220,20 @@ function emulator() {
 
 /**
  * Runs pinned-tls's tests on the emulator with `values` as their arguments. Anything but every test
- * passing fails this: a skipped one never reached plxd.
+ * passing fails this: a skipped one never reached plxd. That fails the job, so nothing else runs on the
+ * emulator meanwhile (PLX-1910). It doesn't block this process, whose connections to plxd need their
+ * heartbeats.
  */
 async function pinTests(values) {
+  log("installing pinned-tls's tests");
+  adbWithin(3 * 60_000, "install", "-r", "-t", join(built, "pinned-tls-tests.apk"));
   log("running pinned-tls's tests");
-  const { stdout = "" } = await adbMeanwhile(
-    5 * 60_000,
-    "shell", "am", "instrument", "-w", "-r",
-    ...Object.entries(values).flatMap(([name, value]) => ["-e", name, String(value)]),
-    "dev.parallax.pinnedtls.test/androidx.test.runner.AndroidJUnitRunner",
+  const { stdout = "" } = await promisify(execFile)(
+    "adb",
+    ["shell", "am", "instrument", "-w", "-r",
+      ...Object.entries(values).flatMap(([name, value]) => ["-e", name, String(value)]),
+      "dev.parallax.pinnedtls.test/androidx.test.runner.AndroidJUnitRunner"],
+    { timeout: 5 * 60_000, killSignal: "SIGKILL", maxBuffer: 64 << 20 },
   ).catch((e) => e); // Out of time or ended early, it has what the tests said until then.
   writeFileSync(join(out, "pin-tests.txt"), stdout);
   const total = Number(stdout.match(/^INSTRUMENTATION_STATUS: numtests=(\d+)/m)?.[1] ?? 0);
@@ -404,27 +406,6 @@ async function type(label, element, text, next) {
   return found;
 }
 
-/**
- * Installs the app and gets the emulator ready for its drive. It runs beside pinned-tls's tests, which
- * leave the emulator mostly idle (PLX-1910).
- */
-async function installApp() {
-  log("installing the app");
-  await adbMeanwhile(3 * 60_000, "install", "-r", join(built, "app.apk"));
-  adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS");
-  adb("reverse", "tcp:8081", "tcp:8081");
-  // Past Chrome's first-run pages, for the sign-in's Custom Tab.
-  adb("shell", "am", "set-debug-app", "--persistent", "com.android.chrome");
-  adb("shell", "echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line");
-
-  // relay-box's LAN address is this machine's own, which the emulator could reach. Only the relay
-  // is left once it can't. 10.0.2.2, where lan-box and the relay are, stays open.
-  for (const address of Object.values(networkInterfaces()).flat())
-    if (address?.family === "IPv4" && !address.internal)
-      adb("shell", "iptables", "-A", "OUTPUT", "-d", address.address, "-j", "REJECT");
-  log("installed the app");
-}
-
 // The pin tests' failure fails the job. The app's, past them, leaves ui-drive-failed.txt for the CI step
 // that reports it without blocking a merge: an emulator on a shared runner is too slow to be sure.
 let phase = "setup";
@@ -445,17 +426,6 @@ try {
 
   // An unresponsive app is closed, not asked about in a dialog that takes every tap.
   adb("shell", "settings", "put", "global", "hide_error_dialogs", "1");
-  // Root, to block an address below. CI's emulator has it already. adbd restarts for it.
-  if (adb("shell", "id", "-u").toString().trim() !== "0") {
-    adb("root");
-    await sleep(3000);
-    adb("wait-for-device");
-  }
-
-  log("installing pinned-tls's tests");
-  adbWithin(3 * 60_000, "install", "-r", "-t", join(built, "pinned-tls-tests.apk"));
-  const installed = installApp();
-  installed.catch(() => {}); // The drive waits for it, and reports a failure then.
 
   // The pin check on the emulator's own TLS, Conscrypt as a phone has, not the JVM's.
   await pinTests({
@@ -466,7 +436,26 @@ try {
   });
 
   phase = "app";
-  await installed;
+  log("installing the app");
+  adbWithin(3 * 60_000, "install", "-r", join(built, "app.apk"));
+  adb("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS");
+  adb("reverse", "tcp:8081", "tcp:8081");
+  // Past Chrome's first-run pages, for the sign-in's Custom Tab.
+  adb("shell", "am", "set-debug-app", "--persistent", "com.android.chrome");
+  adb("shell", "echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line");
+
+  // relay-box's LAN address is this machine's own, which the emulator could reach. Only the relay
+  // is left once it can't. 10.0.2.2, where lan-box and the relay are, stays open. It takes root, for
+  // which adbd restarts, so CI's emulator has it from its boot (PLX-1910).
+  if (adb("shell", "id", "-u").toString().trim() !== "0") {
+    adb("root");
+    await sleep(3000);
+    adb("wait-for-device");
+  }
+  for (const address of Object.values(networkInterfaces()).flat())
+    if (address?.family === "IPv4" && !address.internal)
+      adb("shell", "iptables", "-A", "OUTPUT", "-d", address.address, "-j", "REJECT");
+
   // An app that starts before Metro answers looks for a bundle in its assets, and a debug APK has none.
   await bundle;
 

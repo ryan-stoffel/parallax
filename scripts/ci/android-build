@@ -61,9 +61,11 @@ cd android
 # The native libraries come first: Gradle otherwise starts their C++ once all the Kotlin is done. In
 # this order, a build with no caches kept every core busy up to its last 10 seconds (PLX-1819).
 # --rerun runs the JVM tests even when the build cache has their result. No task here may be called
-# connected...AndroidTest: that changes expo-modules-core's flags, so its C++ compiles again.
+# connected...AndroidTest: that changes expo-modules-core's flags, so its C++ compiles again. Without
+# reactNativeDevServerIp, the app holds the address of the machine that built it (PLX-1910).
 gradle=(
   ./gradlew --console=plain --build-cache -PreactNativeArchitectures=x86_64
+  -PreactNativeDevServerIp=localhost
   --init-script "$root/scripts/ci/android-jvm-tests.gradle"
   :app:mergeDebugNativeLibs
   :pinned-tls:testDebugUnitTest --rerun
