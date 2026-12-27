@@ -27,7 +27,7 @@ If a skill is missing, check that it's on the computer the thread runs on. A thr
 
 MCP servers give an agent more tools, such as access to a database. You add them in your provider's own settings or in the repository. Parallax loads them with the rest and adds one of its own, named `plxd`. Don't give another server that name.
 
-An agent asks before it uses your MCP servers the way its program does. The tools of `plxd` run without asking on Claude Code and Codex. See [What asks you first](/docs/agent-tools#what-asks-you-first).
+An agent asks before it uses your MCP servers the way its program does. With full access, Parallax approves what OpenCode and agents connected over ACP ask. The tools of `plxd` run without asking on Claude Code and Codex. See [What asks you first](/docs/agent-tools#what-asks-you-first).
 
 Parallax has no page to add, remove, or turn off MCP servers.
 

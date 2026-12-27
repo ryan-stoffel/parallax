@@ -57,7 +57,7 @@ A result is the delegated thread's last answer. To bring more of its conversatio
 
 **Stop** on an ordinary thread also stops the threads it started, and the threads those started. Their results no longer wake the first thread, and its queued messages wait until you resume them.
 
-To stop only one task, open that thread and stop it there, or tell the agent to cancel it. If you gave the task's thread more freedom than the first thread has, the agent can't cancel the task, so stop it yourself.
+To stop only one task, open that thread and stop it there, or tell the agent to cancel it. If you gave the task's thread more freedom than the first thread has, the agent can't cancel the task. It can still stop the turn that's running there, which leaves that thread's own tasks running. To stop those too, stop the thread yourself.
 
 An orchestrator is different: stopping it stops only its own turn. See [Stop and recover](/docs/orchestrators/stop-and-recover).
 
@@ -70,4 +70,6 @@ An orchestrator is different: stopping it stops only its own turn. See [Stop and
 | Length of a task | 64 KiB |
 | Wake-ups in a row without a message from you | 100, then they pause until you write |
 
-In an orchestrator, neither the orchestrator nor its subagents can start a thread in their own worktree. They start [subagents](/docs/orchestrators/subagents) instead, each with a worktree of its own. A thread can only delegate while its agent is working on a turn.
+In an orchestrator, neither the orchestrator nor its subagents can start a thread in their own worktree. The orchestrator starts [subagents](/docs/orchestrators/subagents) instead, each with a worktree of its own. A subagent can start an ordinary thread, which isn't part of the orchestrator and doesn't land. It has no repository unless the subagent names one.
+
+A thread can only delegate while its agent is working on a turn.

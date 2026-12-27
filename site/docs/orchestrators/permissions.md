@@ -41,7 +41,7 @@ In Auto, a request waits for you wherever you are in the orchestrator:
 - In the **Orchestrator** tab, under **Needs you**, with the command it wants to run.
 - In the orchestrator's chat, where requests from its other agents also show.
 
-The orchestrator can't approve a request for a subagent. Only you can. The agent waits until you answer.
+Parallax gives the orchestrator no tool to approve a request for a subagent. The agent waits until you answer.
 
 ## What the orchestrator itself may do
 

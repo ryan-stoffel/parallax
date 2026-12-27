@@ -36,7 +36,7 @@ The card says which of these it is.
 | | A one-time reference | A private file |
 | --- | --- | --- |
 | For | A tool of Parallax, such as the signing secret of a [webhook](/docs/automation/webhooks) | The agent's own commands, such as `curl` or `ssh` |
-| Can the agent read the value | No | Yes, if a command prints it |
+| Does Parallax give the agent the value | No, only the reference | Yes, in the file. It's in the conversation if a command prints it |
 | Works | Once, in this thread, within 24 hours | In this thread, for 24 hours. Then the file is deleted |
 | Where the value is | The computer's keychain | A file that only your user can read |
 

@@ -25,6 +25,8 @@ These are instructions to a model, not limits Parallax enforces. If it splits wo
 
 It doesn't see your chat with the orchestrator, the other subagents, or changes you haven't committed. If your repository needs dependencies installed in a new worktree, add a [setup script](/docs/git/setup-scripts). It doesn't run for a subagent that first has to wait for a free slot or a usage limit, so tell the orchestrator to put the install step in each task too.
 
+Only the orchestrator and you start subagents. If a subagent starts a thread, that's an ordinary thread. It isn't part of the orchestrator, it doesn't land, and it has no repository unless the subagent names one.
+
 A subagent always runs in the orchestrator's [permission mode](/docs/orchestrators/permissions), whatever the orchestrator asks for.
 
 ## What happens when one finishes

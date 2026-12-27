@@ -52,7 +52,7 @@ Memory is a set of notes that later threads can start with, such as "Use pnpm, n
 | A thread that works for an orchestrator | Read the notes for you, the repository, and the orchestrator. Its proposals go to the orchestrator |
 | An orchestrator | Read, write, and propose. You see what it wrote in your inbox |
 
-Only you can change the brief, which is an orchestrator's description of the work. How to read, edit, and approve notes is in [Memory](/docs/orchestrators/memory). There you also see how to decide on a proposal from an ordinary thread, since the list of notes is part of an orchestrator's side panel.
+The brief, an orchestrator's description of the work, is yours to write. These tools let an agent propose a change to it, but not make one. How to read, edit, and approve notes is in [Memory](/docs/orchestrators/memory). There you also see how to decide on a proposal from an ordinary thread, since the list of notes is part of an orchestrator's side panel.
 
 This is separate from the memory a provider has itself, such as `CLAUDE.md` files.
 
@@ -71,3 +71,5 @@ The thread's [access level](/docs/threads/access) limits what an agent can do wi
 | Start a thread with more freedom | Refused | Refused |
 | Fork a thread that has more freedom | Refused | Forking works only on the same computer |
 | Send a message to a thread that has more freedom | Allowed. That thread acts on the message with its own access, and the message shows which thread sent it | Refused |
+| Stop the running turn of a thread that has more freedom | Allowed. Messages that wait in that thread's queue are dropped | Allowed, with the same effect |
+| Cancel a task it delegated, if you gave that task's thread more freedom since | Refused | Refused |

@@ -11,7 +11,7 @@ Memory is a set of short notes that agents read before they work, so you don't h
 | Section | What it holds |
 | --- | --- |
 | **To review** | Proposals that wait for you to accept or dismiss |
-| **Brief** | The goal, scope, and constraints. Only you write it |
+| **Brief** | The goal, scope, and constraints. You write it. Parallax gives agents no tool that changes it |
 | **Memory** | Entries, grouped as **Preferences**, **Conventions**, **Decisions**, and **Gotchas** |
 | **Unused or stale** | Entries that may no longer hold |
 | **Documents** | Longer files the orchestrator keeps |

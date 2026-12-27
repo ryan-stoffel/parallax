@@ -28,7 +28,7 @@ The **Context** card in the Orchestrator tab lists every shared file, and clicki
 
 | File or folder | What it holds | Who writes it |
 | --- | --- | --- |
-| `brief.md` | The goal, scope, and constraints | Only you |
+| `brief.md` | The goal, scope, and constraints | You |
 | `notes.md` | The board | Parallax, from the board's items |
 | `archived.md` | Finished board items older than seven days | Parallax |
 | `memory/` | Preferences, conventions, decisions, and gotchas | You, the orchestrator, and proposals you accept |

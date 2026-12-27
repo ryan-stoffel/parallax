@@ -46,7 +46,7 @@ Parallax checks the key with the tracker, then puts it in the computer's keychai
 
 Parallax doesn't keep secrets on Windows yet, so Linear and Jira can't be connected on a Windows computer. If you also have a Mac or a Linux computer, connect them there. The app on Windows then shows those issues too.
 
-The key gives Parallax the same access as your account. Agents don't get it.
+The key gives Parallax the same access as your account. Parallax doesn't give the key to agents.
 
 ## Disconnect
 

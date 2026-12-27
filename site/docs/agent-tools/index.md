@@ -44,8 +44,8 @@ Parallax's tools mostly run without a permission request, also in a thread that 
 | Program | Parallax's tools |
 | --- | --- |
 | Claude Code and Codex | Run without asking. Parallax tells the program to allow all of them |
-| OpenCode | Follow OpenCode's own permission settings. Parallax sets rules for commands and edits by access level, but none for these tools |
-| Agents connected over ACP | Run without asking with full access. Otherwise the agent's program decides whether to ask. Parallax approves a request by itself when the program identifies it as one of the [thread tools](/docs/agent-tools/mcp-reference#threads). The rest are shown to you to answer |
+| OpenCode | Follow OpenCode's own permission settings. Parallax sets rules for commands and edits by access level, but none for these tools. With full access, Parallax approves whatever OpenCode asks, also for a tool you set to ask. Otherwise the request is shown to you |
+| Agents connected over [ACP](/docs/providers/acp-agents), such as Pi, Grok Build, Hermes Agent, and Antigravity | Run without asking with full access. Otherwise the agent's program decides whether to ask. Parallax approves a request by itself when the program identifies it as one of the [thread tools](/docs/agent-tools/mcp-reference#threads). The rest are shown to you to answer |
 | Cursor | Cursor's own program decides |
 
 These are the exceptions, where something always stops and waits for you:

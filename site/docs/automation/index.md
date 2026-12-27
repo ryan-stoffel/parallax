@@ -39,6 +39,6 @@ Automation belongs to the computer it was set up on. A small background program,
 
 ## What it can do
 
-An automated message has the same access as any message in that thread. A schedule in a thread that runs without asking will run commands without asking, with nobody watching. A thread that asks for permission still asks, and waits until you answer. See [Permissions](/docs/threads/access).
+An automated message has the same access as any message in that thread, which is the access the thread has at that moment. Only a task that starts a fresh thread for each run [saves an access of its own](/docs/automation/schedules#see-and-manage-tasks). A schedule in a thread that runs without asking will run commands without asking, with nobody watching. A thread that asks for permission still asks, and waits until you answer. See [Permissions](/docs/threads/access).
 
 Every run uses your provider account and counts toward its limits, as if you had sent the message.

@@ -72,7 +72,7 @@ A computer runs one simulator or emulator, and all threads on it share that one.
 An Android phone connected to the computer with USB debugging on also shows in the list, as **Physical device**. It doesn't count toward the one. A connected iPhone doesn't show.
 
 > [!WARNING]
-> If no simulator or emulator is running, an agent that asks for an Android device can get your connected phone, even if you didn't name it. It can then see the screen, install apps, and tap and type on it. Unplug the phone, or name the emulator you want.
+> If no simulator or emulator is running, an agent that asks for an Android device can get your connected phone, even if you didn't name it. So can an agent that names no platform, if the computer has only Android devices. It can then see the screen, install apps, and tap and type on it. Unplug the phone, or name the emulator you want.
 
 ## Permission
 

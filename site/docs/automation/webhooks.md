@@ -85,7 +85,7 @@ For GitHub:
 
 For another service, give the agent the header, the encoding, and the prefix from that service's documentation.
 
-The secret is kept in the macOS Keychain, or in the Secret Service on Linux, and the agent never sees it. Pausing the task or changing its prompt keeps the secret.
+The secret is kept in the macOS Keychain, or in the Secret Service on Linux, and Parallax doesn't give it to the agent. Pausing the task or changing its prompt keeps the secret.
 
 Some services also sign a timestamp or an id along with the body. Parallax signs only the body, so those signatures never match.
 

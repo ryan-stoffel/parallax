@@ -6,7 +6,7 @@ sources: [daemon/src/preview.rs, daemon/src/browser.rs, daemon/src/public_proxy.
 
 An agent has a browser of its own. It uses it to check the page it's building, to go through a form, or to read a site that needs a real browser. You can watch each tab live in the side panel and take it over.
 
-This is not the browser you use in the side panel. That one is yours, and agents can't see it. It's described in [Browser](/docs/threads/browser).
+This is not the browser you use in the side panel. That one is yours, and Parallax gives agents no tool for it. It's described in [Browser](/docs/threads/browser).
 
 ## Ask for it
 
@@ -47,7 +47,7 @@ The agent's tab opens in the side panel. A label on the page says who is driving
 While you have the tab, the agent can't click or type in it, but it can still read the page and take screenshots. It can also go on in another tab.
 
 > [!WARNING]
-> Don't type anything in an agent's tab that the agent shouldn't see. That includes signing in with your own account. If the agent has to test something behind a sign-in, give it a test account that holds nothing real. For anything that needs your own account, use [your own browser](/docs/threads/browser) in the side panel, which agents can't see.
+> Don't type anything in an agent's tab that the agent shouldn't see. That includes signing in with your own account. If the agent has to test something behind a sign-in, give it a test account that holds nothing real. For anything that needs your own account, use [your own browser](/docs/threads/browser) in the side panel. Parallax gives agents no tool that reaches it. An agent with full access can still run any command as you, so use full access only where that's acceptable.
 
 ## What the browser can reach
 

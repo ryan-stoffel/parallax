@@ -17,11 +17,11 @@ Every thread and orchestrator is offered the tools up to and including [Computer
 | `thread_list` | Lists the threads on the computer, newest first, with their state, model, repository, and branch |
 | `thread_read` | Reads a thread's conversation, about 64 KiB at a time |
 | `thread_search` | Finds threads by the text of their messages and answers. 20 results unless it asks for more, at most 100 |
-| `thread_launch` | Starts a child thread, in a new worktree unless it says otherwise |
+| `thread_launch` | Starts a child thread. If there's a repository, it gets a new worktree unless the agent says otherwise |
 | `thread_fork` | Copies a thread up to one of its finished turns |
 | `thread_send` | Sends a thread a message, after its current turn or into it |
 | `thread_wait` | Waits until a thread is idle. 5 minutes unless it asks for more, at most 30 |
-| `thread_interrupt` | Stops a thread's running turn |
+| `thread_interrupt` | Stops a thread's running turn and drops the messages that wait in its queue |
 | `thread_update` | Renames a thread, archives it or brings it back, or marks it settled |
 | `linked_computers` | Lists your computers, whether each is online, and whether it takes work now |
 
@@ -38,7 +38,7 @@ Every thread and orchestrator is offered the tools up to and including [Computer
 | `create_threads` | Starts 1 to 20 separate threads in the same worktree. Only for when you ask for that |
 | `thread_merge_back` | Brings what was said in a fork or child back to the thread it came from |
 
-In an orchestrator, `create_threads` is refused, and so is `delegate_task` without another computer. This goes for the orchestrator and its subagents. They start threads with `thread_launch` instead, which an orchestrator can't use for another computer.
+In an orchestrator, `create_threads` is refused, and so is `delegate_task` without another computer. This goes for the orchestrator and its subagents. The orchestrator starts subagents with `thread_launch` instead, and can't use it for another computer. When a subagent uses `thread_launch`, it starts an ordinary thread, which isn't part of the orchestrator and doesn't land. That thread has no repository unless the subagent names one.
 
 See [Delegate work](/docs/automation/delegation).
 

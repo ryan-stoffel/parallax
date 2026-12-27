@@ -63,7 +63,7 @@ Parallax cuts the integration branch, where the work comes together, from your r
 An orchestrator reads instructions from these places:
 
 - Your repository's own files, such as `AGENTS.md` and `CLAUDE.md`.
-- The **Brief** in its Knowledge tab, which only you write. See [Memory](/docs/orchestrators/memory#the-brief).
+- The **Brief** in its Knowledge tab, which you write. See [Memory](/docs/orchestrators/memory#the-brief).
 - What it and you have saved to [memory](/docs/orchestrators/memory).
 - The instructions of the [Project](/docs/orchestrators/projects) it's in, if it's in one.
 

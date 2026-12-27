@@ -41,7 +41,7 @@ There's no cron syntax, no "first Monday of the month", and no task that runs on
 | Set up | Each run |
 | --- | --- |
 | In a thread (the default) | Posts into that same thread, so the agent keeps the conversation's context |
-| In a thread, with a fresh thread for each run | Starts a new thread with the same repository, model, effort, and access |
+| In a thread, with a fresh thread for each run | Starts a new thread with the repository, model, effort, and access that the first thread had when you set this up |
 | In an orchestrator | Goes to the orchestrator, whichever session it's on. If you archived the orchestrator, the run brings it back into the list |
 
 To get a fresh thread for each run, say so:
@@ -98,7 +98,12 @@ You can:
 - **Run now**, also while it's paused. The next run of an interval then moves to one interval from now. Webhook tasks have no such button.
 - **Delete** a task. This happens at once, without a confirmation.
 
-You can't change a prompt or a time in Settings. Ask an agent instead, for example "change the 9:00 schedule to 8:30". Agents can list, change, pause, run, and delete every scheduled task on the computer, not only those of their own thread. A task keeps the access it was created with when an agent changes its prompt or time.
+You can't change a prompt or a time in Settings. Ask an agent instead, for example "change the 9:00 schedule to 8:30". Agents can list, change, pause, run, and delete every scheduled task on the computer, not only those of their own thread.
+
+Changing a prompt or a time doesn't change a task's access:
+
+- A task in a thread or an orchestrator saves no access of its own. Each run uses the access that the thread or orchestrator has at that moment. If you give the thread full access later, its schedules run with full access too.
+- A task that starts a fresh thread for each run uses the access that was saved when it was set up.
 
 ## Missed runs
 
