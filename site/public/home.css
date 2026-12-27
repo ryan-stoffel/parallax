@@ -1,280 +1,8 @@
-/* The home page. It is dark in both color schemes; the other pages use site.css. src/ draws the
-   models on one canvas, `.stage`, over the sections' backgrounds and under their text, and adds
-   `live` to <html> while it does. Without that, each `.still` shows a picture of the same model. */
-@font-face {
-  font-family: "Sora";
-  font-weight: 500;
-  font-display: swap;
-  src: url("/sora-500.ttf") format("truetype");
-}
-
+/* The home page's own. site.css, which every page has, comes before it. src/ draws the models on one
+   canvas, `.stage`, over the sections' backgrounds and under their text, and adds `live` to <html>
+   while it does. Without that, each `.still` shows a picture of the same model. */
 :root {
   --tall: clamp(420px, min(100svh - 17.5rem, 52vw), 860px); /* the laptop's picture */
-  color-scheme: dark;
-  --ink: #fafafa;
-  --soft: #babcc2;
-  --dim: #8f929b;
-  --line: rgba(228, 235, 255, 0.1);
-  --cobalt: #2b5cff;
-  --coral: #ff4a1f;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Roboto, "Helvetica Neue", sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --edge: max(1.25rem, calc((100vw - 1260px) / 2));
-}
-
-* {
-  box-sizing: border-box;
-}
-
-html {
-  overflow-x: clip;
-  background: #000;
-  scroll-behavior: smooth;
-}
-
-body {
-  position: relative;
-  margin: 0;
-  /* The canvas reaches past the screen, and must not add to the page under its foot. */
-  overflow: clip;
-  background: #000;
-  color: var(--ink);
-  font: 16px/1.5 var(--sans);
-  -webkit-font-smoothing: antialiased;
-  -webkit-text-size-adjust: 100%;
-}
-
-h1,
-h2,
-h3,
-p,
-ul {
-  margin: 0;
-  padding: 0;
-}
-
-ul {
-  list-style: none;
-}
-
-img,
-svg,
-canvas {
-  display: block;
-}
-
-img {
-  height: auto;
-}
-
-a {
-  color: inherit;
-}
-
-:focus-visible {
-  outline: 2px solid #8fabff;
-  outline-offset: 4px;
-  border-radius: 8px;
-}
-
-h1,
-h2 {
-  font-weight: 540;
-  letter-spacing: -0.042em;
-  text-wrap: balance;
-}
-
-h1 {
-  font-size: clamp(2.5rem, 5.4vw, 4.5rem);
-  line-height: 1.06;
-}
-
-h2 {
-  font-size: clamp(2.125rem, 4vw, 3.5rem);
-  line-height: 1.08;
-}
-
-h1 > span,
-h2 > span:not(.line) {
-  display: block;
-  padding-bottom: 0.08em;
-  background: linear-gradient(180deg, #c9cad0, #8d8f97);
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-}
-
-.sprites,
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: clip;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.skip {
-  position: absolute;
-  top: -4rem;
-  left: 1rem;
-  z-index: 20;
-  padding: 0.5rem 1rem;
-  border-radius: 999px;
-  background: #fff;
-  color: #000;
-}
-
-.skip:focus {
-  top: 1rem;
-}
-
-.i {
-  flex: none;
-  width: 1em;
-  height: 1em;
-  fill: currentColor;
-}
-
-.sub {
-  max-width: 40rem;
-  color: var(--soft);
-  font-size: clamp(1.0625rem, 1.5vw, 1.3125rem);
-  letter-spacing: -0.01em;
-  text-wrap: balance;
-}
-
-.small {
-  color: var(--dim);
-  font-size: 0.875rem;
-}
-
-/* Buttons are made like the keys: a lit cap over a darker side, which lifts under the pointer and
-   goes down when pressed. The link itself stays put, so its edge doesn't slip from under the pointer. */
-.pill {
-  --rise: 4px;
-  display: inline-block;
-  border-radius: 999px;
-  background: var(--side);
-  box-shadow: 0 0 0 1px var(--rim), 0 14px 26px -8px rgba(0, 0, 0, 0.7), 0 6px 44px var(--glow);
-  font-size: 1.0625rem;
-  font-weight: 590;
-  letter-spacing: -0.014em;
-  line-height: 1.2;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: box-shadow 0.35s;
-  -webkit-tap-highlight-color: transparent;
-}
-
-button.pill {
-  padding: 0;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.pill > span {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.65rem;
-  min-height: 3.25rem;
-  padding: 0 1.75rem;
-  overflow: clip;
-  border-radius: inherit;
-  background: var(--face);
-  box-shadow: 0 1px 0 var(--lit) inset, 0 0 0 1px var(--edge-light) inset, 0 -10px 16px -10px var(--low) inset;
-  transform: translateY(calc(var(--rise) * -1));
-  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1), filter 0.25s;
-}
-
-/* A band of light that crosses the cap as the pointer comes onto it. */
-.pill > span::after {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 46%;
-  background: linear-gradient(100deg, transparent, var(--sheen) 50%, transparent);
-  content: "";
-  transform: translateX(-130%) skewX(-18deg);
-}
-
-.pill:has(.i) > span {
-  padding-left: 1.5rem;
-}
-
-.pill .i {
-  width: 1.2em;
-  height: 1.2em;
-  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1);
-}
-
-.pill:focus-visible {
-  outline: 3px solid #dbe4ff;
-  outline-offset: 5px;
-  border-radius: 999px;
-}
-
-.pill:is(:hover, :focus-visible) {
-  box-shadow: 0 0 0 1px var(--rim), 0 20px 30px -8px rgba(0, 0, 0, 0.75), 0 8px 64px 4px var(--glow);
-}
-
-.pill:is(:hover, :focus-visible) > span {
-  --rise: 7px;
-  filter: brightness(var(--lift, 1.08));
-}
-
-.pill:is(:hover, :focus-visible) > span::after {
-  transform: translateX(320%) skewX(-18deg);
-  transition: transform 0.85s cubic-bezier(0.3, 0.1, 0.2, 1);
-}
-
-.pill:is(:hover, :focus-visible) .down {
-  transform: translateY(2px);
-}
-
-.pill:active > span {
-  --rise: 0px;
-  filter: brightness(0.94);
-  transition-duration: 0.07s;
-}
-
-.white {
-  --face: radial-gradient(80% 90% at 50% 0, #fff, transparent), linear-gradient(180deg, #fbfcff, #ccd5ef);
-  --side: linear-gradient(180deg, #97a5d6, #46558f);
-  --lit: #fff;
-  --edge-light: rgba(255, 255, 255, 0.55);
-  --low: rgba(52, 84, 210, 0.42);
-  --rim: rgba(6, 12, 46, 0.55);
-  --glow: rgba(98, 138, 255, 0.6);
-  --sheen: rgba(110, 146, 255, 0.42);
-  --lift: 1.03;
-  color: #0a0f24;
-}
-
-.blue {
-  --face: radial-gradient(80% 90% at 50% 0, rgba(150, 180, 255, 0.55), transparent), linear-gradient(180deg, #4a74ff, #1d45e2);
-  --side: linear-gradient(180deg, #1735ae, #0a1a66);
-  --lit: rgba(214, 226, 255, 0.85);
-  --edge-light: rgba(255, 255, 255, 0.16);
-  --low: rgba(6, 16, 92, 0.65);
-  --rim: rgba(2, 6, 32, 0.6);
-  --glow: rgba(43, 92, 255, 0.6);
-  --sheen: rgba(214, 226, 255, 0.45);
-}
-
-.dark {
-  --face: radial-gradient(80% 90% at 50% 0, rgba(130, 150, 210, 0.22), transparent), linear-gradient(180deg, #2a2f40, #171a25);
-  --side: linear-gradient(180deg, #0d0f17, #05060a);
-  --lit: rgba(214, 224, 255, 0.4);
-  --edge-light: rgba(214, 224, 255, 0.1);
-  --low: rgba(0, 0, 0, 0.5);
-  --rim: rgba(160, 178, 235, 0.22);
-  --glow: rgba(43, 92, 255, 0.2);
-  --sheen: rgba(190, 206, 255, 0.24);
-  --lift: 1.2;
 }
 
 /* The systems it runs on. */
@@ -350,49 +78,6 @@ button.pill {
   opacity: 1;
   transform: translate(-50%, 0);
   visibility: visible;
-}
-
-/* Header */
-
-.top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem 2rem;
-  position: relative;
-  z-index: 3;
-  height: 4.5rem;
-  padding: 0 var(--edge);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  font: 500 1.1875rem "Sora", var(--sans);
-  letter-spacing: -0.01em;
-  text-decoration: none;
-}
-
-.top nav {
-  display: flex;
-  gap: 0.25rem 1.6rem;
-  color: var(--soft);
-  font-size: 0.9375rem;
-}
-
-.top nav a {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.5rem 0;
-  text-decoration: none;
-  transition: color 0.2s;
-}
-
-.top nav a:hover,
-.end nav a:hover {
-  color: #fff;
 }
 
 /* Hero. It fills the screen, and its light fades into the page with no edge. */
@@ -1432,54 +1117,13 @@ button.pill {
   margin: 2.25rem 0 1.1rem;
 }
 
-/* Footer. Its keys rise from the page's last line, right under the words. */
+/* The footer's keys rise from the page's last line, right under the words. */
 
 .end {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  justify-content: space-between;
-  gap: 2.5rem;
-  overflow: clip;
   /* The room the keys take. A key is as wide as src/keys.js makes it: `--key`. */
   --key: max(min(135px, 16.4vw), 9.1vw);
 
-  padding: 1.75rem var(--edge) calc(var(--key) * 1.44);
-  background: #000;
-}
-
-.end > :not(.board-keys) {
-  position: relative;
-  z-index: 2;
-}
-
-.about p {
-  max-width: 21rem;
-  margin-top: 0.75rem;
-  color: #a3a7b2;
-  font-size: 0.875rem;
-}
-
-.end nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2rem clamp(2rem, 5vw, 5rem);
-  color: #a3a7b2;
-  font-size: 0.9375rem;
-}
-
-.end nav h3 {
-  margin-bottom: 0.4rem;
-  color: var(--ink);
-  font-size: 0.9375rem;
-  font-weight: 560;
-}
-
-.end nav a {
-  display: block;
-  padding: 0.22rem 0;
-  text-decoration: none;
+  padding-bottom: calc(var(--key) * 1.44);
 }
 
 .board-keys {
@@ -1985,10 +1629,6 @@ button.pill {
 }
 
 @media (max-width: 760px) {
-  .top nav a:not(:last-child) {
-    display: none;
-  }
-
   .hero {
     min-height: 0;
     padding-top: 2.75rem;
@@ -2144,10 +1784,6 @@ button.pill {
   .sky {
     padding-top: 11rem;
   }
-
-  .end {
-    gap: 2rem;
-  }
 }
 
 /* Where the words leave no room beside them, they step back while the keys make the mark. */
@@ -2164,24 +1800,5 @@ button.pill {
 @media (max-width: 420px) {
   .wall {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 380px) {
-  h1 {
-    font-size: 2.3rem;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
   }
 }

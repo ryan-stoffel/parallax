@@ -1,4 +1,4 @@
-// The site's only code on Cloudflare: /download and what is under it. Everything else is a file in
+// /download and what is under it. counts.js has the site's other code on Cloudflare, and the rest is in
 // public/. A download link finds the newest nightly on GitHub that has a file for the system asked
 // for, and sends the browser there. It writes no logs, stores nothing about the visitor, and uses the
 // request only to pick from the fixed list below: no part of it goes into a URL.

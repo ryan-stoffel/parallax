@@ -1,19 +1,37 @@
-// Bundles src/ into the two scripts the site serves: home.js, which decides whether to draw, and
-// stage.js, which holds three.js and the scenes. `node build.mjs` writes them, and the tests build
-// them again to catch a bundle that is out of date. esbuild is the one wrangler brings.
-import { readFileSync, writeFileSync } from "node:fs";
+// Writes what public/ has that nobody types: the scripts from src/, and in each page the parts all pages
+// share (parts.mjs). The scripts are site.js, which every page runs, home.js, which decides whether the
+// home page draws, and stage.js, which holds three.js and the scenes. `node build.mjs` writes them, and
+// the tests build them again to catch one that is out of date. esbuild is the one wrangler brings.
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { footer, head, header } from "./parts.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { build } = createRequire(createRequire(import.meta.url).resolve("wrangler/package.json"))("esbuild");
 const LICENSE = "/*! three.js, MIT license. Its notice is at /licenses.txt */";
 
+/** A page of public/ with the shared parts put in it. */
+function whole(name) {
+  const path = name === "index.html" ? "/" : name === "404.html" ? undefined : `/${name.slice(0, -5)}`;
+  const parts = { head, header: header(path), footer: footer(path) };
+  return Object.entries(parts).reduce(
+    (html, [part, text]) => {
+      const [start, end] = [`<!--${part}-->`, `<!--/${part}-->`];
+      const [from, to] = [html.indexOf(start), html.indexOf(end)];
+      if (from < 0 || to < from) throw new Error(`${name} has no place for the ${part}: ${start}${end}`);
+      return html.slice(0, from + start.length) + text + html.slice(to);
+    },
+    readFileSync(join(here, "public", name), "utf8"),
+  );
+}
+
 /** What each file in public/ should hold. */
 export async function bundle() {
   const out = {};
-  for (const name of ["home", "stage"]) {
+  for (const name of readdirSync(join(here, "public"))) if (name.endsWith(".html")) out[name] = whole(name);
+  for (const name of ["site", "home", "stage"]) {
     const { outputFiles } = await build({
       absWorkingDir: here,
       entryPoints: [`src/${name}.js`],

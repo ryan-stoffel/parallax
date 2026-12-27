@@ -179,10 +179,10 @@ test("no part of a request reaches GitHub, and an unlisted path is a page's", as
   assert.equal(post.status, 405);
 });
 
-test("the script runs for the download links, keeps no logs, and needs no secret", () => {
+test("the script runs for the download links and the counts, keeps no logs, and needs no secret", () => {
   const config = readFileSync(join(site, "wrangler.toml"), "utf8");
   assert.match(config, /^main = "worker\/index\.js"$/m);
-  assert.match(config, /^run_worker_first = \["\/download", "\/download\/\*"\]$/m);
+  assert.match(config, /^run_worker_first = \["\/download", "\/download\/\*", "\/counts"\]$/m);
   assert.match(config, /^\[observability\]\nenabled = false$/m);
   assert.equal(config.match(/enabled = /g).length, 1);
   assert.doesNotMatch(config, /^\[vars|kv_namespaces|d1_databases|r2_buckets|durable_objects|analytics_engine|tail_consumers|logpush/m);

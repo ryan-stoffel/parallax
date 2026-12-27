@@ -5,8 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Parallax: run coding agents on computers you own</title>
     <meta name="description" content="Parallax runs coding agents on your own computers and lets you reach them from your desktop and your phone. Open source, for macOS, Windows, and Linux.">
-    <meta name="theme-color" content="#000000">
+    <!--head--><meta name="theme-color" content="#000000">
     <link rel="icon" href="/mark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/site.css">
+    <script type="module" src="/site.js"></script><!--/head-->
     <link rel="stylesheet" href="/home.css">
     <script type="module" src="/home.js"></script>
   </head>
@@ -32,18 +34,18 @@
       <symbol id="merge" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M7 2.5a3.5 3.5 0 0 1 1.7 6.5c1 2.4 3.2 3.9 6 4.2a3.5 3.5 0 1 1 0 2.5c-2.600-.2-4.800-1.2-6.4-3v2.5a3.5 3.5 0 1 1-2.6 0V9.2A3.5 3.5 0 0 1 7 2.5z"/></symbol>
     </svg>
 
-    <a class="skip" href="#main">Skip to content</a>
+    <!--header--><a class="skip" href="#main">Skip to content</a>
 
     <header class="top">
       <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
-      <nav aria-label="Main">
-        <a href="#agents">Agents</a>
-        <a href="#phone">Phone</a>
-        <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/guide.md">Guide</a>
+      <nav id="menu" aria-label="Main" popover>
+        <a href="/docs">Docs</a>
         <a href="/support">Support</a>
-        <a href="https://github.com/ryan-stoffel/parallax"><svg class="i"><use href="#github"/></svg>GitHub</a>
+        <a href="/privacy">Privacy</a>
       </nav>
-    </header>
+      <a class="pill dark github" href="https://github.com/ryan-stoffel/parallax"><span><svg class="i mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z"/></svg><span class="name">GitHub</span><span class="sr" data-counts></span><span class="tally" aria-hidden="true" hidden><span data-count="stars"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.0 1.2L14.9 8.6L22.8 9.1L16.8 14.1L18.7 21.8L12.0 17.6L5.3 21.8L7.2 14.1L1.2 9.1L9.1 8.6z"/></svg><span class="flaps"></span></span><span data-count="forks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v1.5c0 3 2 4 6 4s6-1 6-4V7M12 12.5V18" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="6" cy="4.7" r="3.3"/><circle cx="18" cy="4.7" r="3.3"/><circle cx="12" cy="19.3" r="3.3"/></svg><span class="flaps"></span></span></span></span></a>
+      <button class="pill dark menu" type="button" popovertarget="menu" aria-label="Menu"><span><i></i><i></i></span></button>
+    </header><!--/header-->
 
     <main id="main">
       <section class="hero">
@@ -223,7 +225,7 @@
       </section>
     </main>
 
-    <footer class="end">
+    <!--footer--><footer class="end">
       <div class="about">
         <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
         <p>Open source under Apache 2.0.</p>
@@ -238,6 +240,7 @@
           <a href="/licenses.txt">Licenses</a>
         </div>
         <div><h3>Help</h3>
+          <a href="/docs">Docs</a>
           <a href="/support">Support</a>
           <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/guide.md">Connect guide</a>
           <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/troubleshooting.md">Troubleshooting</a>
@@ -254,7 +257,7 @@
         <span class="key" data-key="x"></span>
         <span class="key" data-key="enter"></span>
       </div>
-    </footer>
+    </footer><!--/footer-->
 
     <section class="got" id="got" role="status" tabindex="-1" hidden>
       <span class="cap"><svg><use href="#down"/></svg></span>
