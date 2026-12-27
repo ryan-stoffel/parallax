@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt as _, StreamExt as _};
 use parallax_protocol::methods::{
     AccessApprove, AccessDeny, AccessMerge, AccessSetupCode, HostSettingsSet,
@@ -413,6 +415,67 @@ async fn refused_on_a_hosted_stream(method: &str, path: &str) {
         not_found,
         "{method} {path}"
     );
+    server.stop().await;
+}
+
+/// Opens `count` connections to `route` that send nothing, so plxd holds each in its handshake.
+async fn idle(route: &str, count: usize) -> Vec<TcpStream> {
+    let mut idle = Vec::new();
+    for _ in 0..count {
+        idle.push(TcpStream::connect(route).await.unwrap());
+    }
+    idle
+}
+
+/// Whether the other end closes `tcp`, which nothing is sent on, within `limit`.
+async fn closes(tcp: &mut TcpStream, limit: Duration) -> bool {
+    timeout(limit, tcp.read(&mut [0])).await.is_ok()
+}
+
+/// Every device that reconnects at once comes from loopback, which counted as one address with 6
+/// slots, so plxd closed the rest (PLX-1939).
+#[tokio::test]
+async fn a_burst_of_the_users_own_relay_streams_all_get_in() {
+    let issuer = clerk().await;
+    let (dir, web) = (temp_dir(), temp_dir());
+    let (relay, server, _client, _, _) = hosted_host(dir.path(), web.path(), &issuer, true).await;
+    let own = relay.route(json!({})).await;
+    let mut burst = idle(&own, 10).await;
+    let descriptor = answer(&own, "GET", "/.well-known/parallax").await;
+    assert_eq!(descriptor, (200, None));
+    for stream in &mut burst {
+        assert!(!closes(stream, Duration::from_millis(50)).await);
+    }
+    server.stop().await;
+}
+
+/// A stream the relay marks as the hosted client's or a guest's still counts toward one address's
+/// slots, and can't take the user's own.
+#[tokio::test]
+async fn marked_relay_streams_still_share_six_slots() {
+    let issuer = clerk().await;
+    let (dir, web) = (temp_dir(), temp_dir());
+    let (relay, server, _client, _, _) = hosted_host(dir.path(), web.path(), &issuer, true).await;
+    let own = relay.route(json!({})).await;
+    let hosted = relay.route(json!({ "client": "hosted" })).await;
+    let mut burst = idle(&hosted, 10).await;
+    let mut ends: FuturesUnordered<_> = burst
+        .iter_mut()
+        // Under `REQUEST_TIMEOUT`, when plxd closes an idle handshake anyway.
+        .map(|stream| closes(stream, Duration::from_secs(8)))
+        .collect();
+    for _ in 0..4 {
+        assert_eq!(ends.next().await, Some(true));
+    }
+    let descriptor = answer(&own, "GET", "/.well-known/parallax").await;
+    assert_eq!(descriptor, (200, None));
+    let more = timeout(Duration::from_millis(500), ends.next()).await;
+    assert_ne!(
+        more,
+        Ok(Some(true)),
+        "plxd closed more than the four over the limit"
+    );
+    drop(ends);
     server.stop().await;
 }
 
