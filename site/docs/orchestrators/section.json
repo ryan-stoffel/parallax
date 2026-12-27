@@ -1,0 +1,20 @@
+{
+  "title": "Orchestrators",
+  "summary": "One chat that plans the work, hands it to other threads, and checks what comes back.",
+  "pages": [
+    "index",
+    "start",
+    "subagents",
+    "models-and-accounts",
+    "permissions",
+    "questions",
+    "inbox",
+    "board-and-context",
+    "memory",
+    "landing",
+    "computers",
+    "stop-and-recover",
+    "settings",
+    "projects"
+  ]
+}

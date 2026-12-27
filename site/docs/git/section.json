@@ -1,0 +1,5 @@
+{
+  "title": "Git and pull requests",
+  "summary": "Connect GitHub, work in worktrees, open and merge pull requests, and bring in your issues.",
+  "pages": ["index", "github", "worktrees", "setup-scripts", "actions", "commit-and-push", "pull-requests", "review", "merge", "checks", "guides", "media", "pull-requests-page", "issue-trackers", "issues"]
+}
