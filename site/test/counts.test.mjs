@@ -78,6 +78,23 @@ test("when GitHub gives none, the last counts stand in, and GitHub is asked agai
   assert.deepEqual(await said(github), { stars: 5, forks: 1 });
 });
 
+test("when GitHub is slow, the last counts are sent meanwhile, and its answer is kept for the next one who asks", async () => {
+  const github = world({ api: json(4, 1) });
+  await said(github);
+  github.pass(121);
+  let answer;
+  const get = () => new Promise((done) => (answer = () => done(new Response(json(5, 1)))));
+  const reply = await answerCounts(new Request("https://parallax.codes/counts"), { ...github, get });
+  assert.deepEqual(await reply.json(), { stars: 4, forks: 1 });
+  answer();
+  for (let seen = -1; seen !== github.waits.length; ) {
+    seen = github.waits.length; // what is waited for can add more
+    await Promise.all(github.waits);
+  }
+  assert.deepEqual(await said(github), { stars: 5, forks: 1 });
+  assert.deepEqual(sites(github), ["api"], "and GitHub isn't asked again for it");
+});
+
 test("with none ever known it says nothing, and makes nothing up", async () => {
   for (const page of [503, 404, "<html>Unicorn!</html>", inPage("", 1), inPage(4, "null"), new Error("down")]) {
     const github = world({ api: 403, page });

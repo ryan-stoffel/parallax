@@ -1,7 +1,8 @@
-# Sent with every file. The pages load only the site's own: `site.js`, which every page runs, and the
-# home page's `home.js`, with the `stage.js` it brings in. So nothing here allows another origin, an
-# inline script, `eval`, or WebAssembly. `connect-src 'self'` is for the counts that `site.js` fetches
-# from `/counts` and the models that `stage.js` fetches from `/models`, and it can reach nothing else.
+# Sent with every file. The pages load only the site's own: `site.js`, which every page runs, the
+# long pages' `read.js`, and the home page's `home.js`, with the `stage.js` it brings in. So nothing
+# here allows another origin, an inline script, `eval`, or WebAssembly. `connect-src 'self'` is for the
+# counts that `site.js` fetches from `/counts` and the models that `stage.js` fetches from `/models`,
+# and it can reach nothing else.
 /*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Strict-Transport-Security: max-age=63072000

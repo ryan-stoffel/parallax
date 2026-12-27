@@ -1,7 +1,7 @@
 // What the site promises of its own pages: no script but the site's own files, nothing loaded from
 // another origin, nothing collected, and every local link and file resolves. `node --test`.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,21 +16,21 @@ const pages = files.filter((name) => name.endsWith(".html"));
 const scripts = files.filter((name) => /\.m?js$/.test(name));
 const read = (name) => readFileSync(join(pub, name), "utf8");
 
-/** The documentation, which its own build adds (PLX-1948). Take it out of here once public/docs exists. */
-const BUILT = new Set(["/docs"]);
+/** The documentation's pages that others link to, which its own build adds (PLX-1948). Take them out of here once public/docs exists. */
+const BUILT = new Set(["/docs", "/docs/start/install", "/docs/computers/connect", "/docs/help", "/docs/help/connect"]);
 
 /** Whether the site serves `path`, as `html_handling` resolves it: `/privacy` is `privacy.html`. The Worker answers a download. */
 const served = (path) => path === "/" || path === "/counts" || BUILT.has(path) || Object.keys(FILES).some((system) => path === `/download/${system}`) || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
 
 test("the store pages exist", () => {
-  for (const name of ["privacy.html", "support.html", "delete-account.html", "404.html", "index.html"])
+  for (const name of ["privacy.html", "support.html", "delete-account.html", "404.html", "index.html", "download.html", "licenses.html"])
     assert.ok(pages.includes(name), name);
 });
 
-test("a page runs site.js, the home page home.js too, and none is inline", () => {
+test("a page runs site.js, the home page home.js too, a long page read.js, and none is inline", () => {
   for (const name of pages) {
     let html = read(name);
-    for (const file of name === "index.html" ? ["site", "home"] : ["site"]) {
+    for (const file of ["site", ...(name === "index.html" ? ["home"] : []), ...(html.includes('class="contents"') ? ["read"] : [])]) {
       const script = `<script type="module" src="/${file}.js"></script>`;
       assert.ok(html.includes(script), `${name} runs ${script}`);
       html = html.replace(script, "");
@@ -40,7 +40,7 @@ test("a page runs site.js, the home page home.js too, and none is inline", () =>
 });
 
 test("the scripts are what src/ builds, and each page has the shared parts as they are now", async () => {
-  assert.deepEqual(scripts.sort(), ["home.js", "site.js", "stage.js"]);
+  assert.deepEqual(scripts.sort(), ["home.js", "read.js", "site.js", "stage.js"]);
   for (const [name, text] of Object.entries(await bundle()))
     assert.ok(read(name) === text, `public/${name} is out of date: run pnpm build`);
 });
@@ -146,6 +146,45 @@ test("every model and screen the page asks for is there, and no other", () => {
   for (const [name] of stage.matchAll(/\b(?:laptop|phone)-[a-z-]+(?=["'`])/g))
     if (name !== "phone-screen") assert.ok(served(`/screens/${name}.avif`), name); // the name of a part of the phone's model
   for (const file of readdirSync(join(pub, "art"))) assert.ok(page.includes(`/art/${file}`), `nothing shows ${file}`);
+});
+
+test("each reading page has a picture of its own at its head, and no 3D", () => {
+  const seen = pages.filter((name) => name !== "index.html").map((name) => {
+    const [, picture] = /<img class="piece[^"]*" src="\/pieces\/([^"]+)"/.exec(read(name)) ?? [];
+    assert.ok(picture, name);
+    assert.doesNotMatch(read(name), /stage\.js|home\.js|\/models\//, name);
+    return picture;
+  });
+  assert.deepEqual(seen.sort(), readdirSync(join(pub, "pieces")).sort());
+  for (const picture of seen) assert.ok(statSync(join(pub, "pieces", picture)).size < 40_000, `${picture} is small`);
+});
+
+test("a long page lists its own sections, and the list needs no script", () => {
+  for (const name of ["privacy.html", "delete-account.html"]) {
+    const [nav] = /<nav class="contents".*?<\/nav>/s.exec(read(name));
+    const listed = [...nav.matchAll(/<a href="#([^"]+)">(.*?)<\/a>/g)].map(([, id, title]) => `<h2 id="${id}">${title}</h2>`);
+    assert.deepEqual(listed, read(name).match(/<h2 id=.*?<\/h2>/g), name);
+    assert.match(nav, /<details>\s*<summary>/, "the browser opens it on a phone");
+  }
+});
+
+test("the contents list marks the section being read", async () => {
+  const { reading } = await import("../src/read.js");
+  assert.equal(reading([500, 900, 1400], false), 0, "above the first");
+  assert.equal(reading([-300, 32, 180], false), 1, "a short section that a link led to, not the next one");
+  assert.equal(reading([-900, -400, 300], false), 1);
+  assert.equal(reading([-900, 300, 600], true), 2, "the page's end");
+  assert.equal(reading([-900, 300, 600], true, 1), 1, "at the end, the one asked for");
+  assert.equal(reading([-900, 300, 600], true, 0), 2, "unless it is long gone");
+});
+
+test("the addresses that the stores, the phone app, and other pages link to are still there", () => {
+  const ids = {
+    "privacy.html": "who yours account relay relay-stores logs push phone desktop browser browser-trust browser-storage guests browser-cloudflare other use processors retention delete security children rights gdpr ccpa changes contact",
+    "support.html": "guides problem contact account security",
+    "delete-account.html": "phone desktop web deleted kept",
+  };
+  for (const [name, list] of Object.entries(ids)) for (const id of list.split(" ")) assert.ok(read(name).includes(` id="${id}"`), `${name}#${id}`);
 });
 
 test("the header has Docs, Support, Privacy, and GitHub, marks where you are, and works without script", () => {

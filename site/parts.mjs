@@ -44,8 +44,8 @@ export const header = (path) => `<a class="skip" href="#main">Skip to content</a
     </header>`;
 
 const COLUMNS = [
-  ["Get it", [["/download", "Download"], [`${REPO}/releases`, "All releases"], [REPO, "Source"], ["/licenses.txt", "Licenses"]]],
-  ["Help", [["/docs", "Docs"], ["/support", "Support"], [`${REPO}/blob/develop/docs/connect/guide.md`, "Connect guide"], [`${REPO}/blob/develop/docs/connect/troubleshooting.md`, "Troubleshooting"]]],
+  ["Get it", [["/download", "Download"], [`${REPO}/releases`, "All releases"], [REPO, "Source"], ["/licenses", "Licenses"]]],
+  ["Help", [["/docs", "Docs"], ["/support", "Support"], ["/docs/computers/connect", "Connect guide"], ["/docs/help/connect", "Troubleshooting"]]],
   ["Your data", [["/privacy", "Privacy"], ["/delete-account", "Delete account"]]],
 ];
 

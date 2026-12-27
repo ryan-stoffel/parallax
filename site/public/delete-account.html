@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/site.css">
     <script type="module" src="/site.js"></script><!--/head-->
     <link rel="stylesheet" href="/read.css">
+    <script type="module" src="/read.js"></script>
   </head>
   <body>
     <!--header--><a class="skip" href="#main">Skip to content</a>
@@ -26,46 +27,73 @@
     </header><!--/header-->
 
     <main id="main">
-      <h1>Delete your account</h1>
-      <p class="lead">
-        You can delete your Parallax account yourself, at any time, from the phone app, the desktop app, or the web.
-        The account is deleted at once, and that can't be undone. What Parallax Connect keeps for it is deleted when
-        Clerk, our sign-in provider, tells it, with retries for about a day if that fails.
-        <a href="#deleted">What is deleted</a> has the details.
-      </p>
+      <div class="masthead">
+        <div>
+          <h1>Delete your account</h1>
+          <p class="lead">
+            You can delete your Parallax account yourself, at any time, from the phone app, the desktop app, or the web.
+            The account is deleted at once, and that can't be undone. What Parallax Connect keeps for it is deleted when
+            Clerk, our sign-in provider, tells it, with retries for about a day if that fails.
+            <a href="#deleted">What is deleted</a> has the details.
+          </p>
+        </div>
+        <img class="piece wide" src="/pieces/delete-account.webp" alt="" width="880" height="640">
+      </div>
 
-      <h2 id="phone">From the phone app</h2>
-      <ol>
-        <li>Open Settings and tap your name at the top.</li>
-        <li>Under Security, tap Delete next to Delete account, then Continue.</li>
-        <li>On the account page that opens, choose Delete account and confirm by typing <code>Delete account</code>.</li>
-      </ol>
-      <p>The app signs out and says your account was deleted.</p>
+      <div class="doc">
+        <!--contents--><nav class="contents" aria-label="On this page">
+          <details>
+            <summary>On this page</summary>
+            <ul>
+              <li><a href="#phone">From the phone app</a></li>
+              <li><a href="#desktop">From the desktop app</a></li>
+              <li><a href="#web">From the web, without the app</a></li>
+              <li><a href="#deleted">What is deleted</a></li>
+              <li><a href="#kept">What is kept</a></li>
+            </ul>
+          </details>
+        </nav><!--/contents-->
+        <article class="text">
+      <section class="panel">
+        <h2 id="phone">From the phone app</h2>
+        <ol class="steps">
+          <li>Open Settings and tap your name at the top.</li>
+          <li>Under Security, tap Delete next to Delete account, then Continue.</li>
+          <li>On the account page that opens, choose Delete account and confirm by typing <code>Delete account</code>.</li>
+        </ol>
+        <p>The app signs out and says your account was deleted.</p>
+      </section>
 
-      <h2 id="desktop">From the desktop app</h2>
-      <ol>
-        <li>Open the profile menu at the bottom of the sidebar and choose Manage account.</li>
-        <li>Under Security, choose Delete account. Your account page opens in the browser.</li>
-        <li>Choose Delete account and confirm by typing <code>Delete account</code>.</li>
-      </ol>
+      <section class="panel">
+        <h2 id="desktop">From the desktop app</h2>
+        <ol class="steps">
+          <li>Open the profile menu at the bottom of the sidebar and choose Manage account.</li>
+          <li>Under Security, choose Delete account. Your account page opens in the browser.</li>
+          <li>Choose Delete account and confirm by typing <code>Delete account</code>.</li>
+        </ol>
+      </section>
 
-      <h2 id="web">From the web, without the app</h2>
-      <ol>
-        <li>Open <a href="https://accounts.parallax.codes/user/security">accounts.parallax.codes/user/security</a> and sign in.</li>
-        <li>Choose Delete account and confirm by typing <code>Delete account</code>.</li>
-      </ol>
-      <p>
-        If you can't sign in, write to
-        <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->
-        from the account's email address and we'll delete it for you.
-      </p>
+      <section class="panel">
+        <h2 id="web">From the web, without the app</h2>
+        <ol class="steps">
+          <li>Open <a href="https://accounts.parallax.codes/user/security">accounts.parallax.codes/<wbr>user/<wbr>security</a> and sign in.</li>
+          <li>Choose Delete account and confirm by typing <code>Delete account</code>.</li>
+        </ol>
+        <p>
+          If you can't sign in, write to
+          <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->
+          from the account's email address and we'll delete it for you.
+        </p>
+      </section>
 
-      <p>
-        An account made before December 2026 may be on Parallax's earlier sign-in service. It is a separate account
-        there, and the steps above don't delete it. To delete it, write to
-        <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->
-        from the account's email address.
-      </p>
+      <div class="panel old">
+        <p>
+          An account made before December 2026 may be on Parallax's earlier sign-in service. It is a separate account
+          there, and the steps above don't delete it. To delete it, write to
+          <!--email_off--><a href="mailto:support@parallax.codes">support@parallax.codes</a><!--/email_off-->
+          from the account's email address.
+        </p>
+      </div>
 
       <h2 id="deleted">What is deleted</h2>
       <ul>
@@ -92,7 +120,7 @@
       </p>
 
       <h2 id="kept">What is kept</h2>
-      <ul>
+      <ul class="rows">
         <li>
           <strong>What the browser client keeps in a browser.</strong> The sign-in there stops working within a day.
           Clear the browser's site data for <code>app.parallax.codes</code> to remove it all. The
@@ -126,6 +154,8 @@
         </li>
       </ul>
       <p>The <a href="/privacy">privacy policy</a> lists everything Parallax stores and for how long.</p>
+        </article>
+      </div>
     </main>
 
     <!--footer--><footer class="end">
@@ -139,13 +169,13 @@
           <a href="/download">Download</a>
           <a href="https://github.com/ryan-stoffel/parallax/releases">All releases</a>
           <a href="https://github.com/ryan-stoffel/parallax">Source</a>
-          <a href="/licenses.txt">Licenses</a>
+          <a href="/licenses">Licenses</a>
         </div>
         <div><h3>Help</h3>
           <a href="/docs">Docs</a>
           <a href="/support">Support</a>
-          <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/guide.md">Connect guide</a>
-          <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/troubleshooting.md">Troubleshooting</a>
+          <a href="/docs/computers/connect">Connect guide</a>
+          <a href="/docs/help/connect">Troubleshooting</a>
         </div>
         <div><h3>Your data</h3>
           <a href="/privacy">Privacy</a>

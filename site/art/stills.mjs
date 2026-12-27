@@ -5,45 +5,13 @@
 //   CHROME=/path/to/chrome node art/stills.mjs [http://localhost:8787]
 //
 // It also prints where the hero's keys are, which home.css repeats as `.k-*`.
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { run, send, wait } from "./chrome.mjs";
 
 const out = fileURLToPath(new URL("../public/art/", import.meta.url));
 const url = process.argv[2] ?? "http://localhost:8787";
-const profile = mkdtempSync(join(tmpdir(), "stills-"));
-const chrome = spawn(process.env.CHROME, ["--headless", "--enable-gpu", "--remote-debugging-port=9391", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
-process.on("exit", () => {
-  chrome.kill("SIGKILL");
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
-});
-const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-
-let tabs;
-for (let i = 0; i < 60 && !tabs; i++) {
-  await wait(150);
-  tabs = await fetch("http://127.0.0.1:9391/json").then((answer) => answer.json()).catch(() => undefined);
-}
-const socket = new WebSocket(tabs.find((tab) => tab.type === "page").webSocketDebuggerUrl);
-await new Promise((done) => (socket.onopen = done));
-const asked = new Map();
-socket.onmessage = ({ data }) => {
-  const { id, result, error } = JSON.parse(data);
-  if (error) asked.get(id)?.[1](new Error(error.message));
-  else asked.get(id)?.[0](result);
-};
-const send = (method, params = {}) =>
-  new Promise((...both) => {
-    asked.set(asked.size + 1, both);
-    socket.send(JSON.stringify({ id: asked.size, method, params }));
-  });
-async function run(code, ...values) {
-  const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: `(${code})(...${JSON.stringify(values)})`, awaitPromise: true, returnByValue: true });
-  if (exceptionDetails) throw new Error(exceptionDetails.exception.description);
-  return result.value;
-}
 
 /** In the page: one scene's part of the canvas, as a WebP. */
 async function take(at, widest) {

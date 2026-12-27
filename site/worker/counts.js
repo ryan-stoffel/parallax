@@ -13,6 +13,7 @@ const NAME = { "User-Agent": "parallax.codes" }; // the API answers nobody who g
 const FRESH = 120; // seconds the counts are kept before GitHub is asked again
 const AGAIN = 60; // and after GitHub gave none
 const REFUSED = 1800; // how long the API is left alone after it refuses
+const SOON = 800; // milliseconds a visitor waits for GitHub when there are last counts to show meanwhile
 const LAST = 604_800; // how long the last counts stand in when GitHub gives none
 const BROWSER = 30; // and how long a browser may reuse them from one page to the next
 
@@ -37,12 +38,24 @@ async function fromPage(get, all) {
 const quiet = (asked) => asked.catch(() => undefined);
 
 /** The counts as JSON, or an empty string when none are known. */
-async function counts({ get, cache, wait }) {
+async function counts(world) {
+  const { cache, wait } = world;
   const key = "https://parallax.codes/counts";
   const [last, refused] = [`${key}?last`, `${key}?refused`];
-  const keep = (at, text, seconds) => wait(cache.put(at, new Response(text, { headers: { "Cache-Control": `max-age=${seconds}` } })));
   const kept = await cache.match(key);
   if (kept) return kept.text();
+  const before = (await (await cache.match(last))?.text()) ?? "";
+  const asked = ask(world, { key, last, refused, before });
+  if (!before) return asked;
+  wait(asked); // GitHub's answer is kept for the next one who asks, even when it's too late for this one
+  let timer;
+  const late = new Promise((done) => (timer = setTimeout(done, SOON, before)));
+  return Promise.race([asked, late]).finally(() => clearTimeout(timer));
+}
+
+/** Asks GitHub, keeps what it says, and gives that, or `before` when it says nothing. */
+async function ask({ get, cache, wait }, { key, last, refused, before }) {
+  const keep = (at, text, seconds) => wait(cache.put(at, new Response(text, { headers: { "Cache-Control": `max-age=${seconds}` } })));
   const all = AbortSignal.timeout(6000);
   let found;
   if (!(await cache.match(refused))) {
@@ -50,7 +63,7 @@ async function counts({ get, cache, wait }) {
     if (!found) keep(refused, "", REFUSED);
   }
   found ??= await quiet(fromPage(get, all));
-  const text = found ?? (await (await cache.match(last))?.text()) ?? "";
+  const text = found ?? before;
   keep(key, text, found ? FRESH : AGAIN);
   if (found) keep(last, found, LAST);
   return text;
