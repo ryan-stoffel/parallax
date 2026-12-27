@@ -34,6 +34,10 @@ on:
         description: "Connects to time. Empty times 5."
         required: false
         type: string
+      six_sockets:
+        description: "Time 50 host/health calls on each of 6 relay-only sockets. Overrides connects."
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       tag:
@@ -139,6 +143,7 @@ jobs:
           RELAY: ${{ inputs.relay }}
           STAGING: ${{ inputs.relay == 'staging' && 'https://parallax-relay-staging.stoffel-thomas-ryan.workers.dev' || '' }}
           CONNECTS: ${{ inputs.connects }}
+          PROBE_SIX_SOCKETS: ${{ github.event_name == 'workflow_dispatch' && inputs.six_sockets == true }}
           FILES: ${{ inputs.files }}
           GITHUB_TOKEN: ${{ github.token }}
           PROBE_CLERK_REFRESH_TOKEN: ${{ secrets.PROBE_CLERK_REFRESH_TOKEN }}

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { win32, posix } from "node:path";
 import vm from "node:vm";
-import { slowestGap, summary } from "./timing-summary.mjs";
+import { count, slowestGap, summary } from "./timing-summary.mjs";
 
 // Exercise the production sampling/check/report path without signing in or launching a daemon.
 const source = readFileSync(process.env.RELAY_PROBE_SOURCE ?? new URL("./relay-probe.mjs", import.meta.url), "utf8");
@@ -45,7 +45,7 @@ test("later connect/RPC failure retains completed samples and stage evidence whi
       checks, metrics, summary, slowestGap,
       networkInterfaces: () => ({ lo0: [{ family: "IPv4", address: "127.0.0.1", netmask: "255.0.0.0" }] }),
       options: { timings: true, out: "proof" },
-      STREAMS: 3, ROUND_TRIPS: 3, GAP_MS: 1, PROBE_NAME: "fixture",
+      sixSockets: false, STREAMS: 3, ROUND_TRIPS: 3, GAP_MS: 1, PROBE_NAME: "fixture",
       performance: { now: () => (clock += 10) }, Buffer, console: { log() {}, error() {} },
       sleep: async () => {},
       ms: Math.round,
@@ -153,7 +153,7 @@ test("split client counts only relay dials and fails silent fallback to standalo
     const context = vm.createContext({
       checks, metrics, summary, slowestGap, role: "client", network: "loopback", plxdSha256: "local-build",
       clientDaemon: true, client: { call: async () => {} }, clerkToken: async () => "fake",
-      STREAMS: 1, ROUND_TRIPS: 1, GAP_MS: 1, options: { timings: true, out: "proof" },
+      sixSockets: false, STREAMS: 1, ROUND_TRIPS: 1, GAP_MS: 1, options: { timings: true, out: "proof" },
       sleep: async () => {}, ms: Math.round, performance, within: (_limit, _what, work) => work,
       dialRelay: () => {
         attempts++;
@@ -182,6 +182,67 @@ test("split client counts only relay dials and fails silent fallback to standalo
     assert.equal(json.metrics.samples.connects[0].kept, kept);
     assert.equal(json.metrics.appConnect, undefined);
     if (!kept) assert.match(checks[0].detail, /no counted dial/);
+  }
+});
+
+test("discard one relay connection, then warm up and time five blocks of ten calls on each of six sockets", async () => {
+  const sampling = section("const sixSockets =", "/** Private addresses");
+  const complete = section('if (sixSockets) await check("Stream:', "await checkObjects(token)");
+  // Descending, with both 100 and 100.25 ms. Sorting or rounding the raw samples loses evidence.
+  const durations = Array.from({ length: 300 }, (_, i) => 125 - i / 4);
+  for (const outcome of ["complete", "last RPC failed", "skipped"]) {
+    const signedIn = outcome !== "skipped";
+    const sockets = [], checks = [], files = new Map();
+    let clock = 0, closed = 0, measured = 0;
+    const context = {
+      checks, metrics: {}, count, summary, slowestGap, signedIn,
+      process: { env: { PROBE_SIX_SOCKETS: "true" } },
+      options: { connects: "5", trips: "6", "gap-ms": "2200", timings: true, out: "proof" },
+      role: undefined, network: undefined, plxdSha256: undefined, clientDaemon: false,
+      performance: { now: () => clock }, sleep: async (ms) => { clock += ms; }, ms: Math.round,
+      createEvent: async () => {}, clerkToken: async () => "fake", within: (_limit, _what, work) => work,
+      dialRelay: () => Object.assign(new EventEmitter(), { stderr: new EventEmitter(), stdout: new EventEmitter() }),
+      attach: async (child, { keepaliveMs }) => {
+        assert.ok(keepaliveMs >= 15 * 60_000);
+        assert.equal(closed, sockets.length);
+        child.stderr.emit("data", "connected over relay: fixture\n");
+        child.stdout.emit("data", '{"method":"events/event"}\n');
+        const waits = [];
+        sockets.push(waits);
+        let last = clock;
+        return {
+          call: async (method) => {
+            assert.equal(method, "host/health");
+            waits.push(clock - last);
+            await Promise.resolve();
+            if (measured === 299 && outcome === "last RPC failed") throw new Error(outcome);
+            clock += waits.length === 1 ? 999 : durations[measured++];
+            last = clock;
+          },
+          close: () => closed++,
+        };
+      },
+      console: { log() {} }, clean: String, relay: "https://fixture.invalid", rotated: false,
+      skipReason: undefined, withoutToken: "no token", SETUP_ISSUE: "fixture",
+      join: (...parts) => parts.join("/"), mkdirSync() {}, writeFileSync: (path, data) => files.set(path, data),
+    };
+    const ok = await vm.runInNewContext(`${helpers}\n${sampling}
+      (async () => { if (signedIn) { ${streamCheck} } ${complete} return report(undefined, signedIn); })()`, context);
+    const { metrics, sampling: plan } = JSON.parse(files.get("proof/relay-probe.json"));
+    assert.equal(ok, outcome === "complete", JSON.stringify(checks));
+    assert.deepEqual(plan, { connects: 6, trips: 300, tripsPerSocket: 50, gapMs: 2200, warmups: 1, rpcWarmupsPerSocket: 1 });
+    if (!ok) assert.match(checks.at(-1).detail, signedIn ? /299\/300/ : /0\/300/);
+    if (!signedIn) continue;
+    const expected = [0, ...Array.from({ length: 50 }, (_, i) => i && i % 10 === 0 ? 1550 : 100)];
+    assert.deepEqual(sockets, [[], ...Array(6).fill(expected)]);
+    assert.equal(closed, 7);
+    assert.equal(metrics.samples.connects.length, 6);
+    assert.deepEqual(metrics.samples.roundTrips.map(({ run, trip, ms }) => [run, trip, ms]),
+      durations.slice(0, measured).map((ms, i) => [Math.floor(i / 50), i % 50, ms]));
+    if (ok) {
+      assert.deepEqual(metrics.roundTrip, { n: 300, medianMs: 87.625, p95Ms: 121.25, p99Ms: 124.25, maxMs: 125, over100Ms: 100 });
+      assert.match(files.get("proof/relay-probe.md"), /median 87\.625 ms, p95 121\.25 ms, 100 of 300 over 100 ms/);
+    }
   }
 });
 
