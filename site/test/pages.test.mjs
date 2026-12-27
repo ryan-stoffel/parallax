@@ -94,8 +94,38 @@ test("the footer's keys take P, L, X, Return in order, and leave everything else
   assert.ok(heard({ key: "Enter" }, null));
   for (const held of ["repeat", "metaKey", "ctrlKey", "altKey"]) assert.ok(!heard({ key: "p", [held]: true }, null), held);
   assert.ok(!heard({ key: "p" }, inside("input")), "typing in a field");
+  assert.ok(!heard({ key: "p" }, inside("dialog")), "in the terminal's dialog");
   assert.ok(heard({ key: "p" }, inside("a")));
   for (const control of ["a", "button"]) assert.ok(!heard({ key: "Enter" }, inside(control)), `Enter belongs to the focused ${control}`);
+});
+
+test("the download buttons know each system, and give no file to a phone or an Intel Mac", async () => {
+  const { exactly, systemOf } = await import("../src/get.js");
+  const agent = (inside, maxTouchPoints = 0) => systemOf({ userAgent: `Mozilla/5.0 (${inside})`, maxTouchPoints });
+  assert.equal(agent("Macintosh; Intel Mac OS X 10_15_7"), "mac");
+  assert.equal(agent("Macintosh; Intel Mac OS X 10_15_7", 5), "phone", "an iPad");
+  assert.equal(agent("iPhone; CPU iPhone OS 26_0 like Mac OS X"), "phone");
+  assert.equal(agent("Linux; Android 16; Pixel 10"), "phone");
+  assert.equal(agent("Windows NT 10.0; Win64; x64", 10), "windows", "a touch screen");
+  assert.equal(agent("X11; Linux x86_64; rv:150.0"), "linux");
+  assert.equal(agent("X11; Linux aarch64"), "linux-arm64");
+  for (const unknown of ["X11; CrOS x86_64 14541.0.0", "X11; FreeBSD amd64", "X11; Linux armv7l"]) assert.equal(agent(unknown), undefined, unknown);
+
+  assert.equal(exactly("mac", "x86"), "intel");
+  assert.equal(exactly("mac", "", "Intel(R) HD Graphics 400, or similar"), "intel");
+  for (const known of [["mac", "arm"], ["mac", "", "Apple M1, or similar"], ["mac", "", "WebKit WebGL"], ["mac"]]) assert.equal(exactly(...known), "mac");
+  assert.equal(exactly("windows", "arm"), "windows-arm64");
+  assert.equal(exactly("linux", "arm"), "linux-arm64");
+  assert.equal(exactly("windows", "x86", "Intel"), "windows");
+  assert.equal(exactly("phone", "arm"), "phone");
+  assert.equal(exactly(undefined, "arm"), undefined);
+});
+
+test("the terminal's commands are the README's", () => {
+  const readme = readFileSync(join(site, "../README.md"), "utf8");
+  const commands = [...read("index.html").matchAll(/<pre\b[^>]*><code>(.*?)<\/code>/g)].map(([, command]) => command);
+  assert.equal(commands.length, 2);
+  for (const command of commands) assert.ok(readme.includes(`\n${command}\n`), command);
 });
 
 test("every model and screen the page asks for is there, and no other", () => {

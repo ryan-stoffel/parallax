@@ -6,6 +6,7 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { board, hero, sky } from "./keys.js";
 import { cable, desk } from "./desk.js";
 import { cards } from "./cards.js";
+import { install } from "./install.js";
 import { relay } from "./relay.js";
 import { chip, counter, machines, phones, review } from "./things.js";
 import { load } from "./models.js";
@@ -14,6 +15,8 @@ import { clamp, page, pointer, still, wake } from "./shared.js";
 const PAST = 0.18; // how far the canvas reaches past the screen, as a share of its height
 export const views = [];
 let renderer, room, canvas, ratio, size, frame = 0, slow = 0, last = 0;
+let cast = views; // what the canvas draws: the page's scenes, or a dialog's while it is lent
+let base = 0; // where the canvas's parent starts on the page
 
 function layout() {
   const { clientWidth: width } = document.documentElement;
@@ -23,7 +26,7 @@ function layout() {
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height + size.over * 2);
   }
-  for (const view of views) {
+  for (const view of cast) {
     const box = view.element?.getBoundingClientRect();
     if (box) view.box = { x: box.left, y: box.top + scrollY, width: box.width, height: box.height };
     if (view.clip) {
@@ -33,7 +36,7 @@ function layout() {
     if (view.update && !view.place) fit(view);
   }
   // Some views, like the cable, are placed by what the others work out.
-  for (const view of views) if (view.update && view.place) fit(view, view.place());
+  for (const view of cast) if (view.update && view.place) fit(view, view.place());
   page.dirty = true;
 }
 
@@ -72,7 +75,7 @@ export function draw(now = performance.now(), always = false) {
   const top = scrollY - size.over;
   let moving = page.dirty || top !== canvas.top;
   const seen = [];
-  for (const view of views) {
+  for (const view of cast) {
     if (!view.asked && near(view.box, size.height * (view.eager ? 9 : 1.2))) build(view).catch(fail);
     if (view.ready && near(view.area, 0)) seen.push(view);
   }
@@ -82,7 +85,7 @@ export function draw(now = performance.now(), always = false) {
   }
   if (!moving && !always) return false;
   page.dirty = false;
-  if (top !== canvas.top) canvas.style.transform = `translate3d(0, ${(canvas.top = top)}px, 0)`;
+  if (top !== canvas.top) canvas.style.transform = `translate3d(0, ${(canvas.top = top) - base}px, 0)`;
   renderer.setScissorTest(false);
   renderer.setClearColor(0, 0);
   renderer.clear();
@@ -127,6 +130,43 @@ function stop() {
   cancelAnimationFrame(frame);
   document.documentElement.classList.remove("live");
   canvas.remove();
+}
+
+/**
+ * Lends the canvas to a dialog, for the laptop that `element` leaves room for. A picture of the
+ * page's models stays behind it. `lit` is called when the laptop's screen is open. Gives a way to
+ * close the lid, one to nudge it, and one to give the canvas back.
+ */
+export async function lend(element, lit) {
+  if (!canvas.isConnected || cast !== views) return undefined;
+  const behind = document.createElement("canvas");
+  Object.assign(behind, { width: canvas.width, height: canvas.height, className: "stage" });
+  Object.assign(behind.style, { width: canvas.style.width, height: canvas.style.height, transform: canvas.style.transform });
+  draw(performance.now(), true);
+  behind.getContext("2d").drawImage(canvas, 0, 0);
+  canvas.after(behind);
+  Object.assign(install, { element, lit });
+  cast = [install];
+  base = scrollY;
+  canvas.top = undefined;
+  element.prepend(canvas);
+  const end = () => {
+    if (cast === views) return;
+    cast = views;
+    base = 0;
+    canvas.top = undefined;
+    if (canvas.isConnected) behind.replaceWith(canvas), layout(), draw(performance.now(), true);
+    else behind.remove();
+  };
+  try {
+    if (install.ready) layout();
+    else await build(install);
+    install.begin();
+  } catch (error) {
+    end();
+    throw error;
+  }
+  return { end, close: install.close, nod: install.nod };
 }
 
 export async function start() {
