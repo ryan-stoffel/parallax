@@ -638,6 +638,18 @@ pull conflict
 plan_refuses "a pull request that conflicts" "#12 conflicts with develop"
 if grep -q pwned "$work/log"; then fail "the log has text from the pull request"; fi
 
+# No conflict, but GitHub never sends the files to merge (PLX-1928).
+mkdir "$work/lost"
+cat > "$work/lost/git" << 'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = merge-tree ]; then export GIT_NO_LAZY_FETCH=1; fi
+PATH=${PATH#*:}
+exec git "$@"
+FAKE
+chmod +x "$work/lost/git"
+pull
+PATH="$work/lost:$PATH" plan_refuses "a pull request whose files it can't get" "git couldn't merge #12 into develop"
+
 # A pull request that edits how plxd is built and saved: this run would do it the old way.
 for edited in .github/workflows/release-plxd.yml scripts/ci/plxd-key; do
   git -C "$origin" checkout -qB steps develop

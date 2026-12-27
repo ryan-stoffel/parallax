@@ -53,7 +53,11 @@ if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
   git_twice fetch -q origin "$tip" "$head"
   # What a squash merge would leave on develop. GitHub's own refs/pull/$PR/merge can be many commits
   # behind it. merge-tree works on git's data and runs nothing.
-  source=$(git merge-tree --write-tree --no-messages "$tip" "$head") || fail "#$PR conflicts with $branch"
+  # Any other error is git's own, such as a file that GitHub never sent.
+  source=$(git merge-tree --write-tree --no-messages "$tip" "$head") || case $? in
+    1) fail "#$PR conflicts with $branch" ;;
+    *) fail "git couldn't merge #$PR into $branch" ;;
+  esac
   from="#$PR ($head) merged into $branch at $tip"
   # This run would build it its own way and save it as built the new way.
   git diff --quiet "$GITHUB_SHA" "$source" -- .github/workflows/release-plxd.yml scripts/ci/plxd-key ||

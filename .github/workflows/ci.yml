@@ -52,7 +52,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # git gets a sparse checkout's files only while it writes them, and the action tries that part
         # just once. This names the repo a second time, as another remote that has them, so git asks
-        # again when GitHub went silent (PLX-1928). Every sparse checkout needs it.
+        # again when GitHub went silent (PLX-1928). Every sparse checkout needs it, and the actionlint
+        # job checks that.
         env: &ask-again
           GIT_CONFIG_COUNT: "2"
           GIT_CONFIG_KEY_0: remote.again.url
@@ -1247,6 +1248,23 @@ jobs:
       # leave develop and every mobile PR after it failing (PLX-1910).
       - name: Require the same Android build
         run: scripts/ci/android-key --compare
+
+      # Without the two limits, a checkout that GitHub goes silent on waits for minutes. With them but
+      # without the second remote, one that gets its files late fails. Either mistake passes on every
+      # day GitHub answers (PLX-1928).
+      - name: Require every checkout to ask again when GitHub goes silent
+        run: |
+          once=$(yq -o=json 'explode(.) | {"file": filename, "env": .env, "jobs": .jobs}' .github/workflows/*.yml | jq -r '
+            .file as $file | ({} + .env) as $env | .jobs | to_entries[] | .key as $job | .value | ($env + .env) as $env
+            | .steps[]? | select(.uses // "" | startswith("actions/checkout@")) | ($env + .env) as $env
+            | select(($env | has("GIT_HTTP_LOW_SPEED_LIMIT") and has("GIT_HTTP_LOW_SPEED_TIME") | not)
+              or ((.with // {} | has("sparse-checkout") or has("filter")) and ($env | has("GIT_CONFIG_COUNT") | not)))
+            | "\($file): \($job)"')
+          if [ -n "$once" ]; then
+            echo "$once"
+            echo "::error::A workflow that checks out must set GIT_HTTP_LOW_SPEED_LIMIT and GIT_HTTP_LOW_SPEED_TIME, and a checkout with sparse-checkout or filter must name the second remote too, as in ci.yml's changes job. This step's log lists the jobs that don't."
+            exit 1
+          fi
 
   # Branch protection requires this job's name, ci, as the only check (#6). Renaming it blocks every merge.
   ci:
