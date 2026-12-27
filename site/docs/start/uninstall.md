@@ -14,7 +14,7 @@ Removing the app leaves your threads and files on disk, so you can install Paral
 Some things can only be undone while Parallax still runs. Skip the ones you never set up. If you plan to install Parallax again, do only the first.
 
 1. Wait until no agent is working on this computer, or stop the threads that are.
-2. If this computer is on your Parallax account, [remove it from the account](/docs/computers/connect#remove-a-computer). Turning Parallax Connect off isn't enough: the computer stays listed, and **Network access** stays on.
+2. If this computer is on your Parallax account, [remove it from the account](/docs/computers/connect#remove-a-computer). Turning Parallax Connect off isn't enough: the computer stays listed.
 3. Remove what Parallax keeps in your system's keychain: API keys, secret variables, and hubs in **Settings > Providers**, and saved secrets in **Settings > Secrets**.
 4. If you added the terminal command, [check for a login service](/docs/computers/keep-running#is-it-set-up-already) before you remove the command. If there is a service and your home folder has no `.parallax-plxd` folder, run `parallax service uninstall` now, because step 2 would need the command. Then choose **Remove** next to **Terminal command** in **Settings > General**.
 
