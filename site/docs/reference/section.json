@@ -1,0 +1,5 @@
+{
+  "title": "Reference",
+  "summary": "Commands, variables, files, addresses, and how the project is built.",
+  "pages": ["index", "plx", "plxd", "environment", "files", "network", "architecture", "build", "contributing", "licenses", "glossary"]
+}
