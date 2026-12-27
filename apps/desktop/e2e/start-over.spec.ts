@@ -228,7 +228,7 @@ test("a removed device, then a read-only one, starts over with a new key and get
   // The devices with access to the mini are on its Sharing & access.
   await openSettings(host, "Sharing & access");
   await host.getByRole("button", { name: "Revoke" }).click();
-  const revoke = host.getByRole("dialog");
+  const revoke = host.getByRole("dialog", { name: /^Revoke / });
   await shot(host, "revoke");
   await revoke.getByRole("button", { name: "Revoke" }).click();
   await expect(
