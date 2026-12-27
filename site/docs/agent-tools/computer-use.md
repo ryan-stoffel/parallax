@@ -31,11 +31,11 @@ The first time a thread wants an app, a card asks whether Parallax may use it.
 
 | Button | What it does |
 | --- | --- |
-| **Allow** | Allows the app for this thread. If the agent's program restarts, for example after an update of Parallax, it asks again |
+| **Allow** | Allows the app for this thread, for as long as the agent's program runs. Parallax ends that program when a thread has been idle for a while, so a thread that you come back to later asks again |
 | **Always allow** | Allows the app for every thread on this Mac, also threads that start later |
 | **Deny** | Refuses. The agent is told not to ask again |
 
-The agent waits as long as you take. An app that isn't open is opened only after you allow it.
+The agent waits as long as you take. In an [orchestrator](/docs/orchestrators), the request also shows under **Needs you**. An app that isn't open is opened only after you allow it.
 
 To take back **Always allow**, choose **Remove** next to the app in **Settings > Computer use**.
 
