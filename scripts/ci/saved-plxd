@@ -32,6 +32,11 @@ api() {
   scripts/ci/gh-retry api "repos/$GH_REPO/$1" --jq "$2"
 }
 
+# Runs git, and again if it fails, as it gives up when GitHub goes silent (PLX-1928).
+git_twice() {
+  git "$@" || git "$@"
+}
+
 # Prints a JSON list of stdin's lines.
 json() {
   jq -Rnc '[inputs]'
@@ -166,7 +171,7 @@ plan() {
   # the files' contents would fetch the commit and all its history just to answer this.
   if ! GIT_NO_LAZY_FETCH=1 git cat-file -e "$commit^{commit}" 2> /dev/null; then
     if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=--depth=1; fi
-    git fetch -q ${depth:+"$depth"} origin "$commit"
+    git_twice fetch -q ${depth:+"$depth"} origin "$commit"
   fi
   workflow=$(git ls-tree "$commit" -- "$WORKFLOW")
   if [ -z "$workflow" ]; then
@@ -176,7 +181,8 @@ plan() {
     return
   fi
   # With the commit's own plxd-key, as its builds were saved. This checkout's may cover other files.
-  script=$(git show "$commit:scripts/ci/plxd-key")
+  # When it does, git gets the commit's from GitHub here.
+  script=$(git_twice show "$commit:scripts/ci/plxd-key")
   KEY=$(bash -c "$script" scripts/ci/plxd-key --release "$commit")
   if ! now=$(building | json); then
     echo "::warning::GitHub didn't say which plxd builds are running, so none is waited for." >&2

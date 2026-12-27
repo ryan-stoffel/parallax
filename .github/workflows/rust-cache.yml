@@ -25,6 +25,9 @@ defaults:
 # rust-cache keys on CARGO_* variables, so these, here and on each job, match ci.yml's (PLX-1814).
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # For a checkout that GitHub goes silent on, as in ci.yml (PLX-1928).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
 
 jobs:
   # The lint job's clippy build and the rust job's test build, on their OSes.

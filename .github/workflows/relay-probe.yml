@@ -62,6 +62,12 @@ defaults:
   run:
     shell: bash
 
+# For a checkout that GitHub goes silent on, as in ci.yml (PLX-1928). A call from release.yml doesn't
+# get that file's env.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 jobs:
   probe:
     runs-on: ubuntu-24.04
@@ -82,6 +88,13 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Makes git ask twice for a sparse checkout's files, as in ci.yml's changes job (PLX-1928).
+        env:
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: remote.again.url
+          GIT_CONFIG_VALUE_0: ${{ github.server_url }}/${{ github.repository }}
+          GIT_CONFIG_KEY_1: remote.again.promisor
+          GIT_CONFIG_VALUE_1: "true"
         with:
           persist-credentials: false
           sparse-checkout: |

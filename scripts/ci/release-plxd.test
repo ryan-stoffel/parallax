@@ -442,14 +442,33 @@ runner_clone "$work/shallow" --depth=1
 plan_in "$work/shallow" "$second" "a commit a shallow checkout lacks"
 [ "$(git -C "$work/shallow" rev-list --count "$second")" = 1 ] || fail "a shallow checkout got a commit's history"
 
+# git, but GitHub goes silent on the first try of each request, so git gives up (PLX-1928). The same
+# request again is the second try.
+mkdir "$work/silent"
+cat > "$work/silent/git" << 'FAKE'
+#!/usr/bin/env bash
+case $1 in
+  fetch | ls-remote | show)
+    if [ "$(cat "$0.last" 2> /dev/null)" != "$*" ]; then
+      echo "$*" > "$0.last"
+      echo "fatal: expected 'packfile'" >&2
+      exit 128
+    fi
+    ;;
+esac
+PATH=${PATH#*:}
+exec git "$@"
+FAKE
+chmod +x "$work/silent/git"
+
 # A commit whose own plxd-key covers something else than the checkout's: its builds were saved under
-# the key its own copy gives.
+# the key its own copy gives. GitHub goes silent on the fetch of the commit, and of its plxd-key.
 sed -i.bak 's/^inputs=(/inputs=(README.md /' "$origin/scripts/ci/plxd-key" && rm "$origin/scripts/ci/plxd-key.bak"
 commit
 own=$(key)
 [ "$own" != "$("$work/shallow/scripts/ci/plxd-key" --release)" ] || fail "the two copies of plxd-key agree"
 rm -rf "$ANSWERS"; mkdir "$ANSWERS"
-"$work/shallow/scripts/ci/saved-plxd" plan "$(git -C "$origin" rev-parse HEAD)" > "$work/out.plan" 2> "$work/log" || fail "can't plan a commit with another plxd-key"
+PATH="$work/silent:$PATH" "$work/shallow/scripts/ci/saved-plxd" plan "$(git -C "$origin" rev-parse HEAD)" > "$work/out.plan" 2> "$work/log" || fail "can't plan a commit with another plxd-key"
 grep -qx "plxd_key=$own" "$work/out.plan" || fail "it used the checkout's plxd-key: $(head -n 1 "$work/out.plan"), not $own"
 git -C "$origin" reset -q --hard "$third"
 
@@ -540,8 +559,9 @@ dispatch() {
   GITHUB_EVENT_NAME=workflow_dispatch PR=${1-12} plan_plxd
 }
 
+# GitHub goes silent on the first try to list and fetch it.
 pull
-dispatch || fail "couldn't plan a pull request"
+PATH="$work/silent:$PATH" dispatch || fail "couldn't plan a pull request"
 planned=$(sed -n 's/^key=//p' "$work/out.plan")
 expect_build "$planned" "$all"
 # The key develop has once GitHub squash-merges it.
@@ -617,6 +637,18 @@ git -C "$origin" checkout -q --detach
 pull conflict
 plan_refuses "a pull request that conflicts" "#12 conflicts with develop"
 if grep -q pwned "$work/log"; then fail "the log has text from the pull request"; fi
+
+# No conflict, but GitHub never sends the files to merge (PLX-1928).
+mkdir "$work/lost"
+cat > "$work/lost/git" << 'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = merge-tree ]; then export GIT_NO_LAZY_FETCH=1; fi
+PATH=${PATH#*:}
+exec git "$@"
+FAKE
+chmod +x "$work/lost/git"
+pull
+PATH="$work/lost:$PATH" plan_refuses "a pull request whose files it can't get" "git couldn't merge #12 into develop"
 
 # A pull request that edits how plxd is built and saved: this run would do it the old way.
 for edited in .github/workflows/release-plxd.yml scripts/ci/plxd-key; do
