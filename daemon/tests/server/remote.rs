@@ -1686,6 +1686,48 @@ async fn a_dial_through_the_local_plxd_resumes_with_early_data_until_the_host_re
     host.stop().await;
 }
 
+/// `plxd dial --probe` asks the plxd in its data folder, which answers for the pinned key alone,
+/// with no session, sign-in, or WebSocket of its own (PLX-1942).
+#[tokio::test]
+async fn a_probe_goes_through_the_local_plxd() {
+    let port = free_port();
+    let dir = temp_dir();
+    let mut config = InProcess::config(dir.path());
+    config.remote_address = Some(LOOPBACK);
+    config.remote_port = port;
+    let host = InProcess::start(config);
+    let mut client = Client::ready(&host.socket).await;
+    set_remote(&mut client, true).await;
+    listening(&mut client, port).await;
+    let code = new_code(&mut client).await;
+    let route = format!("127.0.0.1:{port}");
+    let routes = std::slice::from_ref(&route);
+    let phone = temp_dir();
+    let paired = remote::pair(routes, &code, "phone", phone.path())
+        .await
+        .unwrap();
+
+    // This computer never paired, so a session would be refused where a probe answers.
+    let laptop = temp_dir();
+    let local = InProcess::start(InProcess::config(laptop.path()));
+    Client::ready(&local.socket).await;
+    let data_dir = plxd::paths::DataDir::new(laptop.path()).unwrap();
+    let probe = async |fingerprint: &str| {
+        let dial = plxd::local_dial::Dial {
+            routes,
+            account: None,
+            remote: Some(fingerprint),
+            in_order: false,
+        };
+        plxd::local_dial::hand_off_probe(&data_dir, &dial).await
+    };
+    assert_eq!(probe(&paired.fingerprint).await, Some(Ok(route.clone())));
+    let wrong = probe(&"0".repeat(paired.fingerprint.len())).await;
+    assert!(matches!(wrong, Some(Err(_))), "{wrong:?}");
+    local.stop().await;
+    host.stop().await;
+}
+
 /// Accepts any certificate, for a test client that only needs a session to resume.
 #[derive(Debug)]
 struct AnyCertificate(Arc<rustls::crypto::CryptoProvider>);

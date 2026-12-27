@@ -60,6 +60,7 @@ mac:
       to: fn-key.node
   extendInfo:
     NSMicrophoneUsageDescription: Parallax uses your microphone to transcribe voice into your message. Audio stays on this device.
+    NSLocalNetworkUsageDescription: Parallax connects straight to your other computers when they're on the same network.
   entitlements: entitlements.mac.plist
   entitlementsInherit: entitlements.mac.plist
   # Signing takes a codesign run and a trip to Apple's timestamp server per file, and osx-sign

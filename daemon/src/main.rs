@@ -636,7 +636,7 @@ async fn dial_remote(args: &DialArgs, report: &dyn Fn(&dyn std::fmt::Display)) -
         };
     }
     if args.probe {
-        return dial_probe(args, report).await;
+        return dial_probe(args, &data_dir, report).await;
     }
     dial_session(args, &data_dir, report).await
 }
@@ -729,7 +729,13 @@ fn print_key(new: bool, data_dir: &Path, report: &dyn Fn(&dyn std::fmt::Display)
 }
 
 /// `dial --probe` (0091): the first route that presents the pinned certificate, with nothing sent.
-async fn dial_probe(args: &DialArgs, report: &dyn Fn(&dyn std::fmt::Display)) -> i32 {
+/// The plxd running in this data folder probes, as it would dial the session, since macOS may block
+/// the app's own processes from the LAN and not plxd (PLX-1942). Without one, this probes itself.
+async fn dial_probe(
+    args: &DialArgs,
+    data_dir: &DataDir,
+    report: &dyn Fn(&dyn std::fmt::Display),
+) -> i32 {
     let pin = match (&args.account, &args.remote) {
         (Some(host_id), _) => remote::Pin::HostId(host_id.clone()),
         (None, Some(fingerprint)) => remote::Pin::Fingerprint(fingerprint.clone()),
@@ -738,7 +744,19 @@ async fn dial_probe(args: &DialArgs, report: &dyn Fn(&dyn std::fmt::Display)) ->
             return 2;
         }
     };
-    match remote::probe(&args.addresses, args.in_order, &pin).await {
+    let dial = plxd::local_dial::Dial {
+        routes: &args.addresses,
+        account: args.account.as_deref(),
+        remote: args.remote.as_deref(),
+        in_order: args.in_order,
+    };
+    let probed = match plxd::local_dial::hand_off_probe(data_dir, &dial).await {
+        Some(probed) => probed,
+        None => remote::probe(&args.addresses, args.in_order, &pin)
+            .await
+            .map_err(|error| error.to_string()),
+    };
+    match probed {
         Ok(route) => {
             print_json(&serde_json::json!({ "route": route }));
             0
