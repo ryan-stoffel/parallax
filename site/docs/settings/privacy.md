@@ -14,7 +14,7 @@ The installed desktop app sends three kinds of usage events to PostHog, an analy
 
 - that the app is in use;
 - that you sent a prompt, and whether it started a thread;
-- if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one.
+- if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one. Hours from while you were signed out are included.
 
 They hold no prompts, code, file paths, name, or email address. Signed in, they carry a hash of your account's id, which is the same on all your devices. It's a pseudonym, not anonymous. Signed out, they carry a random id made for the install. PostHog also receives your IP address with each event, and discards it. What else each event says and how long it's kept is in [Usage events](/docs/security/usage-events).
 

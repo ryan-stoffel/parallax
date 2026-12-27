@@ -113,7 +113,7 @@
 <p>The policy for the app and the website is at <a href="/privacy">Privacy policy</a>.</p>
 <h2 id="usage-events"><a class="self" href="#usage-events">Usage events</a></h2>
 <p>The installed desktop app sends three kinds of usage events to PostHog, an analytics service:</p>
-<ul><li>that the app is in use;</li><li>that you sent a prompt, and whether it started a thread;</li><li>if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one.</li></ul>
+<ul><li>that the app is in use;</li><li>that you sent a prompt, and whether it started a thread;</li><li>if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one. Hours from while you were signed out are included.</li></ul>
 <p>They hold no prompts, code, file paths, name, or email address. Signed in, they carry a hash of your account's id, which is the same on all your devices. It's a pseudonym, not anonymous. Signed out, they carry a random id made for the install. PostHog also receives your IP address with each event, and discards it. What else each event says and how long it's kept is in <a href="/docs/security/usage-events">Usage events</a>.</p>
 <p>There's no switch for this in the settings. To turn it off, set the environment variable <code>DO_NOT_TRACK</code> to <code>1</code> for the app, and open Parallax again. Do this on each computer where you use the app. The steps for each system are under <a href="/docs/security/usage-events#turn-it-off">Turn it off</a>.</p>
 <h2 id="other-connections"><a class="self" href="#other-connections">Other connections</a></h2>

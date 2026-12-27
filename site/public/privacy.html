@@ -185,16 +185,17 @@
           <tr>
             <td>Open connections</td>
             <td>
-              Random ids for the connections open right now, removed when each one closes. The browser client's are
-              marked as its own, and a guest's has the link's id.
+              Random ids for connections that are open or about to open, removed when each one closes. The browser
+              client's are marked as its own, and a guest's has the link's id.
             </td>
           </tr>
           <tr>
             <td>Webhooks</td>
             <td>
               If you make a scheduled task with a webhook, a hash of its address. A request sent to it while your
-              computer is offline is held, with its headers and body, for up to 24 hours and deleted once your
-              computer takes it.
+              computer is offline or doesn't answer in time is held, with its method, its full address including the
+              webhook's token, most of its headers, and its body, for up to 24 hours and deleted once your computer
+              takes it.
             </td>
           </tr>
           <tr>
@@ -275,7 +276,10 @@
           phone when the phone supports it for your language. Otherwise the phone's own speech service from Apple or
           Google does it. Parallax receives no audio.
         </li>
-        <li><strong>Local network</strong>, to find your computers on the same network.</li>
+        <li>
+          <strong>Local network</strong>, to find your computers on the same network. While a pairing or setup code is
+          showing, your computer announces its name on that network.
+        </li>
         <li><strong>Notifications</strong>, asked for during first run when you choose to turn them on, and described above.</li>
       </ul>
       <p>
@@ -287,10 +291,13 @@
       <p>
         The app keeps on the phone: your sign-in, the list of your computers and the keys that prove the phone to
         them, the notification keys, the names and states of up to 8 recent threads for the widget, your preferences,
-        and a connection log you can read in the app. The Live Activity shows only counts of threads, with no names.
-        Signing out removes the sign-in, the recent threads, and the notification keys. Deleting the app removes the
-        rest on Android. On iOS, what the app saved in the keychain, such as the keys that prove the phone to your
-        computers, can stay after the app is deleted, as iOS keeps keychain items.
+        messages your computer hasn't taken yet, with their text and images, copies of photos and files you attach,
+        files you open from a thread, and PDFs up to 5 MB that a thread shows, and a connection log you can read in
+        the app, which names your computers. The Live Activity shows only counts of threads, with no names. Signing
+        out removes the sign-in, the recent threads, and the notification keys. Unsent messages, those copies, the
+        list of computers, and the log stay until the app is deleted or the system clears them. Deleting the app
+        removes the rest on Android. On iOS, what the app saved in the keychain, such as the keys that prove the
+        phone to your computers, can stay after the app is deleted, as iOS keeps keychain items.
       </p>
 
       <h2 id="desktop">The desktop app</h2>
@@ -298,7 +305,10 @@
       <ul>
         <li>That the app is in use, at launch, each time you sign in, and once a day.</li>
         <li>That a prompt was sent, and whether it started a thread or followed one up. Never its text.</li>
-        <li>When you're signed in, the number of tokens each model used per hour on your computers, and the cost when the provider reports one.</li>
+        <li>
+          When you're signed in, the number of tokens each model used per hour on your computers, and the cost when the
+          provider reports one. Hours from while you were signed out are included the next time you're signed in.
+        </li>
       </ul>
       <p>
         Each event carries the app's version and release channel, the operating system, the processor type, whether you're signed in, and an id.
@@ -316,6 +326,11 @@
       <p>
         To turn this off, set <code>DO_NOT_TRACK=1</code> in the app's environment. The project's
         <a href="https://github.com/ryan-stoffel/parallax#usage-data">README</a> has the steps.
+      </p>
+      <p>
+        Dictation in the desktop app is turned into text on your computer. <strong>Clean up dictation</strong> is on
+        by default there too, and sends the text and the names of files you mention to a small AI model from a
+        provider you signed in to. Turn it off in Settings &gt; General.
       </p>
 
       <h2 id="browser">The browser client</h2>
@@ -444,7 +459,10 @@
       </p>
 
       <h2 id="other">Other services the apps contact</h2>
-      <p>Each of these sees your device's IP address when the app contacts it:</p>
+      <p>
+        Each of these sees your device's IP address when the apps or the Parallax program on your computer contacts
+        it:
+      </p>
       <ul>
         <li><strong>GitHub</strong>, when the apps check for new releases and download updates.</li>
         <li>
@@ -465,9 +483,21 @@
           add to it come from Google's Chrome Web Store, and signing in to Google there is between you and Google.
         </li>
         <li>
-          <strong>The Agent Client Protocol registry</strong>, when you add a provider in the desktop app, for its
-          list of agents.
+          <strong>Google</strong>, each time the desktop app starts, and when you sign in or out of Google in its
+          built-in browser, to show which Google account is signed in there. Google receives that browser's Google
+          cookies.
         </li>
+        <li>
+          <strong>The Agent Client Protocol registry</strong>, when you add a provider in the desktop app, for its
+          list of agents, and <strong>the servers that host those agents' icons</strong>.
+        </li>
+        <li><strong>An agent's own site</strong>, when you install that agent from the desktop app.</li>
+        <li>
+          <strong>npm and Homebrew</strong>, to check for updates to your agents, to install or update agents and
+          helper programs, and to get the tool that counts your usage.
+        </li>
+        <li><strong>OpenRouter and Ollama</strong>, if you add them as providers, for their lists of models.</li>
+        <li><strong>Linear and Jira</strong>, if you connect them, for your issues.</li>
         <li><strong>Open VSX</strong>, when you search for a theme in the desktop app.</li>
       </ul>
       <p>
@@ -559,14 +589,15 @@
         <li><strong>Your account</strong> stays until you delete it.</li>
         <li>
           <strong>A computer on the relay</strong> stays until you remove it or delete your account. To remove it, in
-          the desktop app, open Settings &gt; Connections &gt; Computers, then choose Remove on that computer. The app
-          won't remove the computer you're on, so run <code>plx connect remove</code> there. Removing a computer
-          deletes everything the relay keeps for it, except that its id stays on your account's list of removed
-          computers until you delete your account.
+          the desktop app, open Settings &gt; Computers, then choose Remove on that computer. The app won't remove
+          the computer you're on, so run <code>plx connect remove</code> there. Removing a computer deletes
+          everything the relay keeps for it, except that its id stays on your account's list of removed computers
+          until you delete your account.
         </li>
         <li>
           <strong>A push token</strong> stays until Apple or Google reports that it no longer works, until newer
-          tokens on your account push it past the limit of 20, or until you delete your account.
+          tokens on your account push it past the limit of 20, or until you delete your account. Signing out of the
+          phone app, or turning notifications off in the phone's settings, doesn't remove it.
         </li>
         <li><strong>Held webhooks</strong> are deleted when delivered, after 24 hours, or with their computer.</li>
         <li>
@@ -651,13 +682,16 @@
       <h2 id="rights">Your choices and rights</h2>
       <ul>
         <li>See and change your name, email address, picture, and sign-in methods on your <a href="https://accounts.parallax.codes/user">account page</a>.</li>
-        <li>Remove a computer or a device in the desktop app's Settings &gt; Connections &gt; Computers.</li>
+        <li>Remove a computer in the desktop app's Settings &gt; Computers.</li>
         <li>
-          Revoke a browser in Settings &gt; Sharing &amp; access &gt; Devices with access. Turning off
-          Parallax on the web there shuts out every browser at <code>app.parallax.codes</code> and ends every guest
-          link on that computer.
+          Revoke a phone, a browser, or another device in Settings &gt; Sharing &amp; access &gt; Devices with
+          access. Turning off Parallax on the web there shuts out every browser at <code>app.parallax.codes</code>
+          and ends every guest link on that computer.
         </li>
-        <li>Turn notifications off in your phone's settings.</li>
+        <li>
+          Turn notifications off in your phone's settings, or turn off Publish agent activity in the desktop app on
+          each computer, which stops it telling the relay.
+        </li>
         <li>Turn desktop usage events off with <code>DO_NOT_TRACK=1</code>.</li>
         <li>Delete your account at any time.</li>
         <li>

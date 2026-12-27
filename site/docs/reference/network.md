@@ -13,7 +13,7 @@ Parallax opens no port to the network until you turn on a feature that needs one
 | 7341, TCP | [Network access](/docs/computers/this-computer#network-access) is on. Publishing with [Parallax Connect](/docs/computers/connect) turns it on | Devices on private networks, and only ones you approved or paired |
 | 7340, TCP | The [Tailscale switch](/docs/computers/network#tailscale) is on | Your own untagged devices, on the computer's Tailscale address |
 | A random port, UDP | A device makes a [direct connection](/docs/computers/routes#direct-connections-over-the-internet) | That device |
-| mDNS, `_parallax._tcp` | Only while a pairing code is waiting | Announces the computer to the local network |
+| mDNS, `_parallax._tcp` | Only while a pairing or setup code is waiting | Announces the computer to the local network |
 
 `PLXD_REMOTE_PORT` changes 7341.
 

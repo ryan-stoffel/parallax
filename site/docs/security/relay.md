@@ -25,7 +25,7 @@ The relay carries your threads encrypted from your device to your computer. It c
 | Each phone | The push token Apple or Google gave the app, up to 20 | Until it stops working, newer ones replace it, or you delete the account |
 | Each computer | Its id, public key, name, account, when it last connected, and the bytes it sent on the last day it sent any | Until you remove it or delete the account |
 | Open connections | Random ids | Until each closes |
-| Webhooks | A hash of the address, and a request that came while your computer was offline | A held request, up to 24 hours |
+| Webhooks | A hash of the address, and a request that came while your computer was offline or didn't answer in time | A held request, up to 24 hours |
 | Guest links | The link's id, a hash of its pass, when it expires, and the bytes used on the last day | Until the link ends or your computer disconnects. The byte counts stay longer, as [the privacy policy](/privacy) explains |
 
 What the relay deletes can stay in Cloudflare's own history of the storage for up to 30 days.
