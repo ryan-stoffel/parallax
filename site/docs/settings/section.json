@@ -1,0 +1,5 @@
+{
+  "title": "Settings",
+  "summary": "Every settings page, with each setting's default and what it does.",
+  "pages": ["index", "general", "appearance", "accessibility", "keybindings", "threads", "orchestrators", "schedules-and-secrets", "browser", "devices-and-computer-use", "projects", "source-control", "worktrees", "computers", "storage", "beta", "about", "privacy"]
+}

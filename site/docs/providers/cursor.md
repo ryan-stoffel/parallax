@@ -22,7 +22,7 @@ To use a Cursor API key instead, add a variable named `CURSOR_API_KEY` under **E
 
 ## Models
 
-The menu lists Cursor's models. Cursor puts the reasoning level in a model's name, so there's no separate reasoning menu.
+The menu lists Cursor's models. A model's reasoning level is part of its name, such as High, so there's no separate reasoning menu.
 
 ## Access levels
 
