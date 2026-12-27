@@ -1,0 +1,5 @@
+{
+  "title": "Terminal",
+  "summary": "Use Parallax in a terminal, with the same threads as the app.",
+  "pages": ["index", "install", "using", "commands", "keys", "settings"]
+}
