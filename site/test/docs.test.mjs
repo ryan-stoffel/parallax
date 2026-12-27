@@ -106,15 +106,19 @@ test("lists nest, count on, and hold code, tables, and callouts", () => {
 
 test("a table's cells hold code, and a pipe in one is written \\|", () => {
   const table = html("| Key | Does |\n| --- | :-: |\n| `a \\| b` | c \\| d |\n| `**x**` | <kbd>\\|</kbd> |\n| | [`x`](/y) |");
-  for (const cell of ["<code>a | b</code>", "c | d", "<code>**x**</code>", "<kbd>|</kbd>", "", '<a href="/y"><code>x</code></a>']) assert.ok(table.includes(`<td role="cell">${cell}</td>`), cell);
+  for (const cell of ['<code class="one">a | b</code>', "c | d", '<code class="one">**x**</code>', "<kbd>|</kbd>", "", '<a href="/y"><code>x</code></a>']) assert.ok(table.includes(`<td role="cell">${cell}</td>`), cell);
   refuses("| A | B |\n| --- | --- |\n| `a | b` | c |", "3 cells", 3);
-  assert.ok(html("| A | B |\n| --- | --- |\n| ` ``` ` | `` a`b `` |").includes("<code>```</code></td><td role=\"cell\"><code>a`b</code>"));
+  assert.ok(html("| A | B |\n| --- | --- |\n| ` ``` ` | `` a`b `` |").includes("<code class=\"one\">```</code></td><td role=\"cell\"><code>a`b</code>"));
+  assert.ok(html("| A | B |\n| --- | --- |\n| `a_name_of_many_parts_x` | `a_b` |").includes("<code>a_<wbr>name_<wbr>of_<wbr>many_<wbr>parts_<wbr>x</code></td><td role=\"cell\"><code>a_b</code>"), "a long name breaks between its parts");
+  assert.ok(html("| A | B |\n| --- | --- |\n| x | `~/.parallax/projects/<name>` |").includes("<code>~/<wbr>.parallax/<wbr>projects/&lt;name&gt;</code>"));
   assert.doesNotMatch(table, /data-label/, "two columns fit a phone");
 });
 
 test("marks stand where they are meant, and nowhere in a name", () => {
   assert.equal(html("a snake_case_name and __init__.py *x*, 2 * 3 * 4"), "<p>a snake_case_name and __init__.py <em>x</em>, 2 * 3 * 4</p>");
   assert.equal(html("**Settings > `a*b*` > *C***"), "<p><strong>Settings &gt; <code>a*b*</code> &gt; <em>C</em></strong></p>");
+  assert.equal(html("<kbd>Mod</kbd>+<kbd>&</kbd> or <kbd>A</kbd>"), '<p><span class="keys"><kbd>Mod</kbd>+<kbd>&amp;</kbd></span> or <kbd>A</kbd></p>');
+  assert.equal(parse(page("## Mentions: @ and #\n\nText"), "a.md").headings[0].text, "Mentions: @ and #");
   assert.equal(html("`<kbd>` is not <kbd>K</kbd>"), "<p><code>&lt;kbd&gt;</code> is not <kbd>K</kbd></p>");
 });
 
@@ -185,6 +189,11 @@ test("the whole of it builds: a home, a page for each file, and the search's fil
   assert.ok(!out["docs/start.html"].includes('rel="prev"') && !out["docs/help/connect.html"].includes('rel="next"'), "the first and the last");
   const sections = [...out["docs.html"].matchAll(/<h4><a href="\/docs\/([\w-]+)">/g)].map(([, name]) => name);
   assert.deepEqual(sections, GROUPS.flatMap(({ sections: names }) => names), "in the sidebar's order");
+});
+
+test("an address in the text is marked so Cloudflare leaves it alone", () => {
+  const made = build({ "start/install.md": text("Run `ssh you@build-box`, or [write](https://example.com):\n\n```sh\nssh me@host.example.com\n```") })["docs/start/install.html"];
+  for (const address of ["you@build-box", "me@host.example.com"]) assert.ok(made.includes(`<!--email_off-->${address}<!--/email_off-->`), address);
 });
 
 test("the build says all that is wrong at once", () => {

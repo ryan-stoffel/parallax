@@ -10,12 +10,12 @@ export function el(name, own = {}, ...inside) {
   return element;
 }
 
-let asked;
+let asked, ready;
 /** The index, read the first time a search starts, and again after a failure. */
 const index = () =>
   (asked ??= fetch("/docs/search.json")
     .then((reply) => (reply.ok ? reply.json() : Promise.reject(new Error(String(reply.status)))))
-    .then((json) => new Search(json))
+    .then((json) => (ready = new Search(json)))
     .catch((error) => {
       asked = undefined;
       throw error;
@@ -56,6 +56,7 @@ export class Finder {
   async search() {
     const query = this.query;
     if (!query.trim()) return this.show([], "");
+    if (!ready) this.status.textContent = "Loading the docs";
     let found;
     try {
       found = await index();

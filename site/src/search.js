@@ -90,7 +90,7 @@ export class Search {
       const name = wordsOf(heading || title).join(" ");
       if (name === whole) score += 12;
       else if (typed.length > 1 && name.includes(whole)) score += 8;
-      else if (typed.length > 1 && wordsOf(text).join(" ").includes(whole)) score += 5;
+      else if (typed.length > 1 && (this.parts[part].plain ??= wordsOf(text).join(" ")).includes(whole)) score += 5;
       hits.push({ ...this.parts[part], part, score });
     }
     hits.sort((a, b) => b.score - a.score || a.part - b.part);

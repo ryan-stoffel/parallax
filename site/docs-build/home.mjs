@@ -5,7 +5,7 @@ import { shell, short } from "./page.mjs";
 
 /** The way to a first thread. Each step's words are checked against the app and the README. */
 export const STEPS = [
-  ["Install the app", "On a Mac with Apple silicon, Windows, or Linux. It updates itself after that.", ["Install Parallax", "/docs/start/install"]],
+  ["Install the app", "On a Mac with Apple silicon, Windows, or Linux. The app finds its own updates after that.", ["Install Parallax", "/docs/start/install"]],
   ["Sign in to an agent", "On its first launch the app looks for coding agents on your computer, and installs or signs in to the ones you pick.", ["Sign in to a provider", "/docs/start/sign-in"]],
   ["Add a repository", "One on your computer, one from GitHub, or a new one. Choose Add repository in the sidebar.", ["Your first thread", "/docs/start/first-thread"]],
   ["Say what you want", "The agent works in a new worktree, so your own checkout stays as it is. Read its diff when it's done.", ["New threads", "/docs/threads/new-threads"]],
@@ -22,7 +22,7 @@ export const TASKS = [
   ["Run a prompt on a schedule", "/docs/automation/schedules"],
   ["Undo what a turn changed", "/docs/threads/checkpoints#go-back-to-before-a-turn"],
   ["Merge a pull request from the app", "/docs/git/pull-requests"],
-  ["Use an API key", "/docs/providers/api-keys"],
+  ["Look up a keyboard shortcut", "/docs/threads/shortcuts"],
   ["Turn off usage events", "/docs/security/usage-events"],
   ["Uninstall Parallax", "/docs/start/uninstall"],
 ];

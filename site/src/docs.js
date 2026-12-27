@@ -1,8 +1,9 @@
-// Runs the docs: the search on every page, the contents that follow the reader, the copy buttons, and on
-// the docs' home the keyboard. A page reads the same without it.
+// Runs the docs: the search on every page, the copy buttons, and on the docs' home the keyboard. A page
+// reads the same without it.
 import { heard } from "./code.js";
 import { el, Finder } from "./find.js";
-import { $, still } from "./page.js";
+import { $ } from "./page.js";
+import "./read.js"; // the contents that follow the reader
 
 const look = $("#look");
 const coarse = matchMedia("(pointer: coarse)");
@@ -99,41 +100,11 @@ addEventListener("keydown", (event) => {
 
 // ---- A page -------------------------------------------------------------------------------------
 
-/** Marks the heading being read in the contents beside the page, and moves their light to it. */
-function follow(contents) {
-  const links = [...contents.querySelectorAll("a")];
-  const heads = links.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))));
-  let now, waiting;
-  const mark = () => {
-    waiting = false;
-    const line = innerHeight * 0.28;
-    let at = Math.max(0, heads.findLastIndex((head) => head.getBoundingClientRect().top < line));
-    if (scrollY + innerHeight > document.documentElement.scrollHeight - 4) at = Math.max(at, heads.findLastIndex((head) => head.getBoundingClientRect().top < innerHeight));
-    if (at === now) return;
-    links[now]?.removeAttribute("aria-current");
-    links[(now = at)].setAttribute("aria-current", "true");
-    contents.style.setProperty("--at", `${links[at].offsetTop}px`);
-    contents.style.setProperty("--tall", `${links[at].offsetHeight}px`);
-    if (contents.scrollHeight > contents.clientHeight) contents.scrollTo({ top: links[at].offsetTop - contents.clientHeight / 2, behavior: still ? "instant" : "smooth" });
-  };
-  const soon = () => {
-    if (!waiting) requestAnimationFrame(mark);
-    waiting = true;
-  };
-  addEventListener("scroll", soon, { passive: true });
-  addEventListener("resize", soon);
-  mark();
-}
-const contents = $(".contents");
-if (contents) follow(contents);
-
-const here = $(".here");
-here?.addEventListener("click", (event) => event.target.closest("a") && (here.open = false));
-
 const pages = $("#pages");
 if (pages) {
   const current = pages.querySelector("[aria-current]");
-  const show = () => current && (pages.scrollTop = current.getBoundingClientRect().top - pages.getBoundingClientRect().top + pages.scrollTop - pages.clientHeight / 2);
+  const tree = pages.querySelector(".tree");
+  const show = () => (tree.scrollTop += current.getBoundingClientRect().top - tree.getBoundingClientRect().top - tree.clientHeight / 2);
   show();
   pages.addEventListener("toggle", (event) => event.newState === "open" && show());
   // The list stands beside the page once there is room, and is no popover then.

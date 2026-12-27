@@ -1,9 +1,8 @@
 /* The docs: their pages, their home, and the search box. It comes after site.css, which has the colors,
-   the header, and the footer. docs-build/ writes the pages. */
+   the header, and the footer, and text.css, which has the text. docs-build/ writes the pages. */
 
 :root {
   --ice: #a9c3ff;
-  --text: #c6c9d2;
   --panel: #090b12;
   --press: cubic-bezier(0.2, 1.5, 0.4, 1);
 }
@@ -71,11 +70,15 @@ kbd {
   white-space: nowrap;
 }
 
+.keys {
+  white-space: nowrap;
+}
+
 /* ---- A page ---- */
 
 .frame {
   display: grid;
-  grid-template-columns: 15.5rem minmax(0, 1fr) 13rem;
+  grid-template-columns: 15.5rem minmax(0, 1fr);
   gap: 0 clamp(2rem, 4.4vw, 4rem);
   padding: 0 var(--edge);
 }
@@ -107,8 +110,31 @@ kbd {
   padding: 2.25rem 0 5rem;
 }
 
+/* The text, and its contents beside it. */
 article {
-  max-width: 45rem;
+  display: grid;
+  grid-template-columns: minmax(0, 45rem) 13rem;
+  gap: 0 clamp(2rem, 4.4vw, 4rem);
+}
+
+article > * {
+  grid-column: 1;
+}
+
+article > .contents {
+  grid-row: 1 / span 3;
+  grid-column: 2;
+  align-self: start;
+}
+
+.contents p {
+  margin-bottom: 0.6rem;
+  font-size: 0.9375rem;
+  font-weight: 560;
+}
+
+.contents .in a {
+  padding-left: 1.95rem;
 }
 
 .where {
@@ -143,34 +169,19 @@ article {
 
 .prose {
   margin-top: 2.25rem;
-  color: var(--text);
-  font-size: 1.0313rem;
-  line-height: 1.68;
-  overflow-wrap: break-word;
 }
 
+/* A page here has more headings and lists to the screen than a policy has. */
 .prose > * + * {
   margin-top: 1.15rem;
 }
 
-.prose :is(h2, h3) {
-  color: var(--ink);
-  scroll-margin-top: 2rem;
-}
-
 .prose h2 {
   margin-top: 3.25rem;
-  font-size: 1.625rem;
-  letter-spacing: -0.026em;
-  line-height: 1.25;
 }
 
 .prose h3 {
   margin-top: 2.25rem;
-  font-size: 1.1875rem;
-  font-weight: 600;
-  letter-spacing: -0.014em;
-  line-height: 1.35;
 }
 
 .prose :is(h2, h3) + * {
@@ -179,10 +190,6 @@ article {
 
 .prose h2 + h3 {
   margin-top: 1.5rem;
-}
-
-.self {
-  text-decoration: none;
 }
 
 .self::after {
@@ -198,85 +205,14 @@ article {
   opacity: 1;
 }
 
-.prose a:not(.self) {
-  color: #b9ccff;
-  text-decoration-color: rgba(127, 157, 255, 0.5);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.2em;
-  transition: color 0.15s, text-decoration-color 0.15s;
-}
-
-.prose a:not(.self):hover {
-  color: #fff;
-  text-decoration-color: #7f9dff;
-}
-
-.prose strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.prose :is(ul, ol) {
-  margin-bottom: 0;
-  list-style: none;
-}
-
-.prose ul {
-  padding-left: 1.4rem;
-}
-
-.prose li {
-  position: relative;
-}
-
-.prose ul > li::before {
-  position: absolute;
-  top: 0.78em;
-  left: -1.1rem;
-  width: 0.5rem;
-  height: 2px;
-  border-radius: 1px;
-  background: #5f7ff0;
-  content: "";
-}
-
-.prose ol {
-  margin-top: 1.15rem;
-  padding-left: 2.35rem;
-  counter-reset: step;
-}
-
-/* A step's number is on a key. */
-.prose ol > li {
-  counter-increment: step;
-}
-
-.prose ol > li::before {
-  position: absolute;
-  box-sizing: border-box;
-  top: 0.1em;
-  left: -2.35rem;
-  min-width: 1.6rem;
-  padding: 0 0.3rem;
-  border-radius: 7px;
-  background: linear-gradient(180deg, #262b3c, #181c29);
-  box-shadow: 0 1px 0 rgba(214, 224, 255, 0.34) inset, 0 0 0 1px rgba(160, 178, 235, 0.18) inset, 0 2px 0 #04060b, 0 3px 0 rgba(160, 178, 235, 0.16);
-  color: #eef1fb;
-  content: counter(step);
-  font-size: 0.8125rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  line-height: 1.5rem;
-  text-align: center;
+.prose .self {
+  color: inherit;
+  text-decoration: none;
 }
 
 .prose li + li,
 .prose li > :is(ul, ol) {
-  margin-top: 0.45rem;
-}
-
-.prose ol > li + li {
-  margin-top: 0.7rem;
+  margin-top: 0.5rem;
 }
 
 .prose li > :is(p, .code, .callout, table):not(:first-child) {
@@ -287,16 +223,13 @@ article {
   margin-top: 1rem;
 }
 
-.prose :not(pre) > code {
-  padding: 0.12em 0.36em 0.16em;
-  border-radius: 6px;
-  background: rgba(146, 170, 255, 0.11);
-  box-shadow: 0 0 0 1px rgba(160, 178, 235, 0.09) inset;
-  color: #e3e9fc;
-  font: 0.875em/1.4 var(--mono);
-  overflow-wrap: anywhere;
+.prose code {
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+
+.prose .one {
+  white-space: nowrap;
 }
 
 /* Code */
@@ -309,7 +242,7 @@ article {
   box-shadow: 0 1px 0 rgba(214, 224, 255, 0.14) inset, 0 0 0 1px rgba(160, 178, 235, 0.12) inset;
 }
 
-.code pre {
+.prose .code pre {
   margin: 0;
   padding: 1.05rem 1.2rem;
   overflow-x: auto;
@@ -318,7 +251,7 @@ article {
   scrollbar-width: thin;
 }
 
-.code:has(.copy) pre {
+.prose .code:has(.copy) pre {
   margin-right: 5.5rem;
   border-radius: 14px 0 0 14px;
 }
@@ -327,9 +260,12 @@ article {
   outline-offset: -2px;
 }
 
-.code code {
+.prose .code code {
+  padding: 0;
+  background: none;
   color: #dbe1f2;
   font: 0.875rem/1.65 var(--mono);
+  overflow-wrap: normal;
   tab-size: 2;
 }
 
@@ -395,44 +331,36 @@ article {
   font-weight: 620;
 }
 
-.callout > * + * {
+.prose .callout > * {
   margin-top: 0.7rem;
 }
 
-.callout > .kind + * {
+.prose .callout > .kind {
+  margin-top: 0;
+}
+
+.prose .callout > .kind + * {
   margin-top: 0.15rem;
 }
 
-/* Tables */
+/* Tables. Any column may be the wide one here. */
 
 .prose table {
-  width: 100%;
-  border-collapse: collapse;
   font-size: 0.9375rem;
   line-height: 1.55;
 }
 
 .prose :is(th, td) {
-  padding: 0.7rem 1.1rem 0.7rem 0;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: top;
+  width: auto;
+  padding: 0.75rem 1.1rem;
 }
 
-.prose :is(th, td):last-child {
-  padding-right: 0;
-}
-
-.prose th {
-  padding-top: 0;
-  border-bottom-color: rgba(228, 235, 255, 0.24);
-  color: var(--ink);
-  font-size: 0.875rem;
-  font-weight: 600;
+.prose :is(th, td):first-child {
+  width: auto;
 }
 
 .prose td:first-child {
-  color: #e6e9f3;
+  font-weight: inherit; /* often a whole sentence */
 }
 
 .edit {
@@ -522,25 +450,37 @@ article {
 .pages {
   position: sticky;
   top: 0;
-  display: block;
+  display: flex;
+  flex-direction: column;
   align-self: start;
   width: auto;
   height: 100dvh;
   margin: 0;
-  padding: 1.75rem 0.9rem 3rem 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  padding: 1.75rem 0 0;
+  overflow: visible;
   border: 0;
   background: none;
   color: var(--soft);
   font-size: 0.9375rem;
+}
+
+/* The search stays put, and the pages go under it. */
+.tree {
+  flex: 1;
+  min-height: 0;
+  padding: 1rem 0.9rem 3rem 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(transparent, #000 1rem);
+  mask-image: linear-gradient(transparent, #000 1rem);
   scrollbar-color: #23283a transparent;
   scrollbar-width: thin;
 }
 
 .seek {
-  width: calc(100% - 4px);
-  margin: 0 2px 1rem;
+  flex: none;
+  width: calc(100% - 0.9rem - 4px);
+  margin: 0 2px 4px;
 }
 
 .seek kbd {
@@ -615,61 +555,6 @@ article {
   color: #fff;
 }
 
-/* The page's own contents. A light stands by the heading being read. */
-
-.contents {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  max-height: 100dvh;
-  padding: 2.4rem 0 3rem 1.1rem;
-  overflow-y: auto;
-  color: var(--dim);
-  font-size: 0.875rem;
-  scrollbar-width: none;
-}
-
-.contents p {
-  margin-bottom: 0.5rem;
-  color: var(--ink);
-  font-weight: 560;
-}
-
-.contents a {
-  display: block;
-  padding: 0.24rem 0;
-  line-height: 1.4;
-  text-decoration: none;
-  transition: color 0.15s;
-}
-
-.contents a:focus-visible {
-  outline-offset: 0;
-}
-
-.contents .in {
-  padding-left: 0.85rem;
-}
-
-.contents a:is(:hover, [aria-current]) {
-  color: #fff;
-}
-
-.contents::before {
-  position: absolute;
-  top: 0;
-  left: 4px;
-  width: 3px;
-  height: max(0px, var(--tall, 0px) - 0.5rem);
-  border-radius: 2px;
-  background: #a3baff;
-  box-shadow: 0 0 9px 1px var(--cobalt), 0 0 20px 3px rgba(43, 92, 255, 0.6);
-  content: "";
-  transform: translateY(calc(var(--at, 0px) + 0.25rem));
-  transition: transform 0.35s cubic-bezier(0.3, 1.2, 0.4, 1), height 0.25s;
-}
-
-.here,
 .bar,
 .away {
   display: none;
@@ -1172,48 +1057,55 @@ html:not(.live) .deck .key {
 
 /* ---- Narrower ---- */
 
+@media (min-width: 1181px) {
+  @supports selector(::details-content) {
+    .docs .contents summary {
+      display: none;
+    }
+
+    .docs .contents details::details-content {
+      display: block;
+      height: auto;
+      content-visibility: visible;
+    }
+  }
+}
+
 @media (max-width: 1180px) {
   .frame {
     grid-template-columns: 15rem minmax(0, 1fr);
   }
 
-  .contents {
-    display: none;
+  article {
+    grid-template-columns: minmax(0, 48rem);
   }
 
-  article,
   .turns {
     max-width: 48rem;
   }
 
-  .here {
-    display: block;
+  article > .contents {
+    position: static;
+    grid-row: auto;
+    grid-column: 1;
+    align-self: auto;
     margin-top: 1.75rem;
-    border-radius: 14px;
-    background: var(--panel);
-    box-shadow: 0 0 0 1px rgba(160, 178, 235, 0.14) inset;
-    font-size: 0.9375rem;
+    border: 1px solid rgba(150, 175, 255, 0.2);
+    border-radius: 18px;
+    background: rgba(20, 24, 38, 0.7);
   }
 
-  .here summary {
-    padding: 0.75rem 1.1rem;
-    cursor: pointer;
-    font-weight: 540;
+  .contents p {
+    display: none;
   }
 
-  .here ul {
-    padding: 0 1.1rem 0.9rem;
-    color: var(--soft);
+  .contents summary {
+    padding: 0.85rem 1.15rem;
   }
 
-  .here a {
-    display: block;
-    padding: 0.34rem 0;
-    text-decoration: none;
-  }
-
-  .here .in {
-    padding-left: 1rem;
+  .contents ul {
+    max-height: none;
+    margin: 0 1.15rem 1.1rem;
   }
 }
 
@@ -1227,7 +1119,7 @@ html:not(.live) .deck .key {
     gap: 0.75rem;
     padding: 0.6rem var(--edge) 0.75rem;
     border-bottom: 1px solid var(--line);
-    background: rgba(2, 3, 8, 0.95);
+    background: #020308;
   }
 
   .bar .key-button {
@@ -1242,7 +1134,10 @@ html:not(.live) .deck .key {
     padding-top: 1.75rem;
   }
 
-  article,
+  article {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .turns {
     max-width: none;
   }
@@ -1257,15 +1152,15 @@ html:not(.live) .deck .key {
     inset: 0 auto 0 0;
     display: none;
     width: min(21rem, 100vw - 3rem);
-    height: auto;
-    padding: 1.25rem 1rem 3rem;
+    height: 100dvh;
+    padding: 1rem 0 0 1rem;
     background: #080a12;
     box-shadow: 1px 0 0 rgba(160, 178, 235, 0.18), 30px 0 90px rgba(0, 0, 0, 0.8);
     font-size: 1rem;
   }
 
   .pages:popover-open {
-    display: block;
+    display: flex;
     animation: come 0.24s ease-out;
   }
 
@@ -1279,7 +1174,8 @@ html:not(.live) .deck .key {
 
   .away {
     display: flex;
-    margin: 0 0.25rem 0.75rem auto;
+    flex: none;
+    margin: 0 1rem 4px auto;
   }
 
   .pages a,
@@ -1345,22 +1241,16 @@ html:not(.live) .deck .key {
   }
 
   .prose .wide tr {
-    padding: 0.9rem 0 1rem;
-    border-bottom: 1px solid var(--line);
+    padding: 0.9rem 1.1rem 1rem;
   }
 
-  .prose .wide tr:first-child {
-    border-top: 1px solid var(--line);
+  .prose .wide tr + tr {
+    border-top: 1px solid rgba(150, 175, 255, 0.14);
   }
 
   .prose .wide td {
     padding: 0;
     border: 0;
-  }
-
-  .prose .wide td:first-child {
-    color: var(--ink);
-    font-weight: 560;
   }
 
   .prose .wide td + td {

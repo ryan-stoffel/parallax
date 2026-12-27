@@ -90,10 +90,11 @@ function inline(text, page, line) {
       out += `<code>${escape(code)}</code>`;
       i = end + ticks.length;
     } else if (c === "<") {
-      const key = rest.match(/^<kbd>([^<]+)<\/kbd>/);
-      if (key) {
-        out += `<kbd>${escape(key[1])}</kbd>`;
-        i += key[0].length;
+      const [keys] = rest.match(/^<kbd>[^<]+<\/kbd>(?:\+<kbd>[^<]+<\/kbd>)*/) ?? [];
+      if (keys) {
+        const shown = keys.replace(/<kbd>([^<]+)<\/kbd>/g, (_, name) => `<kbd>${escape(name)}</kbd>`);
+        out += keys.includes("</kbd>+") ? `<span class="keys">${shown}</span>` : shown; // pressed at once, so kept on one line
+        i += keys.length;
       } else if (/^<[a-z/!?]/i.test(rest)) refuse(`HTML other than <kbd>: ${rest.slice(0, 24)}`);
       else {
         out += "&lt;";
@@ -147,6 +148,16 @@ const ITEM = /^([-*+]|\d{1,3}[.)])( +)(?=\S)/;
 const indent = (text) => text.match(/^ */)[0].length;
 const starts = (text) => FENCE.test(text) || ITEM.test(text) || /^(#{1,6} |>|\|)/.test(text);
 
+/**
+ * How a cell's code may break on a narrow screen: a short name that starts a row stays whole, and a long
+ * one breaks between its parts first.
+ */
+const fit = (html, first) =>
+  html.replace(/<code>(.*?)<\/code>/g, (whole, code) => {
+    if (words(code).length > 20) return `<code>${code.replace(/[_/=](?=[\w.])|(?<=\w)\.(?=\w)/g, "$&<wbr>")}</code>`;
+    return first ? `<code class="one">${code}</code>` : whole;
+  });
+
 /** A row's cells. A pipe in a cell is written `\|`. */
 const cells = (text) =>
   text.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
@@ -179,7 +190,7 @@ function blocks(lines, page, tight = false, inside = false) {
       continue;
     }
 
-    const heading = text.match(/^(#{1,6}) +(.*?)#*\s*$/);
+    const heading = text.match(/^(#{1,6}) +(.*?)\s*$/);
     if (heading) {
       const level = heading[1].length;
       if (inside) refuse("a heading inside a list or a callout", lines[i]);
@@ -222,7 +233,7 @@ function blocks(lines, page, tight = false, inside = false) {
       // The roles say again what each part is, because a narrow screen lays a wide table out as blocks,
       // and a browser may then stop calling it a table.
       const body = rest.map(({ cells: row, line: at }) =>
-        `<tr role="row">${row.map((cell, k) => `<td role="cell"${wide > 2 && k ? ` data-label="${escape(words(names[k]))}"` : ""}>${inline(cell, page, at)}</td>`).join("")}</tr>`);
+        `<tr role="row">${row.map((cell, k) => `<td role="cell"${wide > 2 && k ? ` data-label="${escape(words(names[k]))}"` : ""}>${fit(inline(cell, page, at), !k)}</td>`).join("")}</tr>`);
       out.push(
         `<table role="table"${wide > 2 ? ' class="wide"' : ""}><thead role="rowgroup"><tr role="row">${names.map((name) => `<th role="columnheader" scope="col">${name}</th>`).join("")}</tr></thead>` +
           `<tbody role="rowgroup">${body.join("")}</tbody></table>`,
