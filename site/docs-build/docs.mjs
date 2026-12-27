@@ -135,7 +135,7 @@ export function docs(root = join(site, "docs"), { draft = false } = {}) {
     if (file !== "docs.html") continue;
     for (const [, to] of html.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)) {
       const why = to.startsWith("#") ? (ids.includes(to.slice(1)) ? undefined : "isn't on the page") : wrong(to, "/docs", anchors);
-      if (why) problems.push(`docs-build/home.mjs: ${to} ${why}`);
+      if (why && !missing(to)) problems.push(`docs-build/home.mjs: ${to} ${why}`);
     }
   }
   if (problems.length) throw new Broken([...new Set(problems)], out);

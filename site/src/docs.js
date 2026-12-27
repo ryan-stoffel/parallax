@@ -60,11 +60,8 @@ if (look) {
   field = { finder, seen: () => $("#field").getBoundingClientRect().bottom > 0 };
 
   // A phone's own keyboard would cover all of this, so a tap on the field opens the box instead.
-  input.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "touch" && !coarse.matches) return;
-    event.preventDefault();
-    ask(finder.query);
-  });
+  // On the click and not before it, which would go to the open box and shut it.
+  input.addEventListener("click", (event) => (event.pointerType === "touch" || coarse.matches) && ask(finder.query));
   input.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && finder.query) finder.query = "";
     if (!event.metaKey && !event.ctrlKey && !event.altKey) deck?.press(event.key);

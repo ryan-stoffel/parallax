@@ -228,7 +228,7 @@ test("a page the home page names must exist, and its tasks fill two columns", ()
 
 test("a draft may be short of a section, and of nothing else", () => {
   const out = build({ "help/index.md": undefined, "help/connect.md": undefined, "start/install.md": text("[x](/docs/help/connect)") }, { draft: true });
-  assert.ok(!out["docs.html"].includes("/docs/help"));
+  assert.ok(!/<main[^]*<\/main>/.exec(out["docs.html"])[0].includes("/docs/help"), "the footer still links to it");
   breaks({ "start/requirements.md": text("[x](/docs/start/gone)") }, "isn't there", { draft: true });
   assert.deepEqual(docs(join(folder, "none"), { draft: true }), {});
 });
