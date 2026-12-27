@@ -703,12 +703,12 @@ const show = async (view: React.ReactNode) => {
 test("a sidebar row reads a merged pull request once, and the others again (PLX-1844)", async () => {
   read = { [url(2)]: mergedPr(2), [url(3)]: mergedPr(3), [url(4)]: prOf(4) };
   await show(<Row prs={upTo(4)} />);
-  expect(readSince()).toEqual([1, 2, 3, 4]);
+  expect(readSince()).toEqual([4, 3, 2, 1]);
   // The first one's read failed, so a reconnect tries it again.
   read[url(1)] = mergedPr(1);
   reconnect();
   await settle();
-  expect(readSince()).toEqual([1, 4]);
+  expect(readSince()).toEqual([4, 1]);
   reconnect();
   await settle();
   expect(readSince()).toEqual([4]);
@@ -720,18 +720,62 @@ test("a sidebar row reads a merged pull request once, and the others again (PLX-
   // One more is linked. It's closed, so it can be reopened, and is read again too.
   read[url(5)] = prOf(5, { state: "closed" });
   await show(<Row prs={upTo(5)} />);
-  expect(readSince()).toEqual([4, 5]);
+  expect(readSince()).toEqual([5, 4]);
   reconnect();
   await settle();
-  expect(readSince()).toEqual([4, 5]);
+  expect(readSince()).toEqual([5, 4]);
 });
 
-test("the open thread reads all it links at once, merged ones too (PLX-1844)", async () => {
-  read = Object.fromEntries(upTo(20).map((n) => [url(n), mergedPr(n)]));
-  await render(upTo(20).map(url), () => null);
-  readSince();
+test("the open thread reads 16 at a time, newest first, and a merged one once (PLX-1977)", async () => {
+  read = Object.fromEntries(upTo(40).map((n) => [url(n), n > 2 ? mergedPr(n) : prOf(n)]));
+  const answers = request.getMockImplementation()!;
+  const held = holdRequests();
+  let prs!: ReturnType<typeof usePullRequests>;
+  await render(upTo(40).map(url), (its) => ((prs = its), null));
+  expect(readSince()).toEqual(upTo(40).slice(24).reverse());
+  while (held.length > 0) {
+    expect(held.length).toBeLessThanOrEqual(16);
+    await act(async () => held.shift()!());
+  }
+  expect(readSince()).toEqual(upTo(24).reverse());
+  request.mockImplementation(answers);
   reconnect();
-  expect(readSince()).toEqual(upTo(20));
+  await settle();
+  expect(readSince()).toEqual([2, 1]);
+  // Opened again, it shows the merged ones it didn't read this time.
+  await show(null);
+  await render(upTo(40).map(url), (its) => ((prs = its), null));
+  expect(readSince()).toEqual([2, 1]);
+  expect(prs.get(url(40))?.pr?.state).toBe("merged");
+  // A failed read keeps what it had, beside the error.
+  delete read[url(40)];
+  await act(() => prs.refresh(url(40)));
+  expect(prs.get(url(40))).toMatchObject({ pr: { state: "merged" }, error: {} });
+});
+
+test("a pull request opened while its read waits is read at once, and only once (PLX-1977)", async () => {
+  const held = holdRequests();
+  let opened = false;
+  await render(
+    upTo(20).map(url),
+    (prs) => opened && <PullRequestView url={url(1)} prs={prs} onCompose={vi.fn()} />,
+  );
+  expect(readSince()).toEqual(upTo(20).slice(4).reverse());
+  // The first answer draws it, and gives its own place to the next one waiting.
+  opened = true;
+  await act(async () => held.shift()!());
+  expect(readSince()).toEqual([4, 1]);
+  while (held.length > 0) await act(async () => held.shift()!());
+  expect(readSince()).toEqual([3, 2]);
+  // So is the one a thread shows when the app switches to it.
+  const Thread = ({ prs }: { prs: number[] }) => {
+    const its = usePullRequests("local", "run-1", prs.map(url), true);
+    return prs.length > 0 && <PullRequestView url={url(1)} prs={its} onCompose={vi.fn()} />;
+  };
+  await show(<Thread prs={[]} />);
+  await show(<Thread prs={upTo(20)} />);
+  expect(readSince()).toEqual([...upTo(20).slice(4).reverse(), 1]);
+  while (held.length > 0) await act(async () => held.shift()!());
 });
 
 test("the Pull requests page reads a merged one again only with Refresh (PLX-1844)", async () => {

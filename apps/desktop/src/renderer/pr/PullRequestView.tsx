@@ -174,14 +174,14 @@ export function PullRequestView({
     [inBrowser, onBrowse],
   );
 
-  // Opening it reads it again, unless its last read is fresh or still on its way.
-  const reread = prs.refresh;
+  // Opening it reads it again, or sooner than its turn, unless its last read is fresh or on its way.
+  const { refresh: reread, waits } = prs;
   const last = useRef(linked);
   last.current = linked;
   useEffect(() => {
     const at = last.current?.at;
-    if (at && Date.now() - Date.parse(at) > FRESH_MS) void reread(url);
-  }, [reread, url]);
+    if (at ? Date.now() - Date.parse(at) > FRESH_MS : waits(url)) void reread(url);
+  }, [reread, waits, url]);
 
   // `pr/status` when it opens, after a write, and when GitHub's copy changes.
   const readStatus = prs.status;

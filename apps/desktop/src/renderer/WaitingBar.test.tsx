@@ -22,6 +22,7 @@ const prs: PullRequests = {
   get: (url) =>
     url === merged ? { pr: { state: "merged", draft: false } as PullRequest } : undefined,
   refresh: async () => {},
+  waits: () => false,
   act: async () => undefined,
 };
 
