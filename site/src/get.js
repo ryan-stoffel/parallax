@@ -82,8 +82,10 @@ export async function downloads(graphics, terminal) {
       again.textContent = "It has Apple silicon. Download it.";
       again.href = "/download/mac";
     } else if (NAMES[wants]) {
-      // The link itself starts the download, and the page stays.
-      show("file", "The latest nightly is downloading", NAMES[wants][1], NAMES[wants][2]);
+      // The link itself starts the download, and the page stays. The page isn't told whether there was a
+      // file, so the card doesn't say that one is coming down. Without one, the browser goes to the
+      // releases page.
+      show("file", "Getting the latest nightly", NAMES[wants][1], NAMES[wants][2]);
       again.textContent = "Didn't start? Try again.";
       again.href = `/download/${wants}`;
       more.hidden = !wants.startsWith("linux");
@@ -108,6 +110,7 @@ export async function downloads(graphics, terminal) {
     }
   });
   card.querySelector(".shut").addEventListener("click", shut);
+  addEventListener("pagehide", shut); // nor is the card still there after coming back from that page
   addEventListener("keydown", (event) => event.key === "Escape" && !$("dialog[open]") && shut());
 
   system = exactly(systemOf(navigator), "", graphics);

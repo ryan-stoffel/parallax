@@ -230,7 +230,7 @@ export const globe = {
     const lean = new Lean();
     const at = new Follow(0, 5);
     const lit = new Follow(0, 6);
-    let base = 0, from = 0, to = 1, clock = still ? THERE - 0.45 : 0, turn = 0, slim = false, wide = 1, drag = null;
+    let base = 0, idle = 0, from = 0, to = 1, clock = still ? THERE - 0.45 : 0, turn = 0, slim = false, wide = 1, drag = null;
     const hold = held(view.element);
     view.element.addEventListener("pointerdown", (event) => {
       drag = { x: event.clientX, base };
@@ -262,8 +262,9 @@ export const globe = {
         wide = slim ? 2.47 : 2.4;
         frame(view.camera, new Vector3(0, slim ? 0.19 : 0.02, 0.1), 0, wide * (1 + 2 * view.pad.x));
       },
-      update({ now, step }) {
+      update({ step }) {
         lean.step(view.box, step);
+        if (!hold.on) idle += step;
         if (!still && !hold.on && !drag && inView(view.box) > 0.25) clock += step;
         if (clock >= NEXT) (clock -= NEXT), (base = to), (turn += 1);
         if (clock < LEAVES) (from = base), (to = Math.floor(base + 0.4) + 1);
@@ -282,8 +283,7 @@ export const globe = {
         tilt.copy(earth.rotation);
         const [h, a] = [thread.uniforms.h.value.copy(home).applyEuler(tilt), thread.uniforms.a.value.copy(away).applyEuler(tilt)];
 
-        const t = now / 1000;
-        const bob = (n) => (still ? 0 : Math.sin(t * 0.9 + n) * 0.012);
+        const bob = (n) => (still ? 0 : Math.sin(idle * 0.9 + n) * 0.012);
         phone.position.copy(a).multiplyScalar(1.24), (phone.position.y += bob(0)), (phone.position.z += 0.22);
         phone.rotation.set(-0.06 + lean.y.value * 0.08, clamp(-a.x * 0.5, -0.4, 0.4) + lean.x.value * 0.12, clamp(-a.x * 0.12, -0.1, 0.1));
         laptop.position.copy(h).multiplyScalar(1.12), (laptop.position.y += bob(2) - 0.16), (laptop.position.z += 0.2);

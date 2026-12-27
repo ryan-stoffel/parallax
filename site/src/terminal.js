@@ -4,6 +4,7 @@
 import { $, still } from "./page.js";
 
 const TYPING = 1100; // milliseconds for a command
+const room = matchMedia("(min-height: 560px)"); // for a laptop: home.css has the same number
 
 /** Sets the dialog up. `stage` gives stage.js once it runs, and `windows` says whether to start on Windows' tab. */
 export function terminal(stage, windows) {
@@ -57,6 +58,15 @@ export function terminal(stage, windows) {
     type();
   };
 
+  /** Takes the laptop away, and leaves the plain frame with the command in it. */
+  const plain = () => {
+    dialog.classList.remove("drawn");
+    laptop?.end();
+    laptop = undefined;
+    lit();
+  };
+  room.addEventListener("change", () => !room.matches && dialog.classList.contains("drawn") && plain());
+
   const open = async (from) => {
     if (dialog.open) return;
     going = false;
@@ -67,12 +77,13 @@ export function terminal(stage, windows) {
     dialog.showModal();
     // Without a keyboard's ring until one is used.
     tabs[at].focus({ focusVisible: !from?.matches(":active") });
-    const ready = stage();
+    const ready = room.matches ? stage() : undefined;
     dialog.classList.toggle("drawn", Boolean(ready));
-    laptop = await ready?.lend($("#bench"), lit).catch(() => undefined);
-    dialog.classList.toggle("drawn", Boolean(laptop) && dialog.open);
-    if (!laptop) lit();
-    if (!dialog.open) laptop?.end();
+    const lent = await ready?.lend($("#bench"), lit, plain).catch(() => undefined);
+    // It may have been closed or made too small for a laptop since.
+    if (!dialog.classList.contains("drawn")) lent?.end();
+    else laptop = lent;
+    if (!laptop) plain();
   };
 
   const ended = () => {

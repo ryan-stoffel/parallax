@@ -131,14 +131,16 @@ function stop() {
   cancelAnimationFrame(frame);
   document.documentElement.classList.remove("live");
   canvas.remove();
+  if (cast !== views) install.lost();
 }
 
 /**
  * Lends the canvas to a dialog, for the laptop that `element` leaves room for. A picture of the
- * page's models stays behind it. `lit` is called when the laptop's screen is open. Gives a way to
- * close the lid, one to nudge it, and one to give the canvas back.
+ * page's models stays behind it. `lit` is called when the laptop's screen is open, and
+ * `lost` if the browser drops the canvas. Gives a way to close the lid, one to nudge it, and one to
+ * give the canvas back.
  */
-export async function lend(element, lit) {
+export async function lend(element, lit, lost) {
   if (!canvas.isConnected || cast !== views) return undefined;
   const behind = document.createElement("canvas");
   Object.assign(behind, { width: canvas.width, height: canvas.height, className: "stage" });
@@ -146,7 +148,7 @@ export async function lend(element, lit) {
   draw(performance.now(), true);
   behind.getContext("2d").drawImage(canvas, 0, 0);
   canvas.after(behind);
-  Object.assign(install, { element, lit });
+  Object.assign(install, { element, lit, lost });
   cast = [install];
   base = scrollY;
   canvas.top = undefined;
@@ -162,6 +164,7 @@ export async function lend(element, lit) {
   try {
     if (install.ready) layout();
     else await build(install);
+    if (!canvas.isConnected) return void end();
     install.begin();
   } catch (error) {
     end();

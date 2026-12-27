@@ -1827,6 +1827,67 @@ button.pill {
   }
 }
 
+/* A short window: the note goes under the laptop here too, and the screen's own margins are tighter. */
+@media (max-height: 700px) {
+  .bench {
+    --wide: min(100vw - 1.75rem, (100svh - 8rem) / 1.24);
+    padding-bottom: calc(var(--wide) * 0.6 + 3.5rem);
+  }
+
+  .tabs {
+    padding: 0.35rem;
+  }
+
+  .term pre {
+    padding: 0.55rem 0.9rem;
+  }
+
+  .under {
+    padding: 0 0.9rem 0.8rem;
+  }
+
+  .install .note {
+    position: absolute;
+    top: calc(var(--wide) * 1.25);
+    right: auto;
+    left: 50%;
+    width: min(34rem, 100vw - 1.75rem);
+    color: var(--soft);
+    text-align: center;
+    transform: translateX(-50%);
+  }
+
+  .install:not(.drawn) .note {
+    top: calc(var(--wide) * 0.72);
+  }
+}
+
+/* A phone on its side: no room for a laptop, so terminal.js shows the plain frame, as tall as its words. */
+@media (max-height: 559.98px) {
+  .bench {
+    --wide: min(100vw - 3rem, 44rem);
+    padding: 1.25rem 0;
+  }
+
+  .term {
+    aspect-ratio: auto;
+  }
+
+  .install .note,
+  .install:not(.drawn) .note {
+    position: static;
+    width: auto;
+    font-size: 0.875rem;
+    text-align: left;
+    transform: none;
+  }
+
+  .install .shut {
+    top: 0.35rem;
+    right: 0.35rem;
+  }
+}
+
 .note a {
   color: #a9bfff;
   text-underline-offset: 0.25em;

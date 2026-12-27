@@ -9,21 +9,32 @@ import { answer, FILES, RELEASES } from "../worker/download.js";
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const [OLD, NEW] = ["2612.12619.11431-nightly", "2612.12702.12401-nightly"];
 const link = (tag) => `<link rel="alternate" type="text/html" href="https://github.com/ryan-stoffel/parallax/releases/tag/${tag}"/>`;
-const feed = (...tags) => `<?xml version="1.0"?><feed>${tags.map((tag) => `<entry>${link(tag)}</entry>`).join("")}</feed>`;
+const NOW = Date.parse("2026-12-27T12:00:00Z");
+/** The feed's entries, newest first. A tag can come with how many minutes ago it was last changed. */
+const feed = (...tags) =>
+  `<?xml version="1.0"?><feed><updated>2026-12-27T11:59:00Z</updated>${tags
+    .map((tag) => [tag].flat())
+    .map(([tag, ago = 600]) => `<entry><updated>${new Date(NOW - ago * 60_000).toISOString()}</updated>${link(tag)}</entry>`)
+    .join("")}</feed>`;
 const file = (version, system) => `${RELEASES}/download/v${version}/parallax-${version}-${FILES[system]}`;
 
-/** GitHub with `atom` as its feed, and every file but those `missing` names. */
-function world(atom, { missing = () => false, status = 200, fail } = {}) {
+/** GitHub with `atom` as its feed, and every file but those `missing` names. The first `fails` requests fail. */
+function world(atom, { missing = () => false, status = 200, fails = 0, error = 503 } = {}) {
   const [asked, kept] = [[], new Map()];
   return {
     asked,
     kept,
+    now: () => NOW,
+    set: (next) => ({ atom = atom, missing = missing, fails = 0 } = next),
     page: () => new Response("a page", { status: 404 }),
     wait: () => {},
     cache: { match: async (key) => kept.get(key)?.clone(), put: async (key, reply) => void kept.set(key, reply) },
     async get(url, { method = "GET" } = {}) {
       asked.push(`${method} ${url}`);
-      if (fail) throw new Error("GitHub is down");
+      if (fails-- > 0) {
+        if (!error) throw new Error("GitHub is down");
+        return new Response(null, { status: error });
+      }
       if (url === `${RELEASES}.atom`) return new Response(atom, { status });
       return new Response(null, { status: missing(url) ? 404 : 302 });
     },
@@ -64,7 +75,7 @@ test("with no nightly to give, it goes to the releases page", async () => {
     "a feed that isn't one": world("<html>Unicorn!</html>"),
     "an empty feed": world(""),
     "a refused feed": world(feed(`v${NEW}`), { status: 429 }),
-    "GitHub down": world("", { fail: true }),
+    "GitHub down": world("", { fails: Infinity, error: 0 }),
     "no file anywhere": world(feed(`v${NEW}`, `v${OLD}`), { missing: () => true }),
   })) {
     const reply = await ask("/download/mac", github);
@@ -79,6 +90,61 @@ test("GitHub is asked once in five minutes for each system", async () => {
   for (let i = 0; i < 3; i++) assert.equal(await goes("/download/mac", github), file(NEW, "mac"));
   assert.deepEqual(github.asked, [`GET ${RELEASES}.atom`, `HEAD ${file(NEW, "mac")}`]);
   assert.equal(github.kept.get("https://parallax.codes/download/mac").headers.get("Cache-Control"), "max-age=300");
+});
+
+test("a request to GitHub that fails is made once more, and no more than that", async () => {
+  for (const error of [0, 429, 500, 503]) {
+    const once = world(feed(`v${NEW}`), { fails: 1, error });
+    assert.equal(await goes("/download/linux", once), file(NEW, "linux"), `${error}`);
+    assert.deepEqual(once.asked, [`GET ${RELEASES}.atom`, `GET ${RELEASES}.atom`, `HEAD ${file(NEW, "linux")}`]);
+    const down = world(feed(`v${NEW}`), { fails: Infinity, error });
+    assert.equal(await goes("/download/linux", down), RELEASES);
+    assert.equal(down.asked.length, 2);
+  }
+  // The file's too, and a file that isn't there is an answer, not a failure.
+  const github = world(feed(`v${NEW}`, `v${OLD}`));
+  const { get } = github;
+  let first = true;
+  github.get = async (url, options) => (options.method === "HEAD" && first ? ((first = false), github.asked.push("failed"), new Response(null, { status: 502 })) : get(url, options));
+  assert.equal(await goes("/download/linux", github), file(NEW, "linux"));
+  assert.deepEqual(github.asked, [`GET ${RELEASES}.atom`, "failed", `HEAD ${file(NEW, "linux")}`]);
+  const passed = world(feed(`v${NEW}`, `v${OLD}`), { missing: (url) => url === file(NEW, "linux") });
+  await goes("/download/linux", passed);
+  assert.equal(passed.asked.length, 3);
+});
+
+test("while GitHub fails, the last file found is still given, and GitHub is asked again in a minute", async () => {
+  const key = "https://parallax.codes/download/windows";
+  const github = world(feed(`v${OLD}`));
+  assert.equal(await goes("/download/windows", github), file(OLD, "windows"));
+  assert.equal(github.kept.get(`${key}?last`).headers.get("Cache-Control"), "max-age=86400");
+  for (const next of [{ fails: Infinity }, { atom: "<html>Unicorn!</html>" }]) {
+    github.kept.delete(key); // its five minutes, or its one, are up
+    github.set(next);
+    assert.equal(await goes("/download/windows", github), file(OLD, "windows"));
+    assert.equal(github.kept.get(key).headers.get("Cache-Control"), "max-age=60");
+    assert.equal(await goes("/download/linux", github), RELEASES, "each system has its own");
+  }
+  github.kept.delete(key);
+  github.set({ atom: feed(`v${NEW}`, `v${OLD}`) });
+  assert.equal(await goes("/download/windows", github), file(NEW, "windows"));
+  // GitHub saying that no nightly has a file is an answer, so the last one isn't used.
+  github.kept.delete(key);
+  github.set({ missing: () => true });
+  assert.equal(await goes("/download/windows", github), RELEASES);
+});
+
+test("a Mac gets a nightly once Apple has had 15 minutes to notarize it, unless there's no other", async () => {
+  const to = (system, atom, options) => goes(`/download/${system}`, world(atom, options));
+  const fresh = feed([`v${NEW}`, 14], [`v${OLD}`, 400]);
+  assert.equal(await to("mac", fresh), file(OLD, "mac"));
+  assert.equal(await to("mac", feed([`v${NEW}`, 15], [`v${OLD}`, 400])), file(NEW, "mac"));
+  for (const system of Object.keys(FILES).filter((name) => name !== "mac")) assert.equal(await to(system, fresh), file(NEW, system), system);
+  assert.equal(await to("mac", feed([`v${NEW}`, 1])), file(NEW, "mac"), "the only one");
+  assert.equal(await to("mac", fresh, { missing: (url) => url === file(OLD, "mac") }), file(NEW, "mac"), "the only one with a file");
+  assert.equal(await to("mac", feed([`v${NEW}`, 1], [`v${OLD}`, 2])), file(NEW, "mac"), "the newer of two");
+  // One whose time can't be read counts as new.
+  assert.equal(await to("mac", fresh.replace(/(<entry><updated>)[^<]*/, "$1soon")), file(OLD, "mac"));
 });
 
 test("/download goes by the browser, and gives a phone or an unknown system the page", async () => {

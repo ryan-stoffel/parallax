@@ -3,7 +3,7 @@ import { BackSide, Color, ExtrudeGeometry, Group, Mesh, Path, PlaneGeometry, Sha
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { adding, cap, COBALT, drawn, glare, halo, light, LIT, machined, ORANGE, screen, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
-import { clamp, frame, Lean, mix, picture, smooth, still, upright } from "./shared.js";
+import { clamp, frame, held, Lean, mix, picture, smooth, still, upright } from "./shared.js";
 
 /**
  * What the two say, a pair at a time: what the phone sends, and what the computer sends as it does.
@@ -171,7 +171,8 @@ export const relay = {
     const talk = TALK.flatMap((pair, i) => pair.map((says, up) => ({ i, up, ...message(says, up ? 0xff5a26 : 0x3f6dff, sheet) })));
     all.add(...talk.map(({ mesh }) => mesh));
     const lean = new Lean();
-    let plan, slim, stream, start = 0;
+    const hold = held(view.element);
+    let plan, slim, stream, t = 0; // seconds it has run, which a tap holds
 
     /** The glass, its two mouths, and the relay in the middle: a solid case, which messages cross unseen. */
     const pipe = () => {
@@ -202,18 +203,18 @@ export const relay = {
       tube.rotation.z = slim ? Math.PI / 2 : 0;
     };
 
-    /** Puts a message `t` of the way from its sender to its reader. */
-    const put = ({ mesh, uniforms, up, wide }, t, now, size = 1) => {
-      const along = mix(-plan.far, plan.far, up ? 1 - t : t);
+    /** Puts a message at `way`, from 0 to 1, on its way from its sender to its reader. */
+    const put = ({ mesh, uniforms, up, wide }, way, size = 1) => {
+      const along = mix(-plan.far, plan.far, up ? 1 - way : way);
       // How far it is from the glass's mouth, once all of it is out. It's sealed before it goes in.
       const out = Math.abs(along) - plan.glass / 2 - (slim ? HIGH : wide) / 2 - 0.16;
-      const aside = smooth(clamp(out / (slim ? 0.45 : 0.6))) * plan.off * (t < 0.5 ? -1 : 1);
+      const aside = smooth(clamp(out / (slim ? 0.45 : 0.6))) * plan.off * (way < 0.5 ? -1 : 1);
       mesh.position.set(slim ? aside : along, slim ? -along : aside, smooth(clamp(out / 0.6)) * 1.2);
       mesh.scale.setScalar(size);
       mesh.visible = size > 0.01;
       mesh.material.depthTest = out < 0; // in front of the phone and the computer
       uniforms.sealed.value = 1 - clamp((out + 0.1) / 0.45);
-      uniforms.time.value = now / 1000;
+      uniforms.time.value = t;
       uniforms.shown.value = clamp(size * 1.6 - 0.4);
     };
 
@@ -233,25 +234,24 @@ export const relay = {
         glow.scale.set(slim ? 7 : 6.4, slim ? 6 : 6, 1), glow.position.set(px + (slim ? 0 : 0.6), py, -2.5);
         warm.scale.set(slim ? 7 : 6.4, slim ? 5 : 5.2, 1), warm.position.set(cx + (slim ? 0 : 0.2), slim ? cy : -0.4, -3);
         // Held still: one leaving, one there, and one sealed on each side of the relay.
-        if (still) [0, 1, 0.68, 0.7].forEach((t, i) => put(talk[i], t, 900)), talk.slice(4).forEach((one) => put(one, 0, 900, 0));
+        if (still) [0, 1, 0.68, 0.7].forEach((t, i) => put(talk[i], t)), talk.slice(4).forEach((one) => put(one, 0, 0));
       },
-      update({ now, step }) {
+      update({ step }) {
         lean.step(view.box, step);
         all.rotation.set(lean.y.value * 0.05, lean.x.value * 0.09, 0);
         if (still) return false;
-        start ||= now;
-        const t = (now - start) / 1000;
+        if (!hold.on) t += step;
         phone.position.y = plan.phone[1] + Math.sin(t * 0.8) * 0.05;
         stream.uniforms.time.value = t;
         const [round, whole] = [plan.every * TALK.length, REST + plan.trip + STAY];
         for (const one of talk) {
           if (t < one.i * plan.every) {
-            put(one, 0, now, 0);
+            put(one, 0, 0);
             continue;
           }
           const age = (t - one.i * plan.every) % round;
           const size = smooth(clamp(age / 0.32)) * (1 - smooth(clamp((age - whole + 0.3) / 0.3)));
-          put(one, clamp((age - REST) / plan.trip), now, size);
+          put(one, clamp((age - REST) / plan.trip), size);
         }
         return true;
       },

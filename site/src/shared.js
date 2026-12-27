@@ -76,7 +76,9 @@ export const inView = (box) => clamp((Math.min(box.y + box.height, scrollY + inn
 /** Something that moves by itself, which a tap holds and the next lets go: a finger has no other way to stop it. */
 export function held(element) {
   const state = { on: false };
-  element.addEventListener("click", (event) => event.pointerType === "touch" && (state.on = !state.on));
+  let finger = false; // Safari's click says it's a mouse's, even after a tap
+  element.addEventListener("pointerdown", (event) => (finger = event.pointerType === "touch"));
+  element.addEventListener("click", () => finger && (state.on = !state.on));
   return state;
 }
 
