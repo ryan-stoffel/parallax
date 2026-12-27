@@ -52,8 +52,10 @@ plx connect
 | Code | Meaning |
 | --- | --- |
 | 0 | It worked |
-| 1 | It failed, or a check failed |
+| 1 | It failed. For `doctor`, a check failed. For `web verify`, a file differs |
 | 2 | The command was wrong. It prints what, and the help |
+
+`plx connect status` exits with 0 whenever `plxd` answers, also when the computer isn't connected. In a script, read `check` or `relay.connected` from its JSON.
 
 When `plx doctor` opens an agent, it ends with that agent's own exit code.
 

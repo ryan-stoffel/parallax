@@ -102,7 +102,7 @@ In the app, open Settings > Sharing & access and choose Check connection. In a t
 npx plx-cli connect status
 ```
 
-It prints the account, the computer's id, whether it's connected to the relay, its routes, its approved devices, and the result of a real connection sent out and back. It exits with 1 if something is wrong. [Parallax Connect problems](/docs/help/connect) explains each message.
+It prints the account, the computer's id, whether it's connected to the relay, its routes, its approved devices, and the result of a real connection sent out and back. If a part fails, the last rows say which one and what to do. [Parallax Connect problems](/docs/help/connect) explains each message.
 
 A check counts as one of the 30 connections a computer may take each minute, so don't run it in a tight loop.
 
@@ -143,4 +143,11 @@ Starting over deletes this computer's key and its access to your account's compu
 
 ## Through a proxy
 
-`plxd` uses `HTTPS_PROXY` for the relay when it's set. It trusts your system's certificates for the relay, so a proxy that inspects HTTPS works if the system trusts it. The encryption between your devices is separate, and such a proxy can't read it. [Direct connections](/docs/computers/routes#direct-connections-over-the-internet) aren't used through a proxy.
+`plxd` uses the proxy in `HTTPS_PROXY` for the relay and the sign-in service, unless `NO_PROXY` names the host.
+
+- The proxy's address must start with `http://`.
+- The [login service](/docs/computers/keep-running) doesn't read the setting from your shell.
+- A proxy that inspects HTTPS works for the relay if your system trusts its certificate. The encryption between your devices is separate, and such a proxy can't read it.
+- That proxy must leave `clerk.parallax.codes` alone. `plxd` doesn't accept the proxy's certificate for the sign-in service, and refuses new sign-ins until it can reach it. Devices that are already in keep working.
+- `plx` doesn't use a proxy for its own requests.
+- [Direct connections](/docs/computers/routes#direct-connections-over-the-internet) aren't used through a proxy.

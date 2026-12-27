@@ -49,4 +49,4 @@ Agents contact their own providers, and any address their commands use.
 
 ## Behind a proxy
 
-`plxd` uses `HTTPS_PROXY` for the relay, and the desktop app uses the system's proxy settings. [Through a proxy](/docs/computers/connect#through-a-proxy) lists which proxies work.
+`plxd` uses `HTTPS_PROXY` for the relay and the sign-in service. `plx` doesn't use a proxy for its own requests. [Through a proxy](/docs/computers/connect#through-a-proxy) lists which proxies work.

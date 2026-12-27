@@ -14,7 +14,7 @@ You don't need any of these for normal use.
 | `PLXD_DATA_DIR` | The app, `plxd`, `plx` | Uses another [data folder](/docs/computers/data-folder#use-another-folder). Give a full path |
 | `PLXD_LOG` | `plxd` | How much goes in the log. The same values as [`--log-level`](/docs/reference/plxd#options) |
 | `PLXD_DISABLE_DIRECT` | `plxd` | Set to anything, turns [direct connections](/docs/computers/routes#turn-direct-connections-off) off. A file named `disable-direct` in the data folder does the same, and also works for the login service |
-| `HTTPS_PROXY`, `NO_PROXY` | `plxd` | The proxy for connections to the relay, and the hosts to reach without it. See [Through a proxy](/docs/computers/connect#through-a-proxy) |
+| `HTTPS_PROXY`, `NO_PROXY` | `plxd` | The proxy for connections to the relay and the sign-in service, as an `http://` address, and the hosts to reach without it. Lowercase names work too. See [Through a proxy](/docs/computers/connect#through-a-proxy) |
 
 ## In commands that agents and scripts run
 
