@@ -1,0 +1,5 @@
+{
+  "title": "Phone and browser",
+  "summary": "Follow your threads from a phone or a web browser, and share one thread with someone else.",
+  "pages": ["index", "phone", "install-phone", "notifications", "pair-phone", "local-browser", "web", "guests", "offline"]
+}

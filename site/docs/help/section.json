@@ -1,0 +1,5 @@
+{
+  "title": "Help",
+  "summary": "Find a problem by what you see, and what to do about it.",
+  "pages": ["index", "connect", "computers", "doctor", "logs", "report", "delete-account"]
+}

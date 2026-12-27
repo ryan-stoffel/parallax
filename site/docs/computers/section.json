@@ -1,0 +1,5 @@
+{
+  "title": "Computers",
+  "summary": "Run agents on this computer and on your other ones, and reach them from anywhere.",
+  "pages": ["index", "this-computer", "connect", "devices", "routes", "network", "ssh", "keep-running", "updates", "across-computers", "data-folder", "limits", "platforms"]
+}
