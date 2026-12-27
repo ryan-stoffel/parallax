@@ -31,7 +31,7 @@ One request can wait at a time. It lapses after 10 minutes. A computer takes at 
 
 When a device is approved on one of your computers, your approved devices pass that on to your account's other computers as they connect to them. You don't approve the same phone on each computer.
 
-Removing a device, or making it read-only, is passed on too. A computer that's off or out of reach learns of it later.
+Removing a device or a computer, or making a device read-only, is passed on too. A computer that's off or out of reach learns of it later, once it's back and one of your devices connects to it.
 
 ## What an approved device can do
 
@@ -53,7 +53,13 @@ Your other computers apply this too, once one of your devices tells them. It can
 ## Take a device off
 
 1. Open **Settings > Sharing & access > Devices with access** on a computer that lists the device.
-2. Choose **Revoke** beside it. Its connections to that computer close at once.
+2. Choose **Revoke** beside it.
+3. If Parallax asks **Which of your computers is it?**, choose that computer, or **None of them** for a phone. Parallax picks the one with the same name.
+4. Choose **Revoke**, or **Revoke device only** if you picked a computer. Its connections to that computer close at once.
+
+A browser is revoked as soon as you choose **Revoke**, with no questions.
+
+**Cut off everything** is for a computer you've lost. See [below](#a-lost-or-stolen-laptop-or-other-computer).
 
 If the device signed in with your account, that computer refuses its key from then on, and so do the computers this app is connected to. The device can come back only with a new key and a new approval. A computer that wasn't connected can still accept the old key until it learns of the change, so look at its own list as well.
 
@@ -73,14 +79,20 @@ Use another of your computers, and do this as soon as you can.
 
 A computer can use your other computers, and your account lists it as one of them. So if you lose one, there's more to take away.
 
-1. On your other computers, turn off **Agents can work here** in **Settings > Sharing & access**. This also cuts off agents from your other computers.
-2. [Revoke it](#take-a-device-off) in **Devices with access**. Then stop any thread there that you didn't start.
-3. In **Settings > Computers**, open its menu and choose **Remove…**. This takes it off your account.
+1. On another of your computers, open **Settings > Sharing & access > Devices with access** and choose **Revoke** beside the lost one.
+2. Check that **Which of your computers is it?** shows it, and choose **Cut off everything**. This revokes its key, takes the computer off your account, and stops its agents from working on your other computers. Its connections close at once.
+3. Stop any thread on your other computers that you didn't start.
 4. Open the profile menu, choose **Manage account**, and end any browser session from that computer. This signs out its browser, not the Parallax app.
-5. Look at **Devices with access** on each of your other computers. If it's still listed, revoke it there too.
+5. Look at **Devices with access** on each of your computers, the one you're using too. If the lost one is still listed, revoke it there. A computer that was off learns of the change once it's back and one of your devices connects to it.
 6. Remove its key from `~/.ssh/authorized_keys` on every computer it could reach with SSH.
 7. If you use Tailscale, remove the computer in Tailscale's admin console.
 8. End its sign-ins to GitHub and to your AI providers on their own sites, and replace any API keys you saved on it.
+
+If the lost computer isn't in **Devices with access**, open its menu in **Settings > Computers** and choose **Remove…** instead of steps 1 and 2.
+
+If you paired your phone with the lost computer on your local network, open that computer in the phone app and choose **Remove from this phone** too.
+
+A removed computer stays off your account until you [set it up again](/docs/computers/connect) with its code. An older version of Parallax on one of your other computers learns of the removal only from an updated app that connects to it, so keep them all up to date.
 
 If your system can lock or erase a lost device from afar, do that as well. None of these steps deletes what's on the lost computer.
 

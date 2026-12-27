@@ -152,6 +152,10 @@ test("a read-only device reads the thread and is told why a message and a termin
 
   // Revoked and paired again, it's a new key, and a write goes.
   await host.getByRole("button", { name: "Revoke" }).click();
+  await host
+    .getByRole("dialog", { name: /^Revoke / })
+    .getByRole("button", { name: "Revoke" })
+    .click();
   await expect(host.getByRole("button", { name: "Revoke" })).toHaveCount(0);
   const again = await host.evaluate<string>(
     `window.parallax.request("local", "remote/pair", {}).then((a) => a.result.code)`,

@@ -541,7 +541,7 @@ const removedHere = (name: string) =>
 /** What removing a computer from the account does. */
 const removedFromAccount = () =>
   t(
-    "It leaves your account, and none of your computers or devices reach it anymore. Its threads leave your sidebars. To add it again, run the setup on it from Add computer.",
+    "It leaves your account, none of your computers or devices reach it anymore, and its agents can't work on your other computers. Its threads leave your sidebars. If it's lost, also revoke it in Settings › Sharing & access › Devices with access. To add it again, run the setup on it from Add computer.",
   );
 
 /**

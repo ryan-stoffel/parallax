@@ -726,6 +726,7 @@ async fn a_browser_approved_on_one_computer_is_refused_on_another_with_the_hoste
             approved_hosts: lists.approved_hosts,
             allowed_hosts: lists.allowed_hosts,
             read_only_clients: lists.read_only_clients,
+            ..AccessMergeParams::default()
         })
         .await
         .unwrap();

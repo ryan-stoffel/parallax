@@ -724,7 +724,7 @@ method_table! {
         /// while it waits (0091). With `after`, it answers once that changes.
         AccessGet = "access/get": AccessGetParams => AccessState;
         /// `access/merge`: merges another host's approved, removed, and read-only lists into this
-        /// one's.
+        /// one's, with its counts of removed computers behind `hostRemovals` (0115).
         AccessMerge = "access/merge": AccessMergeParams => AccessState;
         /// `access/setReadOnly`: makes a session's device read-only, for every session of its key,
         /// and closes those sessions' connections so they reconnect read-only. No method undoes
@@ -737,8 +737,10 @@ method_table! {
         AccessDeny = "access/deny": AccessRequestParams => AccessState;
         /// `access/remove`: removes a client's key for good and ends its sessions.
         AccessRemove = "access/remove": AccessRemoveParams => AccessState;
-        /// `access/forgetHost`: forgets a computer the user removed from their account: drops it
-        /// from the approved hosts and deletes this computer's saved session for it.
+        /// `access/forgetHost`: removes a computer the user took off their account: counts it in
+        /// `hostRemovals`, so no older list brings it back (0115), drops it from the approved
+        /// hosts, ends its agents' sessions, and deletes this computer's saved session for it.
+        /// To add it back, a client merges its id with the next even count.
         AccessForgetHost = "access/forgetHost": AccessForgetHostParams => AccessState;
         /// `access/setupCode`: a new code for a signed-in client to type, which replaces any
         /// pairing code waiting.

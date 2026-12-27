@@ -931,6 +931,16 @@ impl RelayPeers {
             .clone()
     }
 
+    /// Drops the client of the computer `id`, which the user removed, and closes its connection,
+    /// waiting out a dial under way. Whoever still holds the client can't dial with it, as
+    /// `approved_hosts` no longer names the computer.
+    pub(crate) fn forget(&self, id: &str) {
+        let gone = lock(&self.clients).remove(id);
+        if let Some((client, _)) = gone {
+            tokio::spawn(async move { client.reset().await });
+        }
+    }
+
     /// The relay's list of this user's computers, this one marked: the last one read while it's at
     /// most `max_age` old, else a new one. One dated later than now, after the clock was set back,
     /// counts as old.

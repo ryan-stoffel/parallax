@@ -544,10 +544,10 @@ export interface ParallaxBridge {
   forgetGuestLink(link: string): Promise<void>;
   /**
    * Revokes session `id` on this computer. A device signed in with the account also loses its key
-   * here and on every other computer this app reaches (0091). Resolves to this computer's sessions,
-   * or an error for people.
+   * here and on every other computer this app reaches (0091), and `also` cuts off the rest of what a
+   * lost computer can use (0115). Resolves to this computer's sessions, or an error for people.
    */
-  revokeDevice(id: string): Promise<RemoteSessionsResult | string>;
+  revokeDevice(id: string, also?: RevokeAlso): Promise<RevokedDevice | string>;
   /**
    * Makes the device of session `id` on this computer read-only, here and on every other computer
    * this app reaches. Nothing undoes it (0091). Resolves to this computer's sessions, or an error
@@ -882,6 +882,20 @@ export type DeviceHost = {
   route?: string;
   /** Added with Allow alone, so agent work doesn't trust it (PLX-1402). */
   addedWithAllow?: true;
+};
+
+/** What else `revokeDevice` cuts off, for a lost computer (0115). */
+export type RevokeAlso = {
+  /** Its other sessions on this computer, by id. */
+  sessions?: string[];
+  /** The account computer it is, by relay id: it's removed too, and its agents' access ends. */
+  computer?: string;
+};
+
+/** This computer's sessions after `revokeDevice`. */
+export type RevokedDevice = RemoteSessionsResult & {
+  /** Why the computer is still on the account's list, for people. It's cut off all the same. */
+  stillListed?: string;
 };
 
 /**

@@ -780,7 +780,7 @@ export type ParallaxRequests = {
 	"access/get": { params: AccessGetParams, result: AccessState },
 	/**
 	 * `access/merge`: merges another host's approved, removed, and read-only lists into this
-	 * one's.
+	 * one's, with its counts of removed computers behind `hostRemovals` (0115).
 	 */
 	"access/merge": { params: AccessMergeParams, result: AccessState },
 	/**
@@ -803,8 +803,10 @@ export type ParallaxRequests = {
 	 */
 	"access/remove": { params: AccessRemoveParams, result: AccessState },
 	/**
-	 * `access/forgetHost`: forgets a computer the user removed from their account: drops it
-	 * from the approved hosts and deletes this computer's saved session for it.
+	 * `access/forgetHost`: removes a computer the user took off their account: counts it in
+	 * `hostRemovals`, so no older list brings it back (0115), drops it from the approved
+	 * hosts, ends its agents' sessions, and deletes this computer's saved session for it.
+	 * To add it back, a client merges its id with the next even count.
 	 */
 	"access/forgetHost": { params: AccessForgetHostParams, result: AccessState },
 	/**
@@ -9947,6 +9949,13 @@ export type AccessState = {
 	 */
 	readOnlyClients?: Array<string>,
 	/**
+	 * How often each host was removed from the account and added back since, by its relay id: odd
+	 * while it's removed, even once it's back (0115). A host not here was never removed. Lists
+	 * that carry a lower number for a host are from before its last change, so what they say of
+	 * it doesn't count. An older plxd leaves it out.
+	 */
+	hostRemovals?: { [key in string]: number },
+	/**
 	 * A new device's request, while it waits.
 	 */
 	pending?: AccessRequest,
@@ -10013,6 +10022,12 @@ export type AccessMergeParams = {
 	 * Read-only client thumbprints. A merge only adds to them, so it can't raise a device.
 	 */
 	readOnlyClients?: Array<string>,
+	/**
+	 * How often each host was removed and added back, as [`AccessState::host_removals`]. The
+	 * higher number for a host wins, and the approved and allowed hosts here count only where
+	 * this side's number is as high as the host's own.
+	 */
+	hostRemovals?: { [key in string]: number },
 };
 
 /**

@@ -26,7 +26,7 @@ import { connectLink } from "../../desktop/src/preload/hostedClient";
 import type { RelayCapNotice } from "../../desktop/src/renderer/relayCap";
 import { onNetwork, privateFile } from "../modules/pinned-tls";
 import { logAppEvent } from "./connectionLog";
-import { lacks } from "./access";
+import { lacks, listedThoughRemoved } from "./access";
 import { listHosts, relayCap, type AccountHosts, type Gate, type Listed } from "./accountHosts";
 import { allowThisPhone, askToAllow, confirmBrowser, confirmDevice, setUpComputer, showConfirm, showWaiting } from "./accountPrompts";
 import { showAlert } from "./dialogStore";
@@ -404,8 +404,16 @@ export function FleetProvider({
     if (!lists.length) return;
     const absorbed = await accounts.absorb(lists);
     setKeyStanding(accounts.standing);
-    for (const { connection, lists: theirs, union } of absorbed)
-      if (lacks(theirs, union)) void fleet.hosts.get(connection)?.request("access/merge", union);
+    for (const { connection, lists: theirs, union } of absorbed) {
+      const host = fleet.hosts.get(connection);
+      if (host?.state.status !== "connected") continue;
+      const counts = "hostRemovals" in host.state.capabilities;
+      const merging = lacks(theirs, union, counts) ? host.request("access/merge", union) : undefined;
+      // An older plxd would keep a removed computer from an old list, so it's told each time (0115).
+      if (!counts)
+        for (const hostId of listedThoughRemoved(theirs, union))
+          void Promise.resolve(merging).then(() => host.request("access/forgetHost", { hostId }));
+    }
     // A computer one of them lists connects now.
     for (const m of latest.current.machines)
       if (m.account && accounts.mayConnect(m.account.hostId) && !fleet.hosts.has(m.id)) {

@@ -29,13 +29,20 @@
 //! own that merges the same way: nothing takes a key off, so no merge, removal, or compromised
 //! host can raise a device.
 //!
+//! A computer's key can't be replaced as a device's can, so removing one has to be reversible, and
+//! `host_removals` (0115) says which came last: a count per computer, odd while it's removed, that
+//! goes up as the user removes it or sets it up again and never when lists are copied. The higher
+//! count wins a merge, and a side that's behind on a computer has what it says of that computer
+//! ignored, so one that was off during a removal can't undo it. A removal goes to the account's
+//! other online hosts as a device's does, and each ends the computer's agents' sessions.
+//!
 //! - `POST /api/auth/peer` (0101): another of the user's computers, with a `DPoP` proof from its
 //!   host key and no Clerk token, only while `agentWork` is on, when the key's thumbprint is in the
 //!   approved hosts and neither removed nor refused here. It gets an ordinary session named
 //!   "`<name>` agents", replacing its earlier one, so Settings lists one per computer and revokes
 //!   it there. plxd keeps the token in memory, and asks again after a restart.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -73,6 +80,10 @@ pub(super) struct Lists {
     /// The read-only keys. Any other has full access. Nothing takes a key off, a removal included.
     #[serde(default)]
     pub read_only_clients: BTreeSet<String>,
+    /// How often each computer was removed and added back (0115): odd while it's removed, when it's
+    /// in neither list above. A computer not here was never removed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    host_removals: BTreeMap<String, u32>,
     /// The computers whose agents' session the user revoked here (0101). This host's alone, so
     /// merges leave it, and turning `agentWork` off forgets it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -86,11 +97,56 @@ impl Lists {
         self.approved_hosts.contains(id) && !self.allowed_hosts.contains(id)
     }
 
+    /// How often the computer `id` was removed and added back.
+    fn removals(&self, id: &str) -> u32 {
+        self.host_removals.get(id).copied().unwrap_or(0)
+    }
+
+    /// Removes the computer `id`. Removing one already removed counts again, so it also beats a
+    /// return this host hasn't heard of.
+    fn remove_host(&mut self, id: &str) {
+        let removals = self.removals(id);
+        let next = removals.saturating_add(if remote::is_removed(removals) { 2 } else { 1 });
+        self.count(id, next);
+    }
+
+    /// Takes `removals` as the computer `id`'s count, and forgets what these lists said of it at a
+    /// lower one. That includes a refusal of its agents here: the count refuses them while it's
+    /// removed, and setting it up again lets them back in.
+    fn count(&mut self, id: &str, removals: u32) {
+        self.host_removals.insert(id.to_owned(), removals);
+        self.approved_hosts.remove(id);
+        self.allowed_hosts.remove(id);
+        self.refused_peers.remove(id);
+    }
+
+    /// The computers that are removed now, each with its count.
+    fn removed_hosts(&self) -> BTreeMap<String, u32> {
+        let removed = self.host_removals.iter();
+        removed
+            .filter(|(_, removals)| remote::is_removed(**removals))
+            .map(|(id, removals)| (id.clone(), *removals))
+            .collect()
+    }
+
     /// Adds `other`'s entries. A key removed on either side ends up removed and not approved. A
-    /// key read-only on either side ends up read-only, and a removal doesn't touch that list.
-    fn merge(&mut self, other: Self) {
+    /// key read-only on either side ends up read-only, and a removal doesn't touch that list. A
+    /// computer counts as the side with the higher count of its removals has it, and as either has
+    /// it when they're level.
+    fn merge(&mut self, mut other: Self) {
         self.approved_clients.extend(other.approved_clients);
         self.removed_clients.extend(other.removed_clients);
+        for (id, removals) in &other.host_removals {
+            if *removals > self.removals(id) {
+                self.count(id, *removals);
+            }
+        }
+        let counts = |id: &String| {
+            let ours = self.removals(id);
+            !remote::is_removed(ours) && other.host_removals.get(id).copied().unwrap_or(0) == ours
+        };
+        other.approved_hosts.retain(counts);
+        other.allowed_hosts.retain(counts);
         self.approved_hosts.extend(other.approved_hosts);
         self.allowed_hosts.extend(other.allowed_hosts);
         self.read_only_clients.extend(other.read_only_clients);
@@ -668,18 +724,22 @@ pub(crate) async fn lost_approval(daemon: &Daemon, host: &str, mut changes: watc
 
 /// Changes the stored lists with `change`, ends the sessions of every removed key and of each
 /// computer no longer approved, and closes the connections of every key that just became read-only,
-/// which reconnect read-only.
+/// which reconnect read-only. A computer this removes also loses the session saved for it here and
+/// this host's connection to it, so setting it up again takes its code (0115).
 async fn update(
     daemon: &Daemon,
     cancel: &CancellationToken,
     change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject> + Send + 'static,
 ) -> Result<Lists, ErrorObject> {
-    let (lists, ended, limited) = daemon
+    let (lists, ended, limited, gone) = daemon
         .store
         .run(cancel, move |db| {
             let mut lists = read_lists(db)?;
             let read_only_before = lists.read_only_clients.clone();
+            let removed_before = lists.removed_hosts();
             change(&mut lists)?;
+            let mut gone = lists.removed_hosts();
+            gone.retain(|id, removals| removed_before.get(id) != Some(removals));
             let json = serde_json::to_string(&lists)
                 .map_err(|e| ErrorObject::internal_error(e.to_string()))?;
             db.set_account_access(&json).map_err(|e| store_error(&e))?;
@@ -700,7 +760,7 @@ async fn update(
                 })
                 .map(|s| s.id)
                 .collect::<Vec<_>>();
-            Ok((lists, ended, limited))
+            Ok((lists, ended, limited, gone))
         })
         .await?;
     for session in ended {
@@ -710,6 +770,13 @@ async fn update(
     for session in limited {
         info!(%session, "closed a session whose device became read-only");
         daemon.remote.revoke(&session);
+    }
+    for host_id in gone.into_keys() {
+        info!(%host_id, "a computer was removed");
+        daemon.relay_peers.forget(&host_id);
+        if let Err(error) = remote::forget_host(daemon.data_dir.root(), &host_id) {
+            warn!(%error, %host_id, "could not delete a removed computer's session");
+        }
     }
     daemon.remote.access.drop_removed(&lists.removed_clients);
     daemon.remote.access.approve_listed(&lists.approved_clients);
@@ -760,6 +827,7 @@ pub(crate) async fn state(
         approved_hosts: lists.approved_hosts.into_iter().collect(),
         allowed_hosts: lists.allowed_hosts.into_iter().collect(),
         read_only_clients: lists.read_only_clients.into_iter().collect(),
+        host_removals: lists.host_removals,
         pending,
         setup_approved,
     })
@@ -778,7 +846,8 @@ pub(crate) async fn merge(
         &params.allowed_hosts,
         &params.read_only_clients,
     ];
-    if let Some(bad) = all.into_iter().flatten().find(|id| !remote::is_host_id(id)) {
+    let ids = all.into_iter().flatten().chain(params.host_removals.keys());
+    if let Some(bad) = { ids }.find(|id| !remote::is_host_id(id)) {
         return Err(ErrorObject::invalid_params(format!(
             "{bad} isn't a key thumbprint or host id"
         )));
@@ -789,6 +858,7 @@ pub(crate) async fn merge(
         approved_hosts: params.approved_hosts.into_iter().collect(),
         allowed_hosts: params.allowed_hosts.into_iter().collect(),
         read_only_clients: params.read_only_clients.into_iter().collect(),
+        host_removals: params.host_removals,
         refused_peers: BTreeSet::new(),
     };
     update(daemon, cancel, move |lists| {
@@ -858,17 +928,33 @@ pub(crate) async fn remove(
     Ok(())
 }
 
-/// A removal the relay passed on from another host: applied as [`remove`] applies one, and not
-/// passed on, when its signature checks out for this host's account and this host approved its
-/// signer. The relay holds no approved host's key, so it can't make one, and replaying a real one
-/// changes nothing. A computer added with Allow alone may be a fake one the user clicked through,
-/// so it gives no removals, even with its id in `approved_hosts` too, which merges can leave.
+/// What a removal statement removes: devices' keys, or computers with their counts (0115).
+enum Removal {
+    Devices(BTreeSet<String>),
+    Computers(BTreeMap<String, u32>),
+}
+
+/// Who signed the removal `statement` for the account of `user`, and what it removes.
+fn open_statement(statement: &str, user: &str) -> Result<(String, Removal), &'static str> {
+    if let Ok((signer, hosts)) = remote::open_host_removal(statement, user) {
+        return Ok((signer, Removal::Computers(hosts)));
+    }
+    let (signer, removed) = remote::open_removal(statement, user)?;
+    Ok((signer, Removal::Devices(removed.into_iter().collect())))
+}
+
+/// A removal the relay passed on from another host: applied as [`remove`] or [`forget_host`]
+/// applies one, and not passed on, when its signature checks out for this host's account and this
+/// host approved its signer. The relay holds no approved host's key, so it can't make one, and
+/// replaying a real one changes nothing. A computer added with Allow alone may be a fake one the
+/// user clicked through, so it gives no removals, even with its id in `approved_hosts` too, which
+/// merges can leave.
 /// While this host moves to production, a statement signed for either of its accounts counts
 /// (PLX-1465).
 pub(crate) async fn receive_removal(daemon: &Daemon, statement: &str) {
     let mut opened = Err("this computer isn't on an account");
     for (_, user) in accounts(daemon).await {
-        opened = remote::open_removal(statement, &user);
+        opened = open_statement(statement, &user);
         if opened.is_ok() {
             break;
         }
@@ -876,7 +962,7 @@ pub(crate) async fn receive_removal(daemon: &Daemon, statement: &str) {
     let (signer, removed) = match opened {
         Ok(opened) => opened,
         Err(why) => {
-            debug!(why, "ignored a device's removal from the relay");
+            debug!(why, "ignored a removal from the relay");
             return;
         }
     };
@@ -884,25 +970,32 @@ pub(crate) async fn receive_removal(daemon: &Daemon, statement: &str) {
         return;
     };
     if !known.approved_hosts.contains(&signer) || known.allowed_hosts.contains(&signer) {
-        debug!(%signer, "ignored a device's removal signed by a computer not approved here");
+        debug!(%signer, "ignored a removal signed by a computer not approved here");
         return;
     }
-    let fresh: BTreeSet<String> = removed
-        .into_iter()
-        .filter(|key| !known.removed_clients.contains(key))
-        .collect();
-    if fresh.is_empty() {
+    let mut fresh = Lists::default();
+    match removed {
+        Removal::Devices(mut keys) => {
+            keys.retain(|key| !known.removed_clients.contains(key));
+            fresh.removed_clients = keys;
+        }
+        Removal::Computers(mut hosts) => {
+            hosts.retain(|id, removals| *removals > known.removals(id));
+            fresh.host_removals = hosts;
+        }
+    }
+    let count = fresh.removed_clients.len() + fresh.host_removals.len();
+    if count == 0 {
         return;
     }
-    info!(%signer, count = fresh.len(), "another computer removed a device");
+    info!(%signer, count, "another computer removed a device or a computer");
     let applied = update(daemon, &CancellationToken::new(), move |lists| {
-        lists.removed_clients.extend(fresh);
-        lists.merge(Lists::default());
+        lists.merge(fresh);
         Ok(())
     })
     .await;
     if let Err(error) = applied {
-        warn!(error = %error.message, "could not keep a device's removal");
+        warn!(error = %error.message, "could not keep a removal");
     }
 }
 
@@ -932,9 +1025,9 @@ pub(crate) async fn set_read_only(
     Ok(())
 }
 
-/// `access/forgetHost`: drops a computer the user removed from the approved hosts, and deletes
-/// this computer's saved session for it, so setting it up again takes its code. An offline
-/// computer that still lists it can copy the entry back when it next syncs (PLX-1312).
+/// `access/forgetHost`: removes a computer the user took off their account (PLX-1312). It leaves the
+/// approved hosts here for good, whatever an older copy of the lists says, until the user sets it up
+/// again (0115), its agents' sessions here end, and the account's other online hosts are told.
 pub(crate) async fn forget_host(
     daemon: &Daemon,
     cancel: &CancellationToken,
@@ -943,15 +1036,14 @@ pub(crate) async fn forget_host(
     if !remote::is_host_id(&host_id) {
         return Err(ErrorObject::invalid_params("not a host id"));
     }
-    remote::forget_host(daemon.data_dir.root(), &host_id)
-        .map_err(|error| ErrorObject::internal_error(format!("couldn't forget it: {error}")))?;
-    info!(%host_id, "forgot a removed computer");
-    update(daemon, cancel, move |lists| {
-        lists.approved_hosts.remove(&host_id);
-        lists.allowed_hosts.remove(&host_id);
+    let id = host_id.clone();
+    let lists = update(daemon, cancel, move |lists| {
+        lists.remove_host(&id);
         Ok(())
     })
     .await?;
+    let removals = lists.removals(&host_id);
+    daemon.relay.tell_host_removed(host_id, removals);
     Ok(())
 }
 
@@ -1106,7 +1198,8 @@ fn peer_refusal(db: &Store, thumbprint: &str) -> Result<Option<&'static str>, Er
         ));
     }
     let lists = read_lists(db)?;
-    Ok(if lists.removed_clients.contains(thumbprint) {
+    let removed = remote::is_removed(lists.removals(thumbprint));
+    Ok(if removed || lists.removed_clients.contains(thumbprint) {
         Some("it removed this computer")
     } else if lists.refused_peers.contains(thumbprint) {
         Some("its user revoked this computer's agents there")
@@ -1358,6 +1451,93 @@ mod tests {
         other.allowed_hosts.insert(KEY.to_owned());
         lists.merge(other);
         assert!(!lists.trusts_direct_host(KEY));
+    }
+
+    fn hosts(approved: &[&str], removals: &[(&str, u32)]) -> Lists {
+        Lists {
+            approved_hosts: approved.iter().map(|id| (*id).to_owned()).collect(),
+            host_removals: removals
+                .iter()
+                .map(|(id, n)| ((*id).to_owned(), *n))
+                .collect(),
+            ..Lists::default()
+        }
+    }
+
+    /// `ours` and `theirs` merged both ways, which must agree on the computers.
+    fn merged(ours: &Lists, theirs: &Lists) -> Lists {
+        let (mut one, mut two) = (ours.clone(), theirs.clone());
+        one.merge(theirs.clone());
+        two.merge(ours.clone());
+        assert_eq!(one.approved_hosts, two.approved_hosts);
+        assert_eq!(one.allowed_hosts, two.allowed_hosts);
+        assert_eq!(one.host_removals, two.host_removals);
+        let mut again = one.clone();
+        again.merge(theirs.clone());
+        assert_eq!(again.approved_hosts, one.approved_hosts, "merging twice");
+        one
+    }
+
+    #[test]
+    fn a_removed_computer_stays_out_whatever_an_older_copy_says() {
+        let offline = hosts(&[KEY, OTHER], &[]);
+        let mut here = offline.clone();
+        here.allowed_hosts.insert(KEY.to_owned());
+        here.remove_host(KEY);
+        assert_eq!(here.removals(KEY), 1);
+
+        // A computer that was off, and an older plxd, both have the entry and no count.
+        let both = merged(&here, &offline);
+        assert_eq!(both.approved_hosts, hosts(&[OTHER], &[]).approved_hosts);
+        assert!(both.allowed_hosts.is_empty());
+        assert!(!both.trusts_direct_host(KEY));
+        assert_eq!(both.removed_hosts().len(), 1);
+    }
+
+    #[test]
+    fn a_computer_set_up_again_is_back_until_it_is_removed_again() {
+        let mut removed = hosts(&[KEY], &[]);
+        removed.remove_host(KEY);
+        let back = merged(&removed, &hosts(&[KEY], &[(KEY, 2)]));
+        assert!(back.trusts_direct_host(KEY));
+        // Copies from before the removal, or from before the return, leave it be.
+        assert!(merged(&back, &hosts(&[KEY], &[])).trusts_direct_host(KEY));
+        assert!(merged(&back, &removed).trusts_direct_host(KEY));
+        // Allow alone still restricts it, and an old restriction doesn't.
+        let mut allowed = hosts(&[], &[]);
+        allowed.allowed_hosts.insert(KEY.to_owned());
+        assert!(merged(&back, &allowed).trusts_direct_host(KEY));
+        allowed.host_removals.insert(KEY.to_owned(), 2);
+        assert!(!merged(&back, &allowed).trusts_direct_host(KEY));
+
+        let mut again = back.clone();
+        again.remove_host(KEY);
+        assert_eq!(again.removals(KEY), 3);
+        assert!(!merged(&again, &back).trusts_direct_host(KEY));
+    }
+
+    #[test]
+    fn a_removal_beats_a_return_it_had_not_heard_of() {
+        let mut stale = hosts(&[], &[(KEY, 1)]);
+        stale.remove_host(KEY);
+        assert_eq!(stale.removals(KEY), 3);
+        assert!(!merged(&stale, &hosts(&[KEY], &[(KEY, 2)])).trusts_direct_host(KEY));
+        // At the last count it stays removed.
+        let mut last = hosts(&[], &[(KEY, u32::MAX)]);
+        last.remove_host(KEY);
+        assert!(remote::is_removed(last.removals(KEY)));
+    }
+
+    #[test]
+    fn lists_kept_by_an_older_plxd_still_read() {
+        let old = r#"{"approvedClients":[],"removedClients":[],"approvedHosts":["a"]}"#;
+        let lists: Lists = serde_json::from_str(old).unwrap();
+        assert!(lists.host_removals.is_empty());
+        assert!(
+            !serde_json::to_string(&lists)
+                .unwrap()
+                .contains("hostRemovals")
+        );
     }
 
     #[test]

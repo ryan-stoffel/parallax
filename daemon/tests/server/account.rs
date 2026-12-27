@@ -2,6 +2,7 @@
 //! the host id, gets a session only once its key is approved, a removed key never again, and a
 //! setup code approves the device that types it, within its run limit.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,7 +16,7 @@ use parallax_protocol::methods::{
 };
 use parallax_protocol::{
     AccessApproveParams, AccessForgetHostParams, AccessGetParams, AccessMergeParams,
-    AccessRemoveParams, AccessRequestParams, AccessSetupCodeParams, ErrorKind,
+    AccessRemoveParams, AccessRequestParams, AccessSetupCodeParams, AccessState, ErrorKind,
     HostSettingsSetParams, RelayIdParams, RelayMoveParams, RelayPushKeyParams, RelayRegisterParams,
     RelaySignParams, RemoteRevokeParams, RemoteSessionsParams,
 };
@@ -293,15 +294,149 @@ async fn forgetting_a_computer_drops_its_approval_and_this_computers_session_for
         .unwrap();
     assert!(state.approved_hosts.is_empty());
     assert!(state.allowed_hosts.is_empty());
+    assert_eq!(state.host_removals, removals(OTHER, 1));
     assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 0);
 
-    // Doing it again, as a second computer's Remove would, changes nothing.
-    client
+    // The lists of a computer that was off, or of an older plxd, don't bring it back.
+    let merge = |hosts: &[&str], host_removals| AccessMergeParams {
+        approved_hosts: hosts.iter().map(|id| (*id).to_owned()).collect(),
+        host_removals,
+        ..AccessMergeParams::default()
+    };
+    let state = client
+        .call::<AccessMerge>(merge(&[OTHER], BTreeMap::new()))
+        .await
+        .unwrap();
+    assert!(state.approved_hosts.is_empty());
+
+    // Doing it again, as a second computer's Remove would, leaves it removed.
+    let state = client
         .call::<AccessForgetHost>(AccessForgetHostParams {
             host_id: OTHER.to_owned(),
         })
         .await
         .unwrap();
+    assert_eq!(state.host_removals, removals(OTHER, 3));
+
+    // Setting it up again brings it back.
+    let state = client
+        .call::<AccessMerge>(merge(&[OTHER], removals(OTHER, 4)))
+        .await
+        .unwrap();
+    assert_eq!(state.approved_hosts, [OTHER]);
+
+    // Another computer's removal, merged here, drops the saved session here as well.
+    std::fs::write(saved.join(OTHER), "{}").unwrap();
+    let state = client
+        .call::<AccessMerge>(merge(&[], removals(OTHER, 5)))
+        .await
+        .unwrap();
+    assert!(state.approved_hosts.is_empty());
+    assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 0);
+
+    let refused = client
+        .call::<AccessMerge>(merge(&[], removals("not an id", 1)))
+        .await;
+    assert!(refused.is_err());
+}
+
+fn removals(host: &str, count: u32) -> BTreeMap<String, u32> {
+    BTreeMap::from([(host.to_owned(), count)])
+}
+
+/// Waits up to 5 seconds for `host`'s count of removals to be `count`.
+async fn until_removed(client: &mut Client, host: &str, count: u32) -> AccessState {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = access(client).await;
+        if state.host_removals.get(host) == Some(&count) || Instant::now() > deadline {
+            return state;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_computer_removed_on_another_one_is_removed_here_through_the_relay() {
+    let issuer = clerk().await;
+    let (relay, frames, mut announcements) = fake_control_relay().await;
+    let dir = temp_dir();
+    let port = free_port();
+    let (server, mut client, _, host_id) = host_at(config(dir.path(), &issuer, &relay, port)).await;
+    let [approved, clicked, stranger] = [(); 3].map(|()| remote::DpopKey::generate());
+    let [lost, kept, gone] = [(); 3].map(|()| remote::DpopKey::generate().thumbprint());
+    client
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_hosts: vec![
+                approved.thumbprint(),
+                clicked.thumbprint(),
+                lost.clone(),
+                kept.clone(),
+                gone.clone(),
+            ],
+            allowed_hosts: vec![clicked.thumbprint()],
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    let tell = |statement: String| {
+        let frame = json!({ "t": "removed", "statement": statement }).to_string();
+        let frames = frames.clone();
+        async move { frames.send(frame).await.unwrap() }
+    };
+
+    // Not from a computer this one trusts, not for this account, changed on the way, and a return,
+    // which only the user's own apps bring.
+    let keep = removals(&kept, 1);
+    tell(remote::signed_host_removal(&stranger, USER, &keep)).await;
+    tell(remote::signed_host_removal(&clicked, USER, &keep)).await;
+    tell(remote::signed_host_removal(&approved, "user_2", &keep)).await;
+    let real = remote::signed_host_removal(&approved, USER, &removals(&lost, 1));
+    tell(real.replace(&lost, &kept)).await;
+    let back = removals(&kept, 2);
+    tell(remote::signed_host_removal(&approved, USER, &back)).await;
+    // The real one, last.
+    tell(real.clone()).await;
+    let state = until_removed(&mut client, &lost, 1).await;
+    assert_eq!(state.host_removals, removals(&lost, 1));
+    assert!(state.approved_hosts.contains(&kept));
+    assert!(!state.approved_hosts.contains(&lost));
+
+    // Added back since, so the same statement again changes nothing.
+    client
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_hosts: vec![lost.clone()],
+            host_removals: removals(&lost, 2),
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    let version = access(&mut client).await.version;
+    tell(real).await;
+    sleep(Duration::from_millis(200)).await;
+    let state = access(&mut client).await;
+    assert_eq!(state.version, version);
+    assert!(state.approved_hosts.contains(&lost));
+
+    // A removal here goes out signed by this host, in a form an older plxd ignores. The ones it
+    // took from the relay weren't passed on.
+    client
+        .call::<AccessForgetHost>(AccessForgetHostParams {
+            host_id: gone.clone(),
+        })
+        .await
+        .unwrap();
+    let frame = timeout(Duration::from_secs(5), announcements.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let statement = frame["statement"].as_str().unwrap();
+    assert_eq!(
+        remote::open_host_removal(statement, USER),
+        Ok((host_id, removals(&gone, 1)))
+    );
+    assert!(remote::open_removal(statement, USER).is_err());
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -1371,6 +1506,7 @@ async fn a_removal_from_the_relay_counts_only_when_an_approved_computer_signed_i
             approved_hosts: vec![approved.thumbprint(), in_both.thumbprint()],
             allowed_hosts: vec![restricted.thumbprint(), in_both.thumbprint()],
             read_only_clients: vec![tablet_key.clone()],
+            host_removals: BTreeMap::new(),
         })
         .await
         .unwrap();

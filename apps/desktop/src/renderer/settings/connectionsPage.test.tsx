@@ -8,6 +8,7 @@ import type {
   DeviceHost,
   ParallaxBridge,
   Profile,
+  RevokedDevice,
   SavedHost,
 } from "../../preload/bridge";
 import type {
@@ -827,4 +828,71 @@ test("a web browser is marked in Devices with access, and revoked like any devic
   await click([...rows[1]!.querySelectorAll("button")].find((b) => b.textContent === "Revoke")!);
   expect(revokeDevice).toHaveBeenCalledWith("s-web");
   expect(document.body.textContent).not.toContain("Safari on iPad");
+});
+
+test("revoking a lost laptop offers to cut off its computer and agents in the same step (0115)", async () => {
+  const at = "2026-11-04T00:00:00Z";
+  sessions = [
+    { id: "s1", name: "laptop", createdAt: at },
+    { id: "s2", name: "laptop agents", createdAt: at },
+    { id: "s3", name: "phone", createdAt: at },
+  ];
+  relayHosts = [host("a", true), { ...host("b", false), name: "laptop" }, host("c", false)];
+  const answer = { sessions: [sessions[2]!], listening: true, pairing: false };
+  const revokeDevice = vi.fn(async (): Promise<RevokedDevice | string> => answer);
+  window.parallax.revokeDevice = revokeDevice;
+  await show(SharingSettings);
+  const open = async (name: string) => {
+    const row = [
+      ...document.querySelectorAll('section[aria-label="Devices with access"] div.min-h-14'),
+    ].find((each) => each.querySelector(".truncate")?.textContent === name)!;
+    await click([...row.querySelectorAll("button")].find((b) => b.textContent === "Revoke")!);
+    return document.querySelector("dialog[open]")!;
+  };
+  const press = async (dialog: Element, label: string) =>
+    click([...dialog.querySelectorAll("button")].find((b) => b.textContent === label)!);
+
+  // Its name picks the computer, this one isn't offered, and the text says what isn't covered.
+  let dialog = await open("laptop");
+  expect(dialog.querySelector("select")!.value).toBe("b");
+  expect([...dialog.querySelectorAll("option")].map((o) => o.value)).toEqual(["", "b", "c"]);
+  for (const words of ["SSH keys", "Tailscale", "agents", "offline"])
+    expect(dialog.textContent).toContain(words);
+  expect(dialog.textContent).toContain("It also ends these sessions here: laptop agents.");
+  expect(revokeDevice).not.toHaveBeenCalled();
+  await press(dialog, "Revoke device only");
+  expect(revokeDevice).toHaveBeenLastCalledWith("s1");
+
+  revokeDevice.mockResolvedValue({ ...answer, stillListed: "the relay refused" });
+  await show(SharingSettings);
+  dialog = await open("laptop");
+  await press(dialog, "Cut off everything");
+  expect(revokeDevice).toHaveBeenLastCalledWith("s1", { computer: "b", sessions: ["s2"] });
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(document.body.textContent).toContain("the relay refused");
+
+  // With another computer of that name, the user picks, and no session is taken for the lost one's.
+  relayHosts = [
+    host("a", true),
+    ...["b", "c"].map((id) => ({ ...host(id, false), name: "laptop" })),
+  ];
+  await show(SharingSettings);
+  dialog = await open("laptop");
+  expect(dialog.querySelector("select")!.value).toBe("");
+  await act(async () => {
+    const select = dialog.querySelector("select")!;
+    select.value = "b";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(dialog.textContent).not.toContain("It also ends");
+  expect(dialog.textContent).toContain("any other entry for that computer");
+  await press(dialog, "Cut off everything");
+  expect(revokeDevice).toHaveBeenLastCalledWith("s1", { computer: "b", sessions: [] });
+
+  // A phone is none of the computers, so there's only Revoke.
+  dialog = await open("phone");
+  expect(dialog.querySelector("select")!.value).toBe("");
+  expect(dialog.textContent).not.toContain("Cut off everything");
+  await press(dialog, "Revoke");
+  expect(revokeDevice).toHaveBeenLastCalledWith("s3");
 });

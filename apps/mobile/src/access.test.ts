@@ -9,11 +9,13 @@ import {
   keptValue,
   lacks,
   Limited,
+  listedThoughRemoved,
   merged,
   newRequest,
   REQUEST_LIFETIME_MS,
   setupRun,
   sourcesFor,
+  trustedFor,
 } from "./access";
 import { WrongHost } from "./routes";
 
@@ -120,4 +122,54 @@ test("a key read-only anywhere is read-only everywhere, and a host without the m
     readOnlyClients: ["k1"],
     removedClients: ["k1"],
   });
+});
+
+test("a removed computer stays out of what the phone copies, until it's set up again (0115)", () => {
+  const lists = (approvedHosts: string[], hostRemovals?: Record<string, number>) => ({
+    approvedClients: [] as string[],
+    removedClients: [],
+    approvedHosts,
+    ...(hostRemovals && { hostRemovals }),
+  });
+  const a = { id: "a", lists: lists(["b"], { lost: 1 }) };
+  // It was off during the removal, or is an older plxd: it still lists the lost one, with no count.
+  const b = { id: "b", lists: lists(["a", "lost"]) };
+  const lost = { id: "lost", lists: { ...lists(["lost"], { lost: 2 }), approvedClients: ["k"] } };
+  const known = [a, b, lost];
+  const unionFor = (target: (typeof known)[number], all = known) => {
+    const { sources, removals } = trustedFor(target, all, [], []);
+    const own = sources.map((s) => s.lists);
+    return merged(own, [], [], removals);
+  };
+  // The lost one says it's back, and no other computer does.
+  expect(sourcesFor(a, known, [], [])).toEqual([a, b]);
+  expect(unionFor(a)).toMatchObject({ approvedClients: [], approvedHosts: ["a", "b"], hostRemovals: { lost: 1 } });
+  // The one that was off hears of it, though its list named the lost one.
+  const union = unionFor(b);
+  expect(union).toMatchObject({ approvedClients: [], approvedHosts: ["a", "b"], hostRemovals: { lost: 1 } });
+  expect(lacks(b.lists, union)).toBe(true);
+  // An older plxd can't take the count, so it isn't asked to again and again, but told to forget.
+  expect(lacks({ ...b.lists, approvedHosts: ["a", "b", "lost"] }, union, false)).toBe(false);
+  expect(listedThoughRemoved(b.lists, union)).toEqual(["lost"]);
+  expect(listedThoughRemoved(a.lists, union)).toEqual([]);
+
+  // Set up again there, it's back on both.
+  const again = { id: "b", lists: lists(["a", "lost"], { lost: 2 }) };
+  expect(unionFor(a, [a, again]).approvedHosts).toEqual(["a", "b", "lost"]);
+  // This phone's own older proof of it doesn't make it a source.
+  expect(sourcesFor(a, known, ["lost"], [])).not.toContain(lost);
+  // Two that removed each other are both out, whichever a third one heard first.
+  const cross = { ...lost, lists: { ...lost.lists, hostRemovals: { a: 1 } } };
+  expect(unionFor({ id: "b", lists: lists(["a", "lost"]) }, [a, b, cross])).toMatchObject({
+    approvedHosts: [],
+    hostRemovals: { a: 1, lost: 1 },
+  });
+  // While it's removed, what it says of a third computer counts only as another removal.
+  const third = (count: number) => ({ id: "lost", lists: lists(["a", "lost"], { third: count }) });
+  const old = { id: "b", lists: lists(["a", "b", "lost"]) };
+  const knows = { id: "a", lists: lists(["a", "b"], { lost: 1, third: 1 }) };
+  expect(unionFor(old, [knows, old, third(2)]).hostRemovals).toEqual({ lost: 1, third: 1 });
+  expect(unionFor(old, [a, old, third(3)]).hostRemovals).toEqual({ lost: 1, third: 3 });
+  // Counts that aren't a map are no lists at all.
+  expect(asLists({ ...a.lists, hostRemovals: 3 })).toBeUndefined();
 });

@@ -22,13 +22,14 @@ import {
   provedAmong,
   REQUEST_LIFETIME_MS,
   setupRun,
-  sourcesFor,
+  trustedFor,
   type HostBook,
   type Known,
   type Lists,
 } from "./access";
 import { msg } from "../../desktop/src/i18n";
 import type { KeyStanding } from "../../desktop/src/preload/bridge";
+import { addedBack, joinRemovals, removalsOf, stillListed, type Removals } from "../../desktop/src/preload/hostRemovals";
 import type { RelayUsage } from "../../desktop/src/protocol/generated/protocol";
 import { relayCapNotice } from "../../desktop/src/renderer/relayCap";
 import { keychain, spakePair } from "./host";
@@ -87,6 +88,11 @@ interface Stored {
    * can tell them with nothing connected. Only these and `proved` count for it.
    */
   verified?: string[];
+  /**
+   * How often each computer was removed and added back (0115), as a proved computer said or as this
+   * phone added one back. The lists above say what holds at these counts.
+   */
+  removals?: Record<string, number>;
   books: Record<string, HostBook>;
   /** Why this phone stopped asking on its own, until the user asks again. */
   askingStopped?: string;
@@ -164,6 +170,11 @@ export class AccountHosts {
    * again, and it ends when the key does.
    */
   standing?: KeyStanding;
+  /**
+   * The highest counts of removals any computer gave (0115). Not proved, so they only say how high a
+   * count must be when the user adds a computer back.
+   */
+  private heard: Removals = {};
   /** The last sign-in to send a token, which the next waits for. */
   private turn: Promise<unknown> = Promise.resolve();
 
@@ -267,23 +278,32 @@ export class AccountHosts {
    * a host, and a fake one gains nothing on a real computer from it. A LAN pairing proves a computer
    * as a typed code does. A proved computer's restrictions are kept here with that trust, in one
    * write, as it may be offline next time. Another computer's aren't, as a fake one could then
-   * restrict a real one, and those count only for the computer that holds them.
+   * restrict a real one, and those count only for the computer that holds them. A computer that a
+   * proved one says was removed since loses everything this phone kept of it, its session included,
+   * until it's listed again (0115).
    */
   async absorb<T extends Known>(known: T[]): Promise<(T & { union: Lists })[]> {
+    const usable = ({ lists }: Known) =>
+      Object.fromEntries(Object.entries(lists.hostRemovals ?? {}).filter(([, n]) => (n ?? 0) <= MOST_HEARD));
+    this.heard = joinRemovals([this.heard, ...known.map(usable)]);
+    await this.takeRemovals(known);
+    const removals = this.stored.removals ?? {};
+    const current = (each: T, name: "approvedHosts" | "allowedHosts") =>
+      stillListed(each.lists[name] ?? [], each.lists.hostRemovals, removals);
     const marks = known
       .filter((each) => (each.paired || this.proved.includes(each.id)) && !this.allowed.includes(each.id))
-      .flatMap((each) => each.lists.allowedHosts ?? []);
+      .flatMap((each) => current(each, "allowedHosts"));
     const allowed = [...new Set([...this.allowed, ...marks])];
     // Only a computer this phone's own record proves may lead the user to start over, as any other
     // may be a fake one.
-    const proved = provedAmong(known, [...this.proved, ...(this.stored.verified ?? [])], allowed);
+    const proved = provedAmong(known, [...this.proved, ...(this.stored.verified ?? [])], allowed, removals);
     for (const { lists } of proved.sources) this.mark(keyStandingIn(this.thumbprint, lists));
     const verified = [...new Set([...(this.stored.verified ?? []), ...proved.ids])].filter(
       (id) => !proved.marked.has(id),
     );
     const listed = known
       .filter((each) => !allowed.includes(each.id))
-      .flatMap((each) => [...each.lists.approvedHosts, ...(each.lists.allowedHosts ?? [])]);
+      .flatMap((each) => [...current(each, "approvedHosts"), ...current(each, "allowedHosts")]);
     const trusted = [...new Set([...this.stored.trusted, ...listed])];
     if (
       trusted.length !== this.stored.trusted.length ||
@@ -294,14 +314,34 @@ export class AccountHosts {
       await this.save();
     }
     const retired = { approvedClients: [], removedClients: this.stored.retired ?? [], approvedHosts: [] };
-    return known.map((each) => ({
-      ...each,
-      union: merged(
-        [...sourcesFor(each, known, this.proved, allowed).map((source) => source.lists), retired],
-        this.proved,
-        allowed,
+    return known.map((each) => {
+      const trust = trustedFor(each, known, this.proved, allowed, removals);
+      const kept = (ids: string[]) => stillListed(ids, removals, trust.removals);
+      const lists = [...trust.sources.map((source) => source.lists), retired];
+      return { ...each, union: merged(lists, kept(this.proved), kept(allowed), trust.removals) };
+    });
+  }
+
+  /** Keeps what the proved computers among `known` say was removed or added back since (0115). */
+  private async takeRemovals(known: Known[]) {
+    const { sessions, trusted, verified = [], removals: ours, books } = this.stored;
+    const { removals } = provedAmong(known, [...this.proved, ...verified], this.allowed, ours);
+    const behind = (id: string) => removalsOf(removals, id) > removalsOf(ours, id);
+    if (!Object.keys(removals).some(behind)) return;
+    const left = (ids: string[]) => ids.filter((id) => !behind(id));
+    this.stored = {
+      ...this.stored,
+      removals,
+      sessions: Object.fromEntries(Object.entries(sessions).filter(([id]) => !behind(id))),
+      trusted: left(trusted),
+      proved: left(this.proved),
+      verified: left(verified),
+      allowed: left(this.allowed),
+      books: Object.fromEntries(
+        Object.entries(books).map(([id, book]) => [id, behind(id) ? forgetRequest(book) : book]),
       ),
-    }));
+    };
+    await this.save();
   }
 
   /** Whether this phone's own record proves computer `hostId`: a typed or LAN code, or what those approve. */
@@ -702,7 +742,8 @@ export class AccountHosts {
    * this phone: typed it, or matched it on another device. That ends any other request and any
    * stop, since it covers every computer. `how` says what the user did here: `tapped` marks one
    * allowed with a tap on its code alone, which adds to no lists, and `typed` proves one set up with
-   * its typed code. Without it, the phone can't tell who approved it, or if anyone did.
+   * its typed code. Either adds back a removed computer (0115). Without it, the phone can't tell who
+   * approved it, or if anyone did.
    */
   private async approved(
     hostId: string,
@@ -712,9 +753,13 @@ export class AccountHosts {
   ) {
     const session = String(answer["accessToken"] ?? "");
     if (!session) throw new Error(t("That computer sent no session."));
-    const { trusted, books, allowed = [] } = this.stored;
+    const { trusted, books, allowed = [], removals } = this.stored;
+    // Above every count heard, or a computer that knows of a removal would undo this (0115).
+    const known = joinRemovals([removals, { [hostId]: removalsOf(this.heard, hostId) }]);
+    const back = how ? addedBack(known, hostId) : {};
     this.stored = {
       ...this.stored,
+      ...(Object.keys(back).length > 0 && { removals: joinRemovals([removals, back]) }),
       sessions: { ...this.stored.sessions, [hostId]: session },
       ...(how === "tapped" && !allowed.includes(hostId) && { allowed: [...allowed, hostId] }),
       ...(how === "typed" && !this.proved.includes(hostId) && { proved: [...this.proved, hostId] }),
@@ -847,6 +892,9 @@ export class AccountHosts {
     }
   }
 }
+
+/** The highest count worth beating: one near plxd's limit would leave none for later removals. */
+const MOST_HEARD = 0x7fffffff;
 
 // Shown with `t`.
 const NO_CODE = msg("That computer showed no code to compare. Type the code it shows.");

@@ -10,6 +10,15 @@ import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { t } from "i18next";
 
 import type { KeyStanding } from "../../desktop/src/preload/bridge";
+import {
+  exceptOwn,
+  isRemoved,
+  joinRemovals,
+  onlyRemoved,
+  removalsOf,
+  stillListed,
+  type Removals,
+} from "../../desktop/src/preload/hostRemovals";
 import { base64url, fromBase64url } from "./pairing";
 import { WrongHost } from "./routes";
 
@@ -130,6 +139,8 @@ export interface Lists {
   allowedHosts?: string[];
   /** The read-only keys. A plxd from before read-only devices leaves them out. */
   readOnlyClients?: string[];
+  /** How often each computer was removed and added back (0115). A plxd from before that leaves it out. */
+  hostRemovals?: Removals;
 }
 
 const strings = (value: unknown) =>
@@ -137,7 +148,8 @@ const strings = (value: unknown) =>
 
 /**
  * `result`, a computer's answer to `access/get`, as lists, or undefined when it's malformed, as a
- * fake computer's can be. An older plxd leaves out `allowedHosts` and `readOnlyClients`.
+ * fake computer's can be. An older plxd leaves out `allowedHosts`, `readOnlyClients`, and
+ * `hostRemovals`.
  */
 export function asLists(result: unknown): Lists | undefined {
   const lists = (result ?? {}) as Record<keyof Lists, unknown>;
@@ -146,7 +158,8 @@ export function asLists(result: unknown): Lists | undefined {
     strings(lists.removedClients) &&
     strings(lists.approvedHosts) &&
     (lists.allowedHosts === undefined || strings(lists.allowedHosts)) &&
-    (lists.readOnlyClients === undefined || strings(lists.readOnlyClients));
+    (lists.readOnlyClients === undefined || strings(lists.readOnlyClients)) &&
+    (lists.hostRemovals === undefined || (typeof lists.hostRemovals === "object" && lists.hostRemovals !== null));
   return whole ? (lists as unknown as Lists) : undefined;
 }
 
@@ -168,28 +181,53 @@ export interface Known {
  * tap from a real one approved on another device, so each computer's list decides what it accepts:
  * nothing real lists a fake one, so a fake's keys, removals, and host ids reach only fakes. A
  * computer marked by one of these, or in `allowed` (the marks this phone keeps), takes lists and
- * adds none, as it may be a fake one the user clicked through.
+ * adds none, as it may be a fake one the user clicked through. So does a removed one, and what a list
+ * says of a computer counts only while it isn't behind `target` or `removals`, this phone's own
+ * record, on that computer (0115).
  */
-export function sourcesFor<T extends Known>(
+export const sourcesFor = <T extends Known>(...from: Parameters<typeof trustedFor<T>>): T[] =>
+  trustedFor(...from).sources;
+
+/** `sourcesFor`, with each computer's count of removals as those and `removals` have it (0115). */
+export function trustedFor<T extends Known>(
   target: T,
   known: T[],
   proved: string[],
   allowed: string[],
-): T[] {
+  removals: Removals = {},
+): { sources: T[]; removals: Record<string, number> } {
   const marked = new Set(allowed);
-  // Each new mark starts the walk again, as a marked computer may have vouched for another.
+  const gone = new Set<string>();
+  let removed: Removals = {};
+  const here = joinRemovals([target.lists.hostRemovals, removals]);
+  const counted = ({ lists }: T, name: "approvedHosts" | "allowedHosts") =>
+    (lists[name] ?? []).filter(
+      (id) => removalsOf(lists.hostRemovals, id) >= removalsOf(here, id) && !isRemoved(lists.hostRemovals, id),
+    );
+  // Each new mark or removal starts the walk again, as that computer may have vouched for another.
   for (;;) {
-    const vouched = new Set([target.id, ...proved]);
+    const vouched = new Set([target.id, ...proved.filter((id) => !isRemoved(here, id))]);
     const adds = (each: T) =>
-      each === target || ((each.paired || vouched.has(each.id)) && !marked.has(each.id));
+      each === target ||
+      ((each.paired || (vouched.has(each.id) && !gone.has(each.id))) && !marked.has(each.id));
     for (let size = -1; size !== vouched.size; ) {
       size = vouched.size;
-      for (const each of known.filter(adds)) for (const id of each.lists.approvedHosts) vouched.add(id);
+      for (const each of known.filter(adds)) for (const id of counted(each, "approvedHosts")) vouched.add(id);
     }
     const sources = known.filter(adds);
     const before = marked.size;
-    for (const each of sources) for (const id of each.lists.allowedHosts ?? []) marked.add(id);
-    if (marked.size === before) return sources;
+    for (const each of sources) for (const id of counted(each, "allowedHosts")) marked.add(id);
+    if (marked.size !== before) continue;
+    // What a computer says of itself counts only on it, as `target`.
+    const said = sources.map(({ id, lists }) =>
+      id === target.id ? lists.hostRemovals : exceptOwn(lists.hostRemovals, id),
+    );
+    const joined = joinRemovals([removals, removed, ...said]);
+    const left = sources.filter((each) => each !== target && !each.paired && isRemoved(joined, each.id));
+    if (!left.length) return { sources, removals: joined };
+    // Those leaving still say who else is removed, but not who's back.
+    removed = joinRemovals([removed, ...said.map((each) => onlyRemoved(each ?? {}))]);
+    for (const { id } of left) gone.add(id);
   }
 }
 
@@ -197,14 +235,28 @@ export function sourcesFor<T extends Known>(
  * The computers this phone's own record proves (0091), by `sourcesFor`'s rule with no target: those
  * `proved` with a typed code, those `paired` on the LAN, and what they approve, by pinned id, less
  * any marked. `sources` are those of `known` among them, whose word about this phone's key counts.
- * A computer that only signed this phone in, or that another computer's list names, isn't proved.
+ * A computer that only signed this phone in, or that another computer's list names, isn't proved, and
+ * neither is a removed one. `removals` are the counts those sources and this phone's record give.
  */
-export function provedAmong<T extends Known>(known: T[], proved: string[], allowed: string[]) {
+export function provedAmong<T extends Known>(
+  known: T[],
+  proved: string[],
+  allowed: string[],
+  ownRemovals: Removals = {},
+) {
   const nobody = { id: "", lists: { approvedClients: [], removedClients: [], approvedHosts: [] } } as unknown as T;
-  const sources = sourcesFor(nobody, known, proved, allowed);
-  const marked = new Set([...allowed, ...sources.flatMap((each) => each.lists.allowedHosts ?? [])]);
-  const ids = [...proved, ...sources.flatMap((each) => [each.id, ...each.lists.approvedHosts])];
-  return { sources, marked, ids: [...new Set(ids)].filter((id) => !marked.has(id)) };
+  const { sources, removals } = trustedFor(nobody, known, proved, allowed, ownRemovals);
+  const listed = (name: "approvedHosts" | "allowedHosts") =>
+    sources.flatMap(({ lists }) => stillListed(lists[name] ?? [], lists.hostRemovals, removals));
+  // This phone's own marks and proofs are as old as its own counts.
+  const marked = new Set([...stillListed(allowed, ownRemovals, removals), ...listed("allowedHosts")]);
+  const ids = [
+    ...stillListed(proved, ownRemovals, removals),
+    ...sources.map((each) => each.id),
+    ...listed("approvedHosts"),
+  ];
+  const good = [...new Set(ids)].filter((id) => !marked.has(id) && !isRemoved(removals, id));
+  return { sources, marked, ids: good, removals };
 }
 
 /**
@@ -212,19 +264,29 @@ export function provedAmong<T extends Known>(known: T[], proved: string[], allow
  * (the marks it keeps) marked. A key removed anywhere ends up removed and not approved, so the
  * lists merge with no clock. A key read-only anywhere ends up read-only. A marked computer stays out
  * of `approvedHosts`, the only list an older client or plxd reads, so neither takes it for one the
- * user verified.
+ * user verified. So does one that `removals` say is removed, and a list behind on a computer doesn't
+ * count for it (0115).
  */
-export function merged(all: Lists[], hosts: string[], allowed: string[] = []): Lists {
+export function merged(
+  all: Lists[],
+  hosts: string[],
+  allowed: string[] = [],
+  removals: Record<string, number> = joinRemovals(all.map((l) => l.hostRemovals)),
+): Lists {
   const removed = new Set(all.flatMap((l) => l.removedClients));
   const sorted = (items: Iterable<string>) => [...new Set(items)].sort();
-  const marks = sorted([...all.flatMap((l) => l.allowedHosts ?? []), ...allowed]);
+  const listed = (name: "approvedHosts" | "allowedHosts") =>
+    all.flatMap((l) => stillListed(l[name] ?? [], l.hostRemovals, removals));
+  const kept = (ids: string[]) => ids.filter((id) => !isRemoved(removals, id));
+  const marks = sorted([...listed("allowedHosts"), ...kept(allowed)]);
   const readOnly = all.flatMap((l) => l.readOnlyClients ?? []);
   return {
     approvedClients: sorted(all.flatMap((l) => l.approvedClients).filter((k) => !removed.has(k))),
     removedClients: sorted(removed),
-    approvedHosts: sorted([...all.flatMap((l) => l.approvedHosts), ...hosts].filter((id) => !marks.includes(id))),
+    approvedHosts: sorted([...listed("approvedHosts"), ...kept(hosts)].filter((id) => !marks.includes(id))),
     ...(marks.length > 0 && { allowedHosts: marks }),
     ...(readOnly.length > 0 && { readOnlyClients: sorted(readOnly) }),
+    ...(Object.keys(removals).length > 0 && { hostRemovals: removals }),
   };
 }
 
@@ -234,8 +296,21 @@ export function keyStandingIn(key: string, lists: Lists): KeyStanding | undefine
   return lists.readOnlyClients?.includes(key) ? "readOnly" : undefined;
 }
 
-/** Whether `lists` lacks anything in `union`, so the host needs an `access/merge`. */
-export const lacks = (lists: Lists, union: Lists) =>
+/**
+ * Whether `lists` lacks anything in `union`, so the host needs an `access/merge`. A plxd that keeps
+ * no counts of removed computers (0115), not `counts`, can't lack one.
+ */
+export const lacks = (lists: Lists, union: Lists, counts = true) =>
+  (counts &&
+    Object.keys(union.hostRemovals ?? {}).some(
+      (id) => removalsOf(lists.hostRemovals, id) < removalsOf(union.hostRemovals, id),
+    )) ||
   (["approvedClients", "removedClients", "approvedHosts", "allowedHosts", "readOnlyClients"] as const).some((name) =>
     (union[name] ?? []).some((item) => !(lists[name] ?? []).includes(item)),
+  );
+
+/** The computers `lists` still has though `union` says they're removed (0115), as an older plxd's can. */
+export const listedThoughRemoved = (lists: Lists, union: Lists) =>
+  [...new Set([...lists.approvedHosts, ...(lists.allowedHosts ?? [])])].filter((id) =>
+    isRemoved(union.hostRemovals, id),
   );

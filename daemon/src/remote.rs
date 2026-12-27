@@ -29,7 +29,7 @@
 //! the first to present the pinned certificate gets the credential. [`bridge`] joins the WebSocket
 //! to `plxd dial`'s stdio. Its credential stays in its data folder, readable only by this user.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -673,24 +673,101 @@ pub fn open_removal(statement: &str, account: &str) -> Result<(String, Vec<Strin
     if !statement.removed.iter().all(|key| is_host_id(key)) {
         return Err("not key thumbprints");
     }
-    let (Some(x), Some(y), Some(signature)) = (
-        base64url_decode(&statement.x),
-        base64url_decode(&statement.y),
-        base64url_decode(&statement.signature),
+    let signer = signer_of(
+        &statement.x,
+        &statement.y,
+        &statement.signature,
+        &removal_message(account, &statement.removed),
+    )?;
+    Ok((signer, statement.removed))
+}
+
+/// The host id of the key `x`, `y`, if `signature` is its signature of `message`.
+fn signer_of(x: &str, y: &str, signature: &str, message: &str) -> Result<String, &'static str> {
+    let (Some(x_bytes), Some(y_bytes), Some(signature)) = (
+        base64url_decode(x),
+        base64url_decode(y),
+        base64url_decode(signature),
     ) else {
         return Err("bad base64url");
     };
-    if x.len() != 32 || y.len() != 32 {
+    if x_bytes.len() != 32 || y_bytes.len() != 32 {
         return Err("a bad public key");
     }
-    let point = [&[4][..], &x, &y].concat();
+    let point = [&[4][..], &x_bytes, &y_bytes].concat();
     signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, point)
-        .verify(
-            removal_message(account, &statement.removed).as_bytes(),
-            &signature,
-        )
+        .verify(message.as_bytes(), &signature)
         .map_err(|_| "a bad signature")?;
-    Ok((thumbprint(&statement.x, &statement.y), statement.removed))
+    Ok(thumbprint(x, y))
+}
+
+/// Whether `removals`, a host's count of removals and returns (0115), says it's removed now.
+#[must_use]
+pub fn is_removed(removals: u32) -> bool {
+    removals % 2 == 1
+}
+
+/// A statement of removed computers (0115), signed and passed on as a [`RemovalStatement`] is. A
+/// plxd from before it finds no `removed` in it and ignores it.
+#[derive(Serialize, Deserialize)]
+struct HostRemovalStatement {
+    x: String,
+    y: String,
+    /// Each computer's relay id, and its count of removals and returns.
+    hosts: BTreeMap<String, u32>,
+    signature: String,
+}
+
+/// What a host signs to say `hosts` are removed on `account`, under a tag of its own. The count in
+/// it is what makes a replay harmless: once the computer is added back, its count is higher.
+fn host_removal_message(account: &str, hosts: &BTreeMap<String, u32>) -> String {
+    let mut message = format!("parallax-access-removed-hosts\n{account}");
+    for (host, removals) in hosts {
+        let _ = write!(message, "\n{host} {removals}");
+    }
+    message
+}
+
+/// A statement that `key`'s holder removed the computers `hosts` from `account`.
+#[must_use]
+pub fn signed_host_removal(key: &DpopKey, account: &str, hosts: &BTreeMap<String, u32>) -> String {
+    let (x, y) = key.coordinates();
+    let signature = key.sign(host_removal_message(account, hosts).as_bytes());
+    serde_json::to_string(&HostRemovalStatement {
+        x,
+        y,
+        hosts: hosts.clone(),
+        signature: base64url(&signature),
+    })
+    .unwrap_or_default()
+}
+
+/// The host id that signed `statement` for `account`, and the computers it says are removed, each
+/// with its count.
+///
+/// # Errors
+///
+/// Why it doesn't check out, for the log.
+pub fn open_host_removal(
+    statement: &str,
+    account: &str,
+) -> Result<(String, BTreeMap<String, u32>), &'static str> {
+    if statement.len() > MAX_REMOVAL_BYTES {
+        return Err("too long");
+    }
+    let statement: HostRemovalStatement =
+        serde_json::from_str(statement).map_err(|_| "not a removal statement")?;
+    let removals = |(host, count): (&String, &u32)| is_host_id(host) && is_removed(*count);
+    if !statement.hosts.iter().all(removals) {
+        return Err("not removed computers");
+    }
+    let signer = signer_of(
+        &statement.x,
+        &statement.y,
+        &statement.signature,
+        &host_removal_message(account, &statement.hosts),
+    )?;
+    Ok((signer, statement.hosts))
 }
 
 /// A `DPoP` proof that checked out: its key's thumbprint and its `jti`, for replay checks.
