@@ -1,4 +1,4 @@
-// Draws the home page's models: one canvas that follows the scroll, and one view of it for each
+// Draws the models of the home page and the docs' home: one canvas that follows the scroll, and one view of it for each
 // scene on screen. The canvas moves with the page and reaches past the screen's edges, so the models
 // never slip against the text while the browser scrolls between two frames.
 import { ACESFilmicToneMapping, PerspectiveCamera, PMREMGenerator, Scene, WebGLRenderer } from "three";
@@ -6,6 +6,7 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { board, hero, sky } from "./keys.js";
 import { cable, desk } from "./desk.js";
 import { cards } from "./cards.js";
+import { deck } from "./deck.js";
 import { globe } from "./globe.js";
 import { install } from "./install.js";
 import { relay } from "./relay.js";
@@ -15,6 +16,7 @@ import { clamp, page, pointer, still, wake } from "./shared.js";
 
 const PAST = 0.18; // how far the canvas reaches past the screen, as a share of its height
 export const views = [];
+export { deck };
 let renderer, room, canvas, ratio, size, frame = 0, slow = 0, last = 0;
 let cast = views; // what the canvas draws: the page's scenes, or a dialog's while it is lent
 let base = 0; // where the canvas's parent starts on the page
@@ -193,9 +195,11 @@ export async function start() {
   document.body.prepend(canvas);
   canvas.addEventListener("webglcontextlost", stop);
   // In the order they are painted: the cable's ends go behind the bar and the laptop.
-  views.push(cable, hero, desk, cards, review, phones, machines, globe, relay, counter, chip, sky, board);
-  for (const view of views) {
+  for (const view of [cable, hero, desk, cards, review, phones, machines, globe, relay, counter, chip, sky, board, deck]) {
     view.element = document.querySelector(view.at);
+    if (view.element) views.push(view); // the docs' home has only the last
+  }
+  for (const view of views) {
     view.clip = view.within && document.querySelector(view.within);
   }
   addEventListener("pointermove", (event) => Object.assign(pointer, { x: event.clientX, y: event.clientY + scrollY, near: event.pointerType === "mouse" }), { passive: true });

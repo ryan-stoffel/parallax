@@ -59,7 +59,7 @@ Your other computers apply this too, once one of your devices tells them. It can
 
 A browser is revoked as soon as you choose **Revoke**, with no questions.
 
-**Cut off everything** is for a computer you've lost. See [below](#a-computer).
+**Cut off everything** is for a computer you've lost. See [below](#a-lost-or-stolen-laptop-or-other-computer).
 
 If the device signed in with your account, that computer refuses its key from then on, and so do the computers this app is connected to. The device can come back only with a new key and a new approval. A computer that wasn't connected can still accept the old key until it learns of the change, so look at its own list as well.
 
@@ -69,15 +69,15 @@ A device you only paired on your network loses its access to this computer, and 
 
 Use another of your computers, and do this as soon as you can.
 
-### A phone
+### A lost or stolen phone
 
 1. [Revoke it](#take-a-device-off).
 2. Open the profile menu at the bottom of the sidebar, choose **Manage account**, and end any browser session from that phone. This signs out its browser, not the Parallax app.
 3. Look at **Devices with access** on each of your other computers. If the phone is still listed, revoke it there too.
 
-### A computer
+### A lost or stolen laptop or other computer
 
-A computer can use your other computers, and your account lists it as one of them. So there's more to take away.
+A computer can use your other computers, and your account lists it as one of them. So if you lose one, there's more to take away.
 
 1. On another of your computers, open **Settings > Sharing & access > Devices with access** and choose **Revoke** beside the lost one.
 2. Check that **Which of your computers is it?** shows it, and choose **Cut off everything**. This revokes its key, takes the computer off your account, and stops its agents from working on your other computers. Its connections close at once.

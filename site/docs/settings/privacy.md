@@ -16,7 +16,7 @@ The installed desktop app sends three kinds of usage events to PostHog, an analy
 - that you sent a prompt, and whether it started a thread;
 - if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one.
 
-They hold no prompts, code, file paths, name, or email address. Signed in, they carry a hash of your account's id, which is the same on all your devices. It's a pseudonym, not anonymous. PostHog also receives your IP address with each event, and discards it. What else each event says and how long it's kept is in [Usage events](/docs/security/usage-events).
+They hold no prompts, code, file paths, name, or email address. Signed in, they carry a hash of your account's id, which is the same on all your devices. It's a pseudonym, not anonymous. Signed out, they carry a random id made for the install. PostHog also receives your IP address with each event, and discards it. What else each event says and how long it's kept is in [Usage events](/docs/security/usage-events).
 
 There's no switch for this in the settings. To turn it off, set the environment variable `DO_NOT_TRACK` to `1` for the app, and open Parallax again. Do this on each computer where you use the app. The steps for each system are under [Turn it off](/docs/security/usage-events#turn-it-off).
 

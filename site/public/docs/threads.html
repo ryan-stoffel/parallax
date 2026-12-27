@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>How threads work · Threads · Parallax docs</title>
+    <meta name="description" content="What a thread is, what it keeps, how a turn runs, and what happens when you archive or delete one.">
+    <meta name="theme-color" content="#000000">
+    <link rel="icon" href="/mark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/site.css">
+    <script type="module" src="/site.js"></script>
+    <link rel="stylesheet" href="/text.css">
+    <link rel="stylesheet" href="/docs.css">
+    <script type="module" src="/docs.js"></script>
+  </head>
+  <body class="docs">
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="top">
+      <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+      <nav id="menu" aria-label="Main" popover>
+        <a href="/docs" aria-current="true">Docs</a>
+        <a href="/support">Support</a>
+        <a href="/privacy">Privacy</a>
+      </nav>
+      <a class="pill dark github" href="https://github.com/ryan-stoffel/parallax"><span><svg class="i mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z"/></svg><span class="name">GitHub</span><span class="sr" data-counts></span><span class="tally" aria-hidden="true" hidden><span data-count="stars"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.0 1.2L14.9 8.6L22.8 9.1L16.8 14.1L18.7 21.8L12.0 17.6L5.3 21.8L7.2 14.1L1.2 9.1L9.1 8.6z"/></svg><span class="flaps"></span></span><span data-count="forks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v1.5c0 3 2 4 6 4s6-1 6-4V7M12 12.5V18" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="6" cy="4.7" r="3.3"/><circle cx="18" cy="4.7" r="3.3"/><circle cx="12" cy="19.3" r="3.3"/></svg><span class="flaps"></span></span></span></span></a>
+      <button class="pill dark menu" type="button" popovertarget="menu" aria-label="Menu"><span><i></i><i></i></span></button>
+    </header>
+
+    <div class="bar">
+      <button class="key-button" type="button" popovertarget="pages"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>All pages</span></button>
+      <button class="key-button" type="button" data-search hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.2 16.2L21 21M18.5 10.75a7.75 7.75 0 1 1-15.5 0a7.75 7.75 0 0 1 15.5 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Search</span></button>
+    </div>
+
+    <div class="frame">
+      <nav class="pages" id="pages" aria-label="Documentation" popover>
+        <button class="key-button seek" type="button" data-search hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.2 16.2L21 21M18.5 10.75a7.75 7.75 0 1 1-15.5 0a7.75 7.75 0 0 1 15.5 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Search the docs</span><kbd>/</kbd></button>
+        <button class="key-button away" type="button" popovertarget="pages" popovertargetaction="hide">Close</button>
+        <div class="tree">
+        <p class="up"><a href="/docs">Docs home</a></p>
+        <p class="group">The basics</p>
+        <ul>
+          <li><details><summary>Start</summary>
+            <ul><li><a href="/docs/start">What Parallax is</a></li><li><a href="/docs/start/requirements">Requirements</a></li><li><a href="/docs/start/install">Install Parallax</a></li><li><a href="/docs/start/first-launch">First launch</a></li><li><a href="/docs/start/sign-in">Sign in to a provider</a></li><li><a href="/docs/start/first-thread">Your first thread</a></li><li><a href="/docs/start/import">Import past sessions</a></li><li><a href="/docs/start/updates">Updates and release channels</a></li><li><a href="/docs/start/uninstall">Uninstall Parallax</a></li></ul>
+          </details></li>
+          <li><details open><summary>Threads</summary>
+            <ul><li><a href="/docs/threads" aria-current="page">How threads work</a></li><li><a href="/docs/threads/new-threads">New threads</a></li><li><a href="/docs/threads/composer">The message box</a></li><li><a href="/docs/threads/models">Models and reasoning</a></li><li><a href="/docs/threads/access">Access levels</a></li><li><a href="/docs/threads/attachments">Attachments and context</a></li><li><a href="/docs/threads/voice">Voice input</a></li><li><a href="/docs/threads/queue">Queue and steer</a></li><li><a href="/docs/threads/approvals">Approvals and questions</a></li><li><a href="/docs/threads/plans-and-goals">Plans and goals</a></li><li><a href="/docs/threads/checkpoints">Checkpoints and undo</a></li><li><a href="/docs/threads/fork-and-move">Fork, hand off, and move</a></li><li><a href="/docs/threads/subagents">Subagents and child threads</a></li><li><a href="/docs/threads/side-panel">Side panel</a></li><li><a href="/docs/threads/files">Files and editor</a></li><li><a href="/docs/threads/browser">Browser</a></li><li><a href="/docs/threads/tabs-and-splits">Tabs and split view</a></li><li><a href="/docs/threads/search">Search and history</a></li><li><a href="/docs/threads/sidebar">Organize threads</a></li><li><a href="/docs/threads/notifications">Notifications</a></li><li><a href="/docs/threads/usage-limits">Usage limits and resuming</a></li><li><a href="/docs/threads/shortcuts">Keyboard shortcuts</a></li></ul>
+          </details></li>
+          <li><details><summary>Providers</summary>
+            <ul><li><a href="/docs/providers">Overview</a></li><li><a href="/docs/providers/claude-code">Claude Code</a></li><li><a href="/docs/providers/codex">Codex</a></li><li><a href="/docs/providers/cursor">Cursor</a></li><li><a href="/docs/providers/opencode">OpenCode</a></li><li><a href="/docs/providers/ollama-cloud">Ollama Cloud</a></li><li><a href="/docs/providers/grok-build">Grok Build</a></li><li><a href="/docs/providers/pi">Pi</a></li><li><a href="/docs/providers/hermes">Hermes Agent</a></li><li><a href="/docs/providers/antigravity">Antigravity</a></li><li><a href="/docs/providers/openrouter">OpenRouter</a></li><li><a href="/docs/providers/local-models">Local models</a></li><li><a href="/docs/providers/acp-agents">ACP agents</a></li><li><a href="/docs/providers/api-keys">API keys</a></li><li><a href="/docs/providers/accounts">Several accounts</a></li><li><a href="/docs/providers/hubs">Hubs</a></li><li><a href="/docs/providers/linked-providers">Link providers across computers</a></li><li><a href="/docs/providers/usage">Usage and cost</a></li></ul>
+          </details></li>
+          <li><details><summary>Settings</summary>
+            <ul><li><a href="/docs/settings">Overview</a></li><li><a href="/docs/settings/general">General</a></li><li><a href="/docs/settings/appearance">Appearance</a></li><li><a href="/docs/settings/accessibility">Accessibility</a></li><li><a href="/docs/settings/keybindings">Keybindings</a></li><li><a href="/docs/settings/threads">Threads</a></li><li><a href="/docs/settings/orchestrators">Orchestrators</a></li><li><a href="/docs/settings/schedules-and-secrets">Schedules and Secrets</a></li><li><a href="/docs/settings/browser">Browser</a></li><li><a href="/docs/settings/devices-and-computer-use">Devices and Computer use</a></li><li><a href="/docs/settings/projects">Projects</a></li><li><a href="/docs/settings/source-control">Source control and Issue trackers</a></li><li><a href="/docs/settings/worktrees">Worktrees</a></li><li><a href="/docs/settings/computers">Connections</a></li><li><a href="/docs/settings/storage">Storage</a></li><li><a href="/docs/settings/beta">Beta</a></li><li><a href="/docs/settings/about">About</a></li><li><a href="/docs/settings/privacy">Privacy and usage events</a></li></ul>
+          </details></li>
+        </ul>
+        <p class="group">Bigger jobs</p>
+        <ul>
+          <li><details><summary>Orchestrators</summary>
+            <ul><li><a href="/docs/orchestrators">Overview</a></li><li><a href="/docs/orchestrators/start">Start an orchestrator</a></li><li><a href="/docs/orchestrators/subagents">Subagents</a></li><li><a href="/docs/orchestrators/models-and-accounts">Models and accounts</a></li><li><a href="/docs/orchestrators/permissions">Permissions</a></li><li><a href="/docs/orchestrators/questions">Questions and autonomy</a></li><li><a href="/docs/orchestrators/inbox">The Orchestrator tab</a></li><li><a href="/docs/orchestrators/board-and-context">Board and shared files</a></li><li><a href="/docs/orchestrators/memory">Memory</a></li><li><a href="/docs/orchestrators/landing">Landing work</a></li><li><a href="/docs/orchestrators/computers">Several computers</a></li><li><a href="/docs/orchestrators/stop-and-recover">Stop and recover</a></li><li><a href="/docs/orchestrators/settings">Settings and limits</a></li><li><a href="/docs/orchestrators/projects">Projects</a></li></ul>
+          </details></li>
+          <li><details><summary>Automation</summary>
+            <ul><li><a href="/docs/automation">Overview</a></li><li><a href="/docs/automation/schedules">Schedules</a></li><li><a href="/docs/automation/webhooks">Webhooks</a></li><li><a href="/docs/automation/pull-request-watches">Pull request watches</a></li><li><a href="/docs/automation/delegation">Delegation between threads</a></li><li><a href="/docs/automation/other-computers">Agents across computers</a></li><li><a href="/docs/automation/wake-ups">What wakes what</a></li><li><a href="/docs/automation/notifications">Notifications</a></li><li><a href="/docs/automation/sleep-and-offline">Sleep, restarts, and being offline</a></li><li><a href="/docs/automation/limits">Automation limits</a></li></ul>
+          </details></li>
+          <li><details><summary>Git and pull requests</summary>
+            <ul><li><a href="/docs/git">Overview</a></li><li><a href="/docs/git/github">Connect GitHub</a></li><li><a href="/docs/git/worktrees">Worktrees and branches</a></li><li><a href="/docs/git/setup-scripts">Setup scripts</a></li><li><a href="/docs/git/actions">Repository actions</a></li><li><a href="/docs/git/commit-and-push">Commit and push</a></li><li><a href="/docs/git/pull-requests">Pull requests</a></li><li><a href="/docs/git/review">Review a pull request</a></li><li><a href="/docs/git/merge">Merge a pull request</a></li><li><a href="/docs/git/checks">Checks and CI logs</a></li><li><a href="/docs/git/guides">Pull request guides</a></li><li><a href="/docs/git/media">Screenshots and recordings</a></li><li><a href="/docs/git/pull-requests-page">Pull requests page</a></li><li><a href="/docs/git/issue-trackers">Issue trackers</a></li><li><a href="/docs/git/issues">Issues</a></li></ul>
+          </details></li>
+          <li><details><summary>Agent tools</summary>
+            <ul><li><a href="/docs/agent-tools">Overview</a></li><li><a href="/docs/agent-tools/browser">Browser</a></li><li><a href="/docs/agent-tools/html">HTML pages in a thread</a></li><li><a href="/docs/agent-tools/files">Files an agent shows you</a></li><li><a href="/docs/agent-tools/devices">Simulators and emulators</a></li><li><a href="/docs/agent-tools/computer-use">Computer use</a></li><li><a href="/docs/agent-tools/terminals">Commands and terminals</a></li><li><a href="/docs/agent-tools/questions">Questions</a></li><li><a href="/docs/agent-tools/secrets">Secrets</a></li><li><a href="/docs/agent-tools/threads-and-memory">Threads, groups, and memory</a></li><li><a href="/docs/agent-tools/skills-and-extensions">Skills, MCP servers, and extensions</a></li><li><a href="/docs/agent-tools/mcp-reference">MCP tool reference</a></li></ul>
+          </details></li>
+        </ul>
+        <p class="group">Your devices</p>
+        <ul>
+          <li><details><summary>Computers</summary>
+            <ul><li><a href="/docs/computers">Overview</a></li><li><a href="/docs/computers/this-computer">This computer</a></li><li><a href="/docs/computers/connect">Parallax Connect</a></li><li><a href="/docs/computers/devices">Devices and approval</a></li><li><a href="/docs/computers/routes">Routes and direct connections</a></li><li><a href="/docs/computers/network">On your network and Tailscale</a></li><li><a href="/docs/computers/ssh">SSH</a></li><li><a href="/docs/computers/keep-running">Keep plxd running</a></li><li><a href="/docs/computers/updates">Updating connected computers</a></li><li><a href="/docs/computers/across-computers">Work across computers</a></li><li><a href="/docs/computers/data-folder">The data folder</a></li><li><a href="/docs/computers/limits">Limits</a></li><li><a href="/docs/computers/platforms">What works on which system</a></li></ul>
+          </details></li>
+          <li><details><summary>Phone and browser</summary>
+            <ul><li><a href="/docs/phone-and-browser">Overview</a></li><li><a href="/docs/phone-and-browser/phone">The phone app</a></li><li><a href="/docs/phone-and-browser/install-phone">Build and install the phone app</a></li><li><a href="/docs/phone-and-browser/notifications">Notifications</a></li><li><a href="/docs/phone-and-browser/pair-phone">Pair a phone on the same network</a></li><li><a href="/docs/phone-and-browser/local-browser">A browser on your network</a></li><li><a href="/docs/phone-and-browser/web">Parallax on the web</a></li><li><a href="/docs/phone-and-browser/guests">Guest links</a></li><li><a href="/docs/phone-and-browser/offline">When a device is offline</a></li></ul>
+          </details></li>
+          <li><details><summary>Terminal</summary>
+            <ul><li><a href="/docs/terminal">Parallax in a terminal</a></li><li><a href="/docs/terminal/install">Install, update and remove the parallax command</a></li><li><a href="/docs/terminal/using">Start and follow threads</a></li><li><a href="/docs/terminal/commands">Slash commands</a></li><li><a href="/docs/terminal/keys">Keys</a></li><li><a href="/docs/terminal/settings">Settings in the terminal</a></li></ul>
+          </details></li>
+          <li><details><summary>Security</summary>
+            <ul><li><a href="/docs/security">How Parallax is put together</a></li><li><a href="/docs/security/sandbox">Sandboxes and access levels</a></li><li><a href="/docs/security/accounts">Accounts and devices</a></li><li><a href="/docs/security/relay">What the relay sees</a></li><li><a href="/docs/security/secrets">Secrets and credentials</a></li><li><a href="/docs/security/usage-events">Usage events</a></li><li><a href="/docs/security/report">Report a vulnerability</a></li></ul>
+          </details></li>
+        </ul>
+        <p class="group">Look it up</p>
+        <ul>
+          <li><details><summary>Reference</summary>
+            <ul><li><a href="/docs/reference">Overview</a></li><li><a href="/docs/reference/plx">The plx command</a></li><li><a href="/docs/reference/plxd">The plxd command</a></li><li><a href="/docs/reference/environment">Environment variables</a></li><li><a href="/docs/reference/files">Files and folders</a></li><li><a href="/docs/reference/network">Ports and addresses</a></li><li><a href="/docs/reference/architecture">Architecture</a></li><li><a href="/docs/reference/build">Build from source</a></li><li><a href="/docs/reference/contributing">Contribute</a></li><li><a href="/docs/reference/licenses">Licenses</a></li><li><a href="/docs/reference/glossary">Glossary</a></li></ul>
+          </details></li>
+          <li><details><summary>Help</summary>
+            <ul><li><a href="/docs/help">Troubleshooting</a></li><li><a href="/docs/help/connect">Parallax Connect messages</a></li><li><a href="/docs/help/computers">Problems with a computer</a></li><li><a href="/docs/help/doctor">The doctor</a></li><li><a href="/docs/help/logs">Logs</a></li><li><a href="/docs/help/report">Report a bug</a></li><li><a href="/docs/help/delete-account">Delete your account</a></li></ul>
+          </details></li>
+        </ul>
+        </div>
+      </nav>
+
+      <main id="main" tabindex="-1">
+        <article>
+          <div>
+            <p class="where"><a href="/docs">Docs</a><span aria-hidden="true">/</span><span>Threads</span></p>
+            <h1>How threads work</h1>
+            <p class="lead">What a thread is, what it keeps, how a turn runs, and what happens when you archive or delete one.</p>
+          </div>
+          <nav class="contents" aria-label="On this page">
+            <p aria-hidden="true">On this page</p>
+            <details><summary>On this page</summary>
+              <ul><li><a href="#what-a-thread-has">What a thread has</a></li><li><a href="#a-turn">A turn</a></li><li><a href="#read-the-transcript">Read the transcript</a></li><li><a href="#the-bar-under-the-message-box">The bar under the message box</a></li><li><a href="#thread-details">Thread details</a></li><li class="in"><a href="#saved-actions">Saved actions</a></li><li><a href="#titles-and-branch-names">Titles and branch names</a></li><li><a href="#archive">Archive</a></li><li><a href="#delete">Delete</a></li></ul>
+            </details>
+          </nav>
+          <div class="text prose">
+<p>A thread is one agent working on one task. It runs on one computer and in one folder, and keeps its conversation, its changes, and its pull requests together. Start a new thread for each task, so each one has its own branch and its own context.</p>
+<p>On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on Windows and Linux.</p>
+<h2 id="what-a-thread-has"><a class="self" href="#what-a-thread-has">What a thread has</a></h2>
+<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Part</th><th role="columnheader" scope="col">What it is</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">Computer</td><td role="cell">The computer whose <code>plxd</code> runs the agent. The thread stays on it unless you <a href="/docs/threads/fork-and-move#move-a-thread-to-another-computer">move it</a>.</td></tr><tr role="row"><td role="cell">Provider and model</td><td role="cell">The agent and the model that answer. You can change both between messages.</td></tr><tr role="row"><td role="cell">Folder</td><td role="cell">A worktree of the thread's own, your repository's checkout, or an empty folder when the thread has no repository. See <a href="/docs/threads/new-threads">New threads</a>.</td></tr><tr role="row"><td role="cell">Access level</td><td role="cell">What the agent may do without asking you. See <a href="/docs/threads/access">Access levels</a>.</td></tr><tr role="row"><td role="cell">Transcript</td><td role="cell">Your messages, the agent's replies, and each step it took.</td></tr><tr role="row"><td role="cell">Checkpoints</td><td role="cell">A copy of the folder after each turn. See <a href="/docs/threads/checkpoints">Checkpoints and undo</a>.</td></tr><tr role="row"><td role="cell">Pull requests</td><td role="cell">The pull requests it opened or that were linked to it. See <a href="/docs/git">Git and pull requests</a>.</td></tr></tbody></table>
+<p>The agent runs in <code>plxd</code>, not in the window. It keeps working when you close the window or lose the connection to its computer, as long as that computer stays on.</p>
+<h2 id="a-turn"><a class="self" href="#a-turn">A turn</a></h2>
+<p>A turn is one message from you and everything the agent does to answer it.</p>
+<ol><li>You send a message. <code>plxd</code> hands it to the provider's own program in the thread's folder.</li><li>The transcript shows the agent's work: commands it ran, files it read and edited, and what it says along the way. <strong>Working for</strong> counts the time under your message.</li><li>When the turn ends, the steps fold into one line that says how long it worked. Choose the line to open them.</li><li>If files changed, a card under the last reply lists them with added and removed lines. Choose a file or <strong>Open diff</strong> to see the changes.</li><li><code>plxd</code> commits what the agent left uncommitted, on the thread's own branch. The commit message starts with <code>parallax:</code>. In a <strong>Local checkout</strong> thread it never commits for you.</li></ol>
+<p>After a turn the agent's program stays loaded for up to 30 minutes, so your next message starts fast. A computer keeps at most five idle programs loaded and closes the least recently used one after that. A closed program costs nothing but a slower start: the next message picks the conversation up again.</p>
+<h2 id="read-the-transcript"><a class="self" href="#read-the-transcript">Read the transcript</a></h2>
+<ul><li>The transcript follows new output while you're at its end. Scroll up and it stays put. <strong>Scroll to end</strong> takes you back.</li><li>Bars along the left edge stand for your messages. Hover over one to see the message and the start of the reply. Choose it to jump there.</li><li>Choose a step to see a command's input and output.</li><li>Select text in a reply and choose <strong>Cite</strong> to quote it in your next message, with a comment if you want one.</li><li>Press <span class="keys"><kbd>Mod</kbd>+<kbd>F</kbd></span> to <a href="/docs/threads/search#find-in-a-thread">find text in the thread</a>.</li><li>Hover over a message for its copy button and <strong>Fork from here</strong>.</li></ul>
+<p><strong>Settings &gt; Appearance &gt; Tool calls</strong> sets how much of the agent's work shows. <strong>Settings &gt; Threads &gt; Response streaming</strong> sets when a reply's text appears.</p>
+<h2 id="the-bar-under-the-message-box"><a class="self" href="#the-bar-under-the-message-box">The bar under the message box</a></h2>
+<p>In a repository thread, the bar under the message box shows the computer, whether the thread is in a <strong>Worktree</strong> or the <strong>Local checkout</strong>, its branch, and its pull requests. With no pull request yet, it shows <strong>Create PR</strong> once the thread has a commit.</p>
+<h2 id="thread-details"><a class="self" href="#thread-details">Thread details</a></h2>
+<p>The <strong>Thread details</strong> button in the top bar opens cards about the thread. They sit beside the conversation, or float over it when the window is too narrow.</p>
+<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Card</th><th role="columnheader" scope="col">What it shows</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">Workspace</td><td role="cell">The computer and folder, <strong>Open in</strong> for your editor and terminal, the repository's saved actions, and its Project</td></tr><tr role="row"><td role="cell">Git</td><td role="cell">The branch, the changes, and <strong>Commit</strong>, <strong>Push</strong>, and <strong>Create PR</strong></td></tr><tr role="row"><td role="cell"><strong>Pull requests</strong></td><td role="cell">The thread's linked pull requests</td></tr><tr role="row"><td role="cell"><strong>Context</strong></td><td role="cell">How full the model's context is, and what the thread has used</td></tr><tr role="row"><td role="cell"><strong>Lineage</strong></td><td role="cell">The threads and subagents it started, and the thread it came from</td></tr></tbody></table>
+<p>Choose a card's heading to fold it, or drag the heading to move the card. The <strong>Customize Thread details</strong> button, or a right-click on the cards, hides and shows single rows. <strong>Reset to default</strong> undoes your changes. Each thread remembers whether its details are open.</p>
+<h3 id="saved-actions"><a class="self" href="#saved-actions">Saved actions</a></h3>
+<p>An action is a command you save for a repository, such as its test suite. It shows as a button under <strong>Repository actions</strong> in <strong>Thread details</strong> and runs in the thread's folder. See <a href="/docs/git/actions">Repository actions</a>.</p>
+<h2 id="titles-and-branch-names"><a class="self" href="#titles-and-branch-names">Titles and branch names</a></h2>
+<p>A new thread starts at once. Its branch is named after the first words of your message, and the sidebar shows the message itself. In the background, a small model then writes a title and a better branch name.</p>
+<ul><li>The model reads your first message, at most about 8,000 bytes of it, and has 60 seconds. If it fails, the thread keeps its first name.</li><li>The call runs on your own provider sign-in. <strong>Settings &gt; Threads &gt; Naming model</strong> picks the model. Only Claude Code and Codex models can name threads.</li><li>The model doesn't replace a title you wrote. To write one, choose <strong>Rename</strong> in the thread's menu.</li><li>A branch is renamed only while it has no upstream, so never after a push.</li></ul>
+<h2 id="archive"><a class="self" href="#archive">Archive</a></h2>
+<p>Archiving takes a thread out of your list and keeps everything it has. Press <kbd>E</kbd> on its row, or choose <strong>Archive</strong> in its menu. To bring it back, choose <strong>Unarchive</strong>, or send it a message.</p>
+<p>Parallax archives a thread for you when:</p>
+<ul><li>its linked pull requests are all merged or closed, at least one was merged, and you haven't written to it since the merge;</li><li>it finished longer ago than <strong>Archive finished threads after</strong> allows. This is off until you <a href="/docs/threads/sidebar#archive-finished-threads">turn it on</a>.</li></ul>
+<h2 id="delete"><a class="self" href="#delete">Delete</a></h2>
+<p><strong>Delete</strong> removes the thread, its transcript, and its checkpoints. What happens to its files depends on where it worked:</p>
+<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">It worked in</th><th role="columnheader" scope="col">What goes</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">A worktree</td><td role="cell">The worktree and its branch, with changes that aren't committed or pushed. If <strong>Delete worktrees with deleted threads</strong> is off in <strong>Settings &gt; Worktrees</strong>, both stay.</td></tr><tr role="row"><td role="cell">Your local checkout</td><td role="cell">Nothing in your folder</td></tr><tr role="row"><td role="cell">No repository</td><td role="cell">All of the thread's files. If that setting is off, they stay in <code>scratch/</code> in the <a href="/docs/start#where-parallax-keeps-things">data folder</a>.</td></tr></tbody></table>
+<div class="callout warning" role="note"><p class="kind">Warning</p><p>You can choose <strong>Undo</strong> for about five seconds. After that, deleting can't be undone. Push, merge, or copy work you want to keep first.</p></div>
+          </div>
+          <p class="edit"><a href="https://github.com/ryan-stoffel/parallax/edit/develop/site/docs/threads/index.md"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Edit this page on GitHub</a></p>
+        </article>
+        <nav class="turns" aria-label="Previous and next page">
+          <a class="turn prev" href="/docs/start/uninstall" rel="prev"><span><small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Previous</small><b>Uninstall Parallax</b></span></a>
+          <a class="turn next" href="/docs/threads/new-threads" rel="next"><span><small>Next<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></small><b>New threads</b></span></a>
+        </nav>
+      </main>
+    </div>
+
+    <footer class="end">
+      <div class="about">
+        <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+        <p>Open source under Apache 2.0.</p>
+        <p>Product names and logos belong to their owners, who don't endorse Parallax.</p>
+      </div>
+      <nav aria-label="Footer">
+        <div><h3>Get it</h3>
+          <a href="/download">Download</a>
+          <a href="https://github.com/ryan-stoffel/parallax/releases">All releases</a>
+          <a href="https://github.com/ryan-stoffel/parallax">Source</a>
+          <a href="/licenses">Licenses</a>
+        </div>
+        <div><h3>Help</h3>
+          <a href="/docs" aria-current="true">Docs</a>
+          <a href="/support">Support</a>
+          <a href="/docs/computers/connect">Connect guide</a>
+          <a href="/docs/help/connect">Troubleshooting</a>
+        </div>
+        <div><h3>Your data</h3>
+          <a href="/privacy">Privacy</a>
+          <a href="/delete-account">Delete account</a>
+        </div>
+      </nav>
+    </footer>
+  </body>
+</html>

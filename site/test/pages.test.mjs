@@ -12,25 +12,26 @@ import { FILES } from "../worker/download.js";
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const pub = join(site, "public");
 const files = readdirSync(pub);
-const pages = files.filter((name) => name.endsWith(".html"));
+const pages = files.filter((name) => name.endsWith(".html") && name !== "docs.html");
 const scripts = files.filter((name) => /\.m?js$/.test(name));
 const read = (name) => readFileSync(join(pub, name), "utf8");
 
-/** The documentation's pages that others link to, which its own build adds (PLX-1948). Take them out of here once public/docs exists. */
-const BUILT = new Set(["/docs", "/docs/start/install", "/docs/computers/connect", "/docs/help", "/docs/help/connect"]);
+/** The pages docs-build/ makes, which test/docs.test.mjs has more on. */
+const docs = ["docs.html", ...readdirSync(join(pub, "docs"), { recursive: true }).filter((name) => name.endsWith(".html")).map((name) => `docs/${name}`)];
 
 /** Whether the site serves `path`, as `html_handling` resolves it: `/privacy` is `privacy.html`. The Worker answers a download. */
-const served = (path) => path === "/" || path === "/counts" || BUILT.has(path) || Object.keys(FILES).some((system) => path === `/download/${system}`) || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
+const served = (path) => path === "/" || path === "/counts" || Object.keys(FILES).some((system) => path === `/download/${system}`) || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
 
 test("the store pages exist", () => {
   for (const name of ["privacy.html", "support.html", "delete-account.html", "404.html", "index.html", "download.html", "licenses.html"])
     assert.ok(pages.includes(name), name);
 });
 
-test("a page runs site.js, the home page home.js too, a long page read.js, and none is inline", () => {
-  for (const name of pages) {
+test("a page runs site.js, the home page home.js too, a long page read.js, the docs docs.js, and none is inline", () => {
+  for (const name of [...pages, ...docs]) {
     let html = read(name);
-    for (const file of ["site", ...(name === "index.html" ? ["home"] : []), ...(html.includes('class="contents"') ? ["read"] : [])]) {
+    const own = name === "index.html" ? ["home"] : docs.includes(name) ? ["docs"] : html.includes('class="contents"') ? ["read"] : [];
+    for (const file of ["site", ...own]) {
       const script = `<script type="module" src="/${file}.js"></script>`;
       assert.ok(html.includes(script), `${name} runs ${script}`);
       html = html.replace(script, "");
@@ -40,8 +41,10 @@ test("a page runs site.js, the home page home.js too, a long page read.js, and n
 });
 
 test("the scripts are what src/ builds, and each page has the shared parts as they are now", async () => {
-  assert.deepEqual(scripts.sort(), ["home.js", "read.js", "site.js", "stage.js"]);
-  for (const [name, text] of Object.entries(await bundle()))
+  assert.deepEqual(scripts.sort(), ["docs.js", "home.js", "read.js", "site.js", "stage.js"]);
+  const built = await bundle();
+  assert.deepEqual(docs.filter((name) => !(name in built)), [], "a page whose text is gone");
+  for (const [name, text] of Object.entries(built))
     assert.ok(read(name) === text, `public/${name} is out of date: run pnpm build`);
 });
 
@@ -56,7 +59,7 @@ test("the scripts collect, store, and send nothing, as the privacy policy says",
       name,
     );
     // They ask for files by a path on this site, and send nothing with it.
-    for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^(`\/models\/[^,]*`|"\/counts", \{ cache \})$/, `${name} fetches ${asked}`);
+    for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^(`\/models\/[^,]*`|"\/counts", \{ cache \}|"\/docs\/search\.json")$/, `${name} fetches ${asked}`);
     for (const [, path] of code.matchAll(/["'`](\/[a-z][^"'`]*)["'`]/g)) if (!path.includes("${")) assert.ok(served(path), `${name} loads ${path}`);
   }
 });
@@ -143,7 +146,7 @@ test("a command that sets up another computer installs the nightly, as the site'
 });
 
 test("every model and screen the page asks for is there, and no other", () => {
-  const [stage, page] = [read("stage.js"), read("index.html")];
+  const [stage, page] = [read("stage.js"), read("index.html") + readFileSync(join(site, "docs-build/home.mjs"), "utf8")];
   for (const file of readdirSync(join(pub, "models"))) assert.match(stage, new RegExp(`"${file.split(".")[0]}"|/models/${file}`), file);
   for (const file of readdirSync(join(pub, "screens"))) {
     const name = file.split(".")[0];
@@ -248,7 +251,7 @@ test("stylesheets load only files the site serves", () => {
 });
 
 test("pages load only their own files, and every local link resolves", () => {
-  for (const name of pages) {
+  for (const name of [...pages, ...docs]) {
     const html = read(name);
     for (const [tag, element] of html.matchAll(/<(\w+)\b[^>]*>/g)) {
       for (const [, url] of tag.matchAll(/\s(?:src|srcset|href)="([^"]*)"/g)) {
@@ -268,7 +271,7 @@ test("pages load only their own files, and every local link resolves", () => {
 test("every email address is marked so Cloudflare doesn't rewrite it", () => {
   // Cloudflare's Email Address Obfuscation, on by default, replaces an address with
   // "[email protected]" and a script to decode it, which the CSP blocks.
-  for (const name of pages) {
+  for (const name of [...pages, ...docs]) {
     const html = read(name).replace(/<!--email_off-->.*?<!--\/email_off-->/g, "");
     assert.doesNotMatch(html, /mailto:|\w@\w/, name);
   }

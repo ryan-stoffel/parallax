@@ -14,7 +14,7 @@ export function reading(tops, atEnd, named = -1) {
 
 function follow(list) {
   const links = [...list.querySelectorAll("a")];
-  const heads = links.map((link) => document.getElementById(link.hash.slice(1)));
+  const heads = links.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))));
   let now, waiting;
   const look = () => {
     waiting = false;
