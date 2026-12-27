@@ -86,6 +86,9 @@ export const HOST_WAIT = 7_000;
 /** A connect waits only when plxd's control socket closed within this, so one to a host that's
  *  been away a while answers `host_offline` at once. */
 const RECONNECT_WINDOW = 60_000;
+/** How long plxd may be silent and still be listed as online (PLX-1943). It pings every 4 s (`PING`
+ *  in daemon/src/relay.rs), but one from before PLX-1419 pings only every minute. */
+export const SILENT = 75_000;
 /** How many clients' streams a host may have open at once, its spare included. */
 export const MAX_STREAMS = 16;
 /** How many stream ids, minted by Workers at plxd's edge, a host's object keeps for its next
@@ -577,6 +580,20 @@ export class HostRelay extends DurableObject<Env> {
     return this.ctx.getWebSockets(proofTag(this.proof)).find((ws) => ws.readyState === WebSocket.OPEN);
   }
 
+  /**
+   * Whether plxd's control socket is open and plxd pinged on it lately, or just opened it. Nothing
+   * closes the socket of a computer that slept or lost its network, so an open one alone doesn't say
+   * it's there (PLX-1943). Only the list asks this: a connect still counts on an open socket, since
+   * a plxd whose link just dropped is given the stream once it's back.
+   */
+  private heard() {
+    const host = this.host();
+    if (!host) return false;
+    const pinged = this.ctx.getWebSocketAutoResponseTimestamp(host)?.getTime() ?? 0;
+    const opened = (host.deserializeAttachment() as number | null) ?? 0;
+    return Date.now() - Math.max(pinged, opened) < SILENT;
+  }
+
   /** Whether `ws` is plxd's current control socket, as [`host`] picks it. */
   private current(ws: WebSocket) {
     return this.proof !== undefined && this.ctx.getTags(ws).includes(proofTag(this.proof)) && ws.readyState === WebSocket.OPEN;
@@ -748,7 +765,7 @@ export class HostRelay extends DurableObject<Env> {
     if (owner?.user !== user) return null;
     const { day, bytes } = await this.today();
     const usage = { bytes, limit: MAX_DAILY_BYTES, resetsAt: Date.parse(day) + DAY_MS };
-    return { hostId: owner.hostId, name: owner.name, online: !!this.host(), usage };
+    return { hostId: owner.hostId, name: owner.name, online: this.heard(), usage };
   }
 
   /**
@@ -1045,6 +1062,8 @@ export class HostRelay extends DurableObject<Env> {
     // The second tag names the host in this socket's log lines, with no storage read to fail. The
     // third is its proof, which marks it as plxd's current socket while it's the last (PLX-1641).
     this.ctx.acceptWebSocket(server!, ["host", short(owner.hostId), proofTag(time)]);
+    // When it opened, for [`heard`] until plxd's first ping. It outlives hibernation.
+    server!.serializeAttachment(Date.now());
     logEvent("host_connected", {
       ...this.context(server!),
       open_before: openBefore,

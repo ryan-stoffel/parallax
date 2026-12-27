@@ -90,7 +90,7 @@ const MAX_CLOCK_OFFSET_MS: i64 = 24 * 60 * 60 * 1000;
 /// within two of these, 8 s. With the reconnect after it, that's inside the 10 s a client's dial
 /// waits for a stream the relay asked plxd to join over the dead link (PLX-1547). A false alarm
 /// costs only a reconnect. Each ping is a twentieth of a billed Durable Object request: 1,080 a day
-/// per host. Cloudflare closes a WebSocket idle for 100 s.
+/// per host. The relay lists a computer as online only while these arrive (PLX-1943).
 const PING: Duration = Duration::from_secs(4);
 /// How often a host or direct-capable client sends a protocol ping, which Cloudflare's runtime
 /// answers without waking the stream's object or charging for it. Slower than [`PING`], since ending
@@ -514,7 +514,8 @@ pub(crate) async fn peer_stream(daemon: &Daemon, host_id: &str) -> Result<Duplex
             Ok(pipe(socket, None, EndSlot::default()).0)
         }
         _ => Err(PeerError::Failed(
-            "it didn't join the relay's stream, so its remote access may be off".to_owned(),
+            "it didn't answer. It may be asleep or off the network, or its remote access may be off"
+                .to_owned(),
         )),
     }
 }

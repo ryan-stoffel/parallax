@@ -1,9 +1,9 @@
 // A dropped control link doesn't fail a client's connect (PLX-1547).
 import { runInDurableObject } from "cloudflare:test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { accountOf } from "../src/clerk";
-import { HOST_WAIT, type HostRelay, LIMITS, MAX_STREAMS } from "../src/host";
+import { HOST_WAIT, type HostRelay, LIMITS, MAX_STREAMS, SILENT } from "../src/host";
 import { connectHost, type Host, newHost, opened, register, session, socket, testEnv } from "./helpers";
 
 type Open = { t: string; stream: string; token: string };
@@ -62,6 +62,37 @@ it("gives a client that connects 1 s into a silent control link its stream once 
   expect(await side.next()).toBe("ready");
   client.ws.send(new Uint8Array([1, 2]));
   expect(new Uint8Array((await side.next()) as ArrayBuffer)).toEqual(new Uint8Array([1, 2]));
+});
+
+it("lists a computer as offline once plxd goes silent, and still holds a connect for it", async () => {
+  const { host, token, control, stub, user } = await online();
+  const listed = async () => (await stub.status(user))?.online;
+  // Just connected, and yet to ping.
+  expect(await listed()).toBe(true);
+
+  // It connected long ago and went silent, with its socket still open.
+  await runInDurableObject(stub, async (_: HostRelay, state) => {
+    for (const ws of state.getWebSockets("host")) ws.serializeAttachment(Date.now() - SILENT);
+  });
+  expect(await listed()).toBe(false);
+  const client = opened(await connect(host, token));
+  const { stream } = JSON.parse((await control.next()) as string) as Open;
+
+  control.ws.send("ping");
+  expect(await control.next()).toBe("pong");
+  expect(await listed()).toBe(true);
+  // An old ping counts no more than an old connection.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + SILENT);
+  expect(await listed()).toBe(false);
+  clock.mockRestore();
+
+  // Its next connection counts as heard from at once, and gets the stream.
+  const again = await reconnect(host);
+  expect(await listed()).toBe(true);
+  const open = JSON.parse((await again.next()) as string) as Open;
+  expect(open.stream).toBe(stream);
+  opened(await join(host, open));
+  expect(await client.next()).toBe("ready");
 });
 
 it("closes at reconnect a stream plxd was asked to join longer ago than its client waits", async () => {
