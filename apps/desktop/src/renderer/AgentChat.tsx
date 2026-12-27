@@ -52,7 +52,11 @@ import {
 } from "react";
 import Markdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
-import { EnrichedMarkdownText, type MarkdownStyle } from "react-native-enriched-markdown";
+import {
+  EnrichedMarkdownText,
+  type MarkdownStyle,
+  preloadParser,
+} from "react-native-enriched-markdown";
 
 import { msg } from "../i18n";
 import type { RpcError } from "../preload/bridge";
@@ -1317,7 +1321,7 @@ export function TranscriptView({
   const fileRun = useMemo(() => (hostId && runId ? { hostId, runId } : undefined), [hostId, runId]);
   // Whether the list follows new output, which `follows` decides as it scrolls.
   const atBottom = useRef(true);
-  // The way the user last scrolled by wheel or key (PLX-1031).
+  // The way the user last scrolled, including a jump back to a prompt (PLX-1031).
   const way = useRef<"up" | "down">(undefined);
   // The user scrolls the list up or down. Up stops following at once, before the scroll lands, so
   // an update in between can't pull the list back down.
@@ -1464,10 +1468,23 @@ export function TranscriptView({
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
     follow();
   }, [total, view.length, follow, !!end, docked]);
-  // Near the top, the next older page loads.
+  // Layout and scroll events both see estimated heights on open. Once Markdown's
+  // parser is ready, give ResizeObserver a frame to measure the rendered replies.
+  const [canPage, setCanPage] = useState(false);
+  useEffect(() => {
+    if (!onNearTop || canPage) return;
+    void preloadParser().then(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => setCanPage(true)));
+    });
+  }, [!!onNearTop, canPage]);
+  const loadNearTop = (el: HTMLElement) => {
+    if (!canPage || !onNearTop || el.scrollTop >= el.clientHeight) return;
+    // While following the end, fill only a page that can't scroll. A jump to the
+    // very top also counts, even if the bottom is still close enough to follow.
+    if (!atBottom.current || el.scrollTop <= 0) onNearTop();
+  };
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el && onNearTop && el.scrollTop < el.clientHeight) onNearTop();
+    if (scrollRef.current) loadNearTop(scrollRef.current);
   });
   // As the window shrinks the list from below, keep the latest output in view.
   useEffect(() => {
@@ -1489,6 +1506,9 @@ export function TranscriptView({
   };
   const jump = (prompt: Prompt) => {
     ending.current = false;
+    const row = virtualizer.measurementsCache[prompt.index];
+    const top = scrollRef.current?.scrollTop ?? 0;
+    if (row && row.start !== top) scrolled(row.start < top);
     virtualizer.scrollToIndex(prompt.index, { align: "start" });
   };
   // What each row says, for Find: the messages, as they read rendered. Read only while it's open.
@@ -1531,7 +1551,7 @@ export function TranscriptView({
               setScrolledUp(!atBottom.current);
               if (atBottom.current || gap > awayGap) setAway(!atBottom.current);
             }
-            if (onNearTop && el.scrollTop < el.clientHeight) onNearTop();
+            loadNearTop(el);
             follow();
           }}
           // Scrolling by hand cuts Scroll to end's scroll short. Only a scroll that moves the list
@@ -1627,7 +1647,7 @@ const downKeys = new Set(["ArrowDown", "PageDown", "End"]);
 
 /**
  * Whether the transcript follows new output, from its distance to the end (`gap`) and the way the
- * user last scrolled by wheel or key (PLX-1031). Once they scroll up it doesn't, however near the
+ * user last scrolled (PLX-1031). Once they scroll up it doesn't, however near the
  * end, until they scroll back down near it or reach the end itself. Scrolls the user didn't make,
  * such as the list keeping rows in place as they're measured, don't change their way.
  */

@@ -1108,6 +1108,70 @@ test("a hidden update draws nothing, while the agent's reply to it shows and kee
   ]);
 });
 
+test("opening a full transcript waits for layout before loading history (PLX-1937)", async () => {
+  const older = vi.fn();
+  const rows: Item[] = [{ kind: "assistant", key: "a", text: "The newest reply." }];
+  render(<TranscriptView rows={rows} sent={new Map()} live={false} onNearTop={older} />);
+  const log = document.querySelector<HTMLElement>('[role="log"]')!;
+  // Following the end of the estimated rows still leaves the top within a screen.
+  let height = 2152;
+  Object.defineProperties(log, {
+    clientHeight: { value: 1440 },
+    scrollHeight: { get: () => height },
+  });
+  const scroll = (top: number) =>
+    act(() => {
+      log.scrollTop = top;
+      log.dispatchEvent(new Event("scroll"));
+    });
+  scroll(height - log.clientHeight);
+  // The replies grow before the virtualizer finishes scrolling to their end.
+  height = 2705;
+  scroll(log.scrollTop);
+  scroll(height - log.clientHeight);
+  await settle();
+  expect(older).not.toHaveBeenCalled();
+
+  // A jump or restored position can scroll without a wheel or key event.
+  scroll(250);
+  expect(older).toHaveBeenCalled();
+});
+
+test("jumping to an earlier prompt loads history even close to the end (PLX-1937)", async () => {
+  const older = vi.fn();
+  const rows: Item[] = [
+    { kind: "user", key: "first", text: "First" },
+    { kind: "user", key: "last", text: "Last" },
+  ];
+  render(<TranscriptView rows={rows} sent={new Map()} live={false} onNearTop={older} />);
+  const log = document.querySelector<HTMLElement>('[role="log"]')!;
+  Object.defineProperties(log, {
+    clientHeight: { value: 1440 },
+    scrollHeight: { value: 1485 },
+  });
+  log.scrollTop = 45;
+  act(() => void log.dispatchEvent(new Event("scroll")));
+  await settle();
+  expect(log.scrollTop).toBe(45);
+  expect(older).not.toHaveBeenCalled();
+
+  const first = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Go to prompt 1: First"]',
+  )!;
+  act(() => first.click());
+  expect(log.scrollTop).toBe(16);
+  act(() => void log.dispatchEvent(new Event("scroll")));
+  expect(older).toHaveBeenCalled();
+});
+
+test("a page that still cannot scroll after layout loads more history (PLX-1937)", async () => {
+  const older = vi.fn();
+  const rows: Item[] = [{ kind: "assistant", key: "a", text: "A short reply." }];
+  render(<TranscriptView rows={rows} sent={new Map()} live={false} onNearTop={older} />);
+  await settle();
+  expect(older).toHaveBeenCalled();
+});
+
 test("scrolling up from the end, however little, stops following until it scrolls back down (PLX-1031)", () => {
   window.parallax = {
     connectionState: async () => ({ status: "connecting" as const }),
