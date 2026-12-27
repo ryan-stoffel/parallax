@@ -1,0 +1,195 @@
+name: PLX-1929 measurements
+
+# Temporary: whether reusing develop's incremental Rust data pays off (PLX-1929). It builds develop's last
+# merges with and without that data, on the runners CI uses. Runs only on this branch, reads the caches CI
+# reads, and saves none. Dropped before review.
+on:
+  push:
+    branches: [chore/PLX-1929-reuse-incremental-data]
+
+permissions:
+  contents: read
+
+cache-mode: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  # Pull request after pull request, on one machine.
+  walk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, what: plxd }
+          - { os: ubuntu-24.04, what: test }
+          - { os: ubuntu-24.04, what: lint }
+          - { os: windows-2025, what: plxd }
+          - { os: windows-2025, what: test }
+          - { os: windows-11-arm, what: test }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      # All of develop's history, and only the files of the commits the script builds.
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - &toolchain
+        name: Restore the Rust toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/*
+            !~/.rustup/toolchains/stable-*
+          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - &rustup
+        name: Install rustup
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v rustup > /dev/null; then
+            arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x86_64)
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/rustup-init.exe" \
+              "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe"
+            "$RUNNER_TEMP/rustup-init.exe" -y --default-toolchain none --profile minimal --no-modify-path
+            printf '%s\\.cargo\\bin\n' "$USERPROFILE" >> "$GITHUB_PATH"
+          fi
+
+      - &install-rust
+        name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - &dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.what == 'plxd' && 'plxd' || 'test' }}-${{ runner.os }}-${{ runner.arch }}
+          save-if: false
+
+      # As in ci.yml's rust job, for the tests the Linux one runs with each build.
+      - name: Install the Linux worker sandbox
+        if: matrix.os == 'ubuntu-24.04' && matrix.what == 'test'
+        env:
+          CLAUDE_VERSION: 2.1.283
+          CLAUDE_SHA256_X64: 1859583ce32920595c61ef868bee52e1b1594f7486db209935e01f1e5e804ae2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap socat zsh
+          sudo tee /etc/apparmor.d/bwrap > /dev/null <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          PROFILE
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/claude" \
+            "https://downloads.claude.ai/claude-code-releases/$CLAUDE_VERSION/linux-x64/claude"
+          echo "$CLAUDE_SHA256_X64  $RUNNER_TEMP/claude" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/claude"
+          echo "PLX_SANDBOX_CLAUDE=$RUNNER_TEMP/claude" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.os == 'ubuntu-24.04' && matrix.what == 'test'
+        with:
+          node-version-file: apps/desktop/.node-version
+
+      - name: Install the Claude Agent SDK sidecar
+        if: matrix.os == 'ubuntu-24.04' && matrix.what == 'test'
+        working-directory: sidecar/claude
+        run: npm ci --omit=dev --omit=optional --omit=peer --no-audit --no-fund
+
+      # The commits it checks out don't have the script, so it runs from a copy.
+      - name: Walk through the merges
+        run: |
+          cp scripts/ci/measure-1929 "$RUNNER_TEMP/measure-1929"
+          bash "$RUNNER_TEMP/measure-1929" walk ${{ matrix.what }}
+
+      - &results
+        name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measure-${{ github.job }}-${{ matrix.os }}-${{ matrix.what }}
+          path: ${{ runner.temp }}/measure
+          retention-days: 7
+
+  # What a push to develop would do, and then what a pull request would, on another machine.
+  seed:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: &pairs
+          - { os: ubuntu-24.04, what: test }
+          - { os: windows-2025, what: plxd }
+          - { os: windows-11-arm, what: test }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - *checkout
+      - *toolchain
+      - *rustup
+      - *install-rust
+      - *dependencies
+
+      - name: Build the merge before the last one, and pack its data
+        run: |
+          cp scripts/ci/measure-1929 "$RUNNER_TEMP/measure-1929"
+          bash "$RUNNER_TEMP/measure-1929" seed ${{ matrix.what }}
+          mv "$RUNNER_TEMP/packed/seed.tar.zst" "$RUNNER_TEMP/plx-1929-${{ matrix.os }}-${{ matrix.what }}.tar.zst"
+
+      - name: Upload the data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/plx-1929-${{ matrix.os }}-${{ matrix.what }}.tar.zst
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+      - *results
+
+  use:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *pairs
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - *checkout
+      - *toolchain
+      - *rustup
+      - *install-rust
+      - *dependencies
+
+      - name: Download the data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plx-1929-${{ matrix.os }}-${{ matrix.what }}.tar.zst
+          path: ${{ runner.temp }}/data
+
+      - name: Build the last merge with it, and without
+        run: |
+          cp scripts/ci/measure-1929 "$RUNNER_TEMP/measure-1929"
+          data=$RUNNER_TEMP/data/plx-1929-${{ matrix.os }}-${{ matrix.what }}.tar.zst
+          if [ "$RUNNER_OS" = Windows ]; then data=$(cygpath -u "$data"); fi
+          bash "$RUNNER_TEMP/measure-1929" use ${{ matrix.what }} "$data"
+
+      - *results
