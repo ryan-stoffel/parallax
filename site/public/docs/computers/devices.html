@@ -105,7 +105,7 @@
           <nav class="contents" aria-label="On this page">
             <p aria-hidden="true">On this page</p>
             <details><summary>On this page</summary>
-              <ul><li><a href="#approve-a-device">Approve a device</a></li><li><a href="#one-approval-covers-your-account">One approval covers your account</a></li><li><a href="#what-an-approved-device-can-do">What an approved device can do</a></li><li><a href="#make-a-device-read-only">Make a device read-only</a></li><li><a href="#take-a-device-off">Take a device off</a></li><li><a href="#if-you-lose-a-phone-or-a-computer">If you lose a phone or a computer</a></li><li class="in"><a href="#a-phone">A phone</a></li><li class="in"><a href="#a-computer">A computer</a></li><li><a href="#limits">Limits</a></li></ul>
+              <ul><li><a href="#approve-a-device">Approve a device</a></li><li><a href="#one-approval-covers-your-account">One approval covers your account</a></li><li><a href="#what-an-approved-device-can-do">What an approved device can do</a></li><li><a href="#make-a-device-read-only">Make a device read-only</a></li><li><a href="#take-a-device-off">Take a device off</a></li><li><a href="#if-you-lose-a-phone-or-a-computer">If you lose a phone or a computer</a></li><li class="in"><a href="#a-lost-or-stolen-phone">A lost or stolen phone</a></li><li class="in"><a href="#a-lost-or-stolen-laptop-or-other-computer">A lost or stolen laptop or other computer</a></li><li><a href="#limits">Limits</a></li></ul>
             </details>
           </nav>
           <div class="text prose">
@@ -133,10 +133,10 @@
 <p>A device you only paired on your network loses its access to this computer, and can pair again with a new code.</p>
 <h2 id="if-you-lose-a-phone-or-a-computer"><a class="self" href="#if-you-lose-a-phone-or-a-computer">If you lose a phone or a computer</a></h2>
 <p>Use another of your computers, and do this as soon as you can.</p>
-<h3 id="a-phone"><a class="self" href="#a-phone">A phone</a></h3>
+<h3 id="a-lost-or-stolen-phone"><a class="self" href="#a-lost-or-stolen-phone">A lost or stolen phone</a></h3>
 <ol><li><a href="#take-a-device-off">Revoke it</a>.</li><li>Open the profile menu at the bottom of the sidebar, choose <strong>Manage account</strong>, and end any browser session from that phone. This signs out its browser, not the Parallax app.</li><li>Look at <strong>Devices with access</strong> on each of your other computers. If the phone is still listed, revoke it there too.</li></ol>
-<h3 id="a-computer"><a class="self" href="#a-computer">A computer</a></h3>
-<p>A computer can use your other computers, and your account lists it as one of them. So there's more to take away.</p>
+<h3 id="a-lost-or-stolen-laptop-or-other-computer"><a class="self" href="#a-lost-or-stolen-laptop-or-other-computer">A lost or stolen laptop or other computer</a></h3>
+<p>A computer can use your other computers, and your account lists it as one of them. So if you lose one, there's more to take away.</p>
 <ol><li>On your other computers, turn off <strong>Agents can work here</strong> in <strong>Settings &gt; Sharing &amp; access</strong>. This also cuts off agents from your other computers.</li><li><a href="#take-a-device-off">Revoke it</a> in <strong>Devices with access</strong>. Then stop any thread there that you didn't start.</li><li>In <strong>Settings &gt; Computers</strong>, open its menu and choose <strong>Remove…</strong>. This takes it off your account.</li><li>Open the profile menu, choose <strong>Manage account</strong>, and end any browser session from that computer. This signs out its browser, not the Parallax app.</li><li>Look at <strong>Devices with access</strong> on each of your other computers. If it's still listed, revoke it there too.</li><li>Remove its key from <code>~/.ssh/authorized_keys</code> on every computer it could reach with SSH.</li><li>If you use Tailscale, remove the computer in Tailscale's admin console.</li><li>End its sign-ins to GitHub and to your AI providers on their own sites, and replace any API keys you saved on it.</li></ol>
 <p>If your system can lock or erase a lost device from afar, do that as well. None of these steps deletes what's on the lost computer.</p>
 <h2 id="limits"><a class="self" href="#limits">Limits</a></h2>

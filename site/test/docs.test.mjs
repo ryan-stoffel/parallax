@@ -295,6 +295,14 @@ test("everyday questions find their page among the first three", () => {
   assert.deepEqual(lost, []);
 });
 
+test("a lost or stolen device finds what to do first", () => {
+  for (const [query, id] of [["lost laptop", "laptop-or-other-computer"], ["stolen laptop", "laptop-or-other-computer"], ["lost computer", "laptop-or-other-computer"], ["lost phone", "phone"]]) {
+    const { hits, total } = real.find(query);
+    assert.equal(hits[0].url, `/docs/computers/devices#a-lost-or-stolen-${id}`, query);
+    assert.ok(total, `"${query}" has a full match`);
+  }
+});
+
 test("the keys that are lit are those that lead on", () => {
   for (const whole of ["delete my account", "how do i install", "turn off telemetry", "why is it", "undo changes"])
     for (let long = 0; long <= whole.length; long++) {
