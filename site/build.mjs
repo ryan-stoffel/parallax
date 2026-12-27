@@ -43,6 +43,11 @@ ${notice("art/machines/LICENSE.react-3d-mockups")}
 
 The letters on the laptop's keys are drawn from Inter, Copyright (c) 2016 The Inter Project Authors
 (https://github.com/rsms/inter), under the SIL Open Font License 1.1 (https://openfontlicense.org).
+
+
+Tux, the Linux penguin, is by Larry Ewing (lewing@isc.tamu.edu), made with The GIMP. The one-color
+drawing of it is from Codicons, Copyright (c) Microsoft Corporation, under the Creative Commons
+Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/).
 `;
   return out;
 }

@@ -1,8 +1,10 @@
 // The keys: the hero's five, the loose ones around the last headline, and the footer's P L X.
 import { Group, Vector3, Vector4 } from "three";
 import { cap, halo, light, ORANGE, surface, tray } from "./materials.js";
+import { Code, CODE, heard } from "./code.js";
+import { Encore } from "./encore.js";
 import { make } from "./models.js";
-import { clamp, Follow, frame, Lean, onPage, pixels, Spring, still, upright } from "./shared.js";
+import { clamp, Follow, frame, Lean, onPage, page, pixels, Spring, still, upright } from "./shared.js";
 
 const REST = 0.055; // the tray's floor to a cap's foot
 const stand = (x, wide = 1) => new Vector4(x, 0, wide / 2 - 0.02, 0.48);
@@ -15,7 +17,7 @@ class Key {
     this.material = cap(options);
     this.object = make(parts, { cap: this.material });
     this.object.position.set(x, 0, rest);
-    Object.assign(this, { x, rest, wide: options.wide ?? 1, held: false, over: false });
+    Object.assign(this, { x, rest, what: options.what, wide: options.wide ?? 1, held: false, over: false, lit: false });
   }
   press(hold = 120) {
     if (still) return;
@@ -23,8 +25,8 @@ class Key {
     setTimeout(() => (this.held = false), hold);
   }
   step(seconds) {
-    this.down.goal = this.held ? 0.13 : this.over ? 0.035 : 0;
-    this.hot.goal = this.held ? 1 : this.over ? 0.6 : 0;
+    this.down.goal = this.held ? 0.13 : this.lit ? 0.06 : this.over ? 0.035 : 0;
+    this.hot.goal = this.lit ? 2.4 : this.held ? 1 : this.over ? 0.6 : 0;
     const moving = [this.down.step(seconds), this.hot.step(seconds)].some(Boolean) || this.held;
     this.object.position.z = this.rest - Math.max(this.down.value, -0.03);
     this.material.with.hot.value = this.hot.value;
@@ -50,12 +52,12 @@ class Key {
   }
 }
 
-/** Presses keys as they are typed, while `view` shows. */
-function typed(view, find) {
+/** Calls `take` with each key that is typed, while `view` shows. */
+function typed(view, take) {
   addEventListener("keydown", (event) => {
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!heard(event, document.activeElement)) return;
     const box = view.element.getBoundingClientRect();
-    if (box.bottom > 0 && box.top < innerHeight) find(event.key)?.press();
+    if (box.bottom > 0 && box.top < innerHeight) take(event.key);
   });
 }
 
@@ -85,7 +87,7 @@ export const hero = {
     shine.material.depthTest = false;
     root.add(stem, shine);
     keys.forEach((key, i) => key.follow(links[i]));
-    typed(view, (key) => keys[key - 1]);
+    typed(view, (key) => keys[key - 1]?.press());
     const lean = new Lean();
     const target = new Vector3(0, -0.02, 0.05);
     let rippled = 0;
@@ -188,20 +190,22 @@ export const board = {
   at: "#board",
   needs: ["keys"],
   fov: 15,
-  pad: { x: 0, y: 0.12 },
   build(models, view) {
     const root = upright(make(models.board, { rail: surface.rail, tray: tray(ROW.map(([x, wide]) => stand(x, wide)), 0.1), void: surface.void, steel: surface.steel }));
     const stem = (x, wide, color) => {
-      const object = make(models.stem, { tray: surface.void, glow: light(color, 2.6) });
+      const glow = light(color, 2.6);
+      const full = glow.color.clone();
+      const object = make(models.stem, { tray: surface.void, glow });
       object.position.set(x, 0, -0.02);
       object.scale.x = wide;
       root.add(object);
+      return { set value(share) { glow.color.copy(full).multiplyScalar(share); } };
     };
     const keys = {};
     const row = ROW.map(([x, wide = 1, what]) => {
       const bright = what === "return" ? { color: 0xff5512, under: 0xff5a1c, reach: 1.1, ink: 0.9 } : what ? { color: 0x1d4cff, reach: 1.5, ink: 0.9 } : { reach: 0.1 };
-      if (what) stem(x, wide, what === "return" ? 0xffa284 : 0xa9c3ff);
       const key = new Key(models[wide > 1 ? "return" : "cap"], { what, wide, ...bright }, x, what ? 0.17 : REST);
+      if (what) key.stem = stem(x, wide, what === "return" ? 0xffa284 : 0xa9c3ff);
       if (what) keys[what === "return" ? "enter" : what.toLowerCase()] = key;
       root.add(key.object);
       return key;
@@ -213,27 +217,51 @@ export const board = {
     shine.material.depthTest = warm.material.depthTest = false;
     root.add(shine, warm);
     view.scene.add(root);
-    for (const span of view.element.querySelectorAll(".key")) keys[span.dataset.key].follow(span);
-    typed(view, (key) => keys[key.toLowerCase()]);
+    const encore = new Encore(row, ROW[7][0]);
+    root.add(encore.lights);
+    const code = new Code();
+    const take = (key) => {
+      if (code.take(key, performance.now())) encore.start();
+      page.dirty = true;
+    };
+    for (const span of view.element.querySelectorAll(".key")) {
+      keys[span.dataset.key].follow(span);
+      span.addEventListener("click", () => take(span.dataset.key));
+    }
+    typed(view, (key) => {
+      keys[key.toLowerCase()]?.press();
+      take(key);
+    });
     const lean = new Lean();
     const target = new Vector3(0.13, 0.05, 0);
     let played = still ? 9 : 0;
     let since = 0;
     return {
       layout(box) {
-        frame(view.camera, target, 38, clamp(box.width / 135, 6.1, 11));
+        const wide = clamp(box.width / 135, 6.1, 11);
+        frame(view.camera, target, 38, wide);
+        // The row stands along the footer's foot, under its words.
+        const unit = box.width / wide;
+        const low = box.height / 2 - unit * 1.02;
+        // The mark hangs over the row, between the words where they leave room.
+        const size = clamp((box.height / unit - 2.2) / 4.3, 0.55, 0.8);
+        encore.hang(target.x + (box.width > 760 ? -0.32 : 0.5), 2.2 * size + 0.62, size);
+        view.camera.setViewOffset(box.width, box.height, 0, -low, box.width, box.height);
         view.camera.updateMatrixWorld();
         view.camera.updateProjectionMatrix();
         for (const span of view.element.querySelectorAll(".key")) keys[span.dataset.key].cover(view, span);
       },
-      update({ step }) {
+      update({ step, now }) {
         // P, L, X, Return, once, when the row has come into view.
         if (scrollY + innerHeight > view.box.y + view.box.height * 0.6) since += step;
-        const order = ["p", "l", "x", "enter"];
-        while (played < 4 && since > 0.3 + played * 0.17) keys[order[played++]].press(130);
+        while (played < 4 && since > 0.3 + played * 0.17) keys[CODE[played++]].press(130);
         let moving = lean.step(view.box, step);
         root.rotation.z = lean.x.value * 0.03;
+        code.tick(now);
+        CODE.forEach((name, i) => (keys[name].lit = i < code.lit));
         for (const key of row) moving = key.step(step) || moving;
+        // With motion reduced nothing else asks for a frame, and its light still has to come and go.
+        if (encore.step(step) || (still && code.lit)) moving = page.dirty = true;
         return moving || played < 4;
       },
     };

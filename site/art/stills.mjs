@@ -95,7 +95,7 @@ const keys = () =>
     return `.${key.classList[1]} { left: ${share(box.x - all.x, all.width)}; top: ${share(box.y - all.y, all.height)}; width: ${share(box.width, all.width)}; height: ${share(box.height, all.height)}; }`;
   });
 
-const SCENES = { hero: "#keys", desk: "#devices", phones: "#tilt", machines: "#floor", glass: "#glass", chip: "#chip", proof: "#proof", sky: "#sky", board: "#board" };
+const SCENES = { hero: "#keys", desk: "#devices", review: "#turn", phones: "#tilt", machines: "#floor", wire: "#wire", chip: "#chip", sky: "#sky", board: "#board" };
 mkdirSync(out, { recursive: true });
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 for (const [suffix, width, height, widest] of [["", 1440, 1500, 1600], ["-slim", 390, 1300, 900]]) {

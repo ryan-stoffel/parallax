@@ -67,6 +67,36 @@ test("with motion reduced, a frame is drawn after any input, or a focus ring on 
   assert.match(readFileSync(join(site, "src/stage.js"), "utf8"), /^  wake\(document\);$/m);
 });
 
+test("the footer's keys take P, L, X, Return in order, and leave everything else alone", async () => {
+  const { Code, heard } = await import("../src/code.js");
+  const type = (code, keys, start = 0, gap = 200) => keys.map((key, i) => code.take(key, start + i * gap));
+  const code = new Code();
+  assert.deepEqual(type(code, ["p", "L", "x"]), [false, false, false]);
+  assert.equal(code.lit, 3);
+  assert.equal(code.take("Enter", 700), true);
+  assert.equal(code.lit, 0, "and can be typed again");
+  assert.equal(type(code, ["p", "l", "x", "enter"], 5000).at(-1), true);
+
+  type(code, ["p", "l", "k"]);
+  assert.equal(code.lit, 0, "a wrong key puts them out");
+  type(code, ["p", "l", "p"]);
+  assert.equal(code.lit, 1, "a P starts over");
+  type(code, ["l", "Shift", "ArrowDown", "x"], 600);
+  assert.equal(code.lit, 3, "Shift and the arrows are no try");
+  code.tick(1200 + 3001);
+  assert.equal(code.lit, 0, "a pause puts them out");
+  type(code, ["p", "l", "x"]);
+  assert.equal(code.take("Enter", 9000), false, "too late");
+
+  const inside = (match) => ({ closest: (selector) => (selector.split(", ").includes(match) ? {} : null) });
+  assert.ok(heard({ key: "p" }, inside("body")));
+  assert.ok(heard({ key: "Enter" }, null));
+  for (const held of ["repeat", "metaKey", "ctrlKey", "altKey"]) assert.ok(!heard({ key: "p", [held]: true }, null), held);
+  assert.ok(!heard({ key: "p" }, inside("input")), "typing in a field");
+  assert.ok(heard({ key: "p" }, inside("a")));
+  for (const control of ["a", "button"]) assert.ok(!heard({ key: "Enter" }, inside(control)), `Enter belongs to the focused ${control}`);
+});
+
 test("every model and screen the page asks for is there, and no other", () => {
   const [stage, page] = [read("stage.js"), read("index.html")];
   for (const file of readdirSync(join(pub, "models"))) assert.match(stage, new RegExp(`"${file.split(".")[0]}"|/models/${file}`), file);
@@ -74,7 +104,8 @@ test("every model and screen the page asks for is there, and no other", () => {
     const name = file.split(".")[0];
     assert.ok(stage.includes(name) || page.includes(name), `nothing shows ${file}`);
   }
-  for (const [, name] of page.matchAll(/data-(?:laptop|phone)="([^"]+)"/g)) assert.ok(served(`/screens/${name}.avif`), name);
+  for (const [name] of stage.matchAll(/\b(?:laptop|phone)-[a-z-]+(?=["'`])/g))
+    if (name !== "phone-screen") assert.ok(served(`/screens/${name}.avif`), name); // the name of a part of the phone's model
   for (const file of readdirSync(join(pub, "art"))) assert.ok(page.includes(`/art/${file}`), `nothing shows ${file}`);
 });
 

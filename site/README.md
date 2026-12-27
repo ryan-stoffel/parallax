@@ -14,7 +14,7 @@ The home page (PLX-1931), and the public pages both app stores ask for (PLX-1648
 - `public/_headers` sets every response's headers: a CSP of `default-src 'none'` that allows only the site's own scripts, stylesheets, images, font, and models, plus HSTS and the rest.
 - `wrangler.toml` is the deploy config: production at the top level and `[env.staging]`.
 - An email address goes between `<!--email_off-->` and `<!--/email_off-->`. Without them Cloudflare's Email Address Obfuscation, on by default, shows `[email protected]` and adds a script to decode it, which the CSP blocks.
-- `test/pages.test.mjs` checks that only the home page has script, that `public/`'s scripts are what `src/` builds, that `src/` uses nothing that stores or sends, that input draws a frame even with motion reduced, that no page has an inline script, handler, or style, that pages and stylesheets load only the site's own files, that every local link, model, and screen resolves, and that every email address has those comments.
+- `test/pages.test.mjs` checks that only the home page has script, that `public/`'s scripts are what `src/` builds, that `src/` uses nothing that stores or sends, that input draws a frame even with motion reduced, that the footer's keys take their code and nothing else, that no page has an inline script, handler, or style, that pages and stylesheets load only the site's own files, that every local link, model, and screen resolves, and that every email address has those comments.
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -25,7 +25,7 @@ corepack pnpm dev       # http://localhost:8787
 
 ## The home page's claims
 
-Everything the home page says has to be true of the app today: no award, quote, user count, or star count, and no store badge until the phone app is in a store. The app's screens are captures of version 1, which is still being built, and the page says so. The orchestrator and the phones show made-up data, and are captioned as samples. The other laptop screens show Ryan's real threads, most of them from building Parallax, and are captioned as real. Don't repeat their timings as claims. The phone app doesn't draw an orchestrator's own chat yet (PLX-1938), so the page doesn't show or describe that.
+Everything the home page says has to be true of the app today: no award, quote, user count, or star count, and no store badge until the phone app is in a store. The app's screens are captures of version 1, which is still being built, and one line in the footer says so. The orchestrator, the diff, and the phones show made-up data, and the same line says some do. The other laptop screens show Ryan's real threads, most of them from building Parallax. Don't repeat their timings as claims. The phone app doesn't draw an orchestrator's own chat yet (PLX-1938), so the page doesn't show or describe that.
 
 The merged pull request count in the counter is a number with a date. To update it, change the four digits, their label, and the date below them in `index.html` together:
 
@@ -39,11 +39,11 @@ Every object on the page is a model, drawn live. `art/models.py` builds most of 
 
 ```sh
 python art/models.py              # all of them
-python art/models.py keys glass   # some: keys phone cards glass chip counter light
+python art/models.py keys chip    # some: keys phone cards chip counter light
 python art/machines/laptop.py     # or server.py, mini.py
 ```
 
-- `src/stage.js` draws them on one canvas that covers the screen and follows the scroll, one view per section, and only what is on screen and moving. `src/materials.js` has the surfaces, and the other files a scene or two each.
+- `src/stage.js` draws them on one canvas that covers the screen and follows the scroll, one view per section, and only what is on screen and moving. `src/materials.js` has the surfaces, and `src/code.js` and `src/encore.js` have what typing a certain word at the footer's keys does. The other files have a scene or a few each.
 - A model loads when its section comes near. The files have no Draco or other WebAssembly compression, because the CSP allows none: the scripts round the numbers and gzip them, and `src/models.js` reads them.
 - The laptop's and phones' screens are `public/screens/*.avif`. To replace them, put new captures in a folder under the names in `art/screens.py` and run `python art/screens.py <folder>`. To add a phone, add its screen there and to `LANES` in `src/things.js`.
 - With script off, without WebGL, or when the browser drops the canvas, each section shows a picture of its model from `public/art`. After a change to a scene, take them again: run `corepack pnpm dev`, then `CHROME=<path to Chrome> node art/stills.mjs`. It prints where the hero's keys are, which `home.css` repeats as `.k-*`.

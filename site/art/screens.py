@@ -15,7 +15,7 @@ SCREENS = {
     "laptop-tested": ("desktop-real-mentions", 2560),
     "laptop-reviewed": ("desktop-real-review", 2560),
     "laptop-merged": ("desktop-real-merge", 2560),
-    "laptop-ci": ("desktop-real-ci", 2048),
+    "laptop-diff": ("desktop-thread-diff", 2048),
     "laptop-game": ("desktop-real-game", 1600),
     # As wide as each lane of phones needs on a 2x screen: the nearest first.
     "phone-threads": ("mobile-threads-dark", 640),

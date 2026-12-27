@@ -366,3 +366,22 @@ export function halo(color, power, width, height = width) {
   });
   return new Mesh(new PlaneGeometry(width, height), material);
 }
+
+/** A round, even light with a crisp edge, brighter toward the rim. */
+export function disc(color, radius) {
+  const material = new ShaderMaterial({
+    ...adding,
+    uniforms: { color: { value: new Color(color) }, power: { value: 0 } },
+    vertexShader: "varying vec2 at; void main() { at = uv * 2. - 1.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
+    fragmentShader: `
+      uniform vec3 color; uniform float power; varying vec2 at;
+      void main() {
+        float d = length(at) * 1.25;
+        float edge = 1. - smoothstep(.985, 1.005, d);
+        float past = exp(-max(d - 1., 0.) * 9.) * (1. - smoothstep(1.1, 1.25, d));
+        gl_FragColor = vec4(color * power * (edge * mix(.35, 1., d * d) + (1. - edge) * past * .35), 0.);
+        #include <colorspace_fragment>
+      }`,
+  });
+  return new Mesh(new PlaneGeometry(radius * 2.5, radius * 2.5), material);
+}

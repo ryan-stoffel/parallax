@@ -6,7 +6,8 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { board, hero, sky } from "./keys.js";
 import { cable, desk } from "./desk.js";
 import { cards } from "./cards.js";
-import { chip, counter, glass, machines, phones, proof } from "./things.js";
+import { relay } from "./relay.js";
+import { chip, counter, machines, phones, review } from "./things.js";
 import { load } from "./models.js";
 import { clamp, page, pointer, still, wake } from "./shared.js";
 
@@ -87,7 +88,7 @@ export function draw(now = performance.now(), always = false) {
   renderer.clear();
   renderer.setScissorTest(true);
   const tall = size.height + size.over * 2;
-  for (const { scene, camera, area, inside, solid } of seen) {
+  for (const { scene, camera, area, inside } of seen) {
     const flip = (b) => [b.x, tall - (b.y - top) - b.height, b.width, b.height];
     renderer.setViewport(...flip(area));
     const cut = inside ?? area;
@@ -96,8 +97,6 @@ export function draw(now = performance.now(), always = false) {
     if (low <= y) continue;
     renderer.setScissor(...flip({ x: Math.max(cut.x, 0), y, width: Math.min(cut.width, size.width), height: low - y }));
     renderer.clearDepth();
-    // What glass bends is drawn over this color, so it can't be clear there.
-    renderer.setClearColor(0, solid ? 1 : 0);
     renderer.render(scene, camera);
   }
   return true;
@@ -137,7 +136,6 @@ export async function start() {
   renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
   renderer.autoClear = false;
   renderer.toneMapping = ACESFilmicToneMapping;
-  renderer.transmissionResolutionScale = 0.5;
   const small = Math.min(innerWidth, innerHeight) < 600;
   // A plain screen gets half as many pixels again, or thin metal edges break into dots.
   ratio = clamp(devicePixelRatio || 1, 1.5, small ? 1.75 : 2);
@@ -151,7 +149,7 @@ export async function start() {
   document.body.prepend(canvas);
   canvas.addEventListener("webglcontextlost", stop);
   // In the order they are painted: the cable's ends go behind the bar and the laptop.
-  views.push(cable, hero, desk, cards, phones, machines, glass, counter, proof, chip, sky, board);
+  views.push(cable, hero, desk, cards, review, phones, machines, relay, counter, chip, sky, board);
   for (const view of views) {
     view.element = document.querySelector(view.at);
     view.clip = view.within && document.querySelector(view.within);

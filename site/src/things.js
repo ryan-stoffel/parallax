@@ -1,9 +1,9 @@
-// The phones, the machines on their floor, the glass block, the counter, and the chip.
+// The laptop with the diff, the phones, the machines on their floor, the counter, and the chip.
 import { BufferAttribute, BufferGeometry, Color, CubicBezierCurve3, Curve, Group, Mesh, MeshPhysicalMaterial, PlaneGeometry, ShaderMaterial, TubeGeometry, Vector2, Vector3, Vector4 } from "three";
 import { glaze, LAPTOP } from "./desk.js";
 import { adding, drawn, EMBER, glare, halo, light, machined, OPEN, ORANGE, screen, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
-import { clamp, Follow, frame, Lean, mix, onPage, passed, picture, pixels, smooth, still, upright } from "./shared.js";
+import { clamp, Follow, frame, Lean, mix, onPage, page, passed, picture, pixels, smooth, still, upright } from "./shared.js";
 
 /** A phone or a lid with its screen lit and glass over it. */
 function lit(parts, name, map, gloss, more) {
@@ -13,26 +13,86 @@ function lit(parts, name, map, gloss, more) {
   return object.add(sheen);
 }
 
+// ---- Review -----------------------------------------------------------------------------------
+
+/** A laptop that opens on a diff as it comes up the page, and turns with the pointer or a drag. */
+export const review = {
+  at: "#turn",
+  needs: ["laptop"],
+  fov: 14,
+  pad: { x: 0.12, y: 0.12 },
+  build(models, view) {
+    const laptop = make(models.laptop, machined(screen(picture("/screens/laptop-diff.avif"))));
+    const lid = laptop.getObjectByName("lid");
+    glaze(lid, 0.09);
+    laptop.scale.setScalar(LAPTOP);
+    const blue = halo(0x2a55ff, 0.5, 4.6, 3.6);
+    const warm = halo(ORANGE, 0.34, 3.6, 2.6);
+    blue.position.set(-0.5, 0.8, -2.2), warm.position.set(1.05, 0.35, -2.1);
+    const turn = new Group().add(laptop);
+    view.scene.add(blue, warm, turn);
+    const lean = new Lean();
+    const open = new Follow(still ? 1 : 0, 4.5);
+    const target = new Vector3(0, 0.86, 0);
+    // A sideways drag turns it. Let go, it comes back to face the reader.
+    const spin = new Follow(0, 14);
+    let held = null;
+    view.element.addEventListener("pointerdown", (event) => {
+      held = { x: event.clientX, from: spin.value };
+      view.element.setPointerCapture(event.pointerId);
+    });
+    view.element.addEventListener("pointermove", (event) => {
+      if (!held) return;
+      spin.pace = 14;
+      spin.goal = clamp(held.from + ((event.clientX - held.x) / view.box.width) * 2.4, -1.25, 0.75);
+      page.dirty = true;
+    });
+    for (const end of ["pointerup", "pointercancel", "lostpointercapture"])
+      view.element.addEventListener(end, () => {
+        held = null;
+        if (!still) (spin.goal = 0), (spin.pace = 1.5);
+      });
+    return {
+      layout() {
+        frame(view.camera, target, 13, 5.1);
+      },
+      update({ step }) {
+        const at = passed(view.box);
+        open.goal = still ? 1 : smooth(clamp((at - 0.16) / 0.26));
+        const moving = [lean.step(view.box, step), open.step(step), spin.step(step)].some(Boolean);
+        lid.rotation.x = mix(-0.02, -Math.PI / 2 - 0.2, open.value);
+        turn.rotation.y = 0.5 - open.value * 0.16 + lean.x.value * 0.12 + spin.value;
+        turn.rotation.x = lean.y.value * 0.03;
+        return moving;
+      },
+    };
+  },
+};
+
 // ---- Phones -----------------------------------------------------------------------------------
 
-/** The screens that come across, nearest lane first. Each is on one phone, so none shows twice. */
+/**
+ * The screens that come down the page, nearest lane first. Each is on one phone, so none shows twice.
+ * `back` and `side` are how far a lane is behind the first and to the right of it, in phones' widths.
+ */
 const LANES = [
-  { shows: ["phone-threads", "phone-approval", "phone-changes"], back: 0, pace: 22, from: 0, lift: 0 },
-  { shows: ["phone-inbox", "phone-thread", "phone-question"], back: 2.1, pace: 15, from: 0.36, lift: 0.17 },
-  { shows: ["phone-search", "phone-details", "phone-new-thread"], back: 5.2, pace: 10, from: 0.68, lift: 0.46 },
+  { shows: ["phone-threads", "phone-approval", "phone-changes"], back: 0, side: 0.1, pace: 24, from: 0.1, gap: 2.62 },
+  { shows: ["phone-inbox", "phone-thread", "phone-question"], back: 2.6, side: 1.72, pace: 17, from: 0.55, gap: 2.9 },
+  { shows: ["phone-search", "phone-details", "phone-new-thread"], back: 6, side: -0.7, pace: 11, from: 0.25, gap: 3.3 },
 ];
 const ASKS = "phone-approval"; // the one the notification belongs to
+const SLOPE = { wide: 1, slim: 0.7 }; // the way down, from level: toward the bottom left
 
 export const phones = {
   at: "#tilt",
+  within: "#phone",
   needs: ["phone"],
   fov: 20,
-  pad: { x: 0, y: 0.12 },
+  pad: { x: 0.35, y: 0.05 },
   build(models, view) {
     const { titanium, bezel, void: dark } = surface;
     const toast = view.element.querySelector(".toast");
-    // A narrow screen has room for two lanes.
-    const lanes = LANES.slice(0, document.documentElement.clientWidth < 700 ? 2 : 3).map((lane, l) => ({
+    const lanes = LANES.map((lane, l) => ({
       ...lane,
       phones: lane.shows.map((name, i) => {
         const holder = new Group().add(lit(models.phone, "phone-screen", picture(`/screens/${name}.avif`), 0.12, { titanium, bezel, void: dark }));
@@ -41,55 +101,64 @@ export const phones = {
       }),
     }));
     const lean = new Lean();
-    const seen = new Follow(0, 1.9);
+    const seen = new Follow(0, 1.7);
     // Dragging pushes them along, and they coast to a stop.
     const push = { speed: 0, at: 0, held: null };
-    view.element.addEventListener("pointerdown", (event) => (push.held = event.clientX));
-    addEventListener("pointermove", (event) => {
-      if (push.held === null) return;
-      push.at += event.clientX - push.held;
-      push.speed = (event.clientX - push.held) * 40;
-      push.held = event.clientX;
+    view.element.addEventListener("pointerdown", ({ clientX: x, clientY: y }) => (push.held = { x, y }));
+    addEventListener("pointermove", ({ clientX: x, clientY: y }) => {
+      if (!push.held) return;
+      const far = (y - push.held.y) * down - (x - push.held.x) * left;
+      push.at += far;
+      push.speed = far * 40;
+      push.held = { x, y };
     }, { passive: true });
     for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => (push.held = null));
-    let wide = 1, drift = 0;
+    let wide = 1, drift = 0, slim = false, down = 0, left = 0;
     return {
       layout(box, area) {
         pixels(view.camera, area.height);
-        wide = clamp(box.width * 0.2, 196, 300);
+        slim = box.width > document.documentElement.clientWidth * 0.9; // the words are above them, not beside
+        const slope = SLOPE[slim ? "slim" : "wide"];
+        (down = Math.sin(slope)), (left = Math.cos(slope));
+        wide = slim ? clamp(box.width * 0.44, 150, 230) : clamp(Math.min(box.width * 0.29, box.height * 0.285), 170, 290);
         const far = view.camera.position.z;
         for (const lane of lanes) {
           lane.z = -lane.back * wide;
           lane.scale = far / (far - lane.z);
-          // Room for the lane's phones to come in from one side and leave at the other.
-          lane.span = Math.max((box.width + wide * 1.7) / lane.scale, lane.phones.length * wide * (lane.back ? 1.9 : 1.72));
+          // Room for a phone to come in whole from past the top, and to leave past the bottom.
+          lane.span = Math.max((box.height / down + wide * 3) / lane.scale, lane.phones.length * wide * lane.gap);
         }
       },
       update({ step }) {
         const box = view.box;
         const at = passed(box);
-        if (at > 0.24) seen.goal = 1;
+        if (at > 0.2) seen.goal = 1;
         lean.step(box, step), seen.step(step);
-        if (push.held === null) push.at += push.speed * step, (push.speed *= Math.exp(-2.6 * step));
+        if (!push.held) push.at += push.speed * step, (push.speed *= Math.exp(-2.6 * step));
         if (!still && seen.goal) drift += step;
-        const scrolled = still ? 0 : (at - 0.5) * box.width * 0.42;
+        const scrolled = still ? 0 : (at - 0.5) * box.height * 0.36;
         const away = 1 - seen.value;
         for (const lane of lanes) {
+          const share = 1 / (1 + lane.back * 0.3);
           for (const { name, holder, i, phase } of lane.phones) {
-            // The thread list starts in the middle, and the lanes behind fill the gaps.
             const start = (i + lane.from) * (lane.span / lane.phones.length);
-            const run = start - (drift * lane.pace + (scrolled - push.at) / (1 + lane.back * 0.35));
-            const x = ((((run + lane.span / 2) % lane.span) + lane.span) % lane.span) - lane.span / 2 + away * away * box.width * (0.5 + 0.2 * i);
-            const share = (x * lane.scale) / (box.width / 2);
-            const bob = still ? 0 : Math.sin(drift * 0.6 + phase) * 7;
-            holder.position.set(x, -x * 0.07 + (lane.lift + (lane.back ? 0 : (i % 2 ? 1 : -1) * 0.05)) * wide + bob, lane.z);
+            const run = start + drift * lane.pace + (scrolled + push.at) * share;
+            // How far down its lane it is, from the middle.
+            const s = ((((run + lane.span / 2) % lane.span) + lane.span) % lane.span) - lane.span / 2 - away * away * box.height * (0.5 + 0.25 * i);
+            const side = (lane.side * (slim ? 0.8 : 1) * wide) / lane.scale + (slim ? 0 : box.width * 0.07);
+            const bob = still ? 0 : Math.sin(drift * 0.6 + phase) * 6;
+            holder.position.set(side - s * left, bob - s * down, lane.z);
             holder.scale.setScalar(wide);
             // Each turns a little toward the reader as it passes.
-            holder.rotation.set(-0.1 + lean.y.value * 0.06, -0.12 - clamp(share, -1.2, 1.2) * 0.3 + lean.x.value * 0.1, -0.19);
+            const off = clamp((s * lane.scale) / (box.height / 2), -1.3, 1.3);
+            holder.rotation.set(-0.12 + off * 0.12 + lean.y.value * 0.06, -0.24 + off * 0.14 + lean.x.value * 0.1, -0.3);
             if (name !== ASKS || !toast) continue;
             const spot = onPage(view, 0, -0.16, 0.3, holder);
-            toast.style.translate = `${(spot.x - box.x - box.width / 2).toFixed(1)}px ${(spot.y - box.y - box.height / 2).toFixed(1)}px`;
-            toast.style.opacity = (clamp((1.12 - Math.abs(share)) * 5) * clamp(seen.value * 2 - 0.9)).toFixed(3);
+            const half = toast.offsetWidth / 2;
+            const x = clamp(spot.x, box.x + half + 12, box.x + box.width - half - 12);
+            toast.style.translate = `${(x - box.x - box.width / 2).toFixed(1)}px ${(spot.y - box.y - box.height / 2).toFixed(1)}px`;
+            const high = Math.abs(spot.y - box.y - box.height / 2) / (box.height / 2);
+            toast.style.opacity = (clamp((0.78 - high) * 5) * clamp(seen.value * 2 - 0.9)).toFixed(3);
           }
         }
         return !still;
@@ -324,72 +393,11 @@ export const machines = {
   },
 };
 
-// ---- Glass ------------------------------------------------------------------------------------
-
-/** The mark's own colors, lit a little from inside. */
-const marks = (power, first = 0x2f6bff, ember = power) =>
-  Object.fromEntries(
-    [["mark-first", first], ["mark-second", EMBER, ember], ["mark-both", 0xffffff]].map(([name, color, own = power]) => [
-      name,
-      new MeshPhysicalMaterial({ color, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.2, emissive: color, emissiveIntensity: own }),
-    ]),
-  );
-
-export const glass = {
-  at: "#glass",
-  solid: true,
-  needs: ["glass"],
-  fov: 20,
-  pad: { x: 0.3, y: 0.3 },
-  build(models, view) {
-    const clear = new MeshPhysicalMaterial({
-      color: 0xf4f7ff,
-      roughness: 0.02,
-      transmission: 1,
-      thickness: 0.75,
-      ior: 1.32,
-      dispersion: 0.4,
-      attenuationColor: new Color(0x4d7dff),
-      attenuationDistance: 2.6,
-      specularIntensity: 1,
-      envMapIntensity: 1.15,
-    });
-    // Light gathers in the bevels, as it does in a real block.
-    tuned(clear, "glass", { glow: "float rim = 1. - smoothstep(.6, .99, max(abs(face.x), max(abs(face.y), abs(face.z)))); totalEmissiveRadiance += vec3(.12, .28, 1.) * rim * .5;" });
-    const turn = new Group();
-    turn.add(
-      make(models.plinth, { plinth: surface.navy, glow: light(0x7ea6ff, 2.4) }),
-      make(models.mark, marks(0.9, 0x3f7dff, 2.4)),
-      make(models.block, { glass: clear }),
-    );
-    const root = upright(turn);
-    const back = halo(0x2350ff, 0.62, 6.6);
-    back.position.set(0, 1.6, -2.4);
-    back.material.transparent = false; // so the glass bends it
-    back.renderOrder = -1;
-    const foot = halo(0x2350ff, 0.42, 6.4, 1.6);
-    foot.position.set(0, 0.05, -1.4);
-    view.scene.add(back, root, foot);
-    const lean = new Lean();
-    const target = new Vector3(0, 1.36, 0);
-    return {
-      layout() {
-        frame(view.camera, target, 8, 8.2);
-      },
-      update({ now, step }) {
-        const scrolled = still ? 0 : clamp(passed(view.box)) - 0.5;
-        lean.step(view.box, step, 0.8);
-        turn.rotation.z = 0.36 - scrolled * 0.5 + lean.x.value * 0.2 + (still ? 0 : Math.sin(now / 3400) * 0.05);
-        root.rotation.x = -Math.PI / 2 + lean.y.value * 0.04;
-        return true;
-      },
-    };
-  },
-};
-
 // ---- Counter ----------------------------------------------------------------------------------
 
-const DIGITS = [1, 0, 8, 0];
+const COUNT = 1080;
+const LASTS = 3.8; // seconds
+const WHEELS = [1000, 100, 10, 1]; // what one step of each is worth
 const SLOTS = [-1.8, -0.34, 0.72, 1.78];
 
 export const counter = {
@@ -423,7 +431,7 @@ export const counter = {
     const all = new Group();
     const { steel, void: dark } = surface;
     all.add(make(models.case, { steel, void: dark }));
-    const wheels = DIGITS.map((digit, i) => {
+    const wheels = WHEELS.map((worth, i) => {
       const [top, bottom, flap] = [leaf(), leaf(), leaf()];
       const group = new Group().add(top.object, bottom.object, flap.object);
       bottom.object.rotation.x = Math.PI;
@@ -434,7 +442,7 @@ export const counter = {
       }
       group.position.set(SLOTS[i], 0, 0.13);
       all.add(group);
-      return { top, bottom, flap, digit, turned: 0, turns: i ? 11 + (i - 1) * 7 : 1 };
+      return { top, bottom, flap, worth };
     });
     const comma = new Mesh(new PlaneGeometry(0.4, 0.5), new MeshPhysicalMaterial({
       color: 0, transparent: true, emissive: 0xffffff, emissiveIntensity: 0.55,
@@ -453,37 +461,31 @@ export const counter = {
     const lean = new Lean();
     let began = still ? -1 : 0;
     view.element.addEventListener("click", () => (began = still ? -1 : performance.now()));
-    /** How many whole turns and what share of the next a wheel has made after `t` seconds: quick, then slower. */
-    const at = (wheel, t) => {
-      const total = wheel.turns * 0.125 + 0.5;
-      const share = clamp(t / total);
-      return wheel.turns * (1 - (1 - share) ** 1.7);
-    };
     return {
       layout(box, area) {
         pixels(view.camera, area.height);
         all.scale.setScalar(box.width / 5.12);
       },
       update({ now, step }) {
-        const top = view.box.y + view.box.height;
-        if (began === 0 && scrollY + innerHeight * 0.88 > top) began = now;
-        const t = began < 0 ? 1e3 : began ? (now - began) / 1000 : 0;
-        let turning = began === 0;
-        const hundreds = at(wheels[1], t);
-        wheels.forEach((wheel, i) => {
-          // The thousands turn over as the hundreds come around, so it only ever counts up to the number.
-          const turned = i ? at(wheel, t) : clamp(hundreds - wheels[1].turns + 1);
-          const whole = Math.min(Math.floor(turned + 1e-6), wheel.turns);
-          const part = whole === wheel.turns ? 0 : turned - whole;
-          const from = (wheel.digit + 100 - wheel.turns + whole) % 10;
+        // It waits at 0 until it is well on the screen, wherever the page was opened.
+        const middle = view.box.y + view.box.height / 2 - scrollY;
+        if (began === 0 && middle < innerHeight * 0.8 && middle > 0) began = now + 250;
+        const t = began < 0 ? 1 : began ? clamp((now - began) / 1000 / LASTS) : 0;
+        const count = COUNT * (1 - (1 - t) ** 3.2);
+        const pace = ((COUNT * 3.2) / LASTS) * (1 - t) ** 2.2; // a second
+        for (const { top, bottom, flap, worth } of wheels) {
+          const whole = Math.floor(count / worth + 1e-9);
+          // A leaf starts to fall a moment before its number is reached, and lands as it is.
+          const part = t < 1 && t > 0 ? clamp(1 - ((whole + 1) * worth - count) / clamp(pace * 0.22, 1, worth)) : 0;
+          const from = whole % 10;
           const to = part ? (from + 1) % 10 : from;
-          wheel.top.show(to, to);
-          wheel.bottom.show(from, from);
-          wheel.flap.object.visible = part > 0;
-          wheel.flap.show(from, to);
-          wheel.flap.object.rotation.x = smooth(clamp(part)) * Math.PI;
-          if (whole < wheel.turns) turning = true;
-        });
+          top.show(to, to);
+          bottom.show(from, from);
+          flap.object.visible = part > 0;
+          flap.show(from, to);
+          flap.object.rotation.x = smooth(part) * Math.PI;
+        }
+        const turning = t < 1;
         const moving = lean.step(view.box, step, 1);
         all.rotation.set(-0.06 + lean.y.value * 0.1, lean.x.value * 0.14, 0);
         return moving || turning;
@@ -492,45 +494,16 @@ export const counter = {
   },
 };
 
-// ---- Proof ------------------------------------------------------------------------------------
-
-/** A laptop that opens as it comes up the page, on the thread the words beside it are about. */
-export const proof = {
-  at: "#proof",
-  needs: ["laptop"],
-  fov: 14,
-  pad: { x: 0.12, y: 0.12 },
-  build(models, view) {
-    const laptop = make(models.laptop, machined(screen(picture("/screens/laptop-ci.avif"))));
-    const lid = laptop.getObjectByName("lid");
-    glaze(lid, 0.09);
-    laptop.scale.setScalar(LAPTOP);
-    const blue = halo(0x2a55ff, 0.5, 4.6, 3.6);
-    const warm = halo(ORANGE, 0.34, 3.6, 2.6);
-    blue.position.set(-0.5, 0.8, -2.2), warm.position.set(1.05, 0.35, -2.1);
-    const turn = new Group().add(laptop);
-    view.scene.add(blue, warm, turn);
-    const lean = new Lean();
-    const open = new Follow(still ? 1 : 0, 4.5);
-    const target = new Vector3(0, 0.86, 0);
-    return {
-      layout() {
-        frame(view.camera, target, 13, 5.1);
-      },
-      update({ step }) {
-        const at = passed(view.box);
-        open.goal = still ? 1 : smooth(clamp((at - 0.16) / 0.26));
-        const moving = [lean.step(view.box, step), open.step(step)].some(Boolean);
-        lid.rotation.x = mix(-0.02, -Math.PI / 2 - 0.2, open.value);
-        turn.rotation.y = 0.5 - open.value * 0.16 + lean.x.value * 0.09;
-        turn.rotation.x = lean.y.value * 0.03;
-        return moving;
-      },
-    };
-  },
-};
-
 // ---- Chip -------------------------------------------------------------------------------------
+
+/** The mark's own colors, lit a little from inside. */
+const marks = (power, first, ember) =>
+  Object.fromEntries(
+    [["mark-first", first], ["mark-second", EMBER, ember], ["mark-both", 0xffffff]].map(([name, color, own = power]) => [
+      name,
+      new MeshPhysicalMaterial({ color, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.2, emissive: color, emissiveIntensity: own }),
+    ]),
+  );
 
 /** Circuit traces that run out from the socket, turn once, and end at a via. */
 const traces = () =>

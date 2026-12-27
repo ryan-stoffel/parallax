@@ -161,16 +161,17 @@ export const cards = {
       const own = { ...slab.uniforms, place, size };
       const logo = make(models[`logo-${name}`], { logo: silver(own, 1), "logo-dim": silver(own, 0.42) });
       body.add(logo);
-      // Each card is drawn whole over the ones before it, so no tilt can push one through another.
+      // Each card is drawn whole, its slab and then its logo, over the ones before it, so none shows
+      // through another. Each mesh says so itself: three forgets a group's order at the next group in it.
       const holder = new Group().add(new Group().add(body));
-      holder.renderOrder = i;
+      body.children[0].renderOrder = i * 2;
       body.children[0].onBeforeRender = (renderer) => renderer.clearDepth();
-      logo.children.forEach((part) => (part.renderOrder = 1));
+      logo.children.forEach((part) => (part.renderOrder = i * 2 + 1));
       view.scene.add(holder);
       return { element, holder, body, logo, slab, place, size, i, open: new Spring(0, 62, 9.6), lift: new Spring(0, 210, 21), part: new Spring(0, 120, 18), lean: new Lean(), ring: new Follow(0, 16) };
     });
     const lamp = { x: new Follow(0.5, 7), y: new Follow(0.12, 7), held: false };
-    let unit = 1, over = null, picked = null, dealt = still ? 0 : Infinity, printed = "";
+    let unit = 1, over = null, held = null, dropped = null, dealt = still ? 0 : Infinity, printed = "";
 
     // ---- What the pointer, a finger, and the keyboard do.
     const under = ({ clientX, clientY }) => {
@@ -182,31 +183,32 @@ export const cards = {
       lamp.held = !still;
       lamp.x.goal = (event.clientX - box.left) / box.width;
       lamp.y.goal = (event.clientY - box.top) / box.height;
-      over = under(event);
+      // A finger has no hover: only its tap raises a card.
+      over = event.pointerType === "touch" ? null : under(event);
+      if (over !== dropped) dropped = null;
+    };
+    /** Holds one card up, until it is chosen again or another is. */
+    const hold = (card) => {
+      dropped = card === held ? card : null; // it goes down even with the pointer still over it
+      held = card === held ? null : card;
     };
     const leave = () => ((over = null), (lamp.held = false));
     fan.addEventListener("pointermove", follow);
     fan.addEventListener("pointerdown", follow);
     for (const end of ["pointerleave", "pointercancel"]) fan.addEventListener(end, leave);
-    fan.addEventListener("click", (event) => {
-      const card = under(event);
-      // A finger has no hover: a tap raises a card, and another lets it down.
-      if (event.pointerType === "touch") picked = picked === card ? null : card;
-      else dealt = performance.now() + 260;
-    });
-    addEventListener("pointerdown", (event) => fan.contains(event.target) || (picked = null), { passive: true });
+    addEventListener("click", (event) => hold(fan.contains(event.target) ? under(event) : null));
     list.forEach((card, i) => {
       card.element.tabIndex = i ? -1 : 0;
       card.element.addEventListener("focus", () => {
         if (!card.element.matches(":focus-visible")) return;
-        picked = card;
         card.ring.goal = 1;
       });
-      card.element.addEventListener("blur", () => {
-        card.ring.goal = 0;
-        if (picked === card) picked = null;
-      });
+      card.element.addEventListener("blur", () => (card.ring.goal = 0));
       card.element.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (!event.repeat) hold(card);
+        } else if (event.key === "Escape") held = null;
         const to = list[i + ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key] ?? 0)];
         if (!to || to === card) return;
         event.preventDefault();
@@ -245,8 +247,8 @@ export const cards = {
       },
       update({ now, step }) {
         if (dealt === Infinity && scrollY + innerHeight > view.box.y + view.box.height * 0.55) dealt = now;
-        const up = still ? null : (over ?? picked);
-        const lit = over ?? picked;
+        const up = held ?? (still || over === dropped ? null : over);
+        const lit = up ?? over;
         if (!lamp.held) {
           // With no pointer the lamp drifts, or goes to the card that is up.
           lamp.x.goal = lit ? lit.element.getBoundingClientRect().x / view.box.width + 0.03 : 0.5 + (still ? 0.2 : 0.42 * Math.sin(now / 2600));

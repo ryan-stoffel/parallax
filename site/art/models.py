@@ -1,7 +1,7 @@
 """Builds the home page's models and writes them where the page loads them, in public/models.
 README.md, "The home page's models", says how to run it.
 
-    python models.py [file ...]      keys phone cards glass chip counter light
+    python models.py [file ...]      keys phone cards chip counter light
 """
 import gzip
 import json
@@ -248,7 +248,7 @@ def cards():
     write("cards", out)
 
 
-# ---- glass ------------------------------------------------------------------------------------
+# ---- chip -------------------------------------------------------------------------------------
 
 
 def disc(name, which, mat, thick=0.03):
@@ -275,26 +275,6 @@ def disc(name, which, mat, thick=0.03):
         bite.sort(key=lambda p: math.dist(p, around[-1]))
         poly = around + bite
     return raised(name, [poly], 1.0, thick, 0.004, mat)
-
-
-def glass():
-    """The mark sealed in a block, on a plinth. The block faces -y."""
-    fresh()
-    block = turned("block", 2.5, 2.5, 0.40, fillet([(0.16, 0), (0, 0), (0, 0.72), (0.16, 0.72)], 0.10, 8), "glass", steps=20)
-    block.rotation_euler, block.location = (math.radians(90), 0, 0), (0, 0.36, 1.62)
-    marks_ = [disc("first", "first", "mark-first"), disc("second", "second", "mark-second"), disc("both", "both", "mark-both")]
-    for m in marks_:
-        m.scale = (1.52,) * 3
-        m.rotation_euler, m.location = (math.radians(90), 0, 0), (0, 0, 1.66)
-    plinth = [
-        turned("plinth", 3.10, 1.34, 0.16, fillet([(0.05, 0), (0, 0.02), (0, 0.24), (0.05, 0.27), (0.12, 0.27)], 0.02, 4), "plinth"),
-        slab("strip", 2.30, 0.50, 0.012, 0.05, "glow", at=(0, 0, 0.265), edge=0.004),
-        turned("rim", 3.112, 1.352, 0.166, [(0.004, 0.120), (0, 0.124), (0, 0.140), (0.004, 0.144)], "glow"),
-    ]
-    write("glass", [group("block", [block]), group("mark", marks_), group("plinth", plinth)])
-
-
-# ---- chip -------------------------------------------------------------------------------------
 
 
 def chip():
@@ -462,7 +442,7 @@ def light():
     print(f"studio.hdr: {(OUT / 'studio.hdr').stat().st_size // 1024} KB", flush=True)
 
 
-FILES = {f.__name__: f for f in (keys, phone, cards, glass, chip, counter, light)}
+FILES = {f.__name__: f for f in (keys, phone, cards, chip, counter, light)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or FILES:

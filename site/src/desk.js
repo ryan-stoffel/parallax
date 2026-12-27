@@ -2,7 +2,7 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshPhysicalMaterial, Vector2 } from "three";
 import { braid, glare, halo, light, machined, ORANGE, screen, shade, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
-import { clamp, Follow, Lean, mix, onPage, page, picture, pixels, smooth, Spring, still } from "./shared.js";
+import { clamp, Follow, Lean, mix, onPage, passed, picture, pixels, pointer, smooth, Spring, still } from "./shared.js";
 import { hero } from "./keys.js";
 
 const COUNT = 180; // points along the cable
@@ -19,17 +19,23 @@ const BEND = 1.25; // the radius of the turn into it
 
 /** How wide a plug is, and how much room the cable needs beside the laptop's port. */
 const plugged = () => clamp(document.documentElement.clientWidth / 1440, 0.4, 1) * 46;
-const room = (unit) => (FLUSH + NECK + RUN + BEND) * unit + clamp(document.documentElement.clientWidth * 0.022, 9, 34);
+const margin = () => {
+  const wide = document.documentElement.clientWidth;
+  return clamp(wide * 0.022, 9, 34) + Math.max(0, (wide - 1480) * 0.39);
+};
+const room = (unit) => (FLUSH + NECK + RUN + BEND) * unit + margin();
 
 /**
  * The way from the hero's plug to the laptop's: across above the heading, down the page's side, and
  * round into the port along its own axis. Points as [x, y, distance].
  */
-function way(from, port, axis, over, unit) {
+function way(from, port, axis, over, unit, edge) {
   const out = (n) => ({ x: port.x + axis.x * n * unit, y: port.y + axis.y * n * unit });
-  const [end, turn] = [out(FLUSH + NECK), out(FLUSH + NECK + RUN)];
-  const angle = Math.atan2(-axis.x, axis.y); // from straight down to the way in
+  // It runs straight in from the page's side, however far that is.
   const radius = BEND * unit;
+  const run = Math.max(RUN, (port.x - edge) / unit - FLUSH - NECK - BEND);
+  const [end, turn] = [out(FLUSH + NECK), out(FLUSH + NECK + run)];
+  const angle = Math.atan2(-axis.x, axis.y); // from straight down to the way in
   const center = { x: turn.x + Math.cos(angle) * radius, y: turn.y + Math.sin(angle) * radius };
   const side = center.x - radius;
   const drop = from.y - over;
@@ -151,7 +157,7 @@ export const cable = {
         const far = Math.hypot(beyond.x - port.x, beyond.y - port.y) || 1;
         const axis = { x: (beyond.x - port.x) / far, y: (beyond.y - port.y) / far };
         const first = { x: bar.x, y: bar.y - DOCKED * unit };
-        const route = way({ x: first.x, y: first.y - NECK * unit }, port, axis, local({ x: 0, y: over }).y + 0.2 * unit, unit);
+        const route = way({ x: first.x, y: first.y - NECK * unit }, port, axis, local({ x: 0, y: over }).y + 0.2 * unit, unit, local({ x: margin(), y: 0 }).x);
         // Scrolling carries the free end from under the bar to a point in line with the laptop's port.
         const from = box.y + 60 - innerHeight * 0.8;
         const to = box.y + box.height - 80 - innerHeight * 0.88;
@@ -220,31 +226,35 @@ export const cable = {
   },
 };
 
-/** A screen that fades from one picture to the next. */
+/** A screen that goes from one picture to the next through the app's own dark, so no two are ever mixed. */
 function changing(first) {
   const maps = {};
   const get = (name) => (maps[name] ??= screen(picture(`/screens/${name}.avif`)).map);
   const material = screen(get(first));
   const uniforms = { next: { value: material.map }, blend: { value: 0 } };
-  const fade = new Follow(0, 9);
+  let went = 1; // how much of the change is behind it
   return {
-    material: tuned(material, "two screens", { uniforms, head: "uniform sampler2D next; uniform float blend;", color: "diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(next, vMapUv).rgb, blend);" }),
+    material: tuned(material, "two screens", { uniforms, head: "uniform sampler2D next; uniform float blend;", color: `
+      vec3 page = blend < .5 ? diffuseColor.rgb : texture2D(next, vMapUv).rgb;
+      diffuseColor.rgb = mix(vec3(.0056), page, smoothstep(.06, 1., abs(blend * 2. - 1.)));` }),
+    /** Fetches a picture and gets it ready to draw, before it is asked for. */
+    ready: (name) => get(name).image?.complete,
     show(name) {
-      // What shows now stays under the new one while it fades in.
-      if (fade.value > 0.5) material.map = uniforms.next.value;
+      material.map = uniforms.next.value;
       uniforms.next.value = get(name);
-      fade.value = 0;
-      fade.goal = 1;
+      went = 0;
     },
     step(seconds) {
       const here = Boolean(uniforms.next.value.image);
-      const moving = here && fade.step(seconds);
-      uniforms.blend.value = here ? fade.value : 0;
+      const moving = went < 1;
+      if (here) went = Math.min(1, went + seconds / CHANGE);
+      uniforms.blend.value = went;
       return moving || !here;
     },
   };
 }
 
+const CHANGE = 0.42; // seconds, for one screen to give way to the next
 export const LAPTOP = 10.24; // the laptop's file is in meters
 const OPEN = -Math.PI / 2 - 0.1; // the lid's angle: a little past upright
 
@@ -259,6 +269,15 @@ export function glaze(lid, power) {
   sheen.material.side = DoubleSide;
   lid.add(sheen);
 }
+
+/** What the laptop and the phone show, and for how many seconds. Then round again. */
+const SHOWS = [
+  ["laptop-orchestrator", "phone-threads", 8],
+  ["laptop-tested", "phone-thread", 5],
+  ["laptop-reviewed", "phone-approval", 5],
+  ["laptop-merged", "phone-inbox", 5],
+];
+const SAYS = "A laptop and a phone. The laptop goes through four screens: an orchestrator thread called Launch week that asks where the total should go on a phone, then a thread called Composer Model Mentions as its agents report their tests, as a review finds two blockers, and as it's told to merge when ready. The phone shows its own list, a thread, an approval, and what needs an answer. They hold still while this has focus.";
 
 export const desk = {
   at: "#devices",
@@ -284,18 +303,18 @@ export const desk = {
     const all = new Group().add(laptop, phone, under);
     view.scene.add(all);
 
-    const tabs = [...document.querySelectorAll("#tabs button")];
-    for (const tab of tabs)
-      tab.addEventListener("click", () => {
-        for (const other of tabs) other.setAttribute("aria-pressed", String(other === tab));
-        face.show(tab.dataset.laptop);
-        small.show(tab.dataset.phone);
-        view.element.setAttribute("aria-label", tab.dataset.says);
-        const { note, pull } = tab.dataset; // a pull request's address
-        const link = Object.assign(document.createElement("a"), { href: pull, textContent: `pull request ${pull?.split("/").at(-1)}` });
-        document.querySelector("#note").replaceChildren(note, ...(pull ? [" ", link, ". Phone: sample threads."] : []));
-        page.dirty = true;
-      });
+    // They change by themselves, only on screen, and not while the reader is on the laptop.
+    let at = 0, left = SHOWS[0][2];
+    const { element } = view;
+    if (!still) {
+      element.tabIndex = 0;
+      element.setAttribute("aria-label", SAYS);
+    }
+    const onLaptop = () => {
+      const x = (pointer.x - view.box.x) / view.box.width;
+      const y = (pointer.y - view.box.y) / view.box.height;
+      return (pointer.near && x > 0.12 && x < 0.95 && y > 0 && y < 1) || element.matches(":focus-visible");
+    };
 
     const lean = new Lean();
     const lit = new Follow(0, 3);
@@ -307,9 +326,9 @@ export const desk = {
     return {
       layout(box, area) {
         pixels(view.camera, area.height);
-        unit = (box.width * (box.width < 700 ? 0.23 : 0.238));
+        unit = Math.min(box.width * (box.width < 700 ? 0.23 : 0.238), box.height * 0.385);
         all.scale.setScalar(unit);
-        all.position.set(-box.width * 0.035, -box.height * 0.335, 0);
+        all.position.set(-unit * 0.15, -box.height * 0.5 + unit * 0.5, 0);
         phone.scale.setScalar(0.62);
         all.rotation.set(0, 0, 0);
         lid.rotation.x = OPEN;
@@ -318,11 +337,22 @@ export const desk = {
         // It makes room for the cable at its side.
         all.position.x += Math.max(room(plugged()) - desk.port().x, 0);
         // And the phone stays on the page.
-        phone.position.set(1.52, 0.42, 2.3);
+        phone.position.set(1.52, 0.5, 2.3);
         tuck = Math.max(onPage(view, 0.56, 0, 0, phone).x + 10 - document.documentElement.clientWidth, 0) / unit;
       },
       update({ step, seconds }) {
         lit.goal = desk.lit || seconds < 0 ? 1 : 0.35;
+        const next = SHOWS[(at + 1) % SHOWS.length];
+        const here = passed(view.box);
+        if (!still && here > 0.25 && here < 0.85 && !onLaptop()) {
+          left -= step;
+          const loaded = left < 4 && [face.ready(next[0]), small.ready(next[1])].every(Boolean);
+          if (left <= 0 && loaded) {
+            at = (at + 1) % SHOWS.length;
+            left = next[2];
+            face.show(next[0]), small.show(next[1]);
+          }
+        }
         rise.goal = 1;
         const moving = [lean.step(view.box, step), lit.step(step), face.step(step), small.step(step), rise.step(step)].some(Boolean);
         all.rotation.y = lean.x.value * 0.05;
@@ -330,7 +360,7 @@ export const desk = {
         lid.rotation.x = OPEN + (desk.jolt ?? 0) * 0.02; // it gives a little as the plug goes in
         under.material.uniforms.power.value = 0.16 + lit.value * 0.42;
         const { x, y } = { x: lean.x.value, y: lean.y.value };
-        phone.position.set(1.52 - tuck + x * 0.02, 0.42, 2.3 + (1 - rise.value) * 0.6);
+        phone.position.set(1.52 - tuck + x * 0.02, 0.5, 2.3 + (1 - rise.value) * 0.6);
         phone.rotation.set(-0.06 + y * 0.05, -0.2 + x * 0.12, -0.02);
         return moving;
       },
