@@ -4,10 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+import { draft } from "../build.mjs";
 import { docs, GROUPS } from "../docs-build/docs.mjs";
 import { STEPS, TASKS } from "../docs-build/home.mjs";
 import { parse, words } from "../docs-build/markdown.mjs";
-import { close, cut, Search } from "../src/search.js";
+import { close, cut, forms, Search } from "../src/search.js";
 
 const page = (body, top = "title: A page\ndescription: What it says.\nsources: [a.rs]") => `---\n${top}\n---\n\n${body}\n`;
 const html = (body) => parse(page(body), "a/b.md").html;
@@ -254,14 +255,78 @@ const search = new Search({
     [2, "", "", "Approve a command from the phone."],
   ],
 });
-const found = (query) => search.find(query).hits.map(({ url }) => url);
+const found = (query, every = true) => search.find(query).hits.filter((hit) => hit.every === every).map(({ url }) => url);
+
+test("a part without every word comes after those that have them all, and isn't counted", () => {
+  const { hits, total } = search.find("phone command");
+  assert.deepEqual([total, hits.map(({ every }) => every)], [1, [true, false]]);
+  assert.deepEqual([search.find("approvals zoe").total, found("approvals zoe", false)], [0, ["/docs/threads#approvals", "/docs/git/worktrees#clean-up"]]);
+  assert.deepEqual(found("approvals qqqq", false), ["/docs/threads#approvals"], "a word the docs don't have");
+  assert.deepEqual(found("worktree", false), [], "one word has nothing to come close to");
+  assert.deepEqual([...search.next("approvals qqqq")], ["Enter"], "Enter opens the closest");
+});
+
+test("small words never rule a part out, unless there is nothing else", () => {
+  assert.deepEqual(found("how do I clean up my worktrees"), found("clean up worktrees"));
+  assert.deepEqual(found("clean up m"), found("clean up"), "nor does the start of one, while it is typed");
+  assert.ok(search.next("clean up m").has("y"));
+  assert.deepEqual(found("you"), ["/docs/threads#approvals"]);
+  assert.deepEqual(found("why would you"), []);
+});
+
+test("a word is found in its other forms", () => {
+  assert.ok(forms("connecting").includes("connect") && forms("running").includes("run") && forms("changes").includes("change"));
+  assert.deepEqual([forms("access"), forms("api"), forms("bus")], [[], [], []]);
+  assert.deepEqual(found("approving"), found("approve"));
+});
+
+// The rest runs on the docs as they are, once their text is in.
+const file = docs(undefined, { draft })["docs/search.json"];
+const real = file && new Search(JSON.parse(file));
+const written = { skip: !real && "the docs have no text yet" };
+
+test("everyday questions find their page among the first three", written, () => {
+  const lost = Object.entries({
+    "delete my account": "/docs/help/delete-account",
+    "how do I install": "/docs/start/install",
+    "add another computer": "/docs/computers/connect",
+    "use my phone": "/docs/phone-and-browser/phone",
+    "api key": "/docs/providers/api-keys",
+    "undo changes": "/docs/threads/checkpoints",
+    "merge a pull request": "/docs/git/merge",
+    "turn off telemetry": "/docs/security/usage-events",
+    "stop an agent": "/docs/threads/composer",
+    "not connecting": "/docs/help/connect",
+    "keyboard shortcuts": "/docs/threads/shortcuts",
+    uninstall: "/docs/start/uninstall",
+  }).flatMap(([query, page]) => {
+    const first = real.find(query).hits.slice(0, 3).map(({ url }) => url);
+    return first.some((url) => url.split("#")[0] === page) ? [] : [`"${query}" should find ${page}, and finds ${first.join(", ") || "nothing"}`];
+  });
+  assert.deepEqual(lost, []);
+});
+
+test("the keys that are lit are those that lead on", written, () => {
+  for (const whole of ["delete my account", "how do i install", "turn off telemetry", "why is it", "undo changes"])
+    for (let long = 0; long <= whole.length; long++) {
+      const query = whole.slice(0, long);
+      const lit = real.next(query);
+      assert.equal(lit.has("Enter"), real.find(query).hits.length > 0, `Enter after "${query}"`);
+      for (const key of lit) if (key !== "Enter") assert.ok(real.find(query + key).total, `"${key}" after "${query}"`);
+      for (const key of "abcdefghijklmnopqrstuvwxyz") {
+        // A dark key can still find something by a slip of a letter or another form of the word, which isn't worth lighting.
+        const last = (query + key).split(" ").at(-1);
+        if (!lit.has(key) && real.starting(last).length) assert.equal(real.find(query + key).total, 0, `"${key}" is dark after "${query}"`);
+      }
+    }
+});
 
 test("the search finds a title before a heading, and a heading before text", () => {
   assert.deepEqual(found("worktree"), ["/docs/git/worktrees", "/docs/git/worktrees#clean-up", "/docs/threads"]);
-  assert.deepEqual(found("WORKTREES"), ["/docs/git/worktrees", "/docs/git/worktrees#clean-up"]);
+  assert.deepEqual(found("WORKTREES"), ["/docs/git/worktrees", "/docs/git/worktrees#clean-up", "/docs/threads"]);
   assert.equal(found("clean up worktrees")[0], "/docs/git/worktrees#clean-up");
   assert.deepEqual(found("phone command"), ["/docs/phone"], "every word must be there");
-  assert.deepEqual(found("dont zoe"), []);
+  assert.deepEqual(found("approvals zoe"), []);
   assert.deepEqual(found("dont"), ["/docs/threads#approvals"], "without the apostrophe");
   assert.deepEqual(found("cafe zoë"), ["/docs/git/worktrees#clean-up"], "with accents or without");
   for (const none of ["", "  ", "?!", "qqqq", "<>"]) assert.deepEqual(found(none), [], none);
@@ -278,7 +343,7 @@ test("the lit keys are the ones that lead on to something", () => {
   assert.equal(next("worktre"), "Entere");
   assert.equal(next("worktree"), " Enters");
   assert.ok(search.next("").has("w") && !search.next("").has("q"));
-  assert.ok(search.next("phone ").has("c") && !search.next("phone ").has("w"), "only words that stand with the ones before");
+  assert.ok(search.next("phone ").has("c") && !search.next("phone ").has("z"), "only words that stand with the ones before");
   assert.equal(next("qq"), "");
 });
 

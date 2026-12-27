@@ -95,7 +95,7 @@ addEventListener("keydown", (event) => {
     event.preventDefault();
     if (here) field.finder.input.focus({ preventScroll: true });
     else ask();
-  } else if (here && /^[\p{L}\p{N}]$/u.test(event.key)) field.finder.input.focus({ preventScroll: true }); // which then takes the letter
+  } else if (here && (document.activeElement ?? document.body) === document.body && /^[\p{L}\p{N}]$/u.test(event.key)) field.finder.input.focus({ preventScroll: true }); // which then takes the letter
 });
 
 // ---- A page -------------------------------------------------------------------------------------

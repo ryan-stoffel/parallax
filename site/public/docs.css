@@ -680,6 +680,13 @@ article > .contents {
   -webkit-line-clamp: 2;
 }
 
+/* Beside a long path there is no room for the name. */
+@media (max-width: 600px) {
+  .hits :is(b, small) {
+    grid-column: 1 / -1;
+  }
+}
+
 .hits mark {
   background: none;
   color: #fff;

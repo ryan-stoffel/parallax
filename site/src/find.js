@@ -66,7 +66,10 @@ export class Finder {
     }
     if (this.query !== query) return;
     const { hits, total } = found.find(query, this.most);
-    this.show(hits, total ? `${total} ${total === 1 ? "place" : "places"} in the docs` : `Nothing in the docs has “${query.trim()}”`);
+    const places = `${total} ${total === 1 ? "place" : "places"} in the docs`;
+    if (!hits.length) this.show(hits, `Nothing in the docs has “${query.trim()}”`);
+    else if (!total) this.show(hits, "No place in the docs has all of that. These come closest.");
+    else this.show(hits, hits.some(({ every }) => !every) ? `${places}, then the closest others` : places);
   }
 
   show(hits, said) {

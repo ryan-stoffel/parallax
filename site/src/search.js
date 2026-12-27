@@ -17,8 +17,27 @@ export function close(a, b) {
 /** Whether some start of `word` is one letter from `typed`, as "approvals" is for "aprov". The first letter must be right. */
 const near = (word, typed) => word[0] === typed[0] && [0, 1, -1].some((more) => close(word.slice(0, typed.length + more), typed));
 
+/** The words that only join a question together. They never rule a part out. */
+const SMALL = new Set(wordsOf("a am an and are as at be but by can can't cannot could did do does doesn't don't for from has have how how's i i'm if in into is isn't it it's its me my not of on or our please should so some than that the their them then there these they this to was we were what what's when where which who why will with won't would you your"));
+const matters = (typed) => {
+  const main = typed.filter((word) => !SMALL.has(word));
+  return main.length ? main : typed; // with nothing else to go by, all of them count
+};
+const startsSmall = (typed) => [...SMALL].some((word) => word.startsWith(typed));
+
+/** The other forms of a word typed with an ending: "connecting" is also "connect", "connects", and "connected". */
+export function forms(typed) {
+  const [, root, ending] = typed.match(/^(.{3,}?)(ing|ed|es|s)$/) ?? [];
+  if (!root || (ending === "s" && root.endsWith("s"))) return [];
+  const roots = [root, `${root}e`];
+  if (/([^aeiouls])\1$/.test(root)) roots.push(root.slice(0, -1)); // "running"
+  return [...new Set(roots.flatMap((one) => ["", "s", "es", "ed", "ing"].map((end) => one + end)))].filter((word) => word !== typed);
+}
+
 /** How much a word counts for, by where it stands. */
 const WORTH = { title: 14, heading: 9, page: 3, section: 2, text: 1 };
+
+const CLOSEST = 6; // with fewer parts than this, the closest others fill up the list
 
 export class Search {
   constructor({ pages, parts }) {
@@ -59,67 +78,114 @@ export class Search {
     return out;
   }
 
-  /** What each part scores for one typed word. One that no word starts with is taken for a slip of a letter. */
-  scores(typed) {
-    let words = this.starting(typed);
-    let share = 1;
-    if (!words.length && typed.length > 3) {
-      words = this.sorted.filter((word) => close(word, typed) || near(word, typed));
-      share = 0.5;
-    }
-    const out = new Map();
-    for (const word of words) {
-      const fit = share * (word === typed ? 1 : 0.35 + (0.4 * typed.length) / word.length);
-      for (const [part, worth] of this.words.get(word)) out.set(part, Math.max(out.get(part) ?? 0, worth * fit));
-    }
-    return { out, words };
+  /** The words that a typed one stands for, each with how well it fits. */
+  meant(typed) {
+    const words = new Map(forms(typed).filter((word) => this.words.has(word)).map((word) => [word, 0.7]));
+    for (const word of this.starting(typed)) words.set(word, word === typed ? 1 : 0.35 + (0.4 * typed.length) / word.length);
+    return words;
   }
 
-  /** The best parts for `query`, which must have every word of it. At most three are from one page. */
-  find(query, most = 24) {
-    const typed = [...new Set(wordsOf(query))];
-    if (!typed.length) return { hits: [], total: 0 };
-    const each = typed.map((word) => this.scores(word));
-    const whole = typed.join(" ");
-    let hits = [];
-    for (const [part, first] of each[0].out) {
-      let score = first;
-      for (const { out } of each.slice(1)) score = out.has(part) ? score + out.get(part) : Number.NaN;
-      if (Number.isNaN(score)) continue;
-      const { heading, title, text } = this.parts[part];
-      const name = wordsOf(heading || title).join(" ");
-      if (name === whole) score += 12;
-      else if (typed.length > 1 && name.includes(whole)) score += 8;
-      else if (typed.length > 1 && (this.parts[part].plain ??= wordsOf(text).join(" ")).includes(whole)) score += 5;
-      hits.push({ ...this.parts[part], part, score });
+  /** What each part scores for one typed word. One that stands for no word is taken for a slip of a letter. */
+  scores(typed) {
+    let words = this.meant(typed);
+    if (!words.size && typed.length > 3) {
+      for (const word of this.sorted) if (close(word, typed) || near(word, typed)) words.set(word, 0.5 * (0.35 + (0.4 * typed.length) / word.length));
     }
-    hits.sort((a, b) => b.score - a.score || a.part - b.part);
-    const total = hits.length;
-    const seen = new Map();
-    hits = hits.filter(({ page }) => seen.set(page, (seen.get(page) ?? 0) + 1).get(page) <= 3);
-    const words = new Set(each.flatMap((found) => found.words));
-    return { hits: hits.slice(0, most).map((hit) => ({ ...hit, cut: cut(hit.text, words, typed) })), total };
+    const out = new Map();
+    for (const [word, fit] of words) {
+      for (const [part, worth] of this.words.get(word)) out.set(part, Math.max(out.get(part) ?? 0, worth * fit));
+    }
+    return { out, words: [...words.keys()] };
+  }
+
+  /** Every part for `query`, best first: `all` have each word that matters, and `some` come close. */
+  rank(query) {
+    if (this.last?.query === query) return this.last;
+    const typed = [...new Set(wordsOf(query))];
+    let main = matters(typed);
+    let each = main.map((word) => this.scores(word));
+    const have = () => [...(each[0]?.out.keys() ?? [])].filter((part) => each.every(({ out }) => out.has(part)));
+    let all = have();
+    // The last word may be the start of a small one, as in "delete m".
+    if (!all.length && main.length > 1 && typed.at(-1) === main.at(-1) && !SMALL.has(main.at(-1)) && /[\p{L}\p{N}]$/u.test(query) && startsSmall(main.at(-1))) {
+      main = main.slice(0, -1);
+      each = each.slice(0, -1);
+      all = have();
+    }
+    const whole = typed.join(" ");
+    const core = main.join(" ");
+    const bonus = (part) => {
+      const { heading, title, text } = this.parts[part];
+      const name = matters(wordsOf(heading || title)).join(" ");
+      if (name === core) return 12;
+      if (main.length > 1 && name.includes(core)) return 8;
+      return typed.length > 1 && (this.parts[part].plain ??= wordsOf(text).join(" ")).includes(whole) ? 5 : 0;
+    };
+    const order = (scored) => scored.sort((a, b) => b.score - a.score || a.part - b.part);
+    const sure = new Set(all);
+    const some = new Map();
+    if (main.length > 1 && main.some((word) => !SMALL.has(word))) {
+      // A word that few parts have says more about what is meant than one that many have.
+      const weights = each.map(({ out }) => (out.size ? Math.log(1 + this.parts.length / out.size) : 0));
+      const most = weights.reduce((sum, weight) => sum + weight, 0);
+      each.forEach(({ out }, i) => {
+        for (const [part, score] of out) if (!sure.has(part)) some.set(part, (some.get(part) ?? 0) + (score * weights[i]) / most);
+      });
+    }
+    this.last = {
+      query,
+      typed,
+      words: new Set(each.flatMap((found) => found.words)),
+      all: order(all.map((part) => ({ part, every: true, score: each.reduce((sum, { out }) => sum + out.get(part), bonus(part)) }))),
+      some: order([...some].map(([part, score]) => ({ part, every: false, score }))),
+    };
+    return this.last;
   }
 
   /**
-   * The keys worth pressing after `query`: each letter that goes on to a word found together with the
-   * words before it, " " after a whole word, and "Enter" when there is something to open.
+   * The best parts for `query`. Those with every word that matters come first, and `total` counts them.
+   * After them come a few of the closest others. At most three are from one page.
+   */
+  find(query, most = 24) {
+    const { typed, words, all, some } = this.rank(query);
+    const seen = new Map();
+    const fit = ({ part }) => {
+      const { page } = this.parts[part];
+      return seen.set(page, (seen.get(page) ?? 0) + 1).get(page) <= 3;
+    };
+    const hits = all.filter(fit).slice(0, most);
+    if (hits.length < CLOSEST) hits.push(...some.filter(fit).slice(0, Math.min(CLOSEST, most) - hits.length));
+    return {
+      hits: hits.map((hit) => ({ ...this.parts[hit.part], ...hit, cut: cut(this.parts[hit.part].text, words, typed) })),
+      total: all.length,
+    };
+  }
+
+  /**
+   * The keys worth pressing after `query`: each letter or " " after which some part still has every word
+   * that matters, and "Enter" when there is something to open.
    */
   next(query) {
     const typed = wordsOf(query);
     const last = /[\p{L}\p{N}]$/u.test(query) ? typed.pop() : "";
-    let among;
-    for (const word of typed) {
-      const { out } = this.scores(word);
-      among = new Set([...out.keys()].filter((part) => !among || among.has(part)));
-    }
+    const main = typed.filter((word) => !SMALL.has(word));
+    const shared = (words) => words.map((word) => this.scores(word).out).reduce((parts, out) => (parts ? new Set([...parts].filter((part) => out.has(part))) : new Set(out.keys())), undefined);
+    const among = shared(main);
+    const leads = (word) => {
+      if (SMALL.has(word)) return among ? among.size > 0 : shared([...typed, word]).size > 0;
+      for (const one of this.meant(word).keys()) for (const part of this.words.get(one).keys()) if (!among || among.has(part)) return true;
+      return Boolean(among?.size) && startsSmall(word);
+    };
     const keys = new Set();
-    for (const word of this.starting(last)) {
-      if (among && ![...this.words.get(word).keys()].some((part) => among.has(part))) continue;
-      keys.add(word.length > last.length ? word[last.length] : " ");
+    const tried = new Set();
+    for (const word of [...this.starting(last), ...[...SMALL].filter((word) => word.startsWith(last))]) {
+      const key = word[last.length] ?? " ";
+      if (tried.has(key) || (key === " " && !last)) continue;
+      tried.add(key);
+      if (leads(key === " " ? last : last + key)) keys.add(key);
     }
-    if (last && this.find(query, 1).total) keys.add("Enter");
-    if (!last && typed.length && among.size) keys.add("Enter");
+    const { all, some } = this.rank(query);
+    if (all.length || some.length) keys.add("Enter");
     return keys;
   }
 }
