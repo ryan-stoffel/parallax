@@ -1,5 +1,5 @@
-/* Parallax Light and Dark, as apps/mobile/src/theme.ts and the desktop's index.css have them: the
-   system's font for text and Sora for the brand. */
+/* What every page has: the look, the type, the buttons, the header, and the footer. Dark in both color
+   schemes. home.css and read.css come after it. */
 @font-face {
   font-family: "Sora";
   font-weight: 500;
@@ -8,209 +8,702 @@
 }
 
 :root {
-  color-scheme: light dark;
-  --background: #ffffff;
-  --foreground: #1e1b4b;
-  --muted: #4a4868;
-  --faint: #64627e;
-  --border: rgba(30, 27, 75, 0.1);
-  --surface: #f6f6f9;
-  --accent: #2b5cff;
-  --warning: #b45309;
-  --warning-surface: rgba(180, 83, 9, 0.1);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #000000;
-    --foreground: #e8e8e8;
-    --muted: #a3a3a3;
-    --faint: #8a8a8a;
-    --border: rgba(255, 255, 255, 0.1);
-    --surface: #0e0e0e;
-    --accent: #5b80ff;
-    --warning: #f59e0b;
-    --warning-surface: rgba(245, 158, 11, 0.14);
-  }
+  color-scheme: dark;
+  --ink: #fafafa;
+  --soft: #babcc2;
+  --dim: #8f929b;
+  --line: rgba(228, 235, 255, 0.1);
+  --cobalt: #2b5cff;
+  --coral: #ff4a1f;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --edge: max(1.25rem, calc((100vw - 1260px) / 2));
 }
 
 * {
   box-sizing: border-box;
 }
 
+html {
+  overflow-x: clip;
+  background: #000;
+  scroll-behavior: smooth;
+}
+
 body {
+  position: relative;
   margin: 0;
-  background: var(--background);
-  color: var(--foreground);
-  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* The home page's canvas reaches past the screen, and must not add to the page under its foot. */
+  overflow: clip;
+  background: #000;
+  color: var(--ink);
+  font: 16px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
 }
 
-header,
-main,
-footer {
-  max-width: 44rem;
-  margin: 0 auto;
-  padding: 0 1.25rem;
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+  padding: 0;
 }
 
-header {
+ul {
+  list-style: none;
+}
+
+img,
+svg,
+canvas {
+  display: block;
+}
+
+img {
+  height: auto;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid #8fabff;
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
+h1,
+h2 {
+  font-weight: 540;
+  letter-spacing: -0.042em;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 5.4vw, 4.5rem);
+  line-height: 1.06;
+}
+
+h2 {
+  font-size: clamp(2.125rem, 4vw, 3.5rem);
+  line-height: 1.08;
+}
+
+h1 > span,
+h2 > span:not(.line) {
+  display: block;
+  padding-bottom: 0.08em;
+  background: linear-gradient(180deg, #c9cad0, #8d8f97);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.sprites,
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  top: -4rem;
+  left: 1rem;
+  z-index: 20;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: #fff;
+  color: #000;
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+.i {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  fill: currentColor;
+}
+
+.sub {
+  max-width: 40rem;
+  color: var(--soft);
+  font-size: clamp(1.0625rem, 1.5vw, 1.3125rem);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.small {
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+
+/* Buttons are made like the keys: a lit cap over a darker side, which lifts under the pointer and
+   goes down when pressed. The link itself stays put, so its edge doesn't slip from under the pointer. */
+.pill {
+  --rise: 4px;
+  display: inline-block;
+  border-radius: 999px;
+  background: var(--side);
+  box-shadow: 0 0 0 1px var(--rim), 0 14px 26px -8px rgba(0, 0, 0, 0.7), 0 6px 44px var(--glow);
+  font-size: 1.0625rem;
+  font-weight: 590;
+  letter-spacing: -0.014em;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: box-shadow 0.35s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.pill {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.pill > span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-height: 3.25rem;
+  padding: 0 1.75rem;
+  overflow: clip;
+  border-radius: inherit;
+  background: var(--face);
+  box-shadow: 0 1px 0 var(--lit) inset, 0 0 0 1px var(--edge-light) inset, 0 -10px 16px -10px var(--low) inset;
+  transform: translateY(calc(var(--rise) * -1));
+  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1), filter 0.25s;
+}
+
+/* A band of light that crosses the cap as the pointer comes onto it. */
+.pill > span::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 46%;
+  background: linear-gradient(100deg, transparent, var(--sheen) 50%, transparent);
+  content: "";
+  transform: translateX(-130%) skewX(-18deg);
+}
+
+.pill:has(.i) > span {
+  padding-left: 1.5rem;
+}
+
+.pill .i {
+  width: 1.2em;
+  height: 1.2em;
+  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.pill:focus-visible {
+  outline: 3px solid #dbe4ff;
+  outline-offset: 5px;
+  border-radius: 999px;
+}
+
+.pill:is(:hover, :focus-visible) {
+  box-shadow: 0 0 0 1px var(--rim), 0 20px 30px -8px rgba(0, 0, 0, 0.75), 0 8px 64px 4px var(--glow);
+}
+
+.pill:is(:hover, :focus-visible) > span {
+  --rise: 7px;
+  filter: brightness(var(--lift, 1.08));
+}
+
+.pill:is(:hover, :focus-visible) > span::after {
+  transform: translateX(320%) skewX(-18deg);
+  transition: transform 0.85s cubic-bezier(0.3, 0.1, 0.2, 1);
+}
+
+.pill:is(:hover, :focus-visible) .down {
+  transform: translateY(2px);
+}
+
+.pill:active > span {
+  --rise: 0px;
+  filter: brightness(0.94);
+  transition-duration: 0.07s;
+}
+
+.white {
+  --face: radial-gradient(80% 90% at 50% 0, #fff, transparent), linear-gradient(180deg, #fbfcff, #ccd5ef);
+  --side: linear-gradient(180deg, #97a5d6, #46558f);
+  --lit: #fff;
+  --edge-light: rgba(255, 255, 255, 0.55);
+  --low: rgba(52, 84, 210, 0.42);
+  --rim: rgba(6, 12, 46, 0.55);
+  --glow: rgba(98, 138, 255, 0.6);
+  --sheen: rgba(110, 146, 255, 0.42);
+  --lift: 1.03;
+  color: #0a0f24;
+}
+
+.blue {
+  --face: radial-gradient(80% 90% at 50% 0, rgba(150, 180, 255, 0.55), transparent), linear-gradient(180deg, #4a74ff, #1d45e2);
+  --side: linear-gradient(180deg, #1735ae, #0a1a66);
+  --lit: rgba(214, 226, 255, 0.85);
+  --edge-light: rgba(255, 255, 255, 0.16);
+  --low: rgba(6, 16, 92, 0.65);
+  --rim: rgba(2, 6, 32, 0.6);
+  --glow: rgba(43, 92, 255, 0.6);
+  --sheen: rgba(214, 226, 255, 0.45);
+}
+
+.dark {
+  --face: radial-gradient(80% 90% at 50% 0, rgba(130, 150, 210, 0.22), transparent), linear-gradient(180deg, #2a2f40, #171a25);
+  --side: linear-gradient(180deg, #0d0f17, #05060a);
+  --lit: rgba(214, 224, 255, 0.4);
+  --edge-light: rgba(214, 224, 255, 0.1);
+  --low: rgba(0, 0, 0, 0.5);
+  --rim: rgba(160, 178, 235, 0.22);
+  --glow: rgba(43, 92, 255, 0.2);
+  --sheen: rgba(190, 206, 255, 0.24);
+  --lift: 1.2;
+}
+
+/* Header: parts.mjs has its markup, and src/site.js its numbers. */
+
+.top {
+  position: relative;
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 1.5rem;
-  padding-top: 1.5rem;
-  padding-bottom: 1.5rem;
+  gap: 0 clamp(1.5rem, 3.4vw, 3rem);
+  min-height: 4.5rem;
+  padding: 0 var(--edge);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  color: var(--foreground);
-  font: 500 1.125rem "Sora", -apple-system, BlinkMacSystemFont, sans-serif;
-  text-decoration: none;
-}
-
-.brand img {
-  display: block;
-  width: 1.375rem;
-  height: 1.375rem;
-}
-
-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
-  font-size: 0.9375rem;
-}
-
-nav a {
-  color: var(--muted);
-  text-decoration: none;
-}
-
-nav a:hover,
-nav a[aria-current="page"] {
-  color: var(--foreground);
-}
-
-main {
-  padding-top: 1.5rem;
-  padding-bottom: 3rem;
-}
-
-h1 {
-  margin: 0 0 0.5rem;
-  font-size: 2rem;
-  font-weight: 600;
-  line-height: 1.2;
+  gap: 0.6rem;
+  font: 500 1.1875rem "Sora", var(--sans);
   letter-spacing: -0.01em;
+  text-decoration: none;
 }
 
-h2 {
-  margin: 2.5rem 0 0.5rem;
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-h3 {
-  margin: 1.5rem 0 0.25rem;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-p,
-ul,
-ol {
-  margin: 0.75rem 0;
-}
-
-ul,
-ol {
-  padding-left: 1.25rem;
-}
-
-li {
-  margin: 0.375rem 0;
-}
-
-a {
-  color: var(--accent);
-  text-underline-offset: 0.15em;
-}
-
-.lead {
-  color: var(--muted);
-  font-size: 1.0625rem;
-}
-
-.meta {
-  color: var(--faint);
-  font-size: 0.875rem;
-}
-
-.card {
-  margin: 1.5rem 0;
-  padding: 0.25rem 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--surface);
-}
-
-/* A fact only Ryan can fill in. It shows on the page so none goes live unnoticed, and
-   test/pages.test.mjs counts them. */
-.todo {
-  padding: 0.0625rem 0.375rem;
-  border-radius: 0.25rem;
-  background: var(--warning-surface);
-  color: var(--warning);
-  font-size: 0.875em;
-  font-weight: 600;
-}
-
-code {
-  padding: 0.0625rem 0.3125rem;
-  border: 1px solid var(--border);
-  border-radius: 0.25rem;
-  background: var(--surface);
-  font: 0.875em ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  white-space: nowrap;
-}
-
-table {
-  width: 100%;
-  margin: 1rem 0;
-  border-collapse: collapse;
+/* On a phone this is a popover, which a browser opens and closes without script. Here it is a plain
+   row, so what a browser gives a popover goes. */
+.top nav {
+  position: static;
+  display: flex;
+  gap: 0.25rem 1.6rem;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+  color: var(--soft);
   font-size: 0.9375rem;
 }
 
-th,
-td {
-  padding: 0.625rem 0.75rem 0.625rem 0;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: top;
+.top nav a {
+  position: relative;
+  padding: 0.65rem 0;
+  text-decoration: none;
+  transition: color 0.2s;
 }
 
-th {
-  color: var(--muted);
-  font-weight: 600;
+.top nav a:is(:hover, [aria-current]),
+.end nav a:is(:hover, [aria-current]) {
+  color: #fff;
 }
 
-footer {
+/* The page you're on has its light on, like a key. */
+.top nav a[aria-current]::after {
+  position: absolute;
+  bottom: 0.3rem;
+  left: 50%;
+  width: 1.1rem;
+  height: 3px;
+  border-radius: 2px;
+  background: #7f9dff;
+  box-shadow: 0 0 10px 1px var(--cobalt), 0 0 22px 4px rgba(43, 92, 255, 0.55);
+  content: "";
+  transform: translateX(-50%);
+}
+
+/* The GitHub button: a key, with a small split-flap counter set into it once the counts are known. */
+.pill.github {
+  --rise: 3px;
+  flex: none;
+  margin: 3px 0 0 auto;
+  font-size: 0.9375rem;
+}
+
+.pill.github > span {
+  gap: 0.55rem;
+  min-height: 2.5rem;
+  padding: 0 1.05rem 0 0.85rem;
+}
+
+.pill.github:is(:hover, :focus-visible) > span {
+  --rise: 5px;
+}
+
+.pill.github:active > span {
+  --rise: 0px;
+}
+
+.github .mark {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+.tally {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  height: 1.8rem;
+  margin-right: -0.7rem;
+  padding: 0 0.6rem;
+  overflow: clip;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #030408, #0b0d15);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.9) inset, 0 1px 0 rgba(214, 224, 255, 0.16);
+}
+
+.tally[hidden] {
+  display: none;
+}
+
+.tally > span {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pill .tally .i {
+  width: 0.9rem;
+  height: 0.9rem;
+  color: #8e99bb;
+  transition: transform 0.5s cubic-bezier(0.2, 1.5, 0.4, 1), color 0.25s;
+}
+
+.github:is(:hover, :focus-visible) [data-count="stars"] .i {
+  color: #ff7a55;
+  transform: rotate(72deg) scale(1.12);
+}
+
+.flaps {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  color: #f1f3fa;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 620;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+.flap {
+  position: relative;
+  min-width: 1.02em;
+  height: 1.5em;
+  perspective: 5em;
+}
+
+/* Two leaves: the number that is there, and under it the one that is on its way out. Each has a half
+   above the hinge and one below. */
+.flap b::before,
+.flap b::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: calc(50% - 0.5px);
+  overflow: clip;
+  background: linear-gradient(180deg, #3a4052, #282c39);
+  content: attr(data-is);
+  font-weight: inherit;
+  text-align: center;
+  backface-visibility: hidden;
+}
+
+.flap b::before {
+  top: 0;
+  border-radius: 3px 3px 0 0;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset;
+  transform-origin: 50% 100%;
+}
+
+.flap b::after {
+  bottom: 0;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(180deg, #1c1f29, #2b303d);
+  line-height: 0;
+  transform-origin: 50% 0;
+}
+
+.flap .was::before {
+  z-index: 1;
+  animation: fold 0.2s ease-in both;
+}
+
+.flap .was + b::after {
+  z-index: 1;
+  animation: drop 0.28s 0.2s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+
+@keyframes fold {
+  to {
+    transform: rotateX(-90deg);
+  }
+}
+
+@keyframes drop {
+  from {
+    transform: rotateX(90deg);
+  }
+}
+
+.pill.menu {
+  --rise: 3px;
+  display: none;
+  flex: none;
+  margin-top: 3px;
+  color: #eef1fb;
+}
+
+.pill.menu > span {
+  width: 2.75rem;
+  min-height: 2.5rem;
+  padding: 0;
+}
+
+.menu i {
+  position: absolute;
+  width: 1.05rem;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: translateY(-3.5px);
+  transition: transform 0.3s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+
+.menu i + i {
+  transform: translateY(3.5px);
+}
+
+@media (max-width: 640px) {
+  .top {
+    column-gap: 0.7rem;
+  }
+
+  /* A browser too old for popovers shows the links in a row of their own. */
+  .top nav {
+    order: 1;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  /* With its numbers there, the mark says GitHub well enough. */
+  .github:has(.tally:not([hidden])) .name {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .pill.github > span {
+    padding-left: 0.75rem;
+  }
+
+  .tally {
+    gap: 0.6rem;
+    padding: 0 0.55rem;
+  }
+
+  @supports selector(:popover-open) {
+    .top {
+      flex-wrap: nowrap;
+    }
+
+    /* When large counts need the room, the name wraps to a line that isn't shown, and the mark stays. */
+    .top .brand {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      min-width: 1.5rem;
+      height: 1.5rem;
+      overflow: hidden;
+      line-height: 1.5rem;
+    }
+
+    .pill.menu {
+      display: inline-block;
+    }
+
+    .top nav {
+      position: absolute;
+      top: 4.4rem;
+      right: var(--edge);
+      bottom: auto;
+      left: auto;
+      display: none;
+      justify-content: stretch;
+      width: min(100vw - var(--edge) * 2, 20rem);
+      padding: 0.45rem;
+      border: 1px solid rgba(190, 206, 255, 0.24);
+      border-radius: 24px;
+      background: radial-gradient(90% 90% at 80% 0, rgba(43, 92, 255, 0.36), transparent), #0c0f1a;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 30px 80px rgba(0, 0, 0, 0.8), 0 10px 60px rgba(43, 92, 255, 0.3);
+      font-size: 1.1875rem;
+      font-weight: 540;
+      letter-spacing: -0.02em;
+      transform-origin: 90% 0;
+    }
+
+    .top nav:popover-open {
+      display: grid;
+      gap: 0;
+      animation: unfold 0.32s cubic-bezier(0.2, 1.3, 0.4, 1);
+    }
+
+    .top nav::backdrop {
+      background: rgba(0, 0, 0, 0.55);
+    }
+
+    .top nav a {
+      padding: 0.85rem 1.1rem;
+      border-radius: 17px;
+      color: #e6ebfb;
+    }
+
+    .top nav a:is(:hover, [aria-current]) {
+      background: rgba(190, 206, 255, 0.11);
+    }
+
+    .top nav a[aria-current]::after {
+      top: 50%;
+      right: 1.1rem;
+      bottom: auto;
+      left: auto;
+      width: 3px;
+      height: 1.1rem;
+      transform: translateY(-50%);
+    }
+
+    .top:has(nav:popover-open) .menu i {
+      transform: rotate(45deg);
+    }
+
+    .top:has(nav:popover-open) .menu i + i {
+      transform: rotate(-45deg);
+    }
+  }
+}
+
+/* The narrowest phones, where counts of four digits would push the menu off the screen. */
+@media (max-width: 350px) {
+  .top {
+    column-gap: 0.5rem;
+  }
+
+  .pill.github > span {
+    gap: 0.4rem;
+    padding-left: 0.6rem;
+  }
+
+  .tally {
+    gap: 0.45rem;
+    padding: 0 0.45rem;
+  }
+
+  .tally > span {
+    gap: 0.25rem;
+  }
+
+  .flap {
+    min-width: 0.94em;
+  }
+}
+
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-0.5rem) scale(0.94);
+  }
+}
+
+/* Footer */
+
+.end {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
-  padding-top: 1.5rem;
-  padding-bottom: 2.5rem;
-  border-top: 1px solid var(--border);
-  color: var(--faint);
+  align-content: flex-start;
+  justify-content: space-between;
+  gap: 2.5rem;
+  overflow: clip;
+  padding: 1.75rem var(--edge) 3.5rem;
+  background: #000;
+}
+
+.about p {
+  max-width: 21rem;
+  margin-top: 0.75rem;
+  color: #a3a7b2;
   font-size: 0.875rem;
 }
 
-footer a {
-  color: var(--faint);
+.end nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem clamp(2rem, 5vw, 5rem);
+  color: #a3a7b2;
+  font-size: 0.9375rem;
+}
+
+.end nav h3 {
+  margin-bottom: 0.4rem;
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 560;
+}
+
+.end nav a {
+  display: block;
+  padding: 0.22rem 0;
+  text-decoration: none;
+}
+
+@media (max-width: 760px) {
+  .end {
+    gap: 2rem;
+  }
+}
+
+@media (max-width: 380px) {
+  h1 {
+    font-size: 2.3rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

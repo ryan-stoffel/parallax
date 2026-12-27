@@ -5,35 +5,69 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Privacy policy · Parallax</title>
     <meta name="description" content="What Parallax collects, what it can't see, how long it keeps data, and how to delete your account.">
+    <!--head--><meta name="theme-color" content="#000000">
     <link rel="icon" href="/mark.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/site.css">
+    <script type="module" src="/site.js"></script><!--/head-->
+    <link rel="stylesheet" href="/read.css">
+    <script type="module" src="/read.js"></script>
   </head>
   <body>
-    <header>
-      <a class="brand" href="/">
-        <picture>
-          <source srcset="/mark-dark.svg" media="(prefers-color-scheme: dark)">
-          <img src="/mark.svg" alt="" width="22" height="22">
-        </picture>
-        Parallax
-      </a>
-      <nav>
-        <a href="/privacy" aria-current="page">Privacy</a>
+    <!--header--><a class="skip" href="#main">Skip to content</a>
+
+    <header class="top">
+      <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+      <nav id="menu" aria-label="Main" popover>
+        <a href="/docs">Docs</a>
         <a href="/support">Support</a>
-        <a href="/delete-account">Delete account</a>
+        <a href="/privacy" aria-current="page">Privacy</a>
       </nav>
-    </header>
+      <a class="pill dark github" href="https://github.com/ryan-stoffel/parallax"><span><svg class="i mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z"/></svg><span class="name">GitHub</span><span class="sr" data-counts></span><span class="tally" aria-hidden="true" hidden><span data-count="stars"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.0 1.2L14.9 8.6L22.8 9.1L16.8 14.1L18.7 21.8L12.0 17.6L5.3 21.8L7.2 14.1L1.2 9.1L9.1 8.6z"/></svg><span class="flaps"></span></span><span data-count="forks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v1.5c0 3 2 4 6 4s6-1 6-4V7M12 12.5V18" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="6" cy="4.7" r="3.3"/><circle cx="18" cy="4.7" r="3.3"/><circle cx="12" cy="19.3" r="3.3"/></svg><span class="flaps"></span></span></span></span></a>
+      <button class="pill dark menu" type="button" popovertarget="menu" aria-label="Menu"><span><i></i><i></i></span></button>
+    </header><!--/header-->
 
-    <main>
-      <h1>Privacy policy</h1>
-      <p class="meta">Effective December 27, 2026</p>
-      <p class="lead">
-        Parallax runs coding agents on your own computers and lets you reach them from the desktop app, your phone,
-        and a web browser. Your threads, prompts, code, and files stay on your computers. This page says what the
-        Parallax services do hold, and what they can't see.
-      </p>
+    <main id="main">
+      <div class="masthead">
+        <div>
+          <h1>Privacy policy</h1>
+          <p class="meta">Effective December 27, 2026</p>
+          <p class="lead">
+            Parallax runs coding agents on your own computers and lets you reach them from the desktop app, your phone,
+            and a web browser. Your threads, prompts, code, and files stay on your computers. This page says what the
+            Parallax services do hold, and what they can't see.
+          </p>
+        </div>
+        <img class="piece" src="/pieces/privacy.webp" alt="" width="640" height="640">
+      </div>
 
-      <div class="card">
+      <div class="doc">
+        <!--contents--><nav class="contents" aria-label="On this page">
+          <details>
+            <summary>On this page</summary>
+            <ul>
+              <li><a href="#who">Who runs Parallax</a></li>
+              <li><a href="#yours">What stays on your computers</a></li>
+              <li><a href="#account">Your account</a></li>
+              <li><a href="#relay">Parallax Connect</a></li>
+              <li><a href="#push">Notifications</a></li>
+              <li><a href="#phone">The phone app</a></li>
+              <li><a href="#desktop">The desktop app</a></li>
+              <li><a href="#browser">The browser client</a></li>
+              <li><a href="#other">Other services the apps contact</a></li>
+              <li><a href="#use">How we use data</a></li>
+              <li><a href="#processors">Who else handles data</a></li>
+              <li><a href="#retention">How long we keep data</a></li>
+              <li><a href="#delete">Deleting your account</a></li>
+              <li><a href="#security">Security</a></li>
+              <li><a href="#children">Children</a></li>
+              <li><a href="#rights">Your choices and rights</a></li>
+              <li><a href="#changes">Changes to this policy</a></li>
+              <li><a href="#contact">Contact</a></li>
+            </ul>
+          </details>
+        </nav><!--/contents-->
+        <article class="text">
+      <div class="card short">
         <h3>In short</h3>
         <ul>
           <li>A Parallax account holds your email address, your name, and how you sign in.</li>
@@ -436,15 +470,20 @@
         <li><strong>Open VSX</strong>, when you search for a theme in the desktop app.</li>
       </ul>
       <p>
-        This website sets no cookies and runs no analytics. Its home page runs scripts of its own, to draw and
-        animate the page and to offer the download for your system. They load only this site's own files, and collect
-        and store nothing. Cloudflare serves the website and processes each request's IP address to do so, and keeps
-        a sample of its requests as <a href="#logs">Logs</a> says.
+        This website sets no cookies and runs no analytics. Its pages run scripts of its own, to draw and animate the
+        page, to offer the download for your system, and to show how many stars and forks Parallax has on GitHub. They
+        load only from this site, and collect and store nothing. Cloudflare serves the website and processes each
+        request's IP address to do so, and keeps a sample of its requests as <a href="#logs">Logs</a> says.
       </p>
       <p>
         A download link on this website runs a small script of ours on Cloudflare. It reads what your browser says
         about its system, finds a recent nightly on GitHub, and sends your browser there. It stores nothing about
         you. GitHub then handles the download, and sees your IP address.
+      </p>
+      <p>
+        The star and fork counts come from another small script of ours on Cloudflare. It asks GitHub for them and
+        keeps the answer for a while, so your browser doesn't contact GitHub to show them. What it asks and keeps has
+        nothing about you in it.
       </p>
 
       <h2 id="use">How we use data</h2>
@@ -729,14 +768,34 @@
         Cloudflare forwards email sent there to our Gmail inbox and doesn't store the message. Google stores it
         there.
       </p>
+        </article>
+      </div>
     </main>
 
-    <footer>
-      <span>Parallax</span>
-      <a href="/privacy">Privacy</a>
-      <a href="/support">Support</a>
-      <a href="/delete-account">Delete account</a>
-      <a href="https://github.com/ryan-stoffel/parallax">GitHub</a>
-    </footer>
+    <!--footer--><footer class="end">
+      <div class="about">
+        <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+        <p>Open source under Apache 2.0.</p>
+        <p>Product names and logos belong to their owners, who don't endorse Parallax.</p>
+      </div>
+      <nav aria-label="Footer">
+        <div><h3>Get it</h3>
+          <a href="/download">Download</a>
+          <a href="https://github.com/ryan-stoffel/parallax/releases">All releases</a>
+          <a href="https://github.com/ryan-stoffel/parallax">Source</a>
+          <a href="/licenses">Licenses</a>
+        </div>
+        <div><h3>Help</h3>
+          <a href="/docs">Docs</a>
+          <a href="/support">Support</a>
+          <a href="/docs/computers/connect">Connect guide</a>
+          <a href="/docs/help/connect">Troubleshooting</a>
+        </div>
+        <div><h3>Your data</h3>
+          <a href="/privacy" aria-current="page">Privacy</a>
+          <a href="/delete-account">Delete account</a>
+        </div>
+      </nav>
+    </footer><!--/footer-->
   </body>
 </html>

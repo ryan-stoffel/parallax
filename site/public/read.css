@@ -1,0 +1,691 @@
+/* The pages made for reading: the privacy policy, support, account deletion, downloads, licenses, and
+   the 404. The home page's last scene at rest: the title is in its sky, and the text is on the ground
+   under its horizon. site.css, which every page has, comes before it. */
+:root {
+  --read: #c9ccd6;
+  --link: #a9bfff;
+}
+
+::selection {
+  background: var(--cobalt);
+  color: #fff;
+}
+
+/* The sky, up behind the header, and the horizon at its foot. */
+
+.masthead {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem clamp(2rem, 6vw, 6rem);
+  overflow: clip;
+  margin-top: -4.5rem;
+  padding: 6.5rem var(--edge) max(6.5rem, 10vw);
+  background: radial-gradient(60% 90% at 74% 62%, rgba(43, 82, 255, 0.3), transparent), linear-gradient(180deg, #000 12%, #040716 45%, #08103a);
+}
+
+/* The top of a wide ellipse, lit by shadows alone: WebKit draws a gradient this large with steps in it. */
+.masthead::after {
+  position: absolute;
+  top: calc(100% - max(3.25rem, 6.4vw));
+  left: 50%;
+  width: 220vw;
+  height: 72vw;
+  margin-left: -110vw;
+  border-radius: 50%;
+  background: #000;
+  box-shadow: 0 1.5px 1px #9db5ff inset, 0 5px 9px #1b42e8 inset, 0 12px 26px #0a1a66 inset, 0 0 5px rgba(130, 160, 255, 0.9), 0 -4px 26px rgba(54, 98, 255, 0.75), 0 -14px 90px rgba(43, 92, 255, 0.55);
+  content: "";
+}
+
+.masthead > * {
+  position: relative;
+  z-index: 1;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 5vw, 4rem);
+}
+
+.lead {
+  max-width: 38rem;
+  margin-top: 1.25rem;
+  color: #c3c9da;
+  font-size: clamp(1.0625rem, 1.4vw, 1.1875rem);
+  letter-spacing: -0.008em;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.meta {
+  margin-top: 1rem;
+  color: #aeb8d8;
+  font-size: 0.9375rem;
+}
+
+:is(.lead, .text) a {
+  color: var(--link);
+  text-decoration-color: rgba(169, 191, 255, 0.4);
+  text-underline-offset: 0.22em;
+  transition: color 0.2s, text-decoration-color 0.2s;
+}
+
+:is(.lead, .text) a:hover {
+  color: #dbe4ff;
+  text-decoration-color: currentColor;
+}
+
+/* A key of the home page's, as a picture. It hangs in the air, and goes down when it's pressed. */
+.piece {
+  width: clamp(12rem, 23vw, 19rem);
+  height: auto;
+  margin: 0 clamp(0rem, 3vw, 3rem) 0 0;
+  filter: drop-shadow(0 26px 34px rgba(0, 0, 14, 0.6));
+  animation: hang 7s ease-in-out infinite alternate;
+  transition: translate 0.5s cubic-bezier(0.2, 1.7, 0.4, 1), filter 0.4s;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.piece.wide {
+  width: clamp(16rem, 32vw, 27rem);
+  margin-right: 0;
+}
+
+.piece:hover {
+  filter: drop-shadow(0 26px 34px rgba(0, 0, 14, 0.6)) brightness(1.1);
+}
+
+.piece:active {
+  translate: 0 14px;
+  transition-duration: 0.07s;
+}
+
+@keyframes hang {
+  from {
+    transform: translateY(-5px) rotate(-1deg);
+  }
+
+  to {
+    transform: translateY(6px) rotate(1.2deg);
+  }
+}
+
+/* Text */
+
+.text {
+  color: var(--read);
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  overflow-wrap: break-word;
+}
+
+.text :is(p, ul, ol, table, pre) {
+  margin-top: 1.05rem;
+}
+
+.text h2 {
+  margin-top: 4rem;
+  color: var(--ink);
+  font-size: clamp(1.5rem, 2.4vw, 1.8125rem);
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  scroll-margin-top: 2rem;
+}
+
+.text h3 {
+  margin-top: 2.5rem;
+  color: #eceef5;
+  font-size: 1.1875rem;
+  font-weight: 580;
+  letter-spacing: -0.018em;
+  line-height: 1.35;
+  scroll-margin-top: 2rem;
+}
+
+.text :is(h2, h3) + * {
+  margin-top: 0.75rem;
+}
+
+.text h2 + h3 {
+  margin-top: 1.5rem;
+}
+
+.text > :first-child {
+  margin-top: 0;
+}
+
+.text strong {
+  color: var(--ink);
+  font-weight: 590;
+}
+
+.text code {
+  padding: 0.12em 0.4em;
+  border-radius: 6px;
+  background: rgba(150, 175, 255, 0.13);
+  color: #e3e9ff;
+  font: 0.875em var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.steps code {
+  white-space: nowrap;
+}
+
+/* A fact only Ryan can give, until it's given. README.md, TODOs before production. */
+.todo {
+  padding: 0.0625rem 0.375rem;
+  border-radius: 4px;
+  background: #5a2409;
+  color: #ffb48c;
+  font-size: 0.875em;
+  font-weight: 600;
+}
+
+/* A small light for each point. */
+.text ul > li {
+  position: relative;
+  padding-left: 1.4rem;
+}
+
+.text ul > li + li {
+  margin-top: 0.7rem;
+}
+
+.text ul > li::before {
+  position: absolute;
+  top: 0.68em;
+  left: 0.2rem;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6d8dff;
+  box-shadow: 0 0 9px 1px rgba(43, 92, 255, 0.8);
+  content: "";
+}
+
+/* Steps are numbered on keys. */
+.text ol {
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+
+.text ol > li {
+  position: relative;
+  min-height: 2rem;
+  padding: 0.1rem 0 0 3rem;
+  counter-increment: step;
+}
+
+.text ol > li + li {
+  margin-top: 0.95rem;
+}
+
+.text ol > li::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 1.875rem;
+  border-radius: 9px;
+  background: radial-gradient(80% 90% at 50% 0, rgba(130, 150, 210, 0.3), transparent), linear-gradient(180deg, #333a50, #1c2030);
+  box-shadow: 0 1px 0 rgba(214, 224, 255, 0.4) inset, 0 4px 0 #0b0d15, 0 0 0 1px rgba(160, 178, 235, 0.14), 0 7px 18px rgba(43, 92, 255, 0.28);
+  color: #eef1fb;
+  content: counter(step);
+  font: 560 0.875rem/1 var(--sans);
+}
+
+.text table {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid rgba(150, 175, 255, 0.2);
+  border-radius: 18px;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: linear-gradient(180deg, rgba(26, 30, 44, 0.7), rgba(11, 12, 18, 0.8));
+  font-size: 0.9688rem;
+  line-height: 1.6;
+}
+
+.text :is(th, td) {
+  padding: 0.95rem 1.25rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.text td {
+  border-top: 1px solid rgba(150, 175, 255, 0.12);
+}
+
+.text th {
+  padding-block: 0.7rem;
+  background: rgba(110, 146, 255, 0.09);
+  color: #aeb8d8;
+  font-size: 0.875rem;
+  font-weight: 560;
+}
+
+.text :is(th, td):first-child {
+  width: 10.5rem;
+  padding-right: 0.5rem;
+}
+
+.text td:first-child {
+  color: var(--ink);
+  font-weight: 560;
+}
+
+/* Panels: the home page's cards, with nothing to press. */
+
+.short,
+.panel,
+.card {
+  border: 1px solid rgba(110, 146, 255, 0.24);
+  border-radius: 22px;
+  background: linear-gradient(150deg, rgba(43, 92, 255, 0.17), transparent 62%), linear-gradient(180deg, rgba(26, 29, 40, 0.94), rgba(12, 13, 18, 0.96));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+}
+
+.short,
+.panel {
+  padding: clamp(1.25rem, 3vw, 1.85rem) clamp(1.15rem, 3vw, 2rem) clamp(1.4rem, 3vw, 2rem);
+}
+
+.text :is(.short, .panel, .card) > :first-child {
+  margin-top: 0;
+}
+
+.text .panel h2,
+.text.card h2 {
+  font-size: 1.375rem;
+}
+
+.panel + .panel {
+  margin-top: 1.15rem;
+}
+
+.panel.old {
+  border-color: rgba(214, 224, 255, 0.12);
+  background: rgba(20, 22, 30, 0.75);
+  font-size: 1rem;
+}
+
+.text .rows > li {
+  padding: 1.15rem 0 1.15rem 1.4rem;
+  border-top: 1px solid rgba(150, 175, 255, 0.14);
+}
+
+.text .rows > li + li {
+  margin-top: 0;
+}
+
+.text .rows > li::before {
+  top: 1.83rem;
+}
+
+/* A long page: its contents beside it. */
+
+.doc {
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 43rem);
+  align-items: start;
+  gap: clamp(2.5rem, 7vw, 7rem);
+  padding: 2rem var(--edge) 5rem;
+}
+
+.contents {
+  position: sticky;
+  top: 1.75rem;
+}
+
+.contents summary {
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.9375rem;
+  font-weight: 560;
+}
+
+.contents ul {
+  position: relative;
+  max-height: calc(100svh - 3.5rem);
+  overflow-y: auto;
+  border-left: 1px solid rgba(150, 175, 255, 0.18);
+  scrollbar-width: none;
+}
+
+.contents a {
+  display: block;
+  padding: 0.3rem 0 0.3rem 1.1rem;
+  color: #9ca1b0;
+  font-size: 0.9063rem;
+  line-height: 1.4;
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.contents a:hover {
+  color: #e6ebfb;
+}
+
+.contents a[aria-current] {
+  color: #fff;
+}
+
+.contents a:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The light. It is on the line, at the link that src/read.js marks. */
+.contents ul::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: calc(var(--long, 0px) - 0.6rem);
+  border-radius: 0 2px 2px 0;
+  background: #7f9dff;
+  box-shadow: 0 0 10px 1px var(--cobalt), 0 0 22px 4px rgba(43, 92, 255, 0.55);
+  content: "";
+  transform: translateY(calc(var(--at, 0px) + 0.3rem));
+  transition: transform 0.35s cubic-bezier(0.2, 1, 0.3, 1), height 0.35s;
+}
+
+.contents ul:not([style])::before {
+  display: none;
+}
+
+/* Always open where there is room, in a browser that can be told so. In one that can't, it still opens. */
+@media (min-width: 901px) {
+  @supports selector(::details-content) {
+    .contents summary {
+      display: none;
+    }
+
+    .contents details::details-content {
+      display: block;
+      height: auto;
+      content-visibility: visible;
+    }
+  }
+}
+
+@media (max-width: 900px) {
+  .doc {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+    padding-top: 1.25rem;
+  }
+
+  .contents {
+    position: static;
+    border: 1px solid rgba(150, 175, 255, 0.2);
+    border-radius: 18px;
+    background: rgba(20, 24, 38, 0.7);
+  }
+
+  .contents summary {
+    padding: 0.85rem 1.15rem;
+  }
+
+  .contents ul {
+    max-height: none;
+    margin: 0 1.15rem 1.1rem;
+  }
+
+  .contents a {
+    padding-block: 0.5rem;
+    font-size: 1rem;
+  }
+}
+
+/* Support */
+
+.help {
+  max-width: calc(1260px + var(--edge) * 2);
+  margin: 0 auto;
+  padding: 1.5rem var(--edge) 5rem;
+}
+
+.help > h2 {
+  font-size: 1.375rem;
+  font-weight: 560;
+  letter-spacing: -0.028em;
+}
+
+.guides {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.15rem;
+}
+
+/* These are pressed, so they are made like the keys. */
+.guide,
+.tile {
+  --rise: 5px;
+  position: relative;
+  display: block;
+  border-radius: 20px;
+  background: radial-gradient(90% 100% at 50% 0, rgba(130, 150, 210, 0.2), transparent), linear-gradient(180deg, #272c3d, #161923);
+  box-shadow: 0 1px 0 rgba(214, 224, 255, 0.34) inset, 0 0 0 1px rgba(214, 224, 255, 0.09) inset, 0 var(--rise) 0 #090b12, 0 var(--rise) 0 1px rgba(160, 178, 235, 0.2), 0 calc(var(--rise) + 16px) 34px -10px rgba(43, 92, 255, 0.42);
+  text-decoration: none;
+  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1), box-shadow 0.35s cubic-bezier(0.2, 1.5, 0.4, 1), filter 0.25s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(.guide, .tile):is(:hover, :focus-visible) {
+  --rise: 8px;
+  filter: brightness(1.18);
+  transform: translateY(-3px);
+}
+
+:is(.guide, .tile):active {
+  --rise: 1px;
+  filter: brightness(0.96);
+  transform: translateY(4px);
+  transition-duration: 0.07s;
+}
+
+:is(.guide, .tile):focus-visible {
+  border-radius: 20px;
+}
+
+.guide {
+  height: 100%;
+  padding: 1.35rem 1.4rem 1.5rem;
+}
+
+.guide strong {
+  display: block;
+  font-size: 1.125rem;
+  font-weight: 580;
+  letter-spacing: -0.02em;
+}
+
+.about-it {
+  display: block;
+  margin-top: 0.4rem;
+  color: #bcc3d6;
+  font-size: 0.9688rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.about-it::first-letter {
+  text-transform: uppercase;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.25rem;
+}
+
+.card:first-child {
+  grid-row: span 2;
+}
+
+.card:last-child {
+  grid-column: 1 / -1;
+}
+
+.card {
+  padding: clamp(1.35rem, 3vw, 1.9rem);
+  font-size: 1rem;
+}
+
+@media (min-width: 761px) {
+  .card:last-child ul {
+    columns: 2;
+    column-gap: 2.5rem;
+  }
+
+  .card:last-child li {
+    break-inside: avoid;
+  }
+}
+
+/* The one to write to. */
+.card.lit {
+  border-color: rgba(120, 155, 255, 0.5);
+  background: radial-gradient(90% 120% at 10% 0, rgba(74, 116, 255, 0.55), transparent), linear-gradient(160deg, #1a36b4, #0b1440 75%);
+  color: #dce4ff;
+}
+
+.card.lit a {
+  color: #fff;
+  font-weight: 590;
+  text-decoration-color: rgba(255, 255, 255, 0.5);
+}
+
+/* Downloads and licenses */
+
+.tiles,
+.notices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+
+.tiles > :first-child {
+  grid-column: 1 / -1;
+}
+
+.tiles + .text {
+  max-width: 43rem;
+  margin-top: 2.25rem;
+}
+
+.notices .panel {
+  margin: 0;
+}
+
+.notices .panel:last-child {
+  grid-column: 1 / -1;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 0.85rem 1.35rem 0.85rem 0.9rem;
+  font-size: 1.0625rem;
+  font-weight: 540;
+  letter-spacing: -0.012em;
+}
+
+.tile .cap {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 13px;
+  background: linear-gradient(180deg, #05070d, #0d101a);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.9) inset, 0 1px 0 rgba(214, 224, 255, 0.14);
+  color: #e6ebfb;
+  font-size: 1.4rem;
+}
+
+.tile > .i {
+  margin-left: auto;
+  color: #8fa9ff;
+  font-size: 1.2rem;
+}
+
+.notices pre {
+  max-height: 20rem;
+  overflow: auto;
+  padding: 1rem 1.1rem;
+  border-radius: 13px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #aeb4c4;
+  font: 0.8125rem/1.65 var(--mono);
+  white-space: pre-wrap;
+}
+
+/* Nothing here */
+
+.lost {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: clip;
+  min-height: min(calc(100svh - 4.5rem), 46rem);
+  margin-top: -4.5rem;
+  padding: 6.5rem 1.25rem 5rem;
+  background: radial-gradient(closest-side, rgba(43, 82, 255, 0.55), rgba(26, 48, 190, 0.22) 55%, transparent) 50% 0 / min(180%, 74rem) 40rem no-repeat;
+  text-align: center;
+}
+
+.lost .piece {
+  width: min(34rem, 100%);
+  margin: 0;
+  animation: none;
+}
+
+.lost h1 {
+  margin-top: 1.5rem;
+}
+
+@media (max-width: 760px) {
+  .masthead {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 5rem;
+    padding-bottom: 5.75rem;
+  }
+
+  .masthead .piece {
+    order: -1;
+    width: 10.5rem;
+    margin: 0 0 0 -0.6rem;
+  }
+
+  .masthead .piece.wide {
+    width: 15rem;
+  }
+
+  :is(.guides, .cards, .tiles, .notices) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card:first-child {
+    grid-row: auto;
+  }
+
+  .text :is(th, td) {
+    padding-inline: 0.95rem;
+  }
+
+  .text :is(th, td):first-child {
+    width: 6.75rem;
+  }
+}
