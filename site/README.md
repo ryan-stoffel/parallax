@@ -1,6 +1,6 @@
 # parallax.codes
 
-The home page (PLX-1931), and the public pages both app stores ask for (PLX-1648): the privacy policy, support, and how to delete an account. A Cloudflare Worker with static assets and no code of its own on the server, apart from the relay's Worker (`relay/`) and the hosted client's (`app.parallax.codes`, [0108](../docs/decisions/0108-hosted-browser-client-guest-links.md)).
+The home page (PLX-1931), and the public pages both app stores ask for (PLX-1648): the privacy policy, support, and how to delete an account. A Cloudflare Worker that serves static files, with one small script for the download links, apart from the relay's Worker (`relay/`) and the hosted client's (`app.parallax.codes`, [0108](../docs/decisions/0108-hosted-browser-client-guest-links.md)).
 
 | Path | File | Used by |
 | --- | --- | --- |
@@ -8,13 +8,15 @@ The home page (PLX-1931), and the public pages both app stores ask for (PLX-1648
 | `/privacy` | `public/privacy.html` | App Store Connect and Play Console's privacy policy URL, the phone app's About page, Clerk's sign-up page |
 | `/support` | `public/support.html` | App Store Connect's support URL, the phone app's About page |
 | `/delete-account` | `public/delete-account.html` | Play Console's account deletion URL |
+| `/download`, `/download/<system>` | `worker/`, and `public/download.html` | The home page's download buttons |
 
 - `public/` is everything the site serves. The pages are plain HTML. The store pages and the 404 share `site.css`, in the app's colors (`apps/mobile/src/theme.ts`), and run no script. The home page has `home.css` and the scripts below. No page sets a cookie or loads anything from another origin.
-- `src/` is the home page's script. `pnpm build` bundles it into `public/home.js`, which checks that the browser can draw the models, and `public/stage.js`, which holds [three.js](https://threejs.org) and the scenes. Both are committed, so a deploy needs no build. They store nothing and send nothing, and the privacy policy says so. The licenses of three.js and of what the models took from others are served as `/licenses.txt`, which the build writes.
+- `worker/` is the site's only code on Cloudflare. A link to `/download` goes by the browser's User-Agent, and one to `/download/mac`, `windows`, `windows-arm64`, `linux`, or `linux-arm64` by its name. The script finds the newest nightly on GitHub that has a file for that system, and redirects the browser there. It keeps which file that is for five minutes. It logs nothing, stores nothing about the visitor, and puts no part of a request in a URL. If GitHub gives it no nightly, it sends the browser to the releases page. To offer stable releases instead, change what `NIGHTLY` matches.
+- `src/` is the home page's script. `pnpm build` bundles it into `public/home.js`, which sets up the download buttons and checks that the browser can draw the models, and `public/stage.js`, which holds [three.js](https://threejs.org) and the scenes. Both are committed, so a deploy needs no build. They store nothing and send nothing, and the privacy policy says so. The licenses of three.js and of what the models took from others are served as `/licenses.txt`, which the build writes.
 - `public/_headers` sets every response's headers: a CSP of `default-src 'none'` that allows only the site's own scripts, stylesheets, images, font, and models, plus HSTS and the rest.
 - `wrangler.toml` is the deploy config: production at the top level and `[env.staging]`.
 - An email address goes between `<!--email_off-->` and `<!--/email_off-->`. Without them Cloudflare's Email Address Obfuscation, on by default, shows `[email protected]` and adds a script to decode it, which the CSP blocks.
-- `test/pages.test.mjs` checks that only the home page has script, that `public/`'s scripts are what `src/` builds, that `src/` uses nothing that stores or sends, that input draws a frame even with motion reduced, that the footer's keys take their code and nothing else, that no page has an inline script, handler, or style, that pages and stylesheets load only the site's own files, that every local link, model, and screen resolves, and that every email address has those comments.
+- `test/pages.test.mjs` checks that only the home page has script, that `public/`'s scripts are what `src/` builds, that `src/` uses nothing that stores or sends, that input draws a frame even with motion reduced, that the footer's keys take their code and nothing else, that no page has an inline script, handler, or style, that pages and stylesheets load only the site's own files, that the download buttons know each system, that the terminal's commands are the main README's, that every local link, model, and screen resolves, and that every email address has those comments. `test/download.test.mjs` checks the Worker's script against made-up answers from GitHub.
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -35,13 +37,15 @@ gh api -X GET search/issues -f q='repo:ryan-stoffel/parallax is:pr is:merged' --
 
 ## The home page's models
 
-Every object on the page is a model, drawn live. `art/models.py` builds most of them with Blender's Python module and writes `public/models/*.glb.gz`, and with them `studio.hdr`, a small render of the softboxes that light every scene. `shapes.py` has the shapes they are made of, and `marks.py` reads the logos from `apps/desktop/src/renderer/logos.tsx`. The laptop, the servers, and the small desktop have a script each in `art/machines/`, with their real sizes, a hinge, and named ports that the page joins cables to. No model has a maker's logo. The scripts need Python 3.13 with `bpy`, `numpy`, `Pillow`, and `fonttools`, in a virtual environment outside the repo:
+Every object on the page is a model, drawn live. `art/models.py` builds most of them with Blender's Python module and writes `public/models/*.glb.gz`, and with them `studio.hdr`, a small render of the softboxes that light every scene. `shapes.py` has the shapes they are made of, and `marks.py` reads the logos from `apps/desktop/src/renderer/logos.tsx`. The laptop, the servers, and the small desktop have a script each in `art/machines/`, with their real sizes, a hinge, and named ports that the page joins cables to. No model has a maker's logo. The Python scripts need Python 3.13 with `bpy`, `numpy`, `Pillow`, and `fonttools`, in a virtual environment outside the repo:
 
 ```sh
 python art/models.py              # all of them
 python art/models.py keys chip    # some: keys phone cards chip counter light
 python art/machines/laptop.py     # or server.py, mini.py
 ```
+
+The globe's land is `public/models/land.bin`, a list of evenly spaced points, which `node art/land.mjs <ne_110m_land.geojson>` picks from Natural Earth's public domain map. The script has the map's source, commit, and hash. The globe names no place, and its stops are nobody's real location.
 
 - `src/stage.js` draws them on one canvas that covers the screen and follows the scroll, one view per section, and only what is on screen and moving. `src/materials.js` has the surfaces, and `src/code.js` and `src/encore.js` have what typing a certain word at the footer's keys does. The other files have a scene or a few each.
 - A model loads when its section comes near. The files have no Draco or other WebAssembly compression, because the CSP allows none: the scripts round the numbers and gzip them, and `src/models.js` reads them.
@@ -51,7 +55,7 @@ python art/machines/laptop.py     # or server.py, mini.py
 
 ## The privacy policy is a description of the code
 
-`privacy.html` says what this website runs, what the relay stores, what the phone and the browser client keep, and what the desktop app sends. A change to any of those changes the page in the same pull request: `src/` (the website's scripts), `relay/src/user.ts` and `relay/src/host.ts` (what the relay stores), `relay/wrangler.toml`'s `[observability]` (production keeps no log lines), `relay/src/push.ts` (what a push carries), `apps/desktop/src/main/telemetry.ts` (usage events), the phone app's permissions in `apps/mobile/app.json`, `apps/desktop/src/renderer/hosted/` and the renderer's `localStorage` (what the browser client and the guest page keep in a browser), `daemon/src/server/remote/guest.rs` (what a guest link shows and keeps), and `web/` (what serves them).
+`privacy.html` says what this website runs, what the relay stores, what the phone and the browser client keep, and what the desktop app sends. A change to any of those changes the page in the same pull request: `src/` (the website's scripts), `worker/` (its download links), `relay/src/user.ts` and `relay/src/host.ts` (what the relay stores), `relay/wrangler.toml`'s `[observability]` (production keeps no log lines), `relay/src/push.ts` (what a push carries), `apps/desktop/src/main/telemetry.ts` (usage events), the phone app's permissions in `apps/mobile/app.json`, `apps/desktop/src/renderer/hosted/` and the renderer's `localStorage` (what the browser client and the guest page keep in a browser), `daemon/src/server/remote/guest.rs` (what a guest link shows and keeps), and `web/` (what serves them).
 
 ## TODOs before production
 
