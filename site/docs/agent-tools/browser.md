@@ -44,7 +44,9 @@ The agent's tab opens in the side panel. A label on the page says who is driving
 2. Do what you want to do, for example fill in a form with test data.
 3. Choose the button that says "Hand back to" and the agent's name.
 
-While you have the tab, the agent can't click or type in it, but it can still read the page and take screenshots. It can also go on in another tab.
+While you have the tab, the agent can't click or type in it, read the page, or take screenshots. It only sees the page's address and title, and that you have the tab. A recording holds its last picture. The agent can go on in another tab.
+
+After you hand the tab back, the agent sees the page as you left it. When it reads the page, fields for passwords, one-time codes, and payment details only show that they're filled in, but it has other ways to see what's in them.
 
 > [!WARNING]
 > Don't type anything in an agent's tab that the agent shouldn't see. That includes signing in with your own account. If the agent has to test something behind a sign-in, give it a test account that holds nothing real. For anything that needs your own account, use [your own browser](/docs/threads/browser) in the side panel. Parallax gives agents no tool that reaches it. An agent with full access can still run any command as you, so use full access only where that's acceptable.

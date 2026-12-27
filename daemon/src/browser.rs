@@ -63,6 +63,14 @@ fn archive() -> Option<(&'static str, u64, &'static str)> {
     })
 }
 
+/// Where the pinned shell is, or would be, in the tools folder `tools`.
+#[cfg(all(test, unix))]
+pub(crate) fn installed_in(tools: &Path) -> Option<PathBuf> {
+    let (platform, ..) = archive()?;
+    let folder = tools.join("chrome-headless-shell").join(platform);
+    Some(folder.join(VERSION).join("chrome-headless-shell"))
+}
+
 /// How long a caller waits on an install before it's told to try again. Agents' tool calls time
 /// out near a minute.
 const WAIT: Duration = Duration::from_secs(45);

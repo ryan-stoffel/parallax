@@ -304,7 +304,7 @@
    "openWorldHint": true,
    "readOnlyHint": false
   },
-  "description": "Inspect a page before interacting. Returns page state, semantic elements, an accessibilityTree outline with refs, console and network entries, action history, and screenshot dimensions. Pass locator=aria-ref=<ref> to target one exact element. Refresh refs after navigation, another snapshot, or human takeover. The text is capped near 20 KB; use preview_evaluate to read more. Set includeImage=true only when you need to see the page. Set save=true to write the PNG to disk and get back only the url and screenshotPath.",
+  "description": "Inspect a page before interacting. Returns page state, semantic elements, an accessibilityTree outline with refs, console and network entries, action history, and screenshot dimensions. Pass locator=aria-ref=<ref> to target one exact element. Refresh refs after navigation, another snapshot, or human takeover. Needs the same control as clicking. Password, one-time-code, and payment fields show as [filled] without their value, and as dots in the image. The text is capped near 20 KB; use preview_evaluate to read more. Set includeImage=true only when you need to see the page. Set save=true to write the PNG to disk and get back only the url and screenshotPath.",
   "inputSchema": {
    "additionalProperties": false,
    "properties": {

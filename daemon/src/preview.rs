@@ -13,7 +13,11 @@
 //! - **Watching**: each tab screencasts JPEG frames, which the app's side panel long-polls with
 //!   `preview/frame`. The user's mouse, wheel, and keys come back with `preview/input`; the first
 //!   one takes control of the tab, and the agent's actions are refused until the user hands it
-//!   back, as in T3. A hidden view pulls no frames, so the tab reads as not visible.
+//!   back, as in T3. So are its snapshots, and a recording holds its last picture, so what the
+//!   user does there stays theirs (PLX-1962). A hidden view pulls no frames, so the tab reads as
+//!   not visible.
+//! - **Secret fields**: a snapshot says that a password, one-time-code, or payment field is
+//!   filled in, never with what, and its image shows dots, even where the page shows the text.
 //! - **Targets**: a `locator` is `aria-ref=<ref>` from the latest `preview_snapshot`,
 //!   `role=<role>[name='…']`, `text=…`, or a CSS selector; `selector` is CSS. It must match one
 //!   element. Actions go through real input events at the element's center.
@@ -265,7 +269,7 @@ impl Previews {
         }
         let page = &tab.page;
         let done = match params.input {
-            PreviewInput::Control { .. } => Ok(Value::Null),
+            PreviewInput::Control { .. } => tab.feed_recording().await,
             PreviewInput::Viewport { width, height } => {
                 tab.fill(width, height).await.map(|()| Value::Null)
             }
@@ -407,15 +411,23 @@ impl Previews {
         let tab = self.tab(run, target.tab_id.as_deref()).await?;
         self.state.lock().await.current.insert(run, tab.id.clone());
         lock(&tab.live).used = Some(Instant::now());
-        // Reading never needs control; acting does.
-        let reads = matches!(tool, "preview_status" | "preview_snapshot");
-        if !reads && lock(&tab.live).human {
-            return Err(HUMAN.to_owned());
+        // Only the status, which says who has the tab, needs no control.
+        let status = tool == "preview_status";
+        if !status {
+            tab.agents_turn()?;
         }
         let _acting = tab.acting.lock().await;
+        // The user may have taken the tab while this waited for its turn.
+        if !status {
+            tab.agents_turn()?;
+        }
         let started = Timestamp::now();
-        let done = tab.act(daemon, tool, arguments).await;
-        if !reads {
+        let mut done = tab.act(daemon, tool, arguments).await;
+        // Or while it read the page, which then shows what the user is doing.
+        if matches!(tool, "preview_snapshot" | "preview_evaluate") {
+            done = tab.agents_turn().and(done);
+        }
+        if !status && tool != "preview_snapshot" {
             let mut event = json!({
                 "id": format!("a{}", started.as_millisecond()),
                 "action": tool.trim_start_matches("preview_"),
@@ -428,7 +440,7 @@ impl Previews {
             }
             push(&mut lock(&tab.live).timeline, event);
         }
-        if tool == "preview_status" {
+        if status {
             let mut status = done?.0;
             let state = self.state.lock().await;
             status["tabs"] = state
@@ -572,11 +584,13 @@ async fn add_tab(
     for method in ["Page.enable", "Runtime.enable", "Network.enable"] {
         page.call(method, json!({})).await?;
     }
-    page.call(
-        "Page.addScriptToEvaluateOnNewDocument",
-        json!({"source": crate::mcp::html::NO_WEBRTC, "runImmediately": true}),
-    )
-    .await?;
+    for source in [crate::mcp::html::NO_WEBRTC, FIELDS] {
+        page.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({"source": source, "runImmediately": true}),
+        )
+        .await?;
+    }
     page.call(
         "Page.setInterceptFileChooserDialog",
         json!({"enabled": true}),
@@ -703,6 +717,28 @@ impl Tab {
     /// Whether this is thread `run`'s tab `id`.
     fn is(&self, run: RunId, id: &str) -> bool {
         self.run == run && self.id == id
+    }
+
+    /// Refuses the agent while the user controls the tab.
+    fn agents_turn(&self) -> Result<(), String> {
+        if lock(&self.live).human {
+            return Err(HUMAN.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Gives a recording, if there is one the user isn't holding up, a frame now: a screencast
+    /// that starts over sends one even of a still page.
+    async fn feed_recording(&self) -> Result<Value, String> {
+        let feeds = {
+            let live = lock(&self.live);
+            live.recording.is_some() && !live.human
+        };
+        if !feeds {
+            return Ok(Value::Null);
+        }
+        self.page.call("Page.stopScreencast", json!({})).await?;
+        self.page.call("Page.startScreencast", screencast()).await
     }
 
     /// A file in the tab's thread's evidence folder, which this makes.
@@ -1097,8 +1133,7 @@ impl Tab {
             started: now,
         });
         // A frame now, so a still page records from the start.
-        let _ = self.page.call("Page.stopScreencast", json!({})).await;
-        let _ = self.page.call("Page.startScreencast", screencast()).await;
+        let _ = self.feed_recording().await;
         Ok(json!({"tabId": self.id, "recording": true, "startedAt": now.to_string()}))
     }
 
@@ -1159,10 +1194,15 @@ impl Tab {
     }
 
     async fn snapshot(&self, args: SnapshotArgs) -> Result<(Value, Option<String>), String> {
+        self.eval("window.__plx.mask()").await?;
         let shot = self
             .page
             .call("Page.captureScreenshot", json!({"format": "png"}))
-            .await?;
+            .await;
+        let _ = self.eval("window.__plx.unmask()").await;
+        let shot = shot?;
+        // Before a file of it is left behind.
+        self.agents_turn()?;
         let png = shot["data"].as_str().unwrap_or_default().to_owned();
         let (width, height) = lock(&self.live).viewport;
         if args.save.unwrap_or(false) {
@@ -1179,9 +1219,7 @@ impl Tab {
             let image = args.include_image.unwrap_or(false).then_some(png);
             return Ok((json!({"url": url, "screenshotPath": path}), image));
         }
-        let mut page = self
-            .eval(&format!("{HELPER}; window.__plx.snapshot()"))
-            .await?;
+        let mut page = self.eval("window.__plx.snapshot()").await?;
         {
             let live = lock(&self.live);
             let recent = |entries: &VecDeque<Value>| {
@@ -1434,10 +1472,12 @@ async fn on_frame(
     };
     let size = |name: &str| u32::try_from(size(name).unwrap_or(0)).unwrap_or(0);
     let (width, height) = (size("deviceWidth"), size("deviceHeight"));
-    let encoder = lock(live)
-        .recording
-        .as_ref()
-        .map(|r| r.encoder.session.clone());
+    let encoder = {
+        let live = lock(live);
+        // What the user does in the tab stays out of the agent's recording.
+        let recording = live.recording.as_ref().filter(|_| !live.human);
+        recording.map(|r| r.encoder.session.clone())
+    };
     if let Some(encoder) = encoder {
         browser
             .post(
@@ -1898,13 +1938,15 @@ struct WaitArgs {
 /// Loaded into the page before each action: finds elements by locator, and snapshots the page.
 const HELPER: &str = include_str!("preview/helper.js");
 
+/// Runs before a page's scripts, in every frame: remembers its password fields for [`HELPER`].
+const FIELDS: &str = include_str!("preview/fields.js");
+
 /// The recorder page's script: `frame(base64)` draws a screencast frame, and `stop()` resolves to
 /// the `WebM` in base64.
 const RECORDER: &str = include_str!("preview/recorder.js");
 
 #[cfg(test)]
 mod tests {
-
     use super::normalize_url;
 
     #[test]
@@ -1918,3 +1960,6 @@ mod tests {
         assert!(normalize_url("file:///etc/passwd").is_err());
     }
 }
+
+#[cfg(all(test, unix))]
+mod browser_tests;

@@ -77,7 +77,7 @@ There's no switch for the tools as a whole, or for one tool. **Settings > Device
 | Computer use | Turn off Accessibility for `plxd` in the Mac's settings, or answer **Deny**. See [Computer use](/docs/agent-tools/computer-use#turn-it-off). |
 | Simulators and emulators | Without Xcode and the Android SDK there's nothing to open |
 | Saved secrets | Delete them in **Settings > Secrets** |
-| Browser | Choose **Take over** to stop an agent from acting in a tab. It can still read the page |
+| Browser | Choose **Take over** to stop an agent from acting in a tab and reading its page |
 | Anything else | Say so in your message, or in the instructions file your agent reads, such as `AGENTS.md` or `CLAUDE.md` |
 
 An instruction is a request, not a lock. An agent can miss it.
