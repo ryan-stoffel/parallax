@@ -12,6 +12,6 @@ Open **Settings > Beta**. These features work but can still change. You can turn
 
 ## Projects
 
-**Projects** is off by default, unless you already have one. A Project is a group of chats with its own instructions and files, without a repository. You give it a name and instructions in [Settings > Projects](/docs/settings/projects#project-settings).
+**Projects** is off by default, unless you already have one. A Project is a group of chats with its own instructions and files, without a repository. See [Projects](/docs/orchestrators/projects). You can change its name and instructions in [Settings > Projects](/docs/settings/projects#project-settings).
 
 Repositories aren't Projects in this sense. They're always there, though the settings page **Projects** lists both.

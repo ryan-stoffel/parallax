@@ -4,7 +4,7 @@ description: Where threads work, how their branches are named, and when Parallax
 sources: [apps/desktop/src/renderer/settings/WorktreeSettings.tsx, apps/desktop/src/renderer/prefs.ts, daemon/src/agents/cleanup.rs]
 ---
 
-A worktree is a second folder of a Git repository with its own branch. Parallax gives each new thread one, so threads don't get in each other's way. See [New threads](/docs/threads/new-threads).
+A worktree is a second folder of a Git repository with its own branch. Parallax gives each new thread one, so threads don't get in each other's way. See [Worktrees and branches](/docs/git/worktrees).
 
 Open **Settings > Worktrees**.
 

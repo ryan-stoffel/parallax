@@ -6,7 +6,7 @@ sources: [apps/desktop/src/renderer/settings/DeviceSettings.tsx, apps/desktop/sr
 
 ## Devices
 
-**Settings > Devices** sets up iOS simulators and Android emulators that you and your agents can use. How agents use them is in [Agent tools](/docs/agent-tools).
+**Settings > Devices** sets up iOS simulators and Android emulators that you and your agents can use. How agents use them is in [Simulators and emulators](/docs/agent-tools/devices).
 
 | Part | What it does |
 | --- | --- |
@@ -20,7 +20,7 @@ iOS simulators need a Mac with Xcode.
 
 ## Computer use
 
-**Settings > Computer use** lets agents see and operate apps on a Mac. It needs `plxd` on macOS. Windows and Linux don't have it.
+**Settings > Computer use** lets agents see and operate apps on a Mac. It needs `plxd` on macOS. Windows and Linux don't have it. How it works is in [Computer use](/docs/agent-tools/computer-use).
 
 macOS must allow two things. Choose **Grant access**, and turn on Parallax's background service in System Settings under Privacy & Security. The page shows the name it has there.
 

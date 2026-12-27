@@ -52,4 +52,4 @@ A computer is skipped if it's offline, doesn't have the repository, can't run th
 | **Tailscale** | Gives your own Tailscale devices full access without pairing |
 | **Devices with access** | Everything that's paired, with **Make read-only** and **Revoke**. **Pair a device** shows a code. |
 
-A device that's made read-only can read threads but change nothing. What each setting means for safety is in [Security](/docs/security), and using a phone or browser in [Phone and browser](/docs/phone-and-browser).
+A device that's made read-only can read threads but change nothing. How to approve and remove devices is in [Devices and approval](/docs/computers/devices), and using a phone or browser in [Phone and browser](/docs/phone-and-browser).

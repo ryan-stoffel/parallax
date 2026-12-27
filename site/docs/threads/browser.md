@@ -1,10 +1,10 @@
 ---
 title: Browser
-description: Browse in the side panel, watch an agent's browser, and take it over.
-sources: [apps/desktop/src/renderer/Browser.tsx, apps/desktop/src/renderer/AgentBrowser.tsx, apps/desktop/src/renderer/browserSettings.ts, apps/desktop/src/main/extensions.ts, apps/desktop/src/main/downloads.ts, daemon/src/browser.rs]
+description: Use the browser in the side panel, with its toolbar, page sizes, extensions, and shortcuts.
+sources: [apps/desktop/src/renderer/Browser.tsx, apps/desktop/src/renderer/browserSettings.ts, apps/desktop/src/main/extensions.ts, apps/desktop/src/main/downloads.ts]
 ---
 
-Parallax has a browser in the side panel. You use it to look at the app you're building or to read documentation. Agents have a browser of their own, which you can watch in the same place.
+Parallax has a browser in the side panel. You use it to look at the app you're building or to read documentation. Agents don't use this browser. They have one of their own, described in [What agents do in a browser](/docs/agent-tools/browser).
 
 On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on Windows and Linux.
 
@@ -15,7 +15,7 @@ Press <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, or choose **Browser** in the
 Each thread has its own tabs, and they come back when you open the app again. Sign-ins are shared by all threads and kept apart from your other browsers.
 
 > [!NOTE]
-> Your tabs run on the computer you're sitting at. For a thread on another computer, `localhost` in your tab is this computer, not that one. An agent's tab runs on the thread's computer.
+> Your tabs run on the computer you're sitting at. For a thread on another computer, `localhost` in your tab is this computer, not that one.
 
 ### Toolbar
 
@@ -44,11 +44,7 @@ You can add Chrome extensions. Open the Chrome Web Store in a tab and choose **A
 
 ## An agent's tab
 
-When an agent browses, its tab opens in the panel and says that it's browsing. You see the page live as the agent sees it. The agent's browser runs on the thread's computer, without a window of its own.
-
-Choose **Take over** to use the page yourself, for example to sign in to a site for the agent. Clicking or typing in the page takes over too. Choose the button that says "Hand back to" and the agent's name when you're done.
-
-What an agent can do with its browser is in [Agent tools](/docs/agent-tools).
+An agent's own browser tab opens in the side panel too, and says that the agent is browsing. You can watch it and take it over. See [Watch and take over](/docs/agent-tools/browser#watch-and-take-over).
 
 ## Shortcuts
 

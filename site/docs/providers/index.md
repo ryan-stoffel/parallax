@@ -79,7 +79,7 @@ The registry is a public list of agents that speak the Agent Client Protocol. Op
 | **Models** | See below |
 | **Usage** | What it used today or this week, for Claude Code and Codex |
 
-A variable whose name has KEY, TOKEN, or SECRET in it is a secret unless you say otherwise. Secrets are kept in the computer's keychain and never shown again. A Windows computer has no keychain `plxd` can use, so it can't keep them. See [Security](/docs/security).
+A variable whose name has KEY, TOKEN, or SECRET in it is a secret unless you say otherwise. Secrets are kept in the computer's keychain and never shown again. A Windows computer has no keychain `plxd` can use, so it can't keep them. See [Secrets and credentials](/docs/security/secrets).
 
 ## Models
 

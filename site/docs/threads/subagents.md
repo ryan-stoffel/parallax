@@ -54,4 +54,4 @@ In a child thread, a strip over the message box names its parent.
 - At most eight threads that share another thread's folder run at once on a computer.
 - After 100 turns in a row that were started this way, with no message from you, these updates pause. Your next message lets them through.
 
-For work that needs many agents over a long time, use an [orchestrator](/docs/orchestrators). For the tools themselves, see [Agent tools](/docs/agent-tools).
+For work that needs many agents over a long time, use an [orchestrator](/docs/orchestrators). For threads that hand work to other threads, see [Delegation](/docs/automation/delegation).

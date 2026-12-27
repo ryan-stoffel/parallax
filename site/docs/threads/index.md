@@ -67,7 +67,7 @@ Choose a card's heading to fold it, or drag the heading to move the card. The **
 
 ### Saved actions
 
-An action is a command you save for a repository, such as its test suite. Under **Repository actions** in **Thread details**, choose **Add action** and give it a name, a command, an icon, and a shortcut if you want one. Running it opens the [terminal](/docs/terminal) under the thread and runs the command in the thread's folder. An action can also have a preview URL, which opens in the [browser](/docs/threads/browser) when you turn on **Open preview when this action runs**. Actions are saved in this app only.
+An action is a command you save for a repository, such as its test suite. It shows as a button under **Repository actions** in **Thread details** and runs in the thread's folder. See [Repository actions](/docs/git/actions).
 
 ## Titles and branch names
 

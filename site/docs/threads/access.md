@@ -19,7 +19,7 @@ The access level sets what an agent may do without asking you. It's the menu wit
 > [!WARNING]
 > With **Full access**, an agent can run any command your user account can run, in or out of the thread's folder. Use it on work you could redo, in a worktree, and on a computer where that's acceptable.
 
-A worktree keeps an agent's edits away from your checkout. It isn't a wall: a command the agent runs can still reach other files on the computer. See [Security](/docs/security).
+A worktree keeps an agent's edits away from your checkout. It isn't a wall: a command the agent runs can still reach other files on the computer. See [Sandboxes and access levels](/docs/security/sandbox).
 
 ## What each provider supports
 
@@ -59,4 +59,4 @@ An agent that starts another agent can't give it more access than it has itself.
 
 ## Orchestrators
 
-An orchestrator has its own switch, **Full access**, which its agents inherit. Agents on Cursor, Grok Build, Hermes Agent, Ollama Cloud, OpenRouter, and local models can work for an orchestrator only when it's on. See [Orchestrators](/docs/orchestrators).
+An orchestrator has its own switch, **Full access**, which its agents inherit. Agents on Cursor, Grok Build, Hermes Agent, Ollama Cloud, OpenRouter, and local models can work for an orchestrator only when it's on. See [Permissions of an orchestrator](/docs/orchestrators/permissions).

@@ -36,4 +36,4 @@ When you change the account in a thread, a new session starts there with the con
 ## What Parallax does by itself
 
 - A normal thread never changes its account by itself.
-- An [orchestrator](/docs/orchestrators) can place its agents on another account of the same provider when the first one is at its limit.
+- An [orchestrator](/docs/orchestrators/models-and-accounts) can place its agents on another account of the same provider when the first one is at its limit.

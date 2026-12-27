@@ -34,7 +34,7 @@ A script is a command for this repository, such as one that installs packages. C
 | **Agent waits for it** | The agent starts only when the script is done |
 | **When a thread settles** | Runs it when a thread is marked as done |
 
-Scripts are kept on the computer that has the repository. How they run is in [New threads](/docs/threads/new-threads).
+Scripts are kept on the computer that has the repository. How they run is in [Setup scripts](/docs/git/setup-scripts).
 
 If the repository has a `parallax.json` with scripts, they show under **From parallax.json**. They don't run until you choose **Import** and save.
 

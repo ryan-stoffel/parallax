@@ -17,7 +17,7 @@ Save an Anthropic API key, and a thread can go on when your Claude subscription 
 From then on, when a Claude Code thread fails because you're signed out or your plan's limit is reached, `plxd` starts that turn once more on the key. The transcript says so. The thread doesn't wait for the limit to reset, and the key is billed.
 
 > [!WARNING]
-> There's no separate switch for this. While a key is saved, any Claude Code thread on that computer can use it. Remove the key if you'd rather wait for the limit to reset. Agents of an [orchestrator](/docs/orchestrators) use a key only if **Allow API keys** is on for it.
+> There's no separate switch for this. While a key is saved, any Claude Code thread on that computer can use it. Remove the key if you'd rather wait for the limit to reset. Agents of an [orchestrator](/docs/orchestrators/models-and-accounts) use a key only if **Allow API keys** is on for it.
 
 The fallback covers the Claude Code that Parallax set up by itself. It doesn't cover a second Claude account, a hub, or OpenRouter. If you save several keys, `plxd` uses the oldest.
 

@@ -12,7 +12,7 @@ sources: [apps/desktop/src/renderer/settings/ScheduleSettings.tsx, apps/desktop/
 - start it at once with **Run now**
 - delete it
 
-Each line shows when it runs next and how the last run went. More is in [Automation](/docs/automation).
+Each line shows when it runs next and how the last run went. More is in [Schedules](/docs/automation/schedules) and [Webhooks](/docs/automation/webhooks).
 
 ## Secrets
 
@@ -33,6 +33,6 @@ Each line shows when it runs next and how the last run went. More is in [Automat
 
 ### Where secrets are kept
 
-A secret is kept in the keychain of the computer you picked. On Linux that needs an unlocked Secret Service, such as GNOME Keyring. A Windows computer can't save secrets yet. See [Security](/docs/security).
+A secret is kept in the keychain of the computer you picked. On Linux that needs an unlocked Secret Service, such as GNOME Keyring. A Windows computer can't save secrets yet. How agents use secrets is in [Secrets](/docs/agent-tools/secrets).
 
 A thread can also ask you for a secret while it works. You can answer that once without saving it.

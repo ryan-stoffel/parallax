@@ -75,4 +75,4 @@ Your version is in **Settings > About**. Choose it to copy it, for example for a
 
 - The update button offers nothing. Check in **Settings > About**. If it says "Parallax is up to date", there is no newer build for your system.
 - It says "Updates work only in the AppImage." This copy of the Linux app isn't running as an AppImage. Update it the way you installed it.
-- Another computer stays on an old `plxd`. It has to be connected to be updated. Open **Settings > Computers** and see [Computers](/docs/computers).
+- Another computer stays on an old `plxd`. It has to be connected to be updated. Open **Settings > Computers** and see [Updating connected computers](/docs/computers/updates).

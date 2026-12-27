@@ -10,33 +10,13 @@ Open **Settings > Orchestrators**. Choose **New orchestrators** for the defaults
 
 ## New orchestrators
 
-What the form for a new orchestrator starts with. You can change it in the form.
+What the form for a new orchestrator starts with. You can change both in the form.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Full access** | On | It and its agents run without asking. Off, they stay in **Auto**, which asks before risky commands. |
-| **Autonomy** | **Routine** | Which of its agents' questions it answers for you |
-
-Autonomy has three levels:
-
-| Level | Who answers |
-| --- | --- |
-| **Ask me** | You answer every question |
-| **Routine** | It answers what its memory or the code clearly settles, and asks you the rest |
-| **Full** | It answers everything it can justify |
+| **Full access** | On | It and its agents run without asking. Off, they stay in **Auto**, which asks before risky commands. See [Permissions](/docs/orchestrators/permissions). |
+| **Autonomy** | **Routine** | Which of its agents' questions it answers for you: none with **Ask me**, the clearly settled ones with **Routine**, or all it can justify with **Full**. See [Questions and autonomy](/docs/orchestrators/questions). |
 
 ## One orchestrator
 
-| Setting | What it does |
-| --- | --- |
-| **Name** | Its name in the sidebar |
-| **Permissions** | **Give full access** lets it and its agents run without asking. This can't be turned back. |
-| **Autonomy** | As above, for this one |
-| **Base branch** | The branch its integration branch is made from, and that its pull request goes to |
-| **Integration branch** | Where its agents' work lands. You can't change it. |
-| **Land automatically** | Its agents' work lands without waiting for your approval |
-| **Children at once** | How many of its agents run together, from 1 to 100. More wait in a queue. |
-| **Allow API keys** | Whether its agents may use a stored API key. Off unless you turn it on. |
-| **Checks** | A command that runs after each landing, for up to 30 minutes. Empty means that a merge without conflicts is enough. |
-
-The Git settings and **Checks** show only for an orchestrator with a repository.
+Each of your orchestrators has a page with its name, permissions, autonomy, base branch, landing, number of agents, API keys, and checks. Every one of these is explained, with its default, in [Settings and limits](/docs/orchestrators/settings).

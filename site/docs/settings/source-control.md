@@ -6,7 +6,7 @@ sources: [apps/desktop/src/renderer/settings/SourceControlSettings.tsx, apps/des
 
 ## Source control
 
-Parallax works with pull requests through the GitHub CLI, `gh`, on each computer. How that works is in [Git and pull requests](/docs/git).
+Parallax works with pull requests through the GitHub CLI, `gh`, on each computer. How that works is in [Connect GitHub](/docs/git/github).
 
 ### Hosting
 
@@ -39,6 +39,8 @@ If you're already signed in to `gh` on that computer, there's nothing to do.
 
 1. Choose **Set up** on the tracker's card, and follow the steps.
 2. To use more accounts of Linear or Jira, choose **Add account**.
+
+More is in [Issue trackers](/docs/git/issue-trackers).
 
 **Disconnect** removes an account from Parallax. It doesn't revoke the key at the tracker.
 

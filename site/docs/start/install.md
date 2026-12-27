@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scrip
 
 The script checks the download against its published SHA-256 checksum, puts `plxd` in `~/.parallax-plxd`, and links `~/.local/bin/parallax` to it. If something else named `parallax` is already there, it stops and leaves that alone.
 
-Start it with `parallax`. To update, run the install command again. See [Terminal](/docs/terminal).
+Start it with `parallax`. To update, run the install command again. See [Install the parallax command](/docs/terminal/install).
 
 If you installed the app, you don't need this. Turn on the command in **Settings > General > Terminal command** instead.
 

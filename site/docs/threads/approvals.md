@@ -32,7 +32,7 @@ When an agent wants to control an app on the computer, the card asks for that ap
 | **Always allow** | Allows it for every thread until you remove it in **Settings > Computer use** |
 | **Deny** | Refuses it |
 
-See [Agent tools](/docs/agent-tools).
+See [What asks you first](/docs/agent-tools#what-asks-you-first).
 
 ### Plans
 
@@ -55,7 +55,7 @@ You can fold the question to read the thread first. It stays as a line over the 
 
 ## Secrets
 
-An agent can ask for a password or token it needs for a command. A card lets you type the value or pick a saved one. The value goes to the computer's keychain and to the command, never into the conversation. This doesn't work on a Windows computer. See [Agent tools](/docs/agent-tools).
+An agent can ask for a password or token it needs for a command. A card lets you type the value, paste a `.env` file, or choose a file, and it isn't added to the conversation. Secrets you saved in **Settings > Secrets** need no card: agents use them by name without asking. Neither works on a Windows computer. See [Secrets](/docs/agent-tools/secrets).
 
 ## Requests that end without you
 

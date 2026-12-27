@@ -1,7 +1,7 @@
 ---
 title: New threads
-description: Start a thread, choose its computer and folder, pick the branch it starts from, and run setup scripts.
-sources: [apps/desktop/src/renderer/NewThread.tsx, apps/desktop/src/renderer/NewThreadPicker.tsx, apps/desktop/src/renderer/RunTargetMenu.tsx, apps/desktop/src/renderer/RefMenu.tsx, daemon/src/worktree/mod.rs, daemon/src/setup_scripts.rs, daemon/src/agents/cleanup.rs]
+description: Start a thread, and choose its computer, its folder, and the branch it starts from.
+sources: [apps/desktop/src/renderer/NewThread.tsx, apps/desktop/src/renderer/NewThreadPicker.tsx, apps/desktop/src/renderer/RunTargetMenu.tsx, apps/desktop/src/renderer/RefMenu.tsx, daemon/src/worktree/mod.rs]
 ---
 
 The New thread screen starts an agent on a task. It has a message box, and under it the computer, the folder, and the branch the thread will use.
@@ -31,7 +31,7 @@ Press <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, or pick **No repo**. The thr
 The menu under the box lists your computers under **Runs on**, each with whether it's connected.
 
 - If a computer doesn't have the repository, picking it clones the repository there. You can write your message while it clones.
-- With the Load Balancer on, Parallax picks the computer. Pick one yourself to override it, or choose **Let the Load Balancer choose** to give the choice back. See [Computers](/docs/computers).
+- With the Load Balancer on, Parallax picks the computer. Pick one yourself to override it, or choose **Let the Load Balancer choose** to give the choice back. See [Let Parallax pick the computer](/docs/computers/across-computers#let-parallax-pick-the-computer).
 
 ## Where it works
 
@@ -44,13 +44,7 @@ Use a worktree when you run more than one thread in a repository, or want to kee
 
 **Settings > Worktrees > Workspace** sets the default. **Settings > Projects** can set another default for one repository.
 
-### Worktrees
-
-A worktree is a second working folder of the same git repository. Parallax keeps them in its data folder, at `~/.parallax/worktrees/<repository>-<hash>/<id>`.
-
-- The branch is named `parallax/<name>`. You can change or empty the `parallax/` part with **Settings > Worktrees > Branch prefix**.
-- It holds committed files only. Uncommitted changes in your checkout, and files git ignores such as `.env` and `node_modules`, aren't in it. Use a [setup script](#setup-scripts) to copy or install them.
-- If a clean-up removed a thread's worktree, your next message makes it again on the same branch.
+A worktree is a second working folder of the same git repository, with its own branch. It holds committed files only: not your uncommitted changes, and not files git ignores, such as `.env` or `node_modules`. Where worktrees are kept, how branches are named, and when old ones are deleted is in [Worktrees and branches](/docs/git/worktrees).
 
 ### The branch it starts from
 
@@ -69,62 +63,10 @@ Choose the button to search every ref. In a local checkout, picking a branch che
 
 ## Setup scripts
 
-A setup script runs in each new worktree, for example to install dependencies. Scripts belong to a repository on one computer.
-
-1. Open **Settings > Projects** and pick the repository.
-2. Under **Scripts**, add a script with a name and a command.
-3. Turn on **On a new worktree**.
-
-| Option | What it does |
-| --- | --- |
-| **On a new worktree** | Runs the script when a thread gets a new worktree. One script per repository can have this. |
-| **Agent waits for it** | Holds the agent until the script ends. If the script fails, the thread fails. Without it, the agent starts at once. |
-| **When a thread settles** | Runs the script in the worktree when the thread is marked settled, for example to stop a server. The app has no button for that: an agent marks a thread settled with its [Parallax tools](/docs/agent-tools). |
-
-The script runs in your shell, in the worktree, with two more variables:
-
-| Variable | Value |
-| --- | --- |
-| `PARALLAX_PROJECT_ROOT` | Your repository's own folder |
-| `PARALLAX_WORKTREE_PATH` | The worktree |
-
-A script that copies a local environment file and installs packages looks like this:
-
-```sh
-cp "$PARALLAX_PROJECT_ROOT/.env" .env && npm ci
-```
-
-The transcript shows the script with its result. Choose it to open its terminal while it runs, or after it failed.
-
-### Scripts in the repository
-
-A repository can suggest scripts in a `parallax.json` file at its root:
-
-```json
-{
-  "scripts": [
-    {
-      "name": "Install",
-      "command": "npm ci",
-      "runOnWorktreeCreate": true,
-      "async": false
-    }
-  ]
-}
-```
-
-Parallax lists them under **From parallax.json**. Nothing in that file runs until you import and save it, because a repository's author could put any command there. The file can hold up to 50 scripts and be at most 1 MiB.
-
-## What happens to worktrees later
-
-- Deleting a thread deletes its worktree and branch.
-- When a thread's pull requests merge, Parallax removes its worktree and local branch if they hold nothing the merge didn't keep.
-- Removing worktrees by age is off by default.
-
-**Settings > Worktrees** has a switch for each. See [Worktree settings](/docs/settings/worktrees).
+A setup script runs in each new worktree, for example to install packages or copy an environment file. You add it to a repository in **Settings > Projects**. See [Setup scripts](/docs/git/setup-scripts).
 
 ## Problems
 
 - **Worktree no longer exists.** Something removed the folder. Send a message and Parallax makes it again.
-- The agent can't find a dependency or an environment file. Git doesn't have it, so the worktree doesn't. Add a setup script.
+- The agent can't find a dependency or an environment file. Git doesn't have it, so the worktree doesn't. Add a [setup script](/docs/git/setup-scripts).
 - **No computer can take this thread. Pick one.** The Load Balancer found none that is connected, set up, and allowed.

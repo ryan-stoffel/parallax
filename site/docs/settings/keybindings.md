@@ -49,4 +49,4 @@ Each changed shortcut has a reset button. **Reset all** brings every default bac
 
 ## Fixed shortcuts
 
-The **Built in** section lists keys you can't change here, such as sending a message. A repository's [saved action](/docs/threads#saved-actions) keeps its own keys, which you set on the action. Whether Enter sends a message is in [General](/docs/settings/general#preferences).
+The **Built in** section lists keys you can't change here, such as sending a message. A repository's [saved action](/docs/git/actions) keeps its own keys, which you set on the action. Whether Enter sends a message is in [General](/docs/settings/general#preferences).

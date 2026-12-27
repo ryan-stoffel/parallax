@@ -16,11 +16,11 @@ On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on W
 | View | Letter | What it shows |
 | --- | --- | --- |
 | **Browser** | <kbd>B</kbd> | Web pages in tabs. See [Browser](/docs/threads/browser). |
-| **Device** | <kbd>M</kbd> | Simulators and emulators. See [Agent tools](/docs/agent-tools). |
+| **Device** | <kbd>M</kbd> | iOS simulators and Android emulators. See [Simulators and emulators](/docs/agent-tools/devices). |
 | **Terminal** | <kbd>T</kbd> | A shell in the thread's folder. See [Terminal](/docs/terminal). |
 | **Files** | <kbd>F</kbd> | The thread's folder, with an editor. See [Files and editor](/docs/threads/files). |
 | **Diff** | <kbd>D</kbd> | What the thread changed. See [Checkpoints](/docs/threads/checkpoints#review-changes). |
-| **Pull requests** | <kbd>P</kbd> | Pull requests linked to the thread. See [Git and pull requests](/docs/git). |
+| **Pull requests** | <kbd>P</kbd> | Pull requests linked to the thread. See [Pull requests](/docs/git/pull-requests). |
 
 The letters work while the panel has the focus and lists the views.
 
