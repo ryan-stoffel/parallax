@@ -38,6 +38,15 @@ export interface Linked {
  */
 export const mergedReads = new Map<string, Linked>();
 
+/**
+ * Whether what a list shows of `linked` is final: it's merged, its checks are done, and its last
+ * read worked.
+ */
+export const settled = (linked?: Linked) =>
+  linked?.pr?.state === "merged" &&
+  !linked.error &&
+  linked.pr.checks.every((c) => c.state !== "pending");
+
 /** `pr` as read just now, kept if it's merged. */
 function keep(url: string, pr: PullRequest): Linked {
   const linked = { pr, at: new Date().toISOString() };
@@ -57,19 +66,26 @@ export async function readPr(hostId: string, runId: string, url: string): Promis
  * such as the next thread's transcript, don't wait.
  */
 const READS_AT_ONCE = 16;
-const turns = new Map<string, { free: number; waiting: (() => void)[] }>();
+const turns = new Map<string, { free: number; first: (() => void)[]; rest: (() => void)[] }>();
 
-/** Runs `read`, a row's, the open thread's, or the page's, when `hostId` has a place for it, in the order asked. */
-export async function inTurn(hostId: string, read: () => Promise<void>): Promise<void> {
-  const host = turns.get(hostId) ?? { free: READS_AT_ONCE, waiting: [] };
+/**
+ * Runs `read`, one of those, when `hostId` has a place for it, in the order asked. The open
+ * thread's go `first`, ahead of the rest.
+ */
+export async function inTurn(
+  hostId: string,
+  read: () => Promise<void>,
+  first = false,
+): Promise<void> {
+  const host = turns.get(hostId) ?? { free: READS_AT_ONCE, first: [], rest: [] };
   turns.set(hostId, host);
   if (host.free) host.free--;
-  else await new Promise<void>((go) => host.waiting.push(go));
+  else await new Promise<void>((go) => (first ? host.first : host.rest).push(go));
   try {
     await read();
   } finally {
     // The next one waiting takes its place, however the read ended.
-    const next = host.waiting.shift();
+    const next = host.first.shift() ?? host.rest.shift();
     if (next) next();
     else host.free++;
   }
@@ -138,12 +154,13 @@ export interface PullRequests {
 /**
  * Reads each of a run's linked pull requests with `pr/view`, newest first and in turn (`inTurn`),
  * again whenever the list changes or the computer reconnects, and acts on them with `pr/act`. A
- * merged one comes from `mergedReads` once any read has it; `PullRequestView` reads it again. With `diffs`, reads one's diff with
- * `pr/diff` on demand. On a plxd with `prWatch` it also reads `pr/status` and `pr/failureLog` and
- * writes `pr/write` on demand. Reads are kept by run and URL, so a late answer for another thread
- * lands under that thread. An open one is read again every `POLL_MS`, every `RUNNING_POLL_MS`
- * while its checks run, and when the window regains focus, so its checks, comments, and state
- * follow GitHub's. With `poll` false (the sidebar's rows) there's none of that.
+ * merged one comes from `mergedReads` once any read has it, until its thread opens if it isn't
+ * `settled`, and `PullRequestView` reads it again.
+ * With `diffs`, reads one's diff with `pr/diff` on demand. On a plxd with `prWatch` it also reads
+ * `pr/status` and `pr/failureLog` and writes `pr/write` on demand. Reads are kept by run and URL,
+ * so a late answer for another thread lands under that thread. An open one is read again every
+ * `POLL_MS`, every `RUNNING_POLL_MS` while its checks run, and when the window regains focus, so
+ * its checks, comments, and state follow GitHub's. With `poll` false (the sidebar's rows) there's none of that.
  */
 export function usePullRequests(
   hostId: string,
@@ -230,6 +247,13 @@ export function usePullRequests(
     },
     [hostId],
   );
+  // What a merged one was last read as here, which has the error of a failed read, or anywhere.
+  const get = (url: string): Linked | undefined => {
+    const own = read[`${runId} ${url}`];
+    return own?.pr?.state === "merged" ? own : (mergedReads.get(url) ?? own);
+  };
+  const latest = useRef(get);
+  latest.current = get;
   const key = urls.join("\n");
   // A layout effect, so an open PullRequestView's own effect finds what `waits`.
   useLayoutEffect(() => {
@@ -238,21 +262,16 @@ export function usePullRequests(
       key
         .split("\n")
         .reverse()
-        .filter((url) => !mergedReads.has(url)),
+        .filter((url) => (poll ? !settled(latest.current(url)) : !mergedReads.has(url))),
     );
     waiting.current = due;
-    for (const url of due)
-      void inTurn(hostId, async () => {
-        // By its turn, it may have been read, or the thread, its list, or the connection changed.
-        if (due.has(url)) await refresh(url);
-      });
+    // By its turn, one may have been read, or the thread, its list, or the connection changed.
+    const readDue = (url: string) => async () => {
+      if (due.has(url)) await refresh(url);
+    };
+    for (const url of due) void inTurn(hostId, readDue(url), poll);
     return () => due.clear();
-  }, [key, refresh, connectedNow, hostId]);
-  // What a merged one was last read as here, which has the error of a failed read, or anywhere.
-  const get = (url: string): Linked | undefined => {
-    const own = read[`${runId} ${url}`];
-    return own?.pr?.state === "merged" ? own : (mergedReads.get(url) ?? own);
-  };
+  }, [key, refresh, connectedNow, poll, hostId]);
   // A merged or closed one won't change much, so only the rest are polled, sooner while checks run.
   const live = urls.filter((url) => !["merged", "closed"].includes(get(url)?.pr?.state ?? ""));
   // Any check, since one failed check makes the rolled-up state failed while others still run. One
@@ -272,7 +291,7 @@ export function usePullRequests(
       for (const url of list ? list.split("\n") : []) {
         if (polling.current.has(url)) continue;
         polling.current.add(url);
-        void inTurn(hostId, () => refresh(url)).finally(() => polling.current.delete(url));
+        void inTurn(hostId, () => refresh(url), true).finally(() => polling.current.delete(url));
       }
     },
     [refresh, hostId],
@@ -288,19 +307,17 @@ export function usePullRequests(
     return () => clearInterval(timer);
   }, [slow, poll, connectedNow, readAgain]);
   // Focus reads again only the ones not read within RUNNING_POLL_MS, as of the focus.
-  const latest = useRef(read);
-  latest.current = read;
   const all = live.join("\n");
   useEffect(() => {
     if (!poll || !connectedNow) return;
     const stale = (url: string) => {
-      const at = latest.current[`${runId} ${url}`]?.at;
+      const at = latest.current(url)?.at;
       return !at || Date.now() - Date.parse(at) >= RUNNING_POLL_MS;
     };
     const focus = () => readAgain(all.split("\n").filter(stale).join("\n"));
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
-  }, [all, poll, connectedNow, readAgain, runId]);
+  }, [all, poll, connectedNow, readAgain]);
   return {
     urls,
     get,
@@ -369,8 +386,11 @@ export function PullRequestList({
 }) {
   const read = prs.urls.map((url) => prs.get(url));
   const open = read.filter((r) => r?.pr?.state === "open").length;
-  // The oldest read, since the list is only as current as it.
-  const synced = read.every((r) => r?.at) ? read.map((r) => r!.at!).sort()[0] : undefined;
+  // The oldest read, since the list is only as current as it. A settled one stays current.
+  const now = new Date().toISOString();
+  const synced = read.every((r) => r?.at)
+    ? read.map((r) => (settled(r) ? now : r!.at!)).sort()[0]
+    : undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ul aria-label={t("Pull requests")} className="min-h-0 flex-1 overflow-y-auto p-2">

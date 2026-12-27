@@ -11,6 +11,7 @@ import {
   mergedReads,
   PullRequestView,
   readPr,
+  settled,
   usePullRequests,
   type Linked,
 } from "./PullRequests";
@@ -82,7 +83,7 @@ export function PullRequestsPage({
   const [read, setRead] = useState<Readonly<Record<string, Linked>>>(() =>
     Object.fromEntries(
       entries
-        .filter((e) => mergedReads.get(e.url)?.pr?.checks.every((c) => c.state !== "pending"))
+        .filter((e) => settled(mergedReads.get(e.url)))
         .map((e) => [key(e), mergedReads.get(e.url)!]),
     ),
   );

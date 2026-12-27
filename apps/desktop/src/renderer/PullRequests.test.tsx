@@ -18,6 +18,7 @@ import {
   linkedPr,
   majorityLook,
   mergedReads,
+  PullRequestList,
   PullRequestView,
   usePullRequests,
 } from "./PullRequests";
@@ -662,6 +663,8 @@ test("the Pull requests page opens a row's PR view in place, and goes back to th
 
 const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 const mergedPr = (n: number) => prOf(n, { state: "merged" });
+/** A merged one whose checks are done, so nothing a list shows of it changes. */
+const settledPr = (n: number) => prOf(n, { state: "merged", checks: [sample.checks[0]!] });
 /** The numbers of the pull requests asked for since the last call. */
 const readSince = () => {
   const numbers = sent("pr/view").map((params) => Number(numberOf(params["url"] as string)));
@@ -686,6 +689,11 @@ const reconnect = () => {
 const Row = ({ prs }: { prs: number[] }) => (
   <p>{majorityLook(usePullRequests("local", "run-1", prs.map(url), false, false)).label}</p>
 );
+/** The open thread's pull requests, with the view of the one numbered `open`. */
+const Thread = ({ prs, open }: { prs: number[]; open?: number }) => {
+  const its = usePullRequests("local", "run-1", prs.map(url), true);
+  return open && <PullRequestView url={url(open)} prs={its} onCompose={vi.fn()} />;
+};
 const Page = ({ prs }: { prs: number[] }) => (
   <PullRequestsPage
     entries={prs.map((n) => ({ hostId: "local", runId: "r", threadTitle: "T", url: url(n) }))}
@@ -727,7 +735,7 @@ test("a sidebar row reads a merged pull request once, and the others again (PLX-
 });
 
 test("the open thread reads 16 at a time, newest first, and a merged one once (PLX-1977)", async () => {
-  read = Object.fromEntries(upTo(40).map((n) => [url(n), n > 2 ? mergedPr(n) : prOf(n)]));
+  read = Object.fromEntries(upTo(40).map((n) => [url(n), n > 2 ? settledPr(n) : prOf(n)]));
   const answers = request.getMockImplementation()!;
   const held = holdRequests();
   let prs!: ReturnType<typeof usePullRequests>;
@@ -747,10 +755,45 @@ test("the open thread reads 16 at a time, newest first, and a merged one once (P
   await render(upTo(40).map(url), (its) => ((prs = its), null));
   expect(readSince()).toEqual([2, 1]);
   expect(prs.get(url(40))?.pr?.state).toBe("merged");
-  // A failed read keeps what it had, beside the error.
+  // A failed read keeps what it had, beside the error, until a reconnect reads it again.
   delete read[url(40)];
   await act(() => prs.refresh(url(40)));
   expect(prs.get(url(40))).toMatchObject({ pr: { state: "merged" }, error: {} });
+  read[url(40)] = settledPr(40);
+  readSince();
+  reconnect();
+  await settle();
+  expect(readSince()).toEqual([40, 2, 1]);
+  expect(prs.get(url(40))?.error).toBeUndefined();
+});
+
+test("the open thread reads a merged one again while its checks run, and stays synced once they're done (PLX-1977)", async () => {
+  read = { [url(1)]: mergedPr(1) };
+  const list = () =>
+    render([url(1)], (prs) => <PullRequestList prs={prs} onOpen={vi.fn()} />).then(readSince);
+  await list();
+  read[url(1)] = settledPr(1);
+  await show(null);
+  expect(await list()).toEqual([1]);
+  vi.setSystemTime(Date.now() + 5 * 3_600_000);
+  await show(null);
+  expect(await list()).toEqual([]);
+  expect(document.body.textContent).toContain("synced just now");
+});
+
+test("the open thread's reads go ahead of the rows' still waiting (PLX-1977)", async () => {
+  const held = holdRequests();
+  await show(<Row prs={upTo(30)} />);
+  await show(
+    <>
+      <Row prs={upTo(30)} />
+      <Thread prs={[40, 41]} />
+    </>,
+  );
+  expect(readSince()).toEqual(upTo(30).slice(14).reverse());
+  for (let i = 0; i < 3; i++) await act(async () => held.shift()!());
+  expect(readSince()).toEqual([41, 40, 14]);
+  while (held.length > 0) await act(async () => held.shift()!());
 });
 
 test("a pull request opened while its read waits is read at once, and only once (PLX-1977)", async () => {
@@ -768,12 +811,8 @@ test("a pull request opened while its read waits is read at once, and only once 
   while (held.length > 0) await act(async () => held.shift()!());
   expect(readSince()).toEqual([3, 2]);
   // So is the one a thread shows when the app switches to it.
-  const Thread = ({ prs }: { prs: number[] }) => {
-    const its = usePullRequests("local", "run-1", prs.map(url), true);
-    return prs.length > 0 && <PullRequestView url={url(1)} prs={its} onCompose={vi.fn()} />;
-  };
   await show(<Thread prs={[]} />);
-  await show(<Thread prs={upTo(20)} />);
+  await show(<Thread prs={upTo(20)} open={1} />);
   expect(readSince()).toEqual([...upTo(20).slice(4).reverse(), 1]);
   while (held.length > 0) await act(async () => held.shift()!());
 });
