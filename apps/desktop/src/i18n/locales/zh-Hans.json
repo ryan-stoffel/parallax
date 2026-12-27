@@ -368,7 +368,7 @@
   "A code for another computer that's adding this one": "供另一台正在添加此电脑的电脑使用的代码",
   "A command for this repository, run from Thread details in the thread's terminal.": "此仓库的命令，从“对话详情”中在对话的终端里运行。",
   "a computer": "一台电脑",
-  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.": "离线的电脑会在恢复连接并同步后应用此更改。这不包括 SSH 密钥、Tailscale，以及在其上登录的账户，例如 Parallax、GitHub 和你的 AI 提供商。请分别终止它们。",
+  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.": "离线的电脑会在恢复连接并同步后应用此更改。这不包括 SSH 密钥、Tailscale，以及在其上登录的账户，例如 GitHub 和你的 AI 提供商。请分别终止它们。如果该设备已登录你的 Parallax 账户，它会保持登录状态。",
   "a day": "一天",
   "A DNS name or address of this computer, with a port if it isn't 7341. It must present this computer's key before anything is sent. plxd only accepts connections from private networks, so a port forward from the internet won't connect.": "此电脑的 DNS 名称或地址，如果端口不是 7341 则需附带端口。在发送任何内容之前，它必须出示此电脑的密钥。plxd 只接受来自私有网络的连接，因此从互联网进行的端口转发无法连接。",
   "a file": "一个文件",

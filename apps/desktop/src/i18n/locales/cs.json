@@ -674,7 +674,7 @@
   "A code for another computer that's adding this one": "Kód pro jiný počítač, který přidává tento",
   "A command for this repository, run from Thread details in the thread's terminal.": "Příkaz pro tento repozitář, spouštěný z Podrobností vlákna v terminálu vlákna.",
   "a computer": "počítač",
-  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.": "Počítač, který je offline, to použije, až se vrátí a synchronizuje. Netýká se klíčů SSH, Tailscale ani účtů, ke kterým je na něm přihlášeno, například Parallax, GitHub a vaši poskytovatelé AI. Ty ukončete zvlášť.",
+  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.": "Počítač, který je offline, to použije, až se vrátí a synchronizuje. Netýká se klíčů SSH, Tailscale ani účtů, ke kterým je na něm přihlášeno, například GitHub a vaši poskytovatelé AI. Ty ukončete zvlášť. Pokud je zařízení přihlášeno k vašemu účtu Parallax, zůstane přihlášené.",
   "a day": "den",
   "A DNS name or address of this computer, with a port if it isn't 7341. It must present this computer's key before anything is sent. plxd only accepts connections from private networks, so a port forward from the internet won't connect.": "DNS název nebo adresa tohoto počítače, s portem, pokud není 7341. Než se cokoli odešle, musí předložit klíč tohoto počítače. plxd přijímá spojení jen z privátních sítí, takže přesměrování portu z internetu se nepřipojí.",
   "a file": "soubor",

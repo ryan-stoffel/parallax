@@ -470,7 +470,7 @@
   "A code for another computer that's adding this one": "A code for another computer that's adding this one",
   "A command for this repository, run from Thread details in the thread's terminal.": "A command for this repository, run from Thread details in the thread's terminal.",
   "a computer": "a computer",
-  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.": "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.",
+  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.": "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.",
   "a day": "a day",
   "A DNS name or address of this computer, with a port if it isn't 7341. It must present this computer's key before anything is sent. plxd only accepts connections from private networks, so a port forward from the internet won't connect.": "A DNS name or address of this computer, with a port if it isn't 7341. It must present this computer's key before anything is sent. plxd only accepts connections from private networks, so a port forward from the internet won't connect.",
   "a file": "a file",

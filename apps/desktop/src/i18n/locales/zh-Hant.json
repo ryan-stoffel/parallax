@@ -368,7 +368,7 @@
   "A code for another computer that's adding this one": "供另一台正在新增這台電腦的電腦使用的代碼",
   "A command for this repository, run from Thread details in the thread's terminal.": "此儲存庫的指令，從對話串終端機中的「對話串詳細資訊」執行。",
   "a computer": "一台電腦",
-  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.": "離線的電腦會在恢復連線並同步後套用此變更。這不包括 SSH 金鑰、Tailscale，以及在它上面登入的帳號，例如 Parallax、GitHub 和你的 AI 供應商。請分別終止它們。",
+  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.": "離線的電腦會在恢復連線並同步後套用此變更。這不包括 SSH 金鑰、Tailscale，以及在它上面登入的帳號，例如 GitHub 和你的 AI 供應商。請分別終止它們。如果該裝置已登入你的 Parallax 帳號，它會保持登入狀態。",
   "a day": "一天",
   "A DNS name or address of this computer, with a port if it isn't 7341. It must present this computer's key before anything is sent. plxd only accepts connections from private networks, so a port forward from the internet won't connect.": "這台電腦的 DNS 名稱或位址，若連接埠不是 7341 請一併填寫。在傳送任何資料之前，它必須出示這台電腦的金鑰。plxd 只接受來自私人網路的連線，因此從網際網路進行的連接埠轉送將無法連線。",
   "a file": "一個檔案",

@@ -368,7 +368,7 @@
   "A code for another computer that's adding this one": "이 컴퓨터를 추가하는 다른 컴퓨터용 코드",
   "A command for this repository, run from Thread details in the thread's terminal.": "이 리포지토리용 명령으로, 스레드 세부 정보에서 스레드의 터미널로 실행됩니다.",
   "a computer": "컴퓨터",
-  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.": "오프라인인 컴퓨터에는 다시 연결되어 동기화된 후 적용됩니다. SSH 키, Tailscale, 그리고 그 컴퓨터에 로그인된 계정(Parallax, GitHub, AI 제공업체 등)은 포함되지 않습니다. 이는 따로 종료하세요.",
+  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.": "오프라인인 컴퓨터에는 다시 연결되어 동기화된 후 적용됩니다. SSH 키, Tailscale, 그리고 그 컴퓨터에 로그인된 계정(GitHub, AI 제공업체 등)은 포함되지 않습니다. 이는 따로 종료하세요. Parallax 계정에 로그인된 기기는 로그인된 상태로 유지됩니다.",
   "a day": "하루",
   "A DNS name or address of this computer, with a port if it isn't 7341. It must present this computer's key before anything is sent. plxd only accepts connections from private networks, so a port forward from the internet won't connect.": "이 컴퓨터의 DNS 이름 또는 주소이며, 포트가 7341이 아니면 포트도 포함합니다. 무엇이든 보내기 전에 이 컴퓨터의 키를 제시해야 합니다. plxd는 사설 네트워크의 연결만 받으므로 인터넷에서의 포트 포워딩으로는 연결되지 않습니다.",
   "a file": "파일",

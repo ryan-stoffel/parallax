@@ -86,7 +86,7 @@ export function RevokeDialog({
         )}
         <p className="text-meta text-muted-foreground">
           {t(
-            "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.",
+            "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.",
           )}
         </p>
         <div className="mt-1 flex flex-wrap justify-end gap-2">

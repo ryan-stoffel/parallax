@@ -368,7 +368,7 @@
   "A code for another computer that's adding this one": "このコンピューターを追加する別のコンピューター用のコード",
   "A command for this repository, run from Thread details in the thread's terminal.": "このリポジトリ用のコマンド。「スレッドの詳細」からスレッドのターミナルで実行します。",
   "a computer": "コンピューター",
-  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as Parallax, GitHub, and your AI providers. End those separately.": "オフラインのコンピューターには、復帰して同期したときに適用されます。SSHキー、Tailscale、およびそのコンピューターでサインインしているアカウント（Parallax、GitHub、AIプロバイダーなど）は対象外です。それらは別途終了してください。",
+  "A computer that's offline applies this once it's back and syncs. It doesn't cover SSH keys, Tailscale, or accounts signed in on it, such as GitHub and your AI providers. End those separately. If it's signed in to your Parallax account, it stays signed in.": "オフラインのコンピューターには、復帰して同期したときに適用されます。SSHキー、Tailscale、およびそのコンピューターでサインインしているアカウント（GitHub、AIプロバイダーなど）は対象外です。それらは別途終了してください。Parallaxアカウントにサインインしている場合、サインインしたままになります。",
   "a day": "1日",
   "A DNS name or address of this computer, with a port if it isn't 7341. It must present this computer's key before anything is sent. plxd only accepts connections from private networks, so a port forward from the internet won't connect.": "このコンピューターのDNS名またはアドレス。ポートが7341以外の場合はポートも指定します。何かを送信する前に、このコンピューターのキーを提示する必要があります。plxdはプライベートネットワークからの接続のみ受け付けるため、インターネットからのポートフォワードでは接続できません。",
   "a file": "ファイル",
