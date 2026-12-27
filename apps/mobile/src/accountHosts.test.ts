@@ -564,6 +564,26 @@ test("a computer removed on another device leaves this phone, until its code is 
   expect(of(known, "a").union.approvedHosts).toContain("lost");
 });
 
+test("typing a removed computer's code brings it back when no code was ever typed here before (0115)", async () => {
+  net.answers["lost"] = () => session;
+  const accounts = await load();
+  const a = { id: "a", lists: { ...none, approvedHosts: ["a"], hostRemovals: { lost: 1 } } };
+  // Another device let this phone in, so it proved nothing, and a's count isn't its own to keep.
+  await accounts.absorb([a]);
+  await accounts.setup("lost", { routes: [] }, "123456");
+  const lost = { id: "lost", lists: { ...none, approvedHosts: ["a", "lost"] } };
+  const known = await accounts.absorb([a, lost]);
+  expect(accounts.sessions).toEqual(["lost"]);
+  expect(accounts.trusts("lost")).toBe(true);
+  expect(of(known, "lost").union.hostRemovals).toEqual({ lost: 2 });
+
+  // A count too high to follow is left alone.
+  await accounts.absorb([{ id: "fake", lists: { ...none, hostRemovals: { other: 0xffffffff } } }]);
+  net.answers["other"] = () => session;
+  await accounts.setup("other", { routes: [] }, "123456");
+  expect(accounts.trusts("other")).toBe(true);
+});
+
 test("a computer paired on the LAN gives lists to every computer, and isn't named as a host", async () => {
   const accounts = await load();
   const paired = { id: "paired-abc", paired: true, lists: { ...none, approvedClients: ["k"], allowedHosts: ["tapped"] } };

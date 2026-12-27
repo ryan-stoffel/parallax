@@ -11,8 +11,10 @@ import {
   exceptOwn,
   isRemoved,
   joinRemovals,
+  onlyRemoved,
   removalsOf,
   stillListed,
+  type Removals,
 } from "../preload/hostRemovals";
 import { inOrder, isRelay, routeList, routesAhead, type RouteChoices } from "../preload/routeList";
 import { isDeviceIcon } from "./connect";
@@ -563,7 +565,8 @@ export type Trusted<T> = {
  * always trusts. A computer added with Allow alone may be a fake one the user clicked through, so
  * it gets lists but gives none: nothing it says reaches the user's other computers. Marks count
  * only from a computer that isn't marked itself, so a fake one can't demote the real ones. A
- * removed computer gives none either, whatever it says of itself, and a mark from before the last
+ * removed computer gives none either, whatever it says of itself, and only the removals it knows of
+ * still count, no returns. A mark from before the last
  * change to a computer that `own` knows of doesn't count (0115). Each `relayId` must be what the
  * connection pins, never what the computer says of itself.
  */
@@ -582,17 +585,18 @@ export function trustedLists<T extends { relayId: string; state: Lists }>(
           if (removalsOf(state.hostRemovals, id) >= removalsOf(ours, id)) allowed.add(id);
   }
   const unmarked = (each: T) => each === own || !allowed.has(each.relayId);
-  const removals = joinRemovals(
-    speaks
-      .filter(unmarked)
-      .map(({ relayId, state }) =>
-        state === own?.state ? ours : exceptOwn(state.hostRemovals, relayId),
-      ),
-  );
-  const sources = known.filter(
-    (each) => each === own || (unmarked(each) && !isRemoved(removals, each.relayId)),
-  );
-  return { sources, allowed, removals };
+  let sources = speaks.filter(unmarked);
+  let gone: Removals = {};
+  for (;;) {
+    const said = sources.map((each) =>
+      each === own ? (ours ?? {}) : exceptOwn(each.state.hostRemovals, each.relayId),
+    );
+    const removals = joinRemovals([gone, ...said]);
+    const left = sources.filter((each) => each === own || !isRemoved(removals, each.relayId));
+    if (left.length === sources.length) return { sources, allowed, removals };
+    gone = joinRemovals([gone, ...said.map(onlyRemoved)]);
+    sources = left;
+  }
 }
 
 /**

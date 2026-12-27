@@ -153,7 +153,22 @@ async fn a_removed_computers_agents_are_cut_off_until_it_is_set_up_again() {
         .unwrap();
     assert_eq!(peer_sessions(&mut client).await, 1);
 
-    // Removing the computer ends its agents' session at once.
+    // Removing the computer ends its agents' session at once. As Cut off everything does, the user
+    // also revokes that session here, which mustn't outlast the removal.
+    let listed = client
+        .call::<RemoteSessions>(RemoteSessionsParams {})
+        .await
+        .unwrap();
+    client
+        .call::<RemoteRevoke>(RemoteRevokeParams {
+            id: listed.sessions[0].id.clone(),
+        })
+        .await
+        .unwrap();
+    refused_because(
+        &ask(port, &laptop).await,
+        "its user revoked this computer's agents there",
+    );
     client
         .call::<AccessForgetHost>(AccessForgetHostParams {
             host_id: laptop.thumbprint(),

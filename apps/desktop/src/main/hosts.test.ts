@@ -1439,6 +1439,30 @@ async function showingCode(run: { afterAllow: string[]; code: number }) {
   return { local, box, plxd, allow };
 }
 
+test("Allow brings back a computer that another one removed while its code was up (0115)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const { local, plxd, allow } = await showingCode({ afterAllow: [approvedLine], code: 0 });
+    // Read since: this computer's plxd has heard of the removal.
+    const read = fake.answers.get("access/get") as (params: object, c: unknown) => unknown;
+    fake.answers.set("access/get", async (params: { after?: number }, c: unknown) => {
+      const answer = (await read(params, c)) as { result: object };
+      if (params.after !== undefined || c !== local) return answer;
+      return { result: { ...answer.result, hostRemovals: { [buildBox]: 3 } } };
+    });
+    const answer = allow();
+    await vi.advanceTimersByTimeAsync(20);
+    await expect(answer).resolves.toBeUndefined();
+    expect(plxd.merged).toContainEqual(
+      expect.objectContaining({ allowedHosts: [buildBox], hostRemovals: { [buildBox]: 4 } }),
+    );
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("a plxd restart while Allow waits leaves the fake computer restricted when plxd returns", async () => {
   vi.useFakeTimers();
   fake.answers.clear();

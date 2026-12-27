@@ -164,6 +164,12 @@ test("a removed computer stays out of what the phone copies, until it's set up a
     approvedHosts: [],
     hostRemovals: { a: 1, lost: 1 },
   });
+  // While it's removed, what it says of a third computer counts only as another removal.
+  const third = (count: number) => ({ id: "lost", lists: lists(["a", "lost"], { third: count }) });
+  const old = { id: "b", lists: lists(["a", "b", "lost"]) };
+  const knows = { id: "a", lists: lists(["a", "b"], { lost: 1, third: 1 }) };
+  expect(unionFor(old, [knows, old, third(2)]).hostRemovals).toEqual({ lost: 1, third: 1 });
+  expect(unionFor(old, [a, old, third(3)]).hostRemovals).toEqual({ lost: 1, third: 3 });
   // Counts that aren't a map are no lists at all.
   expect(asLists({ ...a.lists, hostRemovals: 3 })).toBeUndefined();
 });

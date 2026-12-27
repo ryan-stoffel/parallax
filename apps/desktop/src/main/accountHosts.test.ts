@@ -566,6 +566,14 @@ test("a removed computer gives no lists, and its own word doesn't bring it back"
   const aware = { relayId: "studio", state: lists({ hostRemovals: { lost: 1 } }) };
   const alone = { ...lost, state: lists({ hostRemovals: { lost: 2 } }) };
   expect(trustedLists([unaware, aware, alone], unaware).sources).toEqual([unaware, aware]);
+  // While it's removed, what it says of a third computer counts only as another removal.
+  const third = (count: number) => ({
+    relayId: "lost",
+    state: lists({ hostRemovals: { third: count } }),
+  });
+  const knows = { relayId: "studio", state: lists({ hostRemovals: { lost: 1, third: 1 } }) };
+  expect(trustedLists([unaware, knows, third(2)], unaware).removals).toEqual({ lost: 1, third: 1 });
+  expect(trustedLists([unaware, aware, third(3)], unaware).removals).toEqual({ lost: 1, third: 3 });
   // A count that makes no sense isn't one.
   const odd = { relayId: "studio", state: lists({ hostRemovals: { own: 2 ** 40, lost: -1 } }) };
   expect(trustedLists([own, odd], own).removals).toEqual({ lost: 1 });

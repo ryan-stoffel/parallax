@@ -107,9 +107,17 @@ impl Lists {
     fn remove_host(&mut self, id: &str) {
         let removals = self.removals(id);
         let next = removals.saturating_add(if remote::is_removed(removals) { 2 } else { 1 });
-        self.host_removals.insert(id.to_owned(), next);
+        self.count(id, next);
+    }
+
+    /// Takes `removals` as the computer `id`'s count, and forgets what these lists said of it at a
+    /// lower one. That includes a refusal of its agents here: the count refuses them while it's
+    /// removed, and setting it up again lets them back in.
+    fn count(&mut self, id: &str, removals: u32) {
+        self.host_removals.insert(id.to_owned(), removals);
         self.approved_hosts.remove(id);
         self.allowed_hosts.remove(id);
+        self.refused_peers.remove(id);
     }
 
     /// The computers that are removed now, each with its count.
@@ -130,9 +138,7 @@ impl Lists {
         self.removed_clients.extend(other.removed_clients);
         for (id, removals) in &other.host_removals {
             if *removals > self.removals(id) {
-                self.approved_hosts.remove(id);
-                self.allowed_hosts.remove(id);
-                self.host_removals.insert(id.clone(), *removals);
+                self.count(id, *removals);
             }
         }
         let counts = |id: &String| {

@@ -14,6 +14,7 @@ import {
   exceptOwn,
   isRemoved,
   joinRemovals,
+  onlyRemoved,
   removalsOf,
   stillListed,
   type Removals,
@@ -197,7 +198,7 @@ export function trustedFor<T extends Known>(
 ): { sources: T[]; removals: Record<string, number> } {
   const marked = new Set(allowed);
   const gone = new Set<string>();
-  let joined = joinRemovals([removals]);
+  let removed: Removals = {};
   const here = joinRemovals([target.lists.hostRemovals, removals]);
   const counted = ({ lists }: T, name: "approvedHosts" | "allowedHosts") =>
     (lists[name] ?? []).filter(
@@ -221,9 +222,11 @@ export function trustedFor<T extends Known>(
     const said = sources.map(({ id, lists }) =>
       id === target.id ? lists.hostRemovals : exceptOwn(lists.hostRemovals, id),
     );
-    joined = joinRemovals([joined, ...said]);
+    const joined = joinRemovals([removals, removed, ...said]);
     const left = sources.filter((each) => each !== target && !each.paired && isRemoved(joined, each.id));
     if (!left.length) return { sources, removals: joined };
+    // Those leaving still say who else is removed, but not who's back.
+    removed = joinRemovals([removed, ...said.map((each) => onlyRemoved(each ?? {}))]);
     for (const { id } of left) gone.add(id);
   }
 }

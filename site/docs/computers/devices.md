@@ -83,7 +83,7 @@ A computer can use your other computers, and your account lists it as one of the
 2. Check that **Which of your computers is it?** shows it, and choose **Cut off everything**. This revokes its key, takes the computer off your account, and stops its agents from working on your other computers. Its connections close at once.
 3. Stop any thread on your other computers that you didn't start.
 4. Open the profile menu, choose **Manage account**, and end any browser session from that computer. This signs out its browser, not the Parallax app.
-5. Look at **Devices with access** on each of your other computers. If it's still listed, revoke it there too. A computer that was off learns of the change once it's back and one of your devices connects to it.
+5. Look at **Devices with access** on each of your computers, the one you're using too. If the lost one is still listed, revoke it there. A computer that was off learns of the change once it's back and one of your devices connects to it.
 6. Remove its key from `~/.ssh/authorized_keys` on every computer it could reach with SSH.
 7. If you use Tailscale, remove the computer in Tailscale's admin console.
 8. End its sign-ins to GitHub and to your AI providers on their own sites, and replace any API keys you saved on it.

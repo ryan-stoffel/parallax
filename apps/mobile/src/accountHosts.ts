@@ -170,6 +170,11 @@ export class AccountHosts {
    * again, and it ends when the key does.
    */
   standing?: KeyStanding;
+  /**
+   * The highest counts of removals any computer gave (0115). Not proved, so they only say how high a
+   * count must be when the user adds a computer back.
+   */
+  private heard: Removals = {};
   /** The last sign-in to send a token, which the next waits for. */
   private turn: Promise<unknown> = Promise.resolve();
 
@@ -278,6 +283,7 @@ export class AccountHosts {
    * until it's listed again (0115).
    */
   async absorb<T extends Known>(known: T[]): Promise<(T & { union: Lists })[]> {
+    this.heard = joinRemovals([this.heard, ...known.map((each) => each.lists.hostRemovals)]);
     await this.takeRemovals(known);
     const removals = this.stored.removals ?? {};
     const current = (each: T, name: "approvedHosts" | "allowedHosts") =>
@@ -746,10 +752,13 @@ export class AccountHosts {
     const session = String(answer["accessToken"] ?? "");
     if (!session) throw new Error(t("That computer sent no session."));
     const { trusted, books, allowed = [], removals } = this.stored;
-    const back: Removals = how ? addedBack(removals, hostId) : {};
+    // Above every count heard, or a computer that knows of a removal would undo this (0115).
+    const heard = removalsOf(this.heard, hostId);
+    const known = heard <= MOST_HEARD ? joinRemovals([removals, { [hostId]: heard }]) : removals;
+    const back = how ? addedBack(known, hostId) : {};
     this.stored = {
       ...this.stored,
-      ...(removals && { removals: joinRemovals([removals, back]) }),
+      ...(Object.keys(back).length > 0 && { removals: joinRemovals([removals, back]) }),
       sessions: { ...this.stored.sessions, [hostId]: session },
       ...(how === "tapped" && !allowed.includes(hostId) && { allowed: [...allowed, hostId] }),
       ...(how === "typed" && !this.proved.includes(hostId) && { proved: [...this.proved, hostId] }),
@@ -882,6 +891,9 @@ export class AccountHosts {
     }
   }
 }
+
+/** The highest count worth beating: one near plxd's limit would leave none for later removals. */
+const MOST_HEARD = 0x7fffffff;
 
 // Shown with `t`.
 const NO_CODE = msg("That computer showed no code to compare. Type the code it shows.");

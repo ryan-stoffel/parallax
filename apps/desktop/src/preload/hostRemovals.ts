@@ -35,6 +35,13 @@ export function exceptOwn(removals: Removals | undefined, id: string): Removals 
   return rest;
 }
 
+/**
+ * What `removals` say is removed, without the returns: all that still counts from a computer that
+ * is itself removed, so it can't bring another one back.
+ */
+export const onlyRemoved = (removals: Removals): Removals =>
+  Object.fromEntries(Object.entries(removals).filter(([id]) => isRemoved(removals, id)));
+
 /** Those of `ids`, listed beside `theirs`, that still count once `removals` are known. */
 export const stillListed = (ids: string[], theirs: Removals | undefined, removals: Removals) =>
   ids.filter(

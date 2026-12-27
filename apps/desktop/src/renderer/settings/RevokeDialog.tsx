@@ -12,8 +12,9 @@ const deviceName = (name: string) => name.replace(/ agents$/, "");
 /**
  * Asks before Revoke, open while it's mounted. A lost computer can also use its computer key, which
  * lets its agents work on the user's other computers, and any other session it has here, so with the
- * computer picked it offers to cut all of that off in the same step (0115). `readComputers` lists
- * the account's, and `sessions` are this computer's.
+ * computer picked it offers to cut all of that off in the same step (0115). Only a name ties a
+ * session to a computer, so it says which others end, and leaves out a name another computer has.
+ * `readComputers` lists the account's, and `sessions` are this computer's.
  */
 export function RevokeDialog({
   session,
@@ -46,7 +47,9 @@ export function RevokeDialog({
   const [picked, setPicked] = useState<string>();
   const hostId = picked ?? (alike.length === 1 ? alike[0]!.hostId : "");
   const computer = others.find((c) => c.hostId === hostId);
-  const names = [deviceName(session.name), computer?.name].filter(Boolean);
+  const names = [deviceName(session.name), computer?.name].filter(
+    (n) => n && !others.some((c) => c.hostId !== hostId && c.name === n),
+  );
   const more = sessions.filter((s) => s.id !== session.id && names.includes(deviceName(s.name)));
   const revoke = (also?: RevokeAlso) => {
     dialog.current?.close();
@@ -80,8 +83,13 @@ export function RevokeDialog({
         {computer && (
           <p className="text-body text-muted-foreground">
             {t(
-              "If it's lost, choose Cut off everything. That also removes the computer from your account, stops its agents from working on your other computers, and ends its other sessions here.",
-            )}
+              "If it's lost, choose Cut off everything. That also removes the computer from your account and stops its agents from working on your other computers.",
+            )}{" "}
+            {more.length > 0 &&
+              t("It also ends these sessions here: {{names}}.", {
+                names: more.map((s) => s.name).join(", "),
+              })}{" "}
+            {t("If the list has any other entry for that computer, revoke it too.")}
           </p>
         )}
         <p className="text-meta text-muted-foreground">

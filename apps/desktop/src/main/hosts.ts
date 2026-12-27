@@ -2838,6 +2838,11 @@ async function answerCompare(hostId: string, allow: boolean): Promise<string | u
       setAccess(hostId, { step: "needsCode", error: why });
       return why;
     }
+    // A computer that removed it since the lists were last read would undo that, so this goes higher.
+    void readAccess().then(() => {
+      if (isRemoved(knownRemovals, relayId))
+        void saveRestrictions([relayId], backOnPurpose(relayId));
+    });
   }
   return new Promise((resolve) => {
     compareDone.set(hostId, resolve);
