@@ -74,7 +74,8 @@
           <li>A Parallax account holds your email address, your name, and how you sign in.</li>
           <li>
             Parallax Connect, the relay that links your devices, keeps a list of your computers, your phones' push
-            tokens, and byte counts. It carries your threads encrypted end to end and can't read them.
+            tokens, byte counts, and webhook requests your computer hasn't taken yet. It carries your threads
+            encrypted end to end and can't read them.
           </li>
           <li>
             The browser client at <code>app.parallax.codes</code> loads its code from our server on each visit, so
@@ -464,7 +465,11 @@
         it:
       </p>
       <ul>
-        <li><strong>GitHub</strong>, when the apps check for new releases and download updates.</li>
+        <li>
+          <strong>GitHub</strong>, when the apps check for new releases and download updates, when Parallax installs
+          GitHub's <code>gh</code> tool, and when it reads or changes your repositories, pull requests, and issues
+          there.
+        </li>
         <li>
           <strong>GitHub's image servers</strong>, when the apps show a pull request, for its authors' avatars.
         </li>
@@ -480,21 +485,34 @@
         </li>
         <li>
           <strong>Sites you open in the desktop app's built-in browser</strong>, as in any browser. Extensions you
-          add to it come from Google's Chrome Web Store, and signing in to Google there is between you and Google.
+          add to it come from Google's Chrome Web Store, and signing in to Google there is between you and Google,
+          except for the check described next.
         </li>
         <li>
           <strong>Google</strong>, each time the desktop app starts, and when you sign in or out of Google in its
           built-in browser, to show which Google account is signed in there. Google receives that browser's Google
           cookies.
         </li>
+        <li><strong>Sites your agents open</strong> in the browser Parallax gives them.</li>
+        <li>
+          <strong>Google's download server</strong>, for the browser your agents use, the first time one needs it and
+          when Parallax updates it.
+        </li>
+        <li>
+          <strong>Google's dictionary server</strong>, for the desktop app's spell checker, on Linux, and on Windows
+          when Windows can't check the spelling itself.
+        </li>
+        <li>
+          <strong>Sites linked in a thread</strong>, when the desktop app shows the link, for the site's icon.
+        </li>
         <li>
           <strong>The Agent Client Protocol registry</strong>, when you add a provider in the desktop app, for its
           list of agents, and <strong>the servers that host those agents' icons</strong>.
         </li>
-        <li><strong>An agent's own site</strong>, when you install that agent from the desktop app.</li>
+        <li><strong>An agent's own site</strong>, when you install or update that agent from the desktop app.</li>
         <li>
-          <strong>npm and Homebrew</strong>, to check for updates to your agents, to install or update agents and
-          helper programs, and to get the tool that counts your usage.
+          <strong>npm, Homebrew, and PyPI</strong>, to install or update agents and helper programs. Parallax also
+          asks npm and Homebrew about updates to your agents, and gets the tool that counts your usage from npm.
         </li>
         <li><strong>OpenRouter and Ollama</strong>, if you add them as providers, for their lists of models.</li>
         <li><strong>Linear and Jira</strong>, if you connect them, for your issues.</li>
@@ -574,7 +592,7 @@
           </tr>
           <tr>
             <td><a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a></td>
-            <td>Release downloads, update checks, and pull request images.</td>
+            <td>Release downloads, update checks, and your repositories, pull requests, and issues.</td>
           </tr>
         </tbody>
       </table>
@@ -592,7 +610,8 @@
           the desktop app, open Settings &gt; Computers, then choose Remove on that computer. The app won't remove
           the computer you're on, so run <code>plx connect remove</code> there. Removing a computer deletes
           everything the relay keeps for it, except that its id stays on your account's list of removed computers
-          until you delete your account.
+          until you set that computer up again, until 100 more are removed after it, or until you delete your
+          account.
         </li>
         <li>
           <strong>A push token</strong> stays until Apple or Google reports that it no longer works, until newer
@@ -782,7 +801,7 @@
         <li><strong>Visual information</strong>: your profile picture, if your account has one.</li>
         <li>
           <strong>Other personal information</strong>: whatever is in a webhook request the relay holds, with its
-          headers and body, and in email you send to our support address.
+          address, headers, and body, and in email you send to our support address.
         </li>
       </ul>
       <p>

@@ -33,15 +33,24 @@ Allow these for Parallax Connect. They use HTTPS and WebSockets on port 443.
 | Address | Used by | For |
 | --- | --- | --- |
 | `stun.cloudflare.com`, UDP port 3478 | `plxd` | Finding a computer's public address for a direct connection |
-| `github.com`, `api.github.com`, and the address GitHub sends downloads from | The apps, `plxd`, `plx`, the install scripts | Releases, updates, and pull requests |
+| `github.com`, `api.github.com`, and the address GitHub sends downloads from | The apps, `plxd`, `plx`, the install scripts | Releases, updates, the `gh` tool, and your repositories, pull requests, and issues |
 | `raw.githubusercontent.com` | Your terminal | The install scripts |
-| `registry.npmjs.org` | `npx`, `plxd` | `plx-cli`, and the packages that run Claude Code and Cursor |
+| `registry.npmjs.org` | `npx`, `npm`, `plxd` | `plx-cli`, agents and their updates, the packages that run Claude Code and Cursor, and the tool that counts your usage |
+| Homebrew's servers | `brew` | Updates to Claude Code and Codex, if Homebrew installed them |
+| PyPI | `uvx` | Agents published as Python packages |
+| An agent's own site, such as `claude.ai` or `x.ai` | A terminal, `plxd` | Installing or updating that agent |
 | `nodejs.org` | The connect scripts | Node.js, when the computer has none |
-| `storage.googleapis.com` | `plxd` | The headless browser that agents can use, the first time |
+| `storage.googleapis.com` | `plxd` | The headless browser that agents can use, the first time and when Parallax updates it |
+| Any site an agent opens | `plxd`'s headless browser | The page |
 | `us.i.posthog.com` | The desktop app | [Usage events](/docs/security/usage-events), which you can turn off |
-| `cdn.agentclientprotocol.com` | The desktop app | The list of agents, when you add a provider |
+| `cdn.agentclientprotocol.com`, and the servers that host the agents' icons | The desktop app | The list of agents, when you add a provider |
+| `openrouter.ai`, `ollama.com` | `plxd` | Lists of models, if you added them as providers |
 | `open-vsx.org`, `openvsx.eclipsecontent.org` | The desktop app | Finding and installing themes |
 | `clients2.google.com`, `chromewebstore.google.com` | The desktop app | Extensions you install in the app's browser |
+| `accounts.google.com` | The desktop app | Which Google account is signed in to the app's browser, at each start and when you sign in or out there |
+| `redirector.gvt1.com`, and the address it sends downloads from | The desktop app on Linux, and on Windows when Windows can't check the spelling itself | The spell checker's dictionary |
+| Any site you open in the app's browser | The desktop app | The page |
+| Any site linked in a thread | The desktop app | The site's icon |
 | GitHub's image servers | The desktop and phone apps | Pictures of a pull request's authors |
 | Any server that hosts an image in a pull request | The desktop and phone apps | The images in its text and comments. Whoever wrote the text chose the server, and it sees your IP address |
 | The image servers of Clerk or the service you sign in with | The apps | Your profile picture |

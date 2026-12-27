@@ -21,7 +21,7 @@ The relay carries your threads encrypted from your device to your computer. It c
 
 | For | What | How long |
 | --- | --- | --- |
-| Your account | Its id, the ids of up to 10 computers, and the ids of up to 100 you removed | Until you delete the account |
+| Your account | Its id, the ids of up to 10 computers, and the ids of up to 100 you removed | Until you delete the account. A removed computer's id goes sooner if you set it up again or remove 100 more after it |
 | Each phone | The push token Apple or Google gave the app, up to 20 | Until it stops working, newer ones replace it, or you delete the account |
 | Each computer | Its id, public key, name, account, when it last connected, and the bytes it sent on the last day it sent any | Until you remove it or delete the account |
 | Open connections | Random ids | Until each closes |
