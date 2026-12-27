@@ -41,7 +41,7 @@ Allow these for Parallax Connect. They use HTTPS and WebSockets on port 443.
 | An agent's own site, such as `claude.ai` or `x.ai` | A terminal, `plxd` | Installing or updating that agent |
 | `nodejs.org` | The connect scripts | Node.js, when the computer has none |
 | `storage.googleapis.com` | `plxd` | The headless browser that agents can use, the first time and when Parallax updates it |
-| Any site an agent opens | `plxd`'s headless browser | The page |
+| Any site an agent opens | `plxd`'s headless browser, and the desktop app | The page, and for the app, the site's icon |
 | `us.i.posthog.com` | The desktop app | [Usage events](/docs/security/usage-events), which you can turn off |
 | `cdn.agentclientprotocol.com`, and the servers that host the agents' icons | The desktop app | The list of agents, when you add a provider |
 | `openrouter.ai`, `ollama.com` | `plxd` | Lists of models, if you added them as providers |
