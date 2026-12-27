@@ -299,11 +299,6 @@ async fn chat_opens_with_recent_replies_and_pages_back_to_the_same_transcript() 
         until(&mut client, updated_to(AgentStatus::Completed)).await;
     }
 
-    let full = snapshot(&mut client, thread_id).await;
-    assert!(
-        !full.more,
-        "the whole conversation fits the original window"
-    );
     let chat = client
         .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
             chat: true,
@@ -328,7 +323,22 @@ async fn chat_opens_with_recent_replies_and_pages_back_to_the_same_transcript() 
         .unwrap();
     assert!(!older.more);
     older.events.extend(chat.events);
+    // Read last, since the final turn's checkpoint is written after the turn completes, and can come
+    // between the reads (PLX-1945).
+    let mut full = snapshot(&mut client, thread_id).await;
+    assert!(
+        !full.more,
+        "the whole conversation fits the original window"
+    );
+    let late = full
+        .events
+        .split_off(older.events.len().min(full.events.len()));
     assert_eq!(older.events, full.events);
+    assert!(
+        late.iter()
+            .all(|e| matches!(e.event, ParallaxEvent::ThreadCheckpoint { .. })),
+        "the chat misses {late:?}"
+    );
 }
 
 #[tokio::test]
