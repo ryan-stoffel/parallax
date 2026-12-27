@@ -136,6 +136,12 @@ test("the terminal's commands are the README's", () => {
   for (const command of commands) assert.ok(readme.includes(`\n${command}\n`), command);
 });
 
+test("a command that sets up another computer installs the nightly, as the site's download does", () => {
+  const commands = pages.flatMap((name) => [...read(name).replace(/<[^>]+>/g, "").matchAll(/npx plx-cli (?:connect|setup|add).{0,20}/g)].map(([command]) => command));
+  assert.ok(commands.length);
+  for (const command of commands) assert.match(command, /^npx plx-cli \w+ --channel nightly\b/);
+});
+
 test("every model and screen the page asks for is there, and no other", () => {
   const [stage, page] = [read("stage.js"), read("index.html")];
   for (const file of readdirSync(join(pub, "models"))) assert.match(stage, new RegExp(`"${file.split(".")[0]}"|/models/${file}`), file);

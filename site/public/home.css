@@ -599,6 +599,9 @@
 .three code {
   color: #e6e9f3;
   font: 0.9em var(--mono);
+}
+
+.three code span {
   white-space: nowrap;
 }
 
