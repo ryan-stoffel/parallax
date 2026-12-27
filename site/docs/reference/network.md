@@ -50,7 +50,7 @@ Allow these for Parallax Connect. They use HTTPS and WebSockets on port 443.
 | `accounts.google.com` | The desktop app | Which Google account is signed in to the app's browser, at each start and when you sign in or out there |
 | `redirector.gvt1.com`, and the address it sends downloads from | The desktop app on Linux, and on Windows when Windows can't check the spelling itself | The spell checker's dictionary |
 | Any site you open in the app's browser | The desktop app | The page |
-| Any site linked in a thread | The desktop app | The site's icon |
+| Any site linked in a thread, or in some of the documents the app shows | The desktop app | The site's icon |
 | GitHub's image servers | The desktop and phone apps | Pictures of a pull request's authors |
 | Any server that hosts an image in a pull request | The desktop and phone apps | The images in its text and comments. Whoever wrote the text chose the server, and it sees your IP address |
 | The image servers of Clerk or the service you sign in with | The apps | Your profile picture |
