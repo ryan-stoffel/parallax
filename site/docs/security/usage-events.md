@@ -23,7 +23,7 @@ Every event also has:
 - Whether you're signed in to a Parallax account.
 - An id. Signed in, it's a SHA-256 hash of your account's id. It's the same on all your devices, so events under it show one account's activity over time. Signed out, it's a random id made for the install.
 
-`tokens_used` counts more than this computer. It has the usage on every computer that the app is connected to through your account, including what you started from your phone or a terminal. The hours of all of them go under your account's id, without saying which computer they came from. Hours that couldn't be sent go later.
+`tokens_used` counts more than this computer. It has the usage on every computer that the app is connected to through your account, including what you started from your phone or a terminal. The hours of all of them go under your account's id, without saying which computer they came from. Hours that couldn't be sent go later, and so do hours from while you were signed out.
 
 No event has your name, your email address, a file path, a prompt or code. PostHog receives your IP address with the request, as any server does, and discards it. It keeps each event for a year.
 

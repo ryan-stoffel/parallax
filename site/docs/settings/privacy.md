@@ -14,7 +14,7 @@ The installed desktop app sends three kinds of usage events to PostHog, an analy
 
 - that the app is in use;
 - that you sent a prompt, and whether it started a thread;
-- if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one.
+- if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one. Hours from while you were signed out are included.
 
 They hold no prompts, code, file paths, name, or email address. Signed in, they carry a hash of your account's id, which is the same on all your devices. It's a pseudonym, not anonymous. Signed out, they carry a random id made for the install. PostHog also receives your IP address with each event, and discards it. What else each event says and how long it's kept is in [Usage events](/docs/security/usage-events).
 
@@ -38,7 +38,7 @@ These are part of what Parallax does and aren't usage events. The list isn't com
 | The ACP Registry | When you add a provider |
 | OpenRouter, Ollama Cloud | For their lists of models, if you added them |
 | Open VSX | When you look for or add a [theme](/docs/settings/appearance#add-a-theme) |
-| The browser | Sites that you or an agent open, the search engine you chose, and the Chrome Web Store for extensions. The browser that agents use without a window is downloaded from Google the first time. |
+| The browser | Sites that you or an agent open, the search engine you chose, and the Chrome Web Store for extensions. The browser that agents use without a window is downloaded from Google the first time, and again when Parallax updates it. |
 | Parallax's sign-in service and relay | Only if you sign in to a Parallax account. Signing in connects this computer to the relay, for notifications and webhooks. See [What the relay sees](/docs/security/relay) and [Undo what signing in did](/docs/computers/connect#undo-what-signing-in-did). |
 
 To delete what the browser in the side panel stored, see [Browser](/docs/settings/browser#privacy).
