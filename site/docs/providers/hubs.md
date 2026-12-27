@@ -28,7 +28,7 @@ The keys are kept in each computer's keychain, so a Windows computer can't use a
 
 ## Use it
 
-A hub adds a Claude Code and a Codex provider to each computer. The model menu shows them as another account, with the models the hub offers. You need the `claude` and `codex` programs on the computer, but no sign-in there.
+A hub adds a Claude Code and a Codex provider to each computer. The model menu shows them as another account, with the models the hub offers. You need the `claude` and `codex` programs and `curl` on the computer, but no sign-in there.
 
 Your own Claude Code and Codex settings still apply.
 

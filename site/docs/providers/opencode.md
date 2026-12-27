@@ -10,6 +10,8 @@ OpenCode is an open agent that works with many model services. Parallax runs it 
 
 You need the `opencode` program, version 1.x. **Install** installs it with npm. On macOS and Linux it goes into `~/.local`.
 
+`plxd` talks to OpenCode with `curl`, which macOS and Windows include. A small Linux server may need it installed.
+
 ## Sign in
 
 Choose **Sign in**. Parallax runs `opencode auth login` in a terminal on that computer. There you pick a model service and give its key.
