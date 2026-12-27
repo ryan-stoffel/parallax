@@ -23,7 +23,7 @@ This needs the installed app. A development build doesn't update other computers
 
 ## Update now
 
-Update all updates the app, `plxd` on each connected computer, and the agents' command-line tools, all from one window. See [Updating Parallax](/docs/start/updating) for the app itself.
+Update all updates the app, `plxd` on each connected computer, and the agents' command-line tools, all from one window. See [Updating Parallax](/docs/start/updates) for the app itself.
 
 > [!WARNING]
 > An update you start this way restarts `plxd` on the other computers straight away, which interrupts threads that are running there. The window says how many first.

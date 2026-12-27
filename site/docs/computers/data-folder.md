@@ -34,7 +34,7 @@ Settings > Storage shows how much space the threads, worktrees, logs and app dat
 
 Some folders appear only once something needs them.
 
-Two things live outside it: the copy of `plxd` that a login service or an SSH install runs, in `~/.parallax-plxd`, and the temporary files of sandboxed workers, in a folder in `/tmp` whose name starts with `parallax-`.
+Two things live outside it: the copy of `plxd` that a login service or an SSH install runs, in `~/.parallax-plxd`, and temporary files of running agents, in a folder in `/tmp` whose name starts with `parallax-`.
 
 > [!WARNING]
 > Don't open the data folder to other people or copy it to a shared place. It holds your conversations and the keys that identify this computer.

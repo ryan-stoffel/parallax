@@ -22,7 +22,6 @@ A phone or a browser can control these computers. It can't run agents itself.
 | Feature | macOS | Windows | Linux |
 | --- | --- | --- | --- |
 | Threads with every provider that runs there | Yes | Yes | Yes |
-| Sandboxed workers | Claude Code only | No | Claude Code only, with `bwrap` and `socat` |
 | API keys | In the login Keychain | No | In the Secret Service, which must be running and unlocked |
 | The headless browser agents can use | Yes | No | Yes |
 | Computer use, controlling other apps | Yes | No | No |
@@ -37,12 +36,10 @@ What matters is the system of the computer that runs the thread. A Windows lapto
 
 ### Windows
 
-- A sandboxed worker is refused, because Claude Code has no sandbox on Windows. A thread that asks you before it acts, or one with full access, runs normally. [Sandboxes and access levels](/docs/security/sandbox) explains the difference.
 - API keys can't be stored, so providers that need one can't be used on a Windows computer. Providers you sign in to work.
 
 ### Linux
 
-- Parallax's own builds of `plxd` include `bwrap` and `socat`, which the sandbox needs. Some systems block it with an AppArmor rule. The error says what to do.
 - The Secret Service comes from a program such as GNOME Keyring or KeePassXC. A server without a desktop usually has none, so API keys can't be stored there.
 - The login service needs systemd.
 
