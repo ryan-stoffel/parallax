@@ -218,6 +218,20 @@ test("work that waits to land is landed, looked at, or sent back with a note fro
   await submit();
   expect(note.isConnected).toBe(false);
 
+  // Escape closes the note, but not while it cancels an input method's composition.
+  act(() => named("Send back")[0]!.click());
+  const again = document.querySelector<HTMLInputElement>('input[aria-label="What should change"]')!;
+  const escape = (isComposing: boolean) =>
+    act(() => {
+      again.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", isComposing, bubbles: true }),
+      );
+    });
+  escape(true);
+  expect(again.isConnected).toBe(true);
+  escape(false);
+  expect(again.isConnected).toBe(false);
+
   await act(async () => named("Land")[0]!.click());
   expect(land).toHaveBeenLastCalledWith("ready", undefined);
 });

@@ -699,7 +699,8 @@ function LineForm({
         autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key !== "Escape" || !onCancel) return;
+          // Escape also cancels an input method's composition, which must not close it.
+          if (e.key !== "Escape" || e.nativeEvent.isComposing || !onCancel) return;
           e.preventDefault();
           e.stopPropagation();
           onCancel();
