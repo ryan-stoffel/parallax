@@ -1,0 +1,146 @@
+---
+title: Parallax Connect
+description: Reach your computers from anywhere with one account, and add, check, turn off and remove them.
+sources: [apps/desktop/src/renderer/settings/ParallaxConnectSettings.tsx, apps/desktop/src/renderer/ConnectWizard.tsx, apps/desktop/src/renderer/AccountPrompts.tsx, packages/plx/src/connect.mjs, packages/plx/src/cli.mjs, daemon/src/relay.rs, scripts/connect.sh, scripts/connect.ps1]
+---
+
+Parallax Connect links the computers on your Parallax account. Your phone and your other computers can then reach each one from any network, with no port to open and no VPN.
+
+It works through Parallax Relay, a server at `relay.parallax.codes`. Your computer keeps a connection open to it, and your devices meet it there. What passes through is encrypted from one end to the other, so the relay can't read your threads. [What the relay sees](/docs/security/relay) lists what it does learn. When there's a shorter way, such as your own network, devices use that instead: see [Routes](/docs/computers/routes).
+
+You need a Parallax account. See [Your account](/docs/security/accounts).
+
+## Publish this computer
+
+Publishing puts this computer on your account and lets approved devices reach it.
+
+1. Open Settings > Parallax Connect. The page appears once you're signed in.
+2. Turn on the switch beside this computer. Set up Parallax Connect opens. It also opens by itself after you sign in.
+3. Leave Publish this computer on.
+4. Decide about the two other switches. Publish agent activity sends phone notifications. Agents can work here lets agents on your other computers run commands here.
+5. Choose Continue. The next step shows your account's other computers.
+6. Choose Done.
+
+Publishing turns on two things: the connection to the relay, and [network access](/docs/computers/this-computer#network-access), which is what your devices connect to at the end of it.
+
+> [!NOTE]
+> Publishing from the app doesn't make `plxd` start when the computer does. After a restart, the computer is out of reach until you open Parallax there. [Keep plxd running](/docs/computers/keep-running) fixes that.
+
+## Add another computer
+
+Do this on the computer you're using. Both computers sign in to the same account.
+
+### With the app
+
+1. On the other computer, install Parallax, sign in, and publish it as above.
+2. On this one, open Settings > Computers, choose Add computer, then Parallax Connect.
+3. When the other computer is ready, both screens show the same 6-digit code. If all six digits match, choose Allow.
+
+You can close the window while you wait. The question comes up anywhere in the app once the computer answers.
+
+### Compare a code, or type one
+
+There are two ways to finish, and they don't give the same trust.
+
+| Way | What you do | What works afterwards |
+| --- | --- | --- |
+| Allow | Compare the code on both screens | Everything in the app, except the two things below |
+| Setup code | Type the code the new computer shows | Everything |
+
+A computer added with Allow alone can't work with your agents on other computers, and doesn't use [direct connections](/docs/computers/routes#direct-connections-over-the-internet). Its card says Added with Allow, so agents can't work with it yet. Typing the code is stronger proof, because only someone looking at the new computer could know it. To change over, remove the computer, set it up again, and type its [setup code](#the-setup-code).
+
+### In a terminal
+
+Use this for a server, or any computer where you don't want the app. It installs `plxd` alone, sets it up to start by itself, and puts the computer on your account.
+
+1. Open Settings > Computers, choose Add computer, then Parallax Connect, then In a terminal.
+2. Pick the other computer's system and copy the command. It names the device you copied it from, so allowing the code there is enough.
+3. Run it on the other computer and follow the sign-in. Over SSH, or with no display, it prints a link and a short code you can open on any device.
+4. Allow the code on this computer when both show the same six digits.
+
+Without the app's command, run one of these instead:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax
+```
+
+These run `npx plx-cli connect`. If the computer has no Node.js 20 or newer, they first download Node.js into `~/.parallax-plxd/node` and check it against the SHA-256 that nodejs.org lists.
+
+The command does this, in order: finds a release, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then shows a setup code and waits for your device.
+
+> [!WARNING]
+> Installing `plxd` replaces the one that's running, which stops any agent working on that computer.
+
+### Over SSH from a terminal
+
+To set up a computer you can already `ssh` to, and sign in on the one in front of you:
+
+```sh
+npx plx-cli connect add dev@build-box
+```
+
+The other computer needs no app and no browser. [The plx command](/docs/reference/plx) lists every option.
+
+## The setup code
+
+A new computer has a 6-digit setup code. Typing it proves you're looking at that computer's screen, which is the other way to let a device in when you can't compare codes.
+
+- To show it, choose Show setup code in Settings > Parallax Connect on that computer. In a terminal there, run `npx plx-cli connect approve`.
+- To type it, choose Type a code instead when the code question comes up, or Enter code on the computer's card.
+- A code works once, for 10 minutes. The app replaces it with a new one when it runs out.
+- A computer takes 5 typed codes an hour. After that, wait or compare codes.
+
+## Check the connection
+
+In the app, open Settings > Sharing & access and choose Check connection. In a terminal on the computer you want to check:
+
+```sh
+npx plx-cli connect status
+```
+
+It prints the account, the computer's id, whether it's connected to the relay, its routes, its approved devices, and the result of a real connection sent out and back. It exits with 1 if something is wrong. [Parallax Connect problems](/docs/help/connect) explains each message.
+
+A check counts as one of the 30 connections a computer may take each minute, so don't run it in a tight loop.
+
+## Turn it off
+
+Turn off the Parallax Connect switch in Settings > Parallax Connect, or run this on the computer:
+
+```sh
+npx plx-cli connect unlink
+```
+
+The computer leaves the relay and stays on your account's list, shown as offline. Turning it on again needs no new code. Phone notifications and webhooks stop too.
+
+This doesn't turn off Network access. Devices you approved can still connect on your own network until you turn that off as well.
+
+## Remove a computer
+
+Removing takes a computer off your account.
+
+- From another computer: open Settings > Computers, open the computer's menu, and choose Remove…. You can't remove the computer you're on this way.
+- On the computer itself: run `npx plx-cli connect remove` and sign in again when it asks.
+
+The computer stops being reachable through the relay, and your other devices drop it the next time they read your account's list. Nothing on it is deleted: its threads, files and `plxd` stay. Adding it back takes its code again, like a new computer.
+
+A computer you added another way is only forgotten by this app. Removing an SSH or paired computer changes nothing on that computer.
+
+To delete your whole account, see [Delete your account](/docs/help/delete-account).
+
+## Notices you may see
+
+| Notice | What to do |
+| --- | --- |
+| This computer was removed | Another of your computers removed this one's key. Choose Start over with a new key, then allow it again on another device |
+| This computer is read-only | One of your computers made this one read-only. Start over with a new key is the way back to full access |
+| A computer is near its daily limit | It has used 80% of its relay traffic for the day. See [Limits](/docs/computers/limits#traffic) |
+
+Starting over deletes this computer's key and its access to your account's computers. The old key can't come back.
+
+## Through a proxy
+
+`plxd` uses `HTTPS_PROXY` for the relay when it's set. It trusts your system's certificates for the relay, so a proxy that inspects HTTPS works if the system trusts it. The encryption between your devices is separate, and such a proxy can't read it. [Direct connections](/docs/computers/routes#direct-connections-over-the-internet) aren't used through a proxy.
