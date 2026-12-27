@@ -1,0 +1,13 @@
+// An init script android-build gives Gradle: it writes what pinned-tls's tests run with on the JVM to
+// PLX_JVM_TESTS, so that android-jvm-tests can run them without Gradle (PLX-1910).
+allprojects {
+  tasks.withType(Test).configureEach { test ->
+    if (test.path == ':pinned-tls:testDebugUnitTest') {
+      def to = System.getenv('PLX_JVM_TESTS')
+      test.doLast {
+        new File(to, 'classpath').text = test.classpath.files.findAll { it.exists() }.collect { it.path + '\n' }.join()
+        new File(to, 'jvm-args').text = test.allJvmArgs.collect { it + '\n' }.join()
+      }
+    }
+  }
+}
