@@ -508,7 +508,8 @@ pub(crate) async fn peer_stream(daemon: &Daemon, host_id: &str) -> Result<Duplex
             Ok(pipe(socket, None, EndSlot::default()).0)
         }
         _ => Err(PeerError::Failed(
-            "it didn't join the relay's stream, so its remote access may be off".to_owned(),
+            "it didn't answer. It may be asleep or off the network, or its remote access may be off"
+                .to_owned(),
         )),
     }
 }
