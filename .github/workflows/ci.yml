@@ -1207,16 +1207,20 @@ jobs:
             exit 1
           fi
 
-      # The same for clippy. With an `os` list, GitHub would turn Linux's own job into macOS's (PLX-1930).
-      - name: Require macOS's clippy job
+      # The same for clippy, on all five systems. macOS's row is on Linux too, so it looks like a copy
+      # of Linux's own, and with an `os` list GitHub would merge the two (PLX-1930).
+      - name: Require clippy for all five systems
         run: |
           lint=$(yq -o=json '.jobs.lint' .github/workflows/ci.yml)
           if ! jq -e '
             (.strategy.matrix | keys) == ["include"]
-            and any(.strategy.matrix.include[]; .target == "aarch64-apple-darwin")
+            and ([.strategy.matrix.include[] | [.os, .target // empty] | join(" ")] | sort) == [
+              "ubuntu-24.04", "ubuntu-24.04 aarch64-apple-darwin", "ubuntu-24.04-arm",
+              "windows-11-arm", "windows-2025"
+            ]
             and any(.steps[]; .if == null and (.run // "" | test("^scripts/ci/check-rust lint .*matrix\\.target")))
           ' <<< "$lint" > /dev/null; then
-            echo "::error file=.github/workflows/ci.yml::The lint job's matrix must hold only include, with a row for macOS's target, aarch64-apple-darwin, and the job must pass matrix.target to check-rust lint."
+            echo "::error file=.github/workflows/ci.yml::The lint job's matrix must hold only include, with one row for each of the five systems, and for macOS that's ubuntu-24.04 with the target aarch64-apple-darwin. The job must pass matrix.target to check-rust lint."
             exit 1
           fi
 
