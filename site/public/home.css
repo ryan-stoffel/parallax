@@ -1317,6 +1317,7 @@ button.pill {
 }
 
 .wire .still {
+  --x: 20%;
   --y: 10%;
 }
 

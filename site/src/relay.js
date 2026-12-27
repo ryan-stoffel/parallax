@@ -137,12 +137,13 @@ const PLANS = {
   slim: { look: [5.1, 0, -0.06], glass: 2.5, across: 2, far: 2.3, off: 1.12, phone: [0, 2.5, 1.08, 0.2], computer: [0, -2.72, 4, -0.3], relay: [0.8, 2.66], trip: 2.9, every: 3.1 },
 };
 const DEEP = 1.1;
+const SIDE = 0.2; // of the scene's width, past each side of it, for the two glows to fade out in
 
 export const relay = {
   at: "#wire",
   needs: ["phone", "server", "keys"],
   fov: 14,
-  pad: { x: 0, y: 0.1 },
+  pad: { x: SIDE, y: 0.1 },
   build(models, view) {
     const { titanium, bezel, void: dark, navy } = surface;
     const phone = make(models.phone, { titanium, bezel, void: dark, "phone-screen": screen(picture("/screens/phone-approval.avif")) });
@@ -163,6 +164,8 @@ export const relay = {
     const tube = new Group();
     const all = new Group().add(phone, computer, tube, upright(lock));
     const holder = lock.parent;
+    // First, and with no depth, so that all of both is behind the phone and the computer.
+    for (const [i, one] of [glow, warm].entries()) (one.material.transparent = one.material.depthTest = false), (one.renderOrder = i - 2);
     view.scene.add(glow, warm, all);
     const sheet = letters();
     const talk = TALK.flatMap((pair, i) => pair.map((says, up) => ({ i, up, ...message(says, up ? 0xff5a26 : 0x3f6dff, sheet) })));
@@ -219,7 +222,7 @@ export const relay = {
         const narrow = box.width < 700;
         if (narrow !== slim) (slim = narrow), (plan = PLANS[slim ? "slim" : "wide"]), pipe();
         const [wide, x, y] = plan.look;
-        frame(view.camera, new Vector3(x, y, 0), slim ? 2 : 6, wide);
+        frame(view.camera, new Vector3(x, y, 0), slim ? 2 : 6, wide * (1 + SIDE * 2));
         const [px, py, ps, pt] = plan.phone;
         phone.position.set(px, py, -1), phone.scale.setScalar(ps), phone.rotation.set(-0.04, pt, slim ? 0 : -0.03);
         const [cx, cy, cs, ct] = plan.computer;
@@ -228,7 +231,7 @@ export const relay = {
         holder.rotation.x = -0.12;
         holder.scale.setScalar(slim ? 0.62 : 0.95);
         glow.scale.set(slim ? 7 : 6.4, slim ? 6 : 6, 1), glow.position.set(px + (slim ? 0 : 0.6), py, -2.5);
-        warm.scale.set(slim ? 7 : 6.4, slim ? 5 : 5.4, 1), warm.position.set(cx + (slim ? 0 : 0.2), slim ? cy : -0.4, -3);
+        warm.scale.set(slim ? 7 : 6.4, slim ? 5 : 5.2, 1), warm.position.set(cx + (slim ? 0 : 0.2), slim ? cy : -0.4, -3);
         // Held still: one leaving, one there, and one sealed on each side of the relay.
         if (still) [0, 1, 0.68, 0.7].forEach((t, i) => put(talk[i], t, 900)), talk.slice(4).forEach((one) => put(one, 0, 900, 0));
       },

@@ -13,7 +13,7 @@ const COLORS = {
   codex: [0.045, 0.2, 0.86],
   cursor: [0.045, 0.05, 0.068],
   grok: [0.25, 0.12, 0.52],
-  ollama: [0.36, 0.4, 0.47],
+  ollama: [0.3, 0.335, 0.4],
 };
 
 /** The strip of a card that is printed: its text in red, with green where it is the smaller line, and in blue the shadow its logo casts. */
@@ -109,7 +109,11 @@ const card = (color, seed) =>
         vec3 ink = texture2D(map, clamp(at, 0., 1.)).rgb * step(.9, face.z);
         ink.r = smoothstep(.22, 1., ink.r); // as thin as the page would draw it
         lit *= 1. - .24 * ink.b;
-        lit = mix(lit, mix(vec3(.98), vec3(.835, .85, .90), ink.g), ink.r);
+        // Under the words the metal gets no brighter than they can be read on, 4.5 to 1 for the small ones.
+        float bright = dot(pow(clamp(lit, 0., 1.), vec3(2.2)), vec3(.2126, .7152, .0722));
+        float words = smoothstep(66., 104., g.y) * smoothstep(196., 150., g.y);
+        lit *= mix(1., pow(min(1., .155 / max(bright, .001)), .4545), words);
+        lit = mix(lit, mix(vec3(.98), vec3(.94, .95, .98), ink.g), ink.r);
 
         // A bright silver bevel that catches the light on the side that faces it.
         vec2 p = g - size * .5, q = abs(p) - size * .5 + 16.;
