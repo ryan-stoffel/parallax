@@ -3,7 +3,7 @@ import { BufferAttribute, BufferGeometry, Color, CubicBezierCurve3, Curve, Group
 import { glaze, LAPTOP } from "./desk.js";
 import { adding, drawn, EMBER, glare, halo, light, LIT, machined, OPEN, ORANGE, screen, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
-import { clamp, Follow, frame, Lean, mix, onPage, page, passed, picture, pixels, smooth, still, upright } from "./shared.js";
+import { clamp, Follow, frame, held, Lean, mix, onPage, page, passed, picture, pixels, smooth, still, upright } from "./shared.js";
 
 /** A phone or a lid with its screen lit and glass over it. */
 function lit(parts, name, map, gloss, more) {
@@ -113,6 +113,7 @@ export const phones = {
       push.held = { x, y };
     }, { passive: true });
     for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => (push.held = null));
+    const hold = held(view.element);
     let wide = 1, drift = 0, slim = false, down = 0, left = 0;
     return {
       layout(box, area) {
@@ -135,7 +136,7 @@ export const phones = {
         if (at > 0.2) seen.goal = 1;
         lean.step(box, step), seen.step(step);
         if (!push.held) push.at += push.speed * step, (push.speed *= Math.exp(-2.6 * step));
-        if (!still && seen.goal) drift += step;
+        if (!still && seen.goal && !hold.on) drift += step;
         const scrolled = still ? 0 : (at - 0.5) * box.height * 0.36;
         const away = 1 - seen.value;
         for (const lane of lanes) {

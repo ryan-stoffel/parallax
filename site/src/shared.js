@@ -70,6 +70,16 @@ export class Lean {
 /** How far `box` has come up the screen: 0 as its top comes in at the bottom, 1 as its bottom leaves at the top. */
 export const passed = (box) => (scrollY + innerHeight - box.y) / (innerHeight + box.height);
 
+/** How much of `box` is on the screen, as a share of what could be. */
+export const inView = (box) => clamp((Math.min(box.y + box.height, scrollY + innerHeight) - Math.max(box.y, scrollY)) / Math.min(box.height, innerHeight));
+
+/** Something that moves by itself, which a tap holds and the next lets go: a finger has no other way to stop it. */
+export function held(element) {
+  const state = { on: false };
+  element.addEventListener("click", (event) => event.pointerType === "touch" && (state.on = !state.on));
+  return state;
+}
+
 const pictures = new TextureLoader();
 export const picture = (path) => pictures.load(path, () => (page.dirty = true));
 

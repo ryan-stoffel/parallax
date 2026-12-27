@@ -2,7 +2,7 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshPhysicalMaterial, Vector2 } from "three";
 import { braid, glare, halo, light, machined, ORANGE, screen, shade, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
-import { clamp, Follow, Lean, mix, onPage, passed, picture, pixels, pointer, smooth, Spring, still } from "./shared.js";
+import { clamp, Follow, held, inView, Lean, mix, onPage, picture, pixels, smooth, Spring, still } from "./shared.js";
 import { hero } from "./keys.js";
 
 const COUNT = 180; // points along the cable
@@ -272,12 +272,12 @@ export function glaze(lid, power) {
 
 /** What the laptop and the phone show, and for how many seconds. Then round again. */
 const SHOWS = [
-  ["laptop-orchestrator", "phone-threads", 8],
-  ["laptop-tested", "phone-thread", 5],
-  ["laptop-reviewed", "phone-approval", 5],
-  ["laptop-merged", "phone-inbox", 5],
+  ["laptop-orchestrator", "phone-threads", 5],
+  ["laptop-tested", "phone-thread", 4],
+  ["laptop-reviewed", "phone-approval", 4],
+  ["laptop-merged", "phone-inbox", 4],
 ];
-const SAYS = "A laptop and a phone. The laptop goes through four screens: an orchestrator thread called Launch week that asks where the total should go on a phone, then a thread called Composer Model Mentions as its agents report their tests, as a review finds two blockers, and as it's told to merge when ready. The phone shows its own list, a thread, an approval, and what needs an answer. They hold still while this has focus.";
+const SAYS = "A laptop and a phone. The laptop goes through four screens: an orchestrator thread called Launch week that asks where the total should go on a phone, then a thread called Composer Model Mentions as its agents report their tests, as a review finds two blockers, and as it's told to merge when ready. The phone shows its own list, a thread, an approval, and what needs an answer. They hold still while this has keyboard focus.";
 
 export const desk = {
   at: "#devices",
@@ -303,18 +303,15 @@ export const desk = {
     const all = new Group().add(laptop, phone, under);
     view.scene.add(all);
 
-    // They change by themselves, only on screen, and not while the reader is on the laptop.
+    // They change by themselves while they can be seen, wherever a mouse is. Keyboard focus holds them,
+    // and so does a tap, until the next.
     let at = 0, left = SHOWS[0][2];
     const { element } = view;
+    const hold = held(element);
     if (!still) {
       element.tabIndex = 0;
       element.setAttribute("aria-label", SAYS);
     }
-    const onLaptop = () => {
-      const x = (pointer.x - view.box.x) / view.box.width;
-      const y = (pointer.y - view.box.y) / view.box.height;
-      return (pointer.near && x > 0.12 && x < 0.95 && y > 0 && y < 1) || element.matches(":focus-visible");
-    };
 
     const lean = new Lean();
     const lit = new Follow(0, 3);
@@ -343,10 +340,9 @@ export const desk = {
       update({ step, seconds }) {
         lit.goal = desk.lit || seconds < 0 ? 1 : 0.35;
         const next = SHOWS[(at + 1) % SHOWS.length];
-        const here = passed(view.box);
-        if (!still && here > 0.25 && here < 0.85 && !onLaptop()) {
+        if (!still && inView(view.box) > 0.4 && !hold.on && !element.matches(":focus-visible")) {
           left -= step;
-          const loaded = left < 4 && [face.ready(next[0]), small.ready(next[1])].every(Boolean);
+          const loaded = left < 3 && [face.ready(next[0]), small.ready(next[1])].every(Boolean);
           if (left <= 0 && loaded) {
             at = (at + 1) % SHOWS.length;
             left = next[2];
