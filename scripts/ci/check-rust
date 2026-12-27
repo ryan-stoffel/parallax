@@ -3,13 +3,15 @@
 # and with no argument it does both. CI runs each half in its own job (PLX-1814). On macOS the tests
 # are in two jobs, so that each compiles plxd once (PLX-1816): `check-rust lib` runs the libraries'
 # unit tests, and `check-rust rest` all the others. More arguments go to `cargo test`.
+# `check-rust lint <target>` runs clippy for another OS than this one, as CI does for macOS on Linux
+# (PLX-1930). It needs `rustup target add <target>` first.
 set -eu
 
 cd "$(dirname "$0")/../.."
 half=${1:-}
 case $half in
   '' | lint | test | lib | rest) ;;
-  *) echo "usage: check-rust [lint|test|lib|rest] [<cargo test option>...]" >&2; exit 2 ;;
+  *) echo "usage: check-rust [lint [<target>]|test|lib|rest] [<cargo test option>...]" >&2; exit 2 ;;
 esac
 [ $# -eq 0 ] || shift
 set -x
@@ -18,7 +20,14 @@ cargo --version
 case $half in
   '' | lint)
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets --locked -- -D warnings
+    if [ $# -gt 0 ]; then
+      # ring and SQLite compile C. For another OS that takes its compiler and SDK, so `true` stands in
+      # for the compiler and the archiver, and makes nothing: clippy doesn't read the libraries, and a
+      # real build stops without them. The cc crate reads these two only for another OS or arch.
+      export TARGET_CC=true TARGET_AR=true
+      set -- --target "$1"
+    fi
+    cargo clippy --workspace --all-targets --locked "$@" -- -D warnings
     ;;
 esac
 

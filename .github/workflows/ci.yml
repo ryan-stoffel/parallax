@@ -130,14 +130,20 @@ jobs:
           fi
 
   # cargo fmt and clippy, beside the rust job's tests, since neither needs the other (PLX-1814). On
-  # the same runners, because each OS compiles code the others don't.
+  # the same runners, because each OS compiles code the others don't. Only macOS's runs on Linux: the
+  # account has five Macs at once, and the tests and the e2e job need them (PLX-1930).
   lint:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+        include:
+          - { os: ubuntu-24.04 }
+          - { os: ubuntu-24.04, target: aarch64-apple-darwin }
+          - { os: ubuntu-24.04-arm }
+          - { os: windows-2025 }
+          - { os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -147,8 +153,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache Rust toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Never saved from here: macOS's library, added below, would make it bigger for every Linux job.
+      - name: Restore Rust toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains/*
@@ -170,20 +177,18 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install --no-self-update
 
-      # The rust job's cache, which holds clippy's build of the dependencies too.
+      - name: Install macOS's standard library
+        if: matrix.target
+        run: rustup target add ${{ matrix.target }}
+
+      # The rust job's cache, which holds clippy's build of the dependencies too, or macOS's own.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test-${{ runner.os }}-${{ runner.arch }}
+          shared-key: ${{ matrix.target && format('clippy-{0}', matrix.target) || format('test-{0}-{1}', runner.os, runner.arch) }}
           save-if: false
 
       - name: Lint and type-check
-        run: scripts/ci/check-rust lint
-
-      # Fails when a test is in neither of macOS's two test jobs, or in both (PLX-1816). It builds
-      # nothing. Here because this job finishes long before they do.
-      - name: Check that macOS's two test jobs run every test
-        if: runner.os == 'macOS'
-        run: scripts/ci/check-rust-halves
+        run: scripts/ci/check-rust lint ${{ matrix.target }}
 
   # plxd on every OS and arch its hosts run (0023): macOS arm64, Linux x86_64 and arm64 (PLX-17),
   # and Windows x86_64 and arm64 (PLX-21). Only when the PR changes Rust.
@@ -305,6 +310,12 @@ jobs:
             exit 1
           fi
           printf 'TMP=%s\nTEMP=%s\n' "$temp" "$temp" >> "$GITHUB_ENV"
+
+      # Fails when a test is in neither of macOS's two jobs, or in both (PLX-1816). It takes seconds
+      # and builds nothing. In this one because it finishes before the other.
+      - name: Check that macOS's two test jobs run every test
+        if: matrix.tests == 'lib'
+        run: scripts/ci/check-rust-halves
 
       - name: Build and test
         run: scripts/ci/check-rust ${{ matrix.tests || 'test' }}
@@ -1191,6 +1202,19 @@ jobs:
             and any(.steps[]; .if == null and (.run // "" | test("^scripts/ci/check-rust .*matrix\\.tests")))
           ' <<< "$rust" > /dev/null; then
             echo "::error file=.github/workflows/ci.yml::The rust job's matrix must hold only include, with macOS twice, as tests: rest and tests: lib, and the job must pass matrix.tests to check-rust."
+            exit 1
+          fi
+
+      # The same for clippy. With an `os` list, GitHub would turn Linux's own job into macOS's (PLX-1930).
+      - name: Require macOS's clippy job
+        run: |
+          lint=$(yq -o=json '.jobs.lint' .github/workflows/ci.yml)
+          if ! jq -e '
+            (.strategy.matrix | keys) == ["include"]
+            and any(.strategy.matrix.include[]; .target == "aarch64-apple-darwin")
+            and any(.steps[]; .if == null and (.run // "" | test("^scripts/ci/check-rust lint .*matrix\\.target")))
+          ' <<< "$lint" > /dev/null; then
+            echo "::error file=.github/workflows/ci.yml::The lint job's matrix must hold only include, with a row for macOS's target, aarch64-apple-darwin, and the job must pass matrix.target to check-rust lint."
             exit 1
           fi
 
