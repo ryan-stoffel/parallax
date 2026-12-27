@@ -35,7 +35,7 @@ If you signed in to one of these programs in your own terminal before, Parallax 
 
 ## Use an API key
 
-Claude Code and Codex can also run on an API key. Add it in the provider's page under **API keys**. Keys need a [keychain](/docs/start/requirements#a-keychain-for-secrets), so they can't be saved on Windows. See [API keys](/docs/providers/api-keys).
+Claude Code can fall back to an Anthropic API key when your subscription is signed out or at its limit. Add the key in the provider's page with **Add API key**. Codex threads can't use an API key. Keys need a [keychain](/docs/start/requirements#a-keychain-for-secrets), so they can't be saved on Windows. See [API keys](/docs/providers/api-keys).
 
 ## Sign in again or sign out
 

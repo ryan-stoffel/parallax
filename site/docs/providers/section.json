@@ -1,0 +1,5 @@
+{
+  "title": "Providers",
+  "summary": "Set up each agent Parallax can run, with its accounts, models, limits, and usage.",
+  "pages": ["index", "claude-code", "codex", "cursor", "opencode", "ollama-cloud", "grok-build", "pi", "hermes", "antigravity", "openrouter", "local-models", "acp-agents", "api-keys", "accounts", "hubs", "linked-providers", "usage"]
+}
