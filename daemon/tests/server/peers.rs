@@ -167,6 +167,11 @@ async fn a_removed_computers_agents_are_cut_off_until_it_is_set_up_again() {
     approve(&mut client, &laptop.thumbprint()).await;
     refused_because(&ask(port, &laptop).await, "it removed this computer");
 
+    // Neither does turning agents' work off and on, which forgets only the sessions revoked here.
+    set_agent_work(&mut client, false).await;
+    set_agent_work(&mut client, true).await;
+    refused_because(&ask(port, &laptop).await, "it removed this computer");
+
     // Setting it up again does.
     client
         .call::<AccessMerge>(AccessMergeParams {
