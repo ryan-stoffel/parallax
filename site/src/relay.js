@@ -15,7 +15,7 @@ const LONG = 12; // the most characters in one
 const [ADVANCE, HIGH, PAD] = [0.137, 0.6, 0.24]; // a character's width, and a message's height and the room at its ends
 
 /** Every printable character, 16 to a row. */
-const letters = () =>
+export const letters = () =>
   drawn(1024, 576, (ctx, w, h) => {
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "#fff";
@@ -25,7 +25,7 @@ const letters = () =>
   });
 
 /** A message. `sealed` turns it, a character at a time, into others that keep changing. */
-function message(says, hue, letters) {
+export function message(says, hue, letters) {
   const size = new Vector2(says.length * ADVANCE + PAD * 2, HIGH);
   const uniforms = {
     size: { value: size },
@@ -134,7 +134,7 @@ function collar(w, h, thick, deep, round) {
  */
 const PLANS = {
   wide: { look: [13.7, 0, 0], glass: 5.7, across: 1.12, far: 5, off: 0.62, phone: [-5.6, 0, 2.05, 0.34], computer: [5.6, -1.15, 6, -0.5], relay: [1.8, 1.9], trip: 4.2, every: 3.6 },
-  slim: { look: [4.7, 0, 0], glass: 3.1, across: 2.36, far: 2.75, off: 1.14, phone: [0, 3.02, 1.3, 0.2], computer: [0, -3.35, 4.9, -0.3], relay: [0.95, 3.1], trip: 3.1, every: 2.65 },
+  slim: { look: [5.1, 0, -0.06], glass: 2.5, across: 2, far: 2.3, off: 1.12, phone: [0, 2.5, 1.08, 0.2], computer: [0, -2.72, 4, -0.3], relay: [0.8, 2.66], trip: 2.9, every: 3.1 },
 };
 const DEEP = 1.1;
 

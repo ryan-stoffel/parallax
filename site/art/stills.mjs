@@ -62,7 +62,7 @@ async function take(at, widest) {
   const gl = canvas.getContext("webgl2");
   const unit = canvas.width / document.documentElement.clientWidth;
   const top = canvas.getBoundingClientRect().top + scrollY;
-  const [w, h] = [Math.round(area.width * unit), Math.round(area.height * unit)];
+  const [w, h] = [Math.round(area.width * unit), Math.round(area.height * unit * (at === "#board" ? 2 / 3 : 1))]; // the page ends where its keys stand
   const pixels = new Uint8Array(w * h * 4);
   gl.readPixels(Math.round(area.x * unit), canvas.height - Math.round((area.y - top) * unit) - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
   const image = new ImageData(w, h);
@@ -95,7 +95,7 @@ const keys = () =>
     return `.${key.classList[1]} { left: ${share(box.x - all.x, all.width)}; top: ${share(box.y - all.y, all.height)}; width: ${share(box.width, all.width)}; height: ${share(box.height, all.height)}; }`;
   });
 
-const SCENES = { hero: "#keys", desk: "#devices", review: "#turn", phones: "#tilt", machines: "#floor", wire: "#wire", chip: "#chip", sky: "#sky", board: "#board" };
+const SCENES = { hero: "#keys", desk: "#devices", review: "#turn", phones: "#tilt", machines: "#floor", globe: "#globe", wire: "#wire", chip: "#chip", sky: "#sky", board: "#board" };
 mkdirSync(out, { recursive: true });
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 for (const [suffix, width, height, widest] of [["", 1440, 1500, 1600], ["-slim", 390, 1300, 900]]) {
@@ -104,7 +104,7 @@ for (const [suffix, width, height, widest] of [["", 1440, 1500, 1600], ["-slim",
   await wait(4000);
   console.log((await run(keys)).join("\n"));
   for (const [name, at] of Object.entries(SCENES)) {
-    const { data, ...size } = await run(take, at, widest);
+    const { data, ...size } = await run(take, at, name === "globe" ? widest * 0.65 : widest); // its dots are heavy
     const bytes = Buffer.from(data, "base64");
     writeFileSync(join(out, `${name}${suffix}.webp`), bytes);
     console.log(`${name}${suffix} ${size.width}x${size.height} ${bytes.length}`);

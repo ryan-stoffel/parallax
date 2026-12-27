@@ -944,11 +944,50 @@ button.pill {
   text-align: center;
 }
 
+/* The globe */
+
+.away {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 4rem);
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: clamp(5rem, 9vw, 8rem) var(--edge) 0;
+}
+
+.globe {
+  position: relative;
+  aspect-ratio: 1;
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.globe:active {
+  cursor: grabbing;
+}
+
+.far p {
+  max-width: 26rem;
+  text-wrap: pretty;
+  margin-top: 1.1rem;
+  color: var(--soft);
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+}
+
+.far .links {
+  font-size: 1rem;
+}
+
 /* The relay */
 
 .sealed {
   position: relative;
-  padding: clamp(6rem, 11vw, 10rem) var(--edge) 0;
+  padding: clamp(3.5rem, 6vw, 5.5rem) var(--edge) 0;
   text-align: center;
 }
 
@@ -970,23 +1009,23 @@ button.pill {
 
 .sealed > .wire {
   z-index: 1;
-  width: min(1360px, 100vw - 1.5rem);
-  margin: 0.5rem 0 0 50%;
-  aspect-ratio: 2.65;
+  width: min(1060px, 100vw - 1.5rem);
+  margin: 0 0 0 50%;
+  aspect-ratio: 2.7;
   transform: translateX(-50%);
 }
 
 .told {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 25rem));
-  justify-content: center;
-  gap: 1rem clamp(2rem, 5vw, 4.5rem);
+  max-width: 41rem;
+  margin: 0 auto;
   color: var(--soft);
-  text-align: left;
+  text-wrap: pretty;
 }
 
-.sealed .links {
-  justify-content: center;
+@media (min-width: 761px) {
+  .sealed h2 > span:not(.line) {
+    display: inline;
+  }
 }
 
 .links {
@@ -997,6 +1036,7 @@ button.pill {
 }
 
 .links a,
+.told a,
 .more a {
   color: #a9bfff;
   text-decoration-color: rgba(169, 191, 255, 0.4);
@@ -1277,6 +1317,17 @@ button.pill {
 }
 
 .wire .still {
+  --y: 10%;
+}
+
+.board-keys .still {
+  object-fit: cover;
+  object-position: bottom;
+  pointer-events: none;
+}
+
+.globe .still {
+  --x: 22%;
   --y: 10%;
 }
 
@@ -1956,15 +2007,32 @@ button.pill {
     letter-spacing: -0.02em;
   }
 
+  .away {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .far {
+    order: -1;
+  }
+
+  .globe {
+    width: 100vw;
+    margin-left: calc(-1 * var(--edge));
+  }
+
   .sealed > .wire {
     width: 100vw;
     margin-top: 1.25rem;
-    margin-bottom: 1rem;
-    aspect-ratio: 0.54;
+    margin-bottom: 0.5rem;
+    aspect-ratio: 0.68;
+  }
+
+  .told {
+    text-align: left;
   }
 
   .three,
-  .told,
   .review,
   .open {
     grid-template-columns: minmax(0, 1fr);

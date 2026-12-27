@@ -47,7 +47,12 @@ The letters on the laptop's keys are drawn from Inter, Copyright (c) 2016 The In
 
 Tux, the Linux penguin, is by Larry Ewing (lewing@isc.tamu.edu), made with The GIMP. The one-color
 drawing of it is from Codicons, Copyright (c) Microsoft Corporation, under the Creative Commons
-Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/).
+Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/). It was changed: the
+font's outline was turned into an SVG path, and resized.
+
+
+The globe's land. Made with Natural Earth (https://www.naturalearthdata.com), which is in the public
+domain.
 `;
   return out;
 }

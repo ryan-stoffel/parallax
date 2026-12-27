@@ -6,6 +6,7 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { board, hero, sky } from "./keys.js";
 import { cable, desk } from "./desk.js";
 import { cards } from "./cards.js";
+import { globe } from "./globe.js";
 import { install } from "./install.js";
 import { relay } from "./relay.js";
 import { chip, counter, machines, phones, review } from "./things.js";
@@ -189,7 +190,7 @@ export async function start() {
   document.body.prepend(canvas);
   canvas.addEventListener("webglcontextlost", stop);
   // In the order they are painted: the cable's ends go behind the bar and the laptop.
-  views.push(cable, hero, desk, cards, review, phones, machines, relay, counter, chip, sky, board);
+  views.push(cable, hero, desk, cards, review, phones, machines, globe, relay, counter, chip, sky, board);
   for (const view of views) {
     view.element = document.querySelector(view.at);
     view.clip = view.within && document.querySelector(view.within);
