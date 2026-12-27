@@ -20,6 +20,7 @@ export function terminal(stage, windows) {
     cancelAnimationFrame(typing);
     const code = panels[at].querySelector("code");
     const [typed, rest] = [document.createElement("span"), document.createElement("span")];
+    typed.className = "typed";
     rest.className = "rest";
     code.replaceChildren(typed, rest);
     const began = performance.now();
@@ -113,7 +114,7 @@ export function terminal(stage, windows) {
     const say = copy.querySelector(".say");
     try {
       await navigator.clipboard.writeText(commands[at]);
-      say.textContent = "Copied. Paste it in a terminal";
+      say.textContent = "Copied";
       copy.classList.add("done");
       laptop?.nod();
     } catch {

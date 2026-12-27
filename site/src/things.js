@@ -80,7 +80,81 @@ const LANES = [
   { shows: ["phone-inbox", "phone-thread", "phone-question"], back: 2.6, side: 1.72, pace: 17, from: 0.55, gap: 2.9 },
   { shows: ["phone-search", "phone-details", "phone-new-thread"], back: 6, side: -0.7, pace: 11, from: 0.25, gap: 3.3 },
 ];
-const ASKS = "phone-approval"; // the one the notification belongs to
+/**
+ * What the phones are told, in the words apps/mobile/src/push.ts sends: a thread's title, then what
+ * happened or the start of the agent's reply. The threads are ones the screens show. After them, the
+ * phones that have that thread open, since the app keeps quiet about it there.
+ */
+const NEWS = [
+  ["Stripe webhook retries", "Needs your approval", "phone-approval"],
+  ["Dark mode for receipts", "Finished"],
+  ["Upgrade to Node 26", "Failed"],
+  ["Checkout page redesign", "Needs your approval", "phone-question"],
+  ["Cart totals off by a cent", "Fixed. Totals now add up first and round once, at the end.", "phone-thread", "phone-changes"],
+  ["Order confirmation email", "Finished"],
+];
+const EVERY = 1.3; // seconds between two of them
+const STAYS = 4.2; // and how long each is there
+const MOST = 4; // at once
+const QUIET = 3; // how long a phone's screen is clear after them
+
+/** The notifications: elements that go from phone to phone, each phone's newest in front of the one before. */
+function news(first) {
+  const free = [first, ...Array.from({ length: still ? 1 : MOST - 1 }, () => first.cloneNode(true))].map((element) => ({ element, on: false, back: new Follow(0, 9) }));
+  first.after(...free.slice(1).map(({ element }) => element));
+  const queue = [...NEWS]; // the one told longest ago first
+  const count = new Map(); // how many each phone has had
+  let left = 0.4, last, top = 2;
+  return {
+    /** Gives the next one to a phone in the middle of the view, going round them all. */
+    step(seconds, phones) {
+      left -= seconds;
+      for (const phone of phones) phone.quiet = Math.max(0, (phone.quiet ?? 0) - seconds);
+      const toast = free.find(({ on }) => !on);
+      if (left > 0 || !toast) return;
+      const here = phones.filter((phone) => phone.shown > 0.9 && !phone.quiet);
+      if (!here.length) return;
+      // Two in a row on one phone stack. Then it is another's turn.
+      const had = (phone) => count.get(phone) ?? 0;
+      const phone = here.find((one) => one === last && had(one) % 2 === 1) ?? here.filter((one) => !free.some((other) => other.on && other.phone === one)).sort((a, b) => had(a) - had(b))[0];
+      if (!phone) return;
+      const [item] = queue.splice(queue.findIndex(([, , ...open]) => !open.includes(phone.name)), 1);
+      queue.push(item);
+      count.set(phone, had(phone) + 1);
+      toast.element.querySelector("b").textContent = item[0];
+      toast.element.querySelector("i").textContent = item[1];
+      for (const other of free) if (other.on && other.phone === phone) other.back.goal += 1;
+      toast.element.style.zIndex = String(top++);
+      Object.assign(toast, { on: true, phone, age: 0 });
+      toast.back.value = toast.back.goal = 0;
+      last = phone;
+      left = EVERY;
+    },
+    /** Puts each on its phone's top edge. `place` says where that is on the page. */
+    draw(seconds, place) {
+      for (const toast of free) {
+        const { style } = toast.element;
+        if (!toast.on) {
+          style.opacity = "0";
+          continue;
+        }
+        if (!still) toast.age += seconds;
+        toast.back.step(seconds);
+        const come = still ? 1 : 1 - (1 - clamp(toast.age / 0.5)) ** 3;
+        const go = still ? 0 : smooth(clamp((toast.age - STAYS) / 0.45));
+        const { x, y, size, shown } = place(toast.phone);
+        const back = toast.back.value;
+        // It drops in over the top of the screen, and goes up the same way. An older one waits behind.
+        const lift = (1 - come) * -64 - go * 46 + back * 15;
+        style.translate = `calc(${x.toFixed(1)}px - 50%) calc(${(y + lift * size).toFixed(1)}px - 50%)`;
+        style.scale = (size * (0.86 + 0.14 * come) * (1 - 0.07 * back)).toFixed(4);
+        style.opacity = (come * (1 - go) * shown * (back > 1.5 ? 0 : 1 - back * 0.25)).toFixed(3);
+        style.setProperty("--words", clamp(1 - back * 1.6).toFixed(3)); // or an older one's would show through
+        if (go === 1) (toast.on = false), (toast.phone.quiet = QUIET);
+      }
+    },
+  };
+}
 const SLOPE = { wide: 1, slim: 0.7 }; // the way down, from level: toward the bottom left
 
 export const phones = {
@@ -91,7 +165,7 @@ export const phones = {
   pad: { x: 0.35, y: 0.05 },
   build(models, view) {
     const { titanium, bezel, void: dark } = surface;
-    const toast = view.element.querySelector(".toast");
+    const toasts = news(view.element.querySelector(".toast"));
     const lanes = LANES.map((lane, l) => ({
       ...lane,
       phones: lane.shows.map((name, i) => {
@@ -141,7 +215,8 @@ export const phones = {
         const away = 1 - seen.value;
         for (const lane of lanes) {
           const share = 1 / (1 + lane.back * 0.3);
-          for (const { name, holder, i, phase } of lane.phones) {
+          for (const phone of lane.phones) {
+            const { holder, i, phase } = phone;
             const start = (i + lane.from) * (lane.span / lane.phones.length);
             const run = start + drift * lane.pace + (scrolled + push.at) * share;
             // How far down its lane it is, from the middle.
@@ -153,15 +228,21 @@ export const phones = {
             // Each turns a little toward the reader as it passes.
             const off = clamp((s * lane.scale) / (box.height / 2), -1.3, 1.3);
             holder.rotation.set(-0.12 + off * 0.12 + lean.y.value * 0.06, -0.24 + off * 0.14 + lean.x.value * 0.1, -0.3);
-            if (name !== ASKS || !toast) continue;
-            const spot = onPage(view, 0, -0.16, 0.3, holder);
-            const half = toast.offsetWidth / 2;
-            const x = clamp(spot.x, box.x + half + 12, box.x + box.width - half - 12);
-            toast.style.translate = `${(x - box.x - box.width / 2).toFixed(1)}px ${(spot.y - box.y - box.height / 2).toFixed(1)}px`;
-            const high = Math.abs(spot.y - box.y - box.height / 2) / (box.height / 2);
-            toast.style.opacity = (clamp((0.78 - high) * 5) * clamp(seen.value * 2 - 0.9)).toFixed(3);
+            phone.nearness = lane.scale;
+            // The middle of its top edge, and whether that is well inside the section.
+            const top = (phone.top = onPage(view, 0, 0.83, 0.1, holder));
+            const [high, aside] = [top.y - box.y - box.height / 2, top.x - box.x - box.width / 2].map(Math.abs);
+            phone.shown = clamp((0.8 - high / (box.height / 2)) * 6) * clamp((box.width / 2 - 24 - aside) / 30) * clamp(seen.value * 2 - 0.9);
           }
         }
+        if (!hold.on) toasts.step(still ? 1 : step, lanes.slice(0, 2).flatMap((lane) => lane.phones));
+        toasts.draw(hold.on ? 0 : step, ({ holder, shown, nearness, top: { x, y } }) => {
+          // As wide as the phone and a little more, and whole on a small screen.
+          const size = clamp((holder.scale.x * nearness) / 285, 0.74, 1);
+          const half = (380 * size) / 2 + 8;
+          const middle = clamp(x, box.x + half, Math.max(box.x + half, box.x + box.width - half));
+          return { x: middle - box.x - box.width / 2, y: y - box.y - box.height / 2, size, shown };
+        });
         return !still;
       },
     };
