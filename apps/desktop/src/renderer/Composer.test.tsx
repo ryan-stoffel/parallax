@@ -698,6 +698,7 @@ const threadPrs: PullRequests = {
       ? { pr: { state: "merged", draft: false, title: "Fix the flaky test" } as PullRequest }
       : { pr: { state: "open", draft: false, title: "Speed up CI" } as PullRequest },
   refresh: async () => {},
+  waits: () => false,
   act: async () => undefined,
 };
 const options = () =>
