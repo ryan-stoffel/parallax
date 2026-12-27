@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Exercises scripts/ci/publish-build, publish-windows-update, finish-release, and publish-aur's
-# refusal, through gh-retry, against a fake gh. No network.
+# Exercises scripts/ci/publish-build, publish-windows-update, finish-release, and publish-aur up to its
+# container, through gh-retry, against a fake gh and docker. No network.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -15,9 +15,10 @@ touch "$work/repo/apps/desktop/release/"{parallax-1-mac-arm64.dmg,parallax-1-mac
 
 # Logs each call and keeps what's uploaded. The fail file holds how many calls still fail, and the
 # text they have. A failed download leaves a cut-off file, as real gh does, and any other failure
-# prints an error's body to stdout, as gh api does. A download refuses a file that exists unless it
-# has --clobber. An upload logs when it's done, and with TOGETHER set, a parallax-1-mac* one waits up
-# to 10 s until that many have started, and logs "alone" if they haven't.
+# prints an error's body to stdout, as gh api does. FAKE_API_FIRST, if set, is the first answer of
+# gh api, and FAKE_API every later one. A download refuses a file that exists unless it has --clobber.
+# An upload logs when it's done, and with TOGETHER set, a parallax-1-mac* one waits up to 10 s until
+# that many have started, and logs "alone" if they haven't.
 cat > "$work/bin/gh" << 'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
@@ -54,10 +55,19 @@ if [ "$1 $2" = "release upload" ]; then echo "done: $file" >> "$GH_LOG"; fi
 case "$1 $2" in
   "release view") if [ -n "${FAKE_ASSETS:-}" ]; then printf '%s\n' $FAKE_ASSETS; fi ;;
   "release upload") cp "$4" "$UPLOADS/" ;;
-  "api "*) echo "$FAKE_API" ;;
+  "api "*)
+    if [ -n "${FAKE_API_FIRST:-}" ] && [ "$(grep -c "^api " "$GH_LOG")" = 1 ]; then FAKE_API=$FAKE_API_FIRST; fi
+    echo "$FAKE_API" ;;
 esac
 FAKE
-chmod +x "$work/bin/gh"
+# Prints the PKGBUILD that publish-aur wrote, and fails, so publish-aur ends there.
+cat > "$work/bin/docker" << 'FAKE'
+#!/usr/bin/env bash
+echo "docker $*" >> "$GH_LOG"
+cat "${6%:/pkg}/PKGBUILD" >&2
+exit 1
+FAKE
+chmod +x "$work/bin/gh" "$work/bin/docker"
 
 export PATH="$work/bin:$PATH" TAG=v1-nightly CHANNEL=nightly GH_RETRY_WAITS="0 0 0" GH_REPO=ryan-stoffel/parallax
 export GH_LOG=$work/log FAIL_FILE=$work/fail UPLOADS=$work/uploads STARTED=$work/started
@@ -191,12 +201,40 @@ for incomplete in "${attached%$'\n'*}" "${attached#*$'\n'}" "$attached"$'\nnone 
   expect_calls 0 "release upload"
 done
 
-# GitHub answers a 500 once, then a release without both AppImages: the AUR's job fails and leaves
-# the AUR alone.
-FAKE_API='{"assets": [{"name": "parallax-1-nightly-linux-x86_64.AppImage", "digest": "sha256:aaa"}]}' \
-  run publish-aur "releases/tags" 1
+# publish-aur with a key, which it never gets to use here.
+aur() { AUR_SSH_PRIVATE_KEY=${KEY-key} run publish-aur "$@"; }
+digests=("$(printf '%064d' 1)" "$(printf '%064d' 2)")
+one="{\"name\": \"parallax-1-nightly-linux-x86_64.AppImage\", \"digest\": \"sha256:${digests[0]}\"}"
+both="$one, {\"name\": \"parallax-1-nightly-linux-arm64.AppImage\", \"digest\": \"sha256:${digests[1]}\"}"
+
+expect_sums() {
+  [[ $OUTPUT == *"sha256sums_x86_64=($1)"*"sha256sums_aarch64=($2)"* ]] \
+    || { echo "publish-aur didn't get to makepkg with the right sums"; echo "$OUTPUT"; exit 1; }
+}
+
+# Without a key there's nothing to push, so the AUR's job passes without asking GitHub or starting a
+# container (PLX-1908).
+KEY='' aur
+expect_status 0
+[ -z "$CALLS" ] || { echo "publish-aur did something without a key"; echo "$CALLS"; exit 1; }
+[[ $OUTPUT == *"No AUR_SSH_PRIVATE_KEY"* ]] || { echo "publish-aur doesn't say why it did nothing"; echo "$OUTPUT"; exit 1; }
+
+# A dry run needs none.
+KEY='' DRY_RUN=1 aur
+expect_calls 1 "docker run"
+expect_sums "$(printf '%064d' 0)" "$(printf '%064d' 0)"
+
+# GitHub answers a 500 once, then a release that never lists the second AppImage: it's asked four more
+# times, and the AUR's job fails and leaves the AUR alone.
+FAKE_API="{\"assets\": [$one]}" aur "releases/tags" 1
 expect_status 1
-expect_calls 2 "releases/tags"
+expect_calls 5 "releases/tags"
+expect_calls 0 "docker"
 [[ $OUTPUT == *"missing a Linux AppImage"* ]] || { echo "publish-aur failed on something else"; echo "$OUTPUT"; exit 1; }
+
+# The first answer lacks the second AppImage, as it might seconds after the upload: the next one has it.
+FAKE_API_FIRST="{\"assets\": [$one]}" FAKE_API="{\"assets\": [$both]}" aur
+expect_calls 2 "releases/tags"
+expect_sums "${digests[@]}"
 
 echo "publish-build.test: ok"
