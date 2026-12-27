@@ -20,6 +20,10 @@
 //! stream ended, its timing marks, and whether it opened the relay's connection during the head
 //! start) are a [`Scope`] of the task that runs it inside plxd.
 //!
+//! `plxd dial --probe` goes the same way ([`hand_off_probe`], PLX-1942): macOS allows or blocks the
+//! local network by the program responsible for a process, which is plxd for a session's dial but
+//! the app for a probe that dials itself. So a probe answers for the process that would connect.
+//!
 //! A dial that connected over the relay also has plxd keep a connection to the relay open for the
 //! next few minutes, so the next dial skips its TCP and TLS ([`crate::relay::warm`], PLX-1586).
 
@@ -36,7 +40,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tokio::io::{
     AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader,
-    ReadBuf,
+    ReadBuf, ReadHalf, WriteHalf,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
@@ -63,11 +67,19 @@ const LOCAL_WAIT: Duration = Duration::from_secs(2);
 struct Hello {
     dial: u32,
     data_dir: PathBuf,
+    /// Whether this plxd takes a [`Request`] with `probe`. An older one would ignore the flag and
+    /// open a session, so it's never sent one.
+    #[serde(default)]
+    probes: bool,
 }
 
 /// What `plxd dial` asks plxd to dial. It holds the relay's token, so it has no `Debug`.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags on the wire"
+)]
 struct Request {
     routes: Vec<String>,
     /// An `account:` computer's relay id, which the certificate's key must have.
@@ -93,6 +105,10 @@ struct Request {
     /// The lines the app had written to `dial` already, which may go behind the upgrade.
     #[serde(default)]
     lines: Vec<String>,
+    /// Only asks which route answers with the pinned key ([`remote::probe`]): plxd answers with
+    /// it and closes, having sent the computer nothing.
+    #[serde(default)]
+    probe: bool,
 }
 
 /// A timing mark: whether it's the relay's own, its name, and its milliseconds, since the dial
@@ -419,6 +435,12 @@ async fn write_line<W: AsyncWrite + Unpin>(out: &mut W, value: &impl Serialize) 
     out.flush().await
 }
 
+/// Answers a dial that carries no connection.
+async fn last_answer<W: AsyncWrite + Unpin>(out: &mut W, answer: &Answer) {
+    let _ = write_line(out, answer).await;
+    let _ = out.shutdown().await;
+}
+
 async fn read_line<R: AsyncRead + Unpin>(read: &mut BufReader<R>) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
     (&mut *read)
@@ -440,6 +462,7 @@ async fn receive_request(
     let hello = Hello {
         dial: 1,
         data_dir: data_dir.to_owned(),
+        probes: true,
     };
     if let Err(error) = write_line(write, &hello).await {
         debug!(%error, "a dial left before plxd's hello");
@@ -464,6 +487,12 @@ where
     let Some(request) = receive_request(data_dir, &mut read, &mut write).await else {
         return;
     };
+    if request.probe {
+        if let Some(answer) = stop.run_until_cancelled(probe(request)).await {
+            last_answer(&mut write, &answer).await;
+        }
+        return;
+    }
     remote::keep_tickets();
     let mut scope = Scope::new(request.relay, request.proxy, request.timings);
     let mut watching = None;
@@ -513,9 +542,7 @@ where
                 error: error.to_string(),
                 timings: scope.take_timings(),
             };
-            let _ = write_line(&mut write, &failed).await;
-            let _ = write.shutdown().await;
-            return;
+            return last_answer(&mut write, &failed).await;
         }
     };
     let connected = Answer::Connected {
@@ -552,6 +579,31 @@ where
     let _ = write.shutdown().await;
 }
 
+/// plxd's side of a probe: the first of `request`'s routes to present the pinned key.
+async fn probe(request: Request) -> Answer {
+    let pin = match (request.account, request.remote) {
+        (Some(host_id), _) => remote::Pin::HostId(host_id),
+        (None, fingerprint) => remote::Pin::Fingerprint(fingerprint.unwrap_or_default()),
+    };
+    let scope = Arc::new(Scope::new(request.relay, request.proxy, request.timings));
+    let probed = remote::probe(&request.routes, request.in_order, &pin);
+    let probed = within(Some(Arc::clone(&scope)), probed).await;
+    let timings = scope.take_timings();
+    match probed {
+        Ok(route) => Answer::Connected {
+            route,
+            head_start: false,
+            kept: false,
+            timings,
+        },
+        Err(error) => Answer::Failed {
+            exit: exit_code(&error),
+            error: error.to_string(),
+            timings,
+        },
+    }
+}
+
 /// The computer `plxd dial` dials.
 #[derive(Debug)]
 pub struct Dial<'a> {
@@ -563,6 +615,68 @@ pub struct Dial<'a> {
     pub remote: Option<&'a str>,
     /// Whether the routes go in the user's order.
     pub in_order: bool,
+}
+
+impl Dial<'_> {
+    fn request(&self, data_dir: &DataDir, lines: Vec<String>, probe: bool) -> Request {
+        Request {
+            routes: self.routes.to_vec(),
+            account: self.account.map(str::to_owned),
+            remote: self.remote.map(str::to_owned),
+            in_order: self.in_order,
+            direct: remote::direct_enabled(data_dir.root()),
+            relay: std::env::var("PLXD_RELAY_TOKEN")
+                .ok()
+                .map(|token| (crate::relay::url(), token)),
+            timings: crate::connect_timing::enabled(),
+            proxy: PROXY_VARIABLES
+                .iter()
+                .filter_map(|&name| Some((name.to_owned(), std::env::var(name).ok()?)))
+                .collect(),
+            lines,
+            probe,
+        }
+    }
+}
+
+type Socket = crate::transport::Stream;
+
+/// A connection to the plxd running in `data_dir`, and its hello. `None` when none answers as one
+/// that takes dials for that folder.
+async fn greet(
+    data_dir: &DataDir,
+) -> Option<(BufReader<ReadHalf<Socket>>, WriteHalf<Socket>, Hello)> {
+    let path = data_dir.socket_path().ok()?.path;
+    let stream = tokio::time::timeout(LOCAL_WAIT, crate::transport::connect(&path))
+        .await
+        .ok()?
+        .ok()?;
+    let (read, mut write) = tokio::io::split(stream);
+    let mut read = BufReader::new(read);
+    write.write_all(PREFACE).await.ok()?;
+    let hello = tokio::time::timeout(LOCAL_WAIT, read_line(&mut read))
+        .await
+        .ok()?
+        .ok()?;
+    let hello: Hello = serde_json::from_slice(&hello).ok()?;
+    (hello.dial == 1 && same_dir(&hello.data_dir, data_dir.root())).then_some((read, write, hello))
+}
+
+/// `plxd dial --probe`'s side: the route `dial` would take, or why none answered, asked of the plxd
+/// running in `data_dir`. `None` when no such plxd takes probes, so `dial` probes itself.
+pub async fn hand_off_probe(data_dir: &DataDir, dial: &Dial<'_>) -> Option<Result<String, String>> {
+    let (mut read, mut write, hello) = greet(data_dir).await?;
+    if !hello.probes {
+        return None;
+    }
+    let request = dial.request(data_dir, Vec::new(), true);
+    write_line(&mut write, &request).await.ok()?;
+    // A plxd that stops before it answers leaves the probe to `dial`.
+    let answer = read_line(&mut read).await.ok()?;
+    Some(match serde_json::from_slice(&answer).ok()? {
+        Answer::Connected { route, .. } => Ok(route),
+        Answer::Failed { error, .. } => Err(error),
+    })
 }
 
 /// `plxd dial`'s side: hands `dial` to the plxd running in `data_dir` and copies its connection to
@@ -577,39 +691,9 @@ pub async fn hand_off<I: AsyncRead + Unpin>(
 ) -> Option<i32> {
     // Starts reading stdin, so the lines the app wrote as it started this are in by the request.
     input.fill();
-    let path = data_dir.socket_path().ok()?.path;
-    let stream = tokio::time::timeout(LOCAL_WAIT, crate::transport::connect(&path))
-        .await
-        .ok()?
-        .ok()?;
-    let (read, mut write) = tokio::io::split(stream);
-    let mut read = BufReader::new(read);
-    write.write_all(PREFACE).await.ok()?;
-    let hello = tokio::time::timeout(LOCAL_WAIT, read_line(&mut read))
-        .await
-        .ok()?
-        .ok()?;
-    let hello: Hello = serde_json::from_slice(&hello).ok()?;
-    if hello.dial != 1 || !same_dir(&hello.data_dir, data_dir.root()) {
-        return None;
-    }
+    let (mut read, mut write, _) = greet(data_dir).await?;
     let started = crate::connect_timing::elapsed_ms();
-    let request = Request {
-        routes: dial.routes.to_vec(),
-        account: dial.account.map(str::to_owned),
-        remote: dial.remote.map(str::to_owned),
-        in_order: dial.in_order,
-        direct: remote::direct_enabled(data_dir.root()),
-        relay: std::env::var("PLXD_RELAY_TOKEN")
-            .ok()
-            .map(|token| (crate::relay::url(), token)),
-        timings: crate::connect_timing::enabled(),
-        proxy: PROXY_VARIABLES
-            .iter()
-            .filter_map(|&name| Some((name.to_owned(), std::env::var(name).ok()?)))
-            .collect(),
-        lines: input.take_waiting(),
-    };
+    let request = dial.request(data_dir, input.take_waiting(), false);
     if let Err(error) = write_line(&mut write, &request).await {
         report(&format!("could not reach this computer's plxd: {error}"));
         return Some(crate::attach::EXIT_UNAVAILABLE.into());
@@ -830,6 +914,15 @@ mod tests {
             );
         }
         assert_eq!(input.take_waiting(), ["{\"id\":1}"]);
+
+        // A plxd from before PLX-1942 takes dials for this folder, but would open a session for a
+        // probe.
+        let path = data_dir.socket_path().unwrap().path;
+        let _ = std::fs::remove_file(&path);
+        let hello = serde_json::json!({ "dial": 1, "dataDir": data_dir.root() });
+        let stand_in = answering(&data_dir, format!("{hello}\n"));
+        assert_eq!(hand_off_probe(&data_dir, &dial).await, None);
+        assert!(stand_in.await.unwrap().is_empty(), "it sent its probe");
     }
 
     #[tokio::test]
