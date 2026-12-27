@@ -1,7 +1,7 @@
 // The relay: a phone and a computer, the glass between them, and the messages that only the two ends can read.
 import { BackSide, Color, ExtrudeGeometry, Group, Mesh, Path, PlaneGeometry, ShaderMaterial, Shape, Vector2, Vector3 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { adding, cap, COBALT, drawn, glare, halo, light, machined, ORANGE, screen, surface, tuned } from "./materials.js";
+import { adding, cap, COBALT, drawn, glare, halo, light, LIT, machined, ORANGE, screen, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
 import { clamp, frame, Lean, mix, picture, smooth, still, upright } from "./shared.js";
 
@@ -72,6 +72,7 @@ function message(says, hue, letters) {
         vec3 print = mix(vec3(1.), mix(hue, vec3(.86, .92, 1.), .84), other);
         c = mix(c, print, ink);
         gl_FragColor = vec4(c, cover * mix(1., .86, sealed)) * shown; // what flows behind it stays out of its letters
+        ${LIT}
       }`,
   });
   const mesh = new Mesh(new PlaneGeometry(size.x + 0.04, size.y + 0.04), material);
@@ -99,6 +100,7 @@ function bits(long) {
         float on = smoothstep(w, -w, d) * step(.3, n) * smoothstep(size.x * .5 - .15, size.x * .5 - .7, abs(p.x));
         gl_FragColor = vec4((way > 0. ? vec3(.3, .5, 1.) : vec3(1., .42, .2)) * on * .42, 0.);
         #include <colorspace_fragment>
+        ${LIT}
       }`,
   });
   const mesh = new Mesh(new PlaneGeometry(long, 0.3), material);

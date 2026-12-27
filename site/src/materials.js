@@ -17,20 +17,24 @@ import {
   ShaderMaterial,
   SRGBColorSpace,
   Vector2,
-  ZeroFactor,
 } from "three";
 
 export const COBALT = 0x1f4dff;
 export const ORANGE = 0xff4a1f; // the mark's own
 export const EMBER = 0xff330d; // what tone mapping shows as ORANGE when it is lit in full
 
-/** Adds light to the page and never covers it, so a glow has no edge to show. */
+/**
+ * Adds light, so a glow has no edge to show. What it adds to the canvas's alpha is its brightest
+ * channel: over an empty canvas a color brighter than its alpha isn't one a page can hold, and some
+ * browsers leave it out. A shader of its own ends with `LIT`, and `tuned` does it for the rest.
+ */
+export const LIT = "gl_FragColor.a = max(gl_FragColor.a, max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)));";
 export const adding = {
   blending: CustomBlending,
   blendEquation: AddEquation,
   blendSrc: OneFactor,
   blendDst: OneFactor,
-  blendSrcAlpha: ZeroFactor,
+  blendSrcAlpha: OneFactor,
   blendDstAlpha: OneFactor,
   depthWrite: false,
   transparent: true,
@@ -53,7 +57,9 @@ export function tuned(material, key, { uniforms = {}, head = "", color = "", rou
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${rough}`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${bump}`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${glow}`)
-      .replace("#include <opaque_fragment>", `${last}\n#include <opaque_fragment>`);
+      .replace("#include <opaque_fragment>", `${last}\n#include <opaque_fragment>`)
+      // An added light's own alpha is what it adds, and nothing else.
+      .replace("#include <dithering_fragment>", `#include <dithering_fragment>\n${material.blending === CustomBlending ? `gl_FragColor.a = 0.; ${LIT}` : ""}`);
   };
   material.customProgramCacheKey = () => key;
   material.with = uniforms;
@@ -344,7 +350,7 @@ export function shade(x, z, soft) {
 }
 
 /** The glass over a screen, which only adds what it reflects. */
-export const glare = (power) => physical(0, 0.06, { envMapIntensity: power, ...adding });
+export const glare = (power) => tuned(physical(0, 0.06, { envMapIntensity: power, ...adding }), "glare", {});
 
 /** A soft round light, `size` across. */
 export function halo(color, power, width, height = width) {
@@ -362,6 +368,7 @@ export function halo(color, power, width, height = width) {
         vec3 seen = max(pow(color, vec3(.4545)) * power * d * d * (3. - 2. * d) + n / 255., 0.);
         gl_FragColor = vec4(pow(seen, vec3(2.2)), 0.);
         #include <colorspace_fragment>
+        ${LIT}
       }`,
   });
   return new Mesh(new PlaneGeometry(width, height), material);
@@ -381,6 +388,7 @@ export function disc(color, radius) {
         float past = exp(-max(d - 1., 0.) * 9.) * (1. - smoothstep(1.1, 1.25, d));
         gl_FragColor = vec4(color * power * (edge * mix(.35, 1., d * d) + (1. - edge) * past * .35), 0.);
         #include <colorspace_fragment>
+        ${LIT}
       }`,
   });
   return new Mesh(new PlaneGeometry(radius * 2.5, radius * 2.5), material);

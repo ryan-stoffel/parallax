@@ -1,7 +1,7 @@
 // The laptop with the diff, the phones, the machines on their floor, the counter, and the chip.
 import { BufferAttribute, BufferGeometry, Color, CubicBezierCurve3, Curve, Group, Mesh, MeshPhysicalMaterial, PlaneGeometry, ShaderMaterial, TubeGeometry, Vector2, Vector3, Vector4 } from "three";
 import { glaze, LAPTOP } from "./desk.js";
-import { adding, drawn, EMBER, glare, halo, light, machined, OPEN, ORANGE, screen, surface, tuned } from "./materials.js";
+import { adding, drawn, EMBER, glare, halo, light, LIT, machined, OPEN, ORANGE, screen, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
 import { clamp, Follow, frame, Lean, mix, onPage, page, passed, picture, pixels, smooth, still, upright } from "./shared.js";
 
@@ -236,6 +236,7 @@ function link(uniforms) {
         float soft = clamp(1. - near / .42, 0., 1.), d = along * laps - beat;
         float swell = exp(-d * d * (d > 0. ? 60. : 5.));
         gl_FragColor = vec4(hue * soft * soft * soft * (.3 + swell * .5), 0.);
+        ${LIT}
       }`,
   });
   const [tube, mirrored, light_] = [new Mesh(new BufferGeometry(), glass), new Mesh(new BufferGeometry(), glass), new Mesh(new BufferGeometry(), pool)];
@@ -310,6 +311,7 @@ export const machines = {
           float edge = smoothstep(1.7, .9, far);
           // Right beside a machine the floor is in its shade, and mirrors nothing.
           gl_FragColor = vec4(max(c, 0.), 1. - mirror * edge * smoothstep(.25, .95, open(at.xy, .16)));
+          ${LIT}
         }`,
     }));
     const links = LINKS.map(({ from, to, upright: turned = false, color }) => {
