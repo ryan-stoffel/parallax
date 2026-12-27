@@ -30,7 +30,8 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "30"
 
 jobs:
-  # The lint job's clippy build and the rust job's test build, on their OSes.
+  # The lint job's clippy build and the rust job's test build, on their OSes. macOS's clippy runs on
+  # Linux and has no cache (PLX-1930).
   test:
     strategy:
       fail-fast: false
@@ -76,7 +77,7 @@ jobs:
       - name: Build for clippy and the tests
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
+          [ "$RUNNER_OS" = macOS ] || cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-run
 
   # The key ci.yml looks for this commit's plxd by (PLX-1818). On Linux, since the script needs yq
