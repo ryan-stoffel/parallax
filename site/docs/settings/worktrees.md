@@ -27,7 +27,7 @@ Worktrees take up disk space, so Parallax can delete them. These settings are ke
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Delete worktrees with deleted threads** | On | Deleting a thread deletes its worktree and branch, with uncommitted changes. Off, both stay. |
+| **Delete worktrees with deleted threads** | On | Deleting a thread deletes its worktree and branch, with uncommitted changes, or all its files if it has no repository. Off, they stay on disk. |
 | **Delete merged worktrees** | On | When a thread's pull requests are merged, its worktree and local branch go. The merge also archives the thread. |
 | **Delete inactive worktrees** | **Off** | A worktree goes when its thread had no activity for 1, 3, 7, 14, 30, 60, or 90 days |
 | **Delete archived worktrees** | **Off** | The same for the time a thread has been archived. **At the next cleanup** doesn't wait at all. |

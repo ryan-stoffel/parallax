@@ -113,10 +113,10 @@ The stable release is a nightly that was chosen and published again. It's named 
 | Linux, x86_64 | `-linux-x86_64.AppImage` |
 | Linux, arm64 | `-linux-arm64.AppImage` |
 
-It updates only to newer stable releases.
+It updates only to newer stable releases. On macOS and Linux, you can have both builds. On Windows, installing the stable release replaces the nightly, and the other way round. Your data stays.
 
 > [!WARNING]
-> Both builds use the same data folder. Once a nightly has changed the format of your data, an older stable build can't open it, and `plxd` doesn't start. If you already use a nightly, wait for a stable release that is newer than it.
+> Both builds use the same data folder. Once a nightly has changed the format of your data, an older stable build can't open it. `plxd` still starts, but without your threads. They aren't lost, and they're back once you install the nightly again. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install). If you already use a nightly, wait for a stable release that is newer than it.
 
 ## Only the terminal version
 

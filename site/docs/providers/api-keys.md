@@ -30,13 +30,13 @@ Once your limit has reset, or you've signed in again, new threads use the subscr
 - The surest way is a new thread.
 - To keep the thread, change its provider and change back. Pick a model of another provider and send a message. Then pick a Claude Code model and send the next one. Each change starts a new session, which gets the conversation as text, without the steps the agent took. If the limit hasn't reset yet, the thread moves to the key again.
 
-To be sure that nothing more is billed, remove the key. A thread that is on the key then can't go on until you change its provider as above. Other threads wait for the limit to reset.
+To be sure that nothing more is billed, remove the key. A thread that is on the key then can't go on until you change its provider as above. Other threads stop at the limit, as described in [Usage limits](/docs/threads/usage-limits). They go on by themselves after the reset only if you turned that on. It's off by default.
 
 ### When Parallax asks for an account
 
 If a computer has both a Claude sign-in and a key, and neither is its default yet, New thread asks you to **Choose an account to run this thread**. The choice holds for every new Claude Code thread on that computer. Pick the key there only if you want all of them billed.
 
-To change it later, type `/settings` in the [terminal version](/docs/terminal) and set the account under **New threads**.
+To change it later, type `/settings` in the [terminal version](/docs/terminal), and set **Provider** under **New threads** to Claude Code. That puts new threads back on the subscription.
 
 ## OpenAI keys
 

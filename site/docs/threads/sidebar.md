@@ -99,7 +99,7 @@ Two things archive threads for you:
 
 ## Delete a thread
 
-Choose **Delete…** in its menu, or press <kbd>Backspace</kbd>. Parallax asks first. Deleting removes the conversation, its checkpoints, and by default its worktree and branch, with changes that aren't committed or pushed. The files of a thread without a repository always go. For about five seconds, a message with **Undo** can take it back. After that it can't be undone. See [Delete](/docs/threads#delete).
+Choose **Delete…** in its menu, or press <kbd>Backspace</kbd>. Parallax asks first. Deleting removes the conversation, its checkpoints, and by default its worktree and branch, with changes that aren't committed or pushed. The files of a thread without a repository go too, unless you turned off **Delete worktrees with deleted threads** in [Worktrees](/docs/settings/worktrees#cleanup). For about five seconds, a message with **Undo** can take it back. After that it can't be undone. See [Delete](/docs/threads#delete).
 
 ## Act on several threads
 

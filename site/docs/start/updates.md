@@ -59,7 +59,7 @@ On Linux the app can update itself only when it runs as an AppImage.
 
 The download link, the install commands, and the AUR package give you the nightly, named Parallax (Nightly). The stable release is a separate download, named Parallax. See [Install the stable release](/docs/start/install#install-the-stable-release).
 
-A nightly build updates to newer nightlies, and a stable build to newer stable releases. The channel is part of the build you installed, and no setting changes it. To change channel, install the other build. Both use the same data folder, and an older build can't always open data that a newer one changed.
+A nightly build updates to newer nightlies, and a stable build to newer stable releases. The channel is part of the build you installed, and no setting changes it. To change channel, install the other build. On Windows, it replaces the one you have. Both use the same data folder, and an older build can't always open data that a newer one changed. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install).
 
 ## Version numbers
 

@@ -93,7 +93,7 @@ Parallax archives a thread for you when:
 | --- | --- |
 | A worktree | The worktree and its branch, with changes that aren't committed or pushed. If **Delete worktrees with deleted threads** is off in **Settings > Worktrees**, both stay. |
 | Your local checkout | Nothing in your folder |
-| No repository | All of the thread's files, whatever that setting says |
+| No repository | All of the thread's files. If that setting is off, they stay in `scratch/` in the [data folder](/docs/start#where-parallax-keeps-things). |
 
 > [!WARNING]
 > You can choose **Undo** for about five seconds. After that, deleting can't be undone. Push, merge, or copy work you want to keep first.

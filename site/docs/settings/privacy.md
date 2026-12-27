@@ -1,7 +1,7 @@
 ---
 title: Privacy and usage events
 description: What leaves your computers, and how to turn off usage events and other connections.
-sources: [apps/desktop/src/main/telemetry.ts, README.md, apps/desktop/src/renderer/settings/BrowserSettings.tsx]
+sources: [apps/desktop/src/main/telemetry.ts, README.md, apps/desktop/src/renderer/settings/BrowserSettings.tsx, site/public/privacy.html]
 ---
 
 Parallax runs on your computers. Your threads, code, and settings are kept there. Some things do leave them, because an agent, a service you use, or an update needs it. This page covers the main ones. [Ports and addresses](/docs/reference/network) lists the servers Parallax contacts.
@@ -10,7 +10,13 @@ The policy for the app and the website is at [Privacy policy](/privacy).
 
 ## Usage events
 
-The app sends three counts: that it's in use, that you sent a prompt, and, if you're signed in to Parallax, how many tokens each model used. They never hold your name, email address, prompts, code, or file paths. What each event says and how long it's kept is in [Usage events](/docs/security/usage-events).
+The installed desktop app sends three kinds of usage events to PostHog, an analytics service:
+
+- that the app is in use;
+- that you sent a prompt, and whether it started a thread;
+- if you're signed in to Parallax, how many tokens each model used per hour on your computers, and the cost if the provider reports one.
+
+They hold no prompts, code, file paths, name, or email address. Signed in, they carry a hash of your account's id, which is the same on all your devices. It's a pseudonym, not anonymous. PostHog also receives your IP address with each event, and discards it. What else each event says and how long it's kept is in [Usage events](/docs/security/usage-events).
 
 There's no switch for this in the settings. To turn it off, set the environment variable `DO_NOT_TRACK` to `1` for the app, and open Parallax again. Do this on each computer where you use the app. The steps for each system are under [Turn it off](/docs/security/usage-events#turn-it-off).
 
@@ -41,4 +47,4 @@ To delete what the browser in the side panel stored, see [Browser](/docs/setting
 
 The default naming model is GPT-6 Luna on Codex. If Codex is set up on the thread's computer, the first message of each new thread you start goes to OpenAI, also in a thread on Claude Code or another provider. If Codex isn't there or fails, it goes to a small model of the thread's own provider, if that's Claude Code or Codex. Otherwise to none.
 
-To keep it with one company, choose a model of that provider in **Settings > Threads > Naming model**.
+To keep it with one company, choose a model of that provider in **Settings > Threads > Naming model**, and use the same provider for your threads.

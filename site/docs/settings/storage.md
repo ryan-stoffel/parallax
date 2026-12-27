@@ -28,10 +28,8 @@ This lists how many archived threads each computer has. **Delete all** deletes t
 > [!WARNING]
 > **Delete all** can't be undone. What goes with the threads depends on **Delete worktrees with deleted threads** in [Worktrees](/docs/settings/worktrees#cleanup) on that computer:
 >
-> - On, which is the default: their transcripts, worktrees, and branches, with changes that aren't committed or pushed.
-> - Off: their transcripts. Worktrees and branches stay on disk.
->
-> The files of threads without a repository go either way.
+> - On, which is the default: their transcripts, worktrees, and branches, with changes that aren't committed or pushed, and the files of threads without a repository.
+> - Off: their transcripts. Worktrees, branches, and the files of threads without a repository stay on disk. To get rid of private files, delete them there yourself.
 
 ## Files you attached
 

@@ -15,8 +15,8 @@ Some things can only be undone while Parallax still runs. Skip the ones you neve
 
 1. Wait until no agent is working on this computer, or stop the threads that are.
 2. If this computer is on your Parallax account, [remove it from the account](/docs/computers/connect#remove-a-computer). Turning Parallax Connect off isn't enough: the computer stays listed, and **Network access** stays on.
-3. If you added the terminal command, choose **Remove** next to **Terminal command** in **Settings > General**.
-4. Remove what Parallax keeps in your system's keychain: API keys, secret variables, and hubs in **Settings > Providers**, and saved secrets in **Settings > Secrets**.
+3. Remove what Parallax keeps in your system's keychain: API keys, secret variables, and hubs in **Settings > Providers**, and saved secrets in **Settings > Secrets**.
+4. If you added the terminal command, [check for a login service](/docs/computers/keep-running#is-it-set-up-already) before you remove the command. If there is a service and your home folder has no `.parallax-plxd` folder, run `parallax service uninstall` now, because step 2 would need the command. Then choose **Remove** next to **Terminal command** in **Settings > General**.
 
 If you ran `plx connect` on this computer, it changed more than the app does. [What the command changes](/docs/computers/connect#what-the-command-changes) lists each change and how to undo it.
 
@@ -27,7 +27,7 @@ If you ran `plx connect` on this computer, it changed more than the app does. [W
 
 ## 3. Remove the app
 
-There are two builds, and each has its own name. You may have both.
+There are two builds, and each has its own name. On macOS and Linux you may have both. On Windows, installing one replaces the other.
 
 | | Nightly | Stable |
 | --- | --- | --- |
@@ -80,7 +80,11 @@ The command is only a link. The program itself is in `~/.parallax-plxd`.
 
 Commits that threads made in your other repositories stay, on their branches in those repositories.
 
-[Delete everything](/docs/computers/data-folder#delete-everything) has the steps for saving what you want to keep, and says what to delete and what is left afterwards. The folders are:
+[Delete everything](/docs/computers/data-folder#delete-everything) has the steps for saving what you want to keep, and says what to delete and what is left afterwards. You have already removed the computer from your account, removed the keys, and stopped `plxd`, so skip those steps there.
+
+The folders in `scratch/` and `spaces/` are git repositories. Copy each one whole, with its hidden `.git` folder, or you lose its history and any work on other branches.
+
+The folders to delete are:
 
 | What | macOS and Linux | Windows |
 | --- | --- | --- |
