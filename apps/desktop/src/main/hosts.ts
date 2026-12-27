@@ -36,6 +36,8 @@ import {
   type KeyStanding,
   withheldMethods,
   type RendererMethod,
+  type RevokeAlso,
+  type RevokedDevice,
   type RpcResponse,
   type ConnectNotice,
   type Outage,
@@ -46,6 +48,7 @@ import {
   type WatchParams,
 } from "../preload/bridge";
 import { connectLink, guestLink } from "../preload/hostedClient";
+import { addedBack, isRemoved, removalsOf } from "../preload/hostRemovals";
 import { editRoutes, routeList, type RouteEdit } from "../preload/routeList";
 import { logLine } from "../protocol/connectionLog";
 import {
@@ -53,13 +56,12 @@ import {
   coalesced,
   waitForListener,
   countPairRun,
-  allowedAmong,
   directRoutes,
   EXIT_REMOVED,
   EXIT_UNAVAILABLE,
   keyStandingIn,
   lacks,
-  listSources,
+  listedThoughRemoved,
   mergeListed,
   parseSignIn,
   relayIdOf,
@@ -73,8 +75,11 @@ import {
   Rest,
   tokenIssuer,
   tokenSubject,
+  trustedLists,
   unionLists,
+  type Lists,
   type SavedAccount,
+  isRelayId,
 } from "./accountHosts";
 import {
   addCommand,
@@ -337,7 +342,9 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:keyStanding", () => keyStanding());
   ipcMain.handle("parallax:startOver", () => startOver());
   ipcMain.handle("parallax:accessRequests", () => accessRequests());
-  ipcMain.handle("parallax:revokeDevice", (_event, id: unknown) => revokeDevice(id));
+  ipcMain.handle("parallax:revokeDevice", (_event, id: unknown, also: unknown) =>
+    revokeDevice(id, also),
+  );
   ipcMain.handle("parallax:makeDeviceReadOnly", (_event, id: unknown) => makeDeviceReadOnly(id));
   ipcMain.handle("parallax:turnOnReach", (_event, hostId: unknown) => turnOnReach(hostId));
   ipcMain.handle(
@@ -1908,13 +1915,25 @@ async function removeDevice(hostId: unknown): Promise<string | undefined> {
  * nothing changes. This computer can't remove itself. Resolves to why not, for people.
  */
 async function removeFromAccount(relayId: string): Promise<string | undefined> {
+  const failed = await leaveRelay(relayId);
+  if (!failed) await forgetComputer(relayId);
+  return failed;
+}
+
+/** Whether `relayId` is this computer's own plxd, `local`. */
+async function isThisComputer(local: Connection, relayId: string): Promise<boolean> {
+  const own = await local.request("relay/id", {});
+  return "result" in own && own.result.hostId === relayId;
+}
+
+/** Takes account computer `relayId` off the relay, for `removeFromAccount`. Resolves to why not. */
+async function leaveRelay(relayId: string): Promise<string | undefined> {
   const token = await account?.accessToken(relayId);
   if (!token) return noToken();
   const local = connections.get("local");
   if (local?.state.status !== "connected")
     return t("Parallax isn't connected to this computer's plxd.");
-  const own = await local.request("relay/id", {});
-  if ("result" in own && own.result.hostId === relayId)
+  if (await isThisComputer(local, relayId))
     return t(
       "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
     );
@@ -1925,19 +1944,54 @@ async function removeFromAccount(relayId: string): Promise<string | undefined> {
   const computer = connections.get(accountId(relayId));
   if (computer?.state.status === "connected")
     await computer.request("host/settings/set", { relay: false });
-  await forgetComputer(relayId);
   return undefined;
 }
 
-/** Forgets account computer `relayId` here and on every computer this app reaches. */
+/**
+ * Forgets account computer `relayId` here and on every computer this app reaches, each of which
+ * ends its agents' sessions and keeps it out until the user sets it up again (0115). One that's
+ * offline hears of it from the relay or at the next `syncAccess`.
+ */
 async function forgetComputer(relayId: string): Promise<void> {
+  dropComputer(relayId);
+  await cutOff(relayId);
+}
+
+/** Drops account computer `relayId` from this app. */
+function dropComputer(relayId: string): void {
   dropAccountConnection(accountId(relayId));
   keepAccounts(savedAccounts().filter((a) => a.hostId !== relayId));
   broadcast("parallax:devices", deviceHosts());
-  // An older plxd has no `access/forgetHost`, which leaves only what it kept for this computer.
+}
+
+/**
+ * Removes computer `relayId` from the lists of every computer this app reaches. Resolves to why
+ * this computer's couldn't be changed, for people.
+ */
+async function cutOff(relayId: string): Promise<string | undefined> {
+  const forget = (host: Connection) => host.request("access/forgetHost", { hostId: relayId });
+  const local = connections.get("local");
+  const here = local && (await forget(local));
+  const removals = here && "result" in here ? here.result.hostRemovals : undefined;
   await Promise.all(
-    accessHosts().map(([, each]) => each.request("access/forgetHost", { hostId: relayId })),
+    accessHosts()
+      .filter(([id]) => id !== "local" && id !== accountId(relayId))
+      .map(async ([, host]) => {
+        // This computer's count goes to the rest, so they all end up with the same one. One that
+        // counts further, or an older plxd, which counts nothing, removes it itself.
+        if (keepsRemovals(host) && isRemoved(removals, relayId)) {
+          const answer = await host.request("access/merge", {
+            approvedClients: [],
+            removedClients: [],
+            approvedHosts: [],
+            hostRemovals: { [relayId]: removalsOf(removals, relayId) },
+          });
+          if ("result" in answer && isRemoved(answer.result.hostRemovals, relayId)) return;
+        }
+        await forget(host);
+      }),
   );
+  return here && "error" in here ? here.error.message : undefined;
 }
 
 // Parallax Connect over the relay (0091): while signed in, this app keeps a connection to every
@@ -2491,6 +2545,10 @@ const accessHosts = () =>
       each.state.capabilities["accountAccess"],
   );
 
+/** Whether `host`'s plxd keeps counts of removed computers (0115). */
+const keepsRemovals = (host: Connection) =>
+  host.state.status === "connected" && !!host.state.capabilities["hostRemovals"];
+
 /**
  * The relay ids the user's computers vouch for (0091): each connected one's `approvedHosts` and
  * `allowedHosts`, and the `tailnet:` devices', which Tailscale vouches for. Undefined until the
@@ -2499,22 +2557,21 @@ const accessHosts = () =>
 async function vouchedHosts(): Promise<Set<string> | undefined> {
   const read = await readAccess();
   if (!read) return undefined;
-  const sources = listSources(read.known, read.own);
-  const { own } = read;
+  const { own, removals, union } = read;
   // Saved first, or not used: the computer that told of a restriction may be gone by the next sync.
   const saved = own.state.allowedHosts ?? [];
-  const unsaved = sources
-    .flatMap((each) => each.state.allowedHosts ?? [])
-    .filter((id) => !saved.includes(id));
-  if (unsaved.length && !(await saveRestrictions([...new Set(unsaved)]))) return undefined;
-  const vouched = new Set(tailnetRelayIds.values());
-  for (const each of sources)
-    for (const id of [...each.state.approvedHosts, ...(each.state.allowedHosts ?? [])])
-      vouched.add(id);
-  return vouched;
+  const unsaved = (union.allowedHosts ?? []).filter((id) => !saved.includes(id));
+  // With what's known of each one's removals, or this computer's plxd may have it removed.
+  const known = unsaved.flatMap((id) => (removals[id] ? [[id, removals[id]] as const] : []));
+  if (unsaved.length && !(await saveRestrictions(unsaved, counts(known)))) return undefined;
+  const onTailnet = [...tailnetRelayIds.values()].filter((id) => !isRemoved(removals, id));
+  return new Set([...onTailnet, ...union.approvedHosts, ...(union.allowedHosts ?? [])]);
 }
 
-/** Each connected computer's lists, under the relay id it pins. Undefined until the local plxd answers. */
+/**
+ * Each connected computer's lists, under the relay id it pins, and what `trustedLists` makes of
+ * them. Undefined until the local plxd answers.
+ */
 async function readAccess() {
   const asked = accessHosts();
   if (!asked.some(([id]) => id === "local")) return undefined;
@@ -2527,7 +2584,11 @@ async function readAccess() {
   );
   const known = read.filter((each) => each !== undefined);
   const own = known.find((k) => k.id === "local");
-  return own && { known, own };
+  if (!own) return undefined;
+  const { sources, allowed, removals } = trustedLists(known, own);
+  knownRemovals = removals;
+  const states = sources.map((each) => each.state);
+  return { own, allowed, removals, union: unionLists(states, [], removals) };
 }
 
 /**
@@ -2540,30 +2601,43 @@ async function verifiedHosts(): Promise<
 > {
   const read = await readAccess();
   if (!read) return undefined;
-  const allowed = allowedAmong(read.known, read.own);
-  const verified = new Set(tailnetRelayIds.values());
-  for (const each of listSources(read.known, read.own))
-    for (const id of each.state.approvedHosts) verified.add(id);
-  for (const id of allowed) verified.delete(id);
+  const { allowed, removals, union } = read;
+  const verified = new Set([...tailnetRelayIds.values(), ...union.approvedHosts]);
+  for (const id of verified) if (allowed.has(id) || isRemoved(removals, id)) verified.delete(id);
   return { verified, allowed };
 }
 
 /**
- * Keeps `allowedHosts` in this computer's plxd, which is what holds them for good (0091). Answers
- * whether its lists now have them, which an older plxd's don't: a caller must not use those
- * computers otherwise.
+ * Keeps `allowedHosts` in this computer's plxd, which is what holds them for good (0091), with
+ * their counts in `hostRemovals` (0115). Answers whether its lists now have them, which an older
+ * plxd's don't: a caller must not use those computers otherwise.
  */
-async function saveRestrictions(allowedHosts: string[]): Promise<boolean> {
+async function saveRestrictions(
+  allowedHosts: string[],
+  hostRemovals: Pick<Lists, "hostRemovals">,
+): Promise<boolean> {
   const answer = await connections.get("local")?.request("access/merge", {
     approvedClients: [],
     removedClients: [],
     approvedHosts: [],
     allowedHosts,
+    ...hostRemovals,
   });
   if (!answer || "error" in answer) return false;
   const saved = answer.result.allowedHosts ?? [];
   return allowedHosts.every((id) => saved.includes(id));
 }
+
+/** `entries` as `access/merge` takes them, and nothing for a merge that has none. */
+const counts = (entries: (readonly [string, number])[]): Pick<Lists, "hostRemovals"> =>
+  entries.length ? { hostRemovals: Object.fromEntries(entries) } : {};
+
+/** The computers' counts of removals (0115), as `readAccess` last read them. */
+let knownRemovals: Record<string, number> = {};
+
+/** What says computer `relayId` is back, now that the user set it up again or allowed it (0115). */
+const backOnPurpose = (relayId: string) =>
+  counts(Object.entries(addedBack(knownRemovals, relayId)));
 
 /**
  * What an account computer that refused this app for want of a session needs: a sign-in when the
@@ -2753,7 +2827,7 @@ async function answerCompare(hostId: string, allow: boolean): Promise<string | u
   if (!answer || !relayId) return gone;
   if (allow) {
     allowing.add(hostId);
-    const saved = await saveRestrictions([relayId]);
+    const saved = await saveRestrictions([relayId], backOnPurpose(relayId));
     // It ended while saving, or the user denied it, whose answer is already on its way.
     if (comparing.get(hostId) !== answer || compareDone.has(hostId)) return gone;
     if (!saved) {
@@ -3052,10 +3126,12 @@ async function enterSetupCode(hostId: unknown, code: unknown): Promise<string | 
     directRoutes(paired.routes),
   );
   // This computer vouches for it now, and `syncAccess` tells the rest once it connects.
+  await readAccess();
   await connections.get("local")?.request("access/merge", {
     approvedClients: [],
     removedClients: [],
     approvedHosts: [saved.hostId],
+    ...backOnPurpose(saved.hostId),
   });
   setAccess(id, undefined);
   connections.get(id)?.retry();
@@ -3323,9 +3399,10 @@ async function copyGuestLink(link: unknown): Promise<boolean> {
 
 /**
  * Copies who may sign in between the user's computers this app reaches (0091): the approved and
- * removed keys and approved host ids of every connected one `listSources` takes lists from, and all
- * their own relay ids, merged into each that lacks any. A computer that was offline catches up the
- * next time it connects.
+ * removed keys and approved host ids of every connected one `trustedLists` takes lists from, and
+ * all their own relay ids, merged into each that lacks any. A computer that was offline catches up
+ * the next time it connects, removed computers included: an older plxd, which would take one back
+ * from an old list, forgets it again here each time (0115).
  */
 const syncAccess = coalesced(async () => {
   const read = await Promise.all(
@@ -3346,15 +3423,22 @@ const syncAccess = coalesced(async () => {
   // that told it of one may be offline, leaving no other way to tell a restricted one.
   const own = known.find((each) => each.id === "local");
   if (!own || known.length < 2) return;
-  const sources = listSources(known, own);
+  const { sources, removals } = trustedLists(known, own);
   const union = unionLists(
     sources.map((each) => each.state),
     known.map((each) => each.relayId),
+    removals,
   );
   await Promise.all(
     known
-      .filter((each) => lacks(each.state, union))
-      .map((each) => each.host.request("access/merge", union)),
+      .filter((each) => each === own || !isRemoved(removals, each.relayId))
+      .map(async ({ host, state }) => {
+        const keeps = keepsRemovals(host);
+        if (lacks(state, union, keeps)) await host.request("access/merge", union);
+        if (keeps) return;
+        for (const hostId of listedThoughRemoved(state, removals))
+          await host.request("access/forgetHost", { hostId });
+      }),
   );
 });
 
@@ -3392,16 +3476,40 @@ async function removedKeys(host: Connection): Promise<Set<string>> {
  * A device signed in with the account then has its key removed here, which plxd does with the
  * revoke, and on every other computer this app has a session with (`access/remove`), so it gets
  * a session nowhere (0091). A computer offline now learns of it from `syncAccess` once it
- * connects. Answers this computer's sessions, or why not, for people.
+ * connects. `also` cuts off the rest of what a lost computer can use here: its other `sessions`, and
+ * `computer`, its relay id, which leaves the account as Remove takes it, except that every computer
+ * drops it before the relay is asked, and even when the relay refuses. Answers this computer's
+ * sessions, or why not, for people.
  */
-async function revokeDevice(id: unknown): Promise<RemoteSessionsResult | string> {
-  if (typeof id !== "string") return "invalid session";
+async function revokeDevice(id: unknown, also: unknown): Promise<RevokedDevice | string> {
+  const { sessions = [], computer }: Partial<Record<keyof RevokeAlso, unknown>> = isObject(also)
+    ? also
+    : {};
+  if (
+    typeof id !== "string" ||
+    !Array.isArray(sessions) ||
+    !sessions.every((s) => typeof s === "string")
+  )
+    return "invalid session";
+  if (computer !== undefined && !isRelayId(computer)) return "invalid computer";
   const local = connections.get("local");
   if (local?.state.status !== "connected")
     return t("Parallax isn't connected to this computer's plxd.");
+  if (computer !== undefined && (await isThisComputer(local, computer)))
+    return t(
+      "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+    );
   const before = await removedKeys(local);
-  const answer = await local.request("remote/revoke", { id });
+  let answer = await local.request("remote/revoke", { id });
   if ("error" in answer) return answer.error.message;
+  let failed: string | undefined;
+  for (const other of sessions) {
+    // Revoking one ends every session of its key.
+    if (!answer.result.sessions.some((s) => s.id === other)) continue;
+    const next = await local.request("remote/revoke", { id: other });
+    if ("error" in next) failed = next.error.message;
+    else answer = next;
+  }
   const removed = [...(await removedKeys(local))].filter((key) => !before.has(key));
   const others = accessHosts().filter(([hostId]) => hostId !== "local");
   await Promise.all(
@@ -3409,7 +3517,18 @@ async function revokeDevice(id: unknown): Promise<RemoteSessionsResult | string>
       removed.map((thumbprint) => host.request("access/remove", { thumbprint })),
     ),
   );
-  return answer.result;
+  if (computer === undefined) return failed ?? answer.result;
+  failed = (await cutOff(computer)) ?? failed;
+  const stillListed = await leaveRelay(computer);
+  dropComputer(computer);
+  // Its agents' session here ended too.
+  const left = await local.request("remote/sessions", {});
+  return (
+    failed ?? {
+      ...("result" in left ? left.result : answer.result),
+      ...(stillListed && { stillListed }),
+    }
+  );
 }
 
 /**

@@ -158,7 +158,8 @@
       "account": "user_2abc",
       "approvedClients": ["NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"],
       "removedClients": ["Qm9vZ3JhcGhpY2FsbHktZXF1YWwtdGh1bWJwcmludA0"],
-      "approvedHosts": []
+      "approvedHosts": [],
+      "hostRemovals": { "kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA": 1 }
     }
   }
 ]

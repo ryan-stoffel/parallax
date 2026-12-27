@@ -7,6 +7,13 @@ import type {
   RelayHostsResult,
   RemoteSessionsResult,
 } from "../protocol/generated/protocol";
+import {
+  exceptOwn,
+  isRemoved,
+  joinRemovals,
+  removalsOf,
+  stillListed,
+} from "../preload/hostRemovals";
 import { inOrder, isRelay, routeList, routesAhead, type RouteChoices } from "../preload/routeList";
 import { isDeviceIcon } from "./connect";
 import { isRoute } from "./settings";
@@ -513,11 +520,17 @@ export function parseSignIn(line: string): SignInAnswer | undefined {
 
 /**
  * A host's approved, removed, and read-only keys and approved host ids, as `access/merge` takes
- * them. A plxd from before read-only devices leaves out the read-only keys.
+ * them, with its counts of removed computers (0115). A plxd from before read-only devices leaves
+ * out the read-only keys, and one from before the counts leaves them out.
  */
 export type Lists = Pick<
   AccessState,
-  "approvedClients" | "removedClients" | "approvedHosts" | "allowedHosts" | "readOnlyClients"
+  | "approvedClients"
+  | "removedClients"
+  | "approvedHosts"
+  | "allowedHosts"
+  | "readOnlyClients"
+  | "hostRemovals"
 >;
 
 /** `plxd dial` exits with this when no route answered. */
@@ -535,48 +548,75 @@ export function keyStandingIn(
   return lists.readOnlyClients?.includes(key) ? "readOnly" : undefined;
 }
 
+/** What this app makes of the lists of the computers it reaches (`trustedLists`). */
+export type Trusted<T> = {
+  /** Those it takes lists from. */
+  sources: T[];
+  /** The computers marked as added with Allow alone. */
+  allowed: Set<string>;
+  /** How often each computer was removed and added back, as far as any of them knows (0115). */
+  removals: Record<string, number>;
+};
+
 /**
  * Which of `known` this app takes lists from (0091), `own` being this computer's plxd, which it
  * always trusts. A computer added with Allow alone may be a fake one the user clicked through, so
  * it gets lists but gives none: nothing it says reaches the user's other computers. Marks count
- * only from a computer that isn't marked itself, so a fake one can't demote the real ones. Each
- * `relayId` must be what the connection pins, never what the computer says of itself.
+ * only from a computer that isn't marked itself, so a fake one can't demote the real ones. A
+ * removed computer gives none either, whatever it says of itself, and a mark from before the last
+ * change to a computer that `own` knows of doesn't count (0115). Each `relayId` must be what the
+ * connection pins, never what the computer says of itself.
  */
-export function listSources<T extends { relayId: string; state: Lists }>(
+export function trustedLists<T extends { relayId: string; state: Lists }>(
   known: T[],
   own: T | undefined,
-): T[] {
-  const allowed = allowedAmong(known, own);
-  return known.filter((each) => each === own || !allowed.has(each.relayId));
-}
-
-/** The computers `own`'s list and those it leads to mark as added with Allow alone (0091). */
-export function allowedAmong<T extends { relayId: string; state: Lists }>(
-  known: T[],
-  own: T | undefined,
-): Set<string> {
+): Trusted<T> {
+  const ours = own?.state.hostRemovals;
+  const speaks = known.filter((each) => each === own || !isRemoved(ours, each.relayId));
   const allowed = new Set(own?.state.allowedHosts ?? []);
   for (let size = -1; size !== allowed.size;) {
     size = allowed.size;
-    for (const each of known)
-      if (!allowed.has(each.relayId))
-        for (const id of each.state.allowedHosts ?? []) allowed.add(id);
+    for (const { relayId, state } of speaks)
+      if (!allowed.has(relayId))
+        for (const id of state.allowedHosts ?? [])
+          if (removalsOf(state.hostRemovals, id) >= removalsOf(ours, id)) allowed.add(id);
   }
-  return allowed;
+  const unmarked = (each: T) => each === own || !allowed.has(each.relayId);
+  const removals = joinRemovals(
+    speaks
+      .filter(unmarked)
+      .map(({ relayId, state }) =>
+        state === own?.state ? ours : exceptOwn(state.hostRemovals, relayId),
+      ),
+  );
+  const sources = known.filter(
+    (each) => each === own || (unmarked(each) && !isRemoved(removals, each.relayId)),
+  );
+  return { sources, allowed, removals };
 }
 
 /**
  * Every list in `states` together, with `hostIds`, the connected hosts' own relay ids, approved
  * too. A key removed anywhere is removed, and not approved, everywhere. A key read-only anywhere
- * is read-only everywhere. A computer added with Allow alone stays out of `approvedHosts`, the only list an older client or plxd reads, so neither ever
- * takes it for a computer the user verified.
+ * is read-only everywhere. A computer added with Allow alone stays out of `approvedHosts`, the only
+ * list an older client or plxd reads, so neither ever takes it for a computer the user verified. So
+ * does one that `removals` say is removed, and a list behind on a computer doesn't count for it
+ * (0115).
  */
-export function unionLists(states: Lists[], hostIds: string[]): Lists {
+export function unionLists(
+  states: Lists[],
+  hostIds: string[],
+  removals: Record<string, number> = joinRemovals(states.map((s) => s.hostRemovals)),
+): Lists {
   const removed = new Set(states.flatMap((s) => s.removedClients));
   const approved = new Set(states.flatMap((s) => s.approvedClients).filter((k) => !removed.has(k)));
-  const allowed = new Set(states.flatMap((s) => s.allowedHosts ?? []));
+  const listed = (name: "approvedHosts" | "allowedHosts") =>
+    states.flatMap((s) => stillListed(s[name] ?? [], s.hostRemovals, removals));
+  const allowed = new Set(listed("allowedHosts"));
   const hosts = new Set(
-    [...states.flatMap((s) => s.approvedHosts), ...hostIds].filter((id) => !allowed.has(id)),
+    [...listed("approvedHosts"), ...hostIds].filter(
+      (id) => !allowed.has(id) && !isRemoved(removals, id),
+    ),
   );
   const readOnly = new Set(states.flatMap((s) => s.readOnlyClients ?? []));
   return {
@@ -585,20 +625,38 @@ export function unionLists(states: Lists[], hostIds: string[]): Lists {
     approvedHosts: [...hosts].sort(),
     ...(allowed.size > 0 && { allowedHosts: [...allowed].sort() }),
     ...(readOnly.size > 0 && { readOnlyClients: [...readOnly].sort() }),
+    ...(Object.keys(removals).length > 0 && { hostRemovals: removals }),
   };
 }
 
-/** Whether `state` lacks anything in `union`, so the host needs an `access/merge`. */
-export function lacks(state: Lists, union: Lists): boolean {
+/**
+ * Whether `state` lacks anything in `union`, so the host needs an `access/merge`. A plxd that
+ * doesn't keep counts of removed computers (0115), not `counts`, can't lack one.
+ */
+export function lacks(state: Lists, union: Lists, counts = true): boolean {
   const has = (list: string[], want: string[]) => want.every((each) => list.includes(each));
   return (
     !has(state.approvedClients, union.approvedClients) ||
     !has(state.removedClients, union.removedClients) ||
     !has(state.approvedHosts, union.approvedHosts) ||
     !has(state.allowedHosts ?? [], union.allowedHosts ?? []) ||
-    !has(state.readOnlyClients ?? [], union.readOnlyClients ?? [])
+    !has(state.readOnlyClients ?? [], union.readOnlyClients ?? []) ||
+    (counts &&
+      Object.entries(union.hostRemovals ?? {}).some(
+        ([id, count]) => removalsOf(state.hostRemovals, id) < (count ?? 0),
+      ))
   );
 }
+
+/**
+ * The computers `state` still lists though `removals` say they're removed (0115): what an older
+ * plxd, which keeps no counts, must be told to forget at each sync.
+ */
+export const listedThoughRemoved = (state: Lists, removals: Record<string, number>): string[] => [
+  ...new Set(
+    [...state.approvedHosts, ...(state.allowedHosts ?? [])].filter((id) => isRemoved(removals, id)),
+  ),
+];
 
 /**
  * `run`, called as often as anything asks, never twice at once: a call while it runs makes it run

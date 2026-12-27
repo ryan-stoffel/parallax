@@ -3,12 +3,12 @@
 //! socket's alone. `relay.rs` runs the whole path behind `wrangler dev`.
 
 use parallax_protocol::methods::{
-    AccessMerge, AccessRemove, HostHealth, HostSettingsSet, PeerCall, RelayId, RemoteRevoke,
-    RemoteSessions,
+    AccessForgetHost, AccessMerge, AccessRemove, HostHealth, HostSettingsSet, PeerCall, RelayId,
+    RemoteRevoke, RemoteSessions,
 };
 use parallax_protocol::{
-    AccessMergeParams, AccessRemoveParams, HostHealthParams, HostSettingsSetParams, PeerCallParams,
-    RelayIdParams, RemoteRevokeParams, RemoteSessionsParams,
+    AccessForgetHostParams, AccessMergeParams, AccessRemoveParams, HostHealthParams,
+    HostSettingsSetParams, PeerCallParams, RelayIdParams, RemoteRevokeParams, RemoteSessionsParams,
 };
 use plxd::remote::{self, DpopKey};
 use serde_json::{Value, json};
@@ -124,6 +124,80 @@ async fn a_computer_gets_a_session_only_while_agent_work_is_on_and_it_is_approve
         .unwrap();
     refused_because(&ask(port, &key).await, "removed");
     server.stop().await;
+}
+
+#[tokio::test]
+async fn a_removed_computers_agents_are_cut_off_until_it_is_set_up_again() {
+    let dir = temp_dir();
+    let port = free_port();
+    let mut config = InProcess::config(dir.path());
+    config.remote_address = Some(LOOPBACK);
+    config.remote_port = port;
+    let server = InProcess::start(config);
+    let mut client = Client::ready(&server.socket).await;
+    set_remote(&mut client, true).await;
+    listening(&mut client, port).await;
+    set_agent_work(&mut client, true).await;
+    // The laptop's own computer key, and the key of the device the user signs in with on it.
+    let (laptop, device) = (DpopKey::generate(), DpopKey::generate());
+    approve(&mut client, &laptop.thumbprint()).await;
+    let (status, body) = ask(port, &laptop).await;
+    assert_eq!(status, 200, "{body}");
+
+    // Revoking the device alone leaves the computer, which is why Settings offers both.
+    client
+        .call::<AccessRemove>(AccessRemoveParams {
+            thumbprint: device.thumbprint(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(peer_sessions(&mut client).await, 1);
+
+    // Removing the computer ends its agents' session at once.
+    client
+        .call::<AccessForgetHost>(AccessForgetHostParams {
+            host_id: laptop.thumbprint(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(peer_sessions(&mut client).await, 0);
+    refused_because(&ask(port, &laptop).await, "it removed this computer");
+
+    // Lists from before the removal don't let it back in.
+    approve(&mut client, &laptop.thumbprint()).await;
+    refused_because(&ask(port, &laptop).await, "it removed this computer");
+
+    // Setting it up again does.
+    client
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_hosts: vec![laptop.thumbprint()],
+            host_removals: [(laptop.thumbprint(), 2)].into(),
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    let (status, body) = ask(port, &laptop).await;
+    assert_eq!(status, 200, "{body}");
+
+    // A removal merged from another computer ends the session as well.
+    client
+        .call::<AccessMerge>(AccessMergeParams {
+            host_removals: [(laptop.thumbprint(), 3)].into(),
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(peer_sessions(&mut client).await, 0);
+    refused_because(&ask(port, &laptop).await, "it removed this computer");
+    server.stop().await;
+}
+
+async fn peer_sessions(client: &mut Client) -> usize {
+    let listed = client
+        .call::<RemoteSessions>(RemoteSessionsParams {})
+        .await
+        .unwrap();
+    listed.sessions.len()
 }
 
 #[tokio::test]

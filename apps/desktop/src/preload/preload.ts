@@ -180,7 +180,7 @@ const bridge: ParallaxBridge = {
     ipcRenderer.invoke("parallax:shareWithGuest", hostId, threadId, canSuggest),
   copyGuestLink: (link) => ipcRenderer.invoke("parallax:copyGuestLink", link),
   forgetGuestLink: (link) => ipcRenderer.invoke("parallax:forgetGuestLink", link),
-  revokeDevice: (id) => ipcRenderer.invoke("parallax:revokeDevice", id),
+  revokeDevice: (id, also) => ipcRenderer.invoke("parallax:revokeDevice", id, also),
   makeDeviceReadOnly: (id) => ipcRenderer.invoke("parallax:makeDeviceReadOnly", id),
   turnOnReach: (hostId) => ipcRenderer.invoke("parallax:turnOnReach", hostId),
 

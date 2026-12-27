@@ -17,8 +17,9 @@
 //!   fires once.
 //! - It tells the relay when a run needs the user, finishes, or fails, for push, with the thread's
 //!   title and the start of its reply sealed with a key only the user's phones get ([`seal`], 0100).
-//! - It tells the account's other online hosts when a device is removed here, in a statement signed
-//!   by its host key, and takes theirs ([`crate::server::remote::access::receive_removal`], 0091).
+//! - It tells the account's other online hosts when a device or a computer is removed here, in a
+//!   statement signed by its host key, and takes theirs
+//!   ([`crate::server::remote::access::receive_removal`], 0091, 0115).
 //!
 //! It reconnects with jittered exponential backoff, and at once after a wake or a change of network
 //! ([`Link`]). Clients' streams each have their own socket, so they stay open through a reconnect
@@ -38,7 +39,7 @@
 //! plxd itself reaches another of its user's hosts with no token: [`peer_hosts`] and
 //! [`peer_stream`] prove it with the time and route signed by its host key (0101).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -1430,7 +1431,10 @@ pub(crate) struct Relay {
     /// The keys removed here that the account's other hosts haven't been told of. Each stays until
     /// it's sent, so a socket that's down sends it on the next.
     removals: Mutex<BTreeSet<String>>,
-    /// Wakes the connection to send [`Relay::removals`].
+    /// The computers removed here that the others haven't been told of, with their counts of
+    /// removals and returns (0115). Kept as [`Relay::removals`] are.
+    host_removals: Mutex<BTreeMap<String, u32>>,
+    /// Wakes the connection to send [`Relay::removals`] and [`Relay::host_removals`].
     removed: Notify,
     /// The streams joined to the remote listener, by the address each connects from.
     streams: Mutex<HashMap<SocketAddr, Arc<RelayStream>>>,
@@ -1542,6 +1546,7 @@ impl Relay {
             clock_offset: AtomicI64::new(0),
             status: Mutex::default(),
             removals: Mutex::default(),
+            host_removals: Mutex::default(),
             removed: Notify::new(),
             streams: Mutex::default(),
             check_asked: Notify::new(),
@@ -1572,6 +1577,29 @@ impl Relay {
         for key in keys {
             waiting.remove(key);
         }
+        if !waiting.is_empty() {
+            self.removed.notify_one();
+        }
+    }
+
+    /// Tells the account's other online hosts, on this connection or the next, that the computer
+    /// `host_id` is removed, `removals` being its count (0115).
+    pub(crate) fn tell_host_removed(&self, host_id: String, removals: u32) {
+        self.waiting_hosts().insert(host_id, removals);
+        self.removed.notify_one();
+    }
+
+    fn waiting_hosts(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u32>> {
+        self.host_removals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stops waiting to tell of `hosts`, unless one was removed again since, and wakes the
+    /// connection for any others.
+    fn sent_host_removals(&self, hosts: &BTreeMap<String, u32>) {
+        let mut waiting = self.waiting_hosts();
+        waiting.retain(|host, removals| hosts.get(host) != Some(removals));
         if !waiting.is_empty() {
             self.removed.notify_one();
         }
@@ -2438,6 +2466,26 @@ async fn next_removal(daemon: &Daemon) -> Option<(Vec<String>, Message)> {
     Some((keys, Message::text(message.to_string())))
 }
 
+/// The next statement of removed computers to send (0115), as [`next_removal`] has it for keys.
+async fn next_host_removal(daemon: &Daemon) -> Option<(BTreeMap<String, u32>, Message)> {
+    let hosts: BTreeMap<String, u32> = {
+        let waiting = daemon.relay.waiting_hosts();
+        let next = waiting.iter().take(MAX_REMOVALS);
+        next.map(|(host, count)| (host.clone(), *count)).collect()
+    };
+    if hosts.is_empty() {
+        return None;
+    }
+    let Some(account) = crate::server::remote::access::account(daemon).await else {
+        daemon.relay.sent_host_removals(&hosts);
+        return None;
+    };
+    let key = signer(daemon).await.ok()?;
+    let statement = remote::signed_host_removal(&key, &account, &hosts);
+    let message = json!({ "t": "removed", "statement": statement });
+    Some((hosts, Message::text(message.to_string())))
+}
+
 /// Milliseconds since the epoch, by this computer's clock.
 fn now_ms() -> i64 {
     let since = std::time::SystemTime::now()
@@ -2525,6 +2573,7 @@ async fn serve(
     }
     // Any removal the last connection didn't send. None waiting wakes nothing.
     daemon.relay.sent_removals(&[]);
+    daemon.relay.sent_host_removals(&BTreeMap::new());
     let ended = loop {
         // `remote` on with no spare asks for one; `remote` off closes it.
         match (serving(daemon).await, &streams.spare) {
@@ -2574,6 +2623,10 @@ async fn serve(
                 if let Some((keys, removal)) = next_removal(daemon).await {
                     sink.send(removal).await.map_err(failed)?;
                     daemon.relay.sent_removals(&keys);
+                }
+                if let Some((hosts, removal)) = next_host_removal(daemon).await {
+                    sink.send(removal).await.map_err(failed)?;
+                    daemon.relay.sent_host_removals(&hosts);
                 }
             }
             Ok(()) = publishing.changed() => {

@@ -344,6 +344,8 @@ fn capabilities_advertised(orchestrator_computer: bool) -> Capabilities {
 /// account in its own home, so several accounts of one kind run apart (0088). `accountAccess`:
 /// `relay/id`, `access/*`, and account sign-in on the remote listener (0091). `readOnlyDevices`
 /// (PLX-1364): `access/setReadOnly`, and a read-only device is refused what isn't a read.
+/// `hostRemovals` (0115): `hostRemovals` in `access/get` and `access/merge`, so a removed computer
+/// stays removed.
 /// `relayPublishing` (PLX-1799): `relayPush` and `relayWebhooks` in `host/settings`.
 /// `relayPushKey` (0100): `relay/pushKey`. `agentWork` (0101): `agentWork` in `host/settings`, `load` in
 /// `host/health`, `POST /api/auth/peer` on the remote listener, `computers` and `remoteThreads` on
@@ -384,6 +386,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "githubStatus",
     "guestLinks",
     "hostFolders",
+    "hostRemovals",
     "hostUpdate",
     "hostedClient",
     "hubAccounts",

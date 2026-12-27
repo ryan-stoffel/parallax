@@ -2480,6 +2480,225 @@ test("Remove takes a computer off the account and forgets it everywhere, unless 
   }
 });
 
+type FakeLists = {
+  approvedClients: string[];
+  removedClients: string[];
+  approvedHosts: string[];
+  allowedHosts?: string[];
+  hostRemovals?: Record<string, number>;
+};
+const odd = (count = 0) => count % 2 === 1;
+
+/**
+ * Connections that answer for real lists, by connection, as plxd keeps them (0115), with every call
+ * that changes them in `calls`. One in `older` is a plxd from before the counts.
+ */
+function keepingLists(lists: Map<unknown, FakeLists>, older: unknown[] = []) {
+  const calls: [unknown, string, unknown][] = [];
+  const drop = (own: FakeLists, id: string) => {
+    own.approvedHosts = own.approvedHosts.filter((h) => h !== id);
+    own.allowedHosts = (own.allowedHosts ?? []).filter((h) => h !== id);
+  };
+  const answer = (c: unknown) => {
+    const { hostRemovals, ...rest } = lists.get(c)!;
+    return { result: { version: 1, ...rest, ...(!older.includes(c) && { hostRemovals }) } };
+  };
+  fake.answers.set("access/get", (params: { after?: number }, c: unknown) =>
+    params.after === undefined ? answer(c) : new Promise(() => {}),
+  );
+  fake.answers.set("access/merge", (theirs: FakeLists, c: unknown) => {
+    calls.push([c, "merge", theirs]);
+    const own = lists.get(c)!;
+    const counts = older.includes(c) ? {} : (own.hostRemovals ??= {});
+    for (const [id, count] of Object.entries(older.includes(c) ? {} : (theirs.hostRemovals ?? {})))
+      if (count > (counts[id] ?? 0)) {
+        drop(own, id);
+        counts[id] = count;
+      }
+    const still = (ids: string[] = []) =>
+      ids.filter((id) => {
+        if (older.includes(c)) return true;
+        return !odd(counts[id]) && (theirs.hostRemovals?.[id] ?? 0) === (counts[id] ?? 0);
+      });
+    own.approvedHosts = [...new Set([...own.approvedHosts, ...still(theirs.approvedHosts)])];
+    own.allowedHosts = [...new Set([...(own.allowedHosts ?? []), ...still(theirs.allowedHosts)])];
+    return answer(c);
+  });
+  fake.answers.set("access/forgetHost", ({ hostId }: { hostId: string }, c: unknown) => {
+    calls.push([c, "forget", hostId]);
+    const own = lists.get(c)!;
+    drop(own, hostId);
+    const count = own.hostRemovals?.[hostId] ?? 0;
+    own.hostRemovals = { ...own.hostRemovals, [hostId]: count + (odd(count) ? 2 : 1) };
+    return answer(c);
+  });
+  return calls;
+}
+
+const laptop = "Lz3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA";
+const current = { accountAccess: {}, hostRemovals: {} };
+
+/** This computer with `studio` and `buildBox` on the account, all listing `laptop`. */
+async function threeComputers(olderBox = false) {
+  const local = await start(
+    {
+      accounts: [
+        { hostId: studio, name: "studio", routes: [] },
+        { hostId: buildBox, name: "box", routes: [] },
+        { hostId: laptop, name: "laptop", routes: [] },
+      ],
+    },
+    signedIn().account,
+  );
+  const [first, box] = [accountConnection(studio)!, accountConnection(buildBox)!];
+  const all = ["self", studio, buildBox, laptop];
+  const lists = new Map<unknown, FakeLists>(
+    [local, first, box].map((c) => [
+      c,
+      { approvedClients: [], removedClients: [], approvedHosts: [...all] },
+    ]),
+  );
+  const calls = keepingLists(lists, olderBox ? [box] : []);
+  fake.answers.set("relay/id", (_p: unknown, c: unknown) => ({
+    result: { hostId: c === local ? "self" : c === first ? studio : buildBox },
+  }));
+  fake.answers.set("relay/remove", () => ({ result: { hosts: [] } }));
+  local.set(connected(current));
+  first.set(connected(current));
+  await vi.advanceTimersByTimeAsync(0);
+  calls.length = 0;
+  const remove = () => fake.handlers.get("parallax:removeDevice")!({}, `account:${laptop}`);
+  return { local, first, box, lists, calls, remove };
+}
+
+test.each([false, true])(
+  "a computer that was off during a removal is told of it, on an older plxd too (%s)",
+  async (older) => {
+    vi.useFakeTimers();
+    fake.answers.clear();
+    try {
+      const { local, first, box, lists, calls, remove } = await threeComputers(older);
+      expect(await remove()).toBeUndefined();
+      // The rest take this computer's count, so nobody's is ahead.
+      expect(calls.map(([c, what]) => [c, what])).toEqual([
+        [local, "forget"],
+        [first, "merge"],
+      ]);
+      expect(lists.get(first)!.hostRemovals).toEqual({ [laptop]: 1 });
+
+      // The box was off, and still lists the laptop. It comes on.
+      expect(lists.get(box)!.approvedHosts).toContain(laptop);
+      box.set(connected(older ? { accountAccess: {} } : current));
+      await vi.advanceTimersByTimeAsync(0);
+      for (const c of [local, first, box])
+        expect(lists.get(c)!.approvedHosts.toSorted()).toEqual(["self", studio, buildBox].sort());
+
+      // It settles there: another sync asks an older plxd nothing more.
+      calls.length = 0;
+      box.set(connected(older ? { accountAccess: {} } : current));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a removed computer set up again with its code is back on every computer", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const { local, first, box, lists, remove } = await threeComputers();
+    // The box counted a removal this computer never heard of.
+    lists.get(box)!.hostRemovals = { [laptop]: 3 };
+    lists.get(box)!.approvedHosts = [];
+    box.set(connected(current));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await remove()).toBeUndefined();
+    expect(lists.get(local)!.hostRemovals![laptop]).toBe(5);
+
+    fake.answers.set("relay/hosts", {
+      result: { hosts: [{ hostId: laptop, name: "laptop", online: true, thisComputer: false }] },
+    });
+    fake.handlers.get("parallax:discoverAccount")!();
+    await vi.advanceTimersByTimeAsync(1);
+    fake.dialOutput = { lines: ['{"name":"laptop","routes":[]}'], code: 0 };
+    const entered = fake.handlers.get("parallax:enterSetupCode")!(
+      {},
+      `account:${laptop}`,
+      "123456",
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    expect(await entered).toBeUndefined();
+    expect(lists.get(local)!.hostRemovals![laptop]).toBe(6);
+    first.set(connected(current));
+    await vi.advanceTimersByTimeAsync(0);
+    for (const c of [local, first, box]) expect(lists.get(c)!.approvedHosts).toContain(laptop);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("revoking a lost laptop cuts off its key, its other sessions, and its computer, even if the relay refuses", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const { local, first, lists, calls } = await threeComputers();
+    let sessions = ["s1", "s2", "s3"].map((id) => ({ id, name: "laptop", createdAt: "" }));
+    const order: string[] = [];
+    fake.answers.set("remote/revoke", ({ id }: { id: string }) => {
+      order.push(`revoke ${id}`);
+      sessions = sessions.filter((s) => s.id !== id);
+      lists.get(local)!.removedClients.push(`${id}-key`);
+      return { result: { sessions, listening: true, pairing: false } };
+    });
+    fake.answers.set("remote/sessions", () => ({
+      result: { sessions, listening: true, pairing: false },
+    }));
+    const removed: unknown[] = [];
+    fake.answers.set("access/remove", (params: unknown, c: unknown) => {
+      removed.push([c, params]);
+      return { result: {} };
+    });
+    fake.answers.set("relay/remove", () => {
+      order.push(odd(lists.get(first)!.hostRemovals?.[laptop]) ? "relay, cut off" : "relay first");
+      return { error: { code: -32603, message: "the relay refused" } };
+    });
+    const revoke = (id: string, also?: object) =>
+      fake.handlers.get("parallax:revokeDevice")!({}, id, also);
+
+    // The device alone leaves the computer where it is.
+    expect(await revoke("s3")).toMatchObject({ sessions: [{ id: "s1" }, { id: "s2" }] });
+    expect(calls).toEqual([]);
+    expect(lists.get(local)!.approvedHosts).toContain(laptop);
+
+    removed.length = order.length = 0;
+    expect(await revoke("s1", { computer: laptop, sessions: ["s2", "gone"] })).toEqual({
+      sessions: [],
+      listening: true,
+      pairing: false,
+      stillListed: "the relay refused",
+    });
+    expect(order).toEqual(["revoke s1", "revoke s2", "relay, cut off"]);
+    expect(removed).toEqual([
+      [first, { thumbprint: "s1-key" }],
+      [first, { thumbprint: "s2-key" }],
+    ]);
+    for (const c of [local, first]) expect(lists.get(c)!.approvedHosts).not.toContain(laptop);
+    expect(listed(laptop)).toBeUndefined();
+
+    // Never this computer.
+    fake.answers.set("relay/id", { result: { hostId: laptop } });
+    expect(await revoke("s1", { computer: laptop })).toMatch(/computer you're on/);
+    expect(await revoke("s1", { computer: "nonsense" })).toBe("invalid computer");
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("this computer can't remove itself", async () => {
   fake.answers.clear();
   try {

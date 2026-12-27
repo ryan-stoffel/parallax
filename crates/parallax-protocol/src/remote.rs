@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -363,6 +365,13 @@ pub struct AccessState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub read_only_clients: Vec<String>,
+    /// How often each host was removed from the account and added back since, by its relay id: odd
+    /// while it's removed, even once it's back (0115). A host not here was never removed. Lists
+    /// that carry a lower number for a host are from before its last change, so what they say of
+    /// it doesn't count. An older plxd leaves it out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
+    pub host_removals: BTreeMap<String, u32>,
     /// A new device's request, while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -419,6 +428,12 @@ pub struct AccessMergeParams {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub read_only_clients: Vec<String>,
+    /// How often each host was removed and added back, as [`AccessState::host_removals`]. The
+    /// higher number for a host wins, and the approved and allowed hosts here count only where
+    /// this side's number is as high as the host's own.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
+    pub host_removals: BTreeMap<String, u32>,
 }
 
 /// Params of `access/approve` and `access/deny`.

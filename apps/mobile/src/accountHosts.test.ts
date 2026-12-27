@@ -524,6 +524,46 @@ test("a typed code on a computer that first signed in with no tap counts from th
   expect(of(await accounts.absorb([a, other]), "other").union.approvedClients).toEqual(["k"]);
 });
 
+test("a computer removed on another device leaves this phone, until its code is typed here (0115)", async () => {
+  net.answers["a"] = net.answers["lost"] = () => session;
+  const accounts = await load();
+  await accounts.setup("a", { routes: [] }, "123456");
+  await accounts.setup("lost", { routes: [] }, "123456");
+  const lost = {
+    id: "lost",
+    lists: { ...none, approvedClients: ["k"], approvedHosts: ["a", "lost"], hostRemovals: { lost: 2 } },
+  };
+  const other = { id: "other", lists: { ...none, approvedHosts: ["a", "lost"] } };
+
+  // A computer this phone can't prove has no say over its record.
+  await accounts.absorb([{ id: "fake", lists: { ...none, hostRemovals: { a: 1, lost: 1 } } }]);
+  expect(accounts.trusts("lost")).toBe(true);
+
+  const a = { id: "a", lists: { ...none, approvedHosts: ["a", "other"], hostRemovals: { lost: 1 } } };
+  // The lost computer is still connected, and says it's back.
+  let known = await accounts.absorb([a, other, lost]);
+  expect(accounts.trusts("lost")).toBe(false);
+  expect(accounts.sessions).toEqual(["a"]);
+  for (const id of ["a", "other"]) {
+    expect(of(known, id).union.approvedHosts).not.toContain("lost");
+    expect(of(known, id).union.approvedClients).not.toContain("k");
+    expect(of(known, id).union.hostRemovals).toEqual({ lost: 1 });
+  }
+
+  // It's kept, so with that computer off, one that still lists it is told all the same.
+  const later = await load();
+  known = await later.absorb([other]);
+  expect(later.trusts("lost")).toBe(false);
+  expect(of(known, "other").union.hostRemovals).toEqual({ lost: 1 });
+
+  // Set up again here on purpose, it's back on every computer.
+  await later.setup("lost", { routes: [] }, "123456");
+  known = await later.absorb([a, other]);
+  expect(later.trusts("lost")).toBe(true);
+  expect(of(known, "a").union.hostRemovals).toEqual({ lost: 2 });
+  expect(of(known, "a").union.approvedHosts).toContain("lost");
+});
+
 test("a computer paired on the LAN gives lists to every computer, and isn't named as a host", async () => {
   const accounts = await load();
   const paired = { id: "paired-abc", paired: true, lists: { ...none, approvedClients: ["k"], allowedHosts: ["tapped"] } };

@@ -14,7 +14,7 @@ import { Trans } from "react-i18next";
 
 import { msg } from "../../i18n";
 
-import type { ConnectState } from "../../preload/bridge";
+import type { ConnectState, RevokeAlso } from "../../preload/bridge";
 import { HOSTED_CLIENT_NAME, isHostedSession } from "../../preload/hostedClient";
 import type {
   HostSettings,
@@ -22,6 +22,7 @@ import type {
   RelayCheckResult,
   RelayHost,
   RemotePairResult,
+  RemoteSession,
   RemoteSessionsResult,
 } from "../../protocol/generated/protocol";
 import { useCopy } from "../AgentChat";
@@ -43,6 +44,7 @@ import {
   StatusDot,
   Switch,
 } from "./parts";
+import { RevokeDialog } from "./RevokeDialog";
 
 /** A SHA-256 fingerprint in hex as browsers show it: `AB CD …`. */
 const fingerprint = (hex: string) => hex.toUpperCase().match(/../g)!.join(" ");
@@ -382,14 +384,26 @@ export function useLocalAccess({ watchSessions = true } = {}) {
       setCode({ ...answer.result, before: sessions.length });
       void readSessions();
     },
-    // A device signed in with the account loses its key on every computer this app reaches (0091).
-    revoke: async (id: string) => {
+    /** The account's computers for Revoke's dialog, read here when `relay` is off. */
+    accountComputers: async (): Promise<RelayHost[]> => {
+      const hosts = relayHosts ?? (await window.parallax.relayHosts());
+      return typeof hosts === "string" ? [] : hosts;
+    },
+    // A device signed in with the account loses its key on every computer this app reaches (0091),
+    // and `also` cuts off a lost computer (0115).
+    revoke: async (id: string, also?: RevokeAlso) => {
       retry();
       const current = generation.current;
-      const answer = await window.parallax.revokeDevice(id);
+      const answer = await (also
+        ? window.parallax.revokeDevice(id, also)
+        : window.parallax.revokeDevice(id));
+      if (also?.computer) setListRead((n) => n + 1);
       if (current !== generation.current) return;
       if (typeof answer === "string") return failed(t("Couldn't revoke the computer"), answer);
-      setStatus(answer);
+      const { stillListed, ...status } = answer;
+      setStatus(status);
+      if (stillListed)
+        failed(t("It's cut off, but couldn't be removed from your account"), stillListed);
     },
     // It reaches every computer this app reaches, closes the device's connections, and can't be undone.
     makeReadOnly: async (id: string) => {
@@ -1002,6 +1016,8 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
   const { sessions, showing } = access;
   // The session whose Make read-only is waiting for a second click.
   const [confirming, setConfirming] = useState<string>();
+  // The session Revoke asks about.
+  const [revoking, setRevoking] = useState<RemoteSession>();
   const canPair = access.connectedNow && !!access.on && !!access.status?.listening;
   return (
     <CollapsibleCard
@@ -1031,6 +1047,15 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
         </div>
       }
     >
+      {revoking && (
+        <RevokeDialog
+          session={revoking}
+          sessions={sessions}
+          readComputers={access.accountComputers}
+          onRevoke={(also) => void access.revoke(revoking.id, also)}
+          onClose={() => setRevoking(undefined)}
+        />
+      )}
       {/* Where a search for Pair a device lands while its button isn't there. */}
       <div data-setting={canPair || showing ? undefined : "pair-a-device"}>
         {showing && (
@@ -1123,7 +1148,10 @@ export function DevicesWithAccess({ access }: { access: LocalAccess }) {
                     <button
                       type="button"
                       className={quietButton}
-                      onClick={() => void access.revoke(s.id)}
+                      // A browser is no computer of the user's, so there's nothing more to cut off.
+                      onClick={() =>
+                        isHostedSession(s) ? void access.revoke(s.id) : setRevoking(s)
+                      }
                     >
                       {t("Revoke")}
                     </button>
