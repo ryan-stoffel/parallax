@@ -10,10 +10,10 @@ sources: [daemon/src/service.rs, daemon/src/service/launchd.rs, daemon/src/servi
 
 | How you set the computer up | Login service |
 | --- | --- |
-| `plx connect`, the terminal command from Add computer | Yes |
+| `plx connect`, the terminal command from **Add computer** | Yes |
 | `plx connect add` from another computer | Yes |
 | The Tailscale switch in the app | Yes, in the packaged app |
-| Publishing it in the app's Settings > Parallax Connect | No |
+| Publishing it in the app's **Settings > Parallax Connect** | No |
 | Adding it over SSH | No |
 
 To check, run the copy of `plxd` in your home folder:
@@ -26,7 +26,9 @@ To check, run the copy of `plxd` in your home folder:
 & "$env:USERPROFILE\.parallax-plxd\plxd.exe" service status
 ```
 
-It prints whether the service is installed, loaded and running, which `plxd` it runs, and whether that `plxd` answers. If the file isn't there, the service isn't set up.
+It prints whether the service is installed, loaded and running, which `plxd` it runs, and whether that `plxd` answers.
+
+If the file isn't there, a service can still exist that runs another copy. Ask with the app's [terminal command](/docs/terminal/install) instead: `parallax service status`.
 
 ## Set it up
 
@@ -77,9 +79,57 @@ Linux needs systemd for the service. On a system without it, start `plxd serve` 
 ~/.parallax-plxd/plxd service uninstall
 ```
 
-This stops `plxd` and removes the service. Your threads and settings stay. The next time you open the app, it starts `plxd` as usual.
+```powershell
+& "$env:USERPROFILE\.parallax-plxd\plxd.exe" service uninstall
+```
+
+If that file isn't there, use `parallax service uninstall`. This stops `plxd` and removes the service. Your threads and settings stay. The next time you open the app, it starts `plxd` as usual.
 
 If the Tailscale switch is on, the app sets the service up again. Turn the switch off first.
+
+## Stop plxd
+
+Quitting the app doesn't stop `plxd`. You need to stop it before you copy, move or delete [the data folder](/docs/computers/data-folder).
+
+> [!WARNING]
+> Stopping `plxd` stops the agents that are working on this computer. Wait until they're done.
+
+First quit the app, and `parallax` in any terminal. They start `plxd` again when they find it gone. So does an app on another computer that reaches this one over SSH.
+
+### With a login service
+
+[Remove the service](#remove-it), which stops `plxd` too. Ending the process isn't enough, because the service starts it again. To go back, run the same command with `install` instead of `uninstall`.
+
+### Without one, on macOS and Linux
+
+`plxd` writes its process id in `plxd.lock`. After a crash that number can belong to another program, so look first:
+
+```sh
+ps -o pid=,args= -p "$(cat ~/.parallax/plxd.lock)"
+```
+
+If the line shows `plxd serve`, stop it:
+
+```sh
+kill "$(cat ~/.parallax/plxd.lock)"
+```
+
+It shuts down cleanly. If there's no such file, or `ps` prints nothing, `plxd` isn't running. With `PLXD_DATA_DIR`, the file is in that folder.
+
+### Without one, on Windows
+
+Windows has no way to ask `plxd` to finish first, so this ends it at once. Removing the login service ends it the same way.
+
+1. List what's running, in PowerShell:
+
+   ```powershell
+   Get-CimInstance Win32_Process -Filter "Name = 'plxd.exe'" | Format-List ProcessId, CommandLine
+   ```
+2. Find the one whose command line has `serve` in it, and end it by its number:
+
+   ```powershell
+   Stop-Process -Force -Id 1234
+   ```
 
 ## Keep the computer awake
 
