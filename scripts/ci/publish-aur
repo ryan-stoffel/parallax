@@ -7,9 +7,17 @@
 # nightly.
 #
 # Environment: TAG, GH_TOKEN and GH_REPO for gh, and AUR_SSH_PRIVATE_KEY, the SSH key of the AUR
-# account that maintains the package; without it, nothing is pushed. DRY_RUN=1 uses placeholder
-# sums (workflow_dispatch has no release) and prints the files instead of pushing.
+# account that maintains the package; without it, this only says so. DRY_RUN=1 uses placeholder
+# sums (workflow_dispatch has no release) and prints the files instead of pushing. GH_RETRY_WAITS as
+# in gh-retry.
 set -euo pipefail
+
+# Before anything that can fail: with nothing to push, a good nightly's run must not turn red
+# (PLX-1908).
+if [ "${DRY_RUN:-}" != 1 ] && [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
+  echo "::notice::No AUR_SSH_PRIVATE_KEY secret, so the AUR stays on the last nightly."
+  exit 0
+fi
 
 version=${TAG#v}
 work=$(mktemp -d)
@@ -20,21 +28,28 @@ if [ "${DRY_RUN:-}" = 1 ]; then
   x86_64=$(printf '0%.0s' {1..64})
   aarch64=$x86_64
 else
-  # Through gh-retry, since the release may have been published seconds ago.
-  assets=$("$(dirname "$0")/gh-retry" api "repos/$GH_REPO/releases/tags/$TAG")
   digest() {
     jq -r --arg name "parallax-$version-linux-$1.AppImage" \
       '.assets[] | select(.name == $name) | .digest | ltrimstr("sha256:")' <<< "$assets"
   }
-  x86_64=$(digest x86_64)
-  aarch64=$(digest arm64)
-  if ! [[ $x86_64 =~ ^[0-9a-f]{64}$ && $aarch64 =~ ^[0-9a-f]{64}$ ]]; then
-    echo "::error::$TAG is missing a Linux AppImage or its digest, so the AUR stays on the last nightly."
-    exit 1
-  fi
+  # The AppImages went up seconds ago. gh-retry asks again when GitHub fails, and this loop, with the
+  # same waits, when its answer doesn't list them both yet (PLX-1908).
+  for wait in ${GH_RETRY_WAITS:-15 45 120} ''; do
+    assets=$("$(dirname "$0")/gh-retry" api "repos/$GH_REPO/releases/tags/$TAG")
+    x86_64=$(digest x86_64)
+    aarch64=$(digest arm64)
+    if [[ $x86_64 =~ ^[0-9a-f]{64}$ && $aarch64 =~ ^[0-9a-f]{64}$ ]]; then break; fi
+    if [ -z "$wait" ]; then
+      echo "::error::$TAG is missing a Linux AppImage or its digest, so the AUR stays on the last nightly."
+      exit 1
+    fi
+    echo "GitHub doesn't list both of $TAG's AppImages yet. Asking again in ${wait}s."
+    sleep "$wait"
+  done
 fi
 
-sed -i -e "s/^pkgver=.*/pkgver=${version%-nightly}/" -e "s/^pkgrel=.*/pkgrel=1/" \
+# The suffix is for a Mac's sed, since the test runs there too.
+sed -i.bak -e "s/^pkgver=.*/pkgver=${version%-nightly}/" -e "s/^pkgrel=.*/pkgrel=1/" \
   -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=($x86_64)/" \
   -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=($aarch64)/" "$work/PKGBUILD"
 # makepkg refuses to run as root.
@@ -44,10 +59,6 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$work:/pkg" -w /pkg archlinux:base-de
 if [ "${DRY_RUN:-}" = 1 ]; then
   echo "dry run: push to the AUR's parallax-nightly-bin:"
   cat "$work/PKGBUILD" "$work/.SRCINFO"
-  exit 0
-fi
-if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
-  echo "::notice::No AUR_SSH_PRIVATE_KEY secret, so the AUR stays on the last nightly."
   exit 0
 fi
 

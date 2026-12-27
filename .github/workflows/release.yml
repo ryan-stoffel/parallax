@@ -244,14 +244,25 @@ jobs:
           node-version-file: apps/desktop/.node-version
 
       # corepack provides the pnpm pinned in package.json's packageManager. It puts it on the
-      # runner's temporary drive, which on Windows takes 2 s less than on C:. pnpm's store isn't
-      # cached: getting the cache back takes macOS and Windows about 10 s longer than downloading
-      # the packages does (PLX-1881).
-      - name: Install pnpm
-        working-directory: apps/desktop
+      # runner's temporary drive, which on Windows takes 2 s less than on C:. The builds don't cache
+      # pnpm's store: getting it back usually takes macOS and Windows longer than downloading the
+      # packages does (PLX-1881). install-pnpm tries pnpm's download three times. A commit from
+      # before that script (PLX-1890) gets one try, as it did then. That can go with the steps above
+      # (PLX-1913). web runs this same step.
+      - &install-pnpm
+        name: Install pnpm
+        id: pnpm
         run: |
-          corepack enable
-          echo "COREPACK_HOME=$RUNNER_TEMP/corepack" >> "$GITHUB_ENV"
+          export COREPACK_HOME=$RUNNER_TEMP/corepack
+          echo "COREPACK_HOME=$COREPACK_HOME" >> "$GITHUB_ENV"
+          if [ -f scripts/ci/install-pnpm ]; then
+            scripts/ci/install-pnpm apps/desktop
+          else
+            cd apps/desktop
+            corepack enable
+            store=$(pnpm store path)
+            echo "store=$store" >> "$GITHUB_OUTPUT"
+          fi
 
       # As in ci.yml's app job: the voice model rust-cache.yml saves from develop (PLX-1640). On a
       # miss voice-assets.mjs downloads it, retrying for about a minute.
@@ -301,12 +312,21 @@ jobs:
           unset CSC_LINK CSC_KEY_PASSWORD
           scripts/ci/package-app
 
-      # Before anything is published. Gatekeeper's own check (spctl) needs the notarization, so
-      # notarize runs it.
-      - name: Verify the app's signature
+      # Before anything is published. The updater installs the app from the zip, so that's the one
+      # checked here, unpacked with ditto as Squirrel.Mac does it: its signature, and, file by file,
+      # that it's the app that was signed. It takes both. codesign accepts an app that lost its
+      # executable bits or a translation, and mtree one with a file too many (PLX-1908). Gatekeeper's
+      # own check (spctl) needs the notarization, so notarize runs it.
+      - name: Verify the app in the update zip
         if: runner.os == 'macOS'
+        working-directory: apps/desktop/release
         # Parallax.app, or Parallax (Nightly).app or Parallax (Dev).app.
-        run: codesign --verify --deep --strict --verbose=2 apps/desktop/release/mac-arm64/*.app
+        run: |
+          update=$RUNNER_TEMP/update
+          ditto -x -k parallax-*-mac-arm64.zip "$update"
+          codesign --verify --deep --strict --verbose=2 "$update"/*.app &
+          mtree -c -k type,mode,link,sha256digest -p mac-arm64/*.app | mtree -p "$update"/*.app
+          wait $!
 
       # Straight from the runner to plan's draft, then publishes it: the first build done makes the
       # release visible. A dry run prints the writes.
@@ -430,12 +450,7 @@ jobs:
         working-directory: packages/relay-tls
         run: npm run build
 
-      - name: Install pnpm
-        id: pnpm
-        working-directory: apps/desktop
-        run: |
-          corepack enable
-          echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - *install-pnpm
 
       - name: Cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -514,7 +529,7 @@ jobs:
   windows-update:
     needs: [plan, build-windows]
     runs-on: ubuntu-24.04
-    # Four gh calls, each of which gh-retry can stretch past three minutes.
+    # Three gh calls, each of which gh-retry can stretch past three minutes.
     timeout-minutes: 15
     permissions:
       contents: write
