@@ -1,0 +1,5 @@
+{
+  "title": "Security",
+  "summary": "What runs where, what each part can see, and where your credentials live.",
+  "pages": ["index", "sandbox", "accounts", "relay", "secrets", "usage-events", "report"]
+}

@@ -1,0 +1,51 @@
+---
+title: What the relay sees
+description: What Parallax Relay stores, what it can and can't see, and what notifications give away.
+sources: [site/public/privacy.html, relay/src/host.ts, relay/src/user.ts, relay/src/push.ts, relay/src/stream.ts, daemon/src/relay.rs, daemon/src/relay/seal.rs]
+---
+
+Parallax Relay is the server at `relay.parallax.codes` that carries connections between your devices when they aren't on the same network. It runs on Cloudflare. [Parallax Connect](/docs/computers/connect) is the feature that uses it.
+
+## What it can't see
+
+The relay carries your threads encrypted from your device to your computer. It can't read or change prompts, replies, code, files, terminal output or attachments, and it stores none of them.
+
+## What it can see
+
+- Which of your computers are online.
+- When a connection opens and closes, and how many bytes it carries.
+- The IP address of a device that connects. It uses it to limit how many requests one address can make, and doesn't store it.
+- The contents of a webhook, if you use one for a [schedule](/docs/automation). The service that sends it sends it to the relay, which passes it on.
+
+## What it stores
+
+| For | What | How long |
+| --- | --- | --- |
+| Your account | Its id, the ids of up to 10 computers, and the ids of up to 100 you removed | Until you delete the account |
+| Each phone | The push token Apple or Google gave the app, up to 20 | Until it stops working, newer ones replace it, or you delete the account |
+| Each computer | Its id, public key, name, account, when it last connected, and the bytes it sent on the last day it sent any | Until you remove it or delete the account |
+| Open connections | Random ids | Until each closes |
+| Webhooks | A hash of the address, and a request that came while your computer was offline | A held request, up to 24 hours |
+| Guest links | The link's id, a hash of its pass, when it expires, and the bytes used on the last day | Until the link ends or your computer disconnects. The byte counts stay longer, as [the privacy policy](/privacy) explains |
+
+What the relay deletes can stay in Cloudflare's own history of the storage for up to 30 days.
+
+The relay keeps no log lines. Cloudflare keeps its own sample of requests, with IP addresses and paths, for at least 31 days.
+
+## What a notification gives away
+
+When a thread needs you, finishes or fails, your computer asks the relay to notify your phones. The relay, and Apple or Google, see:
+
+- The phone's push token.
+- A fixed line, such as "A thread finished".
+- The ids of the computer and the run.
+
+The thread's title and the start of the reply travel sealed with a key your computer made, which only your phones have. Your phone opens them. [Notifications](/docs/phone-and-browser/notifications) says what you see on each system.
+
+## The browser client is different
+
+The connection is encrypted in the same way, but the page's code comes from `app.parallax.codes` each time you open it. Whoever can publish that site could change the code and read what the browser can. The installed apps don't have this weakness. [Parallax on the web](/docs/phone-and-browser/web#before-you-turn-it-on) explains the choice.
+
+## Use Parallax without the relay
+
+Leave Parallax Connect off, or [turn it off](/docs/computers/connect#turn-it-off). You can still connect on [your own network](/docs/computers/network), over Tailscale, or over [SSH](/docs/computers/ssh).
