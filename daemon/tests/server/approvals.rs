@@ -13,7 +13,9 @@ use parallax_protocol::{
 use plxd::backend::fake::{AskedApproval, Step};
 use serde_json::{Value, json};
 
-use crate::agents::{Conn, Host, end_turn, fake, init, items, start_params, until, updated_to};
+use crate::agents::{
+    Conn, Host, end_turn, fake, has_item, init, items, start_params, text, until, updated_to,
+};
 use crate::support::{InProcess, kind, temp_dir};
 
 /// A host whose runs play `steps`.
@@ -292,8 +294,27 @@ async fn an_answered_question_logs_its_answers() {
 
 #[tokio::test]
 async fn a_chat_snapshot_keeps_the_pending_approval_without_the_waiting_turn() {
-    let host = host(asking(bash()));
-    let (_client, run_id, approval_id) = start(&host).await;
+    // Keep printing while the first request waits. Each session report flushes the output
+    // batch, leaving the request outside the small chat page but inside the original window.
+    let mut steps = vec![init("approval-1"), Step::RequestApproval(bash())];
+    for _ in 0..18 {
+        steps.extend([text(&"x".repeat(4096)), init("approval-1")]);
+    }
+    steps.extend([
+        text("Still waiting"),
+        Step::AwaitApproval,
+        end_turn("Done."),
+    ]);
+    let host = host(steps);
+    let (mut client, run_id, approval_id) = start(&host).await;
+    until(
+        &mut client,
+        has_item(AgentOutputItem::Text {
+            message_id: None,
+            text: "Still waiting".to_owned(),
+        }),
+    )
+    .await;
     let mut chat = host.client().await;
     let snapshot = chat
         .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
@@ -306,6 +327,13 @@ async fn a_chat_snapshot_keeps_the_pending_approval_without_the_waiting_turn() {
         .snapshot
         .unwrap();
     assert!(snapshot.runs.is_empty());
+    assert!(
+        snapshot
+            .events
+            .iter()
+            .any(|event| event.seq == snapshot.requests[0].seq),
+        "the chat controls read the pending request from the transcript"
+    );
     assert!(
         matches!(&snapshot.requests[0].event, ParallaxEvent::AgentOutput { items, .. }
         if matches!(items[0], AgentOutputItem::ApprovalRequested { approval_id: id, .. } if id == approval_id))
