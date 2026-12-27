@@ -3,47 +3,289 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Parallax</title>
-    <meta name="description" content="Parallax runs coding agents on your own computers and lets you reach them from your desktop and your phone.">
+    <title>Parallax: run coding agents on computers you own</title>
+    <meta name="description" content="Parallax runs coding agents on your own computers and lets you reach them from your desktop and your phone. Open source, for macOS, Windows, and Linux.">
+    <meta name="theme-color" content="#000000">
     <link rel="icon" href="/mark.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/site.css">
+    <link rel="stylesheet" href="/home.css">
+    <script type="module" src="/home.js"></script>
   </head>
   <body>
-    <header>
-      <a class="brand" href="/">
-        <picture>
-          <source srcset="/mark-dark.svg" media="(prefers-color-scheme: dark)">
-          <img src="/mark.svg" alt="" width="22" height="22">
-        </picture>
-        Parallax
-      </a>
-      <nav>
-        <a href="/privacy">Privacy</a>
+    <svg class="sprites" aria-hidden="true">
+      <symbol id="opencode" viewBox="96 96 320 320"><path fill-opacity=".3" d="M320 224V352H192V224H320Z"/><path fill-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z"/></symbol>
+      <symbol id="claude" viewBox="0 0 24 24"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></symbol>
+      <symbol id="codex" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></symbol>
+      <symbol id="cursor" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z"/></symbol>
+      <symbol id="grok" viewBox="0 0 1024 1024"><path d="M395.479 633.828L735.91 381.105C752.599 368.715 776.454 373.548 784.406 392.792C826.26 494.285 807.561 616.253 724.288 699.996C641.016 783.739 525.151 802.104 419.247 760.277L303.556 814.143C469.49 928.202 670.987 899.995 796.901 773.282C896.776 672.843 927.708 535.937 898.785 412.476L899.047 412.739C857.105 231.37 909.358 158.874 1016.4 10.6326C1018.93 7.11771 1021.47 3.60279 1024 0L883.144 141.651V141.212L395.392 633.916"/><path d="M325.226 695.251C206.128 580.84 226.662 403.776 328.285 301.668C403.431 226.097 526.549 195.254 634.026 240.596L749.454 186.994C728.657 171.88 702.007 155.623 671.424 144.2C533.19 86.9942 367.693 115.465 255.323 228.382C147.234 337.081 113.244 504.215 171.613 646.833C215.216 753.423 143.739 828.818 71.7385 904.916C46.2237 931.893 20.6216 958.87 0 987.429L325.139 695.339"/></symbol>
+      <symbol id="ollama" viewBox="0 0 646 854"><path d="M140.629 0.239929C132.66 1.52725 123.097 5.69568 116.354 10.845C95.941 26.3541 80.1253 59.2728 73.4435 100.283C70.9302 115.792 69.2138 137.309 69.2138 153.738C69.2138 173.109 71.4819 197.874 74.7309 214.977C75.4665 218.778 75.8343 222.15 75.5278 222.395C75.2826 222.64 72.2788 225.092 68.9072 227.789C57.3827 236.984 44.2029 251.145 35.1304 264.08C17.7209 288.784 6.44151 316.86 1.72133 347.265C-0.117698 359.28 -0.608106 383.555 0.863118 395.57C4.11207 423.278 12.449 446.695 26.7321 468.151L31.391 475.078L30.0424 477.346C20.4794 493.407 12.3264 516.64 8.52575 538.953C5.522 556.608 5.15419 561.328 5.15419 584.99C5.15419 608.837 5.4607 613.557 8.28054 630.047C11.6521 649.786 18.5178 670.689 26.1804 684.605C28.6938 689.141 34.8239 698.581 35.5595 699.072C35.8047 699.194 35.0691 701.462 33.9044 704.098C25.077 723.408 17.537 749.093 14.4106 770.733C12.2038 785.567 11.8973 790.349 11.8973 805.981C11.8973 825.903 13.0007 835.589 17.1692 851.466L17.7822 853.795H44.019H70.3172L68.6007 850.546C57.9957 830.93 57.0149 794.517 66.1487 758.166C70.3172 741.369 75.0374 729.048 83.8647 712.067L89.1366 701.769V695.455C89.1366 689.57 89.014 688.896 87.1137 685.034C85.6424 682.091 83.6808 679.578 80.1866 676.145C74.2404 670.383 69.9494 664.314 66.5165 656.835C51.4365 624.1 48.494 575.489 59.0991 534.049C63.5128 516.762 70.8076 501.376 78.4702 492.978C83.6808 487.215 86.378 480.779 86.378 474.097C86.378 467.17 83.926 461.469 78.4089 455.523C62.5932 438.604 52.8464 418.006 49.3522 394.038C44.3868 359.893 53.3981 322.683 73.8726 293.198C93.9181 264.263 122.055 245.689 153.503 240.724C160.552 239.559 173.732 239.743 181.088 241.092C189.119 242.502 194.145 242.072 199.295 239.62C205.67 236.617 208.858 232.877 212.597 224.295C215.907 216.633 218.482 212.464 225.409 203.821C233.746 193.461 241.776 186.411 254.649 177.89C269.362 168.266 286.097 161.278 302.771 157.906C308.839 156.68 311.659 156.496 323 156.496C334.341 156.496 337.161 156.68 343.229 157.906C367.688 162.872 391.964 175.5 411.335 193.399C415.503 197.261 425.495 209.644 428.683 214.794C429.909 216.816 432.055 221.108 433.403 224.295C437.142 232.877 440.33 236.617 446.705 239.62C451.671 242.011 456.881 242.502 464.605 241.214C476.804 239.13 486.183 239.314 498.137 241.766C538.841 249.98 574.273 283.512 589.966 328.446C603.636 367.862 599.774 409.118 579.422 440.626C575.989 445.96 572.556 450.251 567.591 455.523C556.863 466.986 556.863 481.208 567.53 492.978C585.062 512.165 596.035 559.367 592.724 600.99C590.518 628.453 583.468 653.035 573.782 666.95C572.066 669.402 568.511 673.57 565.813 676.145C562.319 679.578 560.358 682.091 558.886 685.034C556.986 688.896 556.863 689.57 556.863 695.455V701.769L562.135 712.067C570.963 729.048 575.683 741.369 579.851 758.166C588.863 794.027 588.066 829.704 577.767 849.995C576.909 851.711 576.173 853.305 576.173 853.489C576.173 853.673 587.882 853.795 602.226 853.795H628.218L628.892 851.159C629.26 849.75 629.873 847.604 630.179 846.378C630.854 843.681 632.202 835.712 633.306 828.049C634.348 820.325 634.348 791.881 633.306 783.299C629.383 752.158 622.823 727.454 612.096 704.098C610.931 701.462 610.195 699.194 610.44 699.072C610.747 698.888 612.463 696.436 614.302 693.677C627.666 673.448 635.88 648.008 640.049 614.415C641.152 605.158 641.152 565.374 640.049 556.485C637.106 533.559 633.551 517.988 627.666 502.234C625.214 495.675 618.716 481.821 615.958 477.346L614.609 475.078L619.268 468.151C633.551 446.695 641.888 423.278 645.137 395.57C646.608 383.555 646.118 359.28 644.279 347.265C639.497 316.798 628.279 288.845 610.87 264.08C601.797 251.145 588.617 236.984 577.093 227.789C573.721 225.092 570.717 222.64 570.472 222.395C570.166 222.15 570.534 218.778 571.269 214.977C578.687 176.296 578.441 128.053 570.656 90.3524C563.913 57.4951 551.653 31.3808 535.837 16.3008C523.209 4.28578 510.336 -0.863507 494.888 0.11731C459.456 2.20154 430.89 42.9667 419.61 107.21C417.771 117.57 416.178 129.708 416.178 133.018C416.178 134.305 415.932 135.347 415.626 135.347C415.319 135.347 412.929 134.121 410.354 132.589C383.014 116.405 352.608 107.762 323 107.762C293.392 107.762 262.986 116.405 235.646 132.589C233.071 134.121 230.681 135.347 230.374 135.347C230.068 135.347 229.822 134.305 229.822 133.018C229.822 129.585 228.167 117.08 226.39 107.21C216.152 49.5259 192.674 11.3354 161.472 1.71112C157.181 0.423799 144.982 -0.434382 140.629 0.239929ZM151.051 50.139C159.878 57.1273 169.686 77.1114 175.326 99.4863C176.368 103.532 177.471 108.191 177.778 109.907C178.023 111.563 178.697 115.302 179.249 118.183C181.64 131.179 182.743 145.217 182.866 162.32L182.927 179.178L178.697 185.43L174.468 191.744H164.598C153.074 191.744 141.61 193.216 130.637 196.158C126.714 197.139 122.913 198.12 122.178 198.304C121.013 198.549 120.829 198.181 120.155 193.154C116.538 165.875 116.722 135.654 120.707 110.52C125.12 82.5059 135.419 57.1273 145.472 49.6486C147.863 47.8708 148.292 47.9321 151.051 50.139ZM500.589 49.7098C506.658 54.1848 513.34 66.0772 518.305 81.2798C528.297 111.685 531.117 153.431 525.845 193.154C525.171 198.181 524.987 198.549 523.822 198.304C523.087 198.12 519.286 197.139 515.363 196.158C504.39 193.216 492.926 191.744 481.402 191.744H471.532L467.303 185.43L463.073 179.178L463.134 162.32C463.257 138.535 465.464 119.961 470.735 99.3024C476.314 77.1114 486.183 57.1273 494.949 50.139C497.708 47.9321 498.137 47.8708 500.589 49.7098Z"/><path d="M313.498 358.237C300.195 359.525 296.579 360.015 290.203 361.303C279.843 363.448 265.989 368.23 256.365 372.95C222.895 389.317 199.846 416.596 192.796 448.166C191.386 454.419 191.202 456.503 191.202 467.047C191.202 477.468 191.386 479.736 192.735 485.682C202.114 526.938 240.12 557.405 289.284 562.983C299.95 564.148 346.049 564.148 356.715 562.983C396.193 558.508 430.154 537.114 445.418 507.076C449.463 499.046 451.425 493.835 453.264 485.682C454.613 479.736 454.797 477.468 454.797 467.047C454.797 456.503 454.613 454.419 453.203 448.166C442.965 402.313 398.461 366.207 343.903 359.341C336.792 358.483 318.157 357.747 313.498 358.237ZM336.424 391.585C354.631 393.547 372.96 400.045 387.672 409.853C395.58 415.125 406.737 426.159 411.518 433.393C417.403 442.342 420.774 451.476 422.307 462.572C422.981 467.66 422.614 471.522 420.774 479.736C417.893 491.996 408.943 504.808 396.867 513.758C391.227 517.865 379.519 523.812 372.347 526.141C358.738 530.493 349.849 531.29 318.095 531.045C297.376 530.861 293.697 530.677 287.751 529.574C267.461 525.773 251.4 517.681 239.753 505.36C230.312 495.429 226.021 486.357 223.692 471.706C222.65 464.901 224.611 453.622 228.596 444.12C233.439 432.534 245.944 418.129 258.327 409.853C272.671 400.29 291.552 393.486 308.9 391.647C315.582 390.911 329.742 390.911 336.424 391.585Z"/><path d="M299.584 436.336C294.925 438.849 291.676 445.224 292.657 449.944C293.76 455.032 298.235 460.182 305.223 464.412C308.963 466.68 309.208 466.986 309.392 469.254C309.514 470.603 309.024 474.465 308.35 477.898C307.614 481.269 307.062 484.825 307.062 485.806C307.124 488.442 309.576 492.733 312.15 494.817C314.419 496.656 314.848 496.717 321.223 496.901C327.047 497.085 328.273 496.962 330.602 495.859C336.61 492.916 338.142 487.522 335.935 477.162C334.096 468.519 334.464 467.17 339.062 464.534C343.904 461.714 349.054 456.749 350.586 453.377C353.529 446.941 350.831 439.646 344.333 436.274C342.74 435.477 340.778 435.11 337.897 435.11C333.422 435.11 330.541 436.152 325.269 439.523L322.265 441.424L320.365 440.259C312.58 435.661 311.17 435.11 306.449 435.171C303.078 435.171 301.239 435.477 299.584 436.336Z"/><path d="M150.744 365.165C139.894 368.598 131.802 376.567 127.634 387.908C125.611 393.303 124.63 401.824 125.488 406.421C127.511 417.394 136.522 427.386 146.76 430.145C159.633 433.516 169.257 431.309 177.778 422.85C182.743 418.007 185.441 413.777 188.138 406.911C190.099 402.069 190.222 401.211 190.222 394.345L190.283 386.989L187.709 381.717C183.601 373.38 176.184 367.188 167.602 364.92C162.759 363.694 154.974 363.756 150.744 365.165Z"/><path d="M478.153 364.982C469.755 367.25 462.276 373.502 458.291 381.717L455.717 386.989L455.778 394.345C455.778 401.211 455.901 402.069 457.862 406.911C460.56 413.777 463.257 418.007 468.222 422.85C476.743 431.309 486.367 433.516 499.241 430.145C506.658 428.183 514.075 421.93 517.631 414.635C520.696 408.444 521.431 403.969 520.451 396.919C518.183 380.797 508.742 369.089 494.704 364.982C490.597 363.756 482.628 363.756 478.153 364.982Z"/></symbol>
+      <symbol id="github" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z"/></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="M10.7 3h2.6v10.2l3.9-3.9 1.9 1.8L12 18.2 4.9 11.1l1.9-1.8 3.9 3.9zM4 19.4h16V22H4z"/></symbol>
+      <symbol id="apple" viewBox="0 0 24 24"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></symbol>
+      <symbol id="windows" viewBox="0 0 24 24"><path d="M1.5 1.500h9.900v9.900H1.500zM12.600 1.500h9.900v9.900h-9.900zM1.500 12.600h9.900v9.900H1.500zM12.600 12.600h9.900v9.900h-9.900z"/></symbol>
+      <symbol id="tux" viewBox="0 0 24 24"><path d="M19.98 16.71Q20.38 16.87 20.55 17.16Q20.72 17.45 20.8 17.85L20.94 18.31L21.03 18.63Q21.02 18.63 21.26 19.04L21.51 19.36Q21.67 19.52 21.79 19.8Q21.9 20.09 21.9 20.32Q21.9 20.55 21.79 20.76Q21.67 20.96 21.43 21.13Q21.19 21.29 20.87 21.37L20.3 21.69Q19.82 21.93 19.46 22.2Q19.1 22.47 18.7 22.79L18.31 23.29L17.83 23.61Q17.51 23.85 17.23 23.93Q16.96 24 16.64 24Q16 24 15.55 23.76Q15.11 23.52 14.79 22.88Q14.62 22.72 14.54 22.65L14.22 22.56Q14.22 22.55 11.91 22.47Q11.44 22.47 10.88 22.56L9.83 22.72Q9.76 22.72 9.67 22.88Q9.67 22.89 9.35 23.29Q9.19 23.45 8.87 23.56Q8.55 23.68 8.07 23.72Q7.59 23.75 7.15 23.68Q6.72 23.61 6.4 23.36Q5.68 23.04 4.94 22.88L2.95 22.56Q2.7 22.49 2.51 22.36Q2.31 22.24 2.23 22.04Q2.15 21.83 2.11 21.48Q2.06 21.12 2.19 20.8Q2.31 20.48 2.31 20.09L2.24 19.04Q2.24 18.47 2.51 18.2Q2.78 17.92 3.34 17.76Q3.59 17.7 3.75 17.53Q3.76 17.53 4.16 17.21L4.71 16.48Q4.72 16.48 4.8 16.32L4.71 15.75Q4.71 14.95 4.99 14.16Q5.26 13.37 5.67 12.6Q6.08 11.84 6.56 11.12Q7.04 10.4 7.5 9.76Q8.14 8.87 8.51 7.96Q8.87 7.04 8.87 5.92Q8.86 5.93 8.78 5.05Q8.78 4.58 8.78 4.09Q8.78 3.13 8.99 2.4Q9.19 1.67 9.63 1.12Q10.06 0.57 10.79 0.28Q11.52 0 12.55 0Q13.67 0 14.39 0.48Q15.11 0.96 15.47 1.72Q15.82 2.49 15.95 3.4Q16.07 4.32 16.07 5.28Q16.07 5.29 16.07 6.33Q16.07 6.72 16.15 7.08Q16.23 7.43 16.43 7.8Q16.64 8.16 16.96 8.64L18.06 10.08Q18.63 10.88 19.11 11.64Q19.59 12.41 19.91 13.28Q20.23 14.15 20.23 15.2Q20.23 16 19.98 16.71ZM10.15 4.55Q10.31 4.55 10.43 4.64Q10.56 4.73 10.63 4.8L10.7 5.12V5.44L10.63 5.6Q10.63 5.61 10.31 6.01Q10.24 6.08 10.06 6.15L9.6 6.56Q9.44 6.63 9.43 6.8Q9.42 6.97 9.6 7.04Q9.84 7.2 9.92 7.52L10.24 8Q10.31 8.25 10.55 8.44Q10.79 8.64 11.27 8.64H11.34Q11.82 8.64 12.23 8.39L13.35 7.75Q13.34 7.75 14.22 7.11L14.31 6.79Q14.3 6.63 14.22 6.56L14.08 6.4L13.67 6.33Q13.42 6.25 13.15 6.08Q12.87 5.91 12.62 5.83Q12.55 5.83 12.55 5.76V5.6Q12.55 5.61 12.55 5.05Q12.55 4.89 12.63 4.76Q12.71 4.64 12.83 4.56Q12.94 4.48 13.23 4.48Q13.51 4.48 13.67 4.76Q13.83 5.05 13.83 5.28Q13.83 5.51 13.75 5.6Q13.67 5.69 13.68 5.81Q13.68 5.93 13.76 6.01H13.9Q14.15 6.01 14.24 5.88Q14.32 5.76 14.4 5.51L14.31 4.96Q14.24 4.57 14.11 4.28Q13.99 4 13.75 3.84Q13.51 3.68 13.19 3.68Q12.55 3.68 12.3 3.96Q12.06 4.23 11.98 4.87L12.07 5.6Q12.06 5.59 11.66 5.51H11.2Q11.02 5.51 11.02 5.44V4.96Q10.95 4.71 10.87 4.44Q10.79 4.16 10.63 4Q10.47 3.84 10.23 3.84Q9.99 3.84 9.87 3.96Q9.74 4.09 9.63 4.25Q9.51 4.41 9.51 4.64Q9.5 4.65 9.42 5.05L9.6 5.6Q9.6 5.61 9.67 6.01Q9.74 6.08 9.83 6.08Q9.92 6.08 9.99 5.99Q10.06 5.91 10.06 5.83H9.99Q9.92 5.83 9.83 5.76Q9.82 5.76 9.74 5.51L9.67 5.12Q9.67 4.87 9.79 4.71Q9.9 4.55 10.15 4.55ZM7.59 22.79Q7.91 22.79 8.15 22.72Q8.39 22.65 8.63 22.52Q8.87 22.4 8.99 22.16Q9.1 21.92 9.15 21.64Q9.19 21.37 9.11 21.16Q9.03 20.96 8.87 20.8Q8.86 20.8 7.82 19.36L7.04 18.08Q6.88 17.76 6.71 17.52Q6.54 17.28 6.35 17.16Q6.15 17.03 5.92 17.03Q5.68 17.03 5.44 17.21L4.62 17.99Q4.38 18.24 4.02 18.36Q3.66 18.49 3.5 18.65Q3.34 18.81 3.34 19.13L3.43 20.09Q3.43 20.41 3.35 20.68Q3.27 20.96 3.27 21.24Q3.27 21.51 3.47 21.64Q3.66 21.76 3.98 21.83L5.26 22.08L5.9 22.15Q6.15 22.23 6.54 22.47ZM11.91 21.37Q12.23 21.37 12.59 21.28Q12.94 21.19 13.35 21.08Q13.76 20.96 14.08 20.81Q14.4 20.65 14.72 20.41V20.32L14.86 19.68Q14.86 19.69 15.27 17.21Q15.27 16.96 15.39 16.68Q15.5 16.39 15.71 16.2Q15.91 16 16.23 15.84Q16.23 15.83 16.23 15.75Q16.24 15.68 16.32 15.52Q16.32 15.53 16.46 15.29Q16.62 15.21 16.71 15.11L16.96 14.97L16.55 13.12L16.39 12.64Q16.23 12.39 16.07 12.16L15.5 11.36Q15.43 11.29 15.43 11.04L14.95 9.6Q14.96 9.6 14.72 9.03L14.47 8.64Q14.31 8.39 14.11 8.39Q13.9 8.39 13.51 8.64L11.91 9.67Q11.52 9.83 11.15 9.84Q10.79 9.85 10.51 9.64Q10.24 9.44 9.99 9.12L9.6 8.64Q9.35 8.39 9.27 8.39Q9.19 8.39 9.19 8.57V9.12Q9.19 9.13 8.55 10.17Q8.39 10.49 8.31 10.76Q8.23 11.04 8.23 11.36Q8.24 11.36 8.32 11.68Q8.32 11.84 8.39 12Q8.39 11.99 8 12.55Q7.52 13.19 7.35 13.96Q7.18 14.72 7.18 15.43V16.57Q7.43 16.57 7.68 16.71L8.23 17.03Q8.55 17.28 8.87 17.6L9.35 18.24Q9.67 18.49 9.74 18.81L9.92 19.27Q9.92 19.59 9.72 19.75Q9.52 19.91 9.28 20.09Q9.44 20.41 9.75 20.64Q10.06 20.87 10.38 21.03Q10.7 21.19 11.11 21.28Q11.52 21.37 11.91 21.37ZM16.64 23.04Q16.88 23.04 17.15 22.96Q17.42 22.88 17.74 22.68Q18.06 22.47 18.35 22.12Q18.63 21.76 18.99 21.53Q19.34 21.29 19.75 21.05L20.55 20.64L20.8 20.48Q20.87 20.32 20.87 20.16V20L20.48 19.36Q20.48 19.35 20.23 18.95L19.91 17.92L19.84 17.76Q19.59 17.44 19.11 17.44Q18.85 17.45 18.7 17.53L17.92 17.99Q17.67 18.07 17.43 18.07Q17.19 18.08 17.02 17.96Q16.86 17.85 16.78 17.67L16.46 16.89L16.32 17.12Q16.16 17.28 16.07 17.44Q15.91 17.83 15.91 18.24L15.75 19.59Q15.68 20.23 15.43 20.87L15.36 21.28Q15.36 21.29 15.27 21.69Q15.27 22.25 15.63 22.65Q16 23.04 16.64 23.04Z"/></symbol>
+      <symbol id="prompt" viewBox="0 0 24 24"><path d="M3.3 5.2L5.2 3.3L13.4 11.5L5.2 19.7L3.3 17.8L9.6 11.5zM12.5 18H21V20.6H12.5z"/></symbol>
+      <symbol id="laptop" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9H4zm2 0v7h12V6zM1.5 17h21v1a2 2 0 0 1-2 2h-17a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="copy-mark" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8 2h11a2.5 2.5 0 0 1 2.5 2.5V16H19V4.5H8zM4.5 6.5H14A2.5 2.5 0 0 1 16.5 9v10.5A2.5 2.5 0 0 1 14 22H4.5A2.5 2.5 0 0 1 2 19.5V9a2.5 2.5 0 0 1 2.5-2.5zm0 2.5v10.5H14V9z"/></symbol>
+      <symbol id="tick" viewBox="0 0 24 24"><path d="M4 12.6L9.6 18.2L20.5 6.4"/></symbol>
+      <symbol id="cross" viewBox="0 0 24 24"><path d="M5.6 3.9L12 10.3L18.4 3.9L20.1 5.6L13.7 12L20.1 18.4L18.4 20.1L12 13.7L5.6 20.1L3.9 18.4L10.3 12L3.9 5.6z"/></symbol>
+      <symbol id="lock" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 1.5A5.5 5.5 0 0 0 6.5 7v2.5H6A2.5 2.5 0 0 0 3.5 12v8A2.5 2.5 0 0 0 6 22.5h12a2.5 2.5 0 0 0 2.5-2.5v-8A2.5 2.5 0 0 0 18 9.5h-.5V7A5.5 5.5 0 0 0 12 1.5zm3 8V7a3 3 0 0 0-6 0v2.5zM12 13.5a1.9 1.9 0 0 1 1 3.5v2h-2v-2a1.9 1.9 0 0 1 1-3.5z"/></symbol>
+      <symbol id="merge" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M7 2.5a3.5 3.5 0 0 1 1.7 6.5c1 2.4 3.2 3.9 6 4.2a3.5 3.5 0 1 1 0 2.5c-2.600-.2-4.800-1.2-6.4-3v2.5a3.5 3.5 0 1 1-2.6 0V9.2A3.5 3.5 0 0 1 7 2.5z"/></symbol>
+    </svg>
+
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="top">
+      <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+      <nav aria-label="Main">
+        <a href="#agents">Agents</a>
+        <a href="#phone">Phone</a>
+        <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/guide.md">Guide</a>
         <a href="/support">Support</a>
-        <a href="/delete-account">Delete account</a>
+        <a href="https://github.com/ryan-stoffel/parallax"><svg class="i"><use href="#github"/></svg>GitHub</a>
       </nav>
     </header>
 
-    <main>
-      <h1>Parallax</h1>
-      <p class="lead">
-        Parallax runs coding agents on your own computers and lets you reach every thread from your desktop and your
-        phone. It is open source.
-      </p>
-      <ul>
-        <li><a href="https://github.com/ryan-stoffel/parallax">Source and downloads on GitHub</a></li>
-        <li><a href="/support">Support</a></li>
-        <li><a href="/privacy">Privacy policy</a></li>
-        <li><a href="/delete-account">Delete your account</a></li>
-      </ul>
+    <main id="main">
+      <section class="hero">
+        <div class="glow"></div>
+        <h1>Run coding agents <span>on computers you own.</span></h1>
+        <p class="sub">Claude Code, Codex, Cursor, OpenCode, and more, with the subscription or API key you already use.</p>
+        <a class="pill white" href="/download" data-get><span><svg class="i down"><use href="#down"/></svg><span class="say">Download Parallax</span></span></a>
+        <ul class="platforms">
+          <li><a href="/download/mac" aria-label="Download for Mac with Apple silicon"><svg><use href="#apple"/></svg><span class="tip" aria-hidden="true">Mac with Apple silicon</span></a></li>
+          <li><a href="/download/windows" aria-label="Download for Windows"><svg><use href="#windows"/></svg><span class="tip" aria-hidden="true">Windows</span></a></li>
+          <li><a href="/download/linux" aria-label="Download for Linux"><svg><use href="#tux"/></svg><span class="tip" aria-hidden="true">Linux</span></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax#install" data-terminal aria-label="Install from a terminal"><svg><use href="#prompt"/></svg><span class="tip" aria-hidden="true">From a terminal</span></a></li>
+        </ul>
+        <div class="keys" id="keys">
+          <picture><source media="(max-width: 760px)" srcset="/art/hero-slim.webp"><img class="still" src="/art/hero.webp" alt="" width="1600" height="856" loading="lazy"></picture>
+          <a class="key k-opencode" href="#agents" aria-label="OpenCode"></a>
+          <a class="key k-claude" href="#agents" aria-label="Claude Code"></a>
+          <a class="key k-plx" href="#download" aria-label="Get Parallax"></a>
+          <a class="key k-codex" href="#agents" aria-label="Codex"></a>
+          <a class="key k-cursor" href="#agents" aria-label="Cursor"></a>
+        </div>
+      </section>
+
+      <div class="cable" id="cable" aria-hidden="true">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+          <path class="c1" d="M50 0V4C50 25 2.4 6 2.4 30V93C2.4 98 4 100 8 100H32"/>
+          <path class="c2" d="M50 0V4C50 25 2.4 6 2.4 30V93C2.4 98 4 100 8 100H32"/>
+        </svg>
+      </div>
+
+      <section class="desk" id="desk">
+        <h2>Leave the desk. <span>Keep the thread.</span></h2>
+        <div class="devices" id="devices" role="img" aria-label="A laptop and a phone. On the laptop, an orchestrator thread called Launch week asks where the total should go on a phone, beside a list of its threads: two need you, two are working, and two are resolved. The phone lists the same threads.">
+          <picture><source media="(max-width: 760px)" srcset="/art/desk-slim.webp"><img class="still" src="/art/desk.webp" alt="" width="1600" height="1046" loading="lazy"></picture>
+        </div>
+      </section>
+
+      <section class="orchestrator" id="orchestrator">
+        <h2>One chat runs the work. <span>You make the calls.</span></h2>
+        <ul class="three">
+          <li><h3>It hands out the pieces</h3><p>An orchestrator thread plans a big job, then starts an agent for each part of it, each in its own git worktree.</p></li>
+          <li><h3>It answers the small stuff</h3><p>Routine questions from those agents stop there. You choose how much it may decide.</p></li>
+          <li><h3>It brings you the rest</h3><p>An approval, a decision, or a failed test comes to you in the same chat.</p></li>
+        </ul>
+      </section>
+
+      <section class="agents" id="agents">
+        <div class="fan" id="fan">
+          <ul>
+            <li class="card opencode" data-name="opencode"><svg class="logo"><use href="#opencode"/></svg><h3>OpenCode</h3><code>opencode auth login</code></li>
+            <li class="card claude" data-name="claude"><svg class="logo"><use href="#claude"/></svg><h3>Claude Code</h3><code>claude auth login</code></li>
+            <li class="card codex" data-name="codex"><svg class="logo"><use href="#codex"/></svg><h3>Codex</h3><code>codex login</code></li>
+            <li class="card cursor" data-name="cursor"><svg class="logo"><use href="#cursor"/></svg><h3>Cursor</h3><p>In-app sign-in</p></li>
+            <li class="card grok" data-name="grok"><svg class="logo"><use href="#grok"/></svg><h3>Grok Build</h3><code>grok login</code></li>
+            <li class="card ollama" data-name="ollama"><svg class="logo"><use href="#ollama"/></svg><h3>Ollama Cloud</h3><p>Add an API key</p></li>
+          </ul>
+        </div>
+        <h2>Your agents, <span>on your own accounts.</span></h2>
+        <p class="sub">Sign in to each one on the computer that runs it. Any other agent that speaks the Agent Client Protocol works too.</p>
+      </section>
+
+      <section class="review" id="review">
+        <div class="turn" id="turn" role="img" aria-label="A laptop that shows a thread called Cart totals off by a cent. Beside the agent's answer is its diff: two files, with the old lines in red and the new ones in green.">
+          <picture><source media="(max-width: 760px)" srcset="/art/review-slim.webp"><img class="still" src="/art/review.webp" alt="" width="1600" height="1104" loading="lazy"></picture>
+        </div>
+        <div>
+          <h2>Read every change. <span>Then let it land.</span></h2>
+          <p>An agent's edits open as a diff right beside its thread, for one turn or for all of them. Comment on the pull request and merge it from the same window.</p>
+        </div>
+      </section>
+
+      <section class="pocket" id="phone">
+        <div class="words">
+          <h2>Say yes <span>from the bus.</span></h2>
+          <p>Read a thread while the agent works, answer its question, approve a command, or look over the diff.</p>
+          <ul>
+            <li><h3>It taps you on the shoulder</h3><p>A notification when a thread needs your approval, finishes, or fails.</p></li>
+            <li><h3>Tunnels are fine</h3><p>A message you send with no signal goes out when the phone reconnects.</p></li>
+            <li><h3>Allow it once</h3><p>Approve the phone on one device, and it reaches every computer on your account.</p></li>
+          </ul>
+          <a class="pill dark" href="https://github.com/ryan-stoffel/parallax/tree/develop/apps/mobile"><span><svg class="i"><use href="#github"/></svg>Phone app source</span></a>
+          <p class="small">The phone app isn't in the App Store or on Google Play yet. For now you build it yourself, and on an iPhone your build gets notifications only while it's open.</p>
+        </div>
+        <div class="tilt" id="tilt" aria-hidden="true">
+          <picture><source media="(max-width: 760px)" srcset="/art/phones-slim.webp"><img class="still" src="/art/phones.webp" alt="" width="1600" height="1190" loading="lazy"></picture>
+          <div class="toast">
+            <span class="app"><img src="/mark-dark.svg" alt="" width="30" height="30"></span>
+            <span><b>Stripe webhook retries</b><i>Needs your approval</i></span>
+            <time>now</time>
+          </div>
+        </div>
+      </section>
+
+      <section class="machines" id="machines">
+        <h2>Several computers. <span>One list of threads.</span></h2>
+        <div class="floor" id="floor" role="img" aria-label="A laptop, a stack of three servers, and a small desktop computer on a dark floor, joined by two lit cables. The laptop shows a thread that built a climbing game.">
+          <picture><source media="(max-width: 760px)" srcset="/art/machines-slim.webp"><img class="still" src="/art/machines.webp" alt="" width="1600" height="952" loading="lazy"></picture>
+        </div>
+        <ul class="three">
+          <li><h3>Your laptop</h3><p>Shows the threads from all of them, and runs its own.</p></li>
+          <li><h3>A Linux server</h3><p>Reached over SSH or Parallax Connect. A long task there keeps going with the laptop closed.</p></li>
+          <li><h3>The desktop at home</h3><p>Run <code>npx plx-cli connect</code> on it once, and it joins your account.</p></li>
+        </ul>
+      </section>
+
+      <section class="away" id="away">
+        <div class="globe" id="globe" role="img" aria-label="A dark globe with a computer at home and a phone away from it, joined by a line of light. A message goes along the line from the phone, the computer lights up, and its answer comes back. The phone moves on to other places, and the line stays joined to the same computer.">
+          <picture><source media="(max-width: 760px)" srcset="/art/globe-slim.webp"><img class="still" src="/art/globe.webp" alt="" width="1040" height="867" loading="lazy"></picture>
+        </div>
+        <div class="far">
+          <h2>Reach it <span>from anywhere.</span></h2>
+          <p>Leave your computer on at home. Away from there, your phone and laptop reach it through Parallax Connect, and your threads carry on where they were.</p>
+          <p class="links"><a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/guide.md">How Connect works</a></p>
+        </div>
+      </section>
+
+      <section class="sealed" id="sealed">
+        <h2>Nobody in between <span>can read it.</span></h2>
+        <div class="wire" id="wire" role="img" aria-label="A phone and a computer joined by a glass tube that runs through a relay. Allow leaves the phone and Tests pass leaves the computer. Inside the tube and the relay both are scrambled characters, and at the far end each can be read again.">
+          <picture><source media="(max-width: 760px)" srcset="/art/wire-slim.webp"><img class="still" src="/art/wire.webp" alt="" width="1600" height="508" loading="lazy"></picture>
+        </div>
+        <p class="told">What you send is encrypted on one device and opened only on the other. The relay between them sees things like which computers are online, when a connection opens and closes, and how many bytes pass. It can't read your threads. <a href="/privacy#relay-stores">What the relay stores</a></p>
+      </section>
+
+      <section class="count" id="built">
+        <h2>Built in public, over
+          <span class="line"><span class="sr">1,080</span><span class="flip" id="flip" aria-hidden="true"><span class="digit"><b>1</b><b>1</b></span><i>,</i><span class="digit"><b>0</b><b>0</b></span><span class="digit"><b>8</b><b>8</b></span><span class="digit"><b>0</b><b>0</b></span></span> <em>merges.</em></span>
+        </h2>
+        <p class="sub">Merged pull requests on GitHub, counted December 26, 2026. These are some of them.</p>
+        <ul class="wall">
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1344"><small><svg class="i"><use href="#merge"/></svg><span><b>#1344</b><br>Merged Dec 24</span></small><p>Connect approved computers directly across networks</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1389"><small><svg class="i"><use href="#merge"/></svg><span><b>#1389</b><br>Merged Dec 25</span></small><p>Reconnect to other computers at once after a long sleep</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1392"><small><svg class="i"><use href="#merge"/></svg><span><b>#1392</b><br>Merged Dec 25</span></small><p>Read a thread's git status without holding up Approve, Stop, and Send</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1331"><small><svg class="i"><use href="#merge"/></svg><span><b>#1331</b><br>Merged Dec 23</span></small><p>@ a model in the composer, and the agent delegates to it</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1390"><small><svg class="i"><use href="#merge"/></svg><span><b>#1390</b><br>Merged Dec 25</span></small><p>Open a tapped notification's thread before its computer connects</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1370"><small><svg class="i"><use href="#merge"/></svg><span><b>#1370</b><br>Merged Dec 25</span></small><p>A connection left open no longer freezes every 31 hours</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1386"><small><svg class="i"><use href="#merge"/></svg><span><b>#1386</b><br>Merged Dec 25</span></small><p>Write a new worktree's files in parallel</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1379"><small><svg class="i"><use href="#merge"/></svg><span><b>#1379</b><br>Merged Dec 25</span></small><p>Check connections as soon as the network switches</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1325"><small><svg class="i"><use href="#merge"/></svg><span><b>#1325</b><br>Merged Dec 12</span></small><p>Group threads in the sidebar, and let agents manage the groups</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1384"><small><svg class="i"><use href="#merge"/></svg><span><b>#1384</b><br>Merged Dec 25</span></small><p>Merge queued pull requests seconds apart</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1374"><small><svg class="i"><use href="#merge"/></svg><span><b>#1374</b><br>Merged Dec 25</span></small><p>Run pull request updates that wait together as one turn</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1381"><small><svg class="i"><use href="#merge"/></svg><span><b>#1381</b><br>Merged Dec 25</span></small><p>Reduce delays opening long chats and confirming approvals</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1347"><small><svg class="i"><use href="#merge"/></svg><span><b>#1347</b><br>Merged Dec 24</span></small><p>Report which authorized devices are connected</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1376"><small><svg class="i"><use href="#merge"/></svg><span><b>#1376</b><br>Merged Dec 25</span></small><p>Keep showing new devices' requests after an hour in every language</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1369"><small><svg class="i"><use href="#merge"/></svg><span><b>#1369</b><br>Merged Dec 25</span></small><p>Connect to other computers sooner after launch when away from home</p></a></li>
+          <li><a href="https://github.com/ryan-stoffel/parallax/pull/1341"><small><svg class="i"><use href="#merge"/></svg><span><b>#1341</b><br>Merged Dec 24</span></small><p>Speed up remote folder listings on large directories</p></a></li>
+        </ul>
+        <p class="more"><a href="https://github.com/ryan-stoffel/parallax/pulls?q=is%3Apr+is%3Amerged">All merged pull requests</a></p>
+      </section>
+
+      <section class="open" id="source">
+        <div>
+          <h2>Take it apart. <span>Put it back your way.</span></h2>
+          <p>The daemon, the desktop app, the phone app, and the relay are in one repository, under the Apache 2.0 license.</p>
+          <a class="pill dark" href="https://github.com/ryan-stoffel/parallax"><span><svg class="i"><use href="#github"/></svg>Read the source</span></a>
+        </div>
+        <div class="chip" id="chip" role="img" aria-label="A chip taken apart: a tray, a circuit board marked plxd, and a blue lid with the Parallax mark.">
+          <picture><source media="(max-width: 760px)" srcset="/art/chip-slim.webp"><img class="still" src="/art/chip.webp" alt="" width="1600" height="1758" loading="lazy"></picture>
+        </div>
+      </section>
+
+      <section class="horizon" id="download">
+        <div class="sky" id="sky">
+          <div class="planet"></div>
+          <picture><source media="(max-width: 760px)" srcset="/art/sky-slim.webp"><img class="still" src="/art/sky.webp" alt="" width="1600" height="726" loading="lazy"></picture>
+          <h2>Start a thread. <span>Go get lunch.</span></h2>
+          <p class="pills">
+            <a class="pill blue" href="/download" data-get><span><svg class="i down"><use href="#down"/></svg><span class="say">Download Parallax</span></span></a>
+            <a class="pill dark" href="https://github.com/ryan-stoffel/parallax#install" data-terminal><span><svg class="i"><use href="#prompt"/></svg>Install from a terminal</span></a>
+          </p>
+          <ul class="platforms">
+            <li><a href="/download/mac" aria-label="Download for Mac with Apple silicon"><svg><use href="#apple"/></svg><span class="tip" aria-hidden="true">Mac with Apple silicon</span></a></li>
+            <li><a href="/download/windows" aria-label="Download for Windows"><svg><use href="#windows"/></svg><span class="tip" aria-hidden="true">Windows</span></a></li>
+            <li><a href="/download/linux" aria-label="Download for Linux"><svg><use href="#tux"/></svg><span class="tip" aria-hidden="true">Linux</span></a></li>
+          </ul>
+        </div>
+      </section>
     </main>
 
-    <footer>
-      <span>Parallax</span>
-      <a href="/privacy">Privacy</a>
-      <a href="/support">Support</a>
-      <a href="/delete-account">Delete account</a>
-      <a href="https://github.com/ryan-stoffel/parallax">GitHub</a>
+    <footer class="end">
+      <div class="about">
+        <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+        <p>Open source under Apache 2.0.</p>
+        <p>App screens show an upcoming version of Parallax. Some show sample data, others real threads.</p>
+        <p>Product names and logos belong to their owners, who don't endorse Parallax.</p>
+      </div>
+      <nav aria-label="Footer">
+        <div><h3>Get it</h3>
+          <a href="/download" data-get="quietly">Download</a>
+          <a href="https://github.com/ryan-stoffel/parallax/releases">All releases</a>
+          <a href="https://github.com/ryan-stoffel/parallax">Source</a>
+          <a href="/licenses.txt">Licenses</a>
+        </div>
+        <div><h3>Help</h3>
+          <a href="/support">Support</a>
+          <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/guide.md">Connect guide</a>
+          <a href="https://github.com/ryan-stoffel/parallax/blob/develop/docs/connect/troubleshooting.md">Troubleshooting</a>
+        </div>
+        <div><h3>Your data</h3>
+          <a href="/privacy">Privacy</a>
+          <a href="/delete-account">Delete account</a>
+        </div>
+      </nav>
+      <div class="board-keys" id="board" aria-hidden="true">
+        <picture><source media="(max-width: 760px)" srcset="/art/board-slim.webp"><img class="still" src="/art/board.webp" alt="" width="1600" height="861" loading="lazy"></picture>
+        <span class="key" data-key="p"></span>
+        <span class="key" data-key="l"></span>
+        <span class="key" data-key="x"></span>
+        <span class="key" data-key="enter"></span>
+      </div>
     </footer>
+
+    <section class="got" id="got" role="status" tabindex="-1" hidden>
+      <span class="cap"><svg><use href="#down"/></svg></span>
+      <div>
+        <h3></h3>
+        <p></p>
+        <a class="again" href="/download">Download it again.</a>
+        <a class="more" href="https://github.com/ryan-stoffel/parallax#install" hidden>Or install from a terminal</a>
+        <button class="share" type="button"><span class="say">Copy the link</span></button>
+      </div>
+      <button class="shut" type="button" aria-label="Close"><svg class="i"><use href="#cross"/></svg></button>
+    </section>
+
+    <dialog class="install" id="terminal" aria-labelledby="terminal-name">
+      <div class="bench" id="bench">
+        <h2 class="sr" id="terminal-name">Install Parallax from a terminal</h2>
+        <div class="term" id="term">
+          <div class="tabs" role="tablist" aria-label="Your system">
+            <button type="button" role="tab" id="tab-sh" aria-controls="panel-sh" aria-selected="true">macOS and Linux</button>
+            <button type="button" role="tab" id="tab-ps" aria-controls="panel-ps" aria-selected="false" tabindex="-1">Windows</button>
+          </div>
+          <pre role="tabpanel" id="panel-sh" aria-labelledby="tab-sh"><code>curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install.sh | sh</code></pre>
+          <pre class="ps" role="tabpanel" id="panel-ps" aria-labelledby="tab-ps" hidden><code>irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install.ps1 | iex</code></pre>
+          <div class="under">
+            <button class="pill blue" id="copy" type="button"><span><svg class="i copy"><use href="#copy-mark"/></svg><svg class="i tick"><use href="#tick"/></svg><span class="say" aria-live="polite">Copy the command</span></span></button>
+            <p class="note">Installs the latest nightly: the app in Applications on a Mac with Apple silicon, or an AppImage with a launcher entry on Linux. <a href="https://github.com/ryan-stoffel/parallax/blob/develop/scripts/install.sh">Read the script</a></p>
+            <p class="note" hidden>Installs the latest nightly for your user, with no admin prompt. Run it in PowerShell. <a href="https://github.com/ryan-stoffel/parallax/blob/develop/scripts/install.ps1">Read the script</a></p>
+          </div>
+        </div>
+        <button class="shut" type="button" aria-label="Close"><svg class="i"><use href="#cross"/></svg></button>
+      </div>
+    </dialog>
   </body>
 </html>

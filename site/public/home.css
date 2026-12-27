@@ -1,0 +1,2187 @@
+/* The home page. It is dark in both color schemes; the other pages use site.css. src/ draws the
+   models on one canvas, `.stage`, over the sections' backgrounds and under their text, and adds
+   `live` to <html> while it does. Without that, each `.still` shows a picture of the same model. */
+@font-face {
+  font-family: "Sora";
+  font-weight: 500;
+  font-display: swap;
+  src: url("/sora-500.ttf") format("truetype");
+}
+
+:root {
+  --tall: clamp(420px, min(100svh - 17.5rem, 52vw), 860px); /* the laptop's picture */
+  color-scheme: dark;
+  --ink: #fafafa;
+  --soft: #babcc2;
+  --dim: #8f929b;
+  --line: rgba(228, 235, 255, 0.1);
+  --cobalt: #2b5cff;
+  --coral: #ff4a1f;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --edge: max(1.25rem, calc((100vw - 1260px) / 2));
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  overflow-x: clip;
+  background: #000;
+  scroll-behavior: smooth;
+}
+
+body {
+  position: relative;
+  margin: 0;
+  /* The canvas reaches past the screen, and must not add to the page under its foot. */
+  overflow: clip;
+  background: #000;
+  color: var(--ink);
+  font: 16px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+img,
+svg,
+canvas {
+  display: block;
+}
+
+img {
+  height: auto;
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid #8fabff;
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
+h1,
+h2 {
+  font-weight: 540;
+  letter-spacing: -0.042em;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 5.4vw, 4.5rem);
+  line-height: 1.06;
+}
+
+h2 {
+  font-size: clamp(2.125rem, 4vw, 3.5rem);
+  line-height: 1.08;
+}
+
+h1 > span,
+h2 > span:not(.line) {
+  display: block;
+  padding-bottom: 0.08em;
+  background: linear-gradient(180deg, #c9cad0, #8d8f97);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.sprites,
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: clip;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  top: -4rem;
+  left: 1rem;
+  z-index: 20;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: #fff;
+  color: #000;
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+.i {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  fill: currentColor;
+}
+
+.sub {
+  max-width: 40rem;
+  color: var(--soft);
+  font-size: clamp(1.0625rem, 1.5vw, 1.3125rem);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.small {
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+
+/* Buttons are made like the keys: a lit cap over a darker side, which lifts under the pointer and
+   goes down when pressed. The link itself stays put, so its edge doesn't slip from under the pointer. */
+.pill {
+  --rise: 4px;
+  display: inline-block;
+  border-radius: 999px;
+  background: var(--side);
+  box-shadow: 0 0 0 1px var(--rim), 0 14px 26px -8px rgba(0, 0, 0, 0.7), 0 6px 44px var(--glow);
+  font-size: 1.0625rem;
+  font-weight: 590;
+  letter-spacing: -0.014em;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: box-shadow 0.35s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.pill {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.pill > span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-height: 3.25rem;
+  padding: 0 1.75rem;
+  overflow: clip;
+  border-radius: inherit;
+  background: var(--face);
+  box-shadow: 0 1px 0 var(--lit) inset, 0 0 0 1px var(--edge-light) inset, 0 -10px 16px -10px var(--low) inset;
+  transform: translateY(calc(var(--rise) * -1));
+  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1), filter 0.25s;
+}
+
+/* A band of light that crosses the cap as the pointer comes onto it. */
+.pill > span::after {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 46%;
+  background: linear-gradient(100deg, transparent, var(--sheen) 50%, transparent);
+  content: "";
+  transform: translateX(-130%) skewX(-18deg);
+}
+
+.pill:has(.i) > span {
+  padding-left: 1.5rem;
+}
+
+.pill .i {
+  width: 1.2em;
+  height: 1.2em;
+  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.pill:focus-visible {
+  outline: 3px solid #dbe4ff;
+  outline-offset: 5px;
+  border-radius: 999px;
+}
+
+.pill:is(:hover, :focus-visible) {
+  box-shadow: 0 0 0 1px var(--rim), 0 20px 30px -8px rgba(0, 0, 0, 0.75), 0 8px 64px 4px var(--glow);
+}
+
+.pill:is(:hover, :focus-visible) > span {
+  --rise: 7px;
+  filter: brightness(var(--lift, 1.08));
+}
+
+.pill:is(:hover, :focus-visible) > span::after {
+  transform: translateX(320%) skewX(-18deg);
+  transition: transform 0.85s cubic-bezier(0.3, 0.1, 0.2, 1);
+}
+
+.pill:is(:hover, :focus-visible) .down {
+  transform: translateY(2px);
+}
+
+.pill:active > span {
+  --rise: 0px;
+  filter: brightness(0.94);
+  transition-duration: 0.07s;
+}
+
+.white {
+  --face: radial-gradient(80% 90% at 50% 0, #fff, transparent), linear-gradient(180deg, #fbfcff, #ccd5ef);
+  --side: linear-gradient(180deg, #97a5d6, #46558f);
+  --lit: #fff;
+  --edge-light: rgba(255, 255, 255, 0.55);
+  --low: rgba(52, 84, 210, 0.42);
+  --rim: rgba(6, 12, 46, 0.55);
+  --glow: rgba(98, 138, 255, 0.6);
+  --sheen: rgba(110, 146, 255, 0.42);
+  --lift: 1.03;
+  color: #0a0f24;
+}
+
+.blue {
+  --face: radial-gradient(80% 90% at 50% 0, rgba(150, 180, 255, 0.55), transparent), linear-gradient(180deg, #4a74ff, #1d45e2);
+  --side: linear-gradient(180deg, #1735ae, #0a1a66);
+  --lit: rgba(214, 226, 255, 0.85);
+  --edge-light: rgba(255, 255, 255, 0.16);
+  --low: rgba(6, 16, 92, 0.65);
+  --rim: rgba(2, 6, 32, 0.6);
+  --glow: rgba(43, 92, 255, 0.6);
+  --sheen: rgba(214, 226, 255, 0.45);
+}
+
+.dark {
+  --face: radial-gradient(80% 90% at 50% 0, rgba(130, 150, 210, 0.22), transparent), linear-gradient(180deg, #2a2f40, #171a25);
+  --side: linear-gradient(180deg, #0d0f17, #05060a);
+  --lit: rgba(214, 224, 255, 0.4);
+  --edge-light: rgba(214, 224, 255, 0.1);
+  --low: rgba(0, 0, 0, 0.5);
+  --rim: rgba(160, 178, 235, 0.22);
+  --glow: rgba(43, 92, 255, 0.2);
+  --sheen: rgba(190, 206, 255, 0.24);
+  --lift: 1.2;
+}
+
+/* The systems it runs on. */
+
+.platforms {
+  display: flex;
+  justify-content: center;
+  gap: 0.35rem;
+  margin-top: 1.15rem;
+}
+
+.platforms a {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 12px;
+  color: #e6ebfb;
+  text-decoration: none;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.platforms svg {
+  width: 23px;
+  height: 23px;
+  fill: currentColor;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 40, 0.5));
+  transition: transform 0.35s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+/* Optically level: the squares look larger than the other two at one size, and the penguin smaller. */
+.platforms li:nth-child(2) svg {
+  width: 21px;
+  height: 21px;
+}
+
+.platforms li:nth-child(3) svg {
+  width: 26px;
+  height: 26px;
+}
+
+.platforms a:is(:hover, :focus-visible) {
+  background: rgba(190, 206, 255, 0.14);
+  color: #fff;
+}
+
+.platforms a:is(:hover, :focus-visible) svg {
+  transform: translateY(-2px) scale(1.08);
+}
+
+.tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgba(214, 224, 255, 0.18);
+  border-radius: 9px;
+  background: #11141f;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  color: #eef1fb;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -4px);
+  transition: opacity 0.16s, transform 0.16s;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.platforms a:is(:hover, :focus-visible) .tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  visibility: visible;
+}
+
+/* Header */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  position: relative;
+  z-index: 3;
+  height: 4.5rem;
+  padding: 0 var(--edge);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font: 500 1.1875rem "Sora", var(--sans);
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.top nav {
+  display: flex;
+  gap: 0.25rem 1.6rem;
+  color: var(--soft);
+  font-size: 0.9375rem;
+}
+
+.top nav a {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0;
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.top nav a:hover,
+.end nav a:hover {
+  color: #fff;
+}
+
+/* Hero. It fills the screen, and its light fades into the page with no edge. */
+
+.hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: calc(100svh - 4.5rem);
+  padding: clamp(2.5rem, 7svh, 5rem) 1.25rem 0;
+  text-align: center;
+}
+
+.glow {
+  position: absolute;
+  inset: 0;
+}
+
+.glow::before,
+.glow::after {
+  position: absolute;
+  left: 50%;
+  content: "";
+  transform: translateX(-50%);
+}
+
+.glow::before {
+  bottom: -34%;
+  width: 118vw;
+  height: 118%;
+  background: radial-gradient(closest-side, rgba(52, 92, 255, 0.95), rgba(42, 76, 246, 0.72) 26%, rgba(29, 54, 205, 0.42) 48%, rgba(18, 34, 140, 0.17) 72%, rgba(12, 22, 90, 0.05) 88%, transparent);
+}
+
+.glow::after {
+  bottom: 10%;
+  width: min(92vw, 1500px);
+  height: 46%;
+  background: radial-gradient(closest-side, rgba(140, 172, 255, 0.7), rgba(84, 124, 255, 0.42) 34%, rgba(52, 92, 255, 0.16) 66%, transparent);
+}
+
+.hero > * {
+  position: relative;
+}
+
+/* Over the canvas, so a tooltip is too. */
+.hero .platforms {
+  z-index: 3;
+}
+
+.hero > .glow {
+  position: absolute;
+}
+
+.hero .sub {
+  margin: 1.5rem 0 2rem;
+}
+
+.keys {
+  position: relative;
+  /* As wide as the window's height leaves room for, with the bar's foot just past the fold. */
+  width: min(100%, clamp(1060px, (100svh - 25rem) * 2.26, 1500px));
+  margin: auto 0 0;
+  aspect-ratio: 2.26;
+}
+
+.key {
+  position: absolute;
+  border-radius: 14%;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.key:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The cable. The canvas draws it; the plain one is for a page without that. */
+
+.cable {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  width: 100%;
+  height: 0;
+  pointer-events: none;
+}
+
+.cable svg {
+  position: absolute;
+  --in: max(0px, (100vw - 1480px) * 0.39);
+
+  top: max(-7.2rem, -9.7vw);
+  left: var(--in);
+  width: calc(100% - var(--in) * 2);
+  /* Down past the heading to the laptop, which its end goes behind. */
+  height: calc(min(7.2rem, 9.7vw) + clamp(7rem, 16vw, 14.5rem) + clamp(5.6rem, 10vw, 8.6rem) + var(--tall) * 0.9);
+  overflow: visible;
+}
+
+.cable path {
+  fill: none;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.c1 {
+  stroke: #23262f;
+  stroke-width: 13;
+}
+
+.c2 {
+  stroke: #4a4f5e;
+  stroke-width: 11;
+  stroke-dasharray: 3 3;
+}
+
+.live .cable {
+  visibility: hidden;
+}
+
+/* Without the canvas, the notification stays on the phone that asks. */
+:root:not(.live) .toast {
+  top: 58%;
+  left: 86%;
+}
+
+@media (max-width: 1000px) {
+  :root:not(.live) .toast {
+    display: none;
+  }
+}
+
+/* Laptop and phone */
+
+.desk {
+  position: relative;
+  padding: clamp(7rem, 16vw, 14.5rem) var(--edge) 0;
+}
+
+.desk::before {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  width: clamp(860px, 118vw, 1700px);
+  height: clamp(620px, 76vw, 1100px);
+  background: radial-gradient(closest-side, rgba(52, 92, 255, 0.95), rgba(46, 82, 255, 0.72) 40%, rgba(32, 58, 210, 0.36) 62%, rgba(18, 34, 130, 0.12) 82%, transparent);
+  content: "";
+  transform: translateX(-50%);
+}
+
+.desk h2 {
+  position: relative;
+  z-index: 2;
+}
+
+/* The cable comes down the page's side, between the edge and the heading. */
+@media (max-width: 1360px) {
+  .desk h2 {
+    padding-left: clamp(0.75rem, 2.6vw, 2.25rem);
+  }
+}
+
+/* As tall as leaves room under it for the orchestrator's heading and its three points. */
+.devices {
+  position: relative;
+  z-index: 1;
+  height: var(--tall);
+  margin-top: 1rem;
+}
+
+.devices:focus-visible {
+  outline-offset: -2px;
+  border-radius: 24px;
+}
+
+/* Orchestrator threads */
+
+.orchestrator {
+  position: relative;
+  z-index: 2;
+  padding: 1.5rem var(--edge) 0;
+  text-align: center;
+}
+
+@media (min-width: 1001px) {
+  .orchestrator h2 {
+    font-size: clamp(2rem, 3.2vw, 2.75rem);
+  }
+
+  .orchestrator h2 > span {
+    display: inline;
+  }
+
+  .orchestrator .three {
+    margin-top: 1.5rem;
+  }
+}
+
+/* Agent cards. Each turns about a point far under the fan. */
+
+.agents {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(6rem, 11vw, 10rem) 0 0;
+  text-align: center;
+}
+
+.agents .sub {
+  margin: 1.25rem 1.25rem 0;
+}
+
+.agents h2 {
+  margin-top: 0.5rem;
+  padding: 0 1.25rem;
+}
+
+.fan {
+  --unit: min(1px, 100vw / 1360);
+  position: relative;
+  width: 100%;
+  height: calc(var(--unit) * 490);
+  overflow: clip;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.fan::before {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(50% 47% at 50% 48%, rgba(38, 68, 235, 0.6), rgba(24, 44, 170, 0.28) 50%, transparent);
+  content: "";
+}
+
+/* The cards run into the dark at the bottom. */
+.fan::after {
+  position: absolute;
+  z-index: 2;
+  inset: 45% 0 0;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.5) 45%, #000 96%);
+  content: "";
+  pointer-events: none;
+}
+
+.card {
+  --turn: calc(var(--at) * var(--step, 7.5deg));
+  position: absolute;
+  top: calc(var(--unit) * 54);
+  left: calc(50% - var(--unit) * 111);
+  width: calc(var(--unit) * 222);
+  height: calc(var(--unit) * 460);
+  padding: calc(var(--unit) * 26) calc(var(--unit) * 22);
+  border-radius: calc(var(--unit) * 16);
+  background: linear-gradient(170deg, var(--metal), #06070b 88%);
+  box-shadow: 0 0 0 1px rgba(214, 224, 255, 0.45) inset;
+  text-align: left;
+  transform: rotate(var(--turn));
+  transform-origin: 50% calc(var(--unit) * 1560);
+}
+
+/* The canvas draws the card, its text, and the ring of the one that has focus. */
+.live .card {
+  background: none;
+  box-shadow: none;
+  opacity: 0;
+}
+
+.card .logo {
+  width: calc(var(--unit) * 46);
+  height: calc(var(--unit) * 46);
+  fill: #dfe4f2;
+  color: #dfe4f2;
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.6));
+}
+
+.card h3 {
+  margin-top: calc(var(--unit) * 24);
+  font-size: calc(var(--unit) * 25);
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.card code,
+.card p {
+  display: block;
+  margin-top: calc(var(--unit) * 7);
+  color: #d5d9e6;
+  font: calc(var(--unit) * 13) / 1.4 var(--mono);
+  white-space: nowrap;
+}
+
+.opencode {
+  --at: -2.5;
+  --metal: #3b404c;
+}
+
+.claude {
+  --at: -1.5;
+  --metal: #a8502c;
+}
+
+.codex {
+  --at: -0.5;
+  --metal: #1d46d8;
+}
+
+.cursor {
+  --at: 0.5;
+  --metal: #16181f;
+}
+
+.grok {
+  --at: 1.5;
+  --metal: #4b2f86;
+}
+
+.ollama {
+  --at: 2.5;
+  --metal: #59606e;
+}
+
+/* What changed, and a laptop to turn. */
+
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem clamp(1.5rem, 4vw, 4rem);
+  padding: clamp(5rem, 9vw, 8.5rem) var(--edge) 0;
+}
+
+.review p {
+  max-width: 27rem;
+  margin-top: 1.25rem;
+  color: var(--soft);
+  font-size: 1.0625rem;
+}
+
+.review h2 {
+  font-size: clamp(2rem, 3.4vw, 3rem);
+}
+
+.turn {
+  position: relative;
+  aspect-ratio: 1.45;
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.turn:active {
+  cursor: grabbing;
+}
+
+/* Phones. They come down across the right of the section, and the words keep the left. The color
+   fades into the page above and below. */
+
+.pocket {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-height: clamp(780px, 100svh, 1000px);
+  margin-top: clamp(4rem, 7vw, 6.5rem);
+  padding: 5rem var(--edge);
+}
+
+.pocket::before {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(64% 58% at 74% 50%, #3f66ff, #2443e4 38%, #1429a4 66%, rgba(12, 26, 108, 0.6) 86%, rgba(9, 18, 76, 0.25));
+  content: "";
+  -webkit-mask-image: linear-gradient(transparent, rgba(0, 0, 0, 0.2) 12%, #000 36%, #000 64%, rgba(0, 0, 0, 0.2) 88%, transparent);
+  mask-image: linear-gradient(transparent, rgba(0, 0, 0, 0.2) 12%, #000 36%, #000 64%, rgba(0, 0, 0, 0.2) 88%, transparent);
+}
+
+/* The phones go into the dark at both ends of the section. */
+.pocket::after {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  background: linear-gradient(#000, transparent 17%, transparent 83%, #000);
+  content: "";
+  pointer-events: none;
+}
+
+.words {
+  position: relative;
+  z-index: 3;
+  width: min(29rem, 40vw);
+}
+
+.words h2 > span {
+  background-image: linear-gradient(180deg, #d5defc, #98acf0);
+}
+
+.words > p:not(.small) {
+  margin-top: 1.1rem;
+  color: #d3dcff;
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+}
+
+.words ul {
+  display: grid;
+  gap: 0.95rem;
+  margin: 1.6rem 0 1.9rem;
+  padding-left: 1.1rem;
+  border-left: 1px solid rgba(190, 206, 255, 0.28);
+}
+
+.words h3 {
+  font-size: 1rem;
+  font-weight: 580;
+  letter-spacing: -0.015em;
+}
+
+.words li p {
+  color: #c6d1fb;
+  font-size: 0.9375rem;
+}
+
+.words .small {
+  max-width: 24rem;
+  margin-top: 1.1rem;
+  color: #c3cefb;
+}
+
+.tilt {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: calc(100vw - var(--edge) - min(29rem, 40vw) - 1rem);
+  overflow: clip;
+  touch-action: pan-y;
+}
+
+.toast {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  width: 380px;
+  padding: 0.85rem 1.25rem 0.85rem 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  border-radius: 26px;
+  background: linear-gradient(120deg, rgba(92, 120, 246, 0.72), rgba(28, 38, 96, 0.8));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 24px 60px rgba(0, 0, 30, 0.55);
+  color: #e2e8ff;
+  font-size: 1rem;
+  line-height: 1.35;
+  text-align: left;
+  translate: -50% -50%;
+  transform: rotate(9deg);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+}
+
+.toast .app {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  background: #05060a;
+}
+
+.toast > * {
+  opacity: var(--words, 1);
+}
+
+.toast :is(b, i) {
+  display: -webkit-box;
+  overflow: clip;
+  font-style: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.toast b {
+  color: #fff;
+  font-weight: 600;
+}
+
+.toast time {
+  align-self: flex-start;
+  margin-left: auto;
+  color: #c3cefb;
+  font-size: 0.9375rem;
+}
+
+.three {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem clamp(2rem, 5vw, 5rem);
+  margin-top: 3rem;
+  padding: 0 clamp(0.5rem, 5vw, 4.25rem);
+}
+
+.three h3 {
+  margin-bottom: 0.4rem;
+  font-size: 1.0625rem;
+  font-weight: 580;
+  letter-spacing: -0.015em;
+}
+
+.three p {
+  color: var(--soft);
+  font-size: 0.9375rem;
+}
+
+.three code {
+  color: #e6e9f3;
+  font: 0.9em var(--mono);
+  white-space: nowrap;
+}
+
+/* Machines */
+
+.machines {
+  padding: clamp(6rem, 11vw, 10rem) max(0.75rem, calc((100vw - 1260px) / 2)) 0;
+}
+
+.machines h2 {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+}
+
+.floor {
+  position: relative;
+  width: min(1440px, 100vw);
+  margin: -1% 0 0 50%;
+  aspect-ratio: 1.95;
+  transform: translateX(-50%);
+}
+
+.machines .three {
+  margin-top: 0;
+  position: relative;
+  z-index: 2;
+  text-align: center;
+}
+
+/* The globe */
+
+.away {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 4rem);
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: clamp(5rem, 9vw, 8rem) var(--edge) 0;
+}
+
+.globe {
+  position: relative;
+  aspect-ratio: 1;
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.globe:active {
+  cursor: grabbing;
+}
+
+.far p {
+  max-width: 26rem;
+  text-wrap: pretty;
+  margin-top: 1.1rem;
+  color: var(--soft);
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+}
+
+.far .links {
+  font-size: 1rem;
+}
+
+/* The relay */
+
+.sealed {
+  position: relative;
+  padding: clamp(3.5rem, 6vw, 5.5rem) var(--edge) 0;
+  text-align: center;
+}
+
+.sealed::before {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  width: min(1700px, 118vw);
+  height: 56%;
+  background: radial-gradient(closest-side, rgba(38, 72, 250, 0.42), rgba(26, 48, 190, 0.2) 48%, transparent);
+  content: "";
+  transform: translateX(-50%);
+}
+
+.sealed > * {
+  position: relative;
+  z-index: 2;
+}
+
+.sealed > .wire {
+  z-index: 1;
+  width: min(1060px, 100vw - 1.5rem);
+  margin: 0 0 0 50%;
+  aspect-ratio: 2.7;
+  transform: translateX(-50%);
+}
+
+.told {
+  max-width: 41rem;
+  margin: 0 auto;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+
+@media (min-width: 761px) {
+  .sealed h2 > span:not(.line) {
+    display: inline;
+  }
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-top: 1.25rem;
+}
+
+.links a,
+.told a,
+.more a {
+  color: #a9bfff;
+  text-decoration-color: rgba(169, 191, 255, 0.4);
+  text-underline-offset: 0.25em;
+}
+
+/* Counter and pull requests */
+
+.count {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(6rem, 11vw, 10rem) var(--edge) 0;
+  text-align: center;
+}
+
+.count::before {
+  position: absolute;
+  top: 9rem;
+  left: 50%;
+  width: min(1500px, 100vw);
+  height: 34rem;
+  background:
+    radial-gradient(38% 50% at 32% 50%, rgba(38, 72, 250, 0.5), rgba(26, 48, 190, 0.24) 45%, transparent),
+    radial-gradient(38% 50% at 68% 50%, rgba(255, 74, 31, 0.36), rgba(190, 50, 18, 0.16) 45%, transparent);
+  content: "";
+  transform: translateX(-50%);
+}
+
+.count > * {
+  position: relative;
+  z-index: 2;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 1.25rem;
+  margin-top: 1rem;
+}
+
+.line em {
+  color: #a3a5ad;
+  font-style: normal;
+}
+
+.flip {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  padding: 9px;
+  border-radius: 17px;
+  background: linear-gradient(180deg, #14161d, #050609);
+  box-shadow: 0 0 0 1px #000, 0 0 0 2.5px #8b91a3, 0 0 0 4px #1b1d25, 0 0 0 5px #4b505f, 0 22px 60px rgba(0, 0, 0, 0.7);
+  cursor: pointer;
+  font: 600 clamp(2.5rem, 4.4vw, 3.75rem) / 1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* Until its model is there, it says nothing, or the count would show before it starts. */
+.live .flip:not(.shown) b {
+  color: transparent;
+}
+
+/* The canvas draws the counter in the same place. */
+.live .shown.flip {
+  background: none;
+  box-shadow: none;
+  color: transparent;
+}
+
+.live .shown .digit {
+  visibility: hidden;
+}
+
+.flip i {
+  padding: 0 1px;
+  font-style: normal;
+  line-height: 1.22;
+}
+
+.digit {
+  position: relative;
+  width: 0.92em;
+  height: 1.32em;
+  perspective: 4em;
+}
+
+.digit b {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: calc(50% - 0.5px);
+  overflow: clip;
+  background: linear-gradient(180deg, #333845, #20232c);
+  font-weight: 600;
+  line-height: 1.32em;
+  text-align: center;
+  backface-visibility: hidden;
+}
+
+.digit b:nth-child(odd) {
+  top: 0;
+  border-radius: 7px 7px 0 0;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset;
+  transform-origin: 50% 100%;
+}
+
+.digit b:nth-child(even) {
+  bottom: 0;
+  border-radius: 0 0 7px 7px;
+  background: linear-gradient(180deg, #181a21, #2a2e39);
+  line-height: 0;
+  transform-origin: 50% 0;
+}
+
+.count .sub {
+  margin-top: 1.75rem;
+}
+
+.wall {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+  margin-top: 3.25rem;
+  text-align: left;
+}
+
+.wall a {
+  display: block;
+  height: 100%;
+  padding: 1.15rem 1.2rem 1.3rem;
+  border: 1px solid var(--edge-color, rgba(110, 146, 255, 0.24));
+  border-radius: 19px;
+  background: linear-gradient(150deg, var(--tint, rgba(43, 92, 255, 0.17)), transparent 62%), linear-gradient(180deg, rgba(26, 29, 40, 0.94), rgba(12, 13, 18, 0.96));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 18px 40px -12px rgba(0, 0, 0, 0.6);
+  text-decoration: none;
+  transition: border-color 0.2s, transform 0.2s;
+}
+
+.wall a:hover {
+  border-color: var(--hover, rgba(120, 155, 255, 0.6));
+  transform: translateY(-2px);
+}
+
+.wall small {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.7rem;
+  color: var(--dim);
+  font-size: 0.8125rem;
+}
+
+.wall small b {
+  color: #e3e6ef;
+  font-weight: 560;
+}
+
+.wall .i {
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0.5rem;
+  border-radius: 50%;
+  background: var(--icon, linear-gradient(180deg, #3a63f2, #1b2f94));
+  fill: var(--mark, #dfe7ff);
+}
+
+/* Half are orange: a checkerboard at four, three, two, and one across. */
+@media (min-width: 1001px) {
+  .wall li:is(:nth-child(8n + 2), :nth-child(8n + 4), :nth-child(8n + 5), :nth-child(8n + 7)) {
+    --tint: rgba(255, 74, 31, 0.13);
+    --edge-color: rgba(255, 112, 74, 0.24);
+    --hover: rgba(255, 128, 92, 0.6);
+    --icon: linear-gradient(180deg, #ff6a45, #b8300d);
+    --mark: #fff1ec;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1000px), (max-width: 420px) {
+  .wall li:nth-child(even) {
+    --tint: rgba(255, 74, 31, 0.13);
+    --edge-color: rgba(255, 112, 74, 0.24);
+    --hover: rgba(255, 128, 92, 0.6);
+    --icon: linear-gradient(180deg, #ff6a45, #b8300d);
+    --mark: #fff1ec;
+  }
+}
+
+@media (min-width: 421px) and (max-width: 760px) {
+  .wall li:is(:nth-child(4n + 2), :nth-child(4n + 3)) {
+    --tint: rgba(255, 74, 31, 0.13);
+    --edge-color: rgba(255, 112, 74, 0.24);
+    --hover: rgba(255, 128, 92, 0.6);
+    --icon: linear-gradient(180deg, #ff6a45, #b8300d);
+    --mark: #fff1ec;
+  }
+}
+
+.wall p {
+  color: #dfe2ea;
+  font-size: 0.9375rem;
+  line-height: 1.42;
+}
+
+.more {
+  margin-top: 1.25rem;
+}
+
+/* Chip */
+
+.open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: center;
+  padding: clamp(5rem, 9vw, 8rem) var(--edge) 0;
+}
+
+.open p {
+  max-width: 27rem;
+  margin: 1.25rem 0 2.25rem;
+  color: var(--soft);
+  font-size: 1.0625rem;
+}
+
+.chip {
+  position: relative;
+  aspect-ratio: 0.94;
+}
+
+.chip::before {
+  position: absolute;
+  inset: -6% -24%;
+  background: radial-gradient(closest-side, rgba(44, 78, 255, 0.55), rgba(32, 58, 215, 0.33) 34%, rgba(18, 34, 140, 0.12) 66%, transparent);
+  content: "";
+}
+
+/* Where there is no canvas. */
+
+/* A picture reaches as far past its box as the canvas does there, so a glow has room to fade. */
+.still {
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--y, 0%) * -1);
+  left: calc(var(--x, 0%) * -1);
+  width: calc(100% + var(--x, 0%) * 2);
+  max-width: none;
+  height: calc(100% + var(--y, 0%) * 2);
+  object-fit: contain;
+}
+
+.keys .still {
+  --x: 12%;
+  --y: 25%;
+}
+
+.devices .still {
+  --x: 10%;
+  --y: 16%;
+}
+
+.tilt .still {
+  --x: 35%;
+  --y: 5%;
+
+  object-fit: cover;
+  -webkit-mask-image: linear-gradient(transparent 6%, #000 26%, #000 74%, transparent 94%);
+  mask-image: linear-gradient(transparent 6%, #000 26%, #000 74%, transparent 94%);
+}
+
+.floor .still {
+  --y: 8%;
+}
+
+.wire .still {
+  --x: 20%;
+  --y: 10%;
+}
+
+.board-keys .still {
+  object-fit: cover;
+  object-position: bottom;
+  pointer-events: none;
+}
+
+.globe .still {
+  --x: 22%;
+  --y: 10%;
+}
+
+.turn .still {
+  --x: 12%;
+  --y: 12%;
+}
+
+.chip .still {
+  --x: 10%;
+  --y: 12%;
+}
+
+/* Where the keys are in the hero's picture, as art/stills.mjs prints them. */
+.k-opencode {
+  top: 15.9%;
+  left: 2.7%;
+  width: 19.5%;
+  height: 42.6%;
+}
+
+.k-claude {
+  top: 15.9%;
+  left: 21.9%;
+  width: 18.5%;
+  height: 42.6%;
+}
+
+.k-plx {
+  top: 12.1%;
+  left: 41%;
+  width: 18.1%;
+  height: 42.7%;
+}
+
+.k-codex {
+  top: 15.9%;
+  left: 59.6%;
+  width: 18.5%;
+  height: 42.6%;
+}
+
+.k-cursor {
+  top: 15.9%;
+  left: 77.7%;
+  width: 19.5%;
+  height: 42.6%;
+}
+
+.live .still {
+  display: none;
+}
+
+.stage {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* Horizon */
+
+.horizon {
+  padding-top: clamp(4rem, 7vw, 6rem);
+}
+
+.sky {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: clip;
+  padding: clamp(5.5rem, 9vw, 8rem) 1.25rem clamp(11rem, 17vw, 14.5rem);
+  background: linear-gradient(180deg, #000, #060a20 30%, #0a1348);
+  text-align: center;
+}
+
+.planet {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: max(300vw, 3000px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #000 98.2%, #040a2c 99.3%, #1b3df0 99.9%, #bcd0ff);
+  box-shadow: 0 -2px 10px #a9c1ff, 0 -8px 40px #3d68ff, 0 -26px 130px 10px rgba(43, 92, 255, 0.75);
+  transform: translate(-50%, calc(100% - clamp(4.5rem, 8.4vw, 7.5rem)));
+}
+
+.sky > :not(.planet, picture) {
+  position: relative;
+  z-index: 2;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.25rem 1rem;
+  margin: 2.25rem 0 1.1rem;
+}
+
+/* Footer. Its keys rise from the page's last line, right under the words. */
+
+.end {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: space-between;
+  gap: 2.5rem;
+  overflow: clip;
+  /* The room the keys take. A key is as wide as src/keys.js makes it: `--key`. */
+  --key: max(min(135px, 16.4vw), 9.1vw);
+
+  padding: 1.75rem var(--edge) calc(var(--key) * 1.44);
+  background: #000;
+}
+
+.end > :not(.board-keys) {
+  position: relative;
+  z-index: 2;
+}
+
+.about p {
+  max-width: 21rem;
+  margin-top: 0.75rem;
+  color: #a3a7b2;
+  font-size: 0.875rem;
+}
+
+.end nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem clamp(2rem, 5vw, 5rem);
+  color: #a3a7b2;
+  font-size: 0.9375rem;
+}
+
+.end nav h3 {
+  margin-bottom: 0.4rem;
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 560;
+}
+
+.end nav a {
+  display: block;
+  padding: 0.22rem 0;
+  text-decoration: none;
+}
+
+.board-keys {
+  position: absolute;
+  inset: 0;
+}
+
+.board-keys::before {
+  position: absolute;
+  inset: auto 0 calc(var(--key) * -1.3);
+  height: calc(var(--key) * 3.4);
+  background: radial-gradient(closest-side, rgba(44, 78, 255, 0.62), rgba(32, 58, 215, 0.34) 36%, rgba(18, 34, 140, 0.12) 68%, transparent);
+  content: "";
+}
+
+/* What a download button did. It comes up from the foot of the screen and stays until it's closed. */
+
+.got {
+  position: fixed;
+  z-index: 10;
+  bottom: max(1.25rem, env(safe-area-inset-bottom));
+  left: 50%;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1.1rem;
+  align-items: center;
+  width: min(27.5rem, 100vw - 1.5rem);
+  padding: 1.1rem 3.25rem 1.15rem 1.15rem;
+  border: 1px solid rgba(190, 206, 255, 0.24);
+  border-radius: 24px;
+  background: radial-gradient(70% 120% at 12% 0, rgba(43, 92, 255, 0.34), transparent), #0c0f1a;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 30px 80px rgba(0, 0, 0, 0.75), 0 10px 60px rgba(43, 92, 255, 0.28);
+  transform: translateX(-50%);
+  animation: rise 0.55s cubic-bezier(0.2, 1.35, 0.4, 1);
+}
+
+.got[hidden] {
+  display: none;
+}
+
+.got:focus {
+  outline: none;
+}
+
+.got > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.1rem;
+}
+
+.got :is(h3, p) {
+  width: 100%;
+}
+
+.got h3 {
+  font-size: 1rem;
+  font-weight: 590;
+  letter-spacing: -0.014em;
+}
+
+.got p {
+  margin: 0.15rem 0 0.5rem;
+  color: var(--soft);
+  font-size: 0.9375rem;
+  line-height: 1.42;
+}
+
+.got :is(.again, .more, .share) {
+  padding: 0.15rem 0;
+  border: 0;
+  background: none;
+  color: #a9bfff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.9375rem;
+  text-decoration: underline;
+  text-decoration-color: rgba(169, 191, 255, 0.4);
+  text-underline-offset: 0.25em;
+}
+
+.got .more[hidden],
+.got[data-what="phone"] :is(.again, .more),
+.got:not([data-what="phone"]) .share,
+.got:not([data-what="file"]) .more {
+  display: none;
+}
+
+/* A key with the system's logo, which the download presses. */
+.cap {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 58px;
+  margin-bottom: 7px;
+  border-radius: 17px;
+  background: radial-gradient(80% 90% at 50% 0, rgba(150, 180, 255, 0.6), transparent), linear-gradient(180deg, #4a74ff, #1d45e2);
+  box-shadow: 0 1px 0 rgba(214, 226, 255, 0.85) inset, 0 7px 0 #0f2487, 0 9px 26px 4px rgba(43, 92, 255, 0.7);
+  animation: press 1.15s 0.45s cubic-bezier(0.3, 0, 0.3, 1) 2;
+}
+
+.cap svg {
+  width: 28px;
+  height: 28px;
+  fill: #fff;
+}
+
+.got:not([data-what="file"]) .cap {
+  background: radial-gradient(80% 90% at 50% 0, rgba(130, 150, 210, 0.3), transparent), linear-gradient(180deg, #333a50, #1c2030);
+  box-shadow: 0 1px 0 rgba(214, 224, 255, 0.4) inset, 0 7px 0 #0b0d15, 0 9px 26px rgba(43, 92, 255, 0.3);
+  animation: none;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 120%);
+  }
+}
+
+@keyframes press {
+  30%,
+  45% {
+    box-shadow: 0 1px 0 rgba(214, 226, 255, 0.85) inset, 0 1px 0 #0f2487, 0 3px 34px 8px rgba(80, 124, 255, 0.95);
+    transform: translateY(6px);
+  }
+}
+
+.shut {
+  position: absolute;
+  top: 0.7rem;
+  right: 0.7rem;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #b9c0d4;
+  cursor: pointer;
+  font-size: 0.875rem;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.shut:hover {
+  background: rgba(190, 206, 255, 0.14);
+  color: #fff;
+}
+
+/* Install from a terminal. The canvas draws a laptop behind the words, sized to `.term`, its screen. */
+
+.held {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+.install {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: clip auto;
+  border: 0;
+  background: none;
+  color: var(--ink);
+}
+
+.install::backdrop {
+  background: radial-gradient(90% 80% at 50% 45%, rgba(3, 6, 22, 0.88), rgba(0, 0, 0, 0.95));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: dim 0.35s;
+}
+
+.install.going::backdrop {
+  opacity: 0;
+  transition: opacity 0.45s;
+}
+
+@keyframes dim {
+  from {
+    opacity: 0;
+  }
+}
+
+.bench {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  overflow: clip;
+  /* The keys reach a little over half its width below the screen. */
+  --wide: min(100vw - 1.75rem, 880px, (100svh - 4.5rem) / 1.2);
+  padding-bottom: calc(var(--wide) * 0.55);
+}
+
+.term {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: var(--wide);
+  aspect-ratio: 1.546;
+  border-radius: 10px;
+  background: #04060d;
+  opacity: 0;
+}
+
+.term.on {
+  opacity: 1;
+  transition: opacity 0.25s;
+}
+
+.going .term {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+/* Without the canvas, the frame is plain, and there from the start. */
+.install:not(.drawn) .term.on {
+  box-shadow: 0 0 0 10px #0d0f16, 0 0 0 11px #4b505f, 0 30px 120px rgba(43, 92, 255, 0.45);
+}
+
+.tabs {
+  display: flex;
+  gap: 0.35rem;
+  padding: clamp(0.4rem, 1.4vw, 0.8rem);
+  border-bottom: 1px solid rgba(190, 206, 255, 0.14);
+}
+
+.tabs button {
+  min-height: 2.25rem;
+  padding: 0 0.95rem;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: #a9b1c8;
+  cursor: pointer;
+  font: 500 0.875rem var(--sans);
+}
+
+.tabs button:hover {
+  color: #fff;
+}
+
+.tabs button[aria-selected="true"] {
+  background: rgba(120, 150, 255, 0.2);
+  color: #fff;
+}
+
+.tabs button:focus-visible {
+  outline-offset: -1px;
+}
+
+.term pre {
+  flex: 1;
+  margin: 0;
+  padding: clamp(0.8rem, 3vw, 2rem) clamp(0.9rem, 3.2vw, 2.1rem);
+  color: #e9edfb;
+  font: clamp(0.78rem, calc(var(--wide) * 0.0275), 1.4rem) / 1.65 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.term pre[hidden] {
+  display: none;
+}
+
+.term pre::before {
+  color: #6f94ff;
+  content: "$ ";
+}
+
+.term .ps::before {
+  content: "PS> ";
+}
+
+/* The end of a command that is still being typed: there to be read out and copied, not yet to be seen. */
+.rest {
+  color: transparent;
+}
+
+/* The cursor takes no room, so the words stay where they will end up. */
+.typed::after {
+  position: absolute;
+  width: 0.56em;
+  height: 1.2em;
+  margin: 0.2em 0 0 0.12em;
+  background: #ff6a45;
+  content: "";
+  animation: blink 1.1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.term ::selection {
+  background: #2b5cff;
+  color: #fff;
+}
+
+.under {
+  display: flex;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  padding: 0 clamp(0.9rem, 3.2vw, 2.1rem) clamp(0.9rem, 3vw, 2rem);
+}
+
+.under .pill {
+  flex: none;
+}
+
+.note {
+  color: #a9b1c8;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.note[hidden] {
+  display: none;
+}
+
+/* A phone's screen has no room for the note. It goes under the laptop. */
+@media (max-width: 760px) {
+  .install .note {
+    position: absolute;
+    top: calc(var(--wide) * 1.24);
+    right: 0.5rem;
+    left: 0.5rem;
+    color: var(--soft);
+    font-size: 0.9375rem;
+    text-align: center;
+  }
+
+  .install:not(.drawn) .note {
+    top: calc(var(--wide) * 0.72);
+  }
+}
+
+/* A short window: the note goes under the laptop here too, and the screen's own margins are tighter. */
+@media (max-height: 700px) {
+  .bench {
+    --wide: min(100vw - 1.75rem, (100svh - 8rem) / 1.24);
+    padding-bottom: calc(var(--wide) * 0.6 + 3.5rem);
+  }
+
+  .tabs {
+    padding: 0.35rem;
+  }
+
+  .term pre {
+    padding: 0.55rem 0.9rem;
+  }
+
+  .under {
+    padding: 0 0.9rem 0.8rem;
+  }
+
+  .install .note {
+    position: absolute;
+    top: calc(var(--wide) * 1.25);
+    right: auto;
+    left: 50%;
+    width: min(34rem, 100vw - 1.75rem);
+    color: var(--soft);
+    text-align: center;
+    transform: translateX(-50%);
+  }
+
+  .install:not(.drawn) .note {
+    top: calc(var(--wide) * 0.72);
+  }
+}
+
+/* A phone on its side, or a very small one: no room for a laptop, so terminal.js shows the plain frame, as tall
+   as its words. */
+@media (max-height: 559.98px), (max-width: 359.98px) {
+  .bench {
+    --wide: min(100vw - 3rem, 44rem);
+    padding: 1.25rem 0;
+  }
+
+  .term {
+    aspect-ratio: auto;
+  }
+
+  .install .note,
+  .install:not(.drawn) .note {
+    position: static;
+    width: auto;
+    font-size: 0.875rem;
+    text-align: left;
+    transform: none;
+  }
+
+  .install .shut {
+    top: 0.35rem;
+    right: 0.35rem;
+  }
+}
+
+/* There, a narrow window puts the note below the button. */
+@media (max-width: 560px) {
+  .under {
+    flex-wrap: wrap;
+  }
+}
+
+.note a {
+  color: #a9bfff;
+  text-underline-offset: 0.25em;
+}
+
+#copy {
+  color: #fff;
+}
+
+/* As wide as the longest thing it says. */
+#copy .say {
+  min-width: 9.8em;
+}
+
+.pill .tick {
+  display: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-dasharray: 26;
+  stroke-linecap: round;
+  stroke-width: 3.2;
+}
+
+.done .copy {
+  display: none;
+}
+
+.pill.done .tick {
+  display: block;
+  animation: draw 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 26;
+  }
+}
+
+.done {
+  --glow: rgba(90, 134, 255, 0.95);
+}
+
+.install .bench > .shut {
+  z-index: 3;
+  top: 1rem;
+  right: 1rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  font-size: 1rem;
+}
+
+/* Smaller screens */
+
+@media (max-width: 1000px) {
+  .wall {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .wall li:nth-child(n + 13) {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .pocket {
+    display: block;
+    min-height: 0;
+    padding: 4rem 1.25rem 0;
+  }
+
+  .pocket::before {
+    background: radial-gradient(120% 44% at 60% 70%, #3f66ff, #2443e4 45%, #1429a4 78%, rgba(12, 26, 108, 0.7));
+    -webkit-mask-image: linear-gradient(transparent, rgba(0, 0, 0, 0.3) 22%, #000 58%, #000 78%, rgba(0, 0, 0, 0.2) 93%, transparent);
+    mask-image: linear-gradient(transparent, rgba(0, 0, 0, 0.3) 22%, #000 58%, #000 78%, rgba(0, 0, 0, 0.2) 93%, transparent);
+  }
+
+  .words {
+    width: auto;
+  }
+
+  .tilt {
+    position: relative;
+    width: 100vw;
+    height: 620px;
+    margin: 1rem -1.25rem 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .top nav a:not(:last-child) {
+    display: none;
+  }
+
+  .hero {
+    min-height: 0;
+    padding-top: 2.75rem;
+  }
+
+  /* The bright middle of the glow stays behind the keys, clear of the line above them. */
+  .glow::after {
+    bottom: 5%;
+    height: 32%;
+  }
+
+  .keys {
+    width: 112%;
+    margin: 1.5rem -6% 1.25rem;
+    aspect-ratio: 2.1;
+  }
+
+  .desk {
+    padding-top: 9rem;
+  }
+
+  .cable svg {
+    top: max(-7.2rem, -17.5vw);
+    height: calc(13.4rem + 87.6vw);
+  }
+
+  .c1 {
+    stroke-width: 6;
+  }
+
+  .c2 {
+    stroke-width: 5;
+    stroke-dasharray: 2 2;
+  }
+
+  .desk::before {
+    top: 21%;
+    opacity: 0.7;
+  }
+
+  .devices {
+    height: auto;
+    margin: 0 -0.5rem;
+    aspect-ratio: 1.18;
+  }
+
+  /* Two fans of three. */
+  .fan {
+    --unit: min(1px, 100vw / 640);
+    height: calc(var(--unit) * 720);
+  }
+
+  .card {
+    --step: 7.7deg;
+    height: calc(var(--unit) * 400);
+  }
+
+  .card:nth-child(n + 4) {
+    top: calc(var(--unit) * 330);
+  }
+
+  .card:nth-child(3n + 1) {
+    --at: -1;
+  }
+
+  .card:nth-child(3n + 2) {
+    --at: 0;
+  }
+
+  .card:nth-child(3n) {
+    --at: 1;
+  }
+
+  .card {
+    padding: calc(var(--unit) * 22) calc(var(--unit) * 17);
+  }
+
+  .card h3 {
+    margin-top: calc(var(--unit) * 14);
+    font-size: calc(var(--unit) * 27);
+  }
+
+  .card code,
+  .card p {
+    font-size: calc(var(--unit) * 15);
+    letter-spacing: -0.02em;
+  }
+
+  .away {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .far {
+    order: -1;
+  }
+
+  .globe {
+    width: 100vw;
+    margin-left: calc(-1 * var(--edge));
+  }
+
+  .sealed > .wire {
+    width: 100vw;
+    margin-top: 1.25rem;
+    margin-bottom: 0.5rem;
+    aspect-ratio: 0.68;
+  }
+
+  .told {
+    text-align: left;
+  }
+
+  .three,
+  .review,
+  .open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .machines .three {
+    margin-top: 1.5rem;
+    text-align: left;
+  }
+
+  .floor {
+    width: 100vw;
+    margin-top: 0;
+    aspect-ratio: 0.98;
+  }
+
+  .orchestrator .three {
+    text-align: left;
+  }
+
+  /* Six, and the link to all of them. */
+  .wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .wall li:nth-child(n + 7) {
+    display: none;
+  }
+
+  .wall a {
+    padding: 0.95rem;
+  }
+
+  .open > div:first-child {
+    margin-bottom: 1.5rem;
+  }
+
+  .sky {
+    padding-top: 11rem;
+  }
+
+  .end {
+    gap: 2rem;
+  }
+}
+
+/* Where the words leave no room beside them, they step back while the keys make the mark. */
+@media (max-width: 1000px) {
+  .end > :not(.board-keys) {
+    transition: opacity 0.4s;
+  }
+
+  .end.playing > :not(.board-keys, :focus-within) {
+    opacity: 0.16;
+  }
+}
+
+@media (max-width: 420px) {
+  .wall {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 380px) {
+  h1 {
+    font-size: 2.3rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
