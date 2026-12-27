@@ -1,5 +1,5 @@
-// An agent's request for a secret (`request_secret`, 0063): the private card pinned over the
-// composer while it waits, and the line it leaves in the transcript. The value goes from the
+// An agent's request for a secret (`request_secret`, 0063): the private card a pill opens over
+// the composer while it waits, and the line it leaves in the transcript. The value goes from the
 // field to plxd's `secret/answer`, which keeps it in the host's keystore, or with `delivery: file`
 // in a private file the agent's commands can read (0098). It is never kept in the window's state,
 // the transcript, or the log. The request's `input` picks the view (0099): one masked field, an
@@ -24,6 +24,7 @@ import { Trans } from "react-i18next";
 import { msg } from "../i18n";
 import { describeError } from "./errors";
 import { notify } from "./notifications";
+import { Pill, pillCard } from "./Pill";
 import { formatBytes } from "./settings/parts";
 import { acceptsFile, maxSecretBytes, secretInput, type Item } from "./transcript";
 import { Button, buttonClass, IconButton } from "./ui";
@@ -88,21 +89,23 @@ export function paintSecret(target: HTMLElement, value: string, shown: boolean) 
 }
 
 /**
- * The oldest secret request of run `runId` still waiting, as a card with the input it asks for: a
+ * The oldest secret request of run `runId` still waiting, as a pill that opens the input it asks for: a
  * password field for one value, a small editor for an env file, which keeps the newlines a password
  * field drops and masks its values until the user shows them, or a file picker that also takes a
  * drop, whose file goes byte for byte. The editor also takes a picked or dropped text file.
  */
-export function SecretCard({
+export function SecretPill({
   hostId,
   runId,
   secret,
   disabledReason,
+  returnFocus,
 }: {
   hostId: string;
   runId: string;
   secret: SecretItem;
   disabledReason?: string;
+  returnFocus?: () => void;
 }) {
   const { request } = secret;
   const titleId = useId();
@@ -279,160 +282,174 @@ export function SecretCard({
   );
 
   return (
-    <section aria-labelledby={titleId} className="mb-3">
-      <form
-        onSubmit={save}
-        onDragOver={dragOver}
-        onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropOver(false);
-        }}
-        onDrop={drop}
-        autoComplete="off"
-        className="composer-card flex flex-col gap-3 rounded-xl border border-border bg-surface p-4"
-      >
-        <div className="flex min-w-0 flex-col gap-1">
-          <label
-            id={titleId}
-            htmlFor={input === "file" ? undefined : inputId}
-            className="text-body font-medium break-words"
-          >
-            {request.label}
-          </label>
-          <p className="text-body leading-relaxed text-muted-foreground">{request.reason}</p>
-        </div>
-        {input === "file" ? (
-          <>
-            {picked ? (
-              <div
-                className={`flex animate-fade-in items-center gap-3 rounded-lg border bg-background py-2.5 pr-2 pl-3 transition-colors ${dropOver ? "border-ring bg-accent/10" : "border-border"}`}
-              >
-                <FileKey aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body">
-                    {dropOver ? t("Drop to replace this file") : picked.name}
+    <Pill
+      name={t("Secret")}
+      needsAnswer
+      icon={<KeyRound />}
+      label={request.label}
+      returnFocus={returnFocus}
+      panel={
+        <form
+          aria-labelledby={titleId}
+          onSubmit={save}
+          onDragOver={dragOver}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+              setDropOver(false);
+          }}
+          onDrop={drop}
+          autoComplete="off"
+          className={`${pillCard} flex flex-col gap-3 p-4`}
+        >
+          <div className="flex min-w-0 flex-col gap-1">
+            <label
+              id={titleId}
+              htmlFor={input === "file" ? undefined : inputId}
+              className="text-body font-medium break-words"
+            >
+              {request.label}
+            </label>
+            <p className="text-body leading-relaxed text-muted-foreground">{request.reason}</p>
+          </div>
+          {input === "file" ? (
+            <>
+              {picked ? (
+                <div
+                  className={`flex animate-fade-in items-center gap-3 rounded-lg border bg-background py-2.5 pr-2 pl-3 transition-colors ${dropOver ? "border-ring bg-accent/10" : "border-border"}`}
+                >
+                  <FileKey aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-body">
+                      {dropOver ? t("Drop to replace this file") : picked.name}
+                    </span>
+                    <span className="block text-meta text-faint-foreground">
+                      {formatBytes(picked.size)}
+                    </span>
                   </span>
-                  <span className="block text-meta text-faint-foreground">
-                    {formatBytes(picked.size)}
+                  <IconButton
+                    label={t("Remove the file")}
+                    size="sm"
+                    disabled={off}
+                    onClick={unpick}
+                  >
+                    <X />
+                  </IconButton>
+                </div>
+              ) : (
+                <button
+                  ref={dropZone}
+                  type="button"
+                  disabled={off}
+                  onClick={() => filePicker.current?.click()}
+                  className={`flex min-h-20 w-full animate-fade-in flex-col items-center justify-center gap-1.5 rounded-lg border px-4 py-4 transition-colors focus-visible:border-ring focus-visible:outline-none disabled:opacity-50 ${dropOver ? "border-ring bg-accent/10" : "border-dashed border-foreground/15 enabled:hover:border-foreground/30 enabled:hover:bg-hover"}`}
+                >
+                  <Upload
+                    aria-hidden
+                    className={`size-4 transition-[color,translate] motion-reduce:transition-none ${dropOver ? "-translate-y-0.5 text-accent" : "text-faint-foreground"}`}
+                  />
+                  <span className="text-body text-muted-foreground">
+                    {dropOver ? (
+                      t("Drop to use this file")
+                    ) : (
+                      <Trans values={{ file: wanted }}>
+                        Drop {"{{file}}"} here, or{" "}
+                        <span className="text-foreground underline decoration-foreground/30 underline-offset-2">
+                          choose one
+                        </span>
+                      </Trans>
+                    )}
                   </span>
-                </span>
-                <IconButton label={t("Remove the file")} size="sm" disabled={off} onClick={unpick}>
-                  <X />
-                </IconButton>
-              </div>
-            ) : (
-              <button
-                ref={dropZone}
-                type="button"
-                disabled={off}
-                onClick={() => filePicker.current?.click()}
-                className={`flex min-h-20 w-full animate-fade-in flex-col items-center justify-center gap-1.5 rounded-lg border px-4 py-4 transition-colors focus-visible:border-ring focus-visible:outline-none disabled:opacity-50 ${dropOver ? "border-ring bg-accent/10" : "border-dashed border-foreground/15 enabled:hover:border-foreground/30 enabled:hover:bg-hover"}`}
-              >
-                <Upload
+                </button>
+              )}
+              {picker}
+            </>
+          ) : input === "env" ? (
+            <div
+              className={`flex max-h-64 min-h-24 overflow-auto rounded-md border bg-background font-mono text-body focus-within:border-ring ${dropOver ? "border-ring" : "border-border"}`}
+            >
+              <div className="grid min-w-fit flex-1">
+                <div
+                  ref={paint}
                   aria-hidden
-                  className={`size-4 transition-[color,translate] motion-reduce:transition-none ${dropOver ? "-translate-y-0.5 text-accent" : "text-faint-foreground"}`}
+                  data-testid="secret-paint"
+                  className="[grid-area:1/1] px-2.5 py-1.5 whitespace-pre"
                 />
-                <span className="text-body text-muted-foreground">
-                  {dropOver ? (
-                    t("Drop to use this file")
-                  ) : (
-                    <Trans values={{ file: wanted }}>
-                      Drop {"{{file}}"} here, or{" "}
-                      <span className="text-foreground underline decoration-foreground/30 underline-offset-2">
-                        choose one
-                      </span>
-                    </Trans>
-                  )}
-                </span>
-              </button>
-            )}
-            {picker}
-          </>
-        ) : input === "env" ? (
-          <div
-            className={`flex max-h-64 min-h-24 overflow-auto rounded-md border bg-background font-mono text-body focus-within:border-ring ${dropOver ? "border-ring" : "border-border"}`}
-          >
-            <div className="grid min-w-fit flex-1">
-              <div
-                ref={paint}
-                aria-hidden
-                data-testid="secret-paint"
-                className="[grid-area:1/1] px-2.5 py-1.5 whitespace-pre"
-              />
-              <textarea
-                ref={field}
+                <textarea
+                  ref={field}
+                  id={inputId}
+                  name="secret"
+                  wrap="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={off}
+                  onInput={repaint}
+                  onKeyDown={commandEnterSaves}
+                  placeholder={request.placeholder ?? t("Paste your .env, or drop the file here")}
+                  className={`relative block field-sizing-content min-w-full resize-none overflow-hidden bg-transparent px-2.5 py-1.5 whitespace-pre text-transparent caret-foreground [grid-area:1/1] placeholder:font-sans placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50 ${shown ? "" : "[-webkit-text-security:disc]"}`}
+                />
+              </div>
+              {picker}
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2">
+              <input
                 id={inputId}
                 name="secret"
-                wrap="off"
+                type="password"
                 autoComplete="off"
                 spellCheck={false}
                 disabled={off}
-                onInput={repaint}
-                onKeyDown={commandEnterSaves}
-                placeholder={request.placeholder ?? t("Paste your .env, or drop the file here")}
-                className={`relative block field-sizing-content min-w-full resize-none overflow-hidden bg-transparent px-2.5 py-1.5 whitespace-pre text-transparent caret-foreground [grid-area:1/1] placeholder:font-sans placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50 ${shown ? "" : "[-webkit-text-security:disc]"}`}
+                onInput={(event) => setFilled(!!event.currentTarget.value.trim())}
+                placeholder={request.placeholder ?? t("Paste the secret")}
+                className={`${fieldClass} h-8 min-w-0 flex-1 px-2.5 font-mono placeholder:font-sans placeholder:text-faint-foreground`}
               />
+              {saveButton}
             </div>
-            {picker}
-          </div>
-        ) : (
-          <div className="flex min-w-0 items-center gap-2">
-            <input
-              id={inputId}
-              name="secret"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={off}
-              onInput={(event) => setFilled(!!event.currentTarget.value.trim())}
-              placeholder={request.placeholder ?? t("Paste the secret")}
-              className={`${fieldClass} h-8 min-w-0 flex-1 px-2.5 font-mono placeholder:font-sans placeholder:text-faint-foreground`}
-            />
-            {saveButton}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5">
-          <p className="mr-auto flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
-            <ShieldCheck aria-hidden className="size-3.5 shrink-0" />
-            {request.delivery === "file"
-              ? t(
-                  "Kept out of chat, in a private file this agent's commands can read for 24 hours.",
-                )
-              : t(
-                  "Kept in this host's keychain. The agent gets a one-time reference, never the value.",
-                )}
-          </p>
-          {input === "env" && (
-            <>
-              <IconButton
-                label={shown ? t("Hide values") : t("Show values")}
-                size="sm"
-                aria-pressed={shown}
-                onClick={() => setShown(!shown)}
-              >
-                {shown ? <EyeOff /> : <Eye />}
-              </IconButton>
-              <IconButton
-                label={t("Open a file")}
-                size="sm"
-                disabled={off}
-                onClick={() => filePicker.current?.click()}
-              >
-                <FolderOpen />
-              </IconButton>
-            </>
           )}
-          <Button
-            size="sm"
-            disabled={off}
-            title={disabledReason}
-            onClick={() => void send({ type: "decline" })}
-          >
-            {busy === "decline" ? t("Declining…") : t("Decline")}
-          </Button>
-          {input !== "value" && saveButton}
-        </div>
-      </form>
-    </section>
+          <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5">
+            <p className="mr-auto flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
+              <ShieldCheck aria-hidden className="size-3.5 shrink-0" />
+              {request.delivery === "file"
+                ? t(
+                    "Kept out of chat, in a private file this agent's commands can read for 24 hours.",
+                  )
+                : t(
+                    "Kept in this host's keychain. The agent gets a one-time reference, never the value.",
+                  )}
+            </p>
+            {input === "env" && (
+              <>
+                <IconButton
+                  label={shown ? t("Hide values") : t("Show values")}
+                  size="sm"
+                  aria-pressed={shown}
+                  onClick={() => setShown(!shown)}
+                >
+                  {shown ? <EyeOff /> : <Eye />}
+                </IconButton>
+                <IconButton
+                  label={t("Open a file")}
+                  size="sm"
+                  disabled={off}
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <FolderOpen />
+                </IconButton>
+              </>
+            )}
+            <Button
+              size="sm"
+              disabled={off}
+              title={disabledReason}
+              onClick={() => void send({ type: "decline" })}
+            >
+              {busy === "decline" ? t("Declining…") : t("Decline")}
+            </Button>
+            {input !== "value" && saveButton}
+          </div>
+        </form>
+      }
+    />
   );
 }
 

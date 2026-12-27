@@ -11,7 +11,7 @@ import {
   LoaderCircle,
   Mic,
   Minimize2,
-  Paperclip,
+  Plus,
   Pencil,
   Quote,
   Sparkles,
@@ -72,7 +72,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FocusEvent,
   type HTMLAttributes,
   type ReactNode,
   type RefObject,
@@ -113,7 +112,7 @@ import { Lightbox } from "./Lightbox";
 import { encodedImage, withFiles } from "./attachments";
 import { IMAGES_REFUSED, MAX_INLINE_BYTES, readTextFile, withInlineFiles } from "./remoteControl";
 import { uploadFiles, type UploadCaps } from "./uploads";
-import { ModelMenu } from "./ModelMenu";
+import { ModelMenu, type AccessChoice } from "./ModelMenu";
 import { ScrollThumb } from "./ScrollThumb";
 import { dismiss, notify } from "./notifications";
 import { behaviorPrefs, chatPrefs, newThreadPrefs, type RepoPrefs } from "./prefs";
@@ -134,7 +133,7 @@ import {
   type RunOptions,
   type SentModels,
 } from "./models";
-import { logoOf } from "./providers";
+import { kindOf, logoOf } from "./providers";
 import { RepoIcon } from "./Sidebar";
 import {
   agentWorkOn,
@@ -151,7 +150,7 @@ import type { ThreadsState } from "./threads";
 import { draggedThread, threadDragType } from "./threadDrag";
 import { stored } from "./stored";
 import { countSentPrompt } from "./supportPrompt";
-import { Picker, type PickerOption } from "./ui";
+import type { PickerOption } from "./ui";
 import { useVoice } from "./useVoice";
 import { VoicePill } from "./VoicePill";
 import { cleanDictation, voiceText } from "./voiceText";
@@ -941,10 +940,6 @@ export function rankThreads(
   return [...new Set([...matched, ...found])];
 }
 
-/** A plain item in the composer's tab, sized like the pickers that can sit beside it. */
-export const tabItem =
-  "flex min-w-0 items-center gap-1.5 px-2 py-1 text-body text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0";
-
 /** A prompt for Stop to put back: its text and attached threads, then its images once they load. */
 export interface Unanswered {
   text: string;
@@ -997,9 +992,9 @@ export interface ComposerProps {
    * a send does nothing, and the send button says so.
    */
   sendWaits?: string;
-  /** The row inside the box, over the text: the thread's plan, queue, and what it waits on. */
+  /** What floats over the box: the pills of what the thread needs or is doing (Pill.tsx). */
   top?: ReactNode;
-  /** The bar tucked under the box: where the thread runs, or an open run's status. */
+  /** Where the thread runs, at the start of the line under the box. */
   tab?: ReactNode;
   /** What goes under the box, such as a new thread's account chooser. */
   footer?: ReactNode;
@@ -1094,21 +1089,15 @@ export interface ComposerProps {
   initial?: ComposerContents;
   /** Kept up to date with what the box holds, for its screen to save as a draft as it closes. */
   contents?: RefObject<ComposerContents | undefined>;
-  /**
-   * Whether the transcript over it is scrolled up from its end. An empty box no one is typing in
-   * then steps back: marked `data-back`, it folds to one line (index.css), with the model, voice,
-   * and Send or Stop beside the text, until the text is pressed or typed in.
-   */
-  away?: boolean;
-  /** Told whether the box is stepped back, so its screen can shrink what sits with it. */
-  onBack?: (back: boolean) => void;
 }
 
-/** The box's width, in pixels, below which it's one line (Composer). */
-const lineWidth = 480;
+/** The box's width, in pixels, below which the usage ring gives its room to the text. */
+const ringWidth = 480;
 
 /**
- * The prompt box, the same on every screen. It formats Markdown as you type and sends it as
+ * The prompt box, the same on every screen (PLX-1771): one box with the text and its actions, a line
+ * under it that says where the thread runs and on what, and pills floating over it for what
+ * the thread needs. It formats Markdown as you type and sends it as
  * Markdown text; with Settings > Appearance > Chat's Rich text composer off, it shows the text as
  * typed. Enter sends and Shift+Enter starts a new line (a new item, in a list); in a code
  * block Enter adds a line and Cmd/Ctrl+Enter sends. With `onSteer`, that press steers the active
@@ -1172,8 +1161,6 @@ export function Composer({
   attach,
   initial,
   contents,
-  away = false,
-  onBack,
 }: ComposerProps) {
   // The box as Markdown, kept on every edit.
   const [text, setText] = useState(initial?.text ?? "");
@@ -1188,20 +1175,8 @@ export function Composer({
   // The file going in pieces now, the share of it sent, and whether a piece failed.
   const [sending, setSending] = useState<{ file: File; share: number; failed?: boolean }>();
   const [images, setImages] = useState<PromptImage[]>(initial?.images ?? []);
-  const [focused, setFocused] = useState(false);
-  // While the pill stands in for the box, it stays as it was: `inert` takes its focus, and the
-  // box must keep its height under the pill.
+  // While the pill stands in for the box, `inert` takes its focus.
   const voiceBusy = useRef(false);
-  const lastBack = useRef(false);
-  // Scrolling up steps back even with the caret in an empty box, until the text is pressed or typed in.
-  useEffect(() => {
-    if (away) setFocused(false);
-  }, [away]);
-  const back = voiceBusy.current
-    ? lastBack.current
-    : away && !focused && !text && files.length === 0 && images.length === 0;
-  lastBack.current = back;
-  useEffect(() => onBack?.(back), [back, onBack]);
   // The image shown large, kept by identity so images put back ahead of it don't change it.
   const [shown, setShown] = useState<PromptImage>();
   // Attached threads' run ids, as the text's thread chips have them, kept on every edit.
@@ -1270,13 +1245,12 @@ export function Composer({
   const target = run && model && model.provider !== run.id ? model.provider : backend;
   const targetBackend = instanceOf(target);
   // Plan is legacy: listed only when Settings turns it on, or the thread already started in it.
-  const legacyPlan = accessPrefs.use().legacyPlan;
+  const { legacyPlan } = accessPrefs.use();
+  const showsPlan = legacyPlan || started?.permission === "plan";
   // An orchestrator's mode isn't a choice here.
   const permissions = orchestratorMode
     ? []
-    : (targetBackend?.permissions ?? []).filter(
-        (p) => p !== "plan" || legacyPlan || started?.permission === "plan",
-      );
+    : (targetBackend?.permissions ?? []).filter((p) => p !== "plan" || showsPlan);
   // A backend that maps no efforts (Cursor) gets none, and shows no effort menu.
   const efforts = targetBackend?.efforts !== false;
   const startedEffort = started?.effort ?? (fresh ? defaults.effort : "high");
@@ -1372,7 +1346,7 @@ export function Composer({
   // Each list with what it was fetched for, so a list for another backend or folder isn't shown.
   const [commands, setCommands] = useState<{ key: string; list: AgentCommand[] }>();
   const [paths, setPaths] = useState<{ key: string; list: string[] }>();
-  const controls = useRef<HTMLFieldSetElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const pullRequests = useContext(PullRequestsContext);
   const { hostId, repo, runId } = menus ?? {};
@@ -1564,7 +1538,13 @@ export function Composer({
             name: "permissions",
             description: t("Choose what it may do without asking"),
             icon: <LockOpen />,
-            act: () => openControl(".composer-access"),
+            // In the model's menu, on the level it has.
+            act: () => {
+              openControl(".composer-model");
+              controls.current
+                ?.querySelector<HTMLElement>('[data-access][aria-checked="true"]')
+                ?.focus();
+            },
           },
         ].filter((c) => !!c);
   let entries: MenuEntry[] = [];
@@ -1757,27 +1737,17 @@ export function Composer({
   const highlighted = waits ? -1 : Math.min(active ?? 0, entries.length - 1);
   // Opens below the box when a tall prompt leaves no room for it above (its list, footer, and margin).
   const box = useRef<HTMLDivElement>(null);
-  const bar = useRef<HTMLDivElement>(null);
-  const tabs = useRef<HTMLDivElement>(null);
-  const leftWindow = useRef(false);
   // Set directly, as a render would be for nothing: what arrives from now on opens its room.
   useEffect(() => {
     box.current?.setAttribute("data-settled", "");
   }, []);
-  // Focus moving between the box and the bars around it stays with them.
-  const leave = (e: FocusEvent<HTMLDivElement>) => {
-    const to = e.relatedTarget;
-    if (![box, bar, tabs].some((part) => part.current?.contains(to))) setFocused(false);
-    // The window losing focus leaves the element active, and gives it focus again on return.
-    leftWindow.current = document.activeElement === e.target;
-  };
   // Narrow, as in a small window or a split's tile, the usage ring gives its room to the text.
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
     const form = box.current;
     if (!form) return;
     // Unlaid out, as in tests, it's 0 wide: not narrow.
-    const measure = () => setNarrow(form.offsetWidth > 0 && form.offsetWidth < lineWidth);
+    const measure = () => setNarrow(form.offsetWidth > 0 && form.offsetWidth < ringWidth);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(form);
@@ -1800,6 +1770,7 @@ export function Composer({
     observer.observe(input);
     return () => observer.disconnect();
   }, [editorDom]);
+  const showMenu = useCallback((el: HTMLDivElement | null) => el?.showPopover(), []);
   const menuList = useRef<HTMLDivElement>(null);
   const menuDom = useCallback(() => menuList.current, []);
   const [menuBelow, setMenuBelow] = useState(false);
@@ -2109,7 +2080,7 @@ export function Composer({
           }),
         // One row beside its actions, growing up to seven before it scrolls, never beneath them.
         class:
-          "composer-input markdown block max-h-[min(40vh,calc(11.375em+1.625rem))] min-h-[calc(1.625em+1.625rem)] overflow-y-auto px-4.5 pt-4 pb-2.5 focus-visible:outline-none",
+          "composer-input markdown block max-h-[min(40vh,calc(11.375em+1.75rem))] min-h-[calc(1.625em+1.75rem)] overflow-y-auto py-3.5 pr-4.5 pl-1.5 focus-visible:outline-none",
       },
       // With Settings > Appearance > Chat's Rich text composer off, typed text goes in as it is,
       // ahead of the rules that format its Markdown, and is sent the same (PLX-1519).
@@ -2456,63 +2427,75 @@ export function Composer({
       .run();
   }, [cite, editor]);
 
-  // One permission is no choice, so there's nothing to show.
-  const accessPicker = permissions.length > 1 && (
-    <Picker
-      label={t("Access")}
-      value={permission}
-      onChange={(value) => {
-        const picked = value as AgentPermission;
-        setPermission(picked);
-        if (run && started && target === backend && picked !== permission) onPermission?.(picked);
-      }}
-      options={permissions.map((p) => {
-        const option = accessOptions[p];
-        const description =
-          p === "manual" && manualDenied ? manualDenials[manualDenied] : option.description;
-        return { ...option, label: t(option.label), description: description && t(description) };
-      })}
-      panelClassName="w-[25rem]"
-      className="composer-access"
-    />
-  );
-  // The run's model, effort, and access, each its own menu, at the start of the controls' row.
+  // Every access level, and those `target` lacks can't be picked, so the menu keeps its size as the
+  // model changes. Plan only where it's a choice at all.
+  const access: AccessChoice | undefined =
+    permissions.length > 0
+      ? {
+          value: permission,
+          levels: (Object.keys(accessOptions) as AgentPermission[])
+            .filter((p) => p !== "plan" || showsPlan)
+            .map((p) => {
+              const { label, description, icon } = accessOptions[p];
+              return {
+                value: p,
+                label: t(label),
+                description: description && t(description),
+                icon,
+                disabled: permissions.includes(p)
+                  ? undefined
+                  : t("{{provider}} doesn't have this access level", {
+                      provider:
+                        targetBackend!.kind === "acp"
+                          ? targetBackend!.name
+                          : kindOf(targetBackend!.kind).name,
+                    }),
+                note: p === "manual" && manualDenied ? t(manualDenials[manualDenied]) : undefined,
+              };
+            }),
+          onChange: (picked) => {
+            setPermission(picked);
+            if (run && started && target === backend && picked !== permission)
+              onPermission?.(picked);
+          },
+        }
+      : undefined;
+  // The run's model, with its access, and effort, each its own menu, at the end of the line under
+  // the box.
   const pickers = run && (
-    // A disabled fieldset turns off every control in it, and its title says why.
-    <fieldset
-      ref={controls}
-      disabled={!!optionsDisabled}
-      title={optionsDisabled}
-      className="composer-pickers flex min-w-0 items-center gap-0.5"
-    >
-      {/* Every provider, and an open run can't pick those it can't move to. */}
-      {model && (
+    <div ref={controls} className="composer-pickers">
+      {/* Every provider, and an open run can't pick those it can't move to. It opens when nothing
+          can change too, to say why and what the access is. */}
+      {(model || access) && (
         <ModelMenu
-          key={backend}
           catalog={catalog}
           unavailable={blocked}
           value={model}
           onChange={setModel}
+          access={access}
+          locked={optionsDisabled}
         />
       )}
       {efforts && (
-        <EffortMenu
-          value={effort}
-          onChange={setEffort}
-          contexts={contexts}
-          context={context}
-          onContext={setContext}
-          fastMode={hasFast ? instanceOf(model!.provider)?.kind : undefined}
-          fast={fast}
-          onFast={setFast}
-        />
+        // A disabled fieldset turns off every control in it, and its title says why.
+        <fieldset disabled={!!optionsDisabled} title={optionsDisabled} className="contents">
+          <EffortMenu
+            value={effort}
+            onChange={setEffort}
+            contexts={contexts}
+            context={context}
+            onContext={setContext}
+            fastMode={hasFast ? instanceOf(model!.provider)?.kind : undefined}
+            fast={fast}
+            onFast={setFast}
+          />
+        </fieldset>
       )}
-      {accessPicker}
-    </fieldset>
+    </div>
   );
 
-  // Files and sidebar threads dropped anywhere on the box or its bars are added, before the editor
-  // can take them as text. Not while the voice pill holds the box.
+  // Files and sidebar threads dropped anywhere on the box or the line under it are added, before the
+  // editor can take them as text. Not while the voice pill holds the box.
   const dropTarget = {
     onDragOver: (e) => {
       const { types } = e.dataTransfer;
@@ -2548,38 +2531,27 @@ export function Composer({
   } satisfies HTMLAttributes<HTMLDivElement>;
 
   return (
-    <div className="w-full">
-      <div {...dropTarget} className="relative">
+    <div className="composer w-full">
+      <div className="relative">
         <VoicePill {...voice} anchor={box} />
-        {/* A wrapper for the pill's sake, as the bar under the box has: held in place, and hidden. */}
+        {/* Not hidden with the box under the voice pill: a request can be answered meanwhile. */}
+        {top}
+        {/* Not a form: Enter in one of its menus' searches sends nothing. */}
         <div
-          ref={tabs}
-          onBlur={leave}
-          inert={voice.phase !== "idle"}
-          data-voice={voice.phase !== "idle" || undefined}
-          className="composer-top contents"
-        >
-          {top}
-        </div>
-        {/* Not a form: its tabs hold forms of their own, and Enter in a footer search sends nothing. */}
-        <div
+          {...dropTarget}
           // Held in place under the pill, so the transcript doesn't jump as it takes the box's place.
           inert={voice.phase !== "idle"}
           data-voice={voice.phase !== "idle" || undefined}
           ref={box}
-          // Only the text's focus brings a stepped-back box back, so Attach and Stop, which a press
-          // focuses, take their click where they are.
-          onFocus={(e) => {
-            if (!leftWindow.current && textArea.current?.contains(e.target)) setFocused(true);
-            leftWindow.current = false;
-          }}
-          onBlur={leave}
-          data-back={back || undefined}
           className={`composer-shell @container/composer relative z-10 rounded-prompt border bg-surface shadow-composer focus-within:border-foreground/20 ${dropOver ? "border-ring" : "border-border"}`}
         >
           {menuOpen && (
+            // A popover, so it shows over a request that's open (Pill.tsx).
             <div
-              className={`absolute inset-x-0 animate-fade-in ${menuBelow ? "top-full mt-2" : "bottom-full mb-2"} overflow-hidden rounded-lg border border-border bg-surface text-foreground shadow-composer`}
+              ref={showMenu}
+              popover="manual"
+              data-below={menuBelow || undefined}
+              className="composer-menu animate-fade-in overflow-hidden rounded-lg border border-border bg-surface p-0 text-foreground shadow-composer"
             >
               <div className="group/scroll relative">
                 <div
@@ -2691,74 +2663,78 @@ export function Composer({
               )}
             </div>
           )}
-          <div>
-            {(images.length > 0 || files.length > 0) && (
-              <fieldset
-                // Locked while files upload: what's there now is what's sent.
-                disabled={uploading}
-                className="composer-attachments m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 px-4.5 pt-4"
-              >
-                {images.map((image, i) => (
-                  <span key={i} className="relative">
-                    <button
-                      type="button"
-                      aria-label={t("Open image {{number}}", { number: i + 1 })}
-                      onClick={() => setShown(image)}
-                      className="block cursor-zoom-in rounded-xl"
-                    >
-                      <img
-                        src={imageUrl(image)}
-                        alt={t("Image {{number}}", { number: i + 1 })}
-                        className="size-14 rounded-xl border border-border object-cover"
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("Remove image {{number}}", { number: i + 1 })}
-                      onClick={() => removeImage(i)}
-                      className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-border bg-surface text-muted-foreground shadow-sm hover:text-foreground"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </span>
-                ))}
-                {files.map((f, i) => (
-                  <FileCard
-                    key={`${f.name}-${f.lastModified}-${i}`}
-                    file={f}
-                    progress={sending?.file === f ? sending.share : undefined}
-                    failed={sending?.file === f && sending.failed}
-                    onRemove={() => setFiles((all) => all.filter((_, j) => j !== i))}
-                  />
-                ))}
-                {files.length > 0 && !sendsFiles && (
-                  <span className="text-meta text-faint-foreground">
-                    {t("Not sent to the agent yet")}
-                  </span>
-                )}
-              </fieldset>
-            )}
-            {shown && images.includes(shown) && (
-              <Lightbox
-                images={images.map((image, i) => ({
-                  src: imageUrl(image),
-                  name: t("Image {{number}}", { number: i + 1 }),
-                }))}
-                index={images.indexOf(shown)}
-                onIndex={(i) => setShown(images[i])}
-                onClose={() => setShown(undefined)}
-              />
-            )}
-            <div
-              ref={textArea}
-              onPointerDown={() => setFocused(true)}
-              onInput={() => setFocused(true)}
-              className="composer-text group/scroll relative min-w-0"
+          {(images.length > 0 || files.length > 0) && (
+            <fieldset
+              // Locked while files upload: what's there now is what's sent.
+              disabled={uploading}
+              className="composer-attachments m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 px-4.5 pt-4"
             >
+              {images.map((image, i) => (
+                <span key={i} className="relative">
+                  <button
+                    type="button"
+                    aria-label={t("Open image {{number}}", { number: i + 1 })}
+                    onClick={() => setShown(image)}
+                    className="block cursor-zoom-in rounded-xl"
+                  >
+                    <img
+                      src={imageUrl(image)}
+                      alt={t("Image {{number}}", { number: i + 1 })}
+                      className="size-14 rounded-xl border border-border object-cover"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("Remove image {{number}}", { number: i + 1 })}
+                    onClick={() => removeImage(i)}
+                    className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border border-border bg-surface text-muted-foreground shadow-sm hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+              {files.map((f, i) => (
+                <FileCard
+                  key={`${f.name}-${f.lastModified}-${i}`}
+                  file={f}
+                  progress={sending?.file === f ? sending.share : undefined}
+                  failed={sending?.file === f && sending.failed}
+                  onRemove={() => setFiles((all) => all.filter((_, j) => j !== i))}
+                />
+              ))}
+              {files.length > 0 && !sendsFiles && (
+                <span className="text-meta text-faint-foreground">
+                  {t("Not sent to the agent yet")}
+                </span>
+              )}
+            </fieldset>
+          )}
+          {shown && images.includes(shown) && (
+            <Lightbox
+              images={images.map((image, i) => ({
+                src: imageUrl(image),
+                name: t("Image {{number}}", { number: i + 1 }),
+              }))}
+              index={images.indexOf(shown)}
+              onIndex={(i) => setShown(images[i])}
+              onClose={() => setShown(undefined)}
+            />
+          )}
+          <div className="composer-row">
+            <button
+              type="button"
+              aria-label={t("Attach files")}
+              title={t("Attach files")}
+              onClick={() => filePicker.current?.click()}
+              className="composer-action composer-attach"
+            >
+              <Plus />
+            </button>
+            <div ref={textArea} className="composer-text group/scroll relative min-w-0 flex-1">
               {!text && (
                 <p
                   aria-hidden
-                  className="composer-placeholder animate-fade-in pointer-events-none absolute inset-x-4.5 top-4 truncate text-reading leading-relaxed text-faint-foreground"
+                  className="composer-placeholder animate-fade-in pointer-events-none absolute top-3.5 right-4.5 left-1.5 truncate text-reading leading-relaxed text-faint-foreground"
                 >
                   {placeholder}
                 </p>
@@ -2778,10 +2754,6 @@ export function Composer({
               </RefsContext.Provider>
               <ScrollThumb target={editorDom} />
             </div>
-          </div>
-          {/* What the message runs on at the start, and attach, voice, and send or stop at the end. */}
-          <div className="composer-controls">
-            {pickers}
             <input
               ref={filePicker}
               type="file"
@@ -2792,7 +2764,7 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            {/* Attach, voice, and send or stop, as one group of round buttons at the row's end. */}
+            {/* Voice, and send or stop, as one group of round buttons after the text. */}
             <div className="composer-actions">
               {usage?.summary && !narrow && (
                 <UsageRing
@@ -2800,15 +2772,6 @@ export function Composer({
                   onCompact={compactable ? () => void compactNow() : undefined}
                 />
               )}
-              <button
-                type="button"
-                aria-label={t("Attach files")}
-                title={t("Attach files")}
-                onClick={() => filePicker.current?.click()}
-                className="composer-action composer-attach"
-              >
-                <Paperclip />
-              </button>
               <button
                 type="button"
                 aria-label={t("Voice input")}
@@ -2880,18 +2843,16 @@ export function Composer({
           </div>
         </div>
       </div>
-      {tab && (
+      {(tab || pickers) && (
         <div
           {...dropTarget}
-          ref={bar}
-          onBlur={leave}
-          // Stays below the folded box and fades with it while the voice pill stands in for them.
+          // Stays below the box and fades with it while the voice pill stands in for them.
           inert={voice.phase !== "idle"}
-          data-back={back || undefined}
           data-voice={voice.phase !== "idle" || undefined}
-          className="composer-bar tucked @container/composer"
+          className="composer-settings @container/composer"
         >
-          {tab}
+          <div className="composer-place">{tab}</div>
+          {pickers}
         </div>
       )}
       {footer}

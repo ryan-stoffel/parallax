@@ -1,4 +1,4 @@
-// The agent's plan (PLX-220): its checklist as lines in the transcript, a strip over the
+// The agent's plan (PLX-220): its checklist as lines in the transcript, a pill over the
 // composer with its card while the run goes, and Claude Code's proposed plan. The checklist comes
 // from plxd, as for TodoWrite, or from Claude Code's task tools (PLX-248). Its pure helpers are in
 // plans.ts.
@@ -12,21 +12,13 @@ import {
   ListChecks,
   LoaderCircle,
 } from "lucide-react";
-import {
-  memo,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type ToggleEvent,
-} from "react";
+import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { msg } from "../i18n";
 import type { AgentTodoItem, AgentToolStatus } from "../protocol/generated/protocol";
 import { planChanges, type PlanRow, type PlanUpdate } from "./plans";
+import { Pill, pillCard } from "./Pill";
 import { TraceIcon, TraceLine, TraceTitle } from "./Trace";
-import { popoverBeside } from "./ui";
 
 /** A step's state. A status newer than this app counts as to do. */
 const stateOf = (status: string) =>
@@ -84,11 +76,7 @@ export const PlanCard = memo(function PlanCard({ items }: { items: readonly Agen
   if (unfinished.some((k) => !shown.has(k))) setShown(new Set([...shown, ...unfinished]));
   const done = doneCount(items);
   return (
-    <div
-      role="group"
-      aria-labelledby={id}
-      className="composer-card rounded-xl border border-border bg-surface px-4 pt-3 pb-2.5"
-    >
+    <div role="group" aria-labelledby={id} className={`${pillCard} px-4 pt-3 pb-2.5`}>
       <div className="flex items-center gap-2 text-body">
         <ListChecks aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
         <span id={id} className="flex-1 font-medium">
@@ -162,7 +150,7 @@ function Check({ draw }: { draw: boolean }) {
 /**
  * One line for the turn's plan in the transcript: where it was made, with how many steps are
  * done, and each later update with what changed, such as "Finished: Add tests". The full list is
- * the strip's card, over the composer.
+ * the pill's card, over the composer.
  */
 export function PlanLine({ item }: { item: PlanRow | PlanUpdate }) {
   const made = item.kind === "plan";
@@ -194,82 +182,51 @@ export function PlanLine({ item }: { item: PlanRow | PlanUpdate }) {
 
 /**
  * The plan over the composer while the run goes: the step under way (as TodoWrite says it, when it
- * does), how many are done, and a mini bar. It sits in the box's top row and opens the full card
- * above itself. `compact` leaves out the step, for a place beside other tabs.
+ * does), how many are done, and a mini bar. It opens the full card.
  */
-export function PlanStrip({
+export function PlanPill({
   items,
   active,
   returnFocus,
-  compact,
 }: {
   items: readonly AgentTodoItem[];
   active?: string;
-  /** Moves focus on, such as to the composer, when the strip goes with focus in it. Read once. */
+  /** Moves focus on, such as to the composer, when the pill goes with focus in it. Read once. */
   returnFocus?: () => void;
-  compact?: boolean;
 }) {
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  const section = useRef<HTMLElement>(null);
-  const [onGone] = useState(() => returnFocus);
-  // Before it leaves the page, so focus doesn't fall to the body.
-  useLayoutEffect(() => {
-    const el = section.current!;
-    return () => {
-      if (el.contains(document.activeElement)) onGone?.();
-    };
-  }, [onGone]);
   const done = doneCount(items);
   const now = items.find((s) => s.status === "inProgress");
   const next = now ?? items.find((s) => s.status !== "completed");
   return (
-    <section ref={section} aria-label={t("Plan")} className="plan-strip">
-      <button
-        type="button"
-        popoverTarget={id}
-        aria-expanded={open}
-        title={open ? t("Hide the plan") : t("Show the plan")}
-        className={`flex min-w-0 items-center gap-2.5 text-left text-body text-muted-foreground hover:bg-hover hover:text-foreground ${compact ? "h-7 rounded-lg px-1.5" : "w-full py-0.5 pr-3.5 pl-4"}`}
-      >
-        <span className="grid size-4 shrink-0 place-items-center">
-          <Marker state={now ? "now" : next ? "todo" : "done"} />
-        </span>
-        <span className={compact ? "sr-only" : "min-w-0 flex-1 truncate"}>
-          {next ? (
-            <>
-              <span className="sr-only">{now ? t("In progress:") : t("Next:")} </span>
-              {now ? (active ?? now.text) : next.text}
-            </>
-          ) : (
-            t("All steps done")
-          )}
-        </span>
-        <span className="shrink-0 text-meta text-faint-foreground tabular-nums">
-          <span aria-hidden>{t("{{done}} of {{total}}", { done, total: items.length })}</span>
-          <span className="sr-only">
-            {t("{{done}} of {{total}} done", { done, total: items.length })}
+    <Pill
+      name={t("Plan")}
+      icon={<Marker state={now ? "now" : next ? "todo" : "done"} />}
+      title={(open) => (open ? t("Hide the plan") : t("Show the plan"))}
+      label={
+        next ? (
+          <>
+            <span className="sr-only">{now ? t("In progress:") : t("Next:")} </span>
+            {now ? (active ?? now.text) : next.text}
+          </>
+        ) : (
+          t("All steps done")
+        )
+      }
+      detail={
+        <>
+          <span className="text-meta text-faint-foreground tabular-nums">
+            <span aria-hidden>{t("{{done}} of {{total}}", { done, total: items.length })}</span>
+            <span className="sr-only">
+              {t("{{done}} of {{total}} done", { done, total: items.length })}
+            </span>
           </span>
-        </span>
-        <ProgressBar done={done} total={items.length} className="h-[3px] w-12 shrink-0" />
-        {!compact && (
-          <ChevronUp
-            aria-hidden
-            className={`size-3.5 shrink-0 text-faint-foreground transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
-          />
-        )}
-      </button>
-      <div
-        id={id}
-        popover="auto"
-        // Before it shows, so it never shows empty.
-        onBeforeToggle={(e: ToggleEvent<HTMLDivElement>) => setOpen(e.newState === "open")}
-        className={`inset-auto m-0 mb-2 max-h-[min(60vh,32rem)] overflow-y-auto rounded-xl border-0 bg-transparent p-0 text-foreground shadow-composer [position-try-fallbacks:flip-block] ${compact ? popoverBeside : "w-[anchor-size(width)] [position-area:top_span-right]"}`}
-      >
-        {/* Only while open, so it mounts with the steps done so far drawn, not drawing. */}
-        {open && <PlanCard items={items} />}
-      </div>
-    </section>
+          <ProgressBar done={done} total={items.length} className="h-[3px] w-10" />
+        </>
+      }
+      // Only while open, so it mounts with the steps done so far drawn, not drawing.
+      panel={(open) => open && <PlanCard items={items} />}
+      returnFocus={returnFocus}
+    />
   );
 }
 

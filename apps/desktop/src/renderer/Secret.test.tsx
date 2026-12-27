@@ -4,11 +4,13 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import { notify } from "./notifications";
-import { isEnvFile, SecretCard } from "./Secret";
+import { isEnvFile, SecretPill } from "./Secret";
 
 vi.mock("./notifications", () => ({ notify: vi.fn() }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+// happy-dom has no popovers. The panel is in the DOM either way.
+HTMLElement.prototype.showPopover = () => {};
 
 const request = vi.fn(async () => ({ result: {}, logId: "log-1" }));
 Object.assign(window, { parallax: { request } });
@@ -26,7 +28,7 @@ function card(delivery?: "file", input?: "value" | "env" | "file", accept?: stri
   root = createRoot(el);
   act(() =>
     root!.render(
-      <SecretCard
+      <SecretPill
         hostId="h1"
         runId="r1"
         secret={{

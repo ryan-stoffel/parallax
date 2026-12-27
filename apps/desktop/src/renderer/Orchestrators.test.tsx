@@ -563,7 +563,7 @@ test("an orchestrator's first message starts its orchestrator and shows at once;
   expect(
     document.querySelector('main button[aria-label^="Model: Claude Opus 5.5"]'),
   ).not.toBeNull();
-  expect(button("Access: Auto-accept edits")).not.toBeNull();
+  expect(document.querySelector('main [data-access="edit"][aria-checked="true"]')).not.toBeNull();
   // Every message goes to the orchestrator, with no target to pick.
   expect(document.querySelector('main button[aria-label^="Sends to: "]')).toBeNull();
 
@@ -592,10 +592,11 @@ test("an orchestrator's first message starts its orchestrator and shows at once;
   ]);
   expect(transcript()).toContain("Add a dark mode");
   expect(transcript()).toContain("I'll plan it.");
-  // The tab is the host and checkout, not a thread's worktree or the full path.
+  // The line under the box says the host and checkout, not a thread's worktree or the full path.
   const main = document.querySelector("main")!;
-  expect(main.querySelector('[aria-label="This Mac · Local checkout"]')).not.toBeNull();
-  expect(main.querySelector('[aria-label$="Worktree"]')).toBeNull();
+  const place = main.querySelector(".composer-place")!.textContent;
+  expect(place).toMatch(/^This Macmain/);
+  expect(place).not.toContain("Worktree");
   expect(main.textContent).not.toContain("/src/ember");
 
   type("Start with the settings page");
@@ -630,7 +631,7 @@ test("with orchestratorPermission, an orchestrator's composers have no permissio
   };
   answers["agent/events"] = serveEvents(() => [started]);
   answers["orchestration/dispatch"] = () => ({ result: { seq: 1 } });
-  const access = () => document.querySelector('main button[aria-label^="Access:"]');
+  const access = () => document.querySelector("main [data-access]");
   const main = () => document.querySelector("main")!.textContent;
   await renderApp();
   await openEmber();

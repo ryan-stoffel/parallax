@@ -570,8 +570,8 @@ svg.lucide[stroke-width="2"] * {
   --text-heading: 18px;
   --text-display: 24px;
   --text-hero: 40px;
-  /* The radius scale: marks, controls, rows and menus, surfaces (panels, dialogs, and the bars
-     tucked over and under a prompt box), and prompt boxes. */
+  /* The radius scale: marks, controls, rows and menus, surfaces (panels, dialogs, and the cards
+     over a prompt box), and prompt boxes. */
   --radius-*: initial;
   --radius-sm: 4px;
   --radius-md: 6px;
@@ -599,13 +599,12 @@ svg.lucide[stroke-width="2"] * {
   --default-transition-timing-function: var(--ease-out);
   --animate-fade-in: fade-in var(--transition-duration-fast) var(--ease-out);
   /* The z-index scale: raised over its neighbours (sticky headings), an overlay inside a pane
-     (the find bar, a hover card), a divider over overlays, a popover over the window, and the
-     tooltip over everything. Menus and dialogs are in the top layer and need none. */
+     (the find bar, a hover card), a divider over overlays, and a popover over the window. Menus,
+     dialogs, and tooltips are in the top layer and need none. */
   --z-index-raised: 10;
   --z-index-overlay: 20;
   --z-index-divider: 30;
   --z-index-popover: 50;
-  --z-index-tooltip: 1000;
 
   @keyframes fade-in {
     from {
@@ -1153,7 +1152,7 @@ body {
 }
 /* A tray tucked 1rem under a prompt box (.tucked, -mt-4) would show its top through the box's
    glass: its side borders and a second layer of fill. Through glass it starts where the box ends,
-   by a clip, as with .composer-tabs. */
+   by a clip. */
 :root.translucent .tucked {
   clip-path: inset(1rem 0 0);
 }
@@ -1474,53 +1473,65 @@ body {
   scrollbar-width: none;
 }
 
-/* The composer (Composer.tsx) is one surface: the text, then a row of its controls. The bar under
-   it (.composer-bar) and the tabs over it (.composer-tabs) are the same color. */
-.composer-shell,
-.composer-bar,
-.composer-tabs {
-  background-color: var(--surface);
+/* The composer (Composer.tsx) is one box, the text and its actions. Over it float the pills of what
+   the thread needs (Pill.tsx), and under it a line says where the thread runs and on what.
+   Scoped, since a split shows several composers. */
+.composer {
+  anchor-scope: --composer;
 }
-/* The agent's questions open from the tabs, as wide as their line (Question.tsx). Scoped, since a
-   split shows several composers. */
-.composer-tabs {
-  anchor-name: --composer-tabs;
-  anchor-scope: --composer-tabs;
-}
-.question-popover {
-  position-anchor: --composer-tabs;
+/* In a thread, the space around these lets the pointer through to the transcript (AgentChat.tsx). */
+:is(.composer-shell, .composer-settings, .composer-pill) {
+  pointer-events: auto;
 }
 .composer-shell {
   anchor-name: --composer;
-  anchor-scope: --composer;
+  background-color: var(--surface);
   interpolate-size: allow-keywords;
   transition:
     border-color var(--transition-duration-base) var(--ease-out),
     box-shadow var(--transition-duration-base) var(--ease-out),
     opacity var(--transition-duration-base) var(--ease-out);
 }
-/* The model picker opens off the box rather than its button, so it covers neither the text nor
-   the box's row: above it, lined up with its left edge, and as tall as there's room for. */
-.composer-shell .model-menu {
-  position-anchor: --composer;
+/* Over the line, as its menus open: from its item's left edge, or where there's no room to the
+   right, as far right as the window goes. No taller than the room there is, past which it scrolls. */
+.composer .model-menu {
   position-area: top span-right;
-  position-try-fallbacks:
-    flip-block,
-    flip-inline,
-    flip-block flip-inline;
-  height: min(26rem, 100% - 1rem);
-  min-height: 10rem;
+  position-try-fallbacks: --menu-over, flip-block, --menu-under;
+  max-height: calc(100% - 1rem);
+  min-height: 11rem;
   max-width: calc(100vw - 1rem);
+  margin: 0 0.5rem 0.375rem;
+  transform-origin: bottom;
+}
+@position-try --menu-over {
+  position-area: top span-all;
+  justify-self: anchor-center;
+}
+@position-try --menu-under {
+  position-area: bottom span-all;
+  justify-self: anchor-center;
+  margin: 0.375rem 0.5rem 0;
+}
+/* The `/`, `@`, and `#` menu, as wide as the box: over it, or under it with no room there. */
+.composer-menu {
+  position-anchor: --composer;
+  position-area: top;
+  inset: auto;
+  width: anchor-size(width);
+  max-width: none;
   margin: 0 0 0.5rem;
-  transform-origin: bottom left;
+  &[data-below] {
+    position-area: bottom;
+    margin: 0.5rem 0 0;
+  }
 }
-/* The model's name, a step heavier than the reasoning and access beside it. */
-.composer-controls .composer-model {
-  font-size: var(--text-reading);
-  font-weight: 600;
-  color: var(--foreground);
+/* The text, with attach before its last line and its other actions after it. */
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
 }
-/* Attach, voice, and send or stop at the end of the controls' row: round buttons of one size, part
+/* Voice, and send or stop, after the text: round buttons of one size, part
    of the box rather than a box of their own (Composer.tsx). Send is filled, and with nothing to
    send it's a quiet disc, except in a nightly or dev build, which keeps its art. */
 .composer-actions {
@@ -1528,7 +1539,7 @@ body {
   flex-shrink: 0;
   align-items: center;
   gap: 2px;
-  margin-left: auto;
+  padding: 7px 7px 7px 0;
 }
 .composer-action {
   display: grid;
@@ -1545,6 +1556,11 @@ body {
     width: 1rem;
     height: 1rem;
   }
+}
+/* Its plus starts where the line under the box does. */
+.composer-attach {
+  flex-shrink: 0;
+  margin: 7px 0 7px 7px;
 }
 .composer-attach > svg,
 .composer-mic > svg {
@@ -1658,50 +1674,18 @@ body {
 }
 /* The box fades out from under the voice pill (VoicePill.tsx), which grows out of it. */
 .composer-shell[data-voice],
-.composer-bar[data-voice],
-.composer-top[data-voice] > .composer-tabs {
+.composer-settings[data-voice] {
   opacity: 0;
 }
-/* The controls' row, under the text. While the box steps back, the model, voice, and send or stop
-   rise level with the text, which is empty then, and the rest goes. */
-.composer-controls {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
-  padding: 2px 8px 8px;
-  pointer-events: none;
-  transition:
-    margin-top var(--transition-duration-base) var(--ease-out),
-    padding-bottom var(--transition-duration-base) var(--ease-out);
-  > * {
-    pointer-events: auto;
-    transition:
-      opacity var(--transition-duration-fast) var(--ease-out),
-      visibility var(--transition-duration-fast);
-  }
-}
-/* Quiet until the box is hovered or holds focus. */
-.composer-shell:not(:focus-within, :hover) > .composer-controls > .composer-pickers {
-  opacity: 0.9;
-}
+/* The box's edge shows more of itself under the pointer. */
 .composer-shell:hover:not(:focus-within, .border-ring) {
   border-color: color-mix(in oklab, var(--foreground) 14%, transparent);
 }
 /* A press gives a little, and what joins the box opens its room as it arrives. */
-.composer-controls button[aria-haspopup]:not([popover] *):active,
 .composer-action:enabled:active {
   scale: 0.94;
 }
-.composer-controls button:not([popover] *) {
-  transition:
-    background-color var(--transition-duration-fast) var(--ease-out),
-    color var(--transition-duration-fast) var(--ease-out),
-    scale var(--transition-duration-fast) var(--ease-out);
-}
-.composer-attachments,
-.composer-tabs {
+.composer-attachments {
   transition:
     height var(--transition-duration-base) var(--ease-out),
     padding-block var(--transition-duration-base) var(--ease-out),
@@ -1719,8 +1703,7 @@ body {
 }
 /* Only once the box is up (Composer.tsx), so reopening a thread with a draft doesn't replay it. */
 @starting-style {
-  [data-settled] .composer-attachments,
-  .composer-top:has(+ [data-settled]) .composer-tabs {
+  [data-settled] .composer-attachments {
     height: 0;
     padding-block: 0;
     opacity: 0;
@@ -1730,27 +1713,7 @@ body {
     opacity: 0;
   }
 }
-[data-back] > .composer-controls {
-  margin-top: -2.8125rem;
-  padding-bottom: 7px;
-}
-/* On the one line, only the model stays at the start, in the placeholder's place, and voice and
-   send or stop at the end. A model name longer than --beside, such as a raw id, is cut. */
-[data-back] {
-  --beside: min(14rem, 100cqw - 6rem);
-}
-[data-back] .composer-pickers {
-  max-width: var(--beside);
-  overflow: clip;
-  > button:not(:first-child) {
-    display: none;
-  }
-}
-[data-back] :is(.composer-attach, .composer-actions > :not(.composer-action)),
-[data-back] .composer-placeholder {
-  display: none;
-}
-/* Over glass, the box, its bars, and the voice pill are one thin pane that lets the wallpaper's color
+/* Over glass, the box, its pills, and the voice pill are thin panes that let the wallpaper's color
    through, rather than the denser fill of what holds rows of text. Clear is denser than Blurred,
    since a page's backdrop-filter can't reach the desktop: what's behind the window stays sharp. */
 :root.translucent {
@@ -1770,24 +1733,24 @@ body {
 :root.translucent:not(.blurred) {
   --composer-glass: color-mix(in srgb, var(--raised) 64%, transparent);
 }
-:root.translucent :is(.composer-shell, .composer-pill).bg-surface,
-:root.translucent .composer-bar,
-:root.translucent .composer-tabs {
+:root.translucent :is(.composer-shell, .composer-pill, .pill).bg-surface {
   background-color: var(--composer-glass);
   backdrop-filter: var(--composer-blur);
 }
 :root.translucent .composer-shell:not(:focus-within, :hover, .border-ring),
-:root.translucent .composer-pill,
-:root.translucent .composer-bar,
-:root.translucent .composer-tabs {
+:root.translucent :is(.composer-pill, .pill) {
   border-color: var(--composer-edge);
 }
 /* The transcript leaves room for the composer past its end (AgentChat.tsx). Over glass it fades out
    above the composer rather than scroll under it: a backdrop-filter can't hide the page's text in a
-   see-through window, so its lines would stay sharp through the box and its bars. The room grows by
+   see-through window, so its lines would stay sharp through the box. The room grows by
    the fade, so the last line at the end stays whole. */
 .dock-room {
   height: var(--docked);
+}
+/* The line under the box has no fill, so the transcript ends behind the box, above that line. */
+[data-docked] {
+  mask-image: linear-gradient(to top, transparent 3.5rem, #000 3.5rem);
 }
 :root.translucent {
   --dock-fade: 1.5rem;
@@ -1802,7 +1765,7 @@ body {
 :root.translucent [data-docked] > .dock-room {
   height: calc(var(--docked) + var(--dock-fade));
 }
-/* The cards over the box, pinned or opened from its tabs (a secret, an approval, a question, the
+/* The cards over the box, opened from its pills (a secret, an approval, a question, the
    plan), are solid with the box's edge: the transcript scrolls under them, and its text would stay
    sharp through a see-through fill, as through what floats (above). A card that wraps another, as
    a plan's approval wraps the proposed plan, marks the wrapper, so the plan in the transcript
@@ -1811,88 +1774,210 @@ body {
   background-color: var(--raised);
   border-color: var(--composer-edge);
 }
-/* The bars over and under the box are one frame with it: their labels share the controls' weight,
-   and a bar's own titles stay heavier (ComposerTabs.tsx). */
-.composer-tabs,
-.composer-bar {
-  font-weight: 450;
+/* The pills over the box (Pill.tsx), centred. The row takes no pointer, so what's between them still
+   scrolls and clicks, and its line is what their panels open above, as wide as the box. */
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 0.375rem;
+  pointer-events: none;
+  anchor-name: --composer-pills;
+  anchor-scope: --composer-pills;
 }
-/* The tabs, on a bar tucked behind the box's top edge, the mirror of the bar under it. */
-.composer-tabs {
-  interpolate-size: allow-keywords;
-  margin: 0 0.75rem -1rem;
-  padding: 2px 0.25rem calc(1rem + 2px);
+.pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: min(28rem, 100%);
+  height: 2rem;
+  margin-bottom: 0.5rem;
   border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: 14px 14px 0 0;
+  border-radius: 9999px;
+  color: var(--muted-foreground);
+  font-size: var(--text-body);
+  animation: pill-in var(--transition-duration-base) var(--ease-out) backwards;
 }
-/* Over glass, it ends where the box starts. A clip, since a mask over a backdrop-filter leaves a
-   band of the fill under the box. */
-:root.translucent .composer-tabs {
-  clip-path: inset(0 0 1rem);
+@keyframes pill-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
 }
-/* Where it runs, on a bar of its own tucked behind the box's bottom edge, inset from its sides,
-   its corners following the box's. It stays visible when the box folds to one line. */
-.composer-bar {
+.pill-body {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  height: 100%;
+  padding-inline: 0.75rem;
+  border-radius: inherit;
+}
+.pill-panel {
+  position-anchor: --composer-pills;
+  position-area: top;
+  inset: auto;
+  width: anchor-size(width);
+  max-width: none;
+  max-height: min(60vh, 100% - 1rem);
+  margin: 0 0 0.5rem;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  &:popover-open {
+    display: flex;
+    flex-direction: column;
+  }
+}
+/* A translucent theme's dialogs let what's under them through, and what's in the top layer isn't
+   blurred with the page (above). */
+:root.translucent:has(dialog:modal) .pill-panel:not(:has(dialog:modal)) {
+  visibility: hidden;
+}
+/* The line under the box: where the thread runs, then its model and reasoning, plain on the page and
+   lined up with what's in the box. What can be pressed dims under the pointer, and the reasoning,
+   quieter to begin with, brightens. */
+.composer-settings {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
   min-width: 0;
-  /* Includes the inset behind the box, whatever the bar holds. */
-  height: 3.0625rem;
-  margin: -1rem 0.75rem 0;
-  padding: calc(1rem + 2px) 0.25rem 2px;
-  border: 1px solid var(--border);
-  border-top: 0;
-  border-radius: 0 0 14px 14px;
-  transition:
-    margin-top var(--transition-duration-base) var(--ease-out),
-    opacity var(--transition-duration-base) var(--ease-out),
-    visibility var(--transition-duration-base);
-}
-/* The pickers around the box are plain labels: hovering one shows it's a menu, so they read as
-   calm text, without a chevron after each. */
-:is(.composer-controls, .composer-bar) button[aria-haspopup]:not([popover] *) {
   height: 1.75rem;
-  padding-block: 0;
-  padding-right: 0.5rem;
+  margin-top: 0.4375rem;
+  padding-inline: calc(1.125rem + 1px);
+  color: var(--foreground);
+  font-size: var(--text-body);
   white-space: nowrap;
-  > svg.lucide-chevron-down {
-    display: none;
+  transition: opacity var(--transition-duration-base) var(--ease-out);
+}
+.composer-place,
+.composer-pickers {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+/* No narrower than its words but the branch's, which gives way first, so a pull request always
+   shows whole. */
+.composer-place {
+  --gap: 1.125rem;
+  flex: 1 1 0;
+  min-width: min-content;
+}
+.composer-pickers {
+  --gap: 0.5rem;
+  min-width: 0;
+  margin-left: 1.75rem;
+}
+/* The branch takes what's left, down to 4.5rem. With less it wraps to a second line, out of sight,
+   rather than show as a letter or half an icon. Clipped only past the focus ring. */
+.composer-branch-room {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  width: 0;
+  max-width: max-content;
+  height: 1.75rem;
+  margin-left: calc(-1 * var(--gap));
+  overflow: clip;
+  &::before {
+    content: "";
+    height: 100%;
+  }
+  > .composer-branch {
+    flex: 1 1 4.5rem;
+    max-width: max-content;
+    margin-left: var(--gap);
   }
 }
-/* In the box's own row, they're as tall as the round buttons at its end and share their corners,
-   so every hover lines up. Icons sit on the text's center, with no nudge. */
-.composer-controls button[aria-haspopup]:not([popover] *) {
-  height: 2.25rem;
-  padding-inline: 0.625rem;
-  border-radius: 10px;
-  font-weight: 500;
-  color: color-mix(in oklab, var(--foreground) 85%, transparent);
-  > svg {
+.composer-item,
+.composer-pr,
+.composer-settings button[aria-haspopup]:not([popover] *) {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  height: 1.75rem;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: inherit;
+  outline-offset: 0;
+  svg,
+  img {
+    flex-shrink: 0;
+    width: 0.9375rem;
+    height: 0.9375rem;
     translate: none;
   }
+  svg.lucide[stroke-width="2"] {
+    stroke-width: 1.3px;
+  }
+  > :is(svg.lucide-chevron-down, .effort-gauge) {
+    display: none;
+  }
 }
-/* Labels give way to their icons as the box narrows, least needed first. Each keeps its title. */
+.composer-place :is(.composer-item, .composer-pr, button):not(.composer-branch, [popover] *) {
+  flex-shrink: 0;
+}
+.composer-settings .composer-host {
+  max-width: 10rem;
+}
+/* New Thread's workspace, in the computer's button but a pair of its own. */
+.composer-settings .composer-workspace {
+  gap: 0.4375rem;
+  margin-left: calc(var(--gap) - 0.4375rem);
+}
+.composer-settings button[aria-haspopup]:has(> .composer-effort):not([popover] *) {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.composer-pr,
+.composer-settings button[aria-haspopup]:not([popover] *) {
+  transition: color var(--transition-duration-fast) var(--ease-out);
+  &:is(:hover, [aria-expanded="true"], :has(+ :popover-open)):not(:disabled) {
+    color: var(--muted-foreground);
+  }
+  &:has(> .composer-effort):is(:hover, :has(+ :popover-open)):not(:disabled) {
+    color: var(--foreground);
+  }
+}
+/* The list of a thread's several pull requests, over the line as the model's menu is. */
+.composer-settings .composer-prs {
+  position-area: top span-right;
+  margin: 0 0 0.375rem;
+  transform-origin: bottom left;
+}
+/* As the box narrows, New Thread's workspace gives its word to its icon first, then the branch is
+   cut, then the computer keeps only its icon, and last the model is cut. A word that's gone still
+   names its item to a screen reader, and shows as its title. */
+@container composer (width < 42rem) {
+  .composer-settings .composer-detail {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container composer (width < 34rem) {
+  .composer-place {
+    --gap: 0.875rem;
+  }
+  .composer-pickers {
+    margin-left: 1rem;
+  }
+  .composer-settings .composer-host {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 @container composer (width < 36rem) {
-  .composer-detail {
-    display: none;
-  }
-}
-/* Rather than cut a computer's name to a letter, it's only its icon. */
-@container composer (width < 28rem) {
-  .composer-host {
-    display: none;
-  }
-}
-@container composer (width < 30rem) {
-  .composer-access > span {
-    display: none;
-  }
-}
-@container composer (width < 22rem) {
-  .composer-effort {
+  .composer-compact > .composer-detail {
     display: none;
   }
 }
@@ -2130,7 +2215,7 @@ body {
 }
 
 /* The agent's plan (Plan.tsx). The progress bar eases to its new width, a step that finishes
-   draws its check, and the strip over the composer rises from behind it. A proposed plan's
+   draws its check. A proposed plan's
    Markdown starts flush with its card. Under reduced motion, nothing moves. */
 .plan-bar {
   transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
@@ -2165,15 +2250,6 @@ body {
   }
   to {
     stroke-dashoffset: 0;
-  }
-}
-.plan-strip {
-  animation: plan-strip-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@keyframes plan-strip-in {
-  from {
-    opacity: 0;
-    translate: 0 70%;
   }
 }
 .proposed-plan > .markdown > :first-child {
@@ -2261,31 +2337,12 @@ body {
   transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 /* The model picker (ModelMenu.tsx): a panel lifted off the canvas, with a long soft shadow in
-   light and, since no shadow shows on true black, a faint top highlight in dark. Its rail sits a
-   step below the panel, its logos gray until hovered, and the pressed one is raised as a
-   segmented control's thumb is. */
+   light and, since no shadow shows on true black, a faint top highlight in dark. */
 .model-menu {
   box-shadow:
     0 18px 44px -18px light-dark(rgb(30 27 75 / 26%), rgb(0 0 0 / 90%)),
     0 3px 10px -4px light-dark(rgb(30 27 75 / 8%), rgb(0 0 0 / 60%)),
     inset 0 1px 0 light-dark(transparent, rgb(255 255 255 / 5%));
-}
-.model-menu-rail {
-  background: light-dark(
-    color-mix(in oklab, var(--foreground) 2.5%, var(--surface)),
-    color-mix(in oklab, var(--background) 55%, var(--surface))
-  );
-}
-.model-menu-rail button > * {
-  opacity: 0.6;
-  filter: grayscale(1);
-  transition:
-    opacity 150ms ease-out,
-    filter 150ms ease-out;
-}
-.model-menu-rail button:is(:hover, :focus-visible, [aria-pressed="true"]) > * {
-  opacity: 1;
-  filter: none;
 }
 /* The search field's clear button, drawn as a lucide X at 1.5px in the faint color. */
 .model-menu input[type="search"]::-webkit-search-cancel-button {
@@ -2299,12 +2356,6 @@ body {
 }
 .model-menu input[type="search"]::-webkit-search-cancel-button:hover {
   background: var(--foreground);
-}
-.model-menu-rail button[aria-pressed="true"] {
-  background: light-dark(var(--surface), color-mix(in srgb, var(--foreground) 12%, var(--surface)));
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 10%),
-    0 0 0 0.5px var(--border);
 }
 /* What arrives in the sidebar once its first load has settled (data-settled, Sidebar.tsx): a count
    rolls up into place, a status dot pops, and a square or button grows in. */

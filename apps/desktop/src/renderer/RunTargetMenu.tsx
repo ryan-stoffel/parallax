@@ -238,7 +238,7 @@ export function RunTargetMenu({
         {picked && !busy && <Scale aria-hidden className="size-3.5! text-faint-foreground" />}
         {/* A pair of its own, set apart from the computer's. Its label hides in a narrow box. */}
         {workspace && (
-          <span className="ml-2.5 flex shrink-0 items-center gap-1.5">
+          <span className="composer-workspace ml-2.5 flex shrink-0 items-center gap-1.5">
             {workspace.icon}
             <span className="composer-detail">{t(workspace.label)}</span>
           </span>

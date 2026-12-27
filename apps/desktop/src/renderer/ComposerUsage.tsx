@@ -251,7 +251,7 @@ const ringTone = {
 };
 
 /**
- * A ring by the attach button, filled to the open thread's context, amber from 75% and red from
+ * A ring before the voice button, filled to the open thread's context, amber from 75% and red from
  * 90%; with no context reported yet, there's only the empty ring. Its tooltip says the percent.
  * Hovering or focusing it
  * peeks at a card with the context, then the latest request's speed and cache hit, then the

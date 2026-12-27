@@ -220,9 +220,12 @@ export function folderList(
 const closePopover = (e: { currentTarget: HTMLElement }) =>
   e.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
 
-// Closes a bookmark's menu and the folders' menus it was opened from, all the open popovers.
+// Closes a bookmark's menu and the folders' menus it was opened from: every menu that's open, but not
+// a notification or a thread's request, which are manual popovers.
 function closeAll() {
-  for (const popover of document.querySelectorAll<HTMLElement>(":popover-open"))
+  for (const popover of document.querySelectorAll<HTMLElement>(
+    '[popover]:not([popover="manual"]):popover-open',
+  ))
     popover.hidePopover();
 }
 

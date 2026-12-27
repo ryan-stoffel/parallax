@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test } from "vite-plus/test";
 
 import type { PullRequest } from "../protocol/generated/protocol";
 import type { PullRequests } from "./PullRequests";
-import { WaitingBar } from "./WaitingBar";
+import { WaitingPill } from "./WaitingPill";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: Root | undefined;
@@ -29,7 +29,7 @@ function render(watching: string[]) {
   root ??= createRoot(document.body.appendChild(document.createElement("div")));
   act(() =>
     root!.render(
-      <WaitingBar
+      <WaitingPill
         hostId="local"
         runId="run"
         background={[]}
@@ -45,7 +45,7 @@ const chip = (n: number) =>
 
 test("a watched pull request's number is a link in its state's color, beside GitHub's mark in the text's", () => {
   render([merged]);
-  expect(document.body.textContent).toContain("Monitoring pull request#934");
+  expect(document.body.textContent).toContain("Monitoring pull request #934");
   const link = chip(934)!;
   expect(link.getAttribute("href")).toBe(merged);
   expect(link.querySelector("span span span")?.className).toContain("text-project-violet");
@@ -62,36 +62,15 @@ test("one not read yet shows neutral, and each has its own chip", () => {
   expect(chip(935)!.innerHTML).toContain("text-muted-foreground");
 });
 
-test("those past the line's room count as +N, leave the tab order, and are all in the details", () => {
-  // Everything after #934 wraps to a second line.
-  const top = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.textContent === "#934" ? 0 : 24;
-  });
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  try {
-    render([merged, unread, "https://github.com/o/r/pull/936"]);
-    const more = document.querySelector<HTMLButtonElement>(
-      'button[aria-label$="more pull requests"]',
-    )!;
-    expect(more.textContent).toBe("+2");
-    expect(more.getAttribute("popovertarget")).toBe(document.querySelector("[popover]")!.id);
-    const row = (n: number) =>
-      [...document.querySelectorAll("a")].filter((a) => a.textContent === `#${n}`);
-    expect(row(934)[0]!.parentElement!.className).not.toContain("invisible");
-    expect(row(935)[0]!.parentElement!.className).toContain("invisible");
-    // The details' copy of each stays visible.
-    expect(row(936)).toHaveLength(2);
-    expect(row(936)[1]!.closest("[popover]")).not.toBeNull();
-  } finally {
-    top.mockRestore();
-    vi.unstubAllGlobals();
-  }
+test("the pill says how many it watches, and its panel lists every one", () => {
+  render([merged, unread, "https://github.com/o/r/pull/936"]);
+  expect(document.querySelector(".pill-body")!.textContent).toBe("Monitoring 3 pull requests");
+  expect(document.querySelector(".pill-body a")).toBeNull();
+  const panel = document.querySelector("[popover]")!;
+  expect(document.querySelector(".pill-body")!.getAttribute("popovertarget")).toBe(panel.id);
+  expect([...panel.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
+    "#934",
+    "#935",
+    "#936",
+  ]);
 });

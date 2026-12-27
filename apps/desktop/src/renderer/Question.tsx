@@ -1,6 +1,5 @@
-// An agent's questions for the user (PLX-245): a tab that leads the composer's top bar and opens
-// the questions above it, or the same panel in place where a view has no bar. Question text is
-// untrusted, so it renders only as text.
+// An agent's questions for the user (PLX-245): a pill that leads those over the composer, and opens
+// the questions above it. Question text is untrusted, so it renders only as text.
 import { t } from "i18next";
 import {
   ArrowRight,
@@ -8,13 +7,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   MessageCircleQuestion,
   Pencil,
   Workflow,
 } from "lucide-react";
 import {
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -22,18 +19,18 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
-  type ToggleEvent,
 } from "react";
 
 import {
   approveButton,
   outlineButton,
-  Pinned,
+  RequestFrame,
   quietButton,
   type AnswerState,
   type Asked,
   type Choice as AnswerChoice,
 } from "./Approval";
+import { Pill, pillCard } from "./Pill";
 import {
   fill,
   isAnswered,
@@ -48,10 +45,6 @@ import { IconButton } from "./ui";
 export { SKIPPED };
 
 const unanswered: Choice = { picked: [], typed: "" };
-
-/** A dialog or a popover the user has open. A notification is a manual popover, which isn't one. */
-const overlayOpen = () =>
-  !!document.querySelector('dialog[open], [popover]:not([popover="manual"]):popover-open');
 
 /**
  * Whether `panel` may take focus: from nothing, or from its own composer with nothing in it. Another
@@ -294,7 +287,7 @@ function QuestionPanel({
       tabIndex={-1}
       aria-label={t("Question from the agent")}
       onKeyDown={onKey}
-      className="composer-card flex max-h-[min(60vh,32rem)] min-h-0 flex-col overflow-y-auto rounded-xl border border-border bg-surface px-4 py-3 focus-visible:outline-none"
+      className={`${pillCard} flex flex-col px-4 py-3 focus-visible:outline-none`}
     >
       <form
         ref={formRef}
@@ -409,76 +402,11 @@ function QuestionPanel({
 }
 
 /**
- * The questions' tab on the composer's top bar, which opens the panel above the bar as a question
- * arrives, unless the user has a dialog or another popover open, which it would close or sit inert
- * above. Closed, it names the question and where it stands in the rest. Open, the panel says those,
- * so the tab only says what the thread waits on. Like the bar's other popovers, a click elsewhere
- * or Esc closes it, with what the user chose kept for when the tab opens it again.
- */
-function QuestionTab(props: AskProps & { form: Form }) {
-  const { form, focusRef } = props;
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!overlayOpen()) panel.current?.showPopover();
-  }, []);
-  // Esc closes the panel before the page sees it: focus may still be in the composer, where Esc
-  // stops the run. Under an expanded side panel, the panel is open but unseen, and Esc is the
-  // side panel's.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing || !panel.current?.checkVisibility()) return;
-      e.preventDefault();
-      e.stopPropagation();
-      panel.current?.hidePopover();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
-  const question = form.questions[form.step]!;
-  return (
-    <section aria-label={t("Question")} className="plan-strip">
-      <button
-        type="button"
-        popoverTarget={id}
-        aria-expanded={open}
-        title={open ? t("Hide the question") : t("Show the question")}
-        className="flex w-full min-w-0 items-center gap-2.5 py-0.5 pr-3.5 pl-4 text-left text-body hover:bg-hover"
-      >
-        <MessageCircleQuestion aria-hidden className="size-4 shrink-0" />
-        <span className={`min-w-0 flex-1 truncate ${open ? "text-muted-foreground" : ""}`}>
-          {open ? t("Waiting for your answer") : question.text}
-        </span>
-        {!open && form.questions.length > 1 && (
-          <span className="shrink-0 text-meta text-faint-foreground tabular-nums">
-            {t("{{step}} of {{total}}", { step: form.step + 1, total: form.questions.length })}
-          </span>
-        )}
-        <ChevronUp
-          aria-hidden
-          className={`size-3.5 shrink-0 text-faint-foreground transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-      <div
-        ref={panel}
-        id={id}
-        popover="auto"
-        onBeforeToggle={(e: ToggleEvent<HTMLDivElement>) => setOpen(e.newState === "open")}
-        className="question-popover inset-auto m-0 mb-2 w-[anchor-size(width)] rounded-xl border-0 bg-transparent p-0 text-foreground shadow-composer [position-area:top_span-right] [position-try-fallbacks:flip-block]"
-      >
-        <QuestionPanel {...props} focusRef={focusRef} />
-      </div>
-    </section>
-  );
-}
-
-/**
- * The requests with questions, oldest first, one at a time. `inline` draws the panel in place, for
- * a view with no composer bar. The next request's panel takes focus only from nothing, an empty
- * composer, or the panel just answered, so a question never takes keys from someone typing. Once
- * the last goes, focus that was in it returns by `returnFocus`.
+ * The requests with questions, oldest first, one at a time, as a pill over the composer. Closed, it
+ * names the question and where it stands in the rest. Open, the panel says those, so the pill only
+ * says what the thread waits on. Closing it keeps what the user chose. The next request's panel
+ * takes focus only from nothing, an empty composer, or the panel just answered, so a question never
+ * takes keys from someone typing. Once the last goes, focus that was in it returns by `returnFocus`.
  */
 export function QuestionQueue({
   asked,
@@ -487,7 +415,6 @@ export function QuestionQueue({
   onDismiss,
   disabledReason,
   returnFocus,
-  inline = false,
 }: {
   asked: readonly Asked[];
   answers: ReadonlyMap<string, AnswerState>;
@@ -495,7 +422,6 @@ export function QuestionQueue({
   onDismiss: (asked: Asked) => void;
   disabledReason?: string;
   returnFocus?: () => void;
-  inline?: boolean;
 }) {
   const head = asked[0];
   const key = head?.approval.request.approvalId;
@@ -507,15 +433,18 @@ export function QuestionQueue({
     // The next panel, if there is one, takes it straight back below.
     returning?.();
   });
-  useLayoutEffect(() => {
+  const [takeFocus] = useState(() => () => {
     if (panel.current && (hadFocus.current || focusIsFree(panel.current)))
       panel.current.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
+    takeFocus();
     hadFocus.current = false;
-  }, [key]);
+  }, [key, takeFocus]);
   if (!head || !key) return null;
   return (
-    <Pinned key={key} onLeave={leave}>
-      <Ask
+    <RequestFrame key={key} onLeave={leave}>
+      <QuestionPill
         asked={head}
         count={asked.length}
         state={answers.get(key)}
@@ -523,13 +452,31 @@ export function QuestionQueue({
         onDismiss={() => onDismiss(head)}
         disabledReason={disabledReason}
         focusRef={panel}
-        inline={inline}
+        onShown={takeFocus}
       />
-    </Pinned>
+    </RequestFrame>
   );
 }
 
-function Ask({ inline, ...props }: AskProps & { inline: boolean }) {
+function QuestionPill({ onShown, ...props }: AskProps & { onShown: () => void }) {
   const form = useForm(props.asked);
-  return inline ? <QuestionPanel {...props} form={form} /> : <QuestionTab {...props} form={form} />;
+  const { questions, step } = form;
+  return (
+    <Pill
+      name={t("Question")}
+      needsAnswer
+      onShown={onShown}
+      icon={<MessageCircleQuestion />}
+      label={(open) => (open ? t("Waiting for your answer") : questions[step]!.text)}
+      title={(open) => (open ? t("Hide the question") : t("Show the question"))}
+      detail={
+        questions.length > 1 && (
+          <span className="text-meta text-faint-foreground tabular-nums">
+            {t("{{step}} of {{total}}", { step: step + 1, total: questions.length })}
+          </span>
+        )
+      }
+      panel={<QuestionPanel {...props} form={form} />}
+    />
+  );
 }

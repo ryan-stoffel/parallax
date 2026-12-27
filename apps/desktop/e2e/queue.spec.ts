@@ -37,6 +37,10 @@ test("queues, edits, reorders and steers while the current turn keeps running (P
   }
   const queue = page.getByRole("region", { name: "Queued messages" });
   await expect(queue.locator("li")).toHaveCount(3);
+  // Its pill says how many wait, and opens them.
+  await expect(queue).toContainText("Queued3");
+  await expect(queue.locator("li").first()).toBeHidden();
+  await queue.locator("button[popovertarget]").click();
   await expect(transcript.getByText("Add focused tests", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("queue-three.png") });
   await queue.getByRole("button", { name: "Edit queued message 2", exact: true }).click();

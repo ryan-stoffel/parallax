@@ -1,7 +1,7 @@
 // What sits over a thread's composer, as on the desktop (AgentChat.tsx): the requests waiting on the
 // user, pinned so they can't scroll away (the oldest permission request or agent's question, which
-// QuestionCard.tsx draws, then a secret the agent asks for), and the tabs tucked behind the box
-// (ComposerTabs.tsx): whose child the thread is, its subagents at work, what a settled turn still
+// QuestionCard.tsx draws, then a secret the agent asks for), and the tabs tucked behind the box,
+// where the desktop has pills (PLX-1771): whose child the thread is, its subagents at work, what a settled turn still
 // waits on, the goal, the plan, and the queue. The first tab shows in full and the rest compact, on
 // one row; a tap opens a tab's details above it.
 import * as DocumentPicker from "expo-document-picker";
@@ -163,7 +163,7 @@ function PinnedApprovals({ hostId, runId, items }: { hostId: string; runId: stri
 type SecretItem = Extract<Item, { kind: "secret" }>;
 
 /**
- * The oldest secret the agent waits on (`request_secret`, 0063), as the desktop's SecretCard: a
+ * The oldest secret the agent waits on (`request_secret`, 0063), as the desktop's SecretPill: a
  * password field, or a document picker for `input: file` (0099), whose value goes only to plxd's
  * `secret/answer`, and Decline or Save. An env file stays in the password field, since iOS doesn't
  * mask a multi-line one (0098).
@@ -291,7 +291,7 @@ interface Tab {
 }
 
 /**
- * The tabs tucked behind the composer, as the desktop's ComposerTabs: one row, never more, the
+ * The tabs tucked behind the composer, for what the desktop's pills hold: one row, never more, the
  * first in full and the rest compact after it. A tap opens one tab's details above the row.
  */
 function Tabs({ tabs }: { tabs: readonly Tab[] }) {

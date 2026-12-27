@@ -203,7 +203,7 @@ export function ChecksMark({
   );
 }
 
-const repoOf = (url: string) => /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? "";
+export const repoOf = (url: string) => /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? "";
 
 /**
  * One pull request in a list (the side panel's, Thread details', the Pull requests page's): its

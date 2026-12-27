@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { ParallaxBridge } from "../preload/bridge";
 import type { QueuedMessage } from "../protocol/generated/protocol";
 import { Notifications } from "./notifications";
-import { QueueStrip } from "./QueueStrip";
+import { QueuePill } from "./QueuePill";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // happy-dom has no popovers.
@@ -32,7 +32,7 @@ function render(list = messages, running = true, held = false) {
   act(() =>
     root!.render(
       <>
-        <QueueStrip hostId="local" runId="run" messages={list} held={held} running={running} />
+        <QueuePill hostId="local" runId="run" messages={list} held={held} running={running} />
         <Notifications />
       </>,
     ),
