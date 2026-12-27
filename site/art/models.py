@@ -1,7 +1,7 @@
 """Builds the home page's models and writes them where the page loads them, in public/models.
 README.md, "The home page's models", says how to run it.
 
-    python models.py [file ...]      keys devices cards glass chip counter light
+    python models.py [file ...]      keys phone cards glass chip counter light
 """
 import gzip
 import json

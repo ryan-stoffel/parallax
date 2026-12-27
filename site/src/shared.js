@@ -5,6 +5,14 @@ export const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const pointer = { x: 0, y: 0, near: false };
 /** Set to draw the next frame even if nothing moves. */
 export const page = { dirty: true };
+/**
+ * Draws a frame after anything the reader does under `target`. With motion reduced nothing else asks
+ * for one, so a key that lights up or a card's focus ring would not show.
+ */
+export function wake(target) {
+  for (const type of ["focusin", "focusout", "pointerover", "pointerout", "pointerdown", "pointerup", "keydown", "click"])
+    target.addEventListener(type, () => (page.dirty = true), { capture: true, passive: true });
+}
 
 export const $ = (selector) => document.querySelector(selector);
 export const clamp = (x, low = 0, high = 1) => Math.min(high, Math.max(low, x));

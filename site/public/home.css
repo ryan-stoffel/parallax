@@ -441,6 +441,11 @@ h2 > span:not(.line) {
   display: flex;
 }
 
+/* Without the tabs, the note keeps their distance from the laptop. */
+:root:not(.live) .desk .note {
+  margin-top: 5.6rem;
+}
+
 .tabs button {
   min-height: 2.5rem;
   padding: 0 1.1rem;
@@ -1306,6 +1311,16 @@ h2 > span:not(.line) {
   .hero {
     min-height: 0;
     padding-top: 2.75rem;
+  }
+
+  /* The bright middle of the glow stays behind the keys, clear of the line above them. */
+  .glow::after {
+    bottom: 5%;
+    height: 32%;
+  }
+
+  .platforms {
+    color: #d6d9e2;
   }
 
   .keys {

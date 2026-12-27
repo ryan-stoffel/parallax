@@ -120,7 +120,7 @@ const card = (color, seed) =>
         float rim = .30 + 1.5 * facing * facing * reach + .5 * smoothstep(.3, 1., -away.y) + .1 * grain;
         lit *= 1. - .5 * smoothstep(5., 2.4, -d) * (1. - edge);
         lit = mix(lit, vec3(.78, .84, .98) * rim * (face.z < .3 ? .55 : 1.), edge);
-        lit = mix(lit, vec3(.62, .73, 1.), ring * smoothstep(4.4, 3.4, -d));
+        lit = mix(lit, vec3(.88, .93, 1.), ring * smoothstep(5.6, 4.6, -d));
         gl_FragColor = vec4(lit, 1.);
       }`,
   });
@@ -179,7 +179,7 @@ export const cards = {
     };
     const follow = (event) => {
       const box = fan.getBoundingClientRect();
-      lamp.held = true;
+      lamp.held = !still;
       lamp.x.goal = (event.clientX - box.left) / box.width;
       lamp.y.goal = (event.clientY - box.top) / box.height;
       over = under(event);

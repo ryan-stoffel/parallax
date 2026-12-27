@@ -14,7 +14,7 @@ The home page (PLX-1931), and the public pages both app stores ask for (PLX-1648
 - `public/_headers` sets every response's headers: a CSP of `default-src 'none'` that allows only the site's own scripts, stylesheets, images, font, and models, plus HSTS and the rest.
 - `wrangler.toml` is the deploy config: production at the top level and `[env.staging]`.
 - An email address goes between `<!--email_off-->` and `<!--/email_off-->`. Without them Cloudflare's Email Address Obfuscation, on by default, shows `[email protected]` and adds a script to decode it, which the CSP blocks.
-- `test/pages.test.mjs` checks that only the home page has script, that `public/`'s scripts are what `src/` builds, that `src/` uses nothing that stores or sends, that no page has an inline script, handler, or style, that pages and stylesheets load only the site's own files, that every local link, model, and screen resolves, and that every email address has those comments.
+- `test/pages.test.mjs` checks that only the home page has script, that `public/`'s scripts are what `src/` builds, that `src/` uses nothing that stores or sends, that input draws a frame even with motion reduced, that no page has an inline script, handler, or style, that pages and stylesheets load only the site's own files, that every local link, model, and screen resolves, and that every email address has those comments.
 
 ```sh
 corepack pnpm install --frozen-lockfile

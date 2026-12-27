@@ -8,7 +8,7 @@ import { cable, desk } from "./desk.js";
 import { cards } from "./cards.js";
 import { chip, counter, glass, machines, phones, proof } from "./things.js";
 import { load } from "./models.js";
-import { clamp, page, pointer, still } from "./shared.js";
+import { clamp, page, pointer, still, wake } from "./shared.js";
 
 const PAST = 0.18; // how far the canvas reaches past the screen, as a share of its height
 export const views = [];
@@ -158,12 +158,14 @@ export async function start() {
   }
   addEventListener("pointermove", (event) => Object.assign(pointer, { x: event.clientX, y: event.clientY + scrollY, near: event.pointerType === "mouse" }), { passive: true });
   document.documentElement.addEventListener("pointerleave", () => (pointer.near = false));
+  wake(document);
   layout();
   new ResizeObserver(layout).observe(document.body);
   addEventListener("resize", layout);
   document.addEventListener("visibilitychange", () => {
     cancelAnimationFrame(frame);
-    if (!document.hidden) frame = requestAnimationFrame(loop);
+    // Not once the canvas is gone, which a phone may do to a page in the background.
+    if (!document.hidden && canvas.isConnected) frame = requestAnimationFrame(loop);
   });
   frame = requestAnimationFrame(loop);
 }

@@ -53,6 +53,20 @@ test("the scripts collect, store, and send nothing, as the privacy policy says",
   }
 });
 
+test("with motion reduced, a frame is drawn after any input, or a focus ring on the canvas would not show", async () => {
+  globalThis.matchMedia = () => ({ matches: true });
+  const { page, still, wake } = await import("../src/shared.js");
+  assert.ok(still);
+  const target = new EventTarget();
+  wake(target);
+  for (const type of ["focusin", "focusout", "pointerover", "pointerout", "pointerdown", "pointerup", "keydown", "click"]) {
+    page.dirty = false;
+    target.dispatchEvent(new Event(type));
+    assert.ok(page.dirty, type);
+  }
+  assert.match(readFileSync(join(site, "src/stage.js"), "utf8"), /^  wake\(document\);$/m);
+});
+
 test("every model and screen the page asks for is there, and no other", () => {
   const [stage, page] = [read("stage.js"), read("index.html")];
   for (const file of readdirSync(join(pub, "models"))) assert.match(stage, new RegExp(`"${file.split(".")[0]}"|/models/${file}`), file);
