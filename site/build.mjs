@@ -65,8 +65,8 @@ function whole(name) {
 /** What each file in public/ should hold. */
 export async function bundle() {
   const out = {};
-  for (const name of readdirSync(join(here, "public"))) if (name.endsWith(".html")) out[name] = whole(name);
-  for (const name of ["site", "read", "home", "stage"]) {
+  for (const name of readdirSync(join(here, "public"))) if (name.endsWith(".html") && name !== "docs.html") out[name] = whole(name);
+  for (const name of ["site", "read", "home", "docs", "stage"]) {
     const { outputFiles } = await build({
       absWorkingDir: here,
       entryPoints: [`src/${name}.js`],
