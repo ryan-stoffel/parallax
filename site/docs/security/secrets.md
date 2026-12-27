@@ -44,9 +44,11 @@ An agent that was already running when you saved the secret may not know about i
 
 | Credential | Where it's kept |
 | --- | --- |
-| API keys you add in **Settings** | The computer's keychain: the login Keychain on macOS, the Secret Service on Linux. Not possible on Windows |
+| API keys you add in **Settings**, and a provider's variables with **Secret** on | The computer's keychain: the login Keychain on macOS, the Secret Service on Linux. Not possible on Windows |
+| A provider's variables with **Secret** off | As plain text in `providers.json` in [the data folder](/docs/computers/data-folder). Any program that runs as you can read it. On Windows this is the only way to save a provider's key in Parallax |
 | Saved secrets, and tokens for issue trackers | The same keychain |
 | A secret given as a file | `secrets/` in [the data folder](/docs/computers/data-folder), readable only by your user, for 24 hours |
+| Your sign-in to Cursor | `auth.json` in the data folder, under `cursor-sdk/` in a folder for each provider you set up |
 | Sign-ins to Claude Code, Codex and other command-line tools | Where the tool itself keeps them. Parallax runs the tool, which uses its own sign-in |
 | GitHub | Where the GitHub CLI, `gh`, keeps it |
 | Your Parallax sign-in | See [Accounts and devices](/docs/security/accounts#where-the-sign-in-is-kept) |

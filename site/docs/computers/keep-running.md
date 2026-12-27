@@ -35,8 +35,10 @@ If the file isn't there, a service can still exist that runs another copy. Ask w
 On a computer on your account, run this once. It installs `plxd` with its service, and signs you in again:
 
 ```sh
-npx plx-cli connect
+npx plx-cli connect --channel nightly
 ```
+
+If your computers run the stable release, read [which channel to use](/docs/reference/plx#which-channel-to-use) first.
 
 On a computer that already has `~/.parallax-plxd/plxd`, such as one you added over SSH, run:
 

@@ -39,24 +39,43 @@ For an SSH computer, **Update plxd** on its card in **Settings > Computers** doe
 
 ## A computer with its own app
 
-A computer that has the Parallax app also updates through that app. On macOS and Linux, its app replaces a `plxd` it started when the version isn't its own, whether that's older or newer.
+A computer that has the Parallax app also updates through that app. On macOS and Linux, its app replaces a `plxd` it started when the version isn't its own, whether that's older or newer. So don't open an older stable app on a computer that has run a nightly: [its threads won't load](#threads-dont-load-after-an-install).
 
 ## When an update fails
 
 | Message | What to do |
 | --- | --- |
 | `plxd` there is too old to update itself. Update Parallax on that computer | Open Parallax there and update it |
-| `plxd` there is too old to update itself. On that computer, run… | Run `npx plx-cli connect` there instead of the command it shows. See below |
+| `plxd` there is too old to update itself. On that computer, run… | Run `npx plx-cli connect --channel nightly` there instead of the command it shows. See below |
 | `plxd` didn't come back within 3 minutes of restarting | Check the computer is on. Look at [its log](/docs/help/logs) |
 | `plxd` restarted, but it's still the old version | Something else starts an older `plxd` there. Run `plxd service status` and check the program it names |
 
 > [!WARNING]
 > The command in that message, `plx setup`, also turns on the [Tailscale switch](/docs/computers/network#tailscale), which gives every untagged device of your Tailscale user full access to that computer. `plx connect` updates `plxd` without that.
 
-The notice has a button to try again. If nothing helps, run this on that computer. It puts the computer on your account, installs `plxd` from a [release it picks](/docs/reference/plx#options), and stops the agents running there:
+The notice has a button to try again. If nothing helps, run this on that computer. It puts the computer on your account, installs `plxd` from the newest nightly, and stops the agents running there:
 
 ```sh
-npx plx-cli connect
+npx plx-cli connect --channel nightly
+```
+
+If your computers run the stable release, read [which channel to use](/docs/reference/plx#which-channel-to-use) first.
+
+## Threads don't load after an install
+
+An older `plxd` can't open threads that a newer one has saved. This can happen when an older stable release is installed on a computer that ran a nightly. You then see one or more of these:
+
+- Threads on that computer don't load, or something you do there fails with "the project store is unavailable".
+- The computer is no longer reachable through Parallax Connect.
+- [`plxd.log`](/docs/help/logs) says "could not open the project store", and that the database is newer than this build supports.
+
+Your threads are still there. The older `plxd` leaves the database as it was. Install the nightly again:
+
+- If the computer has the Parallax app, install the [nightly app](/docs/start/install) and open it.
+- If it has only `plxd`, run this on it:
+
+```sh
+npx plx-cli connect --channel nightly
 ```
 
 ## Versions that don't match

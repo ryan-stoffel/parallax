@@ -66,20 +66,21 @@ Use another of your computers, and do this as soon as you can.
 ### A phone
 
 1. [Revoke it](#take-a-device-off).
-2. Open the profile menu at the bottom of the sidebar, choose **Manage account**, and end the phone's session.
+2. Open the profile menu at the bottom of the sidebar, choose **Manage account**, and end any browser session from that phone. This signs out its browser, not the Parallax app.
 3. Look at **Devices with access** on each of your other computers. If the phone is still listed, revoke it there too.
 
 ### A computer
 
 A computer can use your other computers, and your account lists it as one of them. So there's more to take away.
 
-1. [Revoke it](#take-a-device-off) in **Devices with access**.
-2. In **Settings > Computers**, open its menu and choose **Remove…**. This takes it off your account.
-3. Open the profile menu, choose **Manage account**, and end its session.
-4. Look at **Devices with access** on each of your other computers. If it's still listed, revoke it there too.
-5. Remove its key from `~/.ssh/authorized_keys` on every computer it could reach with SSH.
-6. If you use Tailscale, remove the computer in Tailscale's admin console.
-7. End its sign-ins to GitHub and to your AI providers on their own sites, and replace any API keys you saved on it.
+1. On your other computers, turn off **Agents can work here** in **Settings > Sharing & access**.
+2. [Revoke it](#take-a-device-off) in **Devices with access**.
+3. In **Settings > Computers**, open its menu and choose **Remove…**. This takes it off your account.
+4. Open the profile menu, choose **Manage account**, and end any browser session from that computer. This signs out its browser, not the Parallax app.
+5. Look at **Devices with access** on each of your other computers. If it's still listed, revoke it there too.
+6. Remove its key from `~/.ssh/authorized_keys` on every computer it could reach with SSH.
+7. If you use Tailscale, remove the computer in Tailscale's admin console.
+8. End its sign-ins to GitHub and to your AI providers on their own sites, and replace any API keys you saved on it.
 
 If your system can lock or erase a lost device from afar, do that as well. None of these steps deletes what's on the lost computer.
 

@@ -11,7 +11,7 @@ Parallax keeps almost everything on a computer in one folder in your home folder
 | macOS, Linux | `~/.parallax` |
 | Windows | `%USERPROFILE%\.parallax` |
 
-Stable and nightly versions of the app share it.
+Stable and nightly versions of the app share it. An older version can't open threads that a newer one has saved, so don't go [from a nightly back to an older stable release](/docs/computers/updates#threads-dont-load-after-an-install).
 
 **Settings > Storage** shows how much space the threads, worktrees, logs and app data take, and opens each folder.
 
@@ -22,8 +22,10 @@ Stable and nightly versions of the app share it.
 | `plxd.sqlite3`, and the `-wal` and `-shm` files beside it | Your threads, their history, projects, and this computer's settings and access lists |
 | `projects/` | Repositories you made with **New repository**. They're yours, and may exist nowhere else |
 | `worktrees/` | The [worktrees](/docs/git) threads work in, with any uncommitted changes |
+| `providers.json` | Your provider settings, with the value of each variable that has **Secret** off, as plain text |
+| `cursor-sdk/` | Cursor's sign-in, and its agents' data |
 | `scratch/` | The files of threads that have no repository, one folder for each thread. This is the only copy |
-| `spaces/` | The repository that Parallax makes for each project, in a folder named after the project's id |
+| `spaces/` | The repository that Parallax makes for each project, in a folder named after the project's id. Its threads' commits are in the hidden `.git` folder in there |
 | `logs/` | `plxd.log`. See [Logs](/docs/help/logs) |
 | `desktop/` | The app's own data: its settings, window state and browser data |
 | `uploads/` | Files you attached to messages |
@@ -41,7 +43,7 @@ Some of these appear only once something needs them, and you may see others that
 These live outside it: API keys and saved secrets, in the [system's keychain](/docs/security/secrets#where-credentials-are-kept), the copy of `plxd` that a login service or an SSH install runs, in `~/.parallax-plxd`, and temporary files of running agents, in a folder in `/tmp` whose name starts with `parallax-`.
 
 > [!WARNING]
-> Don't open the data folder to other people or copy it to a shared place. It holds your conversations and the keys that identify this computer.
+> Don't open the data folder to other people or copy it to a shared place. It holds your conversations, the keys that identify this computer, and provider keys and sign-ins.
 
 ## Older installs
 
@@ -81,17 +83,17 @@ A copy doesn't include what's in the keychain. A worktree refers to its reposito
 - **Settings > Worktrees** decides when unused worktrees go. See [Settings](/docs/settings).
 
 > [!WARNING]
-> Deleting a thread also deletes its worktree and branch, with changes you didn't commit, unless you turned that off in **Settings > Worktrees**. The files of a thread without a repository always go with it. This can't be undone.
+> Deleting a thread also deletes its worktree and branch, with changes you didn't commit, unless you turned that off in **Settings > Worktrees**. The same setting, **Delete worktrees with deleted threads**, decides about the files of a thread without a repository. This can't be undone.
 
 ## Delete everything
 
 Uninstalling the app leaves this folder. Delete it only when you want nothing back.
 
 > [!WARNING]
-> This folder holds your own work, not only Parallax's data. Before you delete it, move your repositories out of `projects/`, and copy what you want from `worktrees/`, `scratch/` and `spaces/`. They may exist nowhere else, and a deleted folder can't be brought back.
+> This folder holds your own work, not only Parallax's data. Before you delete it, move your repositories out of `projects/`, commit your work in `worktrees/`, and copy the folders you want from `scratch/` and `spaces/` whole. They may exist nowhere else, and a deleted folder can't be brought back.
 
-1. In each worktree under `worktrees/` with work you want, commit it. The commits are kept in the repository the worktree belongs to. Push the branch if you want a copy elsewhere.
-2. Copy the files you want from `scratch/` and `spaces/`.
+1. In each worktree under `worktrees/` with work you want, commit it. The commits are kept in the repository the worktree belongs to. For a thread in a project, that repository is in `spaces/`, and for one without a repository, it's in `scratch/`. So the next step matters for those too. If a repository has a remote, you can also push the branch.
+2. Copy each folder you want from `scratch/` and `spaces/` whole, with its hidden `.git` folder. A project's commits can be there on branches, even when the folder looks empty. In the copy, `git branch` lists them.
 3. Move the repositories in `~/.parallax/projects` to another folder. They're there also when you use `PLXD_DATA_DIR`.
 4. If the computer is on your account, [remove it](/docs/computers/connect#remove-a-computer). Otherwise it stays listed as offline and counts as one of your 10 computers.
 5. Remove your API keys in **Settings > Providers**, and your saved secrets in **Settings > Secrets**. This takes them out of the keychain.

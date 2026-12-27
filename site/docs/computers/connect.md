@@ -65,14 +65,16 @@ Use this for a server, or any computer where you don't want the app. It installs
 Without the app's command, run one of these instead:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.sh | sh -s -- --channel nightly
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax
+irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax --channel nightly
 ```
 
-These run `npx plx-cli connect`. If the computer has no Node.js 20 or newer, they first download Node.js into `~/.parallax-plxd/node` and check it against the SHA-256 that nodejs.org lists.
+These run `plx connect` and pass the option on. The command from **Add computer** uses your app's channel. If your app is a stable release, read [which channel to use](/docs/reference/plx#which-channel-to-use) first.
+
+If the computer has no Node.js 20 or newer, they first download Node.js into `~/.parallax-plxd/node` and check it against the SHA-256 that nodejs.org lists.
 
 The command does this, in order: finds a release, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then shows a setup code and waits for your device.
 
@@ -84,19 +86,20 @@ The command does this, in order: finds a release, signs you in, installs `plxd` 
 To set up a computer you can already `ssh` to, and sign in on the one in front of you:
 
 ```sh
-npx plx-cli connect add dev@build-box
+npx plx-cli connect add dev@build-box --channel nightly
 ```
 
 The other computer needs no app and no browser. [The plx command](/docs/reference/plx) lists every option.
 
 ### What the command changes
 
-This goes for `plx connect`, for `plx connect add` on the other computer, and for the commands above. Turning Parallax Connect off, or removing the computer, leaves everything here in place except the Parallax Connect setting itself.
+This goes for `plx connect`, for `plx connect add` on the other computer, and for the commands above. Turning Parallax Connect off changes only that setting, and removing the computer also takes it off your account. The rest stays until you undo it.
 
 | What it changes | Where | How to undo it |
 | --- | --- | --- |
 | Puts `plxd` in `~/.parallax-plxd`, and Node.js if it had to download it | Everywhere | [Remove the login service](/docs/computers/keep-running#remove-it), then delete the folder |
 | Installs `plxd`'s login service | Everywhere | [Remove it](/docs/computers/keep-running#remove-it) |
+| Adds the computer to your account | Everywhere | [Remove it](#remove-a-computer) |
 | Turns on Parallax Connect and **Network access** | Everywhere | [Turn both off](#turn-it-off) |
 | Installs the `plx` command, if npm is there | macOS, Linux | `npm uninstall -g --prefix ~/.local plx-cli` |
 | | Windows | `npm uninstall -g plx-cli` |

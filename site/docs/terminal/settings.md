@@ -28,7 +28,7 @@ The provider that new threads run on. <kbd>Enter</kbd> moves to the next one.
 
 Add a key for Anthropic, OpenAI or Cursor to run a provider on its API instead of your subscription. Give it a label, then paste the key, which shows as dots. Press <kbd>D</kbd> twice to remove one.
 
-Keys go in the system keychain. On Linux that's the Secret Service, which many servers don't have. Keys can't be stored on Windows. See [What works on which system](/docs/computers/platforms#features).
+Keys go in the system keychain. On Linux that's the Secret Service, which many servers don't have. This screen can't save keys on Windows. See [What works on which system](/docs/computers/platforms#features).
 
 ## General
 
@@ -48,6 +48,6 @@ Keys go in the system keychain. On Linux that's the Secret Service, which many s
 
 The defaults are for a computer nobody has set up. Signing in to the app turns **Parallax Relay** on.
 
-Turning on **Parallax Relay** isn't enough to publish a computer: it also has to be on your account, with **Remote access over HTTPS** on. Run `npx plx-cli connect` for that, which does both.
+Turning on **Parallax Relay** isn't enough to publish a computer: it also has to be on your account, with **Remote access over HTTPS** on. Run `npx plx-cli connect --channel nightly` for that, which does both.
 
 The app has many more settings, described under [Settings](/docs/settings).

@@ -16,6 +16,7 @@ npx plx-cli doctor
 | --- | --- |
 | "Connecting to plxd…" doesn't go away, or "Disconnected from plxd" | Quit Parallax and open it again. If that doesn't help, restart the computer, then run the doctor |
 | "plxd wasn't found" | A part of the app is missing. [Install Parallax](/docs/start/install) again. Your threads stay |
+| Threads don't load after you installed or changed something | An older `plxd` may have replaced a newer one. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |
 | Something says it needs a newer `plxd` | Update that computer. See [Update connected computers](/docs/computers/updates) |
 | The update button offers nothing, or an update fails | See [Updates and release channels](/docs/start/updates) |
 | macOS or Windows warns about the app | The Windows installer isn't signed. See [Install Parallax](/docs/start/install) |
@@ -32,7 +33,7 @@ npx plx-cli doctor
 | "Nobody answered in time, so plxd denied it." | An approval ran out. Ask the agent to try again |
 | The agent reached a usage limit | That's your plan with the provider. See [Usage limits](/docs/threads/usage-limits) |
 | A thread's folder is gone | A cleanup rule may have removed it. Its branch usually stays, but the rule for merged pull requests, and deleting a thread, delete the branch too. See [Worktrees](/docs/git/worktrees) |
-| An API key can't be saved | On Windows, Parallax can't store keys yet. On Linux, the Secret Service must be installed and unlocked. See [Secrets and credentials](/docs/security/secrets) |
+| An API key can't be saved | On Windows, Parallax has no keychain to keep keys in. A provider's variable can be saved there with **Secret** off, as plain text. On Linux, the Secret Service must be installed and unlocked. See [Secrets and credentials](/docs/security/secrets) |
 | The computer is short of space | **Settings > Storage** shows what takes it. See [The data folder](/docs/computers/data-folder#free-up-space) |
 
 ## Automation

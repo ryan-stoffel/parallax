@@ -36,4 +36,4 @@ So if a request appears that you didn't start, choose **Deny** and check your ac
 
 ## See and change it
 
-Open the profile menu at the bottom of the app's sidebar and choose **Manage account**. Changes to your email address, password, passkeys and sessions open your account page in the browser, at `accounts.parallax.codes`. [Delete your account](/docs/help/delete-account) explains how to remove it.
+Open the profile menu at the bottom of the app's sidebar and choose **Manage account**. Changes to your email address, password, passkeys and browser sessions open your account page in the browser, at `accounts.parallax.codes`. Ending a browser session there signs out that browser, not a Parallax app. To take away a device's access, [revoke it](/docs/computers/devices#take-a-device-off). [Delete your account](/docs/help/delete-account) explains how to remove the account.
