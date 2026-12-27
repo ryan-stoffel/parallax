@@ -15,7 +15,7 @@ Permissions are about what an agent may *do*. Who answers a subagent's *question
 | Auto | They work by themselves and ask you before risky commands. The provider decides what counts as risky | You want to see risky steps first, and can answer during the day |
 | Full access | They run commands and edit files without asking | Work that should continue while you're away, in a repository and on a computer you're comfortable with |
 
-What each provider does in these modes is on [Permission modes](/docs/threads/permissions).
+What each provider does in these modes is on [Permission modes](/docs/threads/access).
 
 New orchestrators start with full access, unless you turn it off in the form or in **Settings > Orchestrators > New orchestrators**.
 

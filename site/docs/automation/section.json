@@ -1,0 +1,16 @@
+{
+  "title": "Automation",
+  "summary": "Run prompts on a timer or a webhook, watch pull requests, let threads hand work to each other, and hear about it.",
+  "pages": [
+    "index",
+    "schedules",
+    "webhooks",
+    "pull-request-watches",
+    "delegation",
+    "other-computers",
+    "wake-ups",
+    "notifications",
+    "sleep-and-offline",
+    "limits"
+  ]
+}

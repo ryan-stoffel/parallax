@@ -27,6 +27,6 @@ This is off until you turn it on for each computer. See [Agents across computers
 
 ## If the computer sleeps or goes offline
 
-Nothing in the orchestrator runs while its computer is asleep or off. The work isn't lost. When the computer is back, Parallax picks it up as after a restart. See [Stop and recover](/docs/orchestrators/stop-and-recover#after-a-restart).
+Nothing in the orchestrator runs while its computer is asleep or off. The work isn't lost. After a sleep it goes on where it was. After the computer was off, Parallax picks it up as after a restart. See [Stop and recover](/docs/orchestrators/stop-and-recover#after-a-restart).
 
 If only your own device goes offline, nothing changes for the orchestrator. It goes on, and you see what it did when you reconnect.
