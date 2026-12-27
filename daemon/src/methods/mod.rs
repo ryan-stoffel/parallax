@@ -40,6 +40,7 @@ pub(crate) mod land;
 pub(crate) mod memory;
 mod orchestration;
 pub(crate) mod orchestrator;
+mod outline;
 mod pr;
 mod provider_updates;
 pub(crate) mod question;
@@ -525,6 +526,7 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         },
         OrchestrationDispatch => |p| orchestration::dispatch(context, p),
         OrchestrationThreadHistory => |p| orchestration::thread_history(context, p),
+        OrchestrationCallDetails => |p| outline::call_details(context, p),
         OrchestrationThreadRuns => |p| crate::checkpoints::thread_runs(daemon, p),
         OrchestrationGetTurnDiff => |p| crate::checkpoints::turn_diff(daemon, p),
         OrchestrationGetFullThreadDiff => |p| crate::checkpoints::full_thread_diff(daemon, p),

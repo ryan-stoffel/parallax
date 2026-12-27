@@ -14,9 +14,11 @@ import type {
   WatchParams,
 } from "../preload/bridge";
 import type {
+  AgentOutputItem,
   AgentRun,
   AgentToolStatus,
   LoggedEvent,
+  ThreadHistoryResult,
   ThreadRun,
 } from "../protocol/generated/protocol";
 import { AgentChat, RowView, TranscriptView } from "./AgentChat";
@@ -407,12 +409,21 @@ function watchedBridge() {
     listener = l as (m: WatchMessage) => void;
     return stop;
   });
-  const request = vi.fn(async (_host: string, method: string, params: { before?: number }) => {
-    if (method === "orchestration/threadRuns") return { result: { runs: [] }, logId: "log-1" };
-    if (method !== "orchestration/threadHistory") return { result: {}, logId: "log-1" };
-    const older = logged.filter((e) => e.seq < params.before!);
-    return { result: { events: older.slice(-2), more: older.length > 2 }, logId: "log-1" };
-  });
+  const request = vi.fn(
+    async (
+      _host: string,
+      method: string,
+      params: { before?: number },
+    ): Promise<{
+      result: object;
+      logId: string;
+    }> => {
+      if (method === "orchestration/threadRuns") return { result: { runs: [] }, logId: "log-1" };
+      if (method !== "orchestration/threadHistory") return { result: {}, logId: "log-1" };
+      const older = logged.filter((e) => e.seq < params.before!);
+      return { result: { events: older.slice(-2), more: older.length > 2 }, logId: "log-1" };
+    },
+  );
   const connections = new Set<(hostId: string, state: ConnectionState) => void>();
   window.parallax = {
     platform: "darwin",
@@ -520,10 +531,112 @@ test.each(["raw", "compacted"] as const)(
       threadId: runId,
       before: 10,
       chat: true,
+      outline: true,
       ...(kind === "compacted" && { knownCompacted: 11 }),
     });
   },
 );
+
+/** An event of the run's output, as plxd logs it. */
+const output = (seq: number, ...items: AgentOutputItem[]): LoggedEvent => ({
+  seq,
+  time: "2026-12-27T00:00:00Z",
+  event: { kind: "agent.output", runId, items },
+});
+
+test("a call an older page cut down is read whole once its row opens (PLX-1979)", async () => {
+  const { request, snapshot } = watchedBridge();
+  const call = { kind: "toolCall", callId: "c1", name: "Bash", input: { command: "ls" } } as const;
+  const result = { kind: "toolResult", callId: "c1", status: "ok" } as const;
+  const pages: Record<number, ThreadHistoryResult> = {
+    // Nothing of what was read shows, so the page has no events to go on from.
+    20: { events: [], more: true, before: 10 },
+    10: { events: [output(5, call), output(6, result)], more: false, cut: ["c1"] },
+  };
+  request.mockImplementation(async (_host, method, params) => ({
+    result:
+      method === "orchestration/threadHistory"
+        ? pages[params.before!]!
+        : method === "orchestration/callDetails"
+          ? { events: [output(5, call), output(6, { ...result, output: "README.md" })] }
+          : { runs: [] },
+    logId: "log-1",
+  }));
+  await renderChat();
+  await snapshot([output(20, { kind: "text", text: "Listed them." })], true);
+  await settle();
+  const details = () =>
+    request.mock.calls.filter(([, method]) => method === "orchestration/callDetails");
+  expect(details()).toEqual([]);
+
+  // The turn's fold, then the call's row in it.
+  const closed = () =>
+    document.querySelector<HTMLElement>('[role="log"] details:not([open]) > summary');
+  while (closed()) await act(async () => closed()!.click());
+  await settle();
+  expect(details().map(([, , params]) => params)).toEqual([
+    { threadId: runId, callId: "c1", after: 4, subagent: false },
+  ]);
+  expect(transcriptText()).toContain("README.md");
+});
+
+test("a subagent an older page cut down opens whole, with what it has done since (PLX-1979)", async () => {
+  const { request, snapshot, emit } = watchedBridge();
+  const started = output(5, {
+    kind: "toolCall",
+    callId: "a1",
+    name: "Agent",
+    input: { description: "Look around", prompt: "Look around the repo" },
+  });
+  const said = (seq: number, text: string) =>
+    output(seq, { kind: "subagent", callId: "a1", item: { kind: "text", text } });
+  request.mockImplementation(async (_host, method) => ({
+    result:
+      method === "orchestration/threadHistory"
+        ? { events: [started, said(7, "Second")], more: false, cut: ["a1"] }
+        : method === "orchestration/callDetails"
+          ? { events: [started, said(6, "First"), said(7, "Second")] }
+          : { runs: [] },
+    logId: "log-1",
+  }));
+  render(<AgentChat hostId="local" runId={runId} subagent="a1" onOpenSubagent={() => {}} />);
+  await settle();
+  await snapshot([output(20)], true);
+  await settle();
+  expect(request).toHaveBeenCalledWith("local", "orchestration/callDetails", {
+    threadId: runId,
+    callId: "a1",
+    after: 4,
+    subagent: true,
+  });
+  await emit(said(21, "Third"));
+  expect(transcriptText()).toMatch(/Look around the repo.*First.*Second.*Third/);
+});
+
+test("a browser tab opened in an older page doesn't open the side panel (PLX-1979)", async () => {
+  const { request, snapshot, emit } = watchedBridge();
+  const opened = (seq: number, callId: string) =>
+    output(
+      seq,
+      { kind: "toolCall", callId, name: "mcp__plxd__preview_open", input: {} },
+      { kind: "toolResult", callId, status: "ok" },
+    );
+  request.mockImplementation(async (_host, method) => ({
+    result:
+      method === "orchestration/threadHistory"
+        ? { events: [opened(5, "old")], more: false }
+        : { runs: [] },
+    logId: "log-1",
+  }));
+  const onPreview = vi.fn();
+  render(<AgentChat hostId="local" runId={runId} onPreview={onPreview} />);
+  await settle();
+  await snapshot([output(20, { kind: "text", text: "Opened it." })], true);
+  await settle();
+  expect(onPreview.mock.calls).toEqual([[runId, false]]);
+  await emit(opened(21, "new"));
+  expect(onPreview).toHaveBeenLastCalledWith(runId, true);
+});
 
 test("the box keeps its focus as the transcript arrives under it (PLX-1051)", async () => {
   const { snapshot } = watchedBridge();
@@ -605,6 +718,7 @@ test.each(["live", "snapshot"] as const)(
       threadId: runId,
       before: expect.any(Number),
       chat: true,
+      outline: true,
     });
     expect(transcriptText()).toContain("Keep this message");
     expect(transcriptText()).not.toContain("Undone output");
@@ -1135,6 +1249,33 @@ test("opening a full transcript waits for layout before loading history (PLX-193
   // A jump or restored position can scroll without a wheel or key event.
   scroll(250);
   expect(older).toHaveBeenCalled();
+});
+
+test("a transcript left open loads ahead of the reader, and further once they scroll up (PLX-1979)", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const older = vi.fn();
+    const rows: Item[] = [{ kind: "assistant", key: "a", text: "The newest reply." }];
+    render(<TranscriptView rows={rows} sent={new Map()} live={false} onNearTop={older} />);
+    const log = document.querySelector<HTMLElement>('[role="log"]')!;
+    Object.defineProperties(log, { clientHeight: { value: 100 }, scrollHeight: { value: 400 } });
+    const scroll = (top: number) =>
+      act(() => {
+        log.scrollTop = top;
+        log.dispatchEvent(new Event("scroll"));
+      });
+    scroll(300);
+    await settle();
+    expect(older).not.toHaveBeenCalled();
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(older).toHaveBeenLastCalledWith(true);
+
+    // Within a screen of the top, a failure is worth saying.
+    scroll(50);
+    expect(older).toHaveBeenLastCalledWith(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("jumping to an earlier prompt loads history even close to the end (PLX-1937)", async () => {

@@ -138,6 +138,7 @@ import { QueueStrip } from "./QueueStrip";
 import { useGuestLink } from "./guestLinks";
 import { GuestSuggestions } from "./GuestSuggestions";
 import { ComposerTabs, type ComposerTab } from "./ComposerTabs";
+import { CallDetailsContext, useCallDetails, withDetails } from "./callDetails";
 import { isQuestion, questionsOf } from "./questions";
 import { QuestionQueue } from "./Question";
 import { useShortcutLabel } from "./keybindings";
@@ -172,6 +173,7 @@ import {
   type Item,
   type Subagent,
   type Work,
+  seqOf,
 } from "./transcript";
 import { TurnChanges, TurnChangesContext, type TurnChangesTarget } from "./TurnChanges";
 import {
@@ -419,7 +421,9 @@ export function AgentChat({
     runs,
     older,
     loadOlder,
+    cut,
   } = useAgentRun(hostId, runId, opening, "small");
+  const details = useCallDetails(hostId, runId, cut);
   // Permission requests (PLX-196): those answered here read as answered at once.
   const { answers, answer, dismiss } = useAnswers(hostId);
   // The box's unsent prompt (PLX-887): out of the store while the thread is open, and back in as
@@ -703,9 +707,13 @@ export function AgentChat({
     () => backgroundCalls(stalled ? [] : background),
     [background, stalled],
   );
+  const allSubagents = useMemo(
+    () => withDetails(transcript, details, runId),
+    [transcript, details, runId],
+  );
   const native = useMemo(
-    () => JSON.stringify(nativeSubagents(transcript.subagents, live, backgroundSubagents)),
-    [transcript.subagents, live, backgroundSubagents],
+    () => JSON.stringify(nativeSubagents(allSubagents, live, backgroundSubagents)),
+    [allSubagents, live, backgroundSubagents],
   );
   useEffect(
     () => onSubagents?.(runId, JSON.parse(native) as NativeSubagent[]),
@@ -715,22 +723,27 @@ export function AgentChat({
     (usage: ComposerUsageData | undefined) => onUsage?.(runId, usage),
     [onUsage, runId],
   );
+  // The oldest row the transcript opened with. The calls older pages bring in open nothing.
+  const [openedAt, setOpenedAt] = useState<number>();
+  if (openedAt === undefined && items[0]) setOpenedAt(seqOf(items[0].key));
+  const sinceOpened = (i: Item) => openedAt !== undefined && seqOf(i.key) >= openedAt;
   // The agent's browser tool calls that have answered (PLX-639). Each new one refreshes the side
   // panel's agent tabs; a new preview_open, unless it asked for the background, shows its tab.
   const previews = items.filter(
     (i) => i.kind === "tool" && i.status && i.name?.startsWith(`${plxdTools}preview_`),
   );
   const previewCount = previews.length;
-  const seenPreviews = useRef<number>(undefined);
+  const newPreviews = previews.filter(sinceOpened);
+  const seenPreviews = useRef<{ all: number; since: number }>(undefined);
   useEffect(() => {
     const seen = seenPreviews.current;
-    seenPreviews.current = previewCount;
-    if (previewCount === 0 || seen === previewCount) return;
+    seenPreviews.current = { all: previewCount, since: newPreviews.length };
+    if (previewCount === 0 || seen?.all === previewCount) return;
     // Several calls can answer at once, so any new preview_open counts.
     const opened =
       seen !== undefined &&
-      previews
-        .slice(seen)
+      newPreviews
+        .slice(seen.since)
         .some(
           (call) =>
             call.kind === "tool" &&
@@ -739,12 +752,16 @@ export function AgentChat({
             !(isObject(call.input) && call.input["open"] === false),
         );
     onPreview?.(runId, opened);
-    // `previews` is new each render; its count says when it changed.
+    // `newPreviews` is new each render; the count of all says when it changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewCount, onPreview, runId]);
   // Each new device_open that worked shows its device in the side panel (PLX-886).
   const devicesOpened = items.filter(
-    (i) => i.kind === "tool" && i.name === `${plxdTools}device_open` && i.status === "ok",
+    (i) =>
+      i.kind === "tool" &&
+      i.name === `${plxdTools}device_open` &&
+      i.status === "ok" &&
+      sinceOpened(i),
   );
   const lastOpened = devicesOpened.at(-1);
   const openedDevice = lastOpened?.kind === "tool" ? openedDeviceId(lastOpened.output) : undefined;
@@ -759,14 +776,24 @@ export function AgentChat({
   const subagents = useMemo(
     () =>
       onOpenSubagent && {
-        subagents: transcript.subagents ?? {},
+        subagents: allSubagents ?? {},
         live,
         background: backgroundSubagents,
         open: (callId: string) => onOpenSubagent(runId, callId),
       },
-    [transcript.subagents, live, backgroundSubagents, onOpenSubagent, runId],
+    [allSubagents, live, backgroundSubagents, onOpenSubagent, runId],
   );
-  const shown = subagent ? transcript.subagents?.[subagent] : undefined;
+  const shown = subagent ? allSubagents?.[subagent] : undefined;
+  // One whose work the pages left out is read whole as it opens (PLX-1979).
+  const cutKey = subagent && cut.has(subagent) ? shown?.key : undefined;
+  const { load } = details;
+  useEffect(() => {
+    if (subagent && cutKey) load(subagent, cutKey, true);
+  }, [subagent, cutKey, load]);
+  const unread = subagent && details.read.get(subagent)?.error;
+  useEffect(() => {
+    if (unread) notify({ tone: "error", title: t("This chat couldn't load"), body: unread });
+  }, [unread]);
 
   // The run as the composer shows it: the transcript's, or until that loads, the thread list's, so
   // the box opens as it will look.
@@ -1059,75 +1086,77 @@ export function AgentChat({
   return (
     <PullRequestsContext value={linkedPrs}>
       <SubagentsContext value={subagents}>
-        {/* A container, so in a narrow window or split tile the column and composer compact. */}
-        <div className="@container relative flex min-h-0 flex-1 flex-col">
-          {hasRows ? (
-            <ThreadLinksContext value={threadLinks}>
-              <ForkContext value={forkTarget}>
-                <TurnChangesContext value={turnChanges}>
-                  <TranscriptView
-                    rows={rows}
-                    sent={unsent}
-                    live={running}
-                    stalled={stalled}
-                    turnDone={transcript.turnDone}
-                    root={run?.worktreePath}
-                    runId={runId}
-                    backend={run?.backend}
-                    // plxd logs a fork's copied history with its agent.started, at its creation (0050).
-                    copiedAt={forked ? run?.createdAt : undefined}
-                    onResend={resend}
-                    loadImage={showImage}
-                    onCite={setCite}
-                    onNearTop={older ? loadOlder : undefined}
-                    onScrolledUp={setAway}
-                    docked={docked}
-                    onEdit={
-                      live && !editing && unanswered?.row
-                        ? { key: unanswered.row.key, edit: () => void edit() }
-                        : undefined
-                    }
-                    end={
-                      editing ? (
-                        <EditMessage
-                          editing={editing}
-                          loadImage={showImage}
-                          disabledReason={disabledReason}
-                          onSend={(text, images) =>
-                            setEditing({ ...editing, text, images, ready: true })
-                          }
-                          onCancel={cancelEdit}
-                        />
-                      ) : (
-                        run?.status === "waiting" && (
-                          <ResumeCard hostId={hostId} run={run} disabledReason={disabledReason} />
+        <CallDetailsContext value={details}>
+          {/* A container, so in a narrow window or split tile the column and composer compact. */}
+          <div className="@container relative flex min-h-0 flex-1 flex-col">
+            {hasRows ? (
+              <ThreadLinksContext value={threadLinks}>
+                <ForkContext value={forkTarget}>
+                  <TurnChangesContext value={turnChanges}>
+                    <TranscriptView
+                      rows={rows}
+                      sent={unsent}
+                      live={running}
+                      stalled={stalled}
+                      turnDone={transcript.turnDone}
+                      root={run?.worktreePath}
+                      runId={runId}
+                      backend={run?.backend}
+                      // plxd logs a fork's copied history with its agent.started, at its creation (0050).
+                      copiedAt={forked ? run?.createdAt : undefined}
+                      onResend={resend}
+                      loadImage={showImage}
+                      onCite={setCite}
+                      onNearTop={older ? loadOlder : undefined}
+                      onScrolledUp={setAway}
+                      docked={docked}
+                      onEdit={
+                        live && !editing && unanswered?.row
+                          ? { key: unanswered.row.key, edit: () => void edit() }
+                          : undefined
+                      }
+                      end={
+                        editing ? (
+                          <EditMessage
+                            editing={editing}
+                            loadImage={showImage}
+                            disabledReason={disabledReason}
+                            onSend={(text, images) =>
+                              setEditing({ ...editing, text, images, ready: true })
+                            }
+                            onCancel={cancelEdit}
+                          />
+                        ) : (
+                          run?.status === "waiting" && (
+                            <ResumeCard hostId={hostId} run={run} disabledReason={disabledReason} />
+                          )
                         )
-                      )
-                    }
-                  />
-                </TurnChangesContext>
-              </ForkContext>
-            </ThreadLinksContext>
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-1 px-8 text-center text-body text-faint-foreground">
-              {error ? (
-                <>
-                  <p className="font-medium text-foreground">{t("This chat couldn't load")}</p>
-                  <p className="text-muted-foreground">{error}</p>
-                </>
-              ) : (
-                connected && t("Loading…")
-              )}
+                      }
+                    />
+                  </TurnChangesContext>
+                </ForkContext>
+              </ThreadLinksContext>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-1 px-8 text-center text-body text-faint-foreground">
+                {error ? (
+                  <>
+                    <p className="font-medium text-foreground">{t("This chat couldn't load")}</p>
+                    <p className="text-muted-foreground">{error}</p>
+                  </>
+                ) : (
+                  connected && t("Loading…")
+                )}
+              </div>
+            )}
+            {/* In one place either way, so the composer keeps its focus and choices as rows arrive. */}
+            <div
+              ref={dockRef}
+              className={`flex min-h-0 flex-col ${hasRows ? "pointer-events-none absolute inset-x-0 bottom-0 max-h-full" : ""}`}
+            >
+              {dock}
             </div>
-          )}
-          {/* In one place either way, so the composer keeps its focus and choices as rows arrive. */}
-          <div
-            ref={dockRef}
-            className={`flex min-h-0 flex-col ${hasRows ? "pointer-events-none absolute inset-x-0 bottom-0 max-h-full" : ""}`}
-          >
-            {dock}
           </div>
-        </div>
+        </CallDetailsContext>
       </SubagentsContext>
     </PullRequestsContext>
   );
@@ -1293,8 +1322,11 @@ export function TranscriptView({
   onResend?: (turnId: string, message: SentMessage) => void;
   /** Fetches a message's image by id, as a data URL. */
   loadImage?: (imageId: ImageId) => Promise<string | undefined>;
-  /** Called while the top is within a screen of view, to load older rows (PLX-490). */
-  onNearTop?: () => void;
+  /**
+   * Called while the top is near, to load older rows (PLX-490): `ahead` of the reader, or without
+   * it once the top is within a screen of view.
+   */
+  onNearTop?: (ahead: boolean) => void;
   /** Shown after the last row, such as a waiting run's resume card. */
   end?: ReactNode;
   /** In a fork, when its history copied from the original was logged: rows up to it show muted. */
@@ -1477,11 +1509,21 @@ export function TranscriptView({
       requestAnimationFrame(() => requestAnimationFrame(() => setCanPage(true)));
     });
   }, [!!onNearTop, canPage]);
+  // Whether it has been open long enough to load ahead of the reader, so the threads clicked past
+  // on the way to another don't load what no one scrolls to (PLX-1979).
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!canPage) return;
+    const timer = window.setTimeout(() => setSettled(true), settleMs);
+    return () => window.clearTimeout(timer);
+  }, [canPage]);
   const loadNearTop = (el: HTMLElement) => {
-    if (!canPage || !onNearTop || el.scrollTop >= el.clientHeight) return;
-    // While following the end, fill only a page that can't scroll. A jump to the
-    // very top also counts, even if the bottom is still close enough to follow.
-    if (!atBottom.current || el.scrollTop <= 0) onNearTop();
+    const screens = atBottom.current ? screensAhead.atEnd : screensAhead.reading;
+    if (!canPage || !onNearTop || el.scrollTop >= el.clientHeight * screens) return;
+    // While following the end, fill only a page that can't scroll until it settles. A jump to
+    // the very top also counts, even if the bottom is still close enough to follow.
+    if (atBottom.current && el.scrollTop > 0 && !settled) return;
+    onNearTop(el.scrollTop >= el.clientHeight);
   };
   useLayoutEffect(() => {
     if (scrollRef.current) loadNearTop(scrollRef.current);
@@ -1632,6 +1674,14 @@ export function TranscriptView({
   );
   return <FileRunContext value={fileRun}>{transcript}</FileRunContext>;
 }
+
+/**
+ * How many screens of older rows to keep loaded above the view, so scrolling up doesn't wait: a few
+ * for a reader at the end, who may never scroll up, and more once they have.
+ */
+const screensAhead = { atEnd: 4, reading: 12 };
+/** How long a transcript is open before it loads them, in ms. */
+const settleMs = 1000;
 
 // How far up from the end, in pixels, the transcript tells `onScrolledUp`: past what a composer
 // that shrinks for it gives back, so the shrink can't bring the end into reach.
@@ -2564,6 +2614,20 @@ function ToolCall({
   onToggle: (key: string, open: boolean) => void;
 }) {
   const { root, loadImage } = useContext(RowContext);
+  // Output the thread's pages left out, read as the row opens (PLX-1979).
+  const details = useContext(CallDetailsContext);
+  const missing = item.output === undefined && !!details?.cut.has(item.callId);
+  const load = details?.load;
+  useEffect(() => {
+    if (open && missing) load?.(item.callId, item.key);
+  }, [open, missing, load, item.callId, item.key]);
+  const detail = missing ? details?.read.get(item.callId) : undefined;
+  const made = detail?.whole?.items.find((i) => i.kind === "tool");
+  const output =
+    item.output ??
+    (made?.kind === "tool" ? made.output : undefined) ??
+    detail?.error ??
+    (missing && !detail ? t("Loading…") : undefined);
   const kind = toolKind(item.name);
   const status = item.status ?? (live ? "running" : "none");
   // A status newer than this app reads as no result.
@@ -2609,7 +2673,7 @@ function ToolCall({
             </MessageImages>
           </div>
         )}
-        {item.output !== undefined && <Block label={t("Output")}>{item.output}</Block>}
+        {output !== undefined && <Block label={t("Output")}>{output}</Block>}
       </div>
     </Disclosure>
   );

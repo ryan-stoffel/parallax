@@ -51,9 +51,16 @@ interface AgentRunView {
   cancel: (drop?: boolean) => Promise<string | undefined>;
   /** Whether older events are left to load, for a transcript that opened at its end (PLX-490). */
   older: boolean;
-  /** Loads the page of events before the oldest loaded, one page at a time. */
-  loadOlder: () => void;
+  /**
+   * Loads the page of events before the oldest loaded, one page at a time. `ahead` of the reader,
+   * a failure shows nothing, since they ask again once they get there.
+   */
+  loadOlder: (ahead?: boolean) => void;
+  /** The calls whose output or subagent's work the pages in leave out (`useCallDetails`). */
+  cut: ReadonlySet<string>;
 }
+
+const noneCut: ReadonlySet<string> = new Set();
 
 /**
  * A transcript's events loaded so far, oldest first, and the `seq` to load older ones before,
@@ -117,6 +124,7 @@ export function useAgentRun(
   const [sent, setSent] = useState<ReadonlyMap<string, SentMessage>>(new Map());
   const pages = useRef<Pages>(undefined);
   const [older, setOlder] = useState(false);
+  const [cut, setCut] = useState(noneCut);
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   const [held, setHeld] = useState(false);
   const [background, setBackground] = useState<AgentBackgroundTask[]>([]);
@@ -127,7 +135,7 @@ export function useAgentRun(
   // Loads the page before `p`'s oldest event into it, one at a time: `false` while another is
   // on its way, or once a fresh snapshot replaced `p` or the page failed.
   const loadPage = useCallback(
-    async (p: Pages) => {
+    async (p: Pages, ahead = false) => {
       if (p.before === undefined || p.loading) return false;
       p.loading = true;
       const before = p.before;
@@ -142,19 +150,21 @@ export function useAgentRun(
       const page = await window.parallax.request(hostId, "orchestration/threadHistory", {
         threadId: runId,
         before,
-        ...(history === "small" && { chat: true }),
+        // Without what closed rows don't show. An older plxd sends it anyway.
+        ...(history === "small" && { chat: true, outline: true }),
         ...(known && { knownCompacted: output.seq }),
       });
       p.loading = false;
       if (pages.current !== p) return false;
       if ("error" in page) {
-        setError(page.error.message);
+        if (!ahead) setError(page.error.message);
         return false;
       }
-      const { events, more } = page.result;
+      const { events, more, before: next, cut } = page.result;
       p.events = [...events, ...p.events];
-      p.before = more ? events[0]?.seq : undefined;
+      p.before = more ? (next ?? events[0]?.seq) : undefined;
       setOlder(p.before !== undefined);
+      if (cut?.length) setCut((prev) => new Set([...prev, ...cut]));
       setTranscript((prev) => rebuild(prev, p.events, runId));
       return true;
     },
@@ -212,6 +222,7 @@ export function useAgentRun(
           events = [];
           reverted = false;
           setOlder(p.before !== undefined);
+          setCut(noneCut);
           showQueue(queuedOf(s.runs));
           setHeld(s.runs.some((r) => r.status === "queued" && r.queueHeld));
           setBackground(s.background ?? []);
@@ -270,9 +281,12 @@ export function useAgentRun(
     };
   }, [hostId, runId, watchKey, failed, loadPage]);
 
-  const loadOlder = useCallback(() => {
-    if (pages.current) void loadPage(pages.current);
-  }, [loadPage]);
+  const loadOlder = useCallback(
+    (ahead?: boolean) => {
+      if (pages.current) void loadPage(pages.current, ahead);
+    },
+    [loadPage],
+  );
 
   const send = useCallback(
     async (
@@ -353,5 +367,6 @@ export function useAgentRun(
     runs,
     older,
     loadOlder,
+    cut,
   };
 }

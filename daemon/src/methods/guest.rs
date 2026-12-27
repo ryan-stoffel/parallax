@@ -123,6 +123,7 @@ pub(super) async fn history(
         thread_id,
         before,
         chat: false,
+        outline: false,
     };
     let page = super::orchestration::thread_history(context, full).await?;
     Ok(GuestHistoryResult {

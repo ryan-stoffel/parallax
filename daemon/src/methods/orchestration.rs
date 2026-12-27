@@ -23,12 +23,12 @@ use crate::store::{self, store_error};
 use crate::{graph, threads};
 
 /// The most events a snapshot or history page carries, as `agent/events`' default page.
-const PAGE_EVENTS: usize = 500;
+pub(super) const PAGE_EVENTS: usize = 500;
 
 /// About the most event bytes a thread's snapshot carries. Opening a thread waits on it, and over
 /// a slow link, such as Connect through Tailscale's relay, a 4 MiB page takes seconds; older
 /// events follow as `orchestration/threadHistory` pages (PLX-1001).
-const SNAPSHOT_PAGE_BYTES: usize = 128 * 1024;
+pub(super) const SNAPSHOT_PAGE_BYTES: usize = 128 * 1024;
 
 /// Chat opens with a smaller page. Keep enough replies to avoid an immediate history request
 /// when most of the bytes are queue edits or tools that collapse into one row (PLX-1932).
@@ -298,8 +298,16 @@ pub(super) async fn thread_history(
     context: &Context,
     params: ThreadHistoryParams,
 ) -> Result<ThreadHistoryResult, ErrorObject> {
+    if params.outline {
+        return super::outline::history(context, params).await;
+    }
     let (events, more) = page(context, params).await?;
-    Ok(ThreadHistoryResult { events, more })
+    Ok(ThreadHistoryResult {
+        events,
+        more,
+        before: None,
+        cut: Vec::new(),
+    })
 }
 
 /// Thread `thread`'s newest events before `before`, oldest first, within a page's limits, and

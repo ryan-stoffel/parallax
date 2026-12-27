@@ -149,6 +149,87 @@
   },
   {
     "jsonrpc": "2.0",
+    "id": 31,
+    "method": "orchestration/threadHistory",
+    "params": {
+      "threadId": "01a0d390-2c3d-7e4f-9a0b-1c2d3e4f5a6b",
+      "before": 200,
+      "chat": true,
+      "outline": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 31,
+    "result": {
+      "events": [
+        {
+          "seq": 190,
+          "time": "2026-10-03T12:00:00Z",
+          "project": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e02",
+          "event": {
+            "kind": "agent.output",
+            "runId": "01a0d390-2c3d-7e4f-9a0b-1c2d3e4f5a6b",
+            "items": [
+              {
+                "kind": "toolCall",
+                "callId": "toolu_01",
+                "name": "Bash",
+                "input": { "command": "ls" }
+              },
+              { "kind": "toolResult", "callId": "toolu_01", "status": "ok" }
+            ]
+          }
+        }
+      ],
+      "more": true,
+      "before": 180,
+      "cut": ["toolu_01"]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "method": "orchestration/callDetails",
+    "params": {
+      "threadId": "01a0d390-2c3d-7e4f-9a0b-1c2d3e4f5a6b",
+      "callId": "toolu_01",
+      "after": 189
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "result": {
+      "events": [
+        {
+          "seq": 190,
+          "time": "2026-10-03T12:00:00Z",
+          "project": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e02",
+          "event": {
+            "kind": "agent.output",
+            "runId": "01a0d390-2c3d-7e4f-9a0b-1c2d3e4f5a6b",
+            "items": [
+              {
+                "kind": "toolCall",
+                "callId": "toolu_01",
+                "name": "Bash",
+                "input": { "command": "ls" }
+              },
+              {
+                "kind": "toolResult",
+                "callId": "toolu_01",
+                "status": "ok",
+                "output": "README.md"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
     "id": 4,
     "method": "orchestration/dispatch",
     "params": {

@@ -263,6 +263,7 @@ async fn a_resume_replays_a_short_gap_and_snapshots_a_long_one() {
     let history = fresh
         .call::<OrchestrationThreadHistory>(ThreadHistoryParams {
             known_compacted: None,
+            outline: false,
             chat: false,
             thread_id: thread,
             before: first,
@@ -318,6 +319,7 @@ async fn chat_opens_with_recent_replies_and_pages_back_to_the_same_transcript() 
             thread_id,
             before: chat.events[0].seq,
             known_compacted: None,
+            outline: false,
         })
         .await
         .unwrap();
@@ -402,6 +404,7 @@ async fn chat_history_limits_bytes_and_advances_past_an_oversized_event() {
     }
     let mut params = ThreadHistoryParams {
         known_compacted: None,
+        outline: false,
         thread_id: thread,
         before: snapshot(&mut client, thread).await.seq + 1,
         chat: false,

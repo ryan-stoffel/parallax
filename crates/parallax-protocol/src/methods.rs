@@ -50,19 +50,19 @@ use crate::{
     AgentRequestChangesParams, AgentResumeNowParams, AgentRunResult, AgentSendParams,
     AgentSetPermissionParams, AgentStartParams, AgentStopTaskParams, AgentStopTaskResult,
     AgentWaitParams, AgentWaitResult, BoardAddParams, BoardItemResult, BoardListParams,
-    BoardListResult, BoardRemoveParams, BoardRemoveResult, BoardUpdateParams, ComputerAskParams,
-    ComputerAskResult, ComputerForgetParams, ComputerStatus, ComputerStatusParams,
-    ConnectDevicesParams, ConnectDevicesResult, ContextListParams, ContextListResult,
-    ContextReadBytesParams, ContextReadBytesResult, ContextReadParams, ContextReadResult,
-    ContextSaveArtifactParams, ContextWriteParams, ContextWriteResult, CursorInstallParams,
-    CursorInstallResult, CursorSignInCancelParams, CursorSignInCancelResult, CursorSignInParams,
-    CursorSignInResult, CursorSignOutParams, CursorSignOutResult, DelegatedTask,
-    DeviceChromeResult, DeviceCloseParams, DeviceCreateParams, DeviceDataParams, DeviceEndParams,
-    DeviceOkResult, DeviceResult, DeviceScreenshotResult, DeviceSetupParams, DeviceStateParams,
-    DeviceStateResult, DeviceStreamParams, DeviceStreamResult, DeviceTarget, DispatchResult,
-    EventsEventParams, EventsResyncParams, EventsSubscribeParams, EventsSubscribeResult,
-    EventsUnsubscribeParams, EventsUnsubscribeResult, ExportedThread, FullThreadDiffParams,
-    GitStatus, GithubInstallParams, GithubSignIn, GithubSignInCancelParams,
+    BoardListResult, BoardRemoveParams, BoardRemoveResult, BoardUpdateParams, CallDetailsParams,
+    CallDetailsResult, ComputerAskParams, ComputerAskResult, ComputerForgetParams, ComputerStatus,
+    ComputerStatusParams, ConnectDevicesParams, ConnectDevicesResult, ContextListParams,
+    ContextListResult, ContextReadBytesParams, ContextReadBytesResult, ContextReadParams,
+    ContextReadResult, ContextSaveArtifactParams, ContextWriteParams, ContextWriteResult,
+    CursorInstallParams, CursorInstallResult, CursorSignInCancelParams, CursorSignInCancelResult,
+    CursorSignInParams, CursorSignInResult, CursorSignOutParams, CursorSignOutResult,
+    DelegatedTask, DeviceChromeResult, DeviceCloseParams, DeviceCreateParams, DeviceDataParams,
+    DeviceEndParams, DeviceOkResult, DeviceResult, DeviceScreenshotResult, DeviceSetupParams,
+    DeviceStateParams, DeviceStateResult, DeviceStreamParams, DeviceStreamResult, DeviceTarget,
+    DispatchResult, EventsEventParams, EventsResyncParams, EventsSubscribeParams,
+    EventsSubscribeResult, EventsUnsubscribeParams, EventsUnsubscribeResult, ExportedThread,
+    FullThreadDiffParams, GitStatus, GithubInstallParams, GithubSignIn, GithubSignInCancelParams,
     GithubSignInCancelResult, GithubSignInParams, GithubStatus, GithubStatusParams,
     HostAnnounceUpdateParams, HostAnnounceUpdateResult, HostFoldersParams, HostFoldersResult,
     HostHealthParams, HostHealthResult, HostReadUploadParams, HostReadUploadResult, HostSettings,
@@ -992,6 +992,8 @@ method_table! {
         OrchestrationSubscribeThread = "orchestration/subscribeThread": SubscribeThreadParams => SubscribeThreadResult;
         /// `orchestration/threadHistory`: a page of a thread's events before a `seq`.
         OrchestrationThreadHistory = "orchestration/threadHistory": ThreadHistoryParams => ThreadHistoryResult;
+        /// `orchestration/callDetails`: what an `outline` history page left out of a tool call.
+        OrchestrationCallDetails = "orchestration/callDetails": CallDetailsParams => CallDetailsResult;
         /// `orchestration/threadRuns`: a thread's runs, each with its checkpoint (0062). Gated on
         /// the `checkpoints` capability, like `orchestration/getTurnDiff`,
         /// `orchestration/getFullThreadDiff`, and `checkpoint.rollback`.

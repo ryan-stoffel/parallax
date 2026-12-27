@@ -1231,6 +1231,10 @@ export type ParallaxRequests = {
 	 */
 	"orchestration/threadHistory": { params: ThreadHistoryParams, result: ThreadHistoryResult },
 	/**
+	 * `orchestration/callDetails`: what an `outline` history page left out of a tool call.
+	 */
+	"orchestration/callDetails": { params: CallDetailsParams, result: CallDetailsResult },
+	/**
 	 * `orchestration/threadRuns`: a thread's runs, each with its checkpoint (0062). Gated on
 	 * the `checkpoints` capability, like `orchestration/getTurnDiff`,
 	 * `orchestration/getFullThreadDiff`, and `checkpoint.rollback`.
@@ -1535,6 +1539,7 @@ export const REQUEST_METHODS = [
 	"orchestration/subscribeShell",
 	"orchestration/subscribeThread",
 	"orchestration/threadHistory",
+	"orchestration/callDetails",
 	"orchestration/threadRuns",
 	"orchestration/getTurnDiff",
 	"orchestration/getFullThreadDiff",
@@ -13691,6 +13696,12 @@ export type ThreadHistoryParams = {
 	 * `seq`. Omit only that duplicate (0052). An unmodified output at the same `seq` does not count.
 	 */
 	knownCompacted?: number,
+	/**
+	 * Leave out what chat shows only once a row is opened: long tool output, and what subagents
+	 * did apart from their messages (PLX-1979). `orchestration/callDetails` has it. The page
+	 * then reaches further back in the same number of bytes.
+	 */
+	outline?: boolean,
 };
 
 /**
@@ -13705,6 +13716,52 @@ export type ThreadHistoryResult = {
 	 * Whether older ones remain.
 	 */
 	more: boolean,
+	/**
+	 * The `before` of the next page, for an `outline` page, whose oldest events may be left out.
+	 * Absent means the first event's `seq`.
+	 */
+	before?: number,
+	/**
+	 * The tool calls an `outline` page left output or a subagent's work out of, by call id.
+	 */
+	cut?: Array<string>,
+};
+
+/**
+ * Params of `orchestration/callDetails`.
+ */
+export type CallDetailsParams = {
+	/**
+	 * The thread: its run id.
+	 */
+	threadId: RunId,
+	/**
+	 * The tool call.
+	 */
+	callId: string,
+	/**
+	 * Reads the events after this `seq`: the one before the call's event, or a page's `next`.
+	 */
+	after: number,
+	/**
+	 * Everything the subagent the call started did, up to its end, instead of only the call
+	 * and its result.
+	 */
+	subagent?: boolean,
+};
+
+/**
+ * Result of `orchestration/callDetails`.
+ */
+export type CallDetailsResult = {
+	/**
+	 * The call's events, oldest first, each with only the call's own items, in full.
+	 */
+	events: Array<LoggedEvent>,
+	/**
+	 * The `after` of the next page. Absent once the call's events are all read.
+	 */
+	next?: number,
 };
 
 /**

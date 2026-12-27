@@ -213,12 +213,13 @@ pub use memory::{
     MemoryWriteParams, MemoryWriteResult,
 };
 pub use orchestration::{
-    CheckpointFile, CheckpointStatus, DispatchMode, DispatchResult, FullThreadDiffParams,
-    MAX_REPLAY_BYTES, MAX_REPLAY_EVENTS, OrchestrationCommand, ReviewCommit, ReviewCommitsParams,
-    ReviewCommitsResult, ReviewDiffParams, ReviewScope, RunWaiting, ShellSnapshot,
-    SubscribeShellParams, SubscribeShellResult, SubscribeThreadParams, SubscribeThreadResult,
-    ThreadHistoryParams, ThreadHistoryResult, ThreadRun, ThreadRunStatus, ThreadRunsParams,
-    ThreadRunsResult, ThreadSnapshot, TurnCheckpoint, TurnDiffParams, TurnDiffResult,
+    CallDetailsParams, CallDetailsResult, CheckpointFile, CheckpointStatus, DispatchMode,
+    DispatchResult, FullThreadDiffParams, MAX_REPLAY_BYTES, MAX_REPLAY_EVENTS,
+    OrchestrationCommand, ReviewCommit, ReviewCommitsParams, ReviewCommitsResult, ReviewDiffParams,
+    ReviewScope, RunWaiting, ShellSnapshot, SubscribeShellParams, SubscribeShellResult,
+    SubscribeThreadParams, SubscribeThreadResult, ThreadHistoryParams, ThreadHistoryResult,
+    ThreadRun, ThreadRunStatus, ThreadRunsParams, ThreadRunsResult, ThreadSnapshot, TurnCheckpoint,
+    TurnDiffParams, TurnDiffResult,
 };
 pub use orchestrator::{
     ChosenIcon, Orchestrator, OrchestratorAutonomy, OrchestratorCreateParams,
