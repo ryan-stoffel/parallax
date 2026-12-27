@@ -16,7 +16,7 @@ use super::{HUMAN, Tab, lock};
 use crate::server::Daemon;
 
 /// A browser that is already on this machine: the shell plxd installed, or Linux's Chrome, which
-/// GitHub's runners have. Not macOS's Chrome, which may ask for the keychain.
+/// GitHub's x64 runners have. Not macOS's Chrome, which may ask for the keychain.
 fn chrome() -> Option<PathBuf> {
     let tools = std::env::home_dir()?.join(".parallax/tools");
     crate::browser::installed_in(&tools)
@@ -33,12 +33,13 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// Opens `html`. `None` where there is no browser to test with, which CI's Linux always has.
+    /// Opens `html`. `None` where there is no browser to test with, which CI's x64 Linux always has.
     async fn open(html: &str) -> Option<Self> {
         let Some(chrome) = chrome() else {
             assert!(
-                !(cfg!(target_os = "linux") && std::env::var_os("CI").is_some()),
-                "CI's Linux has no Chrome to test the agent's browser with"
+                !(cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                    && std::env::var_os("CI").is_some()),
+                "CI's x64 Linux has no Chrome to test the agent's browser with"
             );
             eprintln!("skipped: no Chrome on this machine");
             return None;
