@@ -1,13 +1,17 @@
-// What the site promises of its own pages: no script, nothing loaded from another origin, and
-// every local link and file resolves. `node --test`, with no dependencies.
+// What the site promises of its own pages: no script but the home page's own file, nothing loaded
+// from another origin, nothing collected, and every local link and file resolves. `node --test`.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bundle } from "../build.mjs";
 
-const pub = join(dirname(dirname(fileURLToPath(import.meta.url))), "public");
-const pages = readdirSync(pub).filter((name) => name.endsWith(".html"));
+const site = dirname(dirname(fileURLToPath(import.meta.url)));
+const pub = join(site, "public");
+const files = readdirSync(pub);
+const pages = files.filter((name) => name.endsWith(".html"));
+const scripts = files.filter((name) => /\.m?js$/.test(name));
 const read = (name) => readFileSync(join(pub, name), "utf8");
 
 /** Whether the site serves `path`, as `html_handling` resolves it: `/privacy` is `privacy.html`. */
@@ -18,10 +22,54 @@ test("the store pages exist", () => {
     assert.ok(pages.includes(name), name);
 });
 
-test("no page runs script or styles itself inline, which the CSP would block", () => {
+test("only the home page runs script, from its own file, and none is inline", () => {
   for (const name of pages) {
-    const html = read(name);
+    const allowed = name === "index.html" ? '<script type="module" src="/home.js"></script>' : "";
+    const html = allowed ? read(name).replace(allowed, "") : read(name);
+    if (allowed) assert.notEqual(html, read(name), `${name} runs ${allowed}`);
     assert.doesNotMatch(html, /<script|<style|\sstyle=|\son[a-z]+=|javascript:/i, name);
+  }
+});
+
+test("the scripts the site serves are what src/ builds, with the licenses beside them", async () => {
+  assert.deepEqual(scripts.sort(), ["home.js", "stage.js"]);
+  for (const [name, text] of Object.entries(await bundle()))
+    assert.ok(read(name) === text, `public/${name} is out of date: run pnpm build`);
+});
+
+test("the scripts collect, store, and send nothing, as the privacy policy says", () => {
+  const policy = read("privacy.html").replace(/\s+/g, " ");
+  assert.match(policy, /They load only this site's own files, and collect and store nothing\./);
+  for (const name of readdirSync(join(site, "src"))) {
+    const code = readFileSync(join(site, "src", name), "utf8");
+    assert.doesNotMatch(
+      code,
+      /https?:|XMLHttpRequest|WebSocket|EventSource|sendBeacon|cookie|localStorage|sessionStorage|indexedDB|caches|serviceWorker|eval|Function\(|innerHTML|createObjectURL/,
+      name,
+    );
+    // They ask for files by a path on this site, and send nothing with it.
+    for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^`\/models\/[^,]*`$/, `${name} fetches ${asked}`);
+    for (const [, path] of code.matchAll(/["'`](\/[a-z][^"'`]*)["'`]/g)) if (!path.includes("${")) assert.ok(served(path), `${name} loads ${path}`);
+  }
+});
+
+test("every model and screen the page asks for is there, and no other", () => {
+  const [stage, page] = [read("stage.js"), read("index.html")];
+  for (const file of readdirSync(join(pub, "models"))) assert.match(stage, new RegExp(`"${file.split(".")[0]}"|/models/${file}`), file);
+  for (const file of readdirSync(join(pub, "screens"))) {
+    const name = file.split(".")[0];
+    assert.ok(stage.includes(name) || page.includes(name), `nothing shows ${file}`);
+  }
+  for (const [, name] of page.matchAll(/data-(?:laptop|phone)="([^"]+)"/g)) assert.ok(served(`/screens/${name}.avif`), name);
+  for (const file of readdirSync(join(pub, "art"))) assert.ok(page.includes(`/art/${file}`), `nothing shows ${file}`);
+});
+
+test("stylesheets load only files the site serves", () => {
+  for (const name of files.filter((file) => file.endsWith(".css"))) {
+    const css = read(name);
+    assert.doesNotMatch(css, /@import/, name);
+    for (const [, url] of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g))
+      assert.ok(/^\/(?!\/)/.test(url) && served(url), `${name} loads ${url}`);
   }
 });
 
@@ -31,7 +79,11 @@ test("pages load only their own files, and every local link resolves", () => {
     for (const [tag, element] of html.matchAll(/<(\w+)\b[^>]*>/g)) {
       for (const [, url] of tag.matchAll(/\s(?:src|srcset|href)="([^"]*)"/g)) {
         // A link may leave the site. Anything the page loads may not.
-        if (element === "a" && (/^(https:\/\/|mailto:)/.test(url) || url.startsWith("#"))) continue;
+        if (element === "a" && /^(https:\/\/|mailto:)/.test(url)) continue;
+        if (url.startsWith("#")) {
+          assert.ok(html.includes(`id="${url.slice(1)}"`), `${name} points at ${url}, which it doesn't have`);
+          continue;
+        }
         assert.ok(url.startsWith("/") && !url.startsWith("//"), `${name} loads ${url} from another origin`);
         assert.ok(served(url.split("#")[0]), `${name} points at ${url}, which the site doesn't serve`);
       }
@@ -53,5 +105,7 @@ test("the headers apply to every path and allow no other origin", () => {
   assert.match(headers, /^\/\*$/m);
   const csp = headers.match(/Content-Security-Policy: (.*)/)?.[1] ?? "";
   assert.match(csp, /default-src 'none'/);
-  assert.doesNotMatch(csp, /https?:|\*|unsafe/);
+  assert.match(csp, /script-src 'self';/);
+  assert.match(csp, /connect-src 'self';/);
+  assert.doesNotMatch(csp, /https?:|\*|unsafe|blob:|data:/);
 });

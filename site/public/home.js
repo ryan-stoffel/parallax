@@ -1,0 +1,1 @@
+var t=document.createElement("canvas").getContext("webgl2",{failIfMajorPerformanceCaveat:!0});t&&"DecompressionStream"in window&&(t.getExtension("WEBGL_lose_context")?.loseContext(),import("./stage.js").then(({start:e})=>e()).catch(e=>console.warn(e)));

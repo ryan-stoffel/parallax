@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      three:
+        specifier: 0.188.0
+        version: 0.188.0
       wrangler:
         specifier: ^4.154.0
         version: 4.168.0
@@ -617,6 +620,9 @@ packages:
     resolution: {integrity: sha512-SS+jx45GF1QjgEXQx4NJZV9ImqmO2NPz5FNsIHrsDjh2YsHnawpan7SNQ1o8NuhrbHZy9AZhIoCUiCeaW/C80g==}
     engines: {node: '>=18'}
 
+  three@0.188.0:
+    resolution: {integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==}
+
   tr46@0.0.3:
     resolution: {integrity: sha512-N3WMsuqV66lT30CrXNbEjx4GEwlow3v6rr4mCcv6prnfwhS01rkgyFdjPNBYd9br7LpXV1+Emh01fHnq2Gdgrw==}
 
@@ -1162,6 +1168,8 @@ snapshots:
       '@img/sharp-win32-x64': 0.35.5
 
   supports-color@10.2.2: {}
+
+  three@0.188.0: {}
 
   tr46@0.0.3: {}
 

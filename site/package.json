@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --env staging",
+    "build": "node build.mjs",
     "test": "node --test test/pages.test.mjs",
     "deploy:staging": "node scripts/deploy-staging.mjs"
   },
   "devDependencies": {
+    "three": "0.188.0",
     "wrangler": "^4.154.0"
   },
   "packageManager": "pnpm@11.10.0"
