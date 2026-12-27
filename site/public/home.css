@@ -1587,7 +1587,7 @@ button.pill {
 }
 
 .install::backdrop {
-  background: radial-gradient(90% 80% at 50% 45%, rgba(3, 6, 22, 0.8), rgba(0, 0, 0, 0.93));
+  background: radial-gradient(90% 80% at 50% 45%, rgba(3, 6, 22, 0.88), rgba(0, 0, 0, 0.95));
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   animation: dim 0.35s;
