@@ -30,7 +30,8 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "30"
 
 jobs:
-  # The lint job's clippy build and the rust job's test build, on their OSes, but not macOS's clippy.
+  # The lint job's clippy build and the rust job's test build, on their OSes. macOS's clippy runs on
+  # Linux and has no cache (PLX-1930).
   test:
     strategy:
       fail-fast: false
@@ -78,40 +79,6 @@ jobs:
         run: |
           [ "$RUNNER_OS" = macOS ] || cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-run
-
-  # The lint job's clippy build for macOS, which it makes on Linux (PLX-1930).
-  clippy-macos:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CARGO_TERM_COLOR: always
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Never saved from here: macOS's library, added below, would make it bigger for every Linux job.
-      - name: Restore Rust toolchain
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains/*
-            !~/.rustup/toolchains/stable-*
-          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
-
-      - name: Install Rust toolchain and macOS's standard library
-        run: |
-          rustup toolchain install --no-self-update
-          rustup target add aarch64-apple-darwin
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
-        with:
-          shared-key: clippy-aarch64-apple-darwin
-
-      - name: Build for macOS's clippy
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: scripts/ci/check-rust lint aarch64-apple-darwin
 
   # The key ci.yml looks for this commit's plxd by (PLX-1818). On Linux, since the script needs yq
   # and the Windows image has none.

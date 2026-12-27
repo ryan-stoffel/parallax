@@ -181,10 +181,12 @@ jobs:
         if: matrix.target
         run: rustup target add ${{ matrix.target }}
 
-      # The rust job's cache, which holds clippy's build of the dependencies too, or macOS's own.
+      # The rust job's cache, which holds clippy's build of the dependencies too. macOS's clippy goes
+      # without: a cache of its own would save about 15 s, in a job that never ends last (PLX-1930).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !matrix.target }}
         with:
-          shared-key: ${{ matrix.target && format('clippy-{0}', matrix.target) || format('test-{0}-{1}', runner.os, runner.arch) }}
+          shared-key: test-${{ runner.os }}-${{ runner.arch }}
           save-if: false
 
       - name: Lint and type-check
