@@ -1,7 +1,7 @@
 //! An orchestrator's inbox (PLX-401, decision 0043), behind the `inbox` capability: what its
 //! children did while the user was away, built from the events plxd handles. `inbox/list` lists it,
-//! `inbox/seen` marks items read, and each new item appends `inbox.added` to the orchestrator's
-//! events.
+//! `inbox/seen` marks items read, and the orchestrator's events get `inbox.added` for each new item
+//! and `inbox.seen` for those marked.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,8 @@ pub struct InboxItem {
     pub text: String,
     /// When plxd added it, in RFC 3339 UTC.
     pub created_at: Timestamp,
-    /// When a client first marked it seen with `inbox/seen` (0033's read model). Absent if never.
+    /// When it was first marked seen (0033's read model), by a client with `inbox/seen` or by plxd
+    /// once its landing was approved or sent back. Absent if never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seen_at: Option<Timestamp>,

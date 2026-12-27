@@ -209,7 +209,9 @@ pub(crate) fn initialize(
 /// plxd never fills.
 /// `threadTools` (PLX-373, 0041): `agent/send`'s and `agent/cancel`'s `from`, `turnStarted`'s
 /// `from` and the `interrupted` item, and `pr/link` and `pr/unlink`, which a thread's Parallax
-/// tools use. `inbox` (PLX-401, 0043): `inbox/list`, `inbox/seen`, and `inbox.added`. `landing`
+/// tools use. `inbox` (PLX-401, 0043): `inbox/list`, `inbox/seen`, `inbox.added`, and `inbox.seen`.
+/// `landList` (PLX-1956): `land/list`, and `land/approve` and `land/sendBack` marking the inbox item
+/// that asked seen, so a client offers them only with it. `landing`
 /// (PLX-410, 0045): `land/queue`, `land/approve`, `land/sendBack`, and `autoLand` on `Orchestrator`
 /// and `orchestrator/update`, which an older plxd would silently ignore. `checks` (PLX-411, 0045):
 /// `checks` and `proposedChecks` on `Orchestrator` and `orchestrator/update`, which an older plxd
@@ -394,6 +396,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "inbox",
     "integrationBranch",
     "issues",
+    "landList",
     "landing",
     "memory",
     "modelMentions",

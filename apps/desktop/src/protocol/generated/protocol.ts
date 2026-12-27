@@ -982,6 +982,11 @@ export type ParallaxRequests = {
 	 */
 	"land/sendBack": { params: LandSendBackParams, result: LandResult },
 	/**
+	 * `land/list`: an orchestrator's children in its landing queue, and those that landed
+	 * (PLX-1956). Gated on the `landList` capability.
+	 */
+	"land/list": { params: LandListParams, result: LandListResult },
+	/**
 	 * `agent/wait`: waits until any or all of up to 50 runs are idle, or for at most 60 s,
 	 * without polling (PLX-451). Gated on the `agentWait` capability.
 	 */
@@ -1481,6 +1486,7 @@ export const REQUEST_METHODS = [
 	"land/queue",
 	"land/approve",
 	"land/sendBack",
+	"land/list",
 	"agent/wait",
 	"orchestrator/fromThreads",
 	"cursor/signIn",
@@ -4357,7 +4363,11 @@ export type ParallaxEvent = { "kind": "orchestrator.created",
 	/**
 	 * The new item.
 	 */
-	item: InboxItem, } | { "kind": "agent.background",
+	item: InboxItem, } | { "kind": "inbox.seen",
+	/**
+	 * The items as they now stand, oldest first.
+	 */
+	items: Array<InboxItem>, } | { "kind": "agent.background",
 	/**
 	 * The run's id.
 	 */
@@ -5160,7 +5170,8 @@ export type InboxItem = {
 	 */
 	createdAt: string,
 	/**
-	 * When a client first marked it seen with `inbox/seen` (0033's read model). Absent if never.
+	 * When it was first marked seen (0033's read model), by a client with `inbox/seen` or by plxd
+	 * once its landing was approved or sent back. Absent if never.
 	 */
 	seenAt?: string,
 };
@@ -11332,8 +11343,8 @@ export type Landing = {
 export type LandingStatus = "waiting" | "queued" | "sentBack" | "landed" | "needsYou";
 
 /**
- * Params of `land/approve`: lands a child waiting for approval, in its turn. Fails with
- * `landRefused` unless it is `waiting`.
+ * Params of `land/approve`: lands a child waiting for approval, in its turn, and marks the inbox
+ * item asking for the approval seen. Fails with `landRefused` unless it is `waiting`.
  */
 export type LandApproveParams = {
 	/**
@@ -11344,8 +11355,8 @@ export type LandApproveParams = {
 
 /**
  * Params of `land/sendBack`: sends a child waiting for approval a message from the user instead
- * of landing it. plxd queues it again, waiting for approval, when that turn ends. Fails with
- * `landRefused` unless it is `waiting`.
+ * of landing it, and marks the inbox item asking for the approval seen. plxd queues it again,
+ * waiting for approval, when that turn ends. Fails with `landRefused` unless it is `waiting`.
  */
 export type LandSendBackParams = {
 	/**
@@ -11356,6 +11367,27 @@ export type LandSendBackParams = {
 	 * What the child should change, sent as the user's message.
 	 */
 	text: string,
+};
+
+/**
+ * Params of `land/list` (PLX-1956): the children of an orchestrator that were ever queued to land,
+ * behind the `landList` capability. Fails with `orchestratorNotFound`.
+ */
+export type LandListParams = {
+	/**
+	 * The orchestrator.
+	 */
+	orchestrator: ScopeId,
+};
+
+/**
+ * Result of `land/list`.
+ */
+export type LandListResult = {
+	/**
+	 * Each child's landing as it stands, the one queued first ahead.
+	 */
+	landings: Array<Landing>,
 };
 
 /**

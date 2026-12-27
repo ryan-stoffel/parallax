@@ -1,0 +1,6 @@
+[
+  { "init": { "sessionId": "e2e-landing", "model": "fake-model" } },
+  { "writeFile": { "path": "notes.txt", "content": "Notes from the agent.\n" } },
+  { "emit": { "kind": "text", "text": "The notes are written." } },
+  { "endTurn": {} }
+]

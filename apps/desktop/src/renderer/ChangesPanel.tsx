@@ -9,8 +9,11 @@ import { ChangesDiff } from "./ChangesDiff";
 import { useProviders } from "./providers";
 import { ConfirmDialog, EmptyState, Picker } from "./ui";
 
-/** Open the Changes view, on `runId`'s turn `turn` if given, scrolled to the file at `path`. */
-export type ChangesRequest = { runId?: string; turn?: number; path?: string };
+/**
+ * Open the Changes view, on `runId`'s turn `turn` if given, scrolled to the file at `path`, or with
+ * `branch` on all its branch changes, as for work that waits to land.
+ */
+export type ChangesRequest = { runId?: string; turn?: number; path?: string; branch?: boolean };
 
 /** A diff as plxd sent it, or why it couldn't. */
 type Shown = { diff: string; truncated?: boolean } | { error: string };
@@ -23,6 +26,8 @@ const ready = (r: ThreadRun) => r.checkpoint?.status === "ready";
 
 /** What the view shows: a turn by ordinal, every turn, or what git says of the thread's branch. */
 type Scope = number | "all" | "branch" | "uncommitted" | `commit:${string}`;
+
+const asksFor = ({ turn, branch }: ChangesRequest): Scope => turn ?? (branch ? "branch" : "all");
 
 /** Why Claude can't go back to the end of turn `r`, in plxd's words, or nothing when it can. */
 const cursorRefusal = (r: ThreadRun, sessionId: string | undefined) =>
@@ -49,7 +54,8 @@ const cursorRefusal = (r: ThreadRun, sessionId: string | undefined) =>
  * `sessionId` is the thread's provider session: Claude goes back only to a turn that recorded
  * where it ended (`cursor`) in that session, as plxd checks. A new `request` for this thread shows
  * its turn, scrolled to its file, as a turn's changes card asks, and `onRequestShown` then clears
- * it, so the panel mounting again starts from every turn.
+ * it, so the panel mounting again starts from every turn. Without `onCompose`, as for an
+ * orchestrator's child, whose branch waits to land, there is no Edit from here.
  */
 export function ChangesPanel({
   hostId,
@@ -77,7 +83,7 @@ export function ChangesPanel({
   unavailable?: string;
   /** Whether plxd has `git/reviewCommits` and `git/reviewDiff`. */
   reviewScopes?: boolean;
-  onCompose: (text: string) => void;
+  onCompose?: (text: string) => void;
 }) {
   const providers = useProviders(hostId);
   const backendKind =
@@ -86,12 +92,12 @@ export function ChangesPanel({
   const [runs, setRuns] = useState<ThreadRun[] | { error: string }>();
   // The turn shown by its ordinal, every turn, or a git scope.
   const mine = request?.runId === runId ? request : undefined;
-  const [shownTurn, setShownTurn] = useState<Scope>(mine?.turn ?? "all");
+  const [shownTurn, setShownTurn] = useState<Scope>(mine ? asksFor(mine) : "all");
   const [review, setReview] = useState<ReviewCommitsResult>();
   const [asked, setAsked] = useState(mine);
   if (mine && mine !== asked) {
     setAsked(mine);
-    if (mine.turn !== undefined) setShownTurn(mine.turn);
+    if (mine.turn !== undefined || mine.branch) setShownTurn(asksFor(mine));
   }
   // Once shown, the request is done, so the panel opening again starts from every turn.
   useEffect(() => {
@@ -211,7 +217,7 @@ export function ChangesPanel({
 
   // Edit from here goes back to the turn before this one, or the thread's start.
   const editFromHere = async (restoreFiles: boolean) => {
-    if (!turn || refusal || reverting) return;
+    if (!turn || !onCompose || refusal || reverting) return;
     const before = previous?.ordinal ?? 0;
     setReverting(true);
     setRevertError(undefined);
@@ -256,7 +262,7 @@ export function ChangesPanel({
             panelClassName="max-w-96 min-w-60"
           />
         </span>
-        {turn && (
+        {turn && onCompose && (
           <button
             type="button"
             disabled={!!refusal || reverting}

@@ -323,6 +323,7 @@ fn level(method: RequestName) -> Level {
         | M::LandQueue
         | M::LandApprove
         | M::LandSendBack
+        | M::LandList
         | M::CursorSignIn
         | M::CursorSignInCancel
         | M::CursorSignOut
