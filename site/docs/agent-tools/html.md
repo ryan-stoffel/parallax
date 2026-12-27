@@ -23,13 +23,14 @@ If you want a file that you can keep or send, ask for an HTML file instead. The 
 - It takes the app's colors and fonts, and changes with them when you switch theme.
 - It's as wide as the conversation, and as high as its content. An agent can set a lower height, and the rest then scrolls.
 - Links open in your computer's default browser, not in the page.
-- Scripts run, so buttons and sorting work. A form can't send its data to a web site.
+- Scripts run, so buttons and sorting work.
+- A form can't send its data to a web site by itself. A script in the page can, to any `https` address, so don't type anything private into a page you don't trust.
 
 ## What a page can and can't reach
 
 | | |
 | --- | --- |
-| Scripts, styles, pictures, and data from the web | Load from `https` addresses only. The site they come from can see the request |
+| Scripts, styles, pictures, and data from the web | Only `https` addresses, in both directions. The site can see the request and whatever the page sends with it |
 | Pictures from the computer | The agent's copy is built into the page when it's shown |
 | Other files on the computer | Not reachable |
 | The app, your other threads, your sign-ins | Not reachable. The page runs in a frame that is cut off from the app |

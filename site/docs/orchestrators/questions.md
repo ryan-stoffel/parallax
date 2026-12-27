@@ -4,7 +4,7 @@ description: How subagents ask questions, which ones the orchestrator answers fo
 sources: [daemon/src/methods/question.rs, daemon/src/mcp/question.rs, daemon/src/agents/orchestrator.md, apps/desktop/src/renderer/OrchestratorPermission.tsx, apps/desktop/src/renderer/OrchestratorHome.tsx]
 ---
 
-A subagent that isn't sure of something asks a question and keeps working. It says which answer it's assuming and goes on with that, so it never sits waiting for you. Autonomy decides who answers: you, or the orchestrator on your behalf.
+A subagent that isn't sure of something asks a question and keeps working. It says which answer it's assuming and goes on with that, so it doesn't have to wait for you. Autonomy decides who answers: you, or the orchestrator on your behalf.
 
 ## Autonomy
 

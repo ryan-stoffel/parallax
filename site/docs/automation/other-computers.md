@@ -27,14 +27,15 @@ You need:
 
 Turning it on also turns on pairing for that computer. Turning it off closes the access at once.
 
-If the switch can't be used, the line under it says why:
+A line under the switch says what's missing:
 
 | Message | What to do |
 | --- | --- |
 | Needs updating | Update Parallax on that computer |
 | Added with Allow, so agents can't work with it yet | This computer was added by pressing Allow instead of with a setup code. Add it again with a setup code |
-| Needs Parallax Connect | Set up Parallax Connect there |
-| Connecting… | Wait until it's connected, or wake it up |
+| Needs Parallax Connect | The switch is on, but the computer isn't using Parallax Connect. Set it up there |
+
+The switch also can't be used while the app isn't connected to that computer. Nothing shows under it then. The computer's card above it gives the state.
 
 ## Ask for it
 

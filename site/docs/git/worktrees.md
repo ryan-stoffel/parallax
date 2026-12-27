@@ -41,9 +41,11 @@ The setting belongs to each computer and applies to new threads.
 
 | Setting | Where | What it does |
 | --- | --- | --- |
-| **Start from** | **Settings > Worktrees** | **Default branch** takes `origin/develop` or `origin/main`, or else the local one. **Current branch** takes whatever your checkout has out. |
-| **Base branch** | **Settings > Projects**, for one repository | Always starts from the branch you name there. |
+| **Start from** | **Settings > Worktrees** | **Default branch** takes the first of these that exists: `origin/develop`, `develop`, `origin/main`, `main`. With none of them, it takes the branch your checkout has out. **Current branch** always takes that one. |
+| **Base branch** | **Settings > Projects**, for one repository | Starts from the branch you name there, as long as the repository has it. |
 | The branch button | Under the message box of a new thread | Applies to that thread only. |
+
+If your repository's default branch has another name, such as `master`, set **Base branch** in **Settings > Projects**.
 
 > [!NOTE]
 > A new thread starts from the branch as your computer last fetched it. Parallax doesn't fetch first. If your teammates merged something you need, run `git fetch` in the repository before you start.
@@ -56,7 +58,7 @@ The branch is an ordinary one in your repository, so `git log parallax/fix-login
 
 ## Clean up worktrees
 
-Worktrees take up disk space, mostly for packages and build output. Parallax looks for ones it can delete on its own. The rules are under **Cleanup** in **Settings > Worktrees**.
+Worktrees take up disk space, mostly for packages and build output. Parallax looks for ones it can delete on its own. The rules are under **Cleanup** in **Settings > Worktrees**. They don't cover an orchestrator's [subagents](/docs/orchestrators/subagents#clean-up), whose worktrees stay until you delete the orchestrator.
 
 | Setting | Default | What goes | What stays |
 | --- | --- | --- | --- |
@@ -66,17 +68,21 @@ Worktrees take up disk space, mostly for packages and build output. Parallax loo
 | **Delete archived worktrees** | Off | The worktree of a thread that was archived that long ago, or at the next cleanup | The thread and the branch |
 | **Delete unchanged worktrees**, under **Advanced** | Off | A worktree with no commits beyond the default branch, once its thread was idle for an hour | The thread and the branch |
 
-If a worktree is gone and you send its thread a message, Parallax makes the worktree again at the same place and carries on. Files that were never committed don't come back.
+If a worktree is gone and you send its thread a message, Parallax makes the worktree again at the same place and carries on. It's a bare checkout:
+
+- Files that were never committed don't come back. That includes installed packages and a copied `.env`.
+- The [setup script](/docs/git/setup-scripts) doesn't run again. Run its command in the thread's terminal if the agent needs it.
+- If the thread's branch is gone too, as after a merge, the new one starts from the remote's default branch.
 
 ### After a merge
 
-When all of a thread's pull requests are merged or closed, and at least one is merged, Parallax archives the thread, unless you've sent it a message since the merge. This happens even with **Delete merged worktrees** off. Then the worktree goes, but only if everything in it is on GitHub: no uncommitted changes, and no commits that the merge or `origin` doesn't have.
+When all of a thread's pull requests are merged or closed, and at least one is merged, Parallax archives the thread, unless you've sent it a message since the merge. This happens even with **Delete merged worktrees** off. Archiving closes the thread's terminals and browser tabs, so a dev server running there stops. Then the worktree goes, but only if everything in it is on GitHub: no uncommitted changes, and no commits that the merge or `origin` doesn't have.
 
 Parallax checks for merges about once a minute, and right after you merge in the app. The other rules run about every 15 minutes.
 
 ### What's never deleted
 
-The rules leave a worktree alone while its agent is working or waiting for you, while its thread has a terminal open, or while another thread works in it. The local checkout is never deleted.
+The rules leave a worktree alone while its agent is working or waiting for you, or while another thread works in it. The rules for inactive, archived, and unchanged worktrees also leave one alone while its thread has a terminal open. An open terminal doesn't protect the worktree of a merged thread. The local checkout is never deleted.
 
 **Keep worktrees with**, under **Advanced**, decides what else counts:
 

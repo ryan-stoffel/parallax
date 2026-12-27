@@ -31,7 +31,7 @@ Shown only for an orchestrator with a repository.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| **Base branch** | The default branch | What the integration branch is cut from and kept up to date with |
+| **Base branch** | The remote's default branch | Which branch is merged into the integration branch. Changing it doesn't move an integration branch, which is cut when you create the orchestrator |
 | **Integration branch** | `parallax/<name>` | Where work lands. You can't change it |
 | **Land automatically** | Off | Work lands without waiting for your approval. See [Approval](/docs/orchestrators/landing#approval) |
 
@@ -63,7 +63,7 @@ Shown only for an orchestrator with a repository.
 | All shared files, without history | 20 MiB |
 | History and old versions | 2 GiB |
 | A board item | 2 KiB of text, 20 threads, 20 files |
-| What a fresh session starts from | 24 KiB, with your last 10 messages |
+| What a fresh session starts from | 24 KiB, with up to 10 of your last messages |
 | Repositories | One for each orchestrator |
 
 Your computer's memory and your plan's usage limits are often reached before these. See [How many run at once](/docs/orchestrators/subagents#how-many-run-at-once).

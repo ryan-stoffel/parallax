@@ -10,9 +10,9 @@ Landing takes a subagent's finished branch and adds it to the orchestrator's int
 
 Each orchestrator with a repository has one integration branch, named `parallax/` followed by the orchestrator's name in lowercase with hyphens. An orchestrator called "Billing revamp" gets `parallax/billing-revamp`. If that branch exists already, a short code is added to the end.
 
-It's cut from the **base branch** when you create the orchestrator. The base branch is your remote's default branch, unless you choose another in the branch menu under the composer or in **Settings > Orchestrators**. It must be a branch, local or remote. A tag or a commit isn't accepted.
+Parallax cuts it from your remote's default branch when you create the orchestrator. The form has no field for another one.
 
-Changing the base branch later doesn't move an integration branch that's already cut. It changes which branch Parallax merges in from then on.
+You can change the **base branch** later, in the branch menu under the composer or in **Settings > Orchestrators**. That doesn't move the integration branch. It changes which branch is merged in from then on. The base must be a branch, local or remote. A tag or a commit isn't accepted.
 
 New subagents start from the integration branch's latest commit, so they build on what has landed.
 
@@ -39,7 +39,7 @@ To turn automatic landing on:
 
 Parallax lands one subagent at a time, oldest first:
 
-1. It fetches the base branch. If the base has moved, it merges it into the integration branch first. If the fetch fails or takes more than two minutes, it uses what it fetched last.
+1. If the base is a remote branch, such as `origin/main`, it fetches it. If the fetch fails or takes more than two minutes, it uses what it fetched last. A local base branch is used as it is. If the base has moved, Parallax merges it into the integration branch first.
 2. It merges the subagent's branch as a single commit, titled with the first line of its task.
 3. It runs your [checks](#checks), if you set any.
 4. If they pass, the integration branch moves to the new commit, and the orchestrator and you are told.
@@ -71,7 +71,7 @@ A fresh worktree has no installed dependencies, so include the install step if y
 
 | Problem | First time | Second time |
 | --- | --- | --- |
-| It conflicts with what landed before it | Parallax starts the merge in the subagent's worktree and asks it to resolve the conflict. It's queued again when it's done | It goes to **Needs you** |
+| It conflicts with what landed before it | Parallax starts the merge in the subagent's worktree and asks it to resolve the conflict. It's queued again when it's done. If the subagent is working at that moment, it goes to **Needs you** instead | It goes to **Needs you** |
 | The checks fail | The work comes off the integration branch, and the subagent gets the end of the output to fix. It's queued again when it's done | It goes to **Needs you** |
 | The resolution leaves conflict markers in a file | It goes to **Needs you** | |
 | The base branch conflicts with the integration branch, or fails the checks | It goes to **Needs you**, and the subagent's work still lands without the new base | |

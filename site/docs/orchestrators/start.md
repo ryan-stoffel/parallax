@@ -32,7 +32,8 @@ In the picker, type to search. Every word you type must appear in the repository
 | --- | --- |
 | <kbd>Tab</kbd> | Switch between **Thread** and **Orchestrator** |
 | <kbd>Up</kbd>, <kbd>Down</kbd> | Move through the list |
-| <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd>, <kbd>Page Down</kbd> | Move further at once |
+| <kbd>Page Up</kbd>, <kbd>Page Down</kbd> | Move further at once |
+| <kbd>Home</kbd>, <kbd>End</kbd> | Go to the first or last row, while the search box is empty |
 | <kbd>Enter</kbd> | Pick the highlighted row |
 | <kbd>Cmd</kbd> or <kbd>Ctrl</kbd> with <kbd>1</kbd> to <kbd>9</kbd> | Pick one of the first nine rows |
 | <kbd>Esc</kbd> | Close the picker |
@@ -55,7 +56,7 @@ Don't add a new dependency for either.
 
 That's two tasks, so it starts two subagents. You can also ask for agents directly, such as "start two subagents on Claude Code and one on Codex", and it starts those.
 
-The branch menu under the composer sets the base branch: the branch its work starts from. Set it before the first task lands. See [Landing work](/docs/orchestrators/landing#the-integration-branch).
+Parallax cuts the integration branch, where the work comes together, from your remote's default branch when you create the orchestrator. The branch menu under the composer changes the base branch. That doesn't move the integration branch. It changes which branch is merged in from then on. See [Landing work](/docs/orchestrators/landing#the-integration-branch).
 
 ### Tell it how to work
 

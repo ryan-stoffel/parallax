@@ -40,7 +40,7 @@ Every agent in an orchestrator runs in one of two modes, Auto or Full access. A 
 | Ollama Cloud, OpenRouter, local models | No | Yes |
 | Any other agent you added over ACP | No | Yes |
 
-If the orchestrator asks for a provider that lacks the mode, the start is refused with a message such as "OpenCode has no Auto. Set the orchestrator to Bypass to use it." Bypass is the internal name for full access.
+If the orchestrator asks for a provider that lacks the mode, the start is refused with a message such as "OpenCode has no Auto. Set the orchestrator to Bypass to use it." Bypass means full access here.
 
 ## API keys
 

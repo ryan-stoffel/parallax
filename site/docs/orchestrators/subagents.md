@@ -23,7 +23,7 @@ These are instructions to a model, not limits Parallax enforces. If it splits wo
 - The orchestrator's [brief](/docs/orchestrators/memory#the-brief) and an index of its [memory](/docs/orchestrators/memory).
 - A new worktree, on a new branch, cut from the latest commit on the [integration branch](/docs/orchestrators/landing).
 
-It doesn't see your chat with the orchestrator, the other subagents, or changes you haven't committed. If your repository needs dependencies installed in a new worktree, add a [setup script](/docs/git/setup-scripts).
+It doesn't see your chat with the orchestrator, the other subagents, or changes you haven't committed. If your repository needs dependencies installed in a new worktree, add a [setup script](/docs/git/setup-scripts). It doesn't run for a subagent that first has to wait for a free slot or a usage limit, so tell the orchestrator to put the install step in each task too.
 
 A subagent always runs in the orchestrator's [permission mode](/docs/orchestrators/permissions), whatever the orchestrator asks for.
 
@@ -67,4 +67,4 @@ A subagent also waits when its provider's usage limit is reached. See [When a li
 
 ## Clean up
 
-A subagent's worktree and branch stay after it finishes, so you can go back to it. They're removed with the orchestrator when you [delete it](/docs/orchestrators/stop-and-recover#delete-an-orchestrator), and by any [worktree cleanup rules](/docs/git/worktrees#clean-up-worktrees) you've turned on.
+A subagent's worktree and branch stay after it finishes, so you can go back to it. They're removed with the orchestrator when you [delete it](/docs/orchestrators/stop-and-recover#delete-an-orchestrator), and not before. The [cleanup rules](/docs/git/worktrees#clean-up-worktrees) in **Settings > Worktrees** don't apply to subagents, so an orchestrator that runs for months can use a lot of disk space.

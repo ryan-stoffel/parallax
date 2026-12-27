@@ -72,4 +72,9 @@ A Project belongs to the computer you made it on. If you add a thread from anoth
 
 ## Delete a Project
 
-Choose **Delete…** in its menu. The Project goes for good, with its instructions, its files, and the threads started in it. Threads you added from elsewhere aren't deleted. They go back to being ordinary threads.
+Choose **Delete…** in its menu.
+
+> [!WARNING]
+> This deletes the Project's instructions, the files you added, the threads started in it, and the Project's own folder with everything agents wrote there. Copy out anything you want to keep first. This can't be undone.
+
+Threads you added from elsewhere aren't deleted. They go back to being ordinary threads.

@@ -62,4 +62,6 @@ An orchestrator keeps a board of its work, and it shares files such as `plan.md`
 
 ## Permission
 
-None of this asks you first. The limit is that a thread can't start or fork one with more freedom than it has itself.
+With Claude Code and Codex, none of this asks you first. For other providers, see [What asks you first](/docs/agent-tools#what-asks-you-first).
+
+A thread can't start or fork one with more freedom than it has itself. It can send a message to a thread that already has more, and that thread then acts with its own access.

@@ -18,7 +18,7 @@ The agent takes the picture with one of its [tools](/docs/agent-tools), uploads 
 
 Parallax commits each file to a branch of the repository named `pr-media`. It makes that branch from the default branch the first time. The branch is never merged, so the files don't get into your code. They do count toward the repository's size.
 
-Links point to one exact commit, so they keep working when more files are added. If someone deletes the `pr-media` branch, the pictures in older pull requests can stop loading.
+Links point to one exact commit, so they keep working when more files are added. If someone deletes the `pr-media` branch, the pictures in older pull requests can stop loading. Don't delete it.
 
 > [!WARNING]
 > Anyone who can read the repository can see these files. In a public repository, that's everyone. Tell your agent not to upload pictures with private data.
@@ -33,4 +33,4 @@ Links point to one exact commit, so they keep working when more files are added.
 | Videos in a description | They show as a link, not as a player |
 | Private repositories | GitHub doesn't display the pictures, because the links carry no sign-in |
 
-Your GitHub account must be allowed to push to the repository. The same file isn't uploaded twice.
+Your GitHub account must be allowed to push to the repository. The same file isn't uploaded twice: Parallax remembers the link and gives it out again. After the `pr-media` branch was deleted, that link can be broken. A picture that differs, such as a new screenshot, gets a new link.

@@ -4,7 +4,7 @@ description: All limits on schedules, webhooks, watches, and delegation in one p
 sources: [daemon/src/schedules.rs, daemon/src/pr_watch.rs, daemon/src/delegation.rs, daemon/src/mcp/delegation.rs, daemon/src/agents/wake.rs, relay/src/host.ts, daemon/src/secrets.rs]
 ---
 
-These limits are built in, and there's no setting for them. They keep an unattended agent from running forever or using up a shared allowance.
+These limits are built in, and there's no setting for them. They slow an unattended agent down, but they don't cap what it costs. A schedule that runs too often can still use up your plan. See [When the last run is still working](/docs/automation/schedules#when-the-last-run-is-still-working).
 
 ## Schedules and webhooks
 
@@ -15,7 +15,7 @@ These limits are built in, and there's no setting for them. They keep an unatten
 | Length of a prompt, also after placeholders are filled in | 64 KiB |
 | Length of a title | 200 bytes |
 | Requests for one webhook | 60 a minute |
-| Webhook deliveries that wait for one task | 20 |
+| Webhook deliveries of one task that Parallax hasn't handed to a thread yet | 20 |
 | Body of a webhook request | 1 MiB |
 
 ## Webhooks through Parallax Connect
@@ -23,6 +23,8 @@ These limits are built in, and there's no setting for them. They keep an unatten
 | Limit | Value |
 | --- | --- |
 | Requests for one computer | 600 a minute |
+| Requests from one sender address to one computer | 120 a minute |
+| Time for a request's body to arrive | 10 seconds |
 | How long a request is held for a computer that's away | 24 hours |
 | Held requests for one webhook | 100 |
 | Held requests for one computer | 1,000, and 50 MiB together |

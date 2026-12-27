@@ -18,6 +18,9 @@ Threads in a repository work with git from the start. Each thread normally gets 
 
 An agent can also look after a pull request by itself while you do something else. See [Pull request watches](/docs/automation/pull-request-watches).
 
+> [!WARNING]
+> Issues, review comments, and check logs can hold text by other people that tries to give an agent orders. Take care when you hand them to an agent with [full access](/docs/threads/access).
+
 ## What works with which service
 
 | Service | What Parallax can do |
@@ -39,7 +42,7 @@ Git and the GitHub CLI run on the computer that runs the thread, as your user, w
 | --- | --- |
 | [Connect GitHub](/docs/git/github) | Installing the GitHub CLI, signing in, and pull request settings |
 | [Worktrees and branches](/docs/git/worktrees) | Where threads work, how branches are named, and cleaning up |
-| [Setup scripts](/docs/git/setup-scripts) | Commands that prepare each new worktree |
+| [Setup scripts](/docs/git/setup-scripts) | Commands that prepare new worktrees |
 | [Repository actions](/docs/git/actions) | Buttons for the commands you run often |
 | [Commit and push](/docs/git/commit-and-push) | Automatic commits, and the git buttons |
 | [Pull requests](/docs/git/pull-requests) | Opening, linking, and reading them |

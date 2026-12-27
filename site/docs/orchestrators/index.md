@@ -32,11 +32,11 @@ An ordinary thread can also start other threads, without being an orchestrator. 
 
 It asks you first when your request is ambiguous, when a choice changes what users see, or before a new dependency or a breaking change. For anything else it picks a default and says which one.
 
-It opens or merges a pull request only when you ask it to.
+It's told to open or merge a pull request only when you ask. This and the points above are instructions that the model follows, not limits that Parallax enforces.
 
 ## What it can't do
 
-- It never edits files, not even for a one-line fix. Every change is a subagent's.
+- It's told not to edit files, not even for a one-line fix. Every change should be a subagent's.
 - It works in a checkout of its own, at the tip of its integration branch. It doesn't see changes you haven't committed.
 - It has one repository. For work across two repositories, use two orchestrators.
 - Its subagents run on the same computer as the orchestrator. Work it sends to another computer runs there as an ordinary thread and doesn't land on the integration branch. See [Several computers](/docs/orchestrators/computers).

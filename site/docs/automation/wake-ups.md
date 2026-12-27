@@ -18,6 +18,7 @@ A thread's turn ends, and later something happens that the agent should know abo
 | A scheduled task or webhook runs | The thread it belongs to, or a new one | No |
 | A usage limit resets | The thread that hit it | **Resume after a usage limit**, off by default. Always on for orchestrators' threads |
 | Parallax starts again after it was cut off | Threads that were working | **Continue threads after restarts**, off by default. Orchestrators always go on |
+| Something other than Parallax kills the agent's program while it works, on macOS or Linux | The same thread, once. If it's killed again before a turn finishes, it stays stopped | No |
 | A command that the agent left in the background ends | The same thread | No. This depends on the provider |
 
 You find the two settings in **Settings > Threads**. See [Settings](/docs/settings).

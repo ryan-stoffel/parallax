@@ -39,7 +39,14 @@ Orchestrators and the threads they start have a few more, for the plan, the boar
 
 ## What asks you first
 
-Parallax's tools mostly run without a permission request, also in a thread that asks before each command. On Claude Code and Codex, Parallax tells the program to allow all of them. The other programs decide for themselves whether to ask.
+Parallax's tools mostly run without a permission request, also in a thread that asks before each command. It depends on the program that runs the agent:
+
+| Program | Parallax's tools |
+| --- | --- |
+| Claude Code and Codex | Run without asking. Parallax tells the program to allow all of them |
+| OpenCode | Follow OpenCode's own permission settings. Parallax sets rules for commands and edits by access level, but none for these tools |
+| Agents connected over ACP | Run without asking with full access. Otherwise the agent's program decides whether to ask. Parallax approves a request by itself when the program identifies it as one of the [thread tools](/docs/agent-tools/mcp-reference#threads). The rest are shown to you to answer |
+| Cursor | Cursor's own program decides |
 
 These are the exceptions, where something always stops and waits for you:
 
@@ -51,7 +58,7 @@ These are the exceptions, where something always stops and waits for you:
 
 Two rules limit the rest:
 
-- A thread that an agent starts never gets more freedom than the thread that started it.
+- A thread that an agent starts or forks can't have more freedom than the agent's own thread. An agent can still send a message to an existing thread that has more.
 - Commands stay commands. When an agent drives a simulator with `xcrun` or installs a package, that goes through the thread's normal [access level](/docs/threads/access).
 
 > [!NOTE]
@@ -70,7 +77,7 @@ There's no switch for the tools as a whole, or for one tool. **Settings > Device
 | Computer use | Turn off Accessibility for `plxd` in the Mac's settings, or answer **Deny**. See [Computer use](/docs/agent-tools/computer-use#turn-it-off). |
 | Simulators and emulators | Without Xcode and the Android SDK there's nothing to open |
 | Saved secrets | Delete them in **Settings > Secrets** |
-| Browser | Choose **Take over** to stop an agent in a tab |
+| Browser | Choose **Take over** to stop an agent from acting in a tab. It can still read the page |
 | Anything else | Say so in your message, or in the instructions file your agent reads, such as `AGENTS.md` or `CLAUDE.md` |
 
 An instruction is a request, not a lock. An agent can miss it.

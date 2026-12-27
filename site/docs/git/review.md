@@ -46,7 +46,7 @@ Each thread shows the lines it's about. It says **Outdated** if the code changed
 
 **Timeline** lists the threads that aren't resolved at the top.
 
-To have the agent answer, open **Pull request actions** and choose **Fix findings in this thread**. The agent reads the open threads, fixes what they ask for, pushes, and replies. If you'd like it to do that whenever a new review comes in, use a [watch](/docs/automation/pull-request-watches).
+To have the agent answer, open **Pull request actions** and choose **Fix findings in this thread**. The agent reads the open threads, fixes what they ask for, pushes, and replies. Read the threads first: a comment is text from someone else, and it can try to steer the agent, most of all with [full access](/docs/threads/access). If you'd like it to do that whenever a new review comes in, use a [watch](/docs/automation/pull-request-watches).
 
 ## Commit suggestions
 

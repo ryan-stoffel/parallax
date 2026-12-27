@@ -4,7 +4,7 @@ description: Run a command in each new worktree, for example to install packages
 sources: [daemon/src/setup_scripts.rs, daemon/src/terminals.rs, crates/parallax-protocol/src/scripts.rs, apps/desktop/src/renderer/settings/ScriptSettings.tsx]
 ---
 
-A setup script is a command that runs in each new worktree before or while the agent starts. Use one to install packages, copy a local environment file, or create a database. A new [worktree](/docs/git/worktrees) has only committed files, so most repositories need one.
+A setup script is a command that runs in a new thread's worktree before or while the agent starts. Use one to install packages, copy a local environment file, or create a database. A new [worktree](/docs/git/worktrees) has only committed files, so most repositories need one. Some worktrees don't get the script. See [Which worktrees run it](#which-worktrees-run-it).
 
 ## Add a script
 
@@ -21,13 +21,27 @@ A repository's scripts are stored on each computer, not in the app. If a reposit
 
 | Option | What it does |
 | --- | --- |
-| **On a new worktree** | Runs the script in each new worktree of the repository. This includes the worktrees of an orchestrator's subagents. |
+| **On a new worktree** | Runs the script when a new thread gets its own worktree. See [Which worktrees run it](#which-worktrees-run-it). |
 | **Agent waits for it** | Holds the thread's first message until the script ends. If the script fails, the thread fails and says so. Without it, the agent starts at once and the script runs beside it. |
 | **When a thread settles** | Runs the script when a thread is marked settled, for example to stop a server. It's skipped for a thread that has no worktree of its own. |
 
 Only one script runs for each occasion. If two have **On a new worktree** on, the first one in the list runs. Put several steps in one command, or call a script file in the repository. A repository can have up to 50 scripts.
 
-Scripts don't run for a thread in the **Local checkout**.
+## Which worktrees run it
+
+The script runs once, when Parallax creates the worktree of a thread that starts right away. That's a thread you start, one that an agent or a schedule starts, or an orchestrator's subagent that doesn't have to wait.
+
+It doesn't run for:
+
+| Thread | Why |
+| --- | --- |
+| A fork | It has a new worktree, but no turn starts with it |
+| An orchestrator's subagent that first waits for a free slot or a usage limit | It starts later, without the script |
+| A thread whose worktree was deleted and made again | Only the first one counts |
+| A thread that shares another thread's worktree, such as a delegated task | There's no new worktree |
+| A thread in the **Local checkout** | There's no worktree |
+
+For the first three, open a terminal in the thread and run the command yourself, or tell the agent to run it before it starts. A terminal that you open doesn't have the two variables below, so write the paths out.
 
 ## Where it runs
 
@@ -89,5 +103,5 @@ After you import a script, it's a copy. Changes to `parallax.json` don't change 
 
 - **The agent starts before packages are there.** Turn on **Agent waits for it**.
 - **A command isn't found.** Open a terminal in the thread and run the command there. It's the same shell, so the same thing goes wrong, and you can try fixes.
-- **The thread failed at once.** The script that the agent waits for ended with an error. Open its terminal from the thread, fix the command in Settings, and send the message again.
-- **Parallax restarted while a script ran.** The script counts as interrupted and isn't started again.
+- **The thread failed at once.** The script that the agent waits for ended with an error. Open its terminal from the thread and run the fixed command there. Then send the message again, which doesn't run the script a second time. Fix the command in Settings too, for the next worktree.
+- **Parallax restarted while a script ran.** The script counts as interrupted and isn't started again. Run the command in the thread's terminal.

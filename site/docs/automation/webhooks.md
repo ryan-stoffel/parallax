@@ -23,7 +23,7 @@ A webhook task is a scheduled task with a different trigger, so [Schedules](/doc
 4. Copy the address from the agent's answer, or from **Settings > Schedules**, into the other service.
 
 > [!WARNING]
-> Anyone who has the address can start your agent, unless the webhook is signed. The address holds a random token, so treat it like a password. To replace a leaked one, delete the task and create a new one.
+> Anyone who has the address can start your agent, unless the webhook is signed. The address holds a random token, so treat it like a password. Each request starts a run, which uses your plan or API credit. To replace a leaked address, delete the task and create a new one.
 
 ## Use the request in the prompt
 
@@ -129,11 +129,13 @@ This runs the task for real.
 | 401 | `invalid_signature` | The signature is missing or doesn't match |
 | 404 | `hook_not_found` | The address is wrong, or the task was deleted |
 | 409 | `hook_disabled` | The task is paused, or no longer a webhook |
+| 408 | `request_timeout` | The body took longer than 10 seconds to arrive |
 | 413 | `payload_too_large` or `body_too_large` | The body is over 1 MiB |
 | 429 | `rate_limited` | Too many requests, or too many deliveries waiting |
+| 500 | `internal_error` | Something went wrong on the computer |
 | 503 | `keychain_unavailable` | The computer can't read the signing secret, for example because its keychain is locked |
 | 503 | `webhooks_disabled` | The **Webhooks** switch is off on the computer |
-| 503 | `inbox_full` | Parallax Connect holds as many requests as it can for this computer |
+| 503 | `inbox_full` | Parallax Connect holds as many requests as it can for this webhook or this computer |
 
 A public address accepts `GET`, `POST`, `PUT`, and `PATCH`, and answers 405 to anything else.
 
@@ -141,9 +143,11 @@ The answer arrives before the agent does its work. A sender can't wait for the a
 
 ## When the computer is asleep or offline
 
-Requests to a public address are kept by Parallax Connect for up to 24 hours and delivered in order once the computer is back. Up to 100 requests are kept for one webhook, and 1,000 requests or 50 MiB for one computer.
+Requests to a public address are kept by Parallax Connect for up to 24 hours and delivered in order once the computer is back. A new request that comes in then goes straight to the computer, so it can arrive before the held ones. Up to 100 requests are kept for one webhook, and 1,000 requests or 50 MiB for one computer.
 
-A request that the computer can't take is tried again after 10 seconds, then with longer waits of up to 10 minutes. A request that is delivered again doesn't run the task twice.
+Only a held request is tried again: after 10 seconds, then with longer waits of up to 10 minutes. A request that is delivered again doesn't run the task twice.
+
+If the computer is online and answers with an error, such as 429 or 503, the sender gets that answer and nothing is kept. The sender has to try again.
 
 A signature is checked by your computer, not by Parallax Connect. A held request with a bad signature gets a 202 at first and is dropped later.
 
@@ -155,7 +159,8 @@ Requests to a local address are lost while the computer is off.
 | --- | --- |
 | Requests for one webhook | 60 a minute, badly signed ones included |
 | Requests for one computer through Parallax Connect | 600 a minute |
-| Deliveries that wait for one webhook task | 20 |
+| Requests from one sender address to one computer through Parallax Connect | 120 a minute |
+| Deliveries of one webhook task that Parallax hasn't handed to a thread yet | 20 |
 | Body | 1 MiB |
 | Finished prompt | 64 KiB |
 | Time a request is held while the computer is away | 24 hours |
@@ -166,6 +171,6 @@ Requests to a local address are lost while the computer is off.
 | --- | --- |
 | Settings shows only a path, not an address | Set up Parallax Connect, or turn on **Network access** |
 | Every signed request gets a 401 | Check the header, the encoding, the prefix, and the secret. Some services sign a changed body, or sign more than the body |
-| The agent says the request had no data | The prompt has no placeholder. Ask the agent to add one |
+| The agent says the request had no data | The prompt has no placeholder, so ask the agent to add one. Or an agent ran the task by hand, which sends the prompt with its placeholders unfilled. Send a real request instead |
 | A field is empty | Put `{{request}}` in the prompt for one run and look at what arrives |
 | The agent couldn't make a signed webhook | On Linux, a Secret Service such as GNOME Keyring or KeePassXC must be installed and unlocked. On Windows it isn't possible |

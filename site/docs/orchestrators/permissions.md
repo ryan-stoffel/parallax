@@ -47,4 +47,4 @@ The orchestrator can't approve a request for a subagent. Only you can. The agent
 
 The orchestrator is told never to change files, and runs in a separate checkout that's reset each time it starts. Nothing it writes there is kept. It does run commands, such as `git log` and `git diff`, and in full access Parallax doesn't stop it from running others.
 
-Parallax's own tools, such as starting a subagent or updating the board, never ask for permission. See [Tools for agents](/docs/agent-tools).
+With Claude Code and Codex, Parallax's own tools, such as starting a subagent or updating the board, don't ask for permission. For other providers, see [What asks you first](/docs/agent-tools#what-asks-you-first).

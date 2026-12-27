@@ -53,7 +53,22 @@ thread for each run.
 
 Choose the same thread for work that builds on what came before. Choose fresh threads for work that repeats from zero, because a thread that gets a message every hour fills its context.
 
-If the thread is busy when a run is due, the prompt waits in its queue and is sent after the current turn. Runs of one task never overlap.
+### When the last run is still working
+
+Parallax doesn't check whether the last run is done before it starts the next one.
+
+- **With a fresh thread for each run**, a new thread starts even if the last one is still working.
+- **In one thread or an orchestrator**, runs that come due while it's busy queue up, and each is sent after the one before.
+
+> [!WARNING]
+> An interval that's shorter than the work keeps adding threads or prompts, and each one uses your plan or API credit. There's no setting that limits this.
+
+To keep runs from piling up:
+
+- Choose an interval that's clearly longer than the work, or a time of day.
+- Tell the agent in the prompt to stop at once if an earlier run is still working. Agents can look at the other threads on the computer. Each run still costs a little.
+- For a task that waits for something, have the agent delete the schedule when it's done.
+- Pause the task in **Settings > Schedules** if runs do pile up. That stops new ones. Threads that have started and prompts that are already queued go on, so stop those yourself.
 
 ## What the agent gets
 
@@ -83,7 +98,7 @@ You can:
 - **Run now**, also while it's paused. The next run of an interval then moves to one interval from now. Webhook tasks have no such button.
 - **Delete** a task. This happens at once, without a confirmation.
 
-You can't change a prompt or a time in Settings. Ask an agent instead, for example "change the 9:00 schedule to 8:30". Agents can list, change, pause, run, and delete every scheduled task on the computer, not only those of their own thread.
+You can't change a prompt or a time in Settings. Ask an agent instead, for example "change the 9:00 schedule to 8:30". Agents can list, change, pause, run, and delete every scheduled task on the computer, not only those of their own thread. A task keeps the access it was created with when an agent changes its prompt or time.
 
 ## Missed runs
 
@@ -94,6 +109,8 @@ You can't change a prompt or a time in Settings. Ask an agent instead, for examp
 | An interval came due while the computer slept | Runs once after it wakes, then goes on from there |
 | The run couldn't be recorded | Tries again a minute later |
 | The prompt couldn't be delivered, for example because the thread was deleted | Marks the run as failed, with the reason, and waits for the next one |
+
+Deleting a thread or an orchestrator doesn't delete its schedules. They stay, and every run fails until you delete them in **Settings > Schedules**. A task that uses a fresh thread for each run goes on working and starting threads, even after you delete the thread you created it in.
 
 A restart can't make the same run happen twice.
 

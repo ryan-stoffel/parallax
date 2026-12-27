@@ -45,6 +45,9 @@ Comments by the GitHub account that Parallax uses don't count, so an agent doesn
 
 News that arrives while the agent is working waits until its turn ends. You don't see Parallax's message in the chat, only what the agent does about it.
 
+> [!WARNING]
+> Other people's comments, and the output of their code in check logs, can contain text that tries to give your agent orders. That matters most in a public repository and with full access. Choose an [access level](/docs/threads/access) that fits who can write there.
+
 A push starts the count again: the new commit's checks are news, even if the same ones failed or passed before.
 
 ## When it ends

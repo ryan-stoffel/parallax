@@ -6,9 +6,9 @@ sources: [daemon/src/mcp.rs, daemon/src/mcp/thread.rs, daemon/src/mcp/delegation
 
 These are the tools Parallax gives to agents through MCP, the Model Context Protocol. You don't need the names to use Parallax. They help when you read an agent's instructions, write your own, or wonder what a line in the conversation means.
 
-The server is named `plxd`. Claude Code writes its tools as `mcp__plxd__thread_list`, for example, and other programs use their own form. Parallax starts one server for each thread, and it knows which thread it belongs to. An agent can't pretend to be another thread.
+The server is named `plxd`. Claude Code writes its tools as `mcp__plxd__thread_list`, for example, and other programs use their own form. The server is started for one thread, and no tool takes the caller's ID.
 
-Every thread and orchestrator has the tools up to and including [Computer use](#computer-use). The ones after that need an orchestrator, or a repository in the case of memory.
+Every thread and orchestrator is offered the tools up to and including [Computer use](#computer-use). Some are refused in places where they can't work, as noted below. The tools after that need an orchestrator, or a repository in the case of memory.
 
 ## Threads
 
@@ -38,6 +38,8 @@ Every thread and orchestrator has the tools up to and including [Computer use](#
 | `create_threads` | Starts 1 to 20 separate threads in the same worktree. Only for when you ask for that |
 | `thread_merge_back` | Brings what was said in a fork or child back to the thread it came from |
 
+In an orchestrator, `create_threads` is refused, and so is `delegate_task` without another computer. This goes for the orchestrator and its subagents. They start threads with `thread_launch` instead, which an orchestrator can't use for another computer.
+
 See [Delegate work](/docs/automation/delegation).
 
 ## Thread groups
@@ -58,7 +60,7 @@ See [Delegate work](/docs/automation/delegation).
 | `list_scheduled_tasks` | Lists them, with the next run and the last result |
 | `update_scheduled_task` | Changes one, or pauses it |
 | `delete_scheduled_task` | Deletes one for good |
-| `run_scheduled_task_now` | Runs one now |
+| `run_scheduled_task_now` | Runs one now. A webhook's prompt is sent with its placeholders unfilled, because there's no request |
 
 See [Schedules](/docs/automation/schedules) and [Webhooks](/docs/automation/webhooks).
 

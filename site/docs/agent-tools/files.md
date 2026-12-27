@@ -38,7 +38,7 @@ The side panel shows documents for reading only. To change one, ask the agent, o
 
 A presented file is in the thread's folder. In a worktree, that means it's among the thread's changes, and a commit can include it. Tell the agent if you don't want that.
 
-If the agent made a document, picture, or video somewhere else, such as in `/tmp`, Parallax copies it into the thread's folder first and replaces a file of the same name there. Files of other kinds have to be in the folder already, so an agent can't pull a key file in by mistake.
+If the agent made a document, picture, or video somewhere else, such as in `/tmp`, Parallax copies it into the thread's folder first and replaces a file of the same name there. Files of other kinds, such as a key file, aren't copied. They have to be in the folder already.
 
 The card reads the file from the folder. If the file is deleted or its worktree is removed, the card can't open it anymore. Files presented by a thread that works for an orchestrator are also copied to the orchestrator's `artifacts` folder, so they stay when the worktree goes.
 

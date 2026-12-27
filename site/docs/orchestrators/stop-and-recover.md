@@ -31,8 +31,9 @@ Choose **Fresh session** in the orchestrator's menu. Its next message starts a n
 
 - the brief and the memory index
 - the board
+- the orchestrator's own checkpoint note, if it wrote one
 - open threads, open questions, and the landing queue
-- your last ten messages
+- your newest messages, up to ten, as many as fit
 
 The chat shows "New session, picked up from the orchestrator's state". Earlier messages stay readable, and the orchestrator can search them.
 

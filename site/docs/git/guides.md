@@ -17,7 +17,7 @@ A step may have a diagram if it explains the change better than words.
 
 ## How it's written
 
-Parallax starts writing when you open a pull request that has no guide for its latest commit. It's usually ready in a minute or two, and it stops after ten minutes.
+Parallax starts writing when you open a pull request that has no guide for its latest commit, on any of its tabs. The app says it's usually ready in a minute or two, and it stops after ten minutes. If it fails, Parallax doesn't try again for that commit until you ask for it.
 
 | Detail | |
 | --- | --- |
@@ -26,7 +26,7 @@ Parallax starts writing when you open a pull request that has no guide for its l
 | Whose usage | Yours. Each guide uses some of your plan or API credit. |
 | Where it's kept | On the computer that runs the thread. It isn't posted to GitHub. |
 
-There's no setting to turn guides off.
+There's no setting to turn guides off, so each pull request you open can use some of your plan.
 
 ## Out of date guides
 

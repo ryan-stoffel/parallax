@@ -19,7 +19,7 @@ The status box at the top of a pull request's **Summary** shows its checks, its 
 | **Create a merge commit** | All commits are kept, joined by a merge commit |
 | **Rebase and merge** | The commits are replayed one by one, without a merge commit |
 
-**Delete branch after merging**, in the same menu, deletes the branch on GitHub. It starts checked. You can change that and the method it starts with in [Settings > Source control](/docs/git/github#pull-request-settings).
+**Delete branch after merging**, in the same menu, deletes the branch on GitHub when you merge right away. It starts checked. You can change that and the method it starts with in [Settings > Source control](/docs/git/github#pull-request-settings).
 
 Parallax merges only the commit that you're looking at. If someone pushed in the meantime, GitHub refuses, and you can refresh and look again.
 
@@ -28,6 +28,8 @@ The app doesn't ask again before it merges.
 ## Merge later
 
 While checks or reviews are missing, **Merge when ready** turns on GitHub's own auto-merge. GitHub then merges as soon as its rules are met, even if Parallax isn't running. The repository must allow auto-merge in its settings on GitHub. The box says **Auto-merge is on**, and **Turn off** cancels it.
+
+**Merge when ready** doesn't delete the branch, even with **Delete branch after merging** checked. Delete it on GitHub, or turn on automatic deletion in the repository's settings there.
 
 An agent has another way: Parallax itself waits for the checks and reviews, and then merges. It works in repositories without auto-merge too. See [Merge when it's ready](/docs/automation/pull-request-watches#merge-when-its-ready).
 
@@ -55,6 +57,6 @@ The status box doesn't show a queue or your place in it. Follow it on GitHub.
 
 ## After the merge
 
-- The box shows who merged it and when. If the branch still exists, **Delete branch** removes it.
+- The box shows who merged it and when. **Delete branch** removes the branch on GitHub. The app doesn't know whether the branch still exists, so the button can also show after it's gone.
 - Parallax archives the thread and removes its worktree and local branch, if nothing in them would be lost. See [After a merge](/docs/git/worktrees#after-a-merge).
 - Your own checkout doesn't change. Pull to get the merged work.

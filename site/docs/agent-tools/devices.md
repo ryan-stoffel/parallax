@@ -57,7 +57,7 @@ In the **Device** view, click to tap, drag to swipe, and type with your keyboard
 | **All devices** | Goes back to the list |
 | **Power off** | Shuts it down |
 
-You and the agent use one device at the same time, and nothing stops you from getting in each other's way.
+You and the agent use one device at the same time, and nothing stops you from getting in each other's way. The agent can take a picture of the screen at any time, so don't type anything there that it shouldn't see.
 
 ## One device at a time
 
@@ -69,7 +69,10 @@ A computer runs one simulator or emulator, and all threads on it share that one.
 > [!WARNING]
 > If more than one is running when an agent opens a device, Parallax keeps one and shuts the others down. That includes simulators you started yourself in Xcode or Android Studio.
 
-An Android phone connected to the computer with USB debugging on also shows in the list, as **Physical device**. It doesn't count toward the one, and an agent can use it when you name it. A connected iPhone doesn't show.
+An Android phone connected to the computer with USB debugging on also shows in the list, as **Physical device**. It doesn't count toward the one. A connected iPhone doesn't show.
+
+> [!WARNING]
+> If no simulator or emulator is running, an agent that asks for an Android device can get your connected phone, even if you didn't name it. It can then see the screen, install apps, and tap and type on it. Unplug the phone, or name the emulator you want.
 
 ## Permission
 
@@ -84,7 +87,8 @@ There's no switch. **Agents can use devices** in **Settings > Devices** says **A
 | What you see | What to do |
 | --- | --- |
 | **iPhone needs a Mac** | iOS Simulators only run on a Mac. Run the thread on one. See [Work across computers](/docs/automation/other-computers) |
-| "Android SDK was not found" | Install Android Studio, or set `ANDROID_HOME` for `plxd` |
+| **Get Xcode for iPhone** | Install Xcode on the Mac that runs the thread |
+| **Get Android Studio for Android** in the panel, or "Android SDK was not found" in Settings and from the agent | Install Android Studio, or set `ANDROID_HOME` for `plxd` |
 | "Platform-Tools are missing" or "Android Emulator is missing" | Install that part in Android Studio's SDK Manager |
 | The device doesn't start | Starting may take up to three minutes. After that the agent gets an error. Start it from **Settings > Devices** to see the reason |
 | **The stream stopped.** | Choose **Reconnect** |

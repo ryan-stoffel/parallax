@@ -4,7 +4,7 @@ description: Save the commands you run often as buttons, and run them in a threa
 sources: [apps/desktop/src/renderer/Actions.tsx, apps/desktop/src/renderer/threadDetailsItems.ts]
 ---
 
-An action is a saved command for a repository, such as starting the dev server or running the tests. You run it from **Thread details**, and it runs in that thread's folder. Use actions for commands you start yourself. For a command that should run in every new worktree, use a [setup script](/docs/git/setup-scripts).
+An action is a saved command for a repository, such as starting the dev server or running the tests. You run it from **Thread details**, and it runs in that thread's folder. Use actions for commands you start yourself. For a command that prepares a new thread's worktree, use a [setup script](/docs/git/setup-scripts).
 
 ## Add an action
 

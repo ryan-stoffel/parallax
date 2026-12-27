@@ -41,10 +41,13 @@ A size preset changes the width and height of the page. It's still Chrome, so it
 The agent's tab opens in the side panel. A label on the page says who is driving.
 
 1. Click or type in the page, or choose **Take over**. The label changes to **You're browsing**.
-2. Do what you want to do, for example sign in.
+2. Do what you want to do, for example fill in a form with test data.
 3. Choose the button that says "Hand back to" and the agent's name.
 
-While you have the tab, the agent's actions in it are refused. It can wait, or go on in another tab. What you type goes to the page and isn't added to the conversation, but the agent sees the page after you hand it back.
+While you have the tab, the agent can't click or type in it, but it can still read the page and take screenshots. It can also go on in another tab.
+
+> [!WARNING]
+> Don't type anything in an agent's tab that the agent shouldn't see. That includes signing in with your own account. If the agent has to test something behind a sign-in, give it a test account that holds nothing real. For anything that needs your own account, use [your own browser](/docs/threads/browser) in the side panel, which agents can't see.
 
 ## What the browser can reach
 
@@ -63,14 +66,14 @@ If your dev server only answers on a name of your own or on another machine, the
 
 The browser starts empty. It has none of your cookies, passwords, or extensions.
 
-All agent tabs on a computer share one browser. If you sign in to a site in one thread's tab, agents in other threads on that computer are signed in there too, for as long as the browser runs. It stops when its last tab closes, and its cookies are deleted then.
+All agent tabs on a computer share one browser. If an agent signs in to a site with a test account, agents in other threads on that computer are signed in there too, for as long as the browser runs. It stops when its last tab closes, and its cookies are deleted then.
 
 > [!WARNING]
-> A page can contain text that tries to give the agent orders. Don't sign an agent in to an account where a wrong click costs money or can't be undone.
+> A page can contain text that tries to give the agent orders. Don't give an agent an account where a wrong click costs money or can't be undone.
 
 ## Permission
 
-The browser doesn't ask before it opens a page or clicks. This is so in every access level. Starting a dev server is a command, so that follows the thread's [access level](/docs/threads/access).
+Parallax doesn't ask before an agent opens a page or clicks, whatever the thread's access level. With some providers, the agent's own program asks. See [What asks you first](/docs/agent-tools#what-asks-you-first). Starting a dev server is a command, so that follows the thread's [access level](/docs/threads/access).
 
 ## Limits
 
@@ -80,7 +83,7 @@ The browser doesn't ask before it opens a page or clicks. This is so in every ac
 | Tabs in one thread | 8 |
 | Tabs on one computer | 32 |
 | A tab that nobody uses | Closes after 30 minutes |
-| Archiving or deleting the thread | Closes its tabs, and deletes saved screenshots and recordings |
+| Archiving or deleting the thread | Closes its tabs, and deletes the browser's saved screenshots and recordings. A recording that's shown in the conversation stays there when you archive |
 
 Sound is muted, and video calls don't work, since WebRTC is off.
 

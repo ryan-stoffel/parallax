@@ -18,7 +18,7 @@ This is how to keep work going while your laptop is closed: put the orchestrator
 
 A subagent can't run on a different computer from its orchestrator. An orchestrator can still hand a task to another computer you've allowed agents to work on, for example to test on Windows. That task is an ordinary thread on the other computer, not a subagent:
 
-- It starts from the repository's default branch on GitHub or your other remote, not from the integration branch. The orchestrator must push anything it needs first.
+- It starts from the default branch on `origin`, unless the orchestrator names another branch there. The orchestrator must push anything it needs first.
 - It uses that computer's accounts.
 - It never lands. Its result is its last message and whatever it pushes.
 - When it ends, it wakes the orchestrator, as a subagent does.

@@ -27,10 +27,10 @@ Everything on that computer stands still. Parallax doesn't keep the computer awa
 | A working agent | Goes on. If its connection to the provider was cut, the turn may fail, and you can send it a message to continue |
 | An interval schedule | Runs once if it came due, within about a minute |
 | A time of day | Runs if it's 10 minutes late or less, otherwise skipped until the next one |
-| A watched pull request | Is read again within a couple of minutes. Nothing is missed, because Parallax compares it with what the agent was told last |
+| A watched pull request | Is read again within a couple of minutes. News from that time still arrives, because Parallax compares it with what the agent was told last |
 | A webhook through Parallax Connect | Requests from up to the last 24 hours arrive in order |
 | A webhook on your network | Requests from that time are lost |
-| A usage limit | If it reset meanwhile, the thread goes on |
+| A usage limit that has reset | The thread goes on if **Resume after a usage limit** is on. It's off by default. An orchestrator's threads always go on |
 
 For work that has to happen on time, use a computer that stays on, or change its energy settings.
 

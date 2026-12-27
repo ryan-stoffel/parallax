@@ -46,9 +46,12 @@ Click it to read its description and comments. From there you can:
 
 ## Start a thread from an issue
 
-**Start thread** opens the New thread screen with the message already written: the issue's key and title, its address, and its description. Check it, pick a model, and send it.
+**Start thread** opens the New thread screen with the message already written: the issue's key and title, its address, and its description. Read it, pick a model, and send it.
 
-- For a GitHub issue, Parallax picks the repository with the issue's name on that computer. If there isn't one, it starts without a repository, so an agent never works on it in the wrong code. Pick the repository yourself.
+> [!WARNING]
+> Other people may have written the issue. Its text becomes part of your message, and it can contain orders to the agent. Read it before you send it, above all with full access. See [Permissions](/docs/threads/access).
+
+- For a GitHub issue, Parallax picks the repository with the issue's name on that computer. If there isn't one, no repository is picked. Pick it yourself.
 - For Linear and Jira, check that the repository is the right one.
 
 Starting a thread doesn't move the issue or comment on it. If you want the agent to do that, say so and make sure it has a way to, such as the GitHub CLI or a tool of its provider. Parallax's own tools for agents don't include issue trackers.

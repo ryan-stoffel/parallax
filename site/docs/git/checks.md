@@ -22,12 +22,15 @@ This works for GitHub Actions. Checks by other services show their state and a l
 
 **Fix in this thread** sends the thread's agent a message with the check's name and the pull request. The agent reads the log, fixes the cause, and pushes. The message is sent right away.
 
+> [!WARNING]
+> A log holds whatever the code under test prints, so in a pull request from someone else it can contain text that tries to give the agent orders. Choose an [access level](/docs/threads/access) that fits.
+
 To have an agent react to every failure without you, use a [watch](/docs/automation/pull-request-watches).
 
 ## Run it again
 
 - **Re-run failed**, on a workflow, runs all its failed jobs again.
-- **Re-run** on a single check runs that job.
+- To run a single job, point at its finished check and click the icon with the round arrow.
 
 Your GitHub account needs write access to the repository. Only GitHub Actions can be rerun from here.
 

@@ -39,7 +39,7 @@ Many agents also have subagents of their own, such as Claude Code's. Those run i
 
 It gets only the task that the agent writes for it. It doesn't see the conversation, so a good task explains itself.
 
-The provider, model, effort, and permissions are the same as the first thread's, unless the agent picks others. A delegated thread never gets more freedom than the thread that started it. If the first thread asks before it runs commands, the delegated one does too, and you answer in that thread.
+The provider, model, effort, and permissions are the same as the first thread's, unless the agent picks others. A delegated thread can't have more freedom than the thread that started it. If the first thread asks before it runs commands, the delegated one does too, and you answer in that thread.
 
 The agent can give it a role: implementation, research, review, design, test, or general.
 
@@ -70,4 +70,4 @@ An orchestrator is different: stopping it stops only its own turn. See [Stop and
 | Length of a task | 64 KiB |
 | Wake-ups in a row without a message from you | 100, then they pause until you write |
 
-An orchestrator can't delegate into its own worktree, because it has none. It starts [subagents](/docs/orchestrators/subagents), each with a worktree. A thread can only delegate while its agent is working on a turn.
+In an orchestrator, neither the orchestrator nor its subagents can start a thread in their own worktree. They start [subagents](/docs/orchestrators/subagents) instead, each with a worktree of its own. A thread can only delegate while its agent is working on a turn.

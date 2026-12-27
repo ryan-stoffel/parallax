@@ -22,7 +22,7 @@ The review sections and documents show only when there's something in them. Only
 
 The brief is the one file every subagent gets in full. Use it for what must hold for all the work: what you're building, what's out of scope, and rules such as "no new dependencies".
 
-Click **Write the orchestrator's goal, scope, and constraints** to start it, or **Edit** to change it. The orchestrator can propose a change to the brief, and it waits in **To review**. It can't change the brief itself.
+Click **Write the orchestrator's goal, scope, and constraints** to start it, or **Edit** to change it. The orchestrator can propose a change to the brief, and it waits in **To review**. Its tools refuse to change the brief directly.
 
 ## Three scopes
 
@@ -66,7 +66,7 @@ An entry's **Promote to Repo** or **Promote to You** button copies it up one sco
 An entry moves to **Unused or stale** when either is true:
 
 - No agent has read it for 60 days.
-- It names a file or folder in backticks that no longer exists on the branch. Parallax checks this after each landing.
+- It names a path in backticks, such as `src/billing/` or `src/api.ts`, that no longer exists on the branch. Parallax checks this after each landing. Only a path with a `/` in it counts, so a name alone, such as `Cargo.toml`, isn't checked.
 
 **Keep** leaves it in memory. **Retire** deletes it.
 
