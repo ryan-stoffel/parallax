@@ -89,7 +89,7 @@ const NEWS = [
   ["Stripe webhook retries", "Needs your approval", "phone-approval"],
   ["Dark mode for receipts", "Finished"],
   ["Upgrade to Node 26", "Failed"],
-  ["Checkout page redesign", "Needs your approval", "phone-question"],
+  ["Fix the double charge on refresh", "Finished"],
   ["Cart totals off by a cent", "Fixed. Totals now add up first and round once, at the end.", "phone-thread", "phone-changes"],
   ["Order confirmation email", "Finished"],
 ];
@@ -223,7 +223,14 @@ export const phones = {
             const s = ((((run + lane.span / 2) % lane.span) + lane.span) % lane.span) - lane.span / 2 - away * away * box.height * (0.5 + 0.25 * i);
             const side = (lane.side * (slim ? 0.8 : 1) * wide) / lane.scale + (slim ? 0 : box.width * 0.07);
             const bob = still ? 0 : Math.sin(drift * 0.6 + phase) * 6;
-            holder.position.set(side - s * left, bob - s * down, lane.z);
+            let x = side - s * left;
+            if (slim) {
+              // The words are above, so one comes in from past the right edge, not from under them.
+              const over = (-s * down + wide * 1.05) * lane.scale - box.height * 0.54;
+              const out = (box.width / 2 + wide * lane.scale * 0.85) / lane.scale;
+              x = mix(x, Math.max(x, out), clamp(over / (wide * 0.75) + 1) ** 1.5);
+            }
+            holder.position.set(x, bob - s * down, lane.z);
             holder.scale.setScalar(wide);
             // Each turns a little toward the reader as it passes.
             const off = clamp((s * lane.scale) / (box.height / 2), -1.3, 1.3);
