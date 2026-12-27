@@ -25,8 +25,10 @@ export async function startEmber(page: Page) {
   const repo = path.join(mkdtempSync(path.join(tmpdir(), "parallax-e2e-repo-")), "ember");
   mkdirSync(repo);
   execFileSync("git", ["init", "-q", repo]);
-  const identity = ["-c", "user.name=parallax", "-c", "user.email=parallax@localhost"];
-  execFileSync("git", ["-C", repo, ...identity, "commit", "-q", "--allow-empty", "-m", "Start"]);
+  // The repository's own, as its threads commit too and a CI runner has no global one.
+  execFileSync("git", ["-C", repo, "config", "user.name", "parallax"]);
+  execFileSync("git", ["-C", repo, "config", "user.email", "parallax@localhost"]);
+  execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "Start"]);
 
   await request("accounts/defaults/set", {
     role: "orchestrator",
