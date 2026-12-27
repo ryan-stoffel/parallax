@@ -39,7 +39,7 @@ Many agents also have subagents of their own, such as Claude Code's. Those run i
 
 It gets only the task that the agent writes for it. It doesn't see the conversation, so a good task explains itself.
 
-The provider, model, effort, and permissions are the same as the first thread's, unless the agent picks others. A delegated thread can't have more freedom than the thread that started it. If the first thread asks before it runs commands, the delegated one does too, and you answer in that thread.
+The provider, model, effort, and permissions are the same as the first thread's, unless the agent picks others. A delegated thread can't start with more freedom than the thread that started it. If the first thread asks before it runs commands, the delegated one does too, and you answer in that thread.
 
 The agent can give it a role: implementation, research, review, design, test, or general.
 
@@ -57,7 +57,7 @@ A result is the delegated thread's last answer. To bring more of its conversatio
 
 **Stop** on an ordinary thread also stops the threads it started, and the threads those started. Their results no longer wake the first thread, and its queued messages wait until you resume them.
 
-To stop only one task, open that thread and stop it there, or tell the agent to cancel it.
+To stop only one task, open that thread and stop it there, or tell the agent to cancel it. If you gave the task's thread more freedom than the first thread has, the agent can't cancel the task, so stop it yourself.
 
 An orchestrator is different: stopping it stops only its own turn. See [Stop and recover](/docs/orchestrators/stop-and-recover).
 

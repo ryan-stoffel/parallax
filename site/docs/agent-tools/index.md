@@ -58,7 +58,7 @@ These are the exceptions, where something always stops and waits for you:
 
 Two rules limit the rest:
 
-- A thread that an agent starts or forks can't have more freedom than the agent's own thread. An agent can still send a message to an existing thread that has more.
+- A thread that an agent starts or forks can't start with more freedom than the agent's own thread has. An agent can send a message to a thread on the same computer that has more, but not to one on another computer. See [Threads, groups, and memory](/docs/agent-tools/threads-and-memory#permission).
 - Commands stay commands. When an agent drives a simulator with `xcrun` or installs a package, that goes through the thread's normal [access level](/docs/threads/access).
 
 > [!NOTE]

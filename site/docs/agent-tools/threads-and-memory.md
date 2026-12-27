@@ -1,7 +1,7 @@
 ---
 title: Threads, groups, and memory
 description: What agents can do with your other threads, the groups in the sidebar, computers, and saved notes.
-sources: [daemon/src/mcp/thread.rs, daemon/src/mcp/delegation.rs, daemon/src/mcp/groups.rs, daemon/src/mcp/memory.rs, daemon/src/mcp/board.rs]
+sources: [daemon/src/mcp/thread.rs, daemon/src/linked.rs, daemon/src/mcp/delegation.rs, daemon/src/mcp/groups.rs, daemon/src/mcp/memory.rs, daemon/src/mcp/board.rs]
 ---
 
 An agent can work with threads as you do. It can find an old conversation, start a second opinion, or tidy your sidebar.
@@ -64,4 +64,10 @@ An orchestrator keeps a board of its work, and it shares files such as `plan.md`
 
 With Claude Code and Codex, none of this asks you first. For other providers, see [What asks you first](/docs/agent-tools#what-asks-you-first).
 
-A thread can't start or fork one with more freedom than it has itself. It can send a message to a thread that already has more, and that thread then acts with its own access.
+The thread's [access level](/docs/threads/access) limits what an agent can do with a thread that has more freedom than its own:
+
+| The agent wants to | On the same computer | On another computer |
+| --- | --- | --- |
+| Start a thread with more freedom | Refused | Refused |
+| Fork a thread that has more freedom | Refused | Forking works only on the same computer |
+| Send a message to a thread that has more freedom | Allowed. That thread acts on the message with its own access, and the message shows which thread sent it | Refused |

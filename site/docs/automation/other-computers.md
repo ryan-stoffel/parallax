@@ -54,7 +54,9 @@ The agent can list your computers, with their names and whether they're online, 
 
 Only pushed commits are there, so the agent has to push first. Results come back as the thread's last message, and as whatever it pushes.
 
-The thread uses the accounts and settings of the computer it runs on. Its permissions are the same as those of the thread that started it, or stricter.
+The thread uses the accounts and settings of the computer it runs on. It starts with the same permissions as the thread that started it, or stricter ones.
+
+An agent can also send messages to threads on the other computer. Parallax refuses a message to a thread there that has more freedom than the agent's own thread. That includes a thread the agent started there, if you later gave it more access than the agent's own. On one computer, that message is allowed. See [Threads, groups, and memory](/docs/agent-tools/threads-and-memory#permission).
 
 ## What can go wrong
 
