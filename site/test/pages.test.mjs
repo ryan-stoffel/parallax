@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { bundle, draft } from "../build.mjs";
+import { bundle } from "../build.mjs";
 import { footer, head, header } from "../parts.mjs";
 import { FILES } from "../worker/download.js";
 
@@ -17,13 +17,10 @@ const scripts = files.filter((name) => /\.m?js$/.test(name));
 const read = (name) => readFileSync(join(pub, name), "utf8");
 
 /** The pages docs-build/ makes, which test/docs.test.mjs has more on. */
-const docs = files.includes("docs") ? readdirSync(join(pub, "docs"), { recursive: true }).filter((name) => name.endsWith(".html")).map((name) => `docs/${name}`) : [];
-if (files.includes("docs.html")) docs.push("docs.html");
-/** The docs that other pages link to, until their text is in (PLX-1948). This goes when `draft` in build.mjs does. */
-const UNWRITTEN = new Set(draft && !docs.length ? ["/docs", "/docs/start/install", "/docs/computers/connect", "/docs/help", "/docs/help/connect"] : []);
+const docs = ["docs.html", ...readdirSync(join(pub, "docs"), { recursive: true }).filter((name) => name.endsWith(".html")).map((name) => `docs/${name}`)];
 
 /** Whether the site serves `path`, as `html_handling` resolves it: `/privacy` is `privacy.html`. The Worker answers a download. */
-const served = (path) => path === "/" || path === "/counts" || UNWRITTEN.has(path) || Object.keys(FILES).some((system) => path === `/download/${system}`) || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
+const served = (path) => path === "/" || path === "/counts" || Object.keys(FILES).some((system) => path === `/download/${system}`) || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
 
 test("the store pages exist", () => {
   for (const name of ["privacy.html", "support.html", "delete-account.html", "404.html", "index.html", "download.html", "licenses.html"])
@@ -63,7 +60,7 @@ test("the scripts collect, store, and send nothing, as the privacy policy says",
     );
     // They ask for files by a path on this site, and send nothing with it.
     for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^(`\/models\/[^,]*`|"\/counts", \{ cache \}|"\/docs\/search\.json")$/, `${name} fetches ${asked}`);
-    for (const [, path] of code.matchAll(/["'`](\/[a-z][^"'`]*)["'`]/g)) if (!path.includes("${") && !(path.startsWith("/docs/") && !docs.length)) assert.ok(served(path), `${name} loads ${path}`);
+    for (const [, path] of code.matchAll(/["'`](\/[a-z][^"'`]*)["'`]/g)) if (!path.includes("${")) assert.ok(served(path), `${name} loads ${path}`);
   }
 });
 

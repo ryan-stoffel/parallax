@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { draft } from "../build.mjs";
 import { docs, GROUPS } from "../docs-build/docs.mjs";
 import { STEPS, TASKS } from "../docs-build/home.mjs";
 import { parse, words } from "../docs-build/markdown.mjs";
@@ -156,7 +155,7 @@ function least() {
 }
 
 /** Builds `least()` with `changes`: a file's new text, or undefined to leave it out. */
-function build(changes = {}, options) {
+function build(changes = {}) {
   const files = { ...least(), ...changes };
   const root = join(folder, String(++count));
   const lists = {};
@@ -169,9 +168,9 @@ function build(changes = {}, options) {
   }
   for (const [name, pages] of Object.entries(lists))
     if (!(`${name}/section.json` in files)) writeFileSync(join(root, name, "section.json"), JSON.stringify({ title: name, summary: "What it holds.", pages }));
-  return docs(root, options);
+  return docs(root);
 }
-const breaks = (changes, why, options) => assert.throws(() => build(changes, options), (error) => {
+const breaks = (changes, why) => assert.throws(() => build(changes), (error) => {
   assert.equal(error.name, "Error");
   assert.ok(error.problems?.some((problem) => problem.includes(why)), `${why}\n${error.message}`);
   return true;
@@ -230,17 +229,9 @@ test("a page the home page names must exist, and its tasks fill two columns", ()
   for (const [, to] of [...STEPS.map(([, , link]) => link), ...TASKS]) {
     const file = `${to.split("#")[0].slice(6)}.md`;
     breaks({ [file]: undefined }, `docs-build/home.mjs: ${to} goes to a page that isn't there`);
-    breaks({ [file]: undefined }, `docs-build/home.mjs: ${to} goes to a page that isn't there`, { draft: true });
   }
   assert.equal(TASKS.length % 2, 0);
   assert.equal(new Set(TASKS.map(([, to]) => to)).size, TASKS.length);
-});
-
-test("a draft may be short of a section, and of nothing else", () => {
-  const out = build({ "help/index.md": undefined, "help/connect.md": undefined, "start/install.md": text("[x](/docs/help/connect)") }, { draft: true });
-  assert.ok(!/<main[^]*<\/main>/.exec(out["docs.html"])[0].includes("/docs/help"), "the footer still links to it");
-  breaks({ "start/requirements.md": text("[x](/docs/start/gone)") }, "isn't there", { draft: true });
-  assert.deepEqual(docs(join(folder, "none"), { draft: true }), {});
 });
 
 // ---- The search ---------------------------------------------------------------------------------
@@ -280,12 +271,10 @@ test("a word is found in its other forms", () => {
   assert.deepEqual(found("approving"), found("approve"));
 });
 
-// The rest runs on the docs as they are, once their text is in.
-const file = docs(undefined, { draft })["docs/search.json"];
-const real = file && new Search(JSON.parse(file));
-const written = { skip: !real && "the docs have no text yet" };
+// The rest runs on the docs as they are.
+const real = new Search(JSON.parse(docs()["docs/search.json"]));
 
-test("everyday questions find their page among the first three", written, () => {
+test("everyday questions find their page among the first three", () => {
   const lost = Object.entries({
     "delete my account": "/docs/help/delete-account",
     "how do I install": "/docs/start/install",
@@ -306,7 +295,7 @@ test("everyday questions find their page among the first three", written, () => 
   assert.deepEqual(lost, []);
 });
 
-test("the keys that are lit are those that lead on", written, () => {
+test("the keys that are lit are those that lead on", () => {
   for (const whole of ["delete my account", "how do i install", "turn off telemetry", "why is it", "undo changes"])
     for (let long = 0; long <= whole.length; long++) {
       const query = whole.slice(0, long);

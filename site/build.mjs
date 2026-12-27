@@ -48,9 +48,6 @@ const contents = (html) => `<nav class="contents" aria-label="On this page">
           </details>
         </nav>`;
 
-/** Lets the docs be short of whole sections while they are being written (PLX-1948). Then take it out. */
-export const draft = true;
-
 /** A page of public/ with the parts nobody types put in it. Every page has the first three. */
 function whole(name) {
   const path = name === "index.html" ? "/" : name === "404.html" ? undefined : `/${name.slice(0, -5)}`;
@@ -68,7 +65,7 @@ function whole(name) {
 
 /** What each file in public/ should hold. */
 export async function bundle() {
-  const out = docs(undefined, { draft });
+  const out = docs();
   for (const name of readdirSync(join(here, "public"))) if (name.endsWith(".html") && name !== "docs.html") out[name] = whole(name);
   for (const name of ["site", "read", "home", "docs", "stage"]) {
     const { outputFiles } = await build({

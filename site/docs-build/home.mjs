@@ -27,10 +27,10 @@ export const TASKS = [
   ["Uninstall Parallax", "/docs/start/uninstall"],
 ];
 
-export function home({ groups, pages, has }) {
+export function home({ groups, pages }) {
   const steps = STEPS.map(([title, text, [label, to]], i) => `
-          <li><span class="num" aria-hidden="true">${i + 1}</span><div><h3>${escape(title)}</h3><p>${escape(text)}</p>${has(to) ? `<a href="${to}">${escape(label)}</a>` : ""}</div></li>`);
-  const tasks = TASKS.filter(([, to]) => has(to)).map(([label, to]) => `
+          <li><span class="num" aria-hidden="true">${i + 1}</span><div><h3>${escape(title)}</h3><p>${escape(text)}</p><a href="${to}">${escape(label)}</a></div></li>`);
+  const tasks = TASKS.map(([label, to]) => `
           <li><a href="${to}">${escape(label)}</a></li>`);
   const index = groups.map(({ title, sections }) => `
         <section class="shelf">

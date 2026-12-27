@@ -27,11 +27,8 @@ export class Broken extends Error {
   }
 }
 
-/**
- * The sections under `root`, each with its pages in the sidebar's order. A `draft` may be short of
- * sections.
- */
-function read(root, problems, draft) {
+/** The sections under `root`, each with its pages in the sidebar's order. */
+function read(root, problems) {
   const attempt = (what) => {
     try {
       return what();
@@ -39,11 +36,11 @@ function read(root, problems, draft) {
       problems.push(error.message);
     }
   };
-  const folders = (draft && !existsSync(root) ? [] : readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name));
+  const folders = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name);
   for (const name of folders) if (!ORDER.includes(name)) problems.push(`${name}/: not one of the sections in docs-build/docs.mjs`);
   return ORDER.flatMap((name) => {
     if (!folders.includes(name)) {
-      if (!draft) problems.push(`${name}/: the section is missing`);
+      problems.push(`${name}/: the section is missing`);
       return [];
     }
     const files = readdirSync(join(root, name)).filter((file) => file !== "section.json");
@@ -106,25 +103,22 @@ const index = (pages) =>
 
 /**
  * Every file the docs are served from, by its path in public/. `root` holds the sections. Throws
- * Broken, with all that is wrong. A `draft` may be short of whole sections: links into those are let
- * through, and the home page leaves its own out.
+ * Broken, with all that is wrong.
  */
-export function docs(root = join(site, "docs"), { draft = false } = {}) {
+export function docs(root = join(site, "docs")) {
   const problems = [];
-  const sections = read(root, problems, draft);
+  const sections = read(root, problems);
   const pages = sections.flatMap((section) => section.pages);
-  if (draft && !pages.length && !problems.length) return {};
   const anchors = new Map(pages.map(({ url, headings }) => [url, new Set(headings.map(({ id }) => id))]));
   anchors.set("/docs", new Set());
-  const missing = (to) => draft && ORDER.some((name) => !existsSync(join(root, name)) && `${to.split("#")[0]}/`.startsWith(`/docs/${name}/`));
   for (const { file, url, links } of pages)
     for (const { to, line } of links) {
       const why = wrong(to, url, anchors);
-      if (why && !missing(to)) problems.push(`${file}:${line}: ${to} ${why}`);
+      if (why) problems.push(`${file}:${line}: ${to} ${why}`);
     }
   const groups = GROUPS.map(({ title, sections: names }) => ({ title, sections: names.flatMap((name) => sections.filter((section) => section.name === name)) })).filter((group) => group.sections.length);
   const out = {};
-  out["docs.html"] = home({ groups, pages, has: (to) => !missing(to) });
+  out["docs.html"] = home({ groups, pages });
   pages.forEach((page, i) => (out[`${page.url.slice(1)}.html`] = layout({ page, groups, before: pages[i - 1], after: pages[i + 1] })));
   out["docs/search.json"] = index(pages);
   // The home page's own links, and what the layout adds.
@@ -135,7 +129,7 @@ export function docs(root = join(site, "docs"), { draft = false } = {}) {
     if (file !== "docs.html") continue;
     for (const [, to] of html.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)) {
       const why = to.startsWith("#") ? (ids.includes(to.slice(1)) ? undefined : "isn't on the page") : wrong(to, "/docs", anchors);
-      if (why && !missing(to)) problems.push(`docs-build/home.mjs: ${to} ${why}`);
+      if (why) problems.push(`docs-build/home.mjs: ${to} ${why}`);
     }
   }
   if (problems.length) throw new Broken([...new Set(problems)], out);

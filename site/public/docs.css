@@ -954,7 +954,7 @@ html:not(.live) .deck .key {
   height: 3.1rem;
   margin-bottom: 1.35rem;
   border-radius: 13px;
-  background: radial-gradient(80% 80% at 50% 0, rgba(150, 180, 255, 0.5), transparent), linear-gradient(180deg, #3f69f8, #1b41d8);
+  background: radial-gradient(80% 80% at 50% 0, rgba(150, 180, 255, 0.28), transparent), linear-gradient(180deg, #2f59ea, #1b41d8);
   box-shadow: 0 1px 0 rgba(214, 226, 255, 0.8) inset, 0 0 0 1px rgba(255, 255, 255, 0.14) inset, 0 5px 0 #0d207e, 0 12px 34px rgba(43, 92, 255, 0.5);
   font: 500 1.25rem "Sora", var(--sans);
 }
