@@ -81,4 +81,4 @@ See [Claude Code](/docs/providers/claude-code#remote-control).
 
 ## Share a thread with a guest
 
-**Share with guest…** in a thread's menu makes a link that shows one thread in one browser for 24 hours. The guest sees the whole transcript, including everything the agent read or printed. See [Phone and browser](/docs/phone-and-browser).
+**Share with guest…** in a thread's menu makes a link that shows one thread in one browser for 24 hours. The guest sees the whole transcript, including everything the agent read or printed. Read the thread for passwords and private data before you share it. **Stop sharing** ends the link sooner. See [Phone and browser](/docs/phone-and-browser).

@@ -6,7 +6,7 @@ sources: [apps/desktop/src/renderer/Settings.tsx, apps/desktop/src/renderer/Sign
 
 A provider is an agent with its account, such as Claude Code with your Claude subscription. You sign in on the computer that runs the agent. If you use three computers, you sign in on each of them.
 
-Your sign-in belongs to the vendor's own program. Parallax starts that program's sign-in and later reads whether it's signed in and on which plan.
+Your sign-in belongs to the vendor's own program. Parallax starts that program's sign-in and later reads whether it's signed in and on which plan. Cursor is the exception: `plxd` signs in through Cursor's SDK and keeps that sign-in in its data folder.
 
 ## Sign in
 
@@ -35,11 +35,17 @@ If you signed in to one of these programs in your own terminal before, Parallax 
 
 ## Use an API key
 
-Claude Code can fall back to an Anthropic API key when your subscription is signed out or at its limit. Add the key in the provider's page with **Add API key**. Codex threads can't use an API key. Keys need a [keychain](/docs/start/requirements#a-keychain-for-secrets), so they can't be saved on Windows. See [API keys](/docs/providers/api-keys).
+Claude Code can go on with an Anthropic API key when your subscription is signed out or at its limit. You add the key in the provider's page with **Add API key**. Codex threads can't use an API key.
+
+> [!WARNING]
+> An API key costs money by itself. With an Anthropic key saved, a Claude Code thread moves to the key without asking you, and every message is then billed by use. The thread stays on the key, also after your limit resets. See [what the key costs and how to get back](/docs/providers/api-keys#go-back-to-your-subscription).
+
+This key needs a [keychain](/docs/start/requirements#a-keychain-for-secrets), so it can't be saved on Windows. Some other providers take a key as a variable. See [API keys](/docs/providers/api-keys).
 
 ## Sign in again or sign out
 
 - **Re-authenticate** in the provider's page starts the sign-in again. Use it when a session expired or you want another account.
+- **Sign out** is there only for Cursor's browser sign-in. For the other providers, sign out in the vendor's own program, in a terminal on that computer.
 - To keep two accounts of the same provider side by side, see [Several accounts](/docs/providers/accounts).
 
 ## Problems

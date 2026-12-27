@@ -6,8 +6,6 @@ sources: [daemon/src/agents/actor.rs, daemon/src/agents/cleanup.rs, daemon/src/n
 
 A thread is one agent working on one task. It runs on one computer and in one folder, and keeps its conversation, its changes, and its pull requests together. Start a new thread for each task, so each one has its own branch and its own context.
 
-Shortcuts in this section use <kbd>Mod</kbd>, which is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on Windows and Linux.
-
 On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on Windows and Linux.
 
 ## What a thread has
@@ -19,7 +17,7 @@ On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on W
 | Folder | A worktree of the thread's own, your repository's checkout, or an empty folder when the thread has no repository. See [New threads](/docs/threads/new-threads). |
 | Access level | What the agent may do without asking you. See [Access levels](/docs/threads/access). |
 | Transcript | Your messages, the agent's replies, and each step it took. |
-| Checkpoints | A copy of the folder after each turn. See [Checkpoints and revert](/docs/threads/checkpoints). |
+| Checkpoints | A copy of the folder after each turn. See [Checkpoints and undo](/docs/threads/checkpoints). |
 | Pull requests | The pull requests it opened or that were linked to it. See [Git and pull requests](/docs/git). |
 
 The agent runs in `plxd`, not in the window. It keeps working when you close the window or lose the connection to its computer, as long as that computer stays on.
@@ -75,7 +73,7 @@ A new thread starts at once. Its branch is named after the first words of your m
 
 - The model reads your first message, at most about 8,000 bytes of it, and has 60 seconds. If it fails, the thread keeps its first name.
 - The call runs on your own provider sign-in. **Settings > Threads > Naming model** picks the model. Only Claude Code and Codex models can name threads.
-- A title you wrote is never replaced. To write one, choose **Rename** in the thread's menu.
+- The model doesn't replace a title you wrote. To write one, choose **Rename** in the thread's menu.
 - A branch is renamed only while it has no upstream, so never after a push.
 
 ## Archive
@@ -89,7 +87,13 @@ Parallax archives a thread for you when:
 
 ## Delete
 
-**Delete** removes the thread and its transcript for good. It removes the thread's worktree and branch too, unless **Delete worktrees with deleted threads** is off in **Settings > Worktrees**.
+**Delete** removes the thread, its transcript, and its checkpoints. What happens to its files depends on where it worked:
+
+| It worked in | What goes |
+| --- | --- |
+| A worktree | The worktree and its branch, with changes that aren't committed or pushed. If **Delete worktrees with deleted threads** is off in **Settings > Worktrees**, both stay. |
+| Your local checkout | Nothing in your folder |
+| No repository | All of the thread's files, whatever that setting says |
 
 > [!WARNING]
-> There is no undo for deleting a thread. Push or merge work you want to keep first.
+> You can choose **Undo** for about five seconds. After that, deleting can't be undone. Push, merge, or copy work you want to keep first.

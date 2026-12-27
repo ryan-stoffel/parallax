@@ -17,10 +17,22 @@ Open **Settings > Storage**.
 | **Cache** | Web pages and code that load faster the next time | **Clear** it. You lose nothing you made. |
 
 > [!WARNING]
-> Don't delete files in these folders by hand while Parallax runs. The database and the worktrees belong together.
+> Don't delete the database or worktrees by hand. They belong together, and worktrees can hold changes that exist nowhere else. `plxd` also goes on using them after you quit the app.
 
 The sizes are for this computer. Other computers aren't counted.
 
 ## Archived threads
 
-This lists how many archived threads each computer has. **Delete all** deletes them, with their transcripts and worktrees, after you confirm. To delete a single thread, use its menu in [the sidebar](/docs/threads/sidebar).
+This lists how many archived threads each computer has. **Delete all** deletes them after you confirm. To delete a single thread, use its menu in [the sidebar](/docs/threads/sidebar).
+
+> [!WARNING]
+> **Delete all** can't be undone. What goes with the threads depends on **Delete worktrees with deleted threads** in [Worktrees](/docs/settings/worktrees#cleanup) on that computer:
+>
+> - On, which is the default: their transcripts, worktrees, and branches, with changes that aren't committed or pushed.
+> - Off: their transcripts. Worktrees and branches stay on disk.
+>
+> The files of threads without a repository go either way.
+
+## Files you attached
+
+Files you attach to messages stay in `uploads` in the [data folder](/docs/start#where-parallax-keeps-things), also after you delete the thread. This page doesn't list them. To clear them, delete files in that folder yourself. See [Attach files and images](/docs/threads/attachments#attach-files-and-images).

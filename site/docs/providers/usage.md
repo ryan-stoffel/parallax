@@ -17,7 +17,7 @@ The **Usage** page adds up what you used on all your connected computers. Open i
 **Cost** and **Tokens** cover **Today**, **7 days**, **30 days**, or **90 days**, and compare with the period before. **Breakdown** lists the numbers by model or by day.
 
 > [!NOTE]
-> With a subscription you don't pay these costs. They show what the same work would cost with an API key.
+> With a subscription you don't pay these costs. They show what the same work would cost with an API key. Work that ran on an API key is billed, also in a Claude Code thread that [moved to a key](/docs/providers/api-keys#a-fallback-for-claude-code) at a limit.
 
 ## Where the numbers come from
 

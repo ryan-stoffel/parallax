@@ -32,7 +32,7 @@ A script is a command for this repository, such as one that installs packages. C
 | --- | --- |
 | **On a new worktree** | Runs it each time a thread makes a worktree |
 | **Agent waits for it** | The agent starts only when the script is done |
-| **When a thread settles** | Runs it when a thread is marked as done |
+| **When a thread settles** | Runs it when an agent marks a thread as settled, with one of Parallax's tools. The app has no button for that. A finished turn, or archiving the thread, doesn't run it. |
 
 Scripts are kept on the computer that has the repository. How they run is in [Setup scripts](/docs/git/setup-scripts).
 

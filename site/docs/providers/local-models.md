@@ -30,10 +30,8 @@ The address is seen from the computer the thread runs on. `127.0.0.1` on another
 
 Two small jobs use another model, even in a thread on your own server:
 
-- Naming a new thread sends the start of your first message to the model in **Settings > Threads > Naming model**.
-- Cleaning up dictation sends the text of what you said to a model on one of your provider accounts. Turn off **Settings > General > Clean up dictation** to stop it.
-
-If only the local model is set up on the computer, neither has another account to use.
+- Naming a new thread sends your first message, up to about 8,000 bytes of it, to the model in **Settings > Threads > Naming model**. The default is a Codex model, so if Codex is set up on that computer, the message goes to OpenAI. To stop it, turn off the naming model's provider on that computer in **Settings > Providers**. The thread is then named after your first words.
+- Cleaning up dictation sends the text of what you said to a small model of Claude Code or Codex, if either is on on that computer. Turn off **Settings > General > Clean up dictation** to stop it.
 
 ## Problems
 

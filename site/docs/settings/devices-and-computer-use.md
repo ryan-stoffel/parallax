@@ -31,4 +31,4 @@ macOS must allow two things. Choose **Grant access**, and turn on Parallax's bac
 
 A thread asks before it first uses an app. If you choose **Always allow**, the app is listed under **Always allowed**. Choose **Remove** to be asked again.
 
-Agents can never control terminals, script runners, Parallax itself, or Keychain Access this way.
+Parallax refuses some apps whatever you allow: Parallax itself, Keychain Access, Script Editor, Automator, Shortcuts, and widely used terminal apps such as Terminal, iTerm2, and Ghostty. It goes by a fixed list. A terminal that isn't on it, or one inside a code editor, isn't refused, so think before you allow such an app.

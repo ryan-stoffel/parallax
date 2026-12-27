@@ -24,8 +24,8 @@ What it needs depends on how the agent is published:
 
 ## Add one by hand
 
-1. Choose **Enter manually**.
-2. Name it.
+1. Choose **Enter manually**. This opens the last step, with the name "ACP agent".
+2. To give it another name and id, choose **Back**. You can change the name later, but not the id.
 3. Give the program under **Binary path**, and under **Arguments** what makes it speak ACP, such as `acp`. Arguments are split at spaces, and quotes don't hold words together.
 4. Add variables it needs under **Environment**.
 

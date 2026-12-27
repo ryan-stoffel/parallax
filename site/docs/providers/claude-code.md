@@ -30,7 +30,7 @@ irm https://claude.ai/install.ps1 | iex
 
 Choose **Sign in**. Parallax runs `claude auth login` in a terminal on that computer. If you already use Claude Code there, you're signed in.
 
-Parallax ignores `ANTHROPIC_` variables from your shell, so a key you have set there doesn't change which account pays. To use a key, add it as described in [API keys](/docs/providers/api-keys).
+Parallax ignores `ANTHROPIC_` variables from your shell, so a key you have set there doesn't change which account pays. To use a key, add it as described in [API keys](/docs/providers/api-keys), and read there first when it's billed.
 
 ## Models
 
@@ -65,7 +65,10 @@ Claude Code's Remote Control lets claude.ai drive a session on one of your compu
 
 ## Limits
 
-When your subscription reaches a limit, the thread stops and shows when it resets. See [Usage limits](/docs/threads/usage-limits). With an Anthropic key saved, the thread goes on with the key instead.
+When your subscription reaches a limit, the thread stops and shows when it resets. See [Usage limits](/docs/threads/usage-limits).
+
+> [!WARNING]
+> With an Anthropic key saved, the thread doesn't stop. It goes on with the key by itself, which is billed by use, and stays on it for later messages, also after the limit resets. See [Go back to your subscription](/docs/providers/api-keys#go-back-to-your-subscription).
 
 ## Problems
 

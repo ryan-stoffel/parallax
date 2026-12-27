@@ -17,7 +17,7 @@ There are three ways to use it:
 All of them show the same threads, because the threads live on the computer that runs them.
 
 > [!NOTE]
-> Parallax ships as nightly builds. There is no stable release yet. See [Updates and release channels](/docs/start/updates).
+> These pages describe the current nightly build, which is what the download link and the install commands give you. The stable release is older, so it can lack things you read about here. See [Release channels](/docs/start/updates#release-channels).
 
 ## How the parts fit together
 
@@ -52,11 +52,22 @@ Each computer you use with Parallax runs its own `plxd`. The app can show severa
 | `plxd.sqlite3` | Threads, messages, and settings of that computer |
 | `worktrees/` | The threads' worktrees |
 | `projects/` | Repositories you made with **New repository** |
+| `scratch/` | The files of threads without a repository, one folder for each thread |
+| `spaces/` | The repository that Parallax makes for each Project |
 | `uploads/` | Files you attached to messages |
 | `logs/` | `plxd`'s log, `plxd.log` |
 | `desktop/` | The app's own data, such as window settings and the side panel browser's profile |
 
-API keys and other secrets go in the operating system's keychain, not in this folder. See [API keys](/docs/providers/api-keys).
+> [!WARNING]
+> `projects/`, `scratch/`, `spaces/`, and changes in `worktrees/` that aren't committed exist only here. Read [Uninstall Parallax](/docs/start/uninstall) before you delete this folder.
+
+On Windows, a computer that ran an early version may still use `%LOCALAPPDATA%\parallax` instead. [The data folder](/docs/computers/data-folder) lists everything in it.
+
+API keys and secrets you save go in the operating system's keychain. Some sensitive things are in this folder all the same, so don't share it:
+
+- A provider's variables with **Secret** off, as plain text in `providers.json`. See [API keys](/docs/providers/api-keys#how-keys-are-kept).
+- A secret that an agent's commands use, in a private file under `secrets/` that is deleted after 24 hours. See [Secrets](/docs/agent-tools/secrets).
+- Your sign-in to Cursor, and the keys that identify this computer to your devices.
 
 ## Next steps
 

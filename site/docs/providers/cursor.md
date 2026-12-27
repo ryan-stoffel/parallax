@@ -16,7 +16,7 @@ Choose **Install** on Cursor's page. `plxd` puts the SDK in the `tools` folder o
 ## Sign in
 
 1. Choose **Sign in**. Your browser opens Cursor's page.
-2. Approve the sign-in. Parallax waits until you do.
+2. Approve the sign-in within five minutes. After that, Settings stops waiting and you start again.
 
 To use a Cursor API key instead, add a variable named `CURSOR_API_KEY` under **Environment**. It's used instead of the browser sign-in. A `CURSOR_API_KEY` in your shell is ignored.
 

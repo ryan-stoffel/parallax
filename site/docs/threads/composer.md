@@ -41,7 +41,7 @@ The box formats Markdown as you type, and the agent gets Markdown.
 | `- ` | Bulleted list | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>8</kbd> |
 | `1. ` | Numbered list | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>7</kbd> |
 | `[ ] ` | Task list | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>9</kbd> |
-| `> ` | Quote | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> |
+| `> ` | Quote | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, which by default opens the browser too |
 | `# ` to `###### ` | Heading | <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>6</kbd> |
 | ` ``` ` and a space | Code block | <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> |
 
@@ -109,7 +109,7 @@ The ring by the attach button fills as the model's context fills. It turns amber
 
 **Compact context** in the same card summarizes the conversation now. Claude Code and Codex threads have it.
 
-A long Claude thread that has been quiet for an hour costs a lot to continue, because Claude's cache of it has expired. When such a thread holds 200,000 tokens or more, a button beside Send offers to compact it before your next message. Choose it to switch between **Compact** and **Keep**.
+A long Claude thread that has been quiet for an hour costs a lot to continue, because Claude's cache of it has expired. When such a thread holds 200,000 tokens or more, a button reading **Compact** shows beside Send. Unless you choose it, so that it reads **Keep**, your next message first replaces the conversation in the agent's memory with a summary. The transcript stays as it is.
 
 ## Problems
 

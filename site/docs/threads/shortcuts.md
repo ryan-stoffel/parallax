@@ -43,6 +43,8 @@ Change these in **Settings > Keybindings**. See [Keybindings](/docs/settings/key
 | **Tab: Previous** | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> |
 | **Split: Focus Thread 1** to 4 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>4</kbd> | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> to <kbd>4</kbd> |
 
+The Tab commands work only while **Settings > Beta > Tabs** is on. It's off by default.
+
 ### Panels, code, and appearance
 
 | Command | macOS | Windows and Linux |
@@ -58,7 +60,16 @@ Change these in **Settings > Keybindings**. See [Keybindings](/docs/settings/key
 | **Appearance: Larger Text** | None | None |
 | **Appearance: Smaller Text** | None | None |
 
-In a terminal on Windows and Linux, <kbd>Ctrl</kbd> with a letter belongs to the shell, so those shortcuts don't run there.
+**Browser: Toggle** opens the browser, or goes to it. It doesn't close it.
+
+While a terminal has the focus on Windows and Linux, <kbd>Ctrl</kbd> with only a letter goes to the shell. These still run in Parallax:
+
+- **Terminal: Toggle**
+- <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>Ctrl</kbd>+<kbd>9</kbd>
+- Shortcuts that also have <kbd>Shift</kbd> or <kbd>Alt</kbd>
+- Shortcuts you set to work [in a terminal](/docs/settings/keybindings)
+
+On macOS, every shortcut works there.
 
 ## In the message box
 
@@ -66,7 +77,7 @@ In a terminal on Windows and Linux, <kbd>Ctrl</kbd> with a letter belongs to the
 | --- | --- |
 | <kbd>Enter</kbd> | Sends, or queues while the agent works |
 | <kbd>Shift</kbd>+<kbd>Enter</kbd> | Starts a new line |
-| <kbd>Mod</kbd>+<kbd>Enter</kbd> | Steers the running turn |
+| <kbd>Mod</kbd>+<kbd>Enter</kbd> | Steers the running turn. On New thread, starts the thread in the background and keeps you there. |
 | <kbd>Escape</kbd> | Stops the agent |
 | Hold <kbd>Fn</kbd>, macOS only | [Dictates](/docs/threads/voice) |
 

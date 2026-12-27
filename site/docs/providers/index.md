@@ -70,7 +70,7 @@ The registry is a public list of agents that speak the Agent Client Protocol. Op
 | **Display name** | The name in menus |
 | Labels | Words you add to filter the list with |
 | On or off | Off hides its models from new threads and menus. One provider stays on. |
-| **Status** | Whether it's signed in, with **Sign in** or **Login**, **Re-authenticate**, and **Sign out** |
+| **Status** | Whether it's signed in, with **Sign in** or **Login**, and **Re-authenticate**. **Sign out** shows only for Cursor's browser sign-in. |
 | **Version** | Which major version it runs, for OpenCode and Pi |
 | **Binary path** | Which program to run. Leave it empty to use the one on the `PATH`. |
 | Home folder, such as `CODEX_HOME` path | The folder with its sign-in and settings, for a [second account](/docs/providers/accounts) |
@@ -79,7 +79,10 @@ The registry is a public list of agents that speak the Agent Client Protocol. Op
 | **Models** | See below |
 | **Usage** | What it used today or this week, for Claude Code and Codex |
 
-A variable whose name has KEY, TOKEN, or SECRET in it is a secret unless you say otherwise. Secrets are kept in the computer's keychain and never shown again. A Windows computer has no keychain `plxd` can use, so it can't keep them. See [Secrets and credentials](/docs/security/secrets).
+A variable whose name has KEY, TOKEN, or SECRET in it is a secret unless you turn **Secret** off. Secrets are kept in the computer's keychain and not shown again. A Windows computer has no keychain `plxd` can use, so there a variable works only with **Secret** off.
+
+> [!WARNING]
+> With **Secret** off, the value is kept as plain text in `providers.json` on that computer. See [How keys are kept](/docs/providers/api-keys#how-keys-are-kept).
 
 ## Models
 

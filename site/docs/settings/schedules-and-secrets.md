@@ -35,4 +35,6 @@ Each line shows when it runs next and how the last run went. More is in [Schedul
 
 A secret is kept in the keychain of the computer you picked. On Linux that needs an unlocked Secret Service, such as GNOME Keyring. A Windows computer can't save secrets yet. How agents use secrets is in [Secrets](/docs/agent-tools/secrets).
 
+When an agent's commands use a secret, `plxd` also writes it to a private file in the data folder, which it deletes after 24 hours. Until then that agent can read it, and the file stays if you delete the secret here.
+
 A thread can also ask you for a secret while it works. You can answer that once without saving it.

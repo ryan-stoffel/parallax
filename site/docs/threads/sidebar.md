@@ -14,6 +14,8 @@ On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on W
 | --- | --- |
 | **Needs you** | The agent asks for permission or has a question |
 | **Working** | The agent works. The row shows for how long. |
+| **Waiting** | The turn ended, and something the agent started still runs, such as a command or a subagent |
+| **Monitoring** | The turn ended, and `plxd` watches a pull request for the agent |
 | **Done** | A turn ended since you last looked |
 | **Failed** | A turn ended with an error since you last looked |
 | Resumes, with a time | A [usage limit](/docs/threads/usage-limits) stopped it, and it continues then |
@@ -78,7 +80,7 @@ Snoozing hides a thread until a time you choose. Use it for something you can't 
 1. Choose the clock on the thread's row, or press <kbd>S</kbd> for one hour.
 2. Pick a time: an hour or a few, **Tomorrow**, **Next week**, or **Pick a date and time**.
 
-The thread comes back to the top at that time, and you get a notification. It comes back early if its agent needs you. **Unsnooze** brings it back now.
+The thread comes back to the top at that time. You get a notification only if the app is open then, and it may not come for a snooze of more than about 24 days. The thread comes back early if its agent needs you. **Unsnooze** brings it back now.
 
 ## Archive finished threads
 
@@ -86,7 +88,7 @@ Archiving moves a thread out of the way and keeps it. Choose **Archive** in its 
 
 - You can still open and search an archived thread. Choose **Unarchive** to put it back.
 - An archived thread sends no notifications.
-- Its worktree stays, unless you turned on a clean-up rule. See [Worktrees](/docs/settings/worktrees).
+- Its worktree stays, unless its pull requests are merged or you turned on a clean-up rule. See [Worktrees](/docs/settings/worktrees).
 
 Two things archive threads for you:
 
@@ -97,7 +99,7 @@ Two things archive threads for you:
 
 ## Delete a thread
 
-Choose **Delete…** in its menu, or press <kbd>Backspace</kbd>. Parallax asks first. Deleting removes the conversation, its checkpoints, and by default its worktree and branch. For about five seconds, a message with **Undo** can take it back. After that it's gone for good.
+Choose **Delete…** in its menu, or press <kbd>Backspace</kbd>. Parallax asks first. Deleting removes the conversation, its checkpoints, and by default its worktree and branch, with changes that aren't committed or pushed. The files of a thread without a repository always go. For about five seconds, a message with **Undo** can take it back. After that it can't be undone. See [Delete](/docs/threads#delete).
 
 ## Act on several threads
 
@@ -111,4 +113,4 @@ Double-click its title, or press <kbd>R</kbd>. A model names a new thread from y
 
 ## Projects
 
-A Project puts threads and orchestrators for one piece of work in one place, with instructions their agents share. Projects are in beta and off by default. Turn them on in **Settings > Beta > Projects**. See [Projects](/docs/settings/projects).
+A Project puts threads and orchestrators for one piece of work in one place, with instructions their agents share. Projects are in beta and off by default. Turn them on in **Settings > Beta > Projects**. See [Projects](/docs/orchestrators/projects).

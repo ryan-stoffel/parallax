@@ -4,9 +4,9 @@ description: Install the Parallax app on macOS, Windows, or Linux, by command or
 sources: [scripts/install.sh, scripts/install.ps1, scripts/install-tui.sh, apps/desktop/electron-builder.yml, packaging/aur/PKGBUILD, apps/desktop/src/main/command.ts, .github/workflows/release.yml]
 ---
 
-You can install Parallax with one command or download it. Both give you the same build, and the app updates itself afterwards.
+You can install Parallax with one command or download it. The app tells you when there is an update.
 
-There is no stable release yet, so every way below installs the newest nightly. The app is named Parallax (Nightly).
+The commands, the [download link](/download), and the AUR package give you the newest nightly, named Parallax (Nightly). These pages describe that build. If you'd rather have fewer, older releases, see [Install the stable release](#install-the-stable-release).
 
 ## macOS
 
@@ -48,8 +48,10 @@ Parallax installs for your user only, with no administrator prompt.
 
 ### Install on Windows by download
 
-1. Open the [download link](/download). It gives you the newest nightly for your system. You can also get it from the [releases page](https://github.com/ryan-stoffel/parallax/releases): under the newest nightly, take the file that ends in `-nightly-win-x64.exe`, or `-nightly-win-arm64.exe` for a Windows on Arm computer.
-2. Run it.
+1. On a computer with an Intel or AMD processor, open the [download link](/download). On Windows on Arm, open the [link for Windows on Arm](/download/windows-arm64).
+2. Run the file you get.
+
+A browser often can't tell the site which processor a Windows computer has, so the first link always gives you the Intel and AMD installer on Windows. You can also pick a file on the [releases page](https://github.com/ryan-stoffel/parallax/releases): under the newest nightly, take the one that ends in `-nightly-win-x64.exe` or, for Windows on Arm, `-nightly-win-arm64.exe`.
 
 > [!NOTE]
 > The Windows installer isn't signed, so Windows may warn you before it runs a downloaded copy.
@@ -95,9 +97,30 @@ It installs to `/opt/parallax-nightly`. The app doesn't update itself there. Upd
 
 The AppImage doesn't need `libfuse2`.
 
+## Install the stable release
+
+The stable release is a nightly that was chosen and published again. It's named Parallax, without (Nightly).
+
+1. Open the [latest stable release](https://github.com/ryan-stoffel/parallax/releases/latest) on GitHub.
+2. Take the file for your system, by the end of its name in the table.
+3. Install it as in the download steps for your system above.
+
+| System | The file ends in |
+| --- | --- |
+| macOS | `-mac-arm64.dmg` |
+| Windows, Intel or AMD | `-win-x64.exe` |
+| Windows on Arm | `-win-arm64.exe` |
+| Linux, x86_64 | `-linux-x86_64.AppImage` |
+| Linux, arm64 | `-linux-arm64.AppImage` |
+
+It updates only to newer stable releases.
+
+> [!WARNING]
+> Both builds use the same data folder. Once a nightly has changed the format of your data, an older stable build can't open it, and `plxd` doesn't start. If you already use a nightly, wait for a stable release that is newer than it.
+
 ## Only the terminal version
 
-To use Parallax in a terminal without the app, on macOS with Apple silicon or on Linux, run:
+To use the newest nightly in a terminal without the app, on macOS with Apple silicon or on Linux, run:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install-tui.sh | sh

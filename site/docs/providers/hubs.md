@@ -26,6 +26,9 @@ Parallax doesn't install or run the hub. Set it up first, on a computer that you
 
 The keys are kept in each computer's keychain, so a Windows computer can't use a hub.
 
+> [!WARNING]
+> Anyone with the access key can use your accounts, and the management key can add and remove them. If the hub's address starts with `http://`, both keys and your conversations travel unencrypted. Use that only on the same computer or a network you trust. Parallax advises running a hub at home, not on a rented server, and using Claude subscriptions only through Claude Code.
+
 ## Use it
 
 A hub adds a Claude Code and a Codex provider to each computer. The model menu shows them as another account, with the models the hub offers. You need the `claude` and `codex` programs and `curl` on the computer, but no sign-in there.
@@ -38,7 +41,7 @@ With a management key, choose **Manage** to see each account with its plan and l
 
 - **Add account** signs one in. Pick Claude or Codex, and sign in in your browser. If the page doesn't load at the end, copy its address and paste it into Parallax.
 - The switch turns an account off or on at the hub.
-- Removing an account deletes it from the hub, for every computer.
+- Removing an account deletes its sign-in from the hub, for every computer. To use it again, sign it in again.
 
 ## Problems
 

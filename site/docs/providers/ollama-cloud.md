@@ -13,7 +13,7 @@ Ollama Cloud runs open models on Ollama's servers. In Parallax, the agent progra
 3. Give the key for `OLLAMA_API_KEY`, and finish.
 4. If it isn't installed, choose **Install**. This installs Hermes Agent.
 
-The key is kept in the computer's keychain, so this doesn't work on a Windows computer.
+The key is kept in the computer's keychain. `plxd` can't use a keychain on Windows, so there it works only with **Secret** off, which [keeps the key as plain text](/docs/providers/api-keys#how-keys-are-kept).
 
 Parallax keeps Ollama Cloud's Hermes folder apart from your own, so it shares no settings or sessions with a Hermes Agent you use yourself.
 

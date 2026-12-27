@@ -23,6 +23,9 @@ A pasted image also shows in your text as `[Image 1]`, so you can write about a 
 
 Files are copied to the thread's computer, into the `uploads` folder of its data folder (`~/.parallax/uploads`). They aren't added to your repository. Your message ends with a list of their paths, which the transcript shows as cards. If the connection drops during an upload, the upload continues when it's back.
 
+> [!NOTE]
+> Parallax doesn't delete uploaded files, not even when you delete the thread. To free the space or remove something private, delete files in that `uploads` folder yourself. Cards in old messages can't open a file that's gone.
+
 ## Attach a thread
 
 An agent can read another thread's conversation as context.

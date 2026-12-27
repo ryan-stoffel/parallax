@@ -10,7 +10,7 @@ Press <kbd>Mod</kbd>+<kbd>,</kbd> to open the settings. Changes apply at once. T
 
 ## Find a setting
 
-Type in the search box at the top left. It looks through the names of settings on every page. Press <kbd>/</kbd> to get to the box.
+Type in the search box at the top left. It looks through the names of settings on every page. A few aren't in it, such as **Language** and **Clean up dictation**, which are both in [General](/docs/settings/general). Press <kbd>/</kbd> to get to the box.
 
 Choose a result to go to that setting. Press <kbd>Escape</kbd> to clear the search, and again to leave the settings.
 

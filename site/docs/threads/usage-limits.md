@@ -6,6 +6,9 @@ sources: [daemon/src/agents/resume.rs, daemon/src/store.rs, apps/desktop/src/ren
 
 Provider plans limit how much you can use in a period, such as five hours or a week. When you reach the limit, the provider refuses more work and the thread stops. Its conversation, files, and queue stay as they are.
 
+> [!WARNING]
+> A Claude Code thread doesn't stop if you saved an Anthropic API key on that computer. It goes on with the key by itself, which is billed by use, and stays on the key after the limit resets. See [API keys](/docs/providers/api-keys#a-fallback-for-claude-code).
+
 On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on Windows and Linux.
 
 ## When a limit stops a thread
@@ -28,7 +31,7 @@ Automatic resuming is off by default. Turn it on for one thread or for all of th
 | **Resume after usage limits** in a thread's menu | That thread |
 | **Settings > Threads > Resume after a usage limit** | All threads on a computer. A thread's own choice wins. |
 
-Threads in an orchestrator always resume.
+Threads in an orchestrator resume by themselves whatever that setting says, unless you turned it off in the thread's own menu.
 
 A stopped thread then shows "Resumes at" and the time. When the limit resets, `plxd` waits up to a minute longer, and sends the agent a message to continue where it left off. If the provider doesn't say when the limit resets, as Cursor doesn't, `plxd` tries again after 15 minutes, then waits twice as long each time, up to four hours.
 

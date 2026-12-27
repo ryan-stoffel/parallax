@@ -1,10 +1,12 @@
 ---
-title: Checkpoints and revert
-description: Review what each turn changed, and take a thread back to before a turn, with or without its files.
+title: Checkpoints and undo
+description: See what each turn changed, and undo turns in a Claude Code or Codex thread, with or without the files.
 sources: [daemon/src/checkpoints.rs, apps/desktop/src/renderer/ChangesPanel.tsx, apps/desktop/src/renderer/ChangesDiff.tsx, apps/desktop/src/renderer/TurnChanges.tsx, daemon/src/backend/mod.rs]
 ---
 
-Parallax saves a checkpoint of the thread's folder when each turn ends, also when you stopped the turn. With checkpoints you can see what one turn changed and go back to before it.
+Parallax saves a checkpoint of the thread's folder when a turn ends, also when you stopped the turn. With checkpoints you can see what one turn changed. In a Claude Code or Codex thread you can also undo changes: go back to before a turn, with or without its files.
+
+A turn that failed gets its checkpoint later, right before the next turn starts. Edits you make in between count as part of the failed turn.
 
 On this page, <kbd>Mod</kbd> is <kbd>Cmd</kbd> on macOS and <kbd>Ctrl</kbd> on Windows and Linux.
 
@@ -38,7 +40,7 @@ Diffs ignore changes in white space, and a diff over 10 MiB is cut.
 The turn's message returns to the message box, so you can change it and send it again. The turns after it are gone from the agent's memory and from the thread.
 
 > [!WARNING]
-> **Revert files too** replaces the files in the thread's worktree. Edits you made there after that turn are lost too.
+> **Revert files too** makes the thread's worktree look as it did before the turn. It undoes later edits, yours too, and deletes files that were made since, by you or the agent. You can't undo this in Parallax. Copy or commit what you want to keep first. Files that git ignores stay as they are.
 
 ## Limits
 

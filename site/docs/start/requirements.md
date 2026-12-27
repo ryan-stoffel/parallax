@@ -41,15 +41,15 @@ Opening and following pull requests needs the GitHub CLI, `gh`, on the computer 
 
 ## A keychain for secrets
 
-API keys and provider secrets are kept in the operating system's keychain. Signing in with a subscription doesn't need one.
+API keys, saved secrets, and a provider's variables with **Secret** on are kept in the operating system's keychain. Signing in with a subscription doesn't need one.
 
 | System | Where secrets go |
 | --- | --- |
 | macOS | The login keychain |
 | Linux | The Secret Service, such as GNOME Keyring or KeePassXC, which must be installed and unlocked |
-| Windows | Not supported yet. API keys can't be saved, so use a provider's own sign-in |
+| Windows | Not supported yet. Use a provider's own sign-in, or a variable with **Secret** off, which [keeps the key as plain text](/docs/providers/api-keys#how-keys-are-kept) |
 
-A Linux server without a desktop session usually has no unlocked Secret Service. API keys can't be saved there until you set one up.
+A Linux server without a desktop session usually has no unlocked Secret Service. Secrets can't be saved there until you set one up.
 
 ## A Parallax account
 

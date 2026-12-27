@@ -1,6 +1,6 @@
 ---
 title: Approvals and questions
-description: Answer an agent's permission requests and questions, and allow a kind of action for good.
+description: Answer an agent's permission requests and questions, and allow a kind of action for the rest of a session.
 sources: [apps/desktop/src/renderer/Approval.tsx, apps/desktop/src/renderer/Question.tsx, daemon/src/agents/approvals.rs, apps/desktop/src/renderer/Secret.tsx]
 ---
 
@@ -15,7 +15,7 @@ A card headed **Needs approval** shows what the agent wants to do: the command, 
 | Button | What it does |
 | --- | --- |
 | **Approve** | Allows this one action |
-| **Always allow** | Allows it and saves the rules listed under **Always allow adds**, so the agent doesn't ask for them again. It shows only when the provider offers such rules. |
+| **Always allow** | Allows it, and everything that matches the rules listed under **Always allow adds**, for the rest of the session. Read the rules first, because they can cover more than this one action. The agent can ask again after its program restarts. The button shows only when the provider offers such rules. |
 | **Deny** | Refuses it. You can add a note, such as what to do instead, and the agent goes on with that in mind. |
 
 When several requests wait, the card counts them, such as `1 of 3`, and shows the next one after you answer. Requests from an agent's own subagents, and from an orchestrator's agents, show in the same place.

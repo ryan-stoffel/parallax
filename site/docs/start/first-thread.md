@@ -68,7 +68,7 @@ You can type while the agent works:
 
 1. Press <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> to open the side panel.
 2. Open **Diff** to read the changes.
-3. If something is wrong, say so in the thread. To undo turns, see [Checkpoints and revert](/docs/threads/checkpoints).
+3. If something is wrong, say so in the thread. To undo turns, see [Checkpoints and undo](/docs/threads/checkpoints).
 
 ## 8. Ship it
 

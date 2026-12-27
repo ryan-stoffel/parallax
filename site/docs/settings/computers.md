@@ -8,7 +8,7 @@ This page lists the settings. How to connect computers and what's safe is in [Co
 
 ## Parallax Connect
 
-Parallax Connect links your computers and devices through an account, from any network. **Settings > Parallax Connect** shows once you're signed in. It has the state of the connection, **Your computers**, and **Show setup code**, for adding this computer from another one. See [Parallax Connect](/docs/computers/connect).
+Parallax Connect links your computers and devices through an account, from any network. **Settings > Parallax Connect** shows once you're signed in. It has the state of the connection, **Your computers**, and **Show setup code**, for adding this computer from another one. Showing a code also turns on Parallax Connect and **Network access** on this computer. See [Parallax Connect](/docs/computers/connect).
 
 ## Computers
 
@@ -41,15 +41,19 @@ A computer is skipped if it's offline, doesn't have the repository, can't run th
 
 | Setting | What it does |
 | --- | --- |
-| **Parallax Connect** | Lets your account's devices reach this computer from anywhere, after you approve each one |
+| **Network access** | Lets devices you approved reach this computer on your local network. If you use Parallax Connect, even only for notifications or webhooks, they can reach it over the internet too. |
+| **Parallax Connect** | Lets your account's devices reach this computer from anywhere, after you approve each one. Turning it off doesn't turn off **Network access**. |
 | **Publish agent activity** | Sends a thread's id and state to Parallax's relay, for notifications on your phone. Previews are encrypted. |
 | **Webhooks** | Lets webhooks reach your scheduled prompts through Parallax Connect |
-| **Parallax on the web** | Lets you use this computer in a browser at Parallax's site, and share a thread with a guest |
+| **Parallax on the web** | Lets you use this computer in a browser at Parallax's site, and share a thread with a guest. See the warning below. |
 | **Browser link** | Shows a link and QR code for that. They hold no secret, and you still approve the browser here. |
-| **Network access** | Lets devices on your network pair with this computer |
 | **Open in a browser** | Lets a browser on your network use Parallax, once it's paired. Needs **Network access**. |
-| **Agents can work here** | Lets agents on your other computers start work on this one |
+| **Agents can work here** | Lets agents on your other computers run commands on this one, as you. Needs Parallax Connect, and turns on pairing. |
 | **Tailscale** | Gives your own Tailscale devices full access without pairing |
 | **Devices with access** | Everything that's paired, with **Make read-only** and **Revoke**. **Pair a device** shows a code. |
+| **SSH** | Not a setting. It says how to add this computer from another one over SSH, and what to turn on first. |
+
+> [!WARNING]
+> **Parallax on the web** loads its code from Parallax's site each time. The app warns that whoever publishes that site could read every thread a browser opens. **Open in a browser** loads the code from your own computer instead. See [Parallax on the web](/docs/phone-and-browser/web).
 
 A device that's made read-only can read threads but change nothing. How to approve and remove devices is in [Devices and approval](/docs/computers/devices), and using a phone or browser in [Phone and browser](/docs/phone-and-browser).

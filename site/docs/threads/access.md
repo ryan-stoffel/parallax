@@ -12,7 +12,7 @@ The access level sets what an agent may do without asking you. It's the menu wit
 | --- | --- |
 | **Supervised** | Asks you before commands and file changes. |
 | **Auto-accept edits** | Accepts file edits, asks before other actions. This is the default. |
-| **Auto** | The provider approves routine actions for you and blocks the risky ones. |
+| **Auto** | The provider approves routine actions for you. It decides what is risky, and refuses that or asks you. |
 | **Plan** | Explores and writes a plan without editing files. |
 | **Full access** | Runs commands and edits files without asking. |
 
@@ -59,4 +59,4 @@ An agent that starts another agent can't give it more access than it has itself.
 
 ## Orchestrators
 
-An orchestrator has its own switch, **Full access**, which its agents inherit. Agents on Cursor, Grok Build, Hermes Agent, Ollama Cloud, OpenRouter, and local models can work for an orchestrator only when it's on. See [Permissions of an orchestrator](/docs/orchestrators/permissions).
+An orchestrator has its own switch, **Full access**, which its agents inherit. It's on by default. Agents of a provider without **Auto** can work for an orchestrator only when it's on. See [Permissions of an orchestrator](/docs/orchestrators/permissions) and [which providers can run in one](/docs/orchestrators/models-and-accounts#which-providers-can-run-in-an-orchestrator).

@@ -44,8 +44,9 @@ Then, in **Settings > Threads**, open **Import chats**, choose the file, and pic
 
 - Imported threads go to **Archived** in the sidebar.
 - No agent runs until you send a message.
-- A session that worked in a repository's folder continues in that folder. Chats, and sessions from elsewhere, have no repository.
+- A session that worked in a repository's folder continues in that folder. Chats, and sessions from other folders, have no repository.
 - A Remote Control session stays on claude.ai. Your messages in the thread go to that session.
+- If a Remote Control session belongs to a GitHub repository that this computer doesn't have, Parallax clones it into your home folder. If git can't clone it, the thread has no repository.
 - A Codex session resumes as the same session. A Claude Code session resumes only when the thread works in the session's own folder. Otherwise the agent starts a new session and gets the earlier conversation as text.
 
 ## Limits

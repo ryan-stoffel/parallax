@@ -4,7 +4,7 @@ description: How the app, plxd, and your agents' own programs get updated, and w
 sources: [apps/desktop/src/main/updater.ts, apps/desktop/src/renderer/Update.tsx, apps/desktop/src/renderer/updateEverything.ts, apps/desktop/src/renderer/settings/AboutSettings.tsx, apps/desktop/src/renderer/settings/GeneralSettings.tsx, .github/workflows/release.yml, scripts/install-tui.sh]
 ---
 
-Parallax looks for updates by itself and tells you when there is one. Nothing is downloaded or installed until you say so, unless you turn on automatic downloads.
+Parallax looks for updates by itself and tells you when there is one. Nothing is downloaded or installed until you say so, unless you turn on automatic downloads or automatic provider updates.
 
 ## Update the app
 
@@ -55,11 +55,11 @@ On Linux the app can update itself only when it runs as an AppImage.
 | Channel | What it is |
 | --- | --- |
 | Nightly | A build of the newest code. A new one is published when there are changes and the last nightly is at least six hours old. |
-| Stable | One nightly, chosen and published again as a standard release. |
+| Stable | One nightly, chosen and published again as a standard release. GitHub marks the newest one Latest. |
 
-There is no stable release yet. Every download today is a nightly.
+The download link, the install commands, and the AUR package give you the nightly, named Parallax (Nightly). The stable release is a separate download, named Parallax. See [Install the stable release](/docs/start/install#install-the-stable-release).
 
-A nightly build follows nightlies, and a stable build will follow stable releases. The channel is part of the build you installed, and no setting changes it. The app never installs an older version than the one you have.
+A nightly build updates to newer nightlies, and a stable build to newer stable releases. The channel is part of the build you installed, and no setting changes it. To change channel, install the other build. Both use the same data folder, and an older build can't always open data that a newer one changed.
 
 ## Version numbers
 

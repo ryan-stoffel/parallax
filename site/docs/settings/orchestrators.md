@@ -14,8 +14,11 @@ What the form for a new orchestrator starts with. You can change both in the for
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Full access** | On | It and its agents run without asking. Off, they stay in **Auto**, which asks before risky commands. See [Permissions](/docs/orchestrators/permissions). |
+| **Full access** | On | It and its agents run without asking. Off, they stay in **Auto**, where the provider decides what is risky, and refuses that or asks you. See [Permissions](/docs/orchestrators/permissions). |
 | **Autonomy** | **Routine** | Which of its agents' questions it answers for you: none with **Ask me**, the clearly settled ones with **Routine**, or all it can justify with **Full**. See [Questions and autonomy](/docs/orchestrators/questions). |
+
+> [!WARNING]
+> **Full access** is on unless you turn it off here or in the form. An orchestrator and every agent it starts can then run any command your user account can run, without asking you.
 
 ## One orchestrator
 

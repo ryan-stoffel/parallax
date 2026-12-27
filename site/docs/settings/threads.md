@@ -22,7 +22,7 @@ What the message box of a new thread is set to. You can change each one there be
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Naming model** | GPT-6 Luna on Codex, with low reasoning | Names a new thread and its branch from your first message. Only Claude Code and Codex models can do this. |
+| **Naming model** | GPT-6 Luna on Codex, with low reasoning | Names a new thread and its branch from your first message, which goes to this model's provider, also if the thread runs on another one. Only Claude Code and Codex models can do this. |
 | **Thread title instructions** | Empty | What the naming model should keep to, such as a language or a style |
 | **Response streaming** | As it's written | Whether you see text as it's written, a paragraph at a time, or only when the response is done |
 
