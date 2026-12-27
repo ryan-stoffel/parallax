@@ -2,8 +2,8 @@
 // seen. Pure, so it's tested without React Native.
 import { t } from "i18next";
 
-import type { InboxItem, Question } from "../../desktop/src/protocol/generated/protocol";
-import { questionOf } from "../../desktop/src/renderer/Inbox";
+import type { InboxItem, Landing, Question } from "../../desktop/src/protocol/generated/protocol";
+import { questionOf, waitsToLand } from "../../desktop/src/renderer/Inbox";
 import { dayLabel } from "../../desktop/src/renderer/locale";
 
 /**
@@ -17,6 +17,19 @@ export const waitsOnUser = (item: InboxItem, questions: readonly Question[]) =>
 /** The unread items opening the inbox reads: all but those that wait on the user. */
 export const readByOpening = (items: readonly InboxItem[], questions: readonly Question[]) =>
   items.filter((i) => !i.seenAt && !waitsOnUser(i, questions)).map((i) => i.id);
+
+/**
+ * Whether `item` is where its thread, which waits for approval, is landed or sent back: the
+ * thread's newest Needs you that isn't a question.
+ */
+export const asksToLand = (
+  item: InboxItem,
+  items: readonly InboxItem[],
+  questions: readonly Question[],
+  landings: readonly Landing[],
+) =>
+  waitsToLand(item.run, landings) &&
+  items.findLast((i) => i.run === item.run && i.kind === "needsYou" && !questionOf(i, questions))?.id === item.id;
 
 export interface InboxSection {
   title: string;

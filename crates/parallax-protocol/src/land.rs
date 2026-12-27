@@ -2,7 +2,7 @@
 //! orchestrator queues a finished child with its `land` tool (`land/queue`), the user approves it
 //! with `land/approve` or sends it back with `land/sendBack`, and plxd squash-merges children onto
 //! the orchestrator's integration branch one at a time. What happens shows in the orchestrator's
-//! inbox.
+//! inbox, whose events tell a client to read `land/list` again.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,23 @@ pub struct Landing {
     pub queued_at: Timestamp,
 }
 
+/// Params of `land/list` (PLX-1956): the children of an orchestrator that were ever queued to land,
+/// behind the `landList` capability. Fails with `orchestratorNotFound`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LandListParams {
+    /// The orchestrator.
+    pub orchestrator: ScopeId,
+}
+
+/// Result of `land/list`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LandListResult {
+    /// Each child's landing as it stands, the one queued first ahead.
+    pub landings: Vec<Landing>,
+}
+
 /// Params of `land/queue`: queues a finished child of an orchestrator to land on its integration
 /// branch, as the orchestrator's `land` tool does. It waits for the user's approval unless the
 /// orchestrator's `autoLand` is on. A child already waiting, queued, or sent back stays as it is.
@@ -64,8 +81,8 @@ pub struct LandQueueParams {
     pub run_id: RunId,
 }
 
-/// Params of `land/approve`: lands a child waiting for approval, in its turn. Fails with
-/// `landRefused` unless it is `waiting`.
+/// Params of `land/approve`: lands a child waiting for approval, in its turn, and marks the inbox
+/// item asking for the approval seen. Fails with `landRefused` unless it is `waiting`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LandApproveParams {
@@ -74,8 +91,8 @@ pub struct LandApproveParams {
 }
 
 /// Params of `land/sendBack`: sends a child waiting for approval a message from the user instead
-/// of landing it. plxd queues it again, waiting for approval, when that turn ends. Fails with
-/// `landRefused` unless it is `waiting`.
+/// of landing it, and marks the inbox item asking for the approval seen. plxd queues it again,
+/// waiting for approval, when that turn ends. Fails with `landRefused` unless it is `waiting`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LandSendBackParams {

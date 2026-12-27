@@ -29,7 +29,7 @@ Click a row to open that subagent's chat. Opening a finished one moves it to **E
 | --- | --- |
 | A question, with what the subagent assumed | **Keep its pick**, or type another answer. See [Questions](/docs/orchestrators/questions) |
 | "Wants to run", with a tool and a command | Allow or deny it. See [Permissions](/docs/orchestrators/permissions) |
-| Ready to land, waiting for your approval | See [Landing needs approval by default](/docs/orchestrators/landing#approval) |
+| Ready to land, waiting for your approval | **Land** it, **See changes**, or **Send back** with a note. See [Approval](/docs/orchestrators/landing#approval) |
 | A conflict or failing checks that came back twice | Open the subagent, or tell the orchestrator how to fix it. See [When landing fails](/docs/orchestrators/landing#when-landing-fails) |
 | "The orchestrator proposes these checks" | Confirm or change them in settings. See [Checks](/docs/orchestrators/landing#checks) |
 | Wake-ups paused | Send the orchestrator any message. See [Subagents](/docs/orchestrators/subagents#what-happens-when-one-finishes) |

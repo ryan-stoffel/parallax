@@ -43,6 +43,7 @@ import {
   type RepoScript,
   type SavedSecret,
   type ScheduledTask,
+  type LandingStatus,
   type LoggedEvent,
   type MemoryScope,
   type ModelRef,
@@ -222,6 +223,7 @@ const capabilities: Capabilities = Object.fromEntries(
     "inbox",
     "integrationBranch",
     "landing",
+    "landList",
     "memory",
     "modelMentions",
     "openPr",
@@ -705,6 +707,19 @@ const fail = (message: string, kind?: string): RpcError => ({
 });
 const isError = (v: unknown): v is RpcError =>
   !!v && typeof v === "object" && "code" in v && "message" in v && !("result" in v);
+
+/** Answers a landing that waits, and marks the item that asked seen. */
+const landed = (runId: string, status: LandingStatus) => {
+  const landing = db.landings.find((l) => l.runId === runId && l.status === "waiting");
+  if (!landing) return fail(`run ${runId} isn't waiting for approval`, "landRefused");
+  landing.status = status;
+  const items = (db.inbox[landing.orchestrator] ?? []).filter(
+    (i) => i.run === runId && i.kind === "needsYou" && !i.seenAt,
+  );
+  for (const i of items) i.seenAt = now();
+  emit({ kind: "inbox.seen", items }, landing.orchestrator);
+  return { landing };
+};
 
 const runResult = (runId: string) => {
   const run = runOf(runId);
@@ -1783,6 +1798,9 @@ const handlers: { [M in Method]?: Handler<M> } = {
     for (const i of items) i.seenAt ??= now();
     return { items };
   },
+  "land/list": (p) => ({ landings: db.landings.filter((l) => l.orchestrator === p.orchestrator) }),
+  "land/approve": (p) => landed(p.runId, "landed"),
+  "land/sendBack": (p) => landed(p.runId, "sentBack"),
   "question/list": (p) => ({ questions: db.questions[p.orchestrator] ?? [] }),
   "question/answer": (p) => {
     const question = Object.values(db.questions)

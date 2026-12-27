@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
-import type { InboxItem, Question } from "../../desktop/src/protocol/generated/protocol";
-import { inboxSections, readByOpening } from "./inboxLogic";
+import type { InboxItem, Landing, Question } from "../../desktop/src/protocol/generated/protocol";
+import { asksToLand, inboxSections, readByOpening } from "./inboxLogic";
 
 const NOW = new Date(2026, 10, 4, 12).getTime();
 const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
@@ -45,4 +45,18 @@ test("what waits on the user leads, then each day, newest first", () => {
     ["Today", ["second", "first"]],
     ["Yesterday", ["old"]],
   ]);
+});
+
+test("work that waits to land is answered on its thread's newest Needs you that isn't a question", () => {
+  const landing = (status: Landing["status"]): Landing[] => [
+    { runId: "child", orchestrator: "o", status, queuedAt: at(0) },
+  ];
+  const ready = (id: string): InboxItem => ({ ...item(id, "needsYou"), text: "Task: ready to land" });
+  const items = [ready("first"), ready("again"), item("asked", "needsYou"), item("done", "done")];
+  const questions = [question("asked", "escalated")];
+  const asking = (landings: Landing[]) =>
+    items.filter((i) => asksToLand(i, items, questions, landings)).map((i) => i.id);
+  expect(asking(landing("waiting"))).toEqual(["again"]);
+  expect(asking(landing("queued"))).toEqual([]);
+  expect(asking([])).toEqual([]);
 });

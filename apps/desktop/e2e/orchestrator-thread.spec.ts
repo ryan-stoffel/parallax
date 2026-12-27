@@ -1,11 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-import { uuidv7 } from "../src/renderer/uuidv7";
+import { startEmber } from "./ember";
 import { close, launch, printFailure, type Launched } from "./launch";
 
 // An orchestrator's row offers a thread's actions, against a real plxd rather than a fixture
@@ -17,42 +14,6 @@ test.afterEach(async () => {
   if (launched && status !== expectedStatus) await printFailure(launched);
   await close(launched);
 });
-
-/** Connects, then creates and starts the orchestrator "ember" in a new repository. */
-async function startEmber(page: Page) {
-  const request = async <T>(method: string, params: object) => {
-    const answer = (await page.evaluate(
-      `window.parallax.request("local", ${JSON.stringify(method)}, ${JSON.stringify(params)})`,
-    )) as { result?: T; error?: unknown };
-    expect(answer.error).toBeUndefined();
-    return answer.result as T;
-  };
-  await expect
-    .poll(() => page.evaluate(`window.parallax.connectionState("local").then((s) => s.status)`))
-    .toBe("connected");
-
-  const repo = path.join(mkdtempSync(path.join(tmpdir(), "parallax-e2e-repo-")), "ember");
-  mkdirSync(repo);
-  execFileSync("git", ["init", "-q", repo]);
-  const identity = ["-c", "user.name=parallax", "-c", "user.email=parallax@localhost"];
-  execFileSync("git", ["-C", repo, ...identity, "commit", "-q", "--allow-empty", "-m", "Start"]);
-
-  await request("accounts/defaults/set", {
-    role: "orchestrator",
-    account: { kind: "subscription", backend: "fake" },
-  });
-  const id = uuidv7();
-  await request("orchestrator/create", { id, name: "ember", repoPath: repo });
-  const { run } = await request<{ run: { id: string } }>("orchestrator/start", {
-    orchestrator: id,
-    runId: uuidv7(),
-    prompt: "Plan it.",
-  });
-
-  // The requests above went around the app's state, so it reads them anew.
-  await page.reload();
-  return { request, id, run };
-}
 
 test("an orchestrator's row pins and archives as a thread's does", async () => {
   launched = await launch("agent.json");
