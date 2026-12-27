@@ -39,7 +39,7 @@ For an SSH computer, **Update plxd** on its card in **Settings > Computers** doe
 
 ## A computer with its own app
 
-A computer that has the Parallax app also updates through that app. On macOS and Linux, its app replaces a `plxd` it started when the version isn't its own, whether that's older or newer. So don't open an older stable app on a computer that has run a nightly: [its threads won't load](#threads-dont-load-after-an-install).
+A computer that has the Parallax app also updates through that app. On macOS and Linux without a login service, its app replaces a `plxd` it started when the version isn't its own, whether that's older or newer. So don't open an older stable app on a computer that has run a nightly: [its threads won't load](#threads-dont-load-after-an-install).
 
 ## When an update fails
 
