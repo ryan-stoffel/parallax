@@ -71,7 +71,7 @@ An older `plxd` can't open threads that a newer one has saved. This can happen w
 
 Your threads are still there. The older `plxd` leaves the database as it was. Install the nightly again:
 
-- If the computer has the Parallax app, install the [nightly app](/docs/start/install) and open it.
+- If the computer has the Parallax app, install the [nightly app](/docs/start/install) and open it. On Windows, [stop `plxd`](/docs/computers/keep-running#stop-plxd) before you open it.
 - If it has only `plxd`, run this on it:
 
 ```sh

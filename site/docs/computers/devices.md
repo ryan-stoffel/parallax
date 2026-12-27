@@ -73,7 +73,7 @@ Use another of your computers, and do this as soon as you can.
 
 A computer can use your other computers, and your account lists it as one of them. So there's more to take away.
 
-1. On your other computers, turn off **Agents can work here** in **Settings > Sharing & access**.
+1. On your other computers, turn off **Agents can work here** in **Settings > Sharing & access**. This also cuts off agents from your other computers.
 2. [Revoke it](#take-a-device-off) in **Devices with access**.
 3. In **Settings > Computers**, open its menu and choose **Remove…**. This takes it off your account.
 4. Open the profile menu, choose **Manage account**, and end any browser session from that computer. This signs out its browser, not the Parallax app.

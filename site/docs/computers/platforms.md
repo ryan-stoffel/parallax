@@ -36,7 +36,7 @@ What matters is the system of the computer that runs the thread. A Windows lapto
 
 ### Windows
 
-- Parallax can't use a keychain, so it refuses Anthropic keys, saved secrets, and a provider's variables that have **Secret** on. Providers you sign in to work.
+- Parallax can't use a keychain, so it refuses API keys for Anthropic, OpenAI and Cursor, saved secrets, and a provider's variables that have **Secret** on. Providers you sign in to work.
 - A provider that takes its key as a variable, such as OpenRouter, works with **Secret** off. The key is then kept as plain text in `providers.json` in the [data folder](/docs/computers/data-folder), where any program that runs as you can read it.
 
 ### Linux

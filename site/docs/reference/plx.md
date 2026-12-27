@@ -55,7 +55,7 @@ plx connect --channel nightly
 Give `--channel` whenever you run `plx connect` or `plx connect add`:
 
 - Use the channel your other computers run. The commands in this documentation use `nightly`.
-- If the computer has the Parallax app, use that app's channel. The app puts its own version of `plxd` back.
+- If the computer has the Parallax app, use that app's channel. The app replaces an older `plxd` with its own.
 - Don't go from a nightly back to an older stable release on a computer that has threads.
 
 > [!WARNING]
