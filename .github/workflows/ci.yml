@@ -979,17 +979,19 @@ jobs:
   # job covers, with that OS's plxd (PLX-25). Each OS's tests are in shards
   # of about equal length (PLX-1817, apps/desktop/e2e/shards.ts). The account runs 5 macOS jobs at
   # once, so a PR's four and its app job just fit. Linux and Windows are as quick in two (PLX-1882).
+  #
+  # A PR that runs the Rust jobs and builds its own plxd gets three on macOS (PLX-1930). When that
+  # plxd is ready, the two Rust test jobs still hold two of the Macs, so a fourth shard would wait for
+  # one of them, and three are done sooner. Each list is a whole split, so either runs every test.
   e2e:
     needs: [changes, plxd]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.plxd == 'true' || needs.plxd.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-26]
+        shard: ${{ fromJSON(needs.changes.outputs.rust == 'true' && needs.changes.outputs.plxd != 'true' && '["1/3", "2/3", "3/3"]' || '["1/4", "2/4", "3/4", "4/4"]') }}
         include:
-          - { os: macos-26, shard: 1/4 }
-          - { os: macos-26, shard: 2/4 }
-          - { os: macos-26, shard: 3/4 }
-          - { os: macos-26, shard: 4/4 }
           - { os: ubuntu-24.04, shard: 1/2 }
           - { os: ubuntu-24.04, shard: 2/2 }
           - { os: windows-2025, shard: 1/2 }
