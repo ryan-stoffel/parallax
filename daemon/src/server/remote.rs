@@ -4,8 +4,8 @@
 //!
 //! It binds every address, since the pinned key and a session, not the network, are what let a
 //! client in. A connection from outside the local network ([`remote::is_local_network`]) is
-//! closed before plxd reads from it, and at most as many handshakes and requests run at once as
-//! Connect's whois checks. Each connection carries one request:
+//! closed before plxd reads from it, and a limited number of handshakes and requests run at once
+//! ([`MAX_PENDING`], [`MAX_PENDING_RELAYED`]). Each connection carries one request:
 //!
 //! - `GET /.well-known/parallax`: the [`Descriptor`], with no credential.
 //! - `POST /api/pair/start`: the client's SPAKE2 message, while a pairing code waits; answers
@@ -137,8 +137,9 @@ const READ_CHUNK: usize = 1024;
 /// The most a webhook request's head and body may hold, as T3's.
 const MAX_HOOK_BYTES: usize = 1024 * 1024;
 
-/// How many connections may be in their TLS handshake and request at once, overall and from one
-/// address, each for at most [`remote::REQUEST_TIMEOUT`]. A browser loading the web client opens
+/// How many connections may be in their TLS handshake and request at once, in all but the user's own
+/// relay streams ([`MAX_PENDING_RELAYED`]) and from one address, each for at most
+/// [`remote::REQUEST_TIMEOUT`]. A browser loading the web client opens
 /// up to 6 connections to a host at once, and with Connect's 2 per address it lost some: about one
 /// load in three failed in e2e/web.spec.ts. Every client of `tailscale serve` comes from loopback,
 /// so they share one address's 6, with the relay's hosted and guest streams.

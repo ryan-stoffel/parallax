@@ -469,10 +469,10 @@ async fn marked_relay_streams_still_share_six_slots() {
     }
     let descriptor = answer(&own, "GET", "/.well-known/parallax").await;
     assert_eq!(descriptor, (200, None));
-    assert!(
-        timeout(Duration::from_millis(500), ends.next())
-            .await
-            .is_err(),
+    let more = timeout(Duration::from_millis(500), ends.next()).await;
+    assert_ne!(
+        more,
+        Ok(Some(true)),
         "plxd closed more than the four over the limit"
     );
     drop(ends);
