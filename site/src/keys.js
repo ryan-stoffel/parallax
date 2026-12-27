@@ -190,6 +190,7 @@ export const board = {
   at: "#board",
   needs: ["keys"],
   fov: 15,
+  pad: { x: 0, y: 1 }, // room above the footer for what the keys do
   build(models, view) {
     const root = upright(make(models.board, { rail: surface.rail, tray: tray(ROW.map(([x, wide]) => stand(x, wide)), 0.1), void: surface.void, steel: surface.steel }));
     const stem = (x, wide, color) => {
@@ -220,6 +221,7 @@ export const board = {
     const encore = new Encore(row, ROW[7][0]);
     root.add(encore.lights);
     const code = new Code();
+    const foot = view.element.parentElement;
     const take = (key) => {
       if (code.take(key, performance.now())) encore.start();
       page.dirty = true;
@@ -237,23 +239,24 @@ export const board = {
     let played = still ? 9 : 0;
     let since = 0;
     return {
-      layout(box) {
+      layout(box, area) {
         const wide = clamp(box.width / 135, 6.1, 11);
         frame(view.camera, target, 38, wide);
-        // The row stands along the footer's foot, under its words.
+        // The row rises from the footer's foot, which cuts off what it stands on.
         const unit = box.width / wide;
-        const low = box.height / 2 - unit * 1.02;
-        // The mark hangs over the row, between the words where they leave room.
-        const size = clamp((box.height / unit - 2.2) / 4.3, 0.55, 0.8);
-        encore.hang(target.x + (box.width > 760 ? -0.32 : 0.5), 2.2 * size + 0.62, size);
-        view.camera.setViewOffset(box.width, box.height, 0, -low, box.width, box.height);
+        const low = box.height / 2 - unit * 0.46;
+        // The mark hangs over the row: between the words, or over them where they leave no room.
+        const beside = box.width > 1000;
+        const size = beside ? 0.56 * Math.min(1, 135 / unit) : clamp(box.width / unit / 7.6, 0.8, 0.95);
+        encore.hang(target.x + (beside ? -0.32 : 0), beside ? 1.86 : 3.2, size);
+        view.camera.setViewOffset(area.width, area.height, 0, -low, area.width, area.height);
         view.camera.updateMatrixWorld();
         view.camera.updateProjectionMatrix();
         for (const span of view.element.querySelectorAll(".key")) keys[span.dataset.key].cover(view, span);
       },
       update({ step, now }) {
         // P, L, X, Return, once, when the row has come into view.
-        if (scrollY + innerHeight > view.box.y + view.box.height * 0.6) since += step;
+        if (scrollY + innerHeight > view.box.y + view.box.height * 0.8) since += step;
         while (played < 4 && since > 0.3 + played * 0.17) keys[CODE[played++]].press(130);
         let moving = lean.step(view.box, step);
         root.rotation.z = lean.x.value * 0.03;
@@ -262,6 +265,7 @@ export const board = {
         for (const key of row) moving = key.step(step) || moving;
         // With motion reduced nothing else asks for a frame, and its light still has to come and go.
         if (encore.step(step) || (still && code.lit)) moving = page.dirty = true;
+        foot.classList.toggle("playing", encore.on && !still);
         return moving || played < 4;
       },
     };

@@ -1330,7 +1330,7 @@ h2 > span:not(.line) {
   flex-direction: column;
   align-items: center;
   overflow: clip;
-  padding: clamp(5.5rem, 9vw, 8rem) 1.25rem clamp(12rem, 20vw, 17rem);
+  padding: clamp(5.5rem, 9vw, 8rem) 1.25rem clamp(11rem, 17vw, 14.5rem);
   background: linear-gradient(180deg, #000, #060a20 30%, #0a1348);
   text-align: center;
 }
@@ -1339,12 +1339,12 @@ h2 > span:not(.line) {
   position: absolute;
   bottom: 0;
   left: 50%;
-  width: max(210vw, 2100px);
+  width: max(300vw, 3000px);
   aspect-ratio: 1;
   border-radius: 50%;
-  background: radial-gradient(closest-side, #000 97.4%, #040a2c 99%, #1b3df0 99.85%, #bcd0ff);
+  background: radial-gradient(closest-side, #000 98.2%, #040a2c 99.3%, #1b3df0 99.9%, #bcd0ff);
   box-shadow: 0 -2px 10px #a9c1ff, 0 -8px 40px #3d68ff, 0 -26px 130px 10px rgba(43, 92, 255, 0.75);
-  transform: translate(-50%, calc(100% - clamp(5.5rem, 10vw, 9rem)));
+  transform: translate(-50%, calc(100% - clamp(4.5rem, 8.4vw, 7.5rem)));
 }
 
 .sky > :not(.planet, picture) {
@@ -1360,7 +1360,7 @@ h2 > span:not(.line) {
   margin: 2.25rem 0 1.1rem;
 }
 
-/* Footer. The keys stand behind it, along its foot. */
+/* Footer. Its keys rise from the page's last line, right under the words. */
 
 .end {
   position: relative;
@@ -1369,10 +1369,11 @@ h2 > span:not(.line) {
   align-content: flex-start;
   justify-content: space-between;
   gap: 2.5rem;
-  min-height: clamp(560px, 45vw, 700px);
   overflow: clip;
-  /* The room the keys take, however wide the page is. */
-  padding: 3.5rem var(--edge) calc(max(min(260px, 32vw), 17.6vw) + 2.5rem);
+  /* The room the keys take. A key is as wide as src/keys.js makes it: `--key`. */
+  --key: max(min(135px, 16.4vw), 9.1vw);
+
+  padding: 1.75rem var(--edge) calc(var(--key) * 1.44);
   background: #000;
 }
 
@@ -1405,7 +1406,7 @@ h2 > span:not(.line) {
 
 .end nav a {
   display: block;
-  padding: 0.3rem 0;
+  padding: 0.22rem 0;
   text-decoration: none;
 }
 
@@ -1416,7 +1417,8 @@ h2 > span:not(.line) {
 
 .board-keys::before {
   position: absolute;
-  inset: 38% 0 -26%;
+  inset: auto 0 calc(var(--key) * -1.3);
+  height: calc(var(--key) * 3.4);
   background: radial-gradient(closest-side, rgba(44, 78, 255, 0.62), rgba(32, 58, 215, 0.34) 36%, rgba(18, 34, 140, 0.12) 68%, transparent);
   content: "";
 }
@@ -1622,6 +1624,17 @@ h2 > span:not(.line) {
 
   .end {
     gap: 2rem;
+  }
+}
+
+/* Where the words leave no room beside them, they step back while the keys make the mark. */
+@media (max-width: 1000px) {
+  .end > :not(.board-keys) {
+    transition: opacity 0.4s;
+  }
+
+  .end.playing > :not(.board-keys, :focus-within) {
+    opacity: 0.16;
   }
 }
 
