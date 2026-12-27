@@ -4,7 +4,7 @@ description: Install the Parallax app on macOS, Windows, or Linux, by command or
 sources: [scripts/install.sh, scripts/install.ps1, scripts/install-tui.sh, apps/desktop/electron-builder.yml, packaging/aur/PKGBUILD, apps/desktop/src/main/command.ts, .github/workflows/release.yml]
 ---
 
-You can install Parallax with one command or download it from the releases page. Both give you the same build, and the app updates itself afterwards.
+You can install Parallax with one command or download it. Both give you the same build, and the app updates itself afterwards.
 
 There is no stable release yet, so every way below installs the newest nightly. The app is named Parallax (Nightly).
 
@@ -12,7 +12,7 @@ There is no stable release yet, so every way below installs the newest nightly. 
 
 You need a Mac with Apple silicon.
 
-### By command
+### Install on macOS by command
 
 1. Quit Parallax if it's running.
 2. Open Terminal and run:
@@ -23,11 +23,10 @@ You need a Mac with Apple silicon.
 
 The script downloads the newest nightly, copies the app to `/Applications`, and opens it. If Parallax is still running, it stops with "Quit Parallax, then run this again."
 
-### By download
+### Install on macOS by download
 
-1. Open the [releases page](https://github.com/ryan-stoffel/parallax/releases).
-2. Under the newest nightly, download the file that ends in `-nightly-mac-arm64.dmg`.
-3. Open it and drag the app to Applications.
+1. Open the [download link](/download). It gives you the newest nightly for your system. You can also get it from the [releases page](https://github.com/ryan-stoffel/parallax/releases): under the newest nightly, take the file that ends in `-nightly-mac-arm64.dmg`.
+2. Open it and drag the app to Applications.
 
 The app is signed. The disk image is notarized shortly after a nightly is published.
 
@@ -35,7 +34,7 @@ The app is signed. The disk image is notarized shortly after a nightly is publis
 
 You need Windows on an x64 or arm64 processor.
 
-### By command
+### Install on Windows by command
 
 1. Quit Parallax if it's running.
 2. Open PowerShell and run:
@@ -47,11 +46,10 @@ You need Windows on an x64 or arm64 processor.
 
 Parallax installs for your user only, with no administrator prompt.
 
-### By download
+### Install on Windows by download
 
-1. Open the [releases page](https://github.com/ryan-stoffel/parallax/releases).
-2. Under the newest nightly, download the file that ends in `-nightly-win-x64.exe`, or `-nightly-win-arm64.exe` for a Windows on Arm computer.
-3. Run it.
+1. Open the [download link](/download). It gives you the newest nightly for your system. You can also get it from the [releases page](https://github.com/ryan-stoffel/parallax/releases): under the newest nightly, take the file that ends in `-nightly-win-x64.exe`, or `-nightly-win-arm64.exe` for a Windows on Arm computer.
+2. Run it.
 
 > [!NOTE]
 > The Windows installer isn't signed, so Windows may warn you before it runs a downloaded copy.
@@ -60,7 +58,7 @@ Parallax installs for your user only, with no administrator prompt.
 
 You need an x86_64 or arm64 processor.
 
-### By command
+### Install on Linux by command
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install.sh | sh
@@ -85,11 +83,10 @@ yay -S parallax-nightly-bin
 
 It installs to `/opt/parallax-nightly`. The app doesn't update itself there. Update the package instead.
 
-### By download
+### Install on Linux by download
 
-1. Open the [releases page](https://github.com/ryan-stoffel/parallax/releases).
-2. Under the newest nightly, download the file that ends in `-nightly-linux-x86_64.AppImage` or `-nightly-linux-arm64.AppImage`.
-3. Make it executable, then run it:
+1. Open the [download link](/download). It gives you the newest nightly for your system. You can also get it from the [releases page](https://github.com/ryan-stoffel/parallax/releases): under the newest nightly, take the file that ends in `-nightly-linux-x86_64.AppImage` or `-nightly-linux-arm64.AppImage`.
+2. Make it executable, then run it:
 
    ```sh
    chmod +x parallax-*.AppImage

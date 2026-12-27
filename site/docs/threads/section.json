@@ -1,0 +1,28 @@
+{
+  "title": "Threads",
+  "summary": "How threads work: starting them, writing to agents, reviewing changes, and keeping many in order.",
+  "pages": [
+    "index",
+    "new-threads",
+    "composer",
+    "models",
+    "access",
+    "attachments",
+    "voice",
+    "queue",
+    "approvals",
+    "plans-and-goals",
+    "checkpoints",
+    "fork-and-move",
+    "subagents",
+    "side-panel",
+    "files",
+    "browser",
+    "tabs-and-splits",
+    "search",
+    "sidebar",
+    "notifications",
+    "usage-limits",
+    "shortcuts"
+  ]
+}

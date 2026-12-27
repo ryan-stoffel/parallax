@@ -21,7 +21,7 @@ The window can list:
 
 - The Parallax app on this computer.
 - `plxd` on your other computers.
-- Claude Code, Codex, and Cursor on each connected computer.
+- Claude Code and Codex on each connected computer.
 
 Restarting `plxd` stops the threads that are running on that computer. The window says how many and offers **Continue threads after restarts**. With it, a thread that was working is told to continue where it left off. The box starts as the computer's own setting has it, which is off until you turn it on, here or in **Settings > Threads**. Queued messages wait until you choose **Resume** either way.
 
