@@ -111,9 +111,15 @@ const LINK_JUMP: Duration = Duration::from_secs(20);
 /// goes again within it wasn't done. The phone holds its own notification as long (`HOLD_MS`).
 const HOLD: Duration = Duration::from_secs(30);
 
-/// The first wait before reconnecting, doubled after each failure up to [`MAX_BACKOFF`].
+/// The first wait before reconnecting, doubled after each failure up to [`longest_wait`].
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+/// The longest wait when trying sooner wouldn't help: the relay doesn't know this host, or another
+/// plxd with its key keeps taking its place.
 const MAX_BACKOFF: Duration = Duration::from_mins(5);
+/// The longest wait when the relay can't be reached or the link died. The network can come back
+/// with the same address, which [`Link`] can't see, and until plxd tries again no other device can
+/// reach this computer through the relay (PLX-1941).
+const MAX_OFFLINE_BACKOFF: Duration = Duration::from_secs(30);
 
 /// A connection that lasted this long, past two pings, starts the backoff over, so a link that
 /// worked and then dropped is back within about 1 s, while a client may be waiting (PLX-1547). One
@@ -511,6 +517,15 @@ pub(crate) async fn peer_stream(daemon: &Daemon, host_id: &str) -> Result<Duplex
             "it didn't join the relay's stream, so its remote access may be off".to_owned(),
         )),
     }
+}
+
+/// The status while plxd has no link to the relay and keeps trying. The LAN, Tailscale, and this
+/// computer's own connections to others may work meanwhile, so it says so.
+fn offline(error: &Error) -> String {
+    format!(
+        "{}. It keeps trying, and connections that don't use the relay may still work.",
+        cant_reach(error)
+    )
 }
 
 /// What a relay call answers when it couldn't reach the relay.
@@ -1903,7 +1918,7 @@ enum Ended {
     /// The computer woke or changed networks, so the link may be dead.
     Moved,
     /// The relay link was up, then went. [`connected`] logged why.
-    Lost(Error),
+    Lost(Lost),
 }
 
 /// The addresses this computer would reach the internet from now, IPv4 then IPv6. None when it has
@@ -2088,6 +2103,9 @@ impl Drop for Streams {
     }
 }
 
+/// The relay's close code when another plxd took this host's place.
+const REPLACED: u16 = 4409;
+
 /// Why a relay link was lost, as [`connected`] logs it.
 #[derive(Debug)]
 struct Lost {
@@ -2156,6 +2174,7 @@ pub(crate) async fn run(daemon: Arc<Daemon>, stop: CancellationToken) {
         }
         let started = Instant::now();
         let ended = connected(&daemon, &stop, &mut pushes, &mut streams, &mut link).await;
+        let longest = longest_wait(&ended);
         let wait = match ended {
             Ok(Ended::Stopped) => return,
             Ok(Ended::Off) => {
@@ -2176,27 +2195,27 @@ pub(crate) async fn run(daemon: Arc<Daemon>, stop: CancellationToken) {
                     ..Status::default()
                 });
                 failures += 1;
-                Some(backoff(failures))
+                Some(backoff(failures, longest))
             }
-            Ok(Ended::Lost(error)) => {
+            Ok(Ended::Lost(lost)) => {
                 if started.elapsed() >= STEADY {
                     failures = 0;
                 }
                 failures += 1;
                 relay.set(Status {
-                    problem: Some(cant_reach(&error)),
+                    problem: Some(offline(&lost.error)),
                     ..Status::default()
                 });
-                Some(backoff(failures))
+                Some(backoff(failures, longest))
             }
             Err(error) => {
                 warn!(%error, "could not connect to the relay");
                 failures += 1;
                 relay.set(Status {
-                    problem: Some(cant_reach(&error)),
+                    problem: Some(offline(&error)),
                     ..Status::default()
                 });
-                Some(backoff(failures))
+                Some(backoff(failures, longest))
             }
         };
         tokio::select! {
@@ -2211,12 +2230,22 @@ pub(crate) async fn run(daemon: Arc<Daemon>, stop: CancellationToken) {
     }
 }
 
-/// The wait after `failures` failures in a row: doubling from [`FIRST_BACKOFF`] up to
-/// [`MAX_BACKOFF`], then a random half to all of it, so hosts don't reconnect in step.
-fn backoff(failures: u32) -> Duration {
+/// The longest [`backoff`] after a connection that `ended` this way.
+fn longest_wait(ended: &Result<Ended, Error>) -> Duration {
+    match ended {
+        Err(Error::Refused) => MAX_BACKOFF,
+        // Two plxds with one key would replace each other every few seconds.
+        Ok(Ended::Lost(lost)) if lost.close_code == Some(REPLACED) => MAX_BACKOFF,
+        _ => MAX_OFFLINE_BACKOFF,
+    }
+}
+
+/// The wait after `failures` failures in a row: doubling from [`FIRST_BACKOFF`] up to `longest`,
+/// then a random half to all of it, so hosts don't reconnect in step.
+fn backoff(failures: u32, longest: Duration) -> Duration {
     let full = FIRST_BACKOFF
         .saturating_mul(1 << failures.saturating_sub(1).min(16))
-        .min(MAX_BACKOFF);
+        .min(longest);
     let mut random = [0; 4];
     let _ = getrandom::fill(&mut random);
     let fraction = f64::from(u32::from_le_bytes(random)) / f64::from(u32::MAX);
@@ -2346,7 +2375,7 @@ async fn connected(
                 error = ?lost.error.to_string(),
                 "relay link lost"
             );
-            Ended::Lost(lost.error)
+            Ended::Lost(lost)
         }
     })
 }
@@ -3136,6 +3165,32 @@ mod tests {
         assert_eq!(dialed(Some(ip("::"))), ip("::1"));
         assert_eq!(dialed(Some(ip("127.0.0.1"))), ip("127.0.0.1"));
         assert_eq!(dialed(Some(ip("192.168.1.5"))), ip("192.168.1.5"));
+    }
+
+    #[test]
+    fn only_an_unknown_or_replaced_host_waits_minutes_to_reconnect() {
+        let closed = |code: u16| {
+            Lost::closed(Some(tungstenite::protocol::CloseFrame {
+                code: code.into(),
+                reason: "".into(),
+            }))
+        };
+        let silent = || Lost::new("ping_timeout", "the relay stopped answering".to_owned());
+        let unreachable = || Error::Protocol("the relay didn't answer in time".to_owned());
+        for (ended, longest) in [
+            (Err(Error::Refused), MAX_BACKOFF),
+            (Ok(Ended::Lost(closed(REPLACED))), MAX_BACKOFF),
+            // Cloudflare restarting, as in a deploy.
+            (Ok(Ended::Lost(closed(1001))), MAX_OFFLINE_BACKOFF),
+            (Ok(Ended::Lost(silent())), MAX_OFFLINE_BACKOFF),
+            (Err(unreachable()), MAX_OFFLINE_BACKOFF),
+        ] {
+            assert_eq!(longest_wait(&ended), longest);
+            // Long into an outage, the jitter keeps a wait between half the longest and all of it.
+            let wait = backoff(40, longest);
+            assert!(wait >= longest / 2 && wait <= longest, "{wait:?}");
+        }
+        assert!(backoff(1, MAX_OFFLINE_BACKOFF) <= FIRST_BACKOFF);
     }
 
     /// A log, the pushes reading it, one run's events, and a clock moved by hand.
