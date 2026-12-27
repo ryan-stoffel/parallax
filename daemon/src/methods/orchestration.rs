@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    DispatchResult, LoggedEvent, MAX_REPLAY_BYTES, MAX_REPLAY_EVENTS, OrchestrationCommand, RunId,
-    RunWaiting, ScopeId, ShellSnapshot, SubscribeShellParams, SubscribeShellResult,
-    SubscribeThreadParams, SubscribeThreadResult, SubscriptionId, ThreadHistoryParams,
-    ThreadHistoryResult, ThreadSnapshot,
+    AgentOutputItem, DispatchResult, LoggedEvent, MAX_REPLAY_BYTES, MAX_REPLAY_EVENTS,
+    OrchestrationCommand, ParallaxEvent, RunId, RunWaiting, ScopeId, ShellSnapshot,
+    SubscribeShellParams, SubscribeShellResult, SubscribeThreadParams, SubscribeThreadResult,
+    SubscriptionId, ThreadHistoryParams, ThreadHistoryResult, ThreadSnapshot,
 };
 use parallax_store::Store;
 
@@ -29,6 +29,11 @@ const PAGE_EVENTS: usize = 500;
 /// a slow link, such as Connect through Tailscale's relay, a 4 MiB page takes seconds; older
 /// events follow as `orchestration/threadHistory` pages (PLX-1001).
 const SNAPSHOT_PAGE_BYTES: usize = 128 * 1024;
+
+/// Chat opens with a smaller page. Keep enough replies to avoid an immediate history request
+/// when most of the bytes are queue edits or tools that collapse into one row (PLX-1932).
+const CHAT_OPEN_BYTES: usize = 48 * 1024;
+const MIN_CHAT_REPLIES: usize = 10;
 
 pub(super) async fn dispatch(
     context: &Context,
@@ -200,21 +205,8 @@ pub(super) async fn subscribe_thread(
             let runs = graph::listed_runs(db, thread_id.into(), chat)?;
             let requests = graph::requests(db, Some(thread_id.into()))?;
             let watching = crate::pr_watch::urls(db, thread_id.into())?;
-            let (stored, more) = db
-                .run_events_before(
-                    thread_id.into(),
-                    seq + 1,
-                    PAGE_EVENTS,
-                    SNAPSHOT_PAGE_BYTES,
-                    None,
-                )
-                .map_err(error)?;
-            let events = stored
-                .into_iter()
-                .rev()
-                .map(|stored| logged(&entry(stored, true)))
-                .collect();
-            Ok((thread, runs, requests, watching, (events, more)))
+            let page = snapshot_events(db, thread_id, seq, chat, &requests)?;
+            Ok((thread, runs, requests, watching, page))
         })
         .await?;
     cursor.after = seq;
@@ -233,6 +225,71 @@ pub(super) async fn subscribe_thread(
         }),
     };
     Ok((result, cursor))
+}
+
+/// Keep a contiguous suffix so history can resume before its oldest event. The approval
+/// controls read the transcript itself, so keep any pending requests in the original window.
+fn snapshot_events(
+    db: &Store,
+    thread: RunId,
+    seq: u64,
+    chat: bool,
+    requests: &[LoggedEvent],
+) -> Result<(Vec<LoggedEvent>, bool), ErrorObject> {
+    let (stored, mut more) = db
+        .run_events_before(
+            thread.into(),
+            seq + 1,
+            PAGE_EVENTS,
+            SNAPSHOT_PAGE_BYTES,
+            None,
+        )
+        .map_err(|error| store_error(&error))?;
+    let mut events = Vec::with_capacity(stored.len());
+    let mut bytes = 0;
+    let mut replies = 0;
+    let mut counted_result = None;
+    for row in stored {
+        bytes += row.payload.len();
+        if chat
+            && bytes > CHAT_OPEN_BYTES
+            && replies >= MIN_CHAT_REPLIES
+            && requests.iter().all(|request| request.seq > row.seq)
+        {
+            more = true;
+            break;
+        }
+        let event = logged(&entry(row, true));
+        if chat
+            && replies < MIN_CHAT_REPLIES
+            && let ParallaxEvent::AgentOutput { items, .. } = &event.event
+        {
+            // Newest first: a streamed reply may have only a final result. If it repeats
+            // a whole message in this or an earlier batch, count the reply just once.
+            let mut reply = false;
+            for item in items.iter().rev() {
+                match item {
+                    AgentOutputItem::TurnFinished { result, .. } => {
+                        counted_result = result
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty())
+                            .map(str::to_owned);
+                        reply |= counted_result.is_some();
+                    }
+                    AgentOutputItem::Text { text, .. } => {
+                        reply |= counted_result.take().as_deref() != Some(text.trim());
+                    }
+                    AgentOutputItem::TurnStarted { .. } => counted_result = None,
+                    _ => {}
+                }
+            }
+            replies += usize::from(reply);
+        }
+        events.push(event);
+    }
+    events.reverse();
+    Ok((events, more))
 }
 
 /// `orchestration/threadHistory`: the page of a thread's events before `before` (PLX-490's

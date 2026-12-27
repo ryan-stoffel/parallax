@@ -12,11 +12,13 @@ use parallax_protocol::{
     OrchestrationCommand, ParallaxEvent, RunId, SubscribeShellParams, SubscribeThreadParams,
     SubscribeThreadResult, ThreadHistoryParams, ThreadRunStatus, ThreadSnapshot, TurnId,
 };
+use plxd::backend::Event;
 use plxd::backend::fake::Step;
 use uuid::Uuid;
 
 use crate::agents::{
-    Conn, Host, create, fake, has_item, init, orchestrator_params, start_params, text, until,
+    Conn, Host, create, end_turn, fake, has_item, init, orchestrator_params, start_params, text,
+    until, updated_to,
 };
 use crate::support::{kind, temp_dir};
 
@@ -269,6 +271,112 @@ async fn a_resume_replays_a_short_gap_and_snapshots_a_long_one() {
         .unwrap();
     assert!(history.events.iter().all(|event| event.seq < first));
     assert!(!history.more);
+}
+
+#[tokio::test]
+async fn chat_opens_with_recent_replies_and_pages_back_to_the_same_transcript() {
+    let mut steps = vec![init("chat")];
+    for i in 0..18 {
+        if i > 0 {
+            steps.push(Step::AwaitFollowUp);
+        }
+        steps.extend([
+            text(&format!("Reply {i} {}", "x".repeat(4096))),
+            end_turn("ok"),
+        ]);
+    }
+    let host = Host::start(temp_dir(), fake(steps));
+    let mut client = host.client().await;
+    let started = client
+        .call::<ThreadStart>(crate::threads::start_params(None, "First"))
+        .await
+        .unwrap();
+    let thread_id = started.run.id;
+    crate::agents::subscribe(&mut client, crate::agents::scope(started.thread.repo), 0).await;
+    until(&mut client, updated_to(AgentStatus::Completed)).await;
+    for _ in 1..18 {
+        dispatch(&mut client, message(thread_id, TurnId::generate(), "Next")).await;
+        until(&mut client, updated_to(AgentStatus::Completed)).await;
+    }
+
+    let full = snapshot(&mut client, thread_id).await;
+    assert!(
+        !full.more,
+        "the whole conversation fits the original window"
+    );
+    let chat = client
+        .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+            chat: true,
+            thread_id,
+            after_seq: None,
+        })
+        .await
+        .unwrap();
+    let json = serde_json::to_string(&chat).unwrap();
+    assert!(json.len() < 56 * 1024, "{} bytes", json.len());
+    assert!(json.matches("Reply ").count() >= 10 && json.contains("Reply 17 "));
+    let chat = chat.snapshot.unwrap();
+    assert!(chat.more);
+    let mut older = client
+        .call::<OrchestrationThreadHistory>(ThreadHistoryParams {
+            chat: true,
+            thread_id,
+            before: chat.events[0].seq,
+            known_compacted: None,
+        })
+        .await
+        .unwrap();
+    assert!(!older.more);
+    older.events.extend(chat.events);
+    assert_eq!(older.events, full.events);
+}
+
+#[tokio::test]
+async fn chat_counts_streamed_replies_and_repeated_final_text_once() {
+    let mut steps = vec![init("stream")];
+    for i in 0..14 {
+        if i > 0 {
+            // A backend-initiated turn avoids AwaitFollowUp echoing the prompt as Text.
+            steps.push(Step::Emit(Event::TurnStarted { turn_id: None }));
+        }
+        let reply = format!("Reply {i} {}", "x".repeat(2048));
+        if i == 13 {
+            // Flush the whole message before its result repeats it in a separate batch.
+            steps.extend([text(&reply), init("stream")]);
+        } else {
+            steps.push(Step::Emit(Event::TextDelta {
+                message_id: None,
+                text: reply.clone(),
+            }));
+        }
+        steps.push(end_turn(&reply));
+    }
+    let host = Host::start(temp_dir(), fake(steps));
+    let mut client = host.client().await;
+    let started = client
+        .call::<ThreadStart>(crate::threads::start_params(None, "First"))
+        .await
+        .unwrap();
+    crate::agents::subscribe(&mut client, crate::agents::scope(started.thread.repo), 0).await;
+    for _ in 0..14 {
+        until(&mut client, updated_to(AgentStatus::Completed)).await;
+    }
+    let chat = client
+        .call::<OrchestrationSubscribeThread>(SubscribeThreadParams {
+            chat: true,
+            thread_id: started.run.id,
+            after_seq: None,
+        })
+        .await
+        .unwrap()
+        .snapshot
+        .unwrap();
+    let completed = chat.events.iter().filter(|e| {
+        matches!(&e.event, ParallaxEvent::AgentOutput { items, .. }
+            if items.iter().any(|item| matches!(item, AgentOutputItem::TurnFinished { .. })))
+    });
+    assert_eq!(completed.count(), 10);
+    assert!(chat.more);
 }
 
 #[tokio::test]

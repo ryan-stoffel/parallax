@@ -39,6 +39,9 @@
 // `metrics.samples` (PLX-1584). The gap stays at 2000 ms or more, so the dials stay within the
 // relay's 30 opens a minute however many there are, such as `--connects 60 --trips 200`.
 //
+// The manual workflow's PROBE_SIX_SOCKETS=true times 50 calls on each of six relay-only
+// connections, preserving unrounded durations for the 100 ms threshold (PLX-1936).
+//
 // That part runs only on the account PROBE_CLERK_USER_ID names, a repo variable holding the test
 // account's Clerk user id. It fails before registering anything when the variable is unset or the
 // token is another account's, or when the account lists a computer this test didn't make. It first
@@ -99,8 +102,9 @@ const SETUP_ISSUE = "PLX-1385";
 /** What this test names the hosts it makes, which it alone may remove. */
 const PROBE_NAME = "relay-probe";
 const HOST_NAMES = new Set([PROBE_NAME, "relay-objects bench"]);
-const STREAMS = count(options.connects, "connects");
-const ROUND_TRIPS = count(options.trips, "trips");
+const sixSockets = process.env.PROBE_SIX_SOCKETS === "true";
+const STREAMS = sixSockets ? 6 : count(options.connects, "connects");
+const ROUND_TRIPS = sixSockets ? 50 : count(options.trips, "trips");
 // Each dial waits the gap first, so 2000 ms keeps them at 30 a minute at most, the relay's limit.
 const GAP_MS = count(options["gap-ms"], "gap-ms", 60000, 2000);
 
@@ -505,7 +509,9 @@ async function openStream(dial, token, stages = [], kind = "relay") {
   let app;
   try {
     // The first subscription goes behind `initialize`, as the apps send it (PLX-1480).
-    app = await within(30_000, "the stream's first answer", Promise.race([attach(child, { subscribe: { after: 0 } }), exited]));
+    // Keep attach's own health calls out of the six-socket run, even on a slow connection.
+    const keepaliveMs = sixSockets ? 15 * 60_000 : undefined;
+    app = await within(30_000, "the stream's first answer", Promise.race([attach(child, { subscribe: { after: 0 }, keepaliveMs }), exited]));
     const connectMs = await within(30_000, "connecting", Promise.race([connected, exited]));
     await app.subscribed;
     const firstEventMs = await within(30_000, "the first event", Promise.race([firstEvent, exited]));
@@ -589,6 +595,7 @@ async function checkSignedIn(release, signal) {
     writeFileSync(join(fakes, "tailscale"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const env = {
       ...process.env, ...plxdTrusts(clerk), HOME: scratch, PATH: `${fakes}:${process.env.PATH}`,
+      ...(sixSockets && { PLXD_DISABLE_DIRECT: "1" }),
       PLXD_RELAY_URL: relay, PLXD_RELAY_TOKEN: undefined, PLXD_REMOTE_ADDRESS: "127.0.0.1", PLXD_EXIT_WITH: String(process.pid),
     };
 
@@ -682,8 +689,9 @@ async function checkSignedIn(release, signal) {
 
     await check("Stream: connect, first event, and round trip through the relay", async () => {
       // Checked before any dial, so a computer on every stand-in's network says so (PLX-1571).
-      const standIn = role ? undefined : offNetwork(networkInterfaces());
-      if (!role && !standIn) throw new Error(`this computer is on the networks of ${STAND_INS.join(", ")}, so no address stands in for a home LAN seen from elsewhere`);
+      const relayOnly = role || sixSockets;
+      const standIn = relayOnly ? undefined : offNetwork(networkInterfaces());
+      if (!relayOnly && !standIn) throw new Error(`this computer is on the networks of ${STAND_INS.join(", ")}, so no address stands in for a home LAN seen from elsewhere`);
       const lanRoute = standIn && `${standIn}:7341`;
       if (!role) await createEvent();
       const relayToken = await clerkToken();
@@ -703,7 +711,7 @@ async function checkSignedIn(release, signal) {
 
         for (let run = 0; run < STREAMS; run++) {
           // Only the combined baseline races a synthetic LAN address against the relay.
-          const kinds = role ? ["relay"] : run % 2 ? ["app", "relay"] : ["relay", "app"];
+          const kinds = relayOnly ? ["relay"] : run % 2 ? ["app", "relay"] : ["relay", "app"];
           for (const kind of kinds) {
             // As in the relay's budget test: the app connects long after plxd opened its spare stream.
             await sleep(GAP_MS);
@@ -733,14 +741,17 @@ async function checkSignedIn(release, signal) {
             connect.push(opened.connectMs);
             firstEvent.push(opened.firstEventMs);
             try {
-              if (run === STREAMS - 1) {
-                await app.call("host/health"); // One uncounted RPC warm-up, as on T3.
+              if (sixSockets || run === STREAMS - 1) {
+                const warmup = app.call("host/health");
+                await (sixSockets ? within(15_000, "the warm-up", warmup) : warmup);
                 for (let trip = 0; trip < ROUND_TRIPS; trip++) {
+                  if (sixSockets && trip > 0 && trip % 10 === 0) await sleep(1450);
                   await sleep(100);
                   const sent = performance.now();
                   await within(15_000, "a round trip", app.call("host/health"));
-                  trips.push(performance.now() - sent);
-                  samples.roundTrips.push({ atMs: ms(sent - zero), ms: ms(trips.at(-1)) });
+                  const duration = performance.now() - sent;
+                  trips.push(duration);
+                  samples.roundTrips.push({ ...(sixSockets && { run, trip }), atMs: ms(sent - zero), ms: sixSockets ? duration : ms(duration) });
                 }
               }
             } finally {
@@ -755,7 +766,7 @@ async function checkSignedIn(release, signal) {
         const named = [["connect", connect], ["firstEvent", firstEvent], ["appConnect", appConnect], ["appFirstEvent", appFirstEvent], ["roundTrip", trips]];
         for (const [name, values] of named) {
           if (values.length) {
-            metrics[name] = summary(values);
+            metrics[name] = sixSockets && name === "roundTrip" ? exactRoundTrips(values) : summary(values);
             metrics[`${name}Ms`] = metrics[name].medianMs;
           }
         }
@@ -767,6 +778,7 @@ async function checkSignedIn(release, signal) {
         await client.call("host/health");
         if (!samples.connects.some((sample) => sample.kept)) throw new Error("no counted dial took the connection kept by the client plxd");
       }
+      if (sixSockets) return `${STREAMS} relay sockets with ${ROUND_TRIPS} round trips each`;
       return `medians of ${STREAMS} streams of each dial and ${ROUND_TRIPS} round trips`;
     });
     return true;
@@ -795,6 +807,18 @@ async function checkSignedIn(release, signal) {
 
 const number = (value, label) => (value === undefined ? undefined : `${label} ${value} ms`);
 const line = (...parts) => parts.filter(Boolean).join(", ");
+/** The usual summary rounds to whole milliseconds, which loses crossings just above 100 ms. */
+function exactRoundTrips(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  const n = sorted.length;
+  const middle = Math.floor(n / 2);
+  const rank = (p) => sorted[Math.ceil(p * n) - 1];
+  return {
+    n, medianMs: n % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2,
+    p95Ms: rank(0.95), p99Ms: rank(0.99), maxMs: sorted.at(-1),
+    over100Ms: values.filter((value) => value > 100).length,
+  };
+}
 /** A summary's tail: `p95 1108 ms, p99 1500 ms, max 2034 ms`. */
 const tail = (stats) => `p95 ${stats.p95Ms} ms, p99 ${stats.p99Ms} ms, max ${stats.maxMs} ms`;
 /** One connect sample: when it started, its times, and where most of its time went. */
@@ -872,6 +896,7 @@ function report(release, signedIn) {
     metrics.connect && `connect ${tail(metrics.connect)}`,
     metrics.firstEvent && `first event ${tail(metrics.firstEvent)}`,
     metrics.roundTrip && `round trip ${tail(metrics.roundTrip)}`,
+    sixSockets && metrics.roundTrip && `${metrics.roundTrip.over100Ms} of ${metrics.roundTrip.n} round trips over 100 ms`,
   );
   // The app's dial away from home, which T3 has no counterpart for. Its own line, so `connect`
   // above stays the relay-only dial every earlier run timed (PLX-1549).
@@ -924,7 +949,10 @@ function report(release, signedIn) {
   ];
 
   const device = { role: role ?? "combined", os: process.platform, arch: process.arch, network, clientDaemon, plxdSha256 };
-  const sampling = role === "host" ? undefined : { connects: STREAMS, trips: ROUND_TRIPS, gapMs: GAP_MS, warmups: 1 };
+  const sampling = role === "host" ? undefined : {
+    connects: STREAMS, trips: sixSockets ? STREAMS * ROUND_TRIPS : ROUND_TRIPS, gapMs: GAP_MS,
+    warmups: 1, ...(sixSockets && { tripsPerSocket: ROUND_TRIPS, rpcWarmupsPerSocket: 1 }),
+  };
   const json = { device, sampling, at: new Date().toISOString(), relay, release: plxdSha256 ? undefined : release?.tag_name, ok, signedIn, rotated, checks, metrics };
   mkdirSync(options.out, { recursive: true });
   writeFileSync(join(options.out, "relay-probe.json"), clean(`${JSON.stringify(json, null, 2)}\n`));
@@ -968,6 +996,17 @@ if (signedIn && release) {
   const where = process.env.GITHUB_ACTIONS ? (skipReason ? "::warning::" : "::notice::") : "";
   console.log(`${where}Signed-in test skipped: ${withoutToken} (${skipReason ? "PLX-1460" : SETUP_ISSUE}).`);
 }
+// A normal run may skip sign-in. An explicit six-socket run needs all 300 measured replies.
+if (sixSockets) await check("Stream: complete six-socket sample", () => {
+  const { connects = [], roundTrips = [] } = metrics.samples ?? {};
+  const total = STREAMS * ROUND_TRIPS;
+  const complete = connects.length === STREAMS && connects.every(({ dial }) => dial === "relay") &&
+    roundTrips.length === total && roundTrips.every(({ run, trip, ms }, i) =>
+      run === Math.floor(i / ROUND_TRIPS) && trip === i % ROUND_TRIPS && Number.isFinite(ms));
+  if (!complete) throw new Error(`incomplete: ${connects.length}/${STREAMS} sockets, ${roundTrips.length}/${total} round trips`);
+  const { medianMs, p95Ms, over100Ms } = metrics.roundTrip;
+  return `median ${medianMs} ms, p95 ${p95Ms} ms, ${over100Ms} of ${total} over 100 ms`;
+});
 await checkObjects(token);
 if (usable) {
   await check("Cleanup: the test account has no computers left", async () => {
