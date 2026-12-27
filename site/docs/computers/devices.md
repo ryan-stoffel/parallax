@@ -63,18 +63,18 @@ A device you only paired on your network loses its access to this computer, and 
 
 Use another of your computers, and do this as soon as you can.
 
-### A phone
+### A lost or stolen phone
 
 1. [Revoke it](#take-a-device-off).
 2. Open the profile menu at the bottom of the sidebar, choose **Manage account**, and end any browser session from that phone. This signs out its browser, not the Parallax app.
 3. Look at **Devices with access** on each of your other computers. If the phone is still listed, revoke it there too.
 
-### A computer
+### A lost or stolen laptop or other computer
 
-A computer can use your other computers, and your account lists it as one of them. So there's more to take away.
+A computer can use your other computers, and your account lists it as one of them. So if you lose one, there's more to take away.
 
-1. On your other computers, turn off **Agents can work here** in **Settings > Sharing & access**. This also cuts off agents from your other computers. Then stop any thread there that you didn't start.
-2. [Revoke it](#take-a-device-off) in **Devices with access**.
+1. On your other computers, turn off **Agents can work here** in **Settings > Sharing & access**. This also cuts off agents from your other computers.
+2. [Revoke it](#take-a-device-off) in **Devices with access**. Then stop any thread there that you didn't start.
 3. In **Settings > Computers**, open its menu and choose **Remove…**. This takes it off your account.
 4. Open the profile menu, choose **Manage account**, and end any browser session from that computer. This signs out its browser, not the Parallax app.
 5. Look at **Devices with access** on each of your other computers. If it's still listed, revoke it there too.

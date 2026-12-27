@@ -57,7 +57,7 @@ A result is the delegated thread's last answer. To bring more of its conversatio
 
 **Stop** on an ordinary thread also stops the threads it started, and the threads those started. Their results no longer wake the first thread, and its queued messages wait until you resume them.
 
-To stop only one task, open that thread and stop it there, or tell the agent to cancel it. If you gave the task's thread more freedom than the first thread has, the agent can't cancel the task. It can still stop the turn that's running there, which leaves that thread's own tasks running. To stop those too, stop the thread yourself.
+To stop only one task, open that thread and stop it there, or tell the agent to cancel it. If you gave the task's thread more freedom than the first thread has, the agent can't cancel the task. It can still stop the turn that's running there. That also drops the messages that wait in that thread's queue, and leaves that thread's own tasks running. To stop those too, stop the thread yourself.
 
 An orchestrator is different: stopping it stops only its own turn. See [Stop and recover](/docs/orchestrators/stop-and-recover).
 

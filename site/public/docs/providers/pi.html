@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pi · Providers · Parallax docs</title>
+    <meta name="description" content="Run the Pi agent in Parallax.">
+    <meta name="theme-color" content="#000000">
+    <link rel="icon" href="/mark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/site.css">
+    <script type="module" src="/site.js"></script>
+    <link rel="stylesheet" href="/text.css">
+    <link rel="stylesheet" href="/docs.css">
+    <script type="module" src="/docs.js"></script>
+  </head>
+  <body class="docs">
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="top">
+      <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+      <nav id="menu" aria-label="Main" popover>
+        <a href="/docs" aria-current="true">Docs</a>
+        <a href="/support">Support</a>
+        <a href="/privacy">Privacy</a>
+      </nav>
+      <a class="pill dark github" href="https://github.com/ryan-stoffel/parallax"><span><svg class="i mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 0c6.63 0 12 5.276 12 11.79-.001 5.067-3.29 9.567-8.175 11.187-.6.118-.825-.25-.825-.56 0-.398.015-1.665.015-3.242 0-1.105-.375-1.813-.81-2.181 2.67-.295 5.475-1.297 5.475-5.822 0-1.297-.465-2.344-1.23-3.169.12-.295.54-1.503-.12-3.125 0 0-1.005-.324-3.3 1.209a11.32 11.32 0 00-3-.398c-1.02 0-2.04.133-3 .398-2.295-1.518-3.3-1.209-3.3-1.209-.66 1.622-.24 2.83-.12 3.125-.765.825-1.23 1.887-1.23 3.169 0 4.51 2.79 5.527 5.46 5.822-.345.294-.66.81-.765 1.577-.69.31-2.415.81-3.495-.973-.225-.354-.9-1.223-1.845-1.209-1.005.015-.405.56.015.781.51.28 1.095 1.327 1.23 1.666.24.663 1.02 1.93 4.035 1.385 0 .988.015 1.916.015 2.196 0 .31-.225.664-.825.56C3.303 21.374-.003 16.867 0 11.791 0 5.276 5.37 0 12 0z"/></svg><span class="name">GitHub</span><span class="sr" data-counts></span><span class="tally" aria-hidden="true" hidden><span data-count="stars"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.0 1.2L14.9 8.6L22.8 9.1L16.8 14.1L18.7 21.8L12.0 17.6L5.3 21.8L7.2 14.1L1.2 9.1L9.1 8.6z"/></svg><span class="flaps"></span></span><span data-count="forks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v1.5c0 3 2 4 6 4s6-1 6-4V7M12 12.5V18" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="6" cy="4.7" r="3.3"/><circle cx="18" cy="4.7" r="3.3"/><circle cx="12" cy="19.3" r="3.3"/></svg><span class="flaps"></span></span></span></span></a>
+      <button class="pill dark menu" type="button" popovertarget="menu" aria-label="Menu"><span><i></i><i></i></span></button>
+    </header>
+
+    <div class="bar">
+      <button class="key-button" type="button" popovertarget="pages"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>All pages</span></button>
+      <button class="key-button" type="button" data-search hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.2 16.2L21 21M18.5 10.75a7.75 7.75 0 1 1-15.5 0a7.75 7.75 0 0 1 15.5 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Search</span></button>
+    </div>
+
+    <div class="frame">
+      <nav class="pages" id="pages" aria-label="Documentation" popover>
+        <button class="key-button seek" type="button" data-search hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.2 16.2L21 21M18.5 10.75a7.75 7.75 0 1 1-15.5 0a7.75 7.75 0 0 1 15.5 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Search the docs</span><kbd>/</kbd></button>
+        <button class="key-button away" type="button" popovertarget="pages" popovertargetaction="hide">Close</button>
+        <div class="tree">
+        <p class="up"><a href="/docs">Docs home</a></p>
+        <p class="group">The basics</p>
+        <ul>
+          <li><details><summary>Start</summary>
+            <ul><li><a href="/docs/start">What Parallax is</a></li><li><a href="/docs/start/requirements">Requirements</a></li><li><a href="/docs/start/install">Install Parallax</a></li><li><a href="/docs/start/first-launch">First launch</a></li><li><a href="/docs/start/sign-in">Sign in to a provider</a></li><li><a href="/docs/start/first-thread">Your first thread</a></li><li><a href="/docs/start/import">Import past sessions</a></li><li><a href="/docs/start/updates">Updates and release channels</a></li><li><a href="/docs/start/uninstall">Uninstall Parallax</a></li></ul>
+          </details></li>
+          <li><details><summary>Threads</summary>
+            <ul><li><a href="/docs/threads">How threads work</a></li><li><a href="/docs/threads/new-threads">New threads</a></li><li><a href="/docs/threads/composer">The message box</a></li><li><a href="/docs/threads/models">Models and reasoning</a></li><li><a href="/docs/threads/access">Access levels</a></li><li><a href="/docs/threads/attachments">Attachments and context</a></li><li><a href="/docs/threads/voice">Voice input</a></li><li><a href="/docs/threads/queue">Queue and steer</a></li><li><a href="/docs/threads/approvals">Approvals and questions</a></li><li><a href="/docs/threads/plans-and-goals">Plans and goals</a></li><li><a href="/docs/threads/checkpoints">Checkpoints and undo</a></li><li><a href="/docs/threads/fork-and-move">Fork, hand off, and move</a></li><li><a href="/docs/threads/subagents">Subagents and child threads</a></li><li><a href="/docs/threads/side-panel">Side panel</a></li><li><a href="/docs/threads/files">Files and editor</a></li><li><a href="/docs/threads/browser">Browser</a></li><li><a href="/docs/threads/tabs-and-splits">Tabs and split view</a></li><li><a href="/docs/threads/search">Search and history</a></li><li><a href="/docs/threads/sidebar">Organize threads</a></li><li><a href="/docs/threads/notifications">Notifications</a></li><li><a href="/docs/threads/usage-limits">Usage limits and resuming</a></li><li><a href="/docs/threads/shortcuts">Keyboard shortcuts</a></li></ul>
+          </details></li>
+          <li><details open><summary>Providers</summary>
+            <ul><li><a href="/docs/providers">Overview</a></li><li><a href="/docs/providers/claude-code">Claude Code</a></li><li><a href="/docs/providers/codex">Codex</a></li><li><a href="/docs/providers/cursor">Cursor</a></li><li><a href="/docs/providers/opencode">OpenCode</a></li><li><a href="/docs/providers/ollama-cloud">Ollama Cloud</a></li><li><a href="/docs/providers/grok-build">Grok Build</a></li><li><a href="/docs/providers/pi" aria-current="page">Pi</a></li><li><a href="/docs/providers/hermes">Hermes Agent</a></li><li><a href="/docs/providers/antigravity">Antigravity</a></li><li><a href="/docs/providers/openrouter">OpenRouter</a></li><li><a href="/docs/providers/local-models">Local models</a></li><li><a href="/docs/providers/acp-agents">ACP agents</a></li><li><a href="/docs/providers/api-keys">API keys</a></li><li><a href="/docs/providers/accounts">Several accounts</a></li><li><a href="/docs/providers/hubs">Hubs</a></li><li><a href="/docs/providers/linked-providers">Link providers across computers</a></li><li><a href="/docs/providers/usage">Usage and cost</a></li></ul>
+          </details></li>
+          <li><details><summary>Settings</summary>
+            <ul><li><a href="/docs/settings">Overview</a></li><li><a href="/docs/settings/general">General</a></li><li><a href="/docs/settings/appearance">Appearance</a></li><li><a href="/docs/settings/accessibility">Accessibility</a></li><li><a href="/docs/settings/keybindings">Keybindings</a></li><li><a href="/docs/settings/threads">Threads</a></li><li><a href="/docs/settings/orchestrators">Orchestrators</a></li><li><a href="/docs/settings/schedules-and-secrets">Schedules and Secrets</a></li><li><a href="/docs/settings/browser">Browser</a></li><li><a href="/docs/settings/devices-and-computer-use">Devices and Computer use</a></li><li><a href="/docs/settings/projects">Projects</a></li><li><a href="/docs/settings/source-control">Source control and Issue trackers</a></li><li><a href="/docs/settings/worktrees">Worktrees</a></li><li><a href="/docs/settings/computers">Connections</a></li><li><a href="/docs/settings/storage">Storage</a></li><li><a href="/docs/settings/beta">Beta</a></li><li><a href="/docs/settings/about">About</a></li><li><a href="/docs/settings/privacy">Privacy and usage events</a></li></ul>
+          </details></li>
+        </ul>
+        <p class="group">Bigger jobs</p>
+        <ul>
+          <li><details><summary>Orchestrators</summary>
+            <ul><li><a href="/docs/orchestrators">Overview</a></li><li><a href="/docs/orchestrators/start">Start an orchestrator</a></li><li><a href="/docs/orchestrators/subagents">Subagents</a></li><li><a href="/docs/orchestrators/models-and-accounts">Models and accounts</a></li><li><a href="/docs/orchestrators/permissions">Permissions</a></li><li><a href="/docs/orchestrators/questions">Questions and autonomy</a></li><li><a href="/docs/orchestrators/inbox">The Orchestrator tab</a></li><li><a href="/docs/orchestrators/board-and-context">Board and shared files</a></li><li><a href="/docs/orchestrators/memory">Memory</a></li><li><a href="/docs/orchestrators/landing">Landing work</a></li><li><a href="/docs/orchestrators/computers">Several computers</a></li><li><a href="/docs/orchestrators/stop-and-recover">Stop and recover</a></li><li><a href="/docs/orchestrators/settings">Settings and limits</a></li><li><a href="/docs/orchestrators/projects">Projects</a></li></ul>
+          </details></li>
+          <li><details><summary>Automation</summary>
+            <ul><li><a href="/docs/automation">Overview</a></li><li><a href="/docs/automation/schedules">Schedules</a></li><li><a href="/docs/automation/webhooks">Webhooks</a></li><li><a href="/docs/automation/pull-request-watches">Pull request watches</a></li><li><a href="/docs/automation/delegation">Delegation between threads</a></li><li><a href="/docs/automation/other-computers">Agents across computers</a></li><li><a href="/docs/automation/wake-ups">What wakes what</a></li><li><a href="/docs/automation/notifications">Notifications</a></li><li><a href="/docs/automation/sleep-and-offline">Sleep, restarts, and being offline</a></li><li><a href="/docs/automation/limits">Automation limits</a></li></ul>
+          </details></li>
+          <li><details><summary>Git and pull requests</summary>
+            <ul><li><a href="/docs/git">Overview</a></li><li><a href="/docs/git/github">Connect GitHub</a></li><li><a href="/docs/git/worktrees">Worktrees and branches</a></li><li><a href="/docs/git/setup-scripts">Setup scripts</a></li><li><a href="/docs/git/actions">Repository actions</a></li><li><a href="/docs/git/commit-and-push">Commit and push</a></li><li><a href="/docs/git/pull-requests">Pull requests</a></li><li><a href="/docs/git/review">Review a pull request</a></li><li><a href="/docs/git/merge">Merge a pull request</a></li><li><a href="/docs/git/checks">Checks and CI logs</a></li><li><a href="/docs/git/guides">Pull request guides</a></li><li><a href="/docs/git/media">Screenshots and recordings</a></li><li><a href="/docs/git/pull-requests-page">Pull requests page</a></li><li><a href="/docs/git/issue-trackers">Issue trackers</a></li><li><a href="/docs/git/issues">Issues</a></li></ul>
+          </details></li>
+          <li><details><summary>Agent tools</summary>
+            <ul><li><a href="/docs/agent-tools">Overview</a></li><li><a href="/docs/agent-tools/browser">Browser</a></li><li><a href="/docs/agent-tools/html">HTML pages in a thread</a></li><li><a href="/docs/agent-tools/files">Files an agent shows you</a></li><li><a href="/docs/agent-tools/devices">Simulators and emulators</a></li><li><a href="/docs/agent-tools/computer-use">Computer use</a></li><li><a href="/docs/agent-tools/terminals">Commands and terminals</a></li><li><a href="/docs/agent-tools/questions">Questions</a></li><li><a href="/docs/agent-tools/secrets">Secrets</a></li><li><a href="/docs/agent-tools/threads-and-memory">Threads, groups, and memory</a></li><li><a href="/docs/agent-tools/skills-and-extensions">Skills, MCP servers, and extensions</a></li><li><a href="/docs/agent-tools/mcp-reference">MCP tool reference</a></li></ul>
+          </details></li>
+        </ul>
+        <p class="group">Your devices</p>
+        <ul>
+          <li><details><summary>Computers</summary>
+            <ul><li><a href="/docs/computers">Overview</a></li><li><a href="/docs/computers/this-computer">This computer</a></li><li><a href="/docs/computers/connect">Parallax Connect</a></li><li><a href="/docs/computers/devices">Devices and approval</a></li><li><a href="/docs/computers/routes">Routes and direct connections</a></li><li><a href="/docs/computers/network">On your network and Tailscale</a></li><li><a href="/docs/computers/ssh">SSH</a></li><li><a href="/docs/computers/keep-running">Keep plxd running</a></li><li><a href="/docs/computers/updates">Updating connected computers</a></li><li><a href="/docs/computers/across-computers">Work across computers</a></li><li><a href="/docs/computers/data-folder">The data folder</a></li><li><a href="/docs/computers/limits">Limits</a></li><li><a href="/docs/computers/platforms">What works on which system</a></li></ul>
+          </details></li>
+          <li><details><summary>Phone and browser</summary>
+            <ul><li><a href="/docs/phone-and-browser">Overview</a></li><li><a href="/docs/phone-and-browser/phone">The phone app</a></li><li><a href="/docs/phone-and-browser/install-phone">Build and install the phone app</a></li><li><a href="/docs/phone-and-browser/notifications">Notifications</a></li><li><a href="/docs/phone-and-browser/pair-phone">Pair a phone on the same network</a></li><li><a href="/docs/phone-and-browser/local-browser">A browser on your network</a></li><li><a href="/docs/phone-and-browser/web">Parallax on the web</a></li><li><a href="/docs/phone-and-browser/guests">Guest links</a></li><li><a href="/docs/phone-and-browser/offline">When a device is offline</a></li></ul>
+          </details></li>
+          <li><details><summary>Terminal</summary>
+            <ul><li><a href="/docs/terminal">Parallax in a terminal</a></li><li><a href="/docs/terminal/install">Install, update and remove the parallax command</a></li><li><a href="/docs/terminal/using">Start and follow threads</a></li><li><a href="/docs/terminal/commands">Slash commands</a></li><li><a href="/docs/terminal/keys">Keys</a></li><li><a href="/docs/terminal/settings">Settings in the terminal</a></li></ul>
+          </details></li>
+          <li><details><summary>Security</summary>
+            <ul><li><a href="/docs/security">How Parallax is put together</a></li><li><a href="/docs/security/sandbox">Sandboxes and access levels</a></li><li><a href="/docs/security/accounts">Accounts and devices</a></li><li><a href="/docs/security/relay">What the relay sees</a></li><li><a href="/docs/security/secrets">Secrets and credentials</a></li><li><a href="/docs/security/usage-events">Usage events</a></li><li><a href="/docs/security/report">Report a vulnerability</a></li></ul>
+          </details></li>
+        </ul>
+        <p class="group">Look it up</p>
+        <ul>
+          <li><details><summary>Reference</summary>
+            <ul><li><a href="/docs/reference">Overview</a></li><li><a href="/docs/reference/plx">The plx command</a></li><li><a href="/docs/reference/plxd">The plxd command</a></li><li><a href="/docs/reference/environment">Environment variables</a></li><li><a href="/docs/reference/files">Files and folders</a></li><li><a href="/docs/reference/network">Ports and addresses</a></li><li><a href="/docs/reference/architecture">Architecture</a></li><li><a href="/docs/reference/build">Build from source</a></li><li><a href="/docs/reference/contributing">Contribute</a></li><li><a href="/docs/reference/licenses">Licenses</a></li><li><a href="/docs/reference/glossary">Glossary</a></li></ul>
+          </details></li>
+          <li><details><summary>Help</summary>
+            <ul><li><a href="/docs/help">Troubleshooting</a></li><li><a href="/docs/help/connect">Parallax Connect messages</a></li><li><a href="/docs/help/computers">Problems with a computer</a></li><li><a href="/docs/help/doctor">The doctor</a></li><li><a href="/docs/help/logs">Logs</a></li><li><a href="/docs/help/report">Report a bug</a></li><li><a href="/docs/help/delete-account">Delete your account</a></li></ul>
+          </details></li>
+        </ul>
+        </div>
+      </nav>
+
+      <main id="main" tabindex="-1">
+        <article>
+          <div>
+            <p class="where"><a href="/docs">Docs</a><span aria-hidden="true">/</span><a href="/docs/providers">Providers</a></p>
+            <h1>Pi</h1>
+            <p class="lead">Run the Pi agent in Parallax.</p>
+          </div>
+          <nav class="contents" aria-label="On this page">
+            <p aria-hidden="true">On this page</p>
+            <details><summary>On this page</summary>
+              <ul><li><a href="#requirements">Requirements</a></li><li><a href="#sign-in">Sign in</a></li><li><a href="#versions">Versions</a></li><li><a href="#limits">Limits</a></li><li><a href="#problems">Problems</a></li></ul>
+            </details>
+          </nav>
+          <div class="text prose">
+<p>Pi is a small coding agent that works with several model services. Parallax runs it through <code>pi-acp</code>, an adapter that makes it an <a href="/docs/providers/acp-agents">ACP agent</a>.</p>
+<h2 id="requirements"><a class="self" href="#requirements">Requirements</a></h2>
+<ul><li>The <code>pi</code> program. <strong>Install</strong> installs it with npm, on macOS and Linux into <code>~/.local</code>.</li><li>Node.js with <code>npx</code>, which downloads the adapter when it first runs</li></ul>
+<h2 id="sign-in"><a class="self" href="#sign-in">Sign in</a></h2>
+<ol><li>Choose <strong>Login</strong>. Pi opens in a terminal.</li><li>Type <code>/login</code> and follow its steps, then quit Pi.</li></ol>
+<p>You can also set an API key in Pi's own configuration in <code>~/.pi/agent</code>.</p>
+<h2 id="versions"><a class="self" href="#versions">Versions</a></h2>
+<table role="table" class="wide"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col"><strong>Version</strong></th><th role="columnheader" scope="col">Adapter</th><th role="columnheader" scope="col">Program</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell"><strong>1.0</strong>, the default</td><td role="cell" data-label="Adapter"><code><!--email_off-->pi-acp@0.0.34<!--/email_off--></code></td><td role="cell" data-label="Program"><code>pi</code></td></tr><tr role="row"><td role="cell"><strong>0.x</strong></td><td role="cell" data-label="Adapter"><code><!--email_off-->pi-acp@0.0.27<!--/email_off--></code></td><td role="cell" data-label="Program"><code>pi-0.73</code></td></tr></tbody></table>
+<p>Pick <strong>0.x</strong> only if you still use an old Pi under that name.</p>
+<p><strong>Binary path</strong> for Pi is the path of <code>pi</code> itself, not of the adapter.</p>
+<h2 id="limits"><a class="self" href="#limits">Limits</a></h2>
+<ul><li>Parallax can only answer what Pi asks. If Pi runs a command without asking, <strong>Supervised</strong> doesn't stop it.</li><li><strong>Auto</strong> and <strong>Plan</strong> don't work, you can't go back to an earlier turn, and a steer stops the running turn.</li></ul>
+<h2 id="problems"><a class="self" href="#problems">Problems</a></h2>
+<ul><li><strong>Pi has no usable models.</strong> Run <code>pi</code> and use <code>/login</code>, or set an API key in <code>~/.pi/agent</code>. Then choose <strong>Refresh</strong>.</li></ul>
+          </div>
+          <p class="edit"><a href="https://github.com/ryan-stoffel/parallax/edit/develop/site/docs/providers/pi.md"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Edit this page on GitHub</a></p>
+        </article>
+        <nav class="turns" aria-label="Previous and next page">
+          <a class="turn prev" href="/docs/providers/grok-build" rel="prev"><span><small><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Previous</small><b>Grok Build</b></span></a>
+          <a class="turn next" href="/docs/providers/hermes" rel="next"><span><small>Next<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></small><b>Hermes Agent</b></span></a>
+        </nav>
+      </main>
+    </div>
+
+    <footer class="end">
+      <div class="about">
+        <a class="brand" href="/"><img src="/mark-dark.svg" alt="" width="24" height="24">Parallax</a>
+        <p>Open source under Apache 2.0.</p>
+        <p>Product names and logos belong to their owners, who don't endorse Parallax.</p>
+      </div>
+      <nav aria-label="Footer">
+        <div><h3>Get it</h3>
+          <a href="/download">Download</a>
+          <a href="https://github.com/ryan-stoffel/parallax/releases">All releases</a>
+          <a href="https://github.com/ryan-stoffel/parallax">Source</a>
+          <a href="/licenses">Licenses</a>
+        </div>
+        <div><h3>Help</h3>
+          <a href="/docs" aria-current="true">Docs</a>
+          <a href="/support">Support</a>
+          <a href="/docs/computers/connect">Connect guide</a>
+          <a href="/docs/help/connect">Troubleshooting</a>
+        </div>
+        <div><h3>Your data</h3>
+          <a href="/privacy">Privacy</a>
+          <a href="/delete-account">Delete account</a>
+        </div>
+      </nav>
+    </footer>
+  </body>
+</html>

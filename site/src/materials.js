@@ -190,9 +190,11 @@ export function drawn(width, height, draw) {
   return map;
 }
 
-/** What is printed on a key: a logo's id, "mark", "return", or a letter. Ink on black. */
-const legend = (what, wide) =>
-  drawn(512 * wide, 512, (ctx, w, h) => {
+/** What is printed on a key: a logo's id, "mark", "return", "back", or a letter. Ink on black, `fine` pixels to a key. */
+const legend = (what, wide, fine) =>
+  drawn(Math.round(fine * wide), fine, (ctx) => {
+    ctx.scale(fine / 512, fine / 512);
+    const [w, h] = [512 * wide, 512];
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = ctx.strokeStyle = "#fff";
     const [x, y] = [w / 2, h / 2];
@@ -201,6 +203,10 @@ const legend = (what, wide) =>
       ctx.lineWidth = 27;
       ctx.lineCap = ctx.lineJoin = "round";
       ctx.stroke(new Path2D(`M${x + 90} ${y - 72}V${y + 26}H${x - 90}M${x - 34} ${y - 30}L${x - 90} ${y + 26}L${x - 34} ${y + 82}`));
+    } else if (what === "back") {
+      ctx.lineWidth = 24;
+      ctx.lineCap = ctx.lineJoin = "round";
+      ctx.stroke(new Path2D(`M${x + 88} ${y}H${x - 88}M${x - 34} ${y - 56}L${x - 88} ${y}L${x - 34} ${y + 56}`));
     } else if (what.length === 1) {
       ctx.font = "500 236px Sora, sans-serif";
       ctx.textAlign = "center";
@@ -215,13 +221,13 @@ const metal = (color, roughness, more) => physical(color, roughness, { metalness
 export const light = (color, power = 1) => new MeshBasicMaterial({ color: new Color(color).multiplyScalar(power) });
 
 /** A key's cap: matte and finely grained, lit from below by `under`, and darker down between its neighbors. */
-export function cap({ what, wide = 1, color = 0x18213c, under = COBALT, reach = 0, ink = 0.8 }) {
+export function cap({ what, wide = 1, color = 0x18213c, under = COBALT, reach = 0, ink = 0.8, fine = 512 }) {
   const material = physical(color, 0.5, {
     normalMap: leather(),
     normalScale: new Vector2(0.34, 0.34),
     clearcoat: 0.3,
     clearcoatRoughness: 0.4,
-    map: what ? legend(what, wide) : null,
+    map: what ? legend(what, wide, fine) : null,
   });
   return tuned(material, what ? "legend" : "blank", {
     uniforms: { under: { value: new Color(under) }, reach: { value: reach }, ink: { value: ink }, hot: { value: 0 } },

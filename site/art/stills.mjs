@@ -1,8 +1,9 @@
-// Takes the pictures the home page shows where it can't draw its models: public/art/*.webp, each
-// scene on a clear background, once as a wide screen frames it and once as a phone does.
+// Takes the pictures the home page and the docs' home show where they can't draw their models:
+// public/art/*.webp, each scene on a clear background, once as a wide screen frames it and once as a
+// phone does.
 //
 //   pnpm dev                                      # in another terminal
-//   CHROME=/path/to/chrome node art/stills.mjs [http://localhost:8787]
+//   CHROME=/path/to/chrome node art/stills.mjs [http://localhost:8787 [scene ...]]
 //
 // It also prints where the hero's keys are, which home.css repeats as `.k-*`.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -11,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { run, send, wait } from "./chrome.mjs";
 
 const out = fileURLToPath(new URL("../public/art/", import.meta.url));
-const url = process.argv[2] ?? "http://localhost:8787";
+const [, , url = "http://localhost:8787", ...only] = process.argv;
 
 /** In the page: one scene's part of the canvas, as a WebP. */
 async function take(at, widest) {
@@ -63,19 +64,27 @@ const keys = () =>
     return `.${key.classList[1]} { left: ${share(box.x - all.x, all.width)}; top: ${share(box.y - all.y, all.height)}; width: ${share(box.width, all.width)}; height: ${share(box.height, all.height)}; }`;
   });
 
-const SCENES = { hero: "#keys", desk: "#devices", review: "#turn", phones: "#tilt", machines: "#floor", globe: "#globe", wire: "#wire", chip: "#chip", sky: "#sky", board: "#board" };
+/** The scenes on each page, by the picture's name. */
+const PAGES = {
+  "/": { hero: "#keys", desk: "#devices", review: "#turn", phones: "#tilt", machines: "#floor", globe: "#globe", wire: "#wire", chip: "#chip", sky: "#sky", board: "#board" },
+  "/docs": { deck: "#deck" },
+};
 mkdirSync(out, { recursive: true });
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 for (const [suffix, width, height, widest] of [["", 1440, 1500, 1600], ["-slim", 390, 1300, 900]]) {
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
-  await send("Page.navigate", { url });
-  await wait(4000);
-  console.log((await run(keys)).join("\n"));
-  for (const [name, at] of Object.entries(SCENES)) {
-    const { data, ...size } = await run(take, at, name === "globe" ? widest * 0.65 : widest); // its dots are heavy
-    const bytes = Buffer.from(data, "base64");
-    writeFileSync(join(out, `${name}${suffix}.webp`), bytes);
-    console.log(`${name}${suffix} ${size.width}x${size.height} ${bytes.length}`);
+  for (const [path, all] of Object.entries(PAGES)) {
+    const scenes = Object.entries(all).filter(([name]) => !only.length || only.includes(name));
+    if (!scenes.length) continue;
+    await send("Page.navigate", { url: new URL(path, url).href });
+    await wait(4000);
+    if ("hero" in Object.fromEntries(scenes)) console.log((await run(keys)).join("\n"));
+    for (const [name, at] of scenes) {
+      const { data, ...size } = await run(take, at, name === "globe" ? widest * 0.65 : widest); // its dots are heavy
+      const bytes = Buffer.from(data, "base64");
+      writeFileSync(join(out, `${name}${suffix}.webp`), bytes);
+      console.log(`${name}${suffix} ${size.width}x${size.height} ${bytes.length}`);
+    }
   }
 }
 process.exit();

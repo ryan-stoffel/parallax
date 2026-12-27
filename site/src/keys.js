@@ -10,7 +10,7 @@ const REST = 0.055; // the tray's floor to a cap's foot
 const stand = (x, wide = 1) => new Vector4(x, 0, wide / 2 - 0.02, 0.48);
 
 /** A key that travels on its own axis, and glows a little more while the pointer is on it. */
-class Key {
+export class Key {
   down = new Spring(0, 900, 34);
   hot = new Follow(0, 10);
   constructor(parts, options, x, rest = REST) {
