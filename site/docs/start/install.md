@@ -1,0 +1,138 @@
+---
+title: Install Parallax
+description: Install the Parallax app on macOS, Windows, or Linux, by command or by download, or install only the terminal version.
+sources: [scripts/install.sh, scripts/install.ps1, scripts/install-tui.sh, apps/desktop/electron-builder.yml, packaging/aur/PKGBUILD, apps/desktop/src/main/command.ts, .github/workflows/release.yml]
+---
+
+You can install Parallax with one command or download it from the releases page. Both give you the same build, and the app updates itself afterwards.
+
+There is no stable release yet, so every way below installs the newest nightly. The app is named Parallax (Nightly).
+
+## macOS
+
+You need a Mac with Apple silicon.
+
+### By command
+
+1. Quit Parallax if it's running.
+2. Open Terminal and run:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install.sh | sh
+   ```
+
+The script downloads the newest nightly, copies the app to `/Applications`, and opens it. If Parallax is still running, it stops with "Quit Parallax, then run this again."
+
+### By download
+
+1. Open the [releases page](https://github.com/ryan-stoffel/parallax/releases).
+2. Under the newest nightly, download the file that ends in `-nightly-mac-arm64.dmg`.
+3. Open it and drag the app to Applications.
+
+The app is signed. The disk image is notarized shortly after a nightly is published.
+
+## Windows
+
+You need Windows on an x64 or arm64 processor.
+
+### By command
+
+1. Quit Parallax if it's running.
+2. Open PowerShell and run:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install.ps1 | iex
+   ```
+3. Open Parallax from the Start menu.
+
+Parallax installs for your user only, with no administrator prompt.
+
+### By download
+
+1. Open the [releases page](https://github.com/ryan-stoffel/parallax/releases).
+2. Under the newest nightly, download the file that ends in `-nightly-win-x64.exe`, or `-nightly-win-arm64.exe` for a Windows on Arm computer.
+3. Run it.
+
+> [!NOTE]
+> The Windows installer isn't signed, so Windows may warn you before it runs a downloaded copy.
+
+## Linux
+
+You need an x86_64 or arm64 processor.
+
+### By command
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install.sh | sh
+```
+
+The script puts these in your home folder:
+
+| What | Where |
+| --- | --- |
+| The app | `~/.local/share/parallax-nightly/Parallax.AppImage` |
+| The `parallax-nightly` command | `~/.local/bin/parallax-nightly` |
+| A launcher entry | `~/.local/share/applications` |
+| Icons | `~/.local/share/icons` |
+
+### Arch Linux
+
+The AUR has the package `parallax-nightly-bin` for x86_64 and aarch64. Install it with an AUR helper, for example:
+
+```sh
+yay -S parallax-nightly-bin
+```
+
+It installs to `/opt/parallax-nightly`. The app doesn't update itself there. Update the package instead.
+
+### By download
+
+1. Open the [releases page](https://github.com/ryan-stoffel/parallax/releases).
+2. Under the newest nightly, download the file that ends in `-nightly-linux-x86_64.AppImage` or `-nightly-linux-arm64.AppImage`.
+3. Make it executable, then run it:
+
+   ```sh
+   chmod +x parallax-*.AppImage
+   ./parallax-*.AppImage
+   ```
+
+The AppImage doesn't need `libfuse2`.
+
+## Only the terminal version
+
+To use Parallax in a terminal without the app, on macOS with Apple silicon or on Linux, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/install-tui.sh | sh
+```
+
+The script checks the download against its published SHA-256 checksum, puts `plxd` in `~/.parallax-plxd`, and links `~/.local/bin/parallax` to it. If something else named `parallax` is already there, it stops and leaves that alone.
+
+Start it with `parallax`. To update, run the install command again. See [Terminal](/docs/terminal).
+
+If you installed the app, you don't need this. Turn on the command in **Settings > General > Terminal command** instead.
+
+## Check a download
+
+Each release has a `SHA256SUMS` file. Download it next to the installer and compare. On Linux:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+On macOS:
+
+```sh
+shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+## If the install fails
+
+| Problem | What to do |
+| --- | --- |
+| "Parallax needs a Mac with Apple silicon." | Intel Macs aren't supported. |
+| "Quit Parallax, then run this again." | Quit the app, then run the command again. |
+| `parallax-nightly: command not found` on Linux | Add `~/.local/bin` to your `PATH`, then open a new terminal. |
+| A release has no file for your system | One build of that nightly failed. Use the nightly before it, or wait for the next one. |
+
+Next, go through the [first launch](/docs/start/first-launch).

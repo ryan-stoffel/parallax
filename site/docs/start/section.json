@@ -1,0 +1,15 @@
+{
+  "title": "Start",
+  "summary": "What Parallax is, how to install it, and how to run your first thread.",
+  "pages": [
+    "index",
+    "requirements",
+    "install",
+    "first-launch",
+    "sign-in",
+    "first-thread",
+    "import",
+    "updates",
+    "uninstall"
+  ]
+}
