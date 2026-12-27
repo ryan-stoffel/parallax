@@ -82,7 +82,8 @@ pnpm install --frozen-lockfile
 # How hard 7-Zip packs the Mac's zip and Windows' installer, chosen from times on the release
 # runners (PLX-1881). electron-builder's own levels, 7 for the zip and 9 for the installer, take 32
 # and 5 to 6 s longer to save half a percent. 3 would save Windows 17 to 28 s more, but make its
-# installer 6% bigger. A new level makes every user's next update a full download, once.
+# installer 6% bigger. A new level makes the next update on macOS and Windows almost a full
+# download, once.
 export ELECTRON_BUILDER_COMPRESSION_LEVEL=5
 
 # electron-builder downloads its packaging tools without retrying, so one 5xx there failed

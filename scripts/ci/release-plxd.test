@@ -735,12 +735,14 @@ jq -e --arg newer "$newer" "$uses"' | all(.[].steps; (map(.id == "plxd") | index
 
 # The jobs that check out the commit being released run its scripts, and a promoted one can be older
 # than this workflow. So a step whose script it may lack is left out for it, and its own package-app
-# compiles plxd. A new script goes on this list once the last nightly has it.
+# compiles plxd, or the step looks for the script first (PLX-1908). A new script goes on this list once
+# the last nightly has it.
 everywhere='["scripts/ci/package-app", "scripts/ci/publish-build"]'
 new=$(jq -r --arg newer "$newer" --argjson everywhere "$everywhere" '
   [.jobs[] | select(any(.steps[]?; .with.ref == "${{ needs.plan.outputs.sha }}")) | .steps[]
     | select(.if != $newer and (.if // "" | startswith($newer + " && ") | not))
-    | .run // "" | scan("scripts/ci/[a-z-]+")] - $everywhere | unique | join(" ")' <<< "$release")
+    | .run // "" | . as $run | scan("scripts/ci/[a-z-]+")
+    | select(. as $script | $run | contains("if [ -f " + $script + " ]; then") | not)] - $everywhere | unique | join(" ")' <<< "$release")
 [ -z "$new" ] || fail "release.yml runs $new for every commit, but a promoted nightly from before it was added doesn't have it"
 # Before its package-app they install what that compiles with. On Windows the image may lack rustup, and
 # only GITHUB_PATH puts it on the PATH of the steps after.
