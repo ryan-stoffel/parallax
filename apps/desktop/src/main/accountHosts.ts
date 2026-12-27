@@ -254,7 +254,9 @@ export const BENCH_MS = 5 * 60_000;
  * (`--in-order`). While the connection is on
  * a route with better ones, `recheck` probes those, every `RECHECK_MS` and when hosts.ts calls it
  * on a network change or focus, and `move` reconnects, over that route alone, once one answers with
- * the pinned key.
+ * the pinned key. It also does as a connection comes up, unless one moved within `RECHECK_MS`, since
+ * the relay may have beaten the LAN by a moment. On the relay, `read` comes first, since the
+ * computer's LAN address may be new since this device last asked (PLX-1795).
  *
  * A route that answered, a probe's or the dial's, but whose connection then never came up over it
  * waits `BENCH_MS`, so a flaky network can't bounce the connection. A connection that came up and
@@ -270,12 +272,19 @@ export class Routes {
   private timer?: ReturnType<typeof setInterval>;
   private checking = false;
   private editedWhileChecking = false;
+  /** When a re-check last moved the connection. */
+  private movedAt = -Infinity;
 
   constructor(
     private readonly options: {
       hostId: string;
       /** What this device keeps of the computer's routes. */
       choices: () => RouteChoices;
+      /**
+       * Reads the computer's routes over the connection into `choices`, as it comes up or `later`,
+       * when this computer may have slept since. Never rejects.
+       */
+      read: (later: boolean) => Promise<void>;
       /** The first of `routes` to present the pinned key, with nothing sent; undefined for none. */
       probe: (routes: string[], inOrder: boolean) => Promise<string | undefined>;
       /** Reconnects, so the dial races the routes again. */
@@ -323,6 +332,10 @@ export class Routes {
       this.probed = undefined;
       this.connected = true;
       this.keepChecking();
+      void this.options.read(false).then(() => {
+        // A LAN that answers and then dies would otherwise take each connection back at once.
+        if (this.now() - this.movedAt >= RECHECK_MS) void this.recheck();
+      });
       return;
     }
     if (!this.connected) {
@@ -348,6 +361,7 @@ export class Routes {
       const answered = await this.options.probe(routes, this.inOrder);
       if (answered && this.connected && this.route === from) {
         this.probed = answered;
+        this.movedAt = this.now();
         this.options.move();
       }
     } finally {
@@ -375,15 +389,27 @@ export class Routes {
     else void this.recheck();
   }
 
-  /** Probes every `RECHECK_MS` while the connection has a better route. */
+  /**
+   * Re-checks every `RECHECK_MS` while the connection has a better route, or is on the relay, where
+   * the computer may report one later.
+   */
   private keepChecking(): void {
-    if (this.ahead().length) this.timer ??= setInterval(() => void this.recheck(), RECHECK_MS);
+    const onRelay = this.connected && this.route !== undefined && isRelay(this.route);
+    if (onRelay || this.ahead().length)
+      this.timer ??= setInterval(
+        () => void this.options.read(true).then(() => this.recheck()),
+        RECHECK_MS,
+      );
     else this.stop();
   }
 
   /** Holds `route` back for `BENCH_MS`. A dial still tries the relay, but no re-check moves to it. */
   private bench(route: string): void {
-    this.benched.set(route, (this.options.now ?? Date.now)() + BENCH_MS);
+    this.benched.set(route, this.now() + BENCH_MS);
+  }
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
   }
 
   dispose(): void {

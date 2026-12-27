@@ -36,6 +36,7 @@ function routes(answer?: string) {
   const kept = new Routes({
     hostId: studio,
     choices: () => ({ routes: ["192.168.1.20:7341", "100.74.190.83:7341"] }),
+    read: async () => {},
     probe,
     move,
   });
@@ -50,15 +51,17 @@ test("a dial tries the LAN, then Tailscale, then the relay", () => {
   ]);
 });
 
-test("on the relay, direct routes are checked every minute and the connection moves once one answers", async () => {
+test("on the relay, direct routes are checked at once, then every minute, and the connection moves once one answers", async () => {
   vi.useFakeTimers();
   const { kept, probe, move } = routes();
   kept.route = `relay:${studio}`;
   kept.onStatus("connected");
-  await vi.advanceTimersByTimeAsync(RECHECK_MS - 1);
-  expect(probe).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
+  await vi.advanceTimersByTimeAsync(0);
   expect(probe).toHaveBeenCalledWith(["192.168.1.20:7341", "100.74.190.83:7341"], false);
+  await vi.advanceTimersByTimeAsync(RECHECK_MS - 1);
+  expect(probe).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(probe).toHaveBeenCalledTimes(2);
   expect(move).not.toHaveBeenCalled();
 
   // A network change or focus checks now; this time the LAN answers.
@@ -84,6 +87,7 @@ function clocked(answer?: string) {
   const kept = new Routes({
     hostId: studio,
     choices: () => ({ routes: ["192.168.1.20:7341", "100.74.190.83:7341"] }),
+    read: async () => {},
     probe: async () => answer,
     move: () => {},
     now: () => clock.now,
@@ -123,8 +127,17 @@ test("a direct connection that came up and later ended holds no route back", () 
 function chosen(choices: RouteChoices, answer?: string) {
   const probe = vi.fn(async (_routes: string[], _inOrder: boolean) => answer);
   const move = vi.fn();
-  const state = { choices };
-  const kept = new Routes({ hostId: studio, choices: () => state.choices, probe, move });
+  // `reports` is what the computer says its routes are, once a test sets it.
+  const state: { choices: RouteChoices; reports?: string[] } = { choices };
+  const kept = new Routes({
+    hostId: studio,
+    choices: () => state.choices,
+    read: async () => {
+      if (state.reports) state.choices = { ...state.choices, routes: state.reports };
+    },
+    probe,
+    move,
+  });
   return { kept, probe, move, state };
 }
 
@@ -150,6 +163,48 @@ test("an added route is dialed with the direct ones, and with no order nothing i
   kept.dispose();
 });
 
+test("a LAN address the computer first reports, or changes, while on the relay is checked", async () => {
+  vi.useFakeTimers();
+  const { kept, probe, move, state } = chosen({ routes: [] });
+  kept.route = relay;
+  kept.onStatus("connected");
+  await vi.advanceTimersByTimeAsync(RECHECK_MS);
+  expect(probe).not.toHaveBeenCalled();
+
+  state.reports = [lan];
+  await vi.advanceTimersByTimeAsync(RECHECK_MS);
+  expect(probe).toHaveBeenLastCalledWith([lan], false);
+
+  const moved = "192.168.1.21:7341";
+  state.reports = [moved];
+  probe.mockResolvedValue(moved);
+  await vi.advanceTimersByTimeAsync(RECHECK_MS);
+  expect(probe).toHaveBeenLastCalledWith([moved], false);
+  expect(move).toHaveBeenCalledTimes(1);
+  expect(kept.dial()).toEqual([moved]);
+  kept.dispose();
+});
+
+test("a LAN that takes the connection and then dies isn't tried again as the relay takes over", async () => {
+  vi.useFakeTimers();
+  const { kept, probe, move } = chosen({ routes: [lan] }, lan);
+  const onRelay = async () => {
+    kept.route = relay;
+    kept.onStatus("connected");
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  await onRelay();
+  expect(move).toHaveBeenCalledTimes(1);
+  kept.route = lan;
+  kept.onStatus("connected");
+  kept.onStatus("connecting");
+  await onRelay();
+  expect(probe).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(RECHECK_MS);
+  expect(move).toHaveBeenCalledTimes(2);
+  kept.dispose();
+});
+
 test("in the user's order, a connection re-checks only the routes above it, even direct ones", async () => {
   vi.useFakeTimers();
   const { kept, probe, move } = chosen(
@@ -160,7 +215,7 @@ test("in the user's order, a connection re-checks only the routes above it, even
   expect(kept.inOrder).toBe(true);
   kept.route = lan;
   kept.onStatus("connected");
-  await vi.advanceTimersByTimeAsync(RECHECK_MS);
+  await vi.advanceTimersByTimeAsync(0);
   expect(probe).toHaveBeenCalledWith([added, relay], true);
   expect(move).toHaveBeenCalledTimes(1);
 
@@ -226,6 +281,7 @@ test("a move that fails goes back to every route, and that route waits 5 minutes
   const kept = new Routes({
     hostId: studio,
     choices: () => ({ routes: [lan], routeOrder: [relay, lan] }),
+    read: async () => {},
     probe,
     move: () => {},
     now: () => clock.now,
