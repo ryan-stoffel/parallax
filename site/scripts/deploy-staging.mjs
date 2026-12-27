@@ -6,7 +6,7 @@
 // It takes no arguments and passes none to wrangler, and wrangler gets only a short list of the
 // caller's variables and no `.env` file, so nothing can point it at production. Before it deploys
 // it checks that wrangler.toml's `staging` is still that Worker on `workers.dev` with no route,
-// that wrangler's own dry run names that Worker, and that the pages' test passes. Then it prints
+// that wrangler's own dry run names that Worker, and that the tests pass. Then it prints
 // the URL and version id. Production is Ryan's to deploy, by hand (README.md).
 //
 // The guards are the relay's (`relay/scripts/staging-target.mjs`), which use only Node's own
@@ -51,8 +51,8 @@ try {
   fail(`${error.message}. Nothing was deployed.`);
 }
 
-const test = spawnSync(process.execPath, ["--test", join(site, "test", "pages.test.mjs")], { cwd: site, env, stdio: "inherit" });
-if (test.status !== 0) fail("the pages' test failed. Nothing was deployed.");
+const test = spawnSync(process.execPath, ["--test", ...["pages", "download"].map((name) => join(site, "test", `${name}.test.mjs`))], { cwd: site, env, stdio: "inherit" });
+if (test.status !== 0) fail("the tests failed. Nothing was deployed.");
 
 const output = join(scratch, "wrangler.ndjson");
 const deploy = spawnSync(wrangler, ["deploy", ...target], {

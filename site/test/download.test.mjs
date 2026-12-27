@@ -1,0 +1,130 @@
+// What a download link does (worker/), with GitHub's answers made up. `node --test`.
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { answer, FILES, RELEASES } from "../worker/download.js";
+
+const site = dirname(dirname(fileURLToPath(import.meta.url)));
+const [OLD, NEW] = ["2612.12619.11431-nightly", "2612.12702.12401-nightly"];
+const link = (tag) => `<link rel="alternate" type="text/html" href="https://github.com/ryan-stoffel/parallax/releases/tag/${tag}"/>`;
+const feed = (...tags) => `<?xml version="1.0"?><feed>${tags.map((tag) => `<entry>${link(tag)}</entry>`).join("")}</feed>`;
+const file = (version, system) => `${RELEASES}/download/v${version}/parallax-${version}-${FILES[system]}`;
+
+/** GitHub with `atom` as its feed, and every file but those `missing` names. */
+function world(atom, { missing = () => false, status = 200, fail } = {}) {
+  const [asked, kept] = [[], new Map()];
+  return {
+    asked,
+    kept,
+    page: () => new Response("a page", { status: 404 }),
+    wait: () => {},
+    cache: { match: async (key) => kept.get(key)?.clone(), put: async (key, reply) => void kept.set(key, reply) },
+    async get(url, { method = "GET" } = {}) {
+      asked.push(`${method} ${url}`);
+      if (fail) throw new Error("GitHub is down");
+      if (url === `${RELEASES}.atom`) return new Response(atom, { status });
+      return new Response(null, { status: missing(url) ? 404 : 302 });
+    },
+  };
+}
+const ask = (path, github, init) => answer(new Request(`https://parallax.codes${path}`, init), github);
+const goes = async (...args) => (await ask(...args)).headers.get("Location");
+
+test("each link goes to the latest nightly's file for its system, and nothing keeps that answer", async () => {
+  for (const system of Object.keys(FILES)) {
+    const reply = await ask(`/download/${system}`, world(feed(NEW, OLD).replaceAll("/tag/", "/tag/v")));
+    assert.equal(reply.status, 302, system);
+    assert.equal(reply.headers.get("Location"), file(NEW, system));
+    assert.equal(reply.headers.get("Cache-Control"), "no-store");
+  }
+});
+
+test("the newest is the one with the latest version, whatever the feed's order", async () => {
+  assert.equal(await goes("/download/mac", world(feed(`v${OLD}`, `v${NEW}`))), file(NEW, "mac"));
+});
+
+test("a nightly without a file for the system is passed over, for that system alone", async () => {
+  const github = () => world(feed(`v${NEW}`, `v${OLD}`), { missing: (url) => url === file(NEW, "windows") });
+  assert.equal(await goes("/download/windows", github()), file(OLD, "windows"));
+  assert.equal(await goes("/download/linux", github()), file(NEW, "linux"));
+});
+
+test("only an exact nightly tag counts, and never one from a release's notes", async () => {
+  const notes = `<content type="html">${link("v9912.13123.15959-nightly").replaceAll("<", "&lt;").replaceAll('"', "&quot;")}</content>`;
+  const others = feed("v2701.10101.10101", "v2701.10101.10101-nightly.1", "v2701.10101.10101-dev", "nightly-20260930-49ef244", "v2701.10101.10101-nightly/../../../evil");
+  assert.equal(await goes("/download/mac", world(others + notes + feed(`v${OLD}`))), file(OLD, "mac"));
+  const elsewhere = feed(`v${NEW}`).replace("ryan-stoffel/parallax", "someone/else");
+  assert.equal(await goes("/download/mac", world(elsewhere)), RELEASES);
+});
+
+test("with no nightly to give, it goes to the releases page", async () => {
+  for (const [what, github] of Object.entries({
+    "a feed that isn't one": world("<html>Unicorn!</html>"),
+    "an empty feed": world(""),
+    "a refused feed": world(feed(`v${NEW}`), { status: 429 }),
+    "GitHub down": world("", { fail: true }),
+    "no file anywhere": world(feed(`v${NEW}`, `v${OLD}`), { missing: () => true }),
+  })) {
+    const reply = await ask("/download/mac", github);
+    assert.equal(reply.status, 302, what);
+    assert.equal(reply.headers.get("Location"), RELEASES, what);
+    assert.equal(github.kept.get("https://parallax.codes/download/mac").headers.get("Cache-Control"), "max-age=60", what);
+  }
+});
+
+test("GitHub is asked once in five minutes for each system", async () => {
+  const github = world(feed(`v${NEW}`));
+  for (let i = 0; i < 3; i++) assert.equal(await goes("/download/mac", github), file(NEW, "mac"));
+  assert.deepEqual(github.asked, [`GET ${RELEASES}.atom`, `HEAD ${file(NEW, "mac")}`]);
+  assert.equal(github.kept.get("https://parallax.codes/download/mac").headers.get("Cache-Control"), "max-age=300");
+});
+
+test("/download goes by the browser, and gives a phone or an unknown system the page", async () => {
+  const from = (agent) => goes("/download", world(feed(`v${NEW}`)), { headers: { "User-Agent": agent } });
+  assert.equal(await from("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15"), file(NEW, "mac"));
+  assert.equal(await from("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36"), file(NEW, "windows"));
+  assert.equal(await from("Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0"), file(NEW, "linux"));
+  assert.equal(await from("Mozilla/5.0 (X11; Linux aarch64) Chrome/150.0.0.0 Safari/537.36"), file(NEW, "linux-arm64"));
+  for (const agent of [
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (Linux; Android 16) Chrome/150.0.0.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/150.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux armv7l) Chrome/150.0.0.0 Safari/537.36",
+    "curl/8.0",
+    "",
+  ])
+    assert.equal(await from(agent), null, agent);
+});
+
+test("no part of a request reaches GitHub, and an unlisted path is a page's", async () => {
+  for (const path of ["/download/", "/download/mac/", "/download/Mac", "/download/evil", "/download/constructor", "/download/__proto__", "/download/%6dac", "/download/mac%2f..%2fx", "/download/..%2f..%2fx", "/download//evil.example", "/downloads/mac", "/nope"]) {
+    const github = world(feed(`v${NEW}`));
+    const reply = await ask(path, github);
+    assert.equal(reply.status, 404, path);
+    assert.deepEqual(github.asked, [], path);
+  }
+  const github = world(feed(`v${NEW}`));
+  assert.equal(await goes("/download/mac?to=https://evil.example&tag=v1#x", github, { headers: { Host: "evil.example", "X-Forwarded-Host": "evil.example" } }), file(NEW, "mac"));
+  assert.deepEqual(github.asked, [`GET ${RELEASES}.atom`, `HEAD ${file(NEW, "mac")}`]);
+  const post = await ask("/download/mac", github, { method: "POST", body: "x" });
+  assert.equal(post.status, 405);
+});
+
+test("the script runs for the download links, keeps no logs, and needs no secret", () => {
+  const config = readFileSync(join(site, "wrangler.toml"), "utf8");
+  assert.match(config, /^main = "worker\/index\.js"$/m);
+  assert.match(config, /^run_worker_first = \["\/download", "\/download\/\*"\]$/m);
+  assert.match(config, /^\[observability\]\nenabled = false$/m);
+  assert.equal(config.match(/enabled = /g).length, 1);
+  assert.doesNotMatch(config, /^\[vars|kv_namespaces|d1_databases|r2_buckets|durable_objects|analytics_engine|tail_consumers|logpush/m);
+  for (const name of readdirSync(join(site, "worker"))) {
+    const code = readFileSync(join(site, "worker", name), "utf8");
+    assert.doesNotMatch(code, /console\.|Set-Cookie|cf\b\.|CF-Connecting-IP/i, name);
+    // The runtime takes any other export of the entry for a handler.
+    if (name === "index.js") assert.deepEqual(code.match(/^export .*/gm), ["export default {"]);
+  }
+  assert.ok(existsSync(join(site, "public/download.html")));
+});

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { bundle } from "../build.mjs";
+import { FILES } from "../worker/download.js";
 
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const pub = join(site, "public");
@@ -14,8 +15,8 @@ const pages = files.filter((name) => name.endsWith(".html"));
 const scripts = files.filter((name) => /\.m?js$/.test(name));
 const read = (name) => readFileSync(join(pub, name), "utf8");
 
-/** Whether the site serves `path`, as `html_handling` resolves it: `/privacy` is `privacy.html`. */
-const served = (path) => path === "/" || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
+/** Whether the site serves `path`, as `html_handling` resolves it: `/privacy` is `privacy.html`. The Worker answers a download. */
+const served = (path) => path === "/" || Object.keys(FILES).some((system) => path === `/download/${system}`) || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
 
 test("the store pages exist", () => {
   for (const name of ["privacy.html", "support.html", "delete-account.html", "404.html", "index.html"])

@@ -1,10 +1,11 @@
-# parallax.codes (PLX-1648): the privacy policy, support, and account deletion pages. README.md has
-# the deploy steps.
+# parallax.codes: the home page (PLX-1931) and the privacy policy, support, and account deletion
+# pages (PLX-1648). README.md has the deploy steps.
 #
-# A Worker of its own with static assets and no script, apart from the relay's Worker (`relay/`)
-# and the hosted client's (`app.parallax.codes`, 0108). The top level is production, which only
-# Ryan deploys, by hand.
+# A Worker of its own, apart from the relay's (`relay/`) and the hosted client's
+# (`app.parallax.codes`, 0108). It serves the files in `public/`, and has one small script for the
+# download links. The top level is production, which only Ryan deploys, by hand.
 name = "parallax-site"
+main = "worker/index.js"
 compatibility_date = "2026-10-01"
 
 # The apex, on the account's parallax.codes zone, and no workers.dev or preview URL.
@@ -13,15 +14,23 @@ workers_dev = false
 preview_urls = false
 
 # `/privacy` serves `public/privacy.html`, and an unknown path serves `public/404.html`. The
-# response headers, with the CSP, are in `public/_headers`.
+# response headers, with the CSP, are in `public/_headers`. The script runs first only for the
+# download links, which send a browser to the newest nightly on GitHub. A path with no file reaches
+# it too, and it hands that straight back for the 404.
 [assets]
 directory = "./public"
+binding = "ASSETS"
 html_handling = "auto-trailing-slash"
 not_found_handling = "404-page"
+run_worker_first = ["/download", "/download/*"]
+
+# No Workers Logs, here or in staging, as the privacy policy says.
+[observability]
+enabled = false
 
 # Staging: a second Worker, `parallax-site-staging`, on its `workers.dev` URL with no route on
 # `parallax.codes`, for agents to deploy to and look at. Deploy it only with `pnpm deploy:staging`.
-# `pnpm dev` runs it locally.
+# `pnpm dev` runs it locally. It takes the script, the files, and no logs from the top level.
 [env.staging]
 name = "parallax-site-staging"
 workers_dev = true
