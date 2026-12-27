@@ -1,6 +1,6 @@
 // A dropped control link doesn't fail a client's connect (PLX-1547).
 import { runInDurableObject } from "cloudflare:test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { accountOf } from "../src/clerk";
 import { HOST_WAIT, type HostRelay, LIMITS, MAX_STREAMS, SILENT } from "../src/host";
@@ -81,6 +81,10 @@ it("lists a computer as offline once plxd goes silent, and still holds a connect
   control.ws.send("ping");
   expect(await control.next()).toBe("pong");
   expect(await listed()).toBe(true);
+  // An old ping counts no more than an old connection.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + SILENT);
+  expect(await listed()).toBe(false);
+  clock.mockRestore();
 
   // Its next connection counts as heard from at once, and gets the stream.
   const again = await reconnect(host);
