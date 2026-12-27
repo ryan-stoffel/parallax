@@ -4,7 +4,7 @@
 import { $, still } from "./page.js";
 
 const TYPING = 1100; // milliseconds for a command
-const room = matchMedia("(min-height: 560px)"); // for a laptop: home.css has the same number
+const room = matchMedia("(min-height: 560px) and (min-width: 360px)"); // for a laptop: home.css has the same numbers
 
 /** Sets the dialog up. `stage` gives stage.js once it runs, and `windows` says whether to start on Windows' tab. */
 export function terminal(stage, windows) {

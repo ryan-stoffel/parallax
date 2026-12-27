@@ -1862,8 +1862,9 @@ button.pill {
   }
 }
 
-/* A phone on its side: no room for a laptop, so terminal.js shows the plain frame, as tall as its words. */
-@media (max-height: 559.98px) {
+/* A phone on its side, or a very small one: no room for a laptop, so terminal.js shows the plain frame, as tall
+   as its words. */
+@media (max-height: 559.98px), (max-width: 359.98px) {
   .bench {
     --wide: min(100vw - 3rem, 44rem);
     padding: 1.25rem 0;
@@ -1885,6 +1886,13 @@ button.pill {
   .install .shut {
     top: 0.35rem;
     right: 0.35rem;
+  }
+}
+
+/* There, a narrow window puts the note below the button. */
+@media (max-width: 560px) {
+  .under {
+    flex-wrap: wrap;
   }
 }
 
