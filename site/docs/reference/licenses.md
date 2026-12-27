@@ -8,7 +8,7 @@ Parallax is licensed under the [Apache License 2.0](https://github.com/ryan-stof
 
 ## What it includes
 
-The app and `plxd` contain other people's open-source code, fonts and icons, each under its own license. To see them, open Settings > About and choose Licenses and credits.
+The app and `plxd` contain other people's open-source code, fonts and icons, each under its own license. To see them, open **Settings > About** and choose **Licenses and credits**.
 
 ## What it doesn't cover
 

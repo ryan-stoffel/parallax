@@ -28,13 +28,13 @@ A value can be up to 64 KB.
 
 Use this for a value that agents need again and again.
 
-1. Open Settings > Secrets and choose the computer.
-2. Choose Add secret.
+1. Open **Settings > Secrets** and choose the computer.
+2. Choose **Add secret**.
 3. Give it a name that says what it is, such as "sudo password". Agents ask for it by this name.
 4. Enter the value, and choose when it expires: never, after 1, 7, 30 or 90 days, or on a date.
-5. Choose Save secret.
+5. Choose **Save secret**.
 
-Any agent on that computer can then use it without asking you. It gets the value in a private file for 24 hours. Parallax never shows the value again: Replace sets a new one, and Delete removes it.
+Any agent on that computer can then use it without asking you. It gets the value in a private file for 24 hours. Parallax never shows the value again: **Replace** sets a new one, and **Delete** removes it.
 
 Deleting a secret doesn't take back files already handed out. Each lasts its 24 hours.
 
@@ -44,7 +44,7 @@ An agent that was already running when you saved the secret may not know about i
 
 | Credential | Where it's kept |
 | --- | --- |
-| API keys you add in Settings | The computer's keychain: the login Keychain on macOS, the Secret Service on Linux. Not possible on Windows |
+| API keys you add in **Settings** | The computer's keychain: the login Keychain on macOS, the Secret Service on Linux. Not possible on Windows |
 | Saved secrets, and tokens for issue trackers | The same keychain |
 | A secret given as a file | `secrets/` in [the data folder](/docs/computers/data-folder), readable only by your user, for 24 hours |
 | Sign-ins to Claude Code, Codex and other command-line tools | Where the tool itself keeps them. Parallax runs the tool, which uses its own sign-in |

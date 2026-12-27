@@ -11,20 +11,20 @@ You can delete your Parallax account yourself, at any time. It doesn't touch you
 
 ## From the desktop app
 
-1. Open the profile menu at the bottom of the sidebar and choose Manage account.
-2. Under Security, choose Delete account. Your account page opens in the browser.
-3. Choose Delete account there, and type "Delete account" to confirm.
+1. Open the profile menu at the bottom of the sidebar and choose **Manage account**.
+2. Under **Security**, choose **Delete account**. Your account page opens in the browser.
+3. Choose **Delete account** there, and type "Delete account" to confirm.
 
 ## From the phone app
 
-1. Open Settings and tap your name at the top.
-2. Under Security, tap Delete next to Delete account, then Continue.
-3. On the page that opens, choose Delete account, and type "Delete account" to confirm.
+1. Open **Settings** and tap your name at the top.
+2. Under **Security**, tap **Delete** next to **Delete account**, then **Continue**.
+3. On the page that opens, choose **Delete account**, and type "Delete account" to confirm.
 
 ## From the web
 
 1. Open [your account's security page](https://accounts.parallax.codes/user/security) and sign in.
-2. Choose Delete account, and type "Delete account" to confirm.
+2. Choose **Delete account**, and type "Delete account" to confirm.
 
 If you can't sign in, the [account deletion page](/delete-account) says how to reach support.
 

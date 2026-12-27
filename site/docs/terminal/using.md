@@ -51,11 +51,11 @@ Type `@` and part of a path. The list has the files git knows in the thread's fo
 
 | Mode | What it's called in the terminal |
 | --- | --- |
-| Changes files without asking, asks for the rest | accept edits |
+| Changes files without asking. The provider decides what else to ask about | accept edits |
 | The provider decides what's safe | auto mode |
-| Plans without changing anything | plan mode |
-| Asks before each action | ask first |
-| Never asks | bypass permissions |
+| Is meant to write a plan and not change files | plan mode |
+| Asks, except for what the provider holds to be safe, such as commands that only read | ask first |
+| Doesn't ask | bypass permissions |
 
 A provider that doesn't support a mode doesn't offer it. [Sandboxes and access levels](/docs/security/sandbox) describes each in detail.
 

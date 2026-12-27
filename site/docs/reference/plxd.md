@@ -12,7 +12,7 @@ sources: [daemon/src/main.rs, daemon/src/attach.rs, daemon/src/remote.rs, daemon
 | --- | --- |
 | Set up with `plx connect`, over SSH, or with the terminal script | `~/.parallax-plxd/plxd`, or `%USERPROFILE%\.parallax-plxd\plxd.exe` on Windows |
 | With the app's terminal command | `parallax`, followed by the same command, such as `parallax service status` |
-| macOS, inside the app | `/Applications/Parallax (Nightly).app/Contents/Resources/plxd` |
+| macOS, inside the app | `/Applications/Parallax.app/Contents/Resources/plxd`. For a nightly, the app is `Parallax (Nightly).app` |
 
 ## Commands
 

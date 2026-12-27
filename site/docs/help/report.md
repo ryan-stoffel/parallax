@@ -10,7 +10,7 @@ Bugs are reported as [issues on GitHub](https://github.com/ryan-stoffel/parallax
 > Issues are public. A security problem goes in a [private report](/docs/security/report) instead.
 
 1. Search the [issues](https://github.com/ryan-stoffel/parallax/issues) for your problem. If it's there, add what's different for you.
-2. In the app, open Settings > About and choose Report a bug. It opens the form with your version filled in. Without the app, [open the form](https://github.com/ryan-stoffel/parallax/issues/new?template=bug-report.yml) yourself.
+2. In the app, open **Settings > About** and choose **Report a bug**. It opens the form with your version filled in. Without the app, [open the form](https://github.com/ryan-stoffel/parallax/issues/new?template=bug-report.yml) yourself.
 3. Fill in the form, one problem per report.
 
 | Field | What to write |
@@ -19,7 +19,7 @@ Bugs are reported as [issues on GitHub](https://github.com/ryan-stoffel/parallax
 | What you expected | What should have happened |
 | Steps to reproduce | The fewest steps that show it, from opening Parallax |
 | Screenshots or a recording | The problem itself |
-| Parallax version | From Settings > About |
+| Parallax version | From **Settings > About** |
 | OS | The system and its version. If the agent ran on another computer, that one too |
 | Agent and provider | Such as Claude Code with a Claude subscription |
 | Logs | Lines from around the time it happened. See [Logs](/docs/help/logs) |

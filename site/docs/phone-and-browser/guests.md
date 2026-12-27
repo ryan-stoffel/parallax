@@ -8,11 +8,11 @@ A guest link shows one thread, live, to one person in one browser. It's read-onl
 
 ## Share a thread
 
-The thread's computer needs [Parallax Connect](/docs/computers/connect) and Parallax on the web turned on.
+The thread's computer needs [Parallax Connect](/docs/computers/connect) and **Parallax on the web** turned on.
 
-1. Open the thread's menu and choose Share with guest….
-2. Choose whether the Guest can suggest messages. It's off by default.
-3. Choose Create link, then Copy link.
+1. Open the thread's menu and choose **Share with guest…**.
+2. Choose whether the **Guest can suggest messages**. It's off by default.
+3. Choose **Create link**, then **Copy link**.
 4. Send the link to one person.
 
 > [!WARNING]
@@ -20,11 +20,11 @@ The thread's computer needs [Parallax Connect](/docs/computers/connect) and Para
 
 Copy the link before you close the window. Parallax doesn't keep it. If you lose it, stop sharing and create another.
 
-The phone app has Share with guest in a thread's menu too. A read-only device can't make links.
+The phone app has **Share with guest** in a thread's menu too. A read-only device can't make links.
 
 ## What the guest sees
 
-The page opens only when the guest chooses Open, and then works only in that browser. Anyone else who has the link is refused.
+The page opens only when the guest chooses **Open**, and then works only in that browser. Anyone else who has the link is refused.
 
 | The guest sees | The guest doesn't see |
 | --- | --- |
@@ -43,14 +43,14 @@ A suggestion comes from someone else. Read it as carefully as you'd read a comma
 
 ## Stop sharing
 
-Open the same window and choose Stop sharing. The guest is cut off at once. The window also shows when the link expires, and whether and when it was opened. If it was opened before you sent it, stop sharing and make a new one.
+Open the same window and choose **Stop sharing**. The guest is cut off at once. The window also shows when the link expires, and whether and when it was opened. If it was opened before you sent it, stop sharing and make a new one.
 
 A link also ends when:
 
 - 24 hours pass.
 - You create a new link for the same thread.
 - You archive or delete the thread.
-- You turn off Parallax on the web on that computer.
+- You turn off **Parallax on the web** on that computer.
 - `plxd` restarts there.
 
 ## Messages a guest may see

@@ -4,7 +4,7 @@ description: What a Parallax account is, what it holds, and why signing in isn't
 sources: [site/public/privacy.html, daemon/src/clerk.rs, daemon/src/remote.rs, daemon/src/server/remote/access.rs, apps/desktop/src/main/account.ts, apps/desktop/src/renderer/Account.tsx]
 ---
 
-A Parallax account lets your devices find your computers. You need one for [Parallax Connect](/docs/computers/connect), the phone app away from home, and the browser client. You don't need one to run agents on the computer you're on.
+A Parallax account lets your devices find your computers. Signing in to the app puts the computer on your account and [connects it to the relay](/docs/computers/connect#undo-what-signing-in-did). You need one for [Parallax Connect](/docs/computers/connect), the phone app, and [the browser client](/docs/phone-and-browser/web). You don't need one to run agents on the computer you're on.
 
 It's separate from your accounts with AI providers. Parallax's account service never gets those.
 
@@ -22,7 +22,7 @@ If you set a password, Clerk stores it hashed. The apps never see it.
 
 An account alone doesn't open a computer. Each new device has its own key, and one of your computers or approved devices has to [approve it](/docs/computers/devices#approve-a-device). Someone who got into your account could see your computers' names, and could ask to connect. They couldn't open a thread unless you allowed them.
 
-So if a request appears that you didn't start, choose Deny and check your account's sign-in methods.
+So if a request appears that you didn't start, choose **Deny** and check your account's sign-in methods.
 
 ## Where the sign-in is kept
 
@@ -36,4 +36,4 @@ So if a request appears that you didn't start, choose Deny and check your accoun
 
 ## See and change it
 
-Open the profile menu at the bottom of the app's sidebar and choose Manage account. Changes to your email address, password, passkeys and sessions open your account page in the browser, at `accounts.parallax.codes`. [Delete your account](/docs/help/delete-account) explains how to remove it.
+Open the profile menu at the bottom of the app's sidebar and choose **Manage account**. Changes to your email address, password, passkeys and sessions open your account page in the browser, at `accounts.parallax.codes`. [Delete your account](/docs/help/delete-account) explains how to remove it.

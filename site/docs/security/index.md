@@ -26,13 +26,15 @@ You can use Parallax on one computer without an account. Then nothing goes throu
 | From | How it's protected |
 | --- | --- |
 | The same computer | A socket, or a named pipe on Windows, that only your user can open. Every program running as you can use it |
-| Your network, with Network access on | TLS 1.3, and only devices you approved or paired |
-| Anywhere, with Parallax Connect on | The same TLS connection, carried by the relay |
-| Tailscale, with the Tailscale switch on | Your tailnet. Every untagged device of your Tailscale user gets in, with full access |
+| Your network, with **Network access** on | TLS 1.3, and only devices you approved or paired |
+| Anywhere, once the computer is published with Parallax Connect | The same TLS connection, carried by the relay |
+| Tailscale, with the **Tailscale** switch on | Your tailnet. Every untagged device of your Tailscale user gets in, with full access |
 | SSH | Your SSH server's own sign-in |
 | A guest link | One thread, for up to 24 hours |
 
-Network access, Parallax Connect, Tailscale and guest links are off until you turn them on.
+**Network access**, **Open in a browser**, the **Tailscale** switch and guest links are off until you turn them on.
+
+Parallax Connect is different. Signing in puts this computer on your account and connects it to the relay, for notifications and webhooks. Your devices can't reach it until you publish it, which turns on **Network access** too. To keep it off the relay, [undo what signing in did](/docs/computers/connect#undo-what-signing-in-did).
 
 An approved device has full control of the computer, as you do, unless you made it [read-only](/docs/computers/devices#make-a-device-read-only). Approve only your own devices.
 
@@ -42,4 +44,4 @@ Each computer makes its own key the first time it needs one. A device that conne
 
 The key reaches a new device through the [approval](/docs/computers/devices#approve-a-device): the digits you compare, or the setup code you type, prove that both ends are talking to each other.
 
-[Direct connections](/docs/computers/routes#direct-connections-over-the-internet) use the same encryption.
+[Direct connections](/docs/computers/routes#direct-connections-over-the-internet) use the same encryption. To set one up, two of your computers each ask `stun.cloudflare.com` for their public address, and tell each other the answer. So Cloudflare, and the other computer, see those addresses.

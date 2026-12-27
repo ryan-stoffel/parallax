@@ -13,8 +13,8 @@ The phone app shows the threads of all your computers in one list. You can read 
 
 1. Open the app and sign in with the same Parallax account as your computers.
 2. The app lists the computers on your account and asks them to let it in. It shows a 6-digit code.
-3. On one of your computers, compare the code and choose Allow. You can also run `npx plx-cli connect approve` there.
-4. Choose Turn on notifications or Not now.
+3. On one of your computers, compare the code and choose **Allow**. You can also run `npx plx-cli connect approve` there.
+4. Choose **Turn on notifications** or **Not now**.
 
 You allow the phone once. The other computers accept it from there. If the account has no computers yet, the app shows the command that adds one.
 
@@ -26,12 +26,12 @@ A computer that isn't on your account can be [paired on the same network](/docs/
 | --- | --- |
 | Threads | Every thread on every connected computer, by day or by repository. Search, filter to one computer or repository, pin, rename, archive, and wake a snoozed one |
 | Reading | Messages, the agent's steps, subagents, diffs, and the files a thread presents |
-| Replying | Write or dictate, attach photos and files, and change the model, reasoning effort and access. Steer a running agent, or Queue a message for after |
+| Replying | Write or dictate, attach photos and files, and change the model, reasoning effort and access. **Steer** a running agent, or **Queue** a message for after |
 | Answering | Allow or deny a command, answer the agent's questions, and give or decline a secret it asks for |
 | Starting | A thread in any repository on any computer, a thread without a repository, or an orchestrator |
 | Pull requests | Those linked to your threads, with their checks, diff and review. You can comment, approve and merge |
 | Projects and usage | Your projects, and usage across computers |
-| Sharing | Share with guest in a thread's menu makes a [guest link](/docs/phone-and-browser/guests) |
+| Sharing | **Share with guest** in a thread's menu makes a [guest link](/docs/phone-and-browser/guests) |
 
 Pull requests use the GitHub sign-in on the computer, so you don't sign in to GitHub on the phone.
 
@@ -41,19 +41,19 @@ A home screen widget shows recent threads and their state. On iPhone a Live Acti
 
 ## Settings on the phone
 
-General and Appearance are the phone's own: notifications, dictation, language and color scheme. Connections lists the phone's computers and lets you add one.
+**General** and **Appearance** are the phone's own: notifications, dictation, language and color scheme. **Connections** lists the phone's computers and lets you add one.
 
-The other pages change a computer's settings, for every device that uses it. A picker at the top chooses the computer. They cover Providers, Threads, Schedules, Source control, Scripts and Storage, and Computer use on a Mac.
+The other pages change a computer's settings, for every device that uses it. A picker at the top chooses the computer. They cover **Providers**, **Threads**, **Schedules**, **Source control**, **Scripts** and **Storage**, and **Computer use** on a Mac.
 
 ### A computer's page
 
-Open Connections and tap a computer. There you can:
+Open **Connections** and tap a computer. There you can:
 
 - See its status and the last connection error.
 - Update Parallax on it when there's a newer release.
 - See and reorder its [routes](/docs/computers/routes), or add an address. On iPhone, a route must be an IP address or a `.local` name.
 - Make it the default computer for new threads.
-- Choose Reconnect, or Remove from this phone.
+- Choose **Reconnect**, or **Remove from this phone**.
 
 The phone uses a computer's own network address when it can, and Parallax Connect otherwise. It doesn't use Tailscale addresses that a computer reports, and it never makes [direct connections over the internet](/docs/computers/routes#direct-connections-over-the-internet).
 
@@ -61,7 +61,7 @@ The phone uses a computer's own network address when it can, and Parallax Connec
 
 Your phone turns speech into text, on the phone where it can for your language, and otherwise through Apple's or Google's speech service. Your computers get the text, never the audio.
 
-Clean up dictation in General is on by default. It has a small model from one of your computer's providers fix punctuation, remove filler words and restore code names.
+**Clean up dictation** in **General** is on by default. It has a small model from one of your computer's providers fix punctuation, remove filler words and restore code names.
 
 ## What stays on the desktop
 
@@ -71,12 +71,12 @@ Clean up dictation in General is on by default. It has a small model from one of
 
 ## If the phone was removed or made read-only
 
-Connections says This phone was removed or This phone is read-only. Its old key can't get full access back. Choose Start over with a new key, then allow the phone again on one of your computers.
+**Connections** says "This phone was removed" or "This phone is read-only". Its old key can't get full access back. Choose **Start over with a new key**, then allow the phone again on one of your computers.
 
 ## If a computer doesn't connect
 
-Open Settings, tap the info button, then Connection log. Copy log copies it for a bug report. [Connection problems](/docs/help/connect) explains the messages.
+Open **Settings**, tap the info button, then **Connection log**. **Copy log** copies it for a bug report. [Connection problems](/docs/help/connect) explains the messages.
 
 ## Sign out or delete the app
 
-Sign out on the account page signs this phone out only, and removes its notification keys and recent threads. Your computers stay listed for the next sign-in. To take away the phone's access as well, [revoke it](/docs/computers/devices#take-a-device-off) on a computer.
+**Sign out** on the account page signs this phone out only, and removes its notification keys and recent threads. Your computers stay listed for the next sign-in. To take away the phone's access as well, [revoke it](/docs/computers/devices#take-a-device-off) on a computer.

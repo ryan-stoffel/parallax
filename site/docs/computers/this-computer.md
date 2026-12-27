@@ -31,7 +31,7 @@ Two more switches build on it:
 
 ## Tailscale
 
-The Tailscale switch lets untagged devices signed in as your own Tailscale user control this computer with no pairing at all. Read [Tailscale](/docs/computers/network#tailscale) before you turn it on.
+The **Tailscale** switch lets untagged devices signed in as your own Tailscale user control this computer with no pairing at all. Read [Tailscale](/docs/computers/network#tailscale) before you turn it on.
 
 ## Parallax Connect card
 

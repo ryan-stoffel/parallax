@@ -9,9 +9,11 @@ sources: [daemon/src/paths.rs, daemon/src/service.rs, daemon/src/setup_scripts.r
 | What | macOS and Linux | Windows |
 | --- | --- | --- |
 | [Data folder](/docs/computers/data-folder): threads, worktrees, logs, settings | `~/.parallax` | `%USERPROFILE%\.parallax` |
-| The app's own data, inside it | `~/.parallax/desktop` | `%USERPROFILE%\.parallax\desktop` |
-| New repositories you make in the app | `~/.parallax/projects` | `%USERPROFILE%\.parallax\projects` |
+| The app's own data | `~/.parallax/desktop` | `%USERPROFILE%\.parallax\desktop` |
+| Repositories you made with **New repository**. They're your own work | `~/.parallax/projects` | `%USERPROFILE%\.parallax\projects` |
 | A copy of `plxd` outside the app | `~/.parallax-plxd` | `%USERPROFILE%\.parallax-plxd` |
+
+With [`PLXD_DATA_DIR`](/docs/computers/data-folder#use-another-folder) only the first row moves. The installed app's own data and your repositories stay in `~/.parallax`.
 
 `~/.parallax-plxd` also has `plxd.version`, the version of that copy, and `node/` if the setup script had to download Node.js.
 
@@ -19,10 +21,11 @@ sources: [daemon/src/paths.rs, daemon/src/service.rs, daemon/src/setup_scripts.r
 
 | System | Where the app is |
 | --- | --- |
-| macOS | `/Applications/Parallax (Nightly).app` |
+| macOS | `/Applications/Parallax.app`, or `Parallax (Nightly).app` for a nightly |
 | Windows | A folder in `%LOCALAPPDATA%\Programs` |
 | Linux, with the install script | `~/.local/share/parallax-nightly/Parallax.AppImage` |
 | Linux, from the AUR | `/opt/parallax-nightly` |
+| Linux, without either | Where you put the AppImage |
 
 ## The terminal command
 
@@ -43,10 +46,10 @@ sources: [daemon/src/paths.rs, daemon/src/service.rs, daemon/src/setup_scripts.r
 
 ## Logs
 
-| Log | File, in the data folder |
+| Log | File |
 | --- | --- |
-| `plxd` | `logs/plxd.log` |
-| The app's connections | `desktop/logs/connection.log`, with two older parts, `.1` and `.2`, of 1 MB each |
+| `plxd` | `logs/plxd.log` in the data folder |
+| The app's connections | `~/.parallax/desktop/logs/connection.log`, with two older parts, `.1` and `.2`, of 1 MB each |
 
 [Logs](/docs/help/logs) says how to read them.
 

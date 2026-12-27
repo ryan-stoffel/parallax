@@ -10,8 +10,8 @@ The computer needs the Parallax app installed. One set up only with `plx connect
 
 ## Turn it on
 
-1. On the computer, open Settings > Sharing & access.
-2. Turn on Network access, then Open in a browser. The row shows the page's address, such as `https://192.168.1.20:7341`.
+1. On the computer, open **Settings > Sharing & access**.
+2. Turn on **Network access**, then **Open in a browser**. The row shows the page's address, such as `https://192.168.1.20:7341`.
 3. On the other device, open that address.
 
 ## Check the certificate
@@ -19,12 +19,12 @@ The computer needs the Parallax app installed. One set up only with `plx connect
 The browser warns that it doesn't know the certificate, since your computer made it itself. Before you continue:
 
 1. Open the certificate's details in the browser's warning.
-2. Compare its SHA-256 fingerprint with the one under Open in a browser.
+2. Compare its SHA-256 fingerprint with the one under **Open in a browser**.
 3. Continue only if they match. A different one means something else is answering.
 
 ## Pair the browser
 
-1. On the computer, choose Pair a device under Devices with access.
+1. On the computer, choose **Pair a device** under **Devices with access**.
 2. Type the code on the page.
 
 The code works once, for 5 minutes. The browser stays paired after that.
@@ -43,4 +43,4 @@ It shows the same app as the desktop, for this one computer. It can't:
 
 ## Turn it off
 
-Turning off Open in a browser disconnects paired browsers. They work again when you turn it back on. To remove one for good, choose Revoke on it.
+Turning off **Open in a browser** disconnects paired browsers. They work again when you turn it back on. To remove one for good, choose **Revoke** on it.

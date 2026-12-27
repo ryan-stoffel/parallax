@@ -10,7 +10,7 @@ Parallax opens no port to the network until you turn on a feature that needs one
 
 | Port | When | Who can connect |
 | --- | --- | --- |
-| 7341, TCP | [Network access](/docs/computers/network) or [Parallax Connect](/docs/computers/connect) is on | Devices on private networks, and only ones you approved or paired |
+| 7341, TCP | [Network access](/docs/computers/this-computer#network-access) is on. Publishing with [Parallax Connect](/docs/computers/connect) turns it on | Devices on private networks, and only ones you approved or paired |
 | 7340, TCP | The [Tailscale switch](/docs/computers/network#tailscale) is on | Your own untagged devices, on the computer's Tailscale address |
 | A random port, UDP | A device makes a [direct connection](/docs/computers/routes#direct-connections-over-the-internet) | That device |
 | mDNS, `_parallax._tcp` | Only while a pairing code is waiting | Announces the computer to the local network |
@@ -42,6 +42,10 @@ Allow these for Parallax Connect. They use HTTPS and WebSockets on port 443.
 | `cdn.agentclientprotocol.com` | The desktop app | The list of agents, when you add a provider |
 | `open-vsx.org`, `openvsx.eclipsecontent.org` | The desktop app | Finding and installing themes |
 | `clients2.google.com`, `chromewebstore.google.com` | The desktop app | Extensions you install in the app's browser |
+| GitHub's image servers | The desktop and phone apps | Pictures of a pull request's authors |
+| Any server that hosts an image in a pull request | The desktop and phone apps | The images in its text and comments. Whoever wrote the text chose the server, and it sees your IP address |
+| The image servers of Clerk or the service you sign in with | The apps | Your profile picture |
+| Google's Firebase | The phone app on Android | Registering for notifications |
 | `api.linear.app`, or your Atlassian site | `plxd` | Issues, if you connect Linear or Jira |
 | `api.anthropic.com`, `chatgpt.com`, `cursor.com` and other providers' addresses | `plxd` | Your account and [usage limits](/docs/threads/usage-limits) with a provider you signed in to |
 

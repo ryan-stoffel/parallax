@@ -25,15 +25,15 @@ npx plx-cli doctor
 | What you see | What to do |
 | --- | --- |
 | "git isn't installed on this host…" | Install git from [git-scm.com](https://git-scm.com) on the computer that runs the thread, then try again |
-| An agent is "Not signed in" | Sign it in, in Settings > Providers on that computer. See [Providers](/docs/providers) |
+| An agent is "Not signed in" | Sign it in, in **Settings > Providers** on that computer. See [Providers](/docs/providers) |
 | An agent isn't found, but works in your terminal | See [Providers](/docs/providers). `plxd` may look in other folders than your shell |
 | The agent stopped and waits | It may be asking you something. Open the thread and answer. See [Approvals](/docs/threads/approvals) |
-| "Interrupted when plxd stopped." | `plxd` restarted, for example for an update. Send a message to continue. Continue threads after restarts in Settings > Threads does it for you |
+| "Interrupted when plxd stopped." | `plxd` restarted, for example for an update. Send a message to continue. **Continue threads after restarts** in **Settings > Threads** does it for you |
 | "Nobody answered in time, so plxd denied it." | An approval ran out. Ask the agent to try again |
 | The agent reached a usage limit | That's your plan with the provider. See [Usage limits](/docs/threads/usage-limits) |
-| A thread's folder is gone | A cleanup rule may have removed it. The branch stays. See [Worktrees](/docs/git/worktrees) |
+| A thread's folder is gone | A cleanup rule may have removed it. Its branch usually stays, but the rule for merged pull requests, and deleting a thread, delete the branch too. See [Worktrees](/docs/git/worktrees) |
 | An API key can't be saved | On Windows, Parallax can't store keys yet. On Linux, the Secret Service must be installed and unlocked. See [Secrets and credentials](/docs/security/secrets) |
-| The computer is short of space | Settings > Storage shows what takes it. See [The data folder](/docs/computers/data-folder#free-up-space) |
+| The computer is short of space | **Settings > Storage** shows what takes it. See [The data folder](/docs/computers/data-folder#free-up-space) |
 
 ## Automation
 

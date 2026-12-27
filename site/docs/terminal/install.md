@@ -14,10 +14,10 @@ The desktop app brings `parallax` with it. On a computer without the app, such a
 | Linux | By itself when you open the app | `~/.local/bin/parallax` |
 | Windows | By itself when you open the app | `parallax.cmd` in `%LOCALAPPDATA%\Parallax\bin`, which is added to your `PATH` |
 
-To install or remove it later, use the terminal command row in Settings > General.
+To install or remove it later, use the terminal command row in **Settings > General**.
 
 - On macOS, move the app to your Applications folder first. A copy run from the disk image can't install the command.
-- On Linux, `~/.local/bin` must be on your `PATH`. Settings says so if it isn't.
+- On Linux, `~/.local/bin` must be on your `PATH`. **Settings** says so if it isn't.
 - On Windows, open a new terminal after the app adds it.
 
 If something else named `parallax` is already in that place, the app leaves it alone.
@@ -55,7 +55,7 @@ A `plxd` that's already running keeps its old version until it restarts, and the
 
 ## Remove
 
-If the app installed it, remove it in Settings > General. The app then doesn't put it back.
+If the app installed it, remove it in **Settings > General**. The app then doesn't put it back.
 
 If you used the script, remove the link:
 

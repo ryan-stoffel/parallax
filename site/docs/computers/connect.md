@@ -60,7 +60,7 @@ Use this for a server, or any computer where you don't want the app. It installs
 1. Open **Settings > Computers**, choose **Add computer**, then **Parallax Connect**, then **In a terminal**.
 2. Pick the other computer's system and copy the command. It names the device you copied it from, so allowing the code there is enough.
 3. Run it on the other computer and follow the sign-in. Over SSH, or with no display, it prints a link and a short code you can open on any device.
-4. Allow the code on this computer when both show the same six digits.
+4. When both computers show the same six digits, choose **Allow** on this one.
 
 Without the app's command, run one of these instead:
 

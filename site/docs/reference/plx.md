@@ -27,8 +27,8 @@ plx connect
 | `plx connect add <ssh destination>` | Does the same on another computer, over SSH. You sign in here |
 | `plx connect approve` | Approves a device that's waiting. If none is, shows a [setup code](/docs/computers/connect#the-setup-code) to type on the new device |
 | `plx connect status` | Shows the account, the relay, the routes and the approved devices, and tests a real connection through the relay |
-| `plx connect unlink` | Turns the relay off here, but keeps the computer on your account |
-| `plx connect remove` | Signs you in, and takes this computer off your account |
+| `plx connect unlink` | Turns the relay off here, but keeps the computer on your account. **Network access** stays on |
+| `plx connect remove` | Signs you in, and takes this computer off your account. **Network access** and the login service stay on |
 | `plx doctor` | [Checks Parallax](/docs/help/doctor) on this computer, and offers to fix what it can |
 | `plx web verify [url]` | Compares the hosted browser client with a release. See [below](#check-the-browser-client) |
 
@@ -36,9 +36,10 @@ plx connect
 
 | Option | Goes with | What it does |
 | --- | --- | --- |
-| `--channel stable` or `nightly` | `connect`, `connect add` | Which release to install. Without it, the newest stable that supports the relay, or else the newest nightly. There's no stable release yet, so today it's a nightly |
+| `--channel stable` or `nightly` | `connect`, `connect add` | Which release to install. Without it, `plx` takes the newest stable release. It takes the newest nightly only when there's no stable one, or that one is too old for the relay |
 | `--no-browser` | `connect`, `connect add`, `connect remove` | Shows a link and a short code to sign in on any device. `plx` does this by itself over SSH, or with no display or terminal |
-| `--device=<key>` | `connect`, `connect add` | The device whose Allow is enough. The command that the app's Add computer shows you has it filled in |
+| `--device=<key>` | `connect`, `connect add` | The device whose **Allow** is enough. The command that the app's **Add computer** shows you has it filled in |
+| `--user <user>` | `connect add`, `add` | The SSH user. You can also write `user@` before the destination |
 | `--port <port>` | `connect add`, `add` | The SSH port |
 | `--json` | `connect status`, `devices` | Prints JSON instead of a table |
 | `--agent claude` or `codex` | `doctor` | Which agent to hand over to, without asking |
@@ -46,6 +47,8 @@ plx connect
 | `--release <tag>` | `web verify` | The release to compare with |
 | `-h`, `--help` | | Shows the help |
 | `-v`, `--version` | | Shows the version of `plx` |
+
+[What the command changes](/docs/computers/connect#what-the-command-changes) lists everything `plx connect` leaves on a computer, and how to undo it.
 
 ## Exit codes
 
@@ -90,15 +93,17 @@ It tells you about a change after it happened. It can't stop one, and it only se
 
 These set up computers over [Tailscale](/docs/computers/network#tailscale), without a Parallax account. They're from before Parallax Connect used a relay, and will be removed. `connect` is the way to add a computer now.
 
+> [!WARNING]
+> `plx add` and `plx setup` turn on the **Tailscale** switch. Every untagged device of your Tailscale user then gets full access to that computer, with no approval.
+
 | Command | What it does |
 | --- | --- |
 | `plx devices` | Lists the devices on your tailnet, and which ones run Parallax |
-| `plx add <device>` | Installs Parallax on a device over SSH, and turns the Tailscale switch on there |
-| `plx setup` | The same on this computer |
+| `plx add <device>` | Installs Parallax on a device over SSH, and turns the **Tailscale** switch on there |
+| `plx setup` | The same on this computer, without SSH |
 
 | Option | What it does |
 | --- | --- |
-| `--user <user>` | The SSH user, for `add` |
 | `--headless` | Installs `plxd` without the app. Linux always gets it this way |
 | `--dry-run` | Prints the steps and the script, and installs nothing |
 | `--channel` | Defaults to the newest nightly |
@@ -112,5 +117,5 @@ curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scrip
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex
+irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax
 ```

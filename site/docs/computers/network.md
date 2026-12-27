@@ -12,15 +12,15 @@ Pairing uses a short code that you read from one screen and type on the other. I
 
 On the computer you want to reach:
 
-1. Open Settings > Sharing & access.
-2. Turn on Network access and confirm.
-3. Under Devices with access, choose Pair a device. A code such as `7KQ-4M2` appears.
+1. Open **Settings > Sharing & access**.
+2. Turn on **Network access** and confirm.
+3. Under **Devices with access**, choose **Pair a device**. A code such as `7KQ-4M2` appears.
 
 On the computer you're using:
 
-1. Open Settings > Computers, choose Add computer, then On this network.
-2. Pick the computer from the list. If it isn't there, choose Enter an address instead and type its address, such as `192.168.1.20`.
-3. Type the code and choose Pair.
+1. Open **Settings > Computers**, choose **Add computer**, then **On this network**.
+2. Pick the computer from the list. If it isn't there, choose **Enter an address instead** and type its address, such as `192.168.1.20`.
+3. Type the code and choose **Pair**.
 
 A code works once, for 5 minutes. After 5 wrong tries it locks, and you need a new one. The list finds computers by mDNS, which some networks and firewalls block. An address works without it.
 
@@ -41,25 +41,27 @@ If both computers are on your Parallax account and on Tailscale, there's nothing
 
 ### Without an account
 
-The Tailscale switch in Settings > Sharing & access lets every untagged device of your own Tailscale user in, with full access and no pairing.
+The **Tailscale** switch in **Settings > Sharing & access** lets every untagged device of your own Tailscale user in, with full access and no pairing.
 
 - `plxd` listens on port 7340 of the computer's Tailscale address, and on no other address.
 - For each connection it asks Tailscale who is calling. It refuses devices of other users, and devices with a tag. If this computer is tagged, it refuses everyone.
-- Computers with the switch on find each other and appear in Settings > Computers by themselves.
+- Computers with the switch on find each other and appear in **Settings > Computers** by themselves.
 - In the packaged app, turning it on also sets `plxd` up to [start when you sign in](/docs/computers/keep-running).
 
 > [!WARNING]
 > Anyone who can use one of your untagged Tailscale devices gets full control of this computer. There's no approval and no read-only mode for this way in.
 
-This is an older way in that is being replaced by the account. The app offers Turn on Parallax Connect on a computer that is Only on Tailscale.
+This is an older way in that is being replaced by the account. The app offers **Turn on Parallax Connect** on a computer that is "Only on Tailscale".
 
 In a terminal, `plxd connect on` and `plxd connect off` turn the same switch. A running `plxd` follows within 10 seconds.
 
 ### Set up a computer over Tailscale from a terminal
+
+`plx devices` lists your Tailscale devices. `plx add` signs in to one over SSH, installs Parallax there, and turns on the **Tailscale** switch, with the full access described above. `plx setup` does the same on the computer you run it on.
 
 ```sh
 npx plx-cli devices
 npx plx-cli add build-box
 ```
 
-`devices` lists your Tailscale devices. `add` signs in to one over SSH, installs Parallax there and turns the switch on. `npx plx-cli setup` does the same on the computer you run it on. See [the plx command](/docs/reference/plx#tailscale-commands).
+See [the plx command](/docs/reference/plx#tailscale-commands).

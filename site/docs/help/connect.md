@@ -10,10 +10,10 @@ Start on the computer you can't reach. This names the first part that failed:
 npx plx-cli connect status
 ```
 
-In the app on that computer, Check connection in Settings > Sharing & access does the same. Then find the message here. An ellipsis (…) stands for text that varies.
+In the app on that computer, **Check connection** in **Settings > Sharing & access** does the same. Then find the message here. An ellipsis (…) stands for text that varies.
 
 > [!NOTE]
-> Some messages use older names. "Reach from anywhere" in the app's messages is the Parallax Connect switch. "Pair computers on this network" and "Same network" are Network access. "Settings > Connections" is now Computers, Parallax Connect and Sharing & access.
+> Some messages use older names. "Reach from anywhere" in the app's messages is the **Parallax Connect** switch. "Pair computers on this network" and "Same network" are **Network access**. "Settings > Connections" is now **Computers**, **Parallax Connect** and **Sharing & access**.
 
 ## Connection check
 
@@ -25,7 +25,7 @@ The check has four parts, and stops at the first that fails. The app writes "Rel
 | --- | --- |
 | The relay didn't accept this sign-in. | Sign in again from the profile menu at the bottom of the sidebar |
 | The relay can't reach Clerk to check this sign-in. | Clerk, the sign-in service, is out of reach. Try again in a few minutes |
-| This computer isn't on the account you're signed in to. | Run `npx plx-cli connect` here, or turn the Parallax Connect switch off and on |
+| This computer isn't on the account you're signed in to. | Run `npx plx-cli connect` here, or turn the **Parallax Connect** switch off and on |
 | The relay doesn't know this computer. | The same |
 
 ### Relay
@@ -50,7 +50,7 @@ Connections from the relay end at `plxd`'s listener on this computer, on port 73
 
 | Message | What to do |
 | --- | --- |
-| This computer's listener is off, so a stream has nowhere to go. | Turn on Network access in Settings, or run `npx plx-cli connect` |
+| This computer's listener is off, so a stream has nowhere to go. | Turn on **Network access** in **Settings > Sharing & access**, or run `npx plx-cli connect` |
 | plxd isn't listening yet. | Check again. If it keeps failing, restart Parallax |
 | Port … is in use by another program. | Quit that program. On macOS and Linux, `lsof -i :7341` finds it |
 | Parallax couldn't listen on port … | Check again. If it keeps failing, restart Parallax |
@@ -73,7 +73,7 @@ A stream is one connection through the relay. The check opens a real one, back t
 | The relay opened a stream, but this computer's plxd didn't join it. | The same |
 | The stream opened, but no answer came back: … | The same |
 | The stream opened, but no answer came back in time. | The same |
-| A different key answered inside the stream, so nothing was sent through it. | Something else answered in this computer's place. Don't sign in from this computer until you know why. Choose Copy diagnostics and [report it](/docs/help/report) |
+| A different key answered inside the stream, so nothing was sent through it. | Something else answered in this computer's place. Don't sign in from this computer until you know why. Choose **Copy diagnostics** and [report it](/docs/help/report) |
 
 ### When the check can't run
 
@@ -90,7 +90,7 @@ A stream is one connection through the relay. The check opens a real one, back t
 | Account | not signed in (run plx connect) | Run `npx plx-cli connect` |
 | Relay | off | Turn on Parallax Connect, or run `npx plx-cli connect` |
 | Relay | on, not connected: … | Look for the reason under [Relay](#relay) |
-| Reach from anywhere | off | This row is Network access, not the relay. Turn that on, or run `npx plx-cli connect` |
+| Reach from anywhere | off | This row is **Network access**, not the relay. Turn that on, or run `npx plx-cli connect` |
 | Reach from anywhere | on, not listening: … | Look for the reason under [Listener](#listener) |
 | Routes | none | The listener isn't up. Fix that first |
 
@@ -103,9 +103,9 @@ If a device is waiting, the last line says so. Run `npx plx-cli connect approve`
 | Message | What to do |
 | --- | --- |
 | Can't reach Parallax Connect | Wait. Computers on your network keep working, and the others come back with it. If only this computer shows it, check its internet connection |
-| This computer isn't on your account | Choose Set up again, unless you removed it on purpose |
-| This computer was removed | Choose Start over with a new key in Settings > Computers, then allow this computer on another device |
-| This computer is read-only | One of your devices limited this one. For full control, choose Start over with a new key, and allow it again |
+| This computer isn't on your account | Choose **Set up again**, unless you removed it on purpose |
+| This computer was removed | Choose **Start over with a new key** in **Settings > Computers**, then allow this computer on another device |
+| This computer is read-only | One of your devices limited this one. For full control, choose **Start over with a new key**, and allow it again |
 | … is near its daily Parallax Connect limit | Nothing yet. A computer on the same network doesn't use the limit |
 | … reached its daily Parallax Connect limit | The relay won't connect to it until the time shown. It still works on the same network |
 
@@ -117,12 +117,12 @@ If a device is waiting, the last line says so. Run `npx plx-cli connect approve`
 | That code is wrong, used, or expired. Check it, then type it again. | A code works once, for 10 minutes. `npx plx-cli connect approve` on that computer shows a new one |
 | Couldn't reach it. Check that it's on and still showing its code. | Do what it says |
 | That's 5 tries with this computer this hour. Try again later. | Wait. Make sure you type the code that this computer shows |
-| That request ended. Type the code it shows instead. | Choose Type a code instead |
+| That request ended. Type the code it shows instead. | Choose **Type a code instead** |
 | Parallax couldn't record this here, so it isn't allowed. Type the code instead. | Type the code. If it happens again, update Parallax on this computer |
-| It hasn't let this computer in. Ask again. | Choose Ask again, then allow it on another device |
-| It didn't let this computer in: the request was denied or lapsed. | Choose Ask again, and allow it within 10 minutes. Also check that computer's clock |
-| It removed this computer. Start over with a new key above. | Choose Start over with a new key |
-| It says it removed this computer, but it was added with Allow alone, so Parallax doesn't act on that. | Choose Ask again if you want to use it |
+| It hasn't let this computer in. Ask again. | Choose **Ask again**, then allow it on another device |
+| It didn't let this computer in: the request was denied or lapsed. | Choose **Ask again**, and allow it within 10 minutes. Also check that computer's clock |
+| It removed this computer. Start over with a new key above. | Choose **Start over with a new key** |
+| It says it removed this computer, but it was added with Allow alone, so Parallax doesn't act on that. | Choose **Ask again** if you want to use it |
 | Parallax couldn't sign in there: … | Check that computer's network and [its log](/docs/help/logs) |
 | Couldn't reach … Check that it's on, and that `plx connect status` there says it's connected. | Do what it says |
 | … hasn't let this computer in yet. | Allow it on a device that already uses that computer |
@@ -132,7 +132,7 @@ If a device is waiting, the last line says so. Run `npx plx-cli connect approve`
 
 | Message | What to do |
 | --- | --- |
-| Couldn't turn Parallax Connect on, with "too_many_hosts" | Your account already has 10 computers. Remove one in Settings > Computers |
+| Couldn't turn Parallax Connect on, with "too_many_hosts" | Your account already has 10 computers. Remove one in **Settings > Computers** |
 | Couldn't turn Parallax Connect on, with "The relay didn't accept this sign-in." | Sign in again |
 | This computer's plxd doesn't have Parallax Connect yet. Update Parallax. | Update Parallax on this computer |
 
@@ -142,11 +142,11 @@ Each failure is on a line that starts with ✗.
 
 | Message | What to do |
 | --- | --- |
-| Parallax has no stable release yet. Run again with --channel nightly. | Do that, or leave `--channel` out |
+| Parallax has no stable release yet. Run again with --channel nightly. | `plx` found no stable release among the newest 30. Leave `--channel` out, and it looks for the newest stable one by itself |
 | GitHub answered … | GitHub refused or failed. Try again later |
 | Parallax has no build for Intel Macs, only Apple silicon. | Use another computer |
-| The newest …, has no … | One build of that nightly failed. Try again when there's a newer one |
-| The release has no SHA-256 for …, so plx won't install it. | The download can't be checked. Try again when there's a newer nightly |
+| The newest …, has no … | That release has no build for this system. Try again when there's a newer one, or try the other `--channel` |
+| The release has no SHA-256 for …, so plx won't install it. | The download can't be checked. Try again when there's a newer release |
 | The install failed on … | Read the lines above it |
 | Couldn't start plxd: … | Run the [doctor](/docs/help/doctor) |
 | plxd stopped answering: … | The same |
@@ -183,7 +183,7 @@ Each failure is on a line that starts with ✗.
 | That request wasn't allowed. | Ask again, then allow it within 10 minutes |
 | That request wasn't allowed in time. | The same |
 | That computer showed no code to compare. Type the code it shows. | Run `npx plx-cli connect approve` there, and type its code |
-| This phone was removed | Choose Start over with a new key, then allow this phone on another device |
+| This phone was removed | Choose **Start over with a new key**, then allow this phone on another device |
 | This phone is read-only | The same, for full control |
 
 ## Reasons a computer gives

@@ -24,7 +24,7 @@ A phone or a browser can control these computers. It can't run agents itself.
 | Threads with every provider that runs there | Yes | Yes | Yes |
 | API keys | In the login Keychain | No | In the Secret Service, which must be running and unlocked |
 | The headless browser agents can use | Yes | No | Yes |
-| Computer use, controlling other apps | Yes | No | No |
+| **Computer use**, controlling other apps | Yes | No | No |
 | iPhone simulators | Yes, with Xcode | No | No |
 | Android emulators | Yes, with Android Studio | Yes, with Android Studio | Yes, with Android Studio |
 | Installing `plxd` on it over SSH | Yes | No | Yes |

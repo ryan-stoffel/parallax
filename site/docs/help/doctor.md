@@ -25,8 +25,8 @@ It starts by printing each check, with a mark: ✓ fine, ! worth a look, ✗ fai
 | Project store | The database has a problem, or writes to it wait for more than 5 seconds |
 | Each agent you have on | It isn't signed in, or `plxd` has a note about it. An agent that isn't installed is skipped |
 | Relay | Parallax Connect is on, but not connected |
-| Remote access | Network access is on, but `plxd` isn't listening |
-| Tailscale | The Tailscale switch is on, but it doesn't work |
+| Remote access | **Network access** is on, but `plxd` isn't listening |
+| Tailscale | The **Tailscale** switch is on, but it doesn't work |
 | git | It isn't on your `PATH` |
 | Disk | Less than 10 GB is free. Under 2 GB is a failure |
 | plxd log | There were errors in the last 24 hours. It shows the latest |
@@ -60,7 +60,7 @@ You can also give `prompt.md` to another agent. Read `context.md` before you sha
 
 ## From the app
 
-Open the command menu and choose Diagnose a problem. It opens a new thread with a message that tells the agent to run the doctor. Add what went wrong, and send it.
+Open the command menu and choose **Diagnose a problem**. It opens a new thread with a message that tells the agent to run the doctor. Add what went wrong, and send it.
 
 > [!WARNING]
-> That thread has Full access, because the doctor needs to read Parallax's data folder. The message tells the agent to ask you before it changes or posts anything, but nothing enforces that. You can pick another [access level](/docs/threads/access) before you send it.
+> That thread has **Full access**, because the doctor needs to read Parallax's data folder. The message tells the agent to ask you before it changes or posts anything, but nothing enforces that. You can pick another [access level](/docs/threads/access) before you send it.

@@ -6,11 +6,11 @@ sources: [apps/mobile/src/PairScreen.tsx, apps/mobile/src/pairing.ts, apps/mobil
 
 A computer on your Parallax account doesn't need pairing. Use this for one that isn't, while your phone is on the same network.
 
-1. On the computer, open Settings > Sharing & access and turn on Network access.
-2. Under Devices with access, choose Pair a device. It shows a code such as `7KQ-4M2`.
-3. On the phone, open Settings > Connections > Add computer, then choose Pair a computer on this Wi‑Fi instead.
+1. On the computer, open **Settings > Sharing & access** and turn on **Network access**.
+2. Under **Devices with access**, choose **Pair a device**. It shows a code such as `7KQ-4M2`.
+3. On the phone, open **Settings > Connections > Add computer**, then choose **Pair a computer on this Wi‑Fi instead**.
 4. Pick the computer, or type its address, such as `192.168.1.20`.
-5. Type the code and tap Pair.
+5. Type the code and tap **Pair**.
 
 The code works once, for 5 minutes, and locks after 5 wrong tries.
 

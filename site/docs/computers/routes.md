@@ -10,7 +10,7 @@ Routes are for computers on your Parallax account. Every route leads to the same
 
 ## Kinds of route
 
-Open a computer's card in Settings > Computers to see its routes.
+Open a computer's card in **Settings > Computers** to see its routes.
 
 | Kind | What it is |
 | --- | --- |
@@ -37,16 +37,16 @@ The order, and any route you add or remove, is saved on this device only.
 
 Add an address when the computer has one it doesn't report, such as a DNS name on a VPN.
 
-1. Open the computer's card and choose Add route.
+1. Open the computer's card and choose **Add route**.
 2. Type a DNS name or an address, such as `studio.example.com`. Add a port only if it isn't 7341. Leave out `https://` and any path. Put an IPv6 address with a port in square brackets.
-3. Choose Add.
+3. Choose **Add**.
 
 > [!NOTE]
 > `plxd` accepts connections only from private, link-local, loopback and Tailscale addresses. Forwarding a port on your router to 7341 doesn't work: connections from the internet are closed at once. Use Parallax Connect for that.
 
 ## Remove a route
 
-Choose the X beside it. Any route except Parallax Connect can go. A route the computer reports is hidden on this device until you choose Reset routes in the computer's menu. That also restores the usual order, and keeps the routes you added.
+Choose the X beside it. Any route except Parallax Connect can go. A route the computer reports is hidden on this device until you choose **Reset routes** in the computer's menu. That also restores the usual order, and keeps the routes you added.
 
 ## Direct connections over the internet
 
@@ -57,7 +57,7 @@ The connection through the relay stays open beside it. It carries on if the dire
 A direct connection is tried only when all of these hold:
 
 - Both ends are computers. Phones, web browsers and guests never use one.
-- The device is approved for full access, and it trusts the other computer. A computer added with Allow alone, without typing its setup code, [doesn't qualify](/docs/computers/connect#compare-a-code-or-type-one).
+- The device is approved for full access, and it trusts the other computer. A computer added with **Allow** alone, without typing its setup code, [doesn't qualify](/docs/computers/connect#compare-a-code-or-type-one).
 - You haven't set your own route order.
 - Neither end reaches the relay through a proxy.
 - Neither end has turned direct connections off.

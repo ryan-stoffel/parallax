@@ -8,15 +8,15 @@ The phone app can tell you when a thread on any of your computers needs you, fin
 
 ## Turn them on
 
-Choose Turn on notifications when you first set up the app, or later in Settings > General. Each kind has its own switch:
+Choose **Turn on notifications** when you first set up the app, or later in **Settings > General**. Each kind has its own switch:
 
 | Kind | When it comes |
 | --- | --- |
-| Needs you | An agent asks for approval or an answer |
-| Finished | A thread finishes and stays finished for 30 seconds |
-| Failed | A thread stops on an error and stays stopped for 30 seconds |
+| **Needs you** | An agent asks for approval or an answer |
+| **Finished** | A thread finishes and stays finished for 30 seconds |
+| **Failed** | A thread stops on an error and stays stopped for 30 seconds |
 
-The 30 seconds keep an agent that carries on by itself from notifying you too early. Send beside Test notification shows one.
+The 30 seconds keep an agent that carries on by itself from notifying you too early. **Send** beside **Test notification** shows one.
 
 ## While the app is open
 
@@ -27,11 +27,11 @@ The app watches your computers itself and shows the notification, with the threa
 Your computer tells the Parallax relay that something happened, and the relay sends a notification through Apple or Google. This needs:
 
 - Parallax Connect on that computer, with a working connection.
-- Publish agent activity on under Settings > Sharing & access there. It's on by default.
+- **Publish agent activity** on under **Settings > Sharing & access** there. It's on by default.
 - A phone signed in to your Parallax account, with notifications allowed.
 - A phone app that Apple's or Google's service accepts. An iPhone app [you signed yourself](/docs/phone-and-browser/install-phone#your-own-iphone) isn't one.
 
-Below the switches, the phone says whether this works. It also notifies while closed. means the relay took the phone. Otherwise it gives the reason:
+Below the switches, the phone says whether this works. "It also notifies while closed." means the relay took the phone. Otherwise it gives the reason:
 
 | Message | What it means |
 | --- | --- |

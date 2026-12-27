@@ -17,21 +17,21 @@ A thread lives on the computer it runs on. Its messages, its files and its agent
 | [SSH](/docs/computers/ssh) | Anywhere `ssh` reaches | A working `ssh` login | It's a server you already sign in to |
 | [Tailscale](/docs/computers/network#tailscale) | Your Tailscale network | Tailscale on both, on the same Tailscale user | You already use Tailscale and trust every untagged device on it |
 
-You can mix them. Each computer you add has its own card in Settings > Computers.
+You can mix them. Each computer you add has its own card in **Settings > Computers**.
 
-To add one, open Settings > Computers and choose Add computer. The menu offers Parallax Connect, On this network and Over SSH. If you're signed out, the first choice signs you in.
+To add one, open **Settings > Computers** and choose **Add computer**. The menu offers Parallax Connect, **On this network** and **Over SSH**. If you're signed out, the first choice signs you in.
 
 ## Read a computer's card
 
-The line under the name says whether it's connected and how, such as Over your network or Over Parallax Connect. When something is wrong, the next line says what, with one button for the fix.
+The line under the name says whether it's connected and how, such as "Over your network" or "Over Parallax Connect". When something is wrong, the next line says what, with one button for the fix.
 
 | You see | What it means | The button |
 | --- | --- | --- |
-| Needs its setup code | The computer is on your account but hasn't let this one in | Enter code |
-| plxd isn't installed | SSH works, but `plxd` isn't there | Install plxd |
-| plxd needs updating | The `plxd` there is older than this app | Update plxd |
-| Needs you to sign in | SSH needs a password or a second factor | Sign in |
-| Only on Tailscale | It's reachable over Tailscale and not through your account | Turn on Parallax Connect |
+| Needs its setup code | The computer is on your account but hasn't let this one in | **Enter code** |
+| plxd isn't installed | SSH works, but `plxd` isn't there | **Install plxd** |
+| plxd needs updating | The `plxd` there is older than this app | **Update plxd** |
+| Needs you to sign in | SSH needs a password or a second factor | **Sign in** |
+| Only on Tailscale | It's reachable over Tailscale and not through your account | **Turn on Parallax Connect** |
 | Off, with no connection or threads here | You turned the computer off in this app | None. Use its switch |
 
 Open the card to see the computer's system and processor, its `plxd` version, how long an answer takes, how long `plxd` has run, and how many agents are running. While the card is open the app asks again every 15 seconds.
@@ -40,13 +40,13 @@ The card's menu holds what you can change:
 
 | Item | What it does |
 | --- | --- |
-| Icon | Picks the icon your devices show for the computer |
-| Rename | Changes its name |
-| Reset routes | Undoes your changes to its [routes](/docs/computers/routes) |
-| Edit | Changes an SSH computer's address, user, port or name |
-| Remove… | Removes it. What that does depends on how you added it: see [Remove a computer](/docs/computers/connect#remove-a-computer) |
+| **Icon** | Picks the icon your devices show for the computer |
+| **Rename** | Changes its name |
+| **Reset routes** | Undoes your changes to its [routes](/docs/computers/routes) |
+| **Edit** | Changes an SSH computer's address, user, port or name |
+| **Remove…** | Removes it. What that does depends on how you added it: see [Remove a computer](/docs/computers/connect#remove-a-computer) |
 
-Not every card has every item. Icon and Rename are for account and Tailscale computers, and need a connection to them. Reset routes is for account computers, and Edit for SSH ones. A paired computer's menu only has Remove….
+Not every card has every item. **Icon** and **Rename** are for account and Tailscale computers, and need a connection to them. **Reset routes** is for account computers, and **Edit** for SSH ones. A paired computer's menu only has **Remove…**.
 
 The switch on an account or Tailscale computer turns it off in this app only. Its threads leave your sidebar, and it keeps running.
 

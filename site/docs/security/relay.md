@@ -46,6 +46,12 @@ The thread's title and the start of the reply travel sealed with a key your comp
 
 The connection is encrypted in the same way, but the page's code comes from `app.parallax.codes` each time you open it. Whoever can publish that site could change the code and read what the browser can. The installed apps don't have this weakness. [Parallax on the web](/docs/phone-and-browser/web#before-you-turn-it-on) explains the choice.
 
+## Direct connections between computers
+
+Two of your computers that are connected through the relay also try to [connect directly](/docs/computers/routes#direct-connections-over-the-internet). For that, each asks Cloudflare's address service, `stun.cloudflare.com`, for its own public IP address, and they tell each other their addresses inside the encrypted connection. Cloudflare sees that a computer at that address asked. The relay doesn't see the addresses they exchange. You can [turn this off](/docs/computers/routes#turn-direct-connections-off).
+
 ## Use Parallax without the relay
 
-Leave Parallax Connect off, or [turn it off](/docs/computers/connect#turn-it-off). You can still connect on [your own network](/docs/computers/network), over Tailscale, or over [SSH](/docs/computers/ssh).
+Signing in to the app connects a computer to the relay, before you publish it. To stay off the relay, don't sign in, or [undo what signing in did](/docs/computers/connect#undo-what-signing-in-did). If the computer is published, [turn Parallax Connect off](/docs/computers/connect#turn-it-off).
+
+You can still connect on [your own network](/docs/computers/network), over Tailscale, or over [SSH](/docs/computers/ssh).

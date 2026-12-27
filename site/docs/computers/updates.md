@@ -4,15 +4,22 @@ description: How plxd on your other computers stays on the app's version, and wh
 sources: [apps/desktop/src/main/hostUpdate.ts, daemon/src/self_update.rs, apps/desktop/src/renderer/updateEverything.ts, apps/desktop/src/main/installPlxd.ts, apps/desktop/src/main/hosts.ts]
 ---
 
-When you update the app, it brings `plxd` on your other computers up to the same version. You don't need to visit each one.
+When you update the app, it updates `plxd` on this computer, and then brings `plxd` on your other computers up to the same version. You don't need to visit each one.
 
-## What happens by itself
+## The computer you update the app on
+
+Updating the app restarts `plxd` on this computer, so it runs the app's version.
+
+> [!WARNING]
+> Without a login service, that stops agents that are running here, on every system. Wait for them first.
+
+On macOS and Linux with a [login service](/docs/computers/keep-running), the app waits until no agent is running before it restarts `plxd`.
+
+## Your other computers
 
 After an update, once `plxd` on this computer runs the app's version, the app looks at every connected computer. If the `plxd` there is older, the app asks it to update, once each time you open the app.
 
-The other computer downloads the release from GitHub, checks its SHA-256, and checks that it runs. It then waits until no agent is working before it restarts into the new version. The app reconnects by itself.
-
-`plxd` never moves to an older version. It never updates while an agent is in the middle of a turn, unless you ask it to.
+The other computer downloads the release from GitHub, checks its SHA-256, and checks that it runs. It then waits until no agent is working before it restarts into the new version, unless you choose [to update now](#update-now). The app reconnects by itself. An update asked for this way never moves a computer to an older version.
 
 | How the computer is connected | What the app does |
 | --- | --- |
@@ -23,27 +30,30 @@ This needs the installed app. A development build doesn't update other computers
 
 ## Update now
 
-Update all updates the app, `plxd` on each connected computer, and the agents' command-line tools, all from one window. See [Updating Parallax](/docs/start/updates) for the app itself.
+**Update all** updates the app, `plxd` on each connected computer, and the agents' command-line tools, all from one window. See [Updating Parallax](/docs/start/updates) for the app itself.
 
 > [!WARNING]
 > An update you start this way restarts `plxd` on the other computers straight away, which interrupts threads that are running there. The window says how many first.
 
-For an SSH computer, Update plxd on its card in Settings > Computers does the same for that one. It asks before it goes ahead.
+For an SSH computer, **Update plxd** on its card in **Settings > Computers** does the same for that one. It asks before it goes ahead.
 
 ## A computer with its own app
 
-A computer that has the Parallax app also updates through that app. Its app keeps the version of `plxd` it came with, and replaces an older one.
+A computer that has the Parallax app also updates through that app. On macOS and Linux, its app replaces a `plxd` it started when the version isn't its own, whether that's older or newer.
 
 ## When an update fails
 
 | Message | What to do |
 | --- | --- |
 | `plxd` there is too old to update itself. Update Parallax on that computer | Open Parallax there and update it |
-| `plxd` there is too old to update itself. On that computer, run… | Run the command it shows |
+| `plxd` there is too old to update itself. On that computer, run… | Run `npx plx-cli connect` there instead of the command it shows. See below |
 | `plxd` didn't come back within 3 minutes of restarting | Check the computer is on. Look at [its log](/docs/help/logs) |
 | `plxd` restarted, but it's still the old version | Something else starts an older `plxd` there. Run `plxd service status` and check the program it names |
 
-The notice has a button to try again. If nothing helps, run the setup again on that computer. It installs the newest release, and stops the agents running there:
+> [!WARNING]
+> The command in that message, `plx setup`, also turns on the [Tailscale switch](/docs/computers/network#tailscale), which gives every untagged device of your Tailscale user full access to that computer. `plx connect` updates `plxd` without that.
+
+The notice has a button to try again. If nothing helps, run this on that computer. It puts the computer on your account, installs `plxd` from a [release it picks](/docs/reference/plx#options), and stops the agents running there:
 
 ```sh
 npx plx-cli connect

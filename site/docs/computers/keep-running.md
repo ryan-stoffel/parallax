@@ -12,7 +12,7 @@ sources: [daemon/src/service.rs, daemon/src/service/launchd.rs, daemon/src/servi
 | --- | --- |
 | `plx connect`, the terminal command from **Add computer** | Yes |
 | `plx connect add` from another computer | Yes |
-| The Tailscale switch in the app | Yes, in the packaged app |
+| The **Tailscale** switch in the app | Yes, in the packaged app |
 | Publishing it in the app's **Settings > Parallax Connect** | No |
 | Adding it over SSH | No |
 
@@ -85,7 +85,7 @@ Linux needs systemd for the service. On a system without it, start `plxd serve` 
 
 If that file isn't there, use `parallax service uninstall`. This stops `plxd` and removes the service. Your threads and settings stay. The next time you open the app, it starts `plxd` as usual.
 
-If the Tailscale switch is on, the app sets the service up again. Turn the switch off first.
+If the **Tailscale** switch is on, the app sets the service up again. Turn the switch off first.
 
 ## Stop plxd
 

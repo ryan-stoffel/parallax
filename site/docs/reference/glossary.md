@@ -23,6 +23,7 @@ sources: [docs/PLAN.md, docs/decisions/0093-orchestrator-threads-and-projects.md
 | Orchestrator | A thread that plans a larger job and gives parts of it to other agents. See [Orchestrators](/docs/orchestrators) |
 | Pairing | Letting a device in on the same network with a 6-character code, without an account |
 | Parallax Connect | The feature that lets your devices reach a computer from anywhere, through the relay |
+| Publish | To let your approved devices reach a computer through Parallax Connect |
 | `plx` | The [command](/docs/reference/plx) that sets up and checks a computer |
 | `plxd` | The [program](/docs/reference/plxd) that runs agents and keeps threads |
 | Project | A group of threads with shared instructions and files |
@@ -30,7 +31,7 @@ sources: [docs/PLAN.md, docs/decisions/0093-orchestrator-threads-and-projects.md
 | Relay | The server at `relay.parallax.codes` that passes encrypted connections between your devices |
 | Route | One way to reach a computer, such as an address on your network, a direct connection or the relay |
 | Setup code | A 6-digit code on a new computer's screen. Typing it on another device lets that device in |
-| Stable | A nightly that was chosen for a standard release. There isn't one yet |
+| Stable | A nightly that was chosen for a standard release |
 | Subagent | An agent that another agent started for a part of its task |
 | Tailnet | Your private network in Tailscale |
 | Thread | One conversation with an agent, usually about one task |

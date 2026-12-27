@@ -34,18 +34,20 @@ Keys go in the system keychain. On Linux that's the Secret Service, which many s
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Resume after a usage limit | On | A thread that a usage limit stopped resumes when the limit resets |
-| Continue threads after restarts | Off | A thread that was working when `plxd` restarted is told to carry on |
-| Clean up merged worktrees | On | Removes a settled or archived thread's worktree and branch once its pull requests merge |
-| Parallax Connect | Off | Lets your other computers in over Tailscale. The app calls this [Tailscale](/docs/computers/network#tailscale) |
-| Remote access over HTTPS | Off | Lets approved and paired devices in on port 7341. The app calls this Network access |
-| Web client | Off | Serves Parallax to [browsers on your network](/docs/phone-and-browser/local-browser), while Remote access over HTTPS is on |
-| Parallax Relay | Off | Lets your devices in from anywhere, while Remote access over HTTPS is on. The app calls this [Parallax Connect](/docs/computers/connect) |
-| Device name | The system's name | This computer's name on your other devices |
+| **Resume after a usage limit** | Off | A thread that a usage limit stopped resumes when the limit resets |
+| **Continue threads after restarts** | Off | A thread that was working when `plxd` restarted is told to carry on |
+| **Clean up merged worktrees** | On | Deletes a settled or archived thread's worktree and branch once its pull requests merge |
+| **Parallax Connect** | Off | Lets your other computers in over Tailscale. The app calls this [Tailscale](/docs/computers/network#tailscale) |
+| **Remote access over HTTPS** | Off | Lets approved and paired devices in on port 7341. The app calls this **Network access** |
+| **Web client** | Off | Serves Parallax to [browsers on your network](/docs/phone-and-browser/local-browser), while **Remote access over HTTPS** is on. It needs the desktop app's files: without the app, the address answers 404 |
+| **Parallax Relay** | Off | Lets your devices in from anywhere, while **Remote access over HTTPS** is on. The app calls this [Parallax Connect](/docs/computers/connect) |
+| **Device name** | The system's name | This computer's name on your other devices |
 
 > [!WARNING]
-> In the terminal, Parallax Connect means the Tailscale switch. It gives every untagged device of your Tailscale user full access to this computer.
+> In the terminal, **Parallax Connect** means the **Tailscale** switch. It gives every untagged device of your Tailscale user full access to this computer.
 
-Turning on Parallax Relay isn't enough to publish a computer: it also has to be on your account. Run `npx plx-cli connect` for that, which does both.
+The defaults are for a computer nobody has set up. Signing in to the app turns **Parallax Relay** on.
+
+Turning on **Parallax Relay** isn't enough to publish a computer: it also has to be on your account, with **Remote access over HTTPS** on. Run `npx plx-cli connect` for that, which does both.
 
 The app has many more settings, described under [Settings](/docs/settings).

@@ -43,7 +43,7 @@ Past these, a device waits and tries again. A connection check counts as one new
 | Setup codes typed an hour, for each computer | 5 |
 | Pairing code on your network | Works once, for 5 minutes, and locks after 5 wrong tries |
 
-These counts survive a restart of `plxd`.
+The two hourly counts and a waiting request survive a restart of `plxd`. Codes don't: after a restart, show a new one.
 
 ## Webhooks and notifications
 

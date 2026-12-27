@@ -10,9 +10,9 @@ Parallax's logs stay on your devices. Parallax doesn't send them anywhere.
 | --- | --- | --- |
 | `plxd` | `~/.parallax/logs/plxd.log` on each computer | What `plxd` does: agents, the relay, and each device that connected |
 | Desktop app | `~/.parallax/desktop/logs/connection.log` | Each connection the app made and lost. Older parts are in `connection.log.1` and `.2` |
-| Phone app | Settings > About > Connection log on the phone | The same for the phone. Copy log copies it |
+| Phone app | **Settings > About > Connection log** on the phone | The same for the phone. **Copy log** copies it |
 
-On Windows, `~` is `%USERPROFILE%`. If you [moved the data folder](/docs/computers/data-folder#use-another-folder), the logs are in it.
+On Windows, `~` is `%USERPROFILE%`. If you [use another data folder](/docs/computers/data-folder#use-another-folder), `plxd.log` is in that one. The installed app's log stays in `~/.parallax/desktop`.
 
 ## Read plxd's log
 
@@ -55,4 +55,4 @@ grep 'relay link' ~/.parallax/logs/plxd.log
 
 Logs can hold names of computers and folders, network addresses and ids. Read them first, and take out what you don't want others to see.
 
-Copy diagnostics, next to Check connection in Settings > Sharing & access, gives a short report on the connection to paste into a bug report.
+**Copy diagnostics**, next to **Check connection** in **Settings > Sharing & access**, gives a short report on the connection to paste into a bug report.
