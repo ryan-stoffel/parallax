@@ -129,7 +129,7 @@ The design lives in [docs/PLAN.md](docs/PLAN.md), and the decisions behind it in
 
 The installed app sends three events to PostHog, so we can count how many installs are in use and how much they do:
 
-- `app_active`, at launch and once a day while it runs.
+- `app_active`, at launch, at each sign-in, and once a day while it runs.
 - `prompt_sent`, for each prompt you send from the app, saying whether it started a thread or followed one up.
 - `tokens_used`, when you're signed in, for each hour and model `plxd` ran on this computer and the others on your account, with the tokens used and the cost when the vendor reports one.
 
