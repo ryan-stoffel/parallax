@@ -2007,6 +2007,11 @@ function addAccountConnection(saved: SavedAccount): void {
   const routes = new Routes({
     hostId: saved.hostId,
     choices: () => accountOf(id) ?? { routes: [] },
+    read: (later) => {
+      // First, since a read after a sleep would hide the silence this reconnects for (PLX-1893).
+      if (later) connections.get(id)?.heartbeat();
+      return readRoutes(id);
+    },
     probe: (each, inOrder) => probeRoutes(saved.hostId, each, inOrder),
     move: () => connections.get(id)?.reconnect(),
   });
@@ -2459,7 +2464,6 @@ function followAccess(hostId: string, state: ConnectionState): void {
     silent.delete(hostId);
     setAccess(hostId, undefined);
     finishMigration(relayId);
-    void readRoutes(hostId);
   }
   if (hostId === "local") {
     void discoverAccounts();
