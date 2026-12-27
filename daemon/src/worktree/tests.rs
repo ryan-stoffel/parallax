@@ -405,6 +405,33 @@ async fn worktree_git_commands_ignore_a_rewritten_git_file() {
 mod checkpoint;
 mod review;
 
+/// The counts start from a copy of the folder's index, whose record of a file must not hide an
+/// edit, and whose staged changes must not count by themselves (PLX-1976).
+#[tokio::test]
+async fn git_status_counts_against_head_whatever_the_index_holds() {
+    use super::RunFolder;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+    for name in ["edited.txt", "unstaged.txt", "staged.txt", "same.txt"] {
+        std::fs::write(repo.join(name), "one\n").unwrap();
+    }
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "Files"]);
+    // The same size as before, moments after git last saw it.
+    std::fs::write(repo.join("edited.txt"), "two\n").unwrap();
+    git(&repo, &["rm", "--cached", "unstaged.txt"]);
+    std::fs::write(repo.join("staged.txt"), "two\n").unwrap();
+    git(&repo, &["add", "staged.txt"]);
+    std::fs::write(repo.join("staged.txt"), "one\n").unwrap();
+    let mgr = manager(&dir.path().join("data"));
+    let status = mgr.status(RunFolder::Checkout(&repo)).await.unwrap();
+    assert_eq!((status.insertions, status.deletions), (1, 1));
+}
+
 #[tokio::test]
 async fn git_status_counts_staged_ignored_additions_without_changing_real_index() {
     use super::RunFolder;

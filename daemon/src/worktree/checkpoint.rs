@@ -77,13 +77,7 @@ impl WorktreeManager {
         folder: RunFolder<'_>,
         reference: &str,
     ) -> Result<(), WorktreeError> {
-        let index = self
-            .folder_git_ok(
-                folder,
-                &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-            )
-            .await?;
-        let index = PathBuf::from(index.trim());
+        let index = self.own_index(folder).await?;
         let temp = index.with_file_name(format!("parallax-checkpoint-index-{}", Uuid::now_v7()));
         let captured = self.capture_with(folder, reference, &index, &temp).await;
         // A killed git can leave its lock beside the temporary index.
@@ -124,6 +118,17 @@ impl WorktreeManager {
         let mut update: Vec<&str> = DURABLE.to_vec();
         update.extend(["update-ref", reference, commit.trim()]);
         self.folder_git_ok(folder, &update).await.map(drop)
+    }
+
+    /// Where `folder`'s own index is, for `copy_index`.
+    pub(super) async fn own_index(&self, folder: RunFolder<'_>) -> Result<PathBuf, WorktreeError> {
+        let index = self
+            .folder_git_ok(
+                folder,
+                &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+            )
+            .await?;
+        Ok(PathBuf::from(index.trim()))
     }
 
     /// Runs `git args` in `folder` with `index` as its index, and returns its stdout.
@@ -380,7 +385,7 @@ impl WorktreeManager {
 /// Copies the real index to `temp` with its modification time, so git's racy-clean check
 /// trusts the same entries in the copy as in the original. A repository with no index yet
 /// starts from an empty one.
-async fn copy_index(index: &Path, temp: &Path) -> Result<(), WorktreeError> {
+pub(super) async fn copy_index(index: &Path, temp: &Path) -> Result<(), WorktreeError> {
     let io = |source| WorktreeError::Io {
         path: index.to_owned(),
         source,

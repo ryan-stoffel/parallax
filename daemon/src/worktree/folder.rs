@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use parallax_protocol::{GitStatus, GrepMatch};
 
+use super::checkpoint::copy_index;
 use super::{
     Commit, DEFAULT_TIMEOUT, GitOutput, NO_TRANSPORT, WorktreeError, WorktreeManager,
     describe_failure, timed_out,
@@ -142,15 +143,21 @@ impl WorktreeManager {
             self.folder_git_ok(folder, &["hash-object", "-t", "tree", "--stdin"])
                 .await?
         };
-        // Seed from HEAD rather than the user's index: a staged deletion may already
-        // have been recreated in the working tree.
+        // Diff from HEAD's entries rather than the user's index: a staged deletion may already
+        // have been recreated in the working tree. They start as a copy of that index, so a file
+        // it knows is unchanged isn't read again.
         let temp = tempfile::tempdir().map_err(|source| WorktreeError::Io {
             path: std::env::temp_dir(),
             source,
         })?;
         let index = temp.path().join("index");
-        self.git_with_index(folder, &index, &["read-tree".into(), base.trim().into()])
-            .await?;
+        copy_index(&self.own_index(folder).await?, &index).await?;
+        self.git_with_index(
+            folder,
+            &index,
+            &["read-tree", "--reset", base.trim()].map(str::to_owned),
+        )
+        .await?;
         let diff = self
             .git_with_index(
                 folder,
