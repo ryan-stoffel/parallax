@@ -6,20 +6,22 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use parallax_protocol::methods::{
-    AgentEvents, AgentList, AgentStart, InboxList, LandApprove, LandQueue, LandSendBack,
+    AgentEvents, AgentList, AgentStart, InboxList, LandApprove, LandList, LandQueue, LandSendBack,
     OrchestratorUpdate,
 };
 use parallax_protocol::{
     AgentEventsParams, AgentListParams, AgentOutputItem, AgentRun, AgentStartParams, AgentStatus,
-    ErrorKind, InboxItem, InboxKind, InboxListParams, LandApproveParams, LandQueueParams,
-    LandSendBackParams, LandingStatus, OrchestratorUpdateParams, ParallaxEvent, RunId, ScopeId,
+    ErrorKind, InboxItem, InboxKind, InboxListParams, LandApproveParams, LandListParams,
+    LandQueueParams, LandSendBackParams, LandingStatus, OrchestratorUpdateParams, ParallaxEvent,
+    RunId, ScopeId,
 };
 use plxd::backend::fake::Step;
 use plxd::routing::BackendRegistry;
 use tokio::time::{Instant, sleep};
 
 use crate::agents::{
-    Conn, Host, create, end_turn, fake, git, init, orchestrator_params, start_params,
+    Conn, Host, create, end_turn, fake, git, init, orchestrator_params, start_params, subscribe,
+    until,
 };
 use crate::support::{PATIENCE, kind, orchestrator_update, temp_dir};
 
@@ -401,5 +403,175 @@ async fn a_resolution_that_leaves_a_conflict_marker_goes_to_the_user() {
         sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(git(&repo, &["rev-parse", "parallax/app"]), landed);
+    host.server.stop().await;
+}
+
+/// `orchestrator`'s landings, by run.
+async fn landings(client: &mut Conn, orchestrator: ScopeId) -> Vec<(RunId, LandingStatus)> {
+    client
+        .call::<LandList>(LandListParams { orchestrator })
+        .await
+        .unwrap()
+        .landings
+        .into_iter()
+        .map(|landing| (landing.run_id, landing.status))
+        .collect()
+}
+
+/// Waits until `run`'s landing is `status`.
+async fn lands_as(client: &mut Conn, orchestrator: ScopeId, run: RunId, status: LandingStatus) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let landings = landings(client, orchestrator).await;
+        if landings.contains(&(run, status)) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "not {status:?}: {landings:?}");
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Queues `run` and returns the item asking the user to approve it.
+async fn queued_for_approval(client: &mut Conn, orchestrator: ScopeId, run: RunId) -> InboxItem {
+    client
+        .call::<LandQueue>(LandQueueParams { run_id: run })
+        .await
+        .unwrap();
+    item(client, orchestrator, run, waits_for_approval).await
+}
+
+fn waits_for_approval(item: &InboxItem) -> bool {
+    item.kind == InboxKind::NeedsYou
+        && item.seen_at.is_none()
+        && item.text.ends_with("waiting for your approval")
+}
+
+/// The items of the next `inbox.seen`, checked to be on `orchestrator`'s events.
+async fn marked(client: &mut Conn, orchestrator: ScopeId) -> Vec<InboxItem> {
+    let events = until(client, |event| {
+        matches!(event.event, ParallaxEvent::InboxSeen { .. })
+    })
+    .await;
+    let event = events.last().unwrap();
+    assert_eq!(event.project, Some(orchestrator));
+    let ParallaxEvent::InboxSeen { items } = &event.event else {
+        unreachable!();
+    };
+    items.clone()
+}
+
+/// Approving and sending back each mark the item that asked seen, on every device (PLX-1956). Of
+/// the two children, only the one answered is marked, and a child sent back asks again once its
+/// turn ends.
+#[tokio::test]
+async fn answering_a_waiting_landing_marks_its_item_seen_on_every_device() {
+    let host = Host::start(temp_dir(), notes());
+    let mut client = host.client().await;
+    let orchestrator = create(&mut client, orchestrator_params(host.dir.path())).await;
+    let id = orchestrator.id;
+    let a = finished(&mut client, start_params(id, "Write the notes"))
+        .await
+        .id;
+    let b = finished(&mut client, start_params(id, "Check the notes"))
+        .await
+        .id;
+    let first = queued_for_approval(&mut client, id, a).await;
+    let second = queued_for_approval(&mut client, id, b).await;
+    assert_eq!(
+        landings(&mut client, id).await,
+        [(a, LandingStatus::Waiting), (b, LandingStatus::Waiting)]
+    );
+    let mut phone = host.client().await;
+    subscribe(&mut phone, id, 0).await;
+
+    client
+        .call::<LandApprove>(LandApproveParams { run_id: a })
+        .await
+        .unwrap();
+    let seen = marked(&mut phone, id).await;
+    assert_eq!(seen.len(), 1, "only the approved child's: {seen:?}");
+    assert_eq!(seen[0].id, first.id);
+    assert!(seen[0].seen_at.is_some());
+    lands_as(&mut client, id, a, LandingStatus::Landed).await;
+
+    // Whoever answers second is told it was answered, and changes nothing.
+    let late = phone
+        .call::<LandSendBack>(LandSendBackParams {
+            run_id: a,
+            text: "Not yet.".to_owned(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&late), ErrorKind::LandRefused);
+
+    client
+        .call::<LandSendBack>(LandSendBackParams {
+            run_id: b,
+            text: "Say why.".to_owned(),
+        })
+        .await
+        .unwrap();
+    let seen = marked(&mut phone, id).await;
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].id, second.id);
+    let again = item(&mut client, id, b, waits_for_approval).await;
+    assert_ne!(again.id, second.id);
+    assert_eq!(
+        again.text,
+        "Check the notes: ready to land again, waiting for your approval"
+    );
+
+    let unknown = client
+        .call::<LandList>(LandListParams {
+            orchestrator: ScopeId::generate(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(kind(&unknown), ErrorKind::OrchestratorNotFound);
+    host.server.stop().await;
+}
+
+/// Turning automatic landing on never lands what already waits by itself: the user lands each with
+/// `land/approve`, as the app offers to, while a child queued from then on lands on its own.
+#[tokio::test]
+async fn turning_automatic_landing_on_leaves_waiting_work_for_the_user_to_approve() {
+    let host = Host::start(temp_dir(), notes());
+    let mut client = host.client().await;
+    let orchestrator = create(&mut client, orchestrator_params(host.dir.path())).await;
+    let id = orchestrator.id;
+    let a = finished(&mut client, start_params(id, "Write the notes"))
+        .await
+        .id;
+    let b = finished(&mut client, start_params(id, "Check the notes"))
+        .await
+        .id;
+    let c = finished(&mut client, start_params(id, "Print the notes"))
+        .await
+        .id;
+    queued_for_approval(&mut client, id, a).await;
+    queued_for_approval(&mut client, id, b).await;
+
+    lands_automatically(&mut client, id).await;
+    client
+        .call::<LandQueue>(LandQueueParams { run_id: c })
+        .await
+        .unwrap();
+    lands_as(&mut client, id, c, LandingStatus::Landed).await;
+    for run in [a, b] {
+        lands_as(&mut client, id, run, LandingStatus::Waiting).await;
+        client
+            .call::<LandApprove>(LandApproveParams { run_id: run })
+            .await
+            .unwrap();
+    }
+    for run in [a, b] {
+        lands_as(&mut client, id, run, LandingStatus::Landed).await;
+    }
+    let items = client
+        .call::<InboxList>(InboxListParams { orchestrator: id })
+        .await
+        .unwrap()
+        .items;
+    assert!(!items.iter().any(waits_for_approval), "{items:#?}");
     host.server.stop().await;
 }

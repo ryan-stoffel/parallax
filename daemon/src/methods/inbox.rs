@@ -50,14 +50,67 @@ pub(crate) async fn seen(
         .store
         .run(&context.cancel, move |store| {
             found(store, params.orchestrator)?;
-            let ids: Vec<_> = params.items.into_iter().map(Into::into).collect();
-            let rows = store
-                .mark_inbox_seen(params.orchestrator.into(), &ids, Timestamp::now())
-                .map_err(|error| store_error(&error))?;
-            let items = rows.into_iter().map(item).collect::<Result<_, _>>()?;
+            let items = mark(store, params.orchestrator, &params.items)?;
             Ok(InboxSeenResult { items })
         })
         .await
+}
+
+/// Marks `ids` of `orchestrator`'s inbox seen, and stages `inbox.seen` for those that weren't, so
+/// every client's list follows. Returns them all as they stand.
+pub(crate) fn mark(
+    store: &mut Tx,
+    orchestrator: ScopeId,
+    ids: &[InboxItemId],
+) -> Result<Vec<InboxItem>, ErrorObject> {
+    let now = Timestamp::now();
+    let unseen: Vec<_> = store
+        .inbox(orchestrator.into())
+        .map_err(|error| store_error(&error))?
+        .into_iter()
+        .filter(|row| row.seen_at.is_none())
+        .map(|row| row.id)
+        .collect();
+    let ids: Vec<_> = ids.iter().map(|&id| id.into()).collect();
+    let items = store
+        .mark_inbox_seen(orchestrator.into(), &ids, now)
+        .map_err(|error| store_error(&error))?
+        .into_iter()
+        .map(item)
+        .collect::<Result<Vec<_>, _>>()?;
+    let marked: Vec<_> = items
+        .iter()
+        .filter(|item| unseen.contains(&item.id.into()))
+        .cloned()
+        .collect();
+    if !marked.is_empty() {
+        let event = ParallaxEvent::InboxSeen { items: marked };
+        store.stage(now, Some(orchestrator), event);
+    }
+    Ok(items)
+}
+
+/// `run`'s unseen `needsYou` items in `orchestrator`'s inbox whose text ends with `ending`.
+pub(crate) fn waiting(
+    store: &Store,
+    orchestrator: ScopeId,
+    run: RunId,
+    ending: &str,
+) -> Result<Vec<InboxItemId>, ErrorObject> {
+    let needs_you = kind_name(InboxKind::NeedsYou);
+    let run = uuid::Uuid::from(run);
+    store
+        .inbox(orchestrator.into())
+        .map_err(|error| store_error(&error))?
+        .into_iter()
+        .filter(|row| {
+            row.run_id == run
+                && row.kind == needs_you
+                && row.seen_at.is_none()
+                && row.text.ends_with(ending)
+        })
+        .map(|row| item(row).map(|item| item.id))
+        .collect()
 }
 
 /// Adds an item about `run` to `orchestrator`'s inbox and stages `inbox.added` in the row's
@@ -121,7 +174,7 @@ pub(crate) fn record(
 }
 
 /// `orchestratorNotFound` unless `orchestrator` exists.
-fn found(store: &Store, orchestrator: ScopeId) -> Result<(), ErrorObject> {
+pub(super) fn found(store: &Store, orchestrator: ScopeId) -> Result<(), ErrorObject> {
     match store.get_orchestrator(orchestrator.into()) {
         Ok(Some(_)) => Ok(()),
         Ok(None) => Err(ErrorObject::parallax(

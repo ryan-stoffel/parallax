@@ -8,6 +8,7 @@ import type {
   AgentRun,
   ContextFile,
   InboxItem,
+  Landing,
   Orchestrator,
 } from "../protocol/generated/protocol";
 import { useOrchestratorContext } from "./ContextPanel";
@@ -118,11 +119,14 @@ test("the tab lists each child under what the user does about it", async () => {
           { ...item("i-5", "read", "done", "read: done"), seenAt: at },
         ],
         questions: [],
+        landings: [],
         seen,
         answer: async () => undefined,
+        land: async () => undefined,
       }}
       answerable={false}
       onOpen={onOpen}
+      onSeeChanges={() => {}}
     />,
   );
 
@@ -146,6 +150,90 @@ test("the tab lists each child under what the user does about it", async () => {
   act(() => unread!.click());
   expect(onOpen).toHaveBeenCalledWith("unread");
   expect(seen).toHaveBeenCalledWith(["i-4"]);
+});
+
+test("work that waits to land is landed, looked at, or sent back with a note from its row", async () => {
+  const orchestrator = { id: "o-1", name: "ember", repoPath: "/repo", run: "k" } as Orchestrator;
+  const landing = (runId: string, status: Landing["status"]): Landing => ({
+    runId,
+    orchestrator: "o-1",
+    status,
+    queuedAt: at,
+  });
+  const land = vi.fn(
+    async (_run: string, _text?: string): Promise<string | undefined> => undefined,
+  );
+  const onSeeChanges = vi.fn();
+  await render(
+    <OrchestratorHome
+      hostId="local"
+      context={{ files: [] }}
+      orchestrator={orchestrator}
+      agents={{ runs: [run("ready"), run("landed")], waiting: {}, start: async () => undefined }}
+      inbox={{
+        items: [
+          item("i-1", "ready", "needsYou", "ready: ready to land, waiting for your approval"),
+          { ...item("i-2", "landed", "done", "landed: landed"), seenAt: at },
+        ],
+        questions: [],
+        landings: [landing("ready", "waiting"), landing("landed", "landed")],
+        seen: async () => {},
+        answer: async () => undefined,
+        land,
+      }}
+      answerable={false}
+      onOpen={() => {}}
+      onSeeChanges={onSeeChanges}
+    />,
+  );
+  const named = (name: string) =>
+    [...document.querySelectorAll("button")].filter((b) => b.textContent?.startsWith(name));
+  // Only the one that waits, though both were queued.
+  expect(named("Land")).toHaveLength(1);
+
+  act(() => named("See changes")[0]!.click());
+  expect(onSeeChanges).toHaveBeenCalledWith("ready");
+  expect(land).not.toHaveBeenCalled();
+
+  act(() => named("Send back")[0]!.click());
+  const note = document.querySelector<HTMLInputElement>('input[aria-label="What should change"]')!;
+  const type = (value: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(note, value);
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const submit = () =>
+    act(async () => {
+      note.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  type("  ");
+  await submit();
+  expect(land).not.toHaveBeenCalled();
+  // A note that couldn't be sent stays, to try again.
+  land.mockResolvedValueOnce("no route");
+  type(" Say why. ");
+  await submit();
+  expect(land).toHaveBeenLastCalledWith("ready", "Say why.");
+  expect(note.isConnected).toBe(true);
+  await submit();
+  expect(note.isConnected).toBe(false);
+
+  // Escape closes the note, but not while it cancels an input method's composition.
+  act(() => named("Send back")[0]!.click());
+  const again = document.querySelector<HTMLInputElement>('input[aria-label="What should change"]')!;
+  const escape = (isComposing: boolean) =>
+    act(() => {
+      again.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", isComposing, bubbles: true }),
+      );
+    });
+  escape(true);
+  expect(again.isConnected).toBe(true);
+  escape(false);
+  expect(again.isConnected).toBe(false);
+
+  await act(async () => named("Land")[0]!.click());
+  expect(land).toHaveBeenLastCalledWith("ready", undefined);
 });
 
 test("the headline leads with the most pressing open state", () => {

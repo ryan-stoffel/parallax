@@ -6,6 +6,7 @@ import {
   CircleAlert,
   CircleCheck,
   GitBranch,
+  GitMerge,
   LoaderCircle,
   MessageCircleQuestion,
   ShieldQuestion,
@@ -22,7 +23,7 @@ import {
   ContextReader,
   type OrchestratorContext,
 } from "./ContextPanel";
-import { questionOf, type InboxView } from "./Inbox";
+import { questionOf, waitsToLand, type InboxView } from "./Inbox";
 import { dayLabel, locale } from "./locale";
 import { notify } from "./notifications";
 import { OpenHint } from "./OpenHint";
@@ -44,15 +45,19 @@ interface Row {
   unread: InboxItem[];
   question?: Question;
   approval?: Approval;
+  /** Whether it waits for the user's approval to land (0045). */
+  landing: boolean;
 }
 
 /**
  * An orchestrator's home in the side panel: its name and what is open, then three cards that each
  * fold away. Threads lists its children from their runs, so it is never behind: Needs you (a
- * question answered in place, a permission request, or an unread failure), Working, To review (the
+ * question answered in place, work landed or sent back in place, a permission request, or an unread
+ * failure), Working, To review (the
  * finishes not opened yet), and Earlier, folded, the finishes already opened. Plan is the status
  * board the orchestrator writes, with when it last changed. Context is its context folder as a
- * tree. Opening a finish marks what it reported read (0043).
+ * tree. Opening a finish marks what it reported read (0043). `onSeeChanges` shows a child's changes,
+ * for work that waits to land.
  */
 export function OrchestratorHome({
   hostId,
@@ -63,6 +68,7 @@ export function OrchestratorHome({
   inbox,
   answerable,
   onOpen,
+  onSeeChanges,
 }: {
   hostId: string;
   /** The orchestrator's context files: its status board, and all of them under Context. */
@@ -73,6 +79,7 @@ export function OrchestratorHome({
   inbox: InboxView;
   answerable: boolean;
   onOpen: (runId: string) => void;
+  onSeeChanges: (runId: string) => void;
 }) {
   const [openPath, setOpenPath] = useState<string>();
   const now = useMinute();
@@ -134,6 +141,8 @@ export function OrchestratorHome({
                 now={now}
                 onOpen={() => open(row)}
                 onAnswer={answer(row)}
+                onLand={(text) => inbox.land(row.run.id, text)}
+                onSeeChanges={() => onSeeChanges(row.run.id)}
               />
             ))}
           </ThreadGroup>
@@ -316,7 +325,7 @@ export const plainTitle = (title: string) =>
 
 /**
  * Each child of `orchestrator` once, newest first, with its group: waiting on the user (a question,
- * an approval, or an unread failure), working, or finished: ready while its news is unread and
+ * an approval, work to land, or an unread failure), working, or finished: ready while its news is unread and
  * resolved once read.
  */
 function rowsOf(
@@ -334,7 +343,8 @@ function rowsOf(
       const asking = unread.find((i) => i.kind === "needsYou");
       const question = asking && answerable ? questionOf(asking, inbox.questions) : undefined;
       const approval = agents.waiting[run.id]?.[0];
-      const attention = runAttention(run, (asking ? 1 : 0) + (approval ? 1 : 0));
+      const landing = waitsToLand(run.id, inbox.landings);
+      const attention = runAttention(run, (asking || landing ? 1 : 0) + (approval ? 1 : 0));
       const failedUnread = unread.some((i) => i.kind === "failed");
       const group: Group =
         attention === "needsYou" || (attention === "failed" && failedUnread)
@@ -353,6 +363,7 @@ function rowsOf(
         unread,
         question,
         approval,
+        landing,
       };
     })
     .toSorted((a, b) => b.run.updatedAt.localeCompare(a.run.updatedAt));
@@ -419,18 +430,22 @@ function facts(run: AgentRun): ReactNode {
 
 /**
  * A child that waits on the user: what it asks, wants to run, or failed on, and how long ago. A
- * question takes its answer in place.
+ * question takes its answer in place, and work that waits to land is landed or sent back in place.
  */
 function WaitingRow({
   row,
   now,
   onOpen,
   onAnswer,
+  onLand,
+  onSeeChanges,
 }: {
   row: Row;
   now: number;
   onOpen: () => void;
   onAnswer: (text: string) => Promise<string | undefined>;
+  onLand: (text?: string) => Promise<string | undefined>;
+  onSeeChanges: () => void;
 }) {
   const failed = row.attention === "failed";
   const asking = row.question && row.question.status !== "answered";
@@ -442,6 +457,8 @@ function WaitingRow({
             <CircleAlert className="text-danger" />
           ) : row.approval && !asking ? (
             <ShieldQuestion className="text-warning" />
+          ) : row.landing && !asking ? (
+            <GitMerge className="text-warning" />
           ) : (
             <MessageCircleQuestion className="text-warning" />
           )
@@ -457,6 +474,14 @@ function WaitingRow({
           question={row.question.question}
           assumption={row.question.assumption || undefined}
           onAnswer={onAnswer}
+        />
+      )}
+      {row.landing && !asking && (
+        <LandingBox
+          title={plainTitle(row.title)}
+          diff={row.run.diff}
+          onLand={onLand}
+          onSeeChanges={onSeeChanges}
         />
       )}
     </li>
@@ -549,6 +574,151 @@ function ChildButton({
   );
 }
 
+const landingButton =
+  "flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-body text-foreground enabled:hover:bg-hover disabled:opacity-50";
+
+/**
+ * Work that waits to land, answered in place: Land, See changes with the diff's size, and Send
+ * back, which asks what to change.
+ */
+function LandingBox({
+  title,
+  diff,
+  onLand,
+  onSeeChanges,
+}: {
+  title: string;
+  diff: AgentRun["diff"];
+  onLand: (text?: string) => Promise<string | undefined>;
+  onSeeChanges: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string>();
+  const land = async (text?: string) => {
+    if (busy) return;
+    setBusy(true);
+    const failed = await onLand(text);
+    setBusy(false);
+    if (failed)
+      notify({
+        tone: "error",
+        title:
+          text === undefined
+            ? t("Couldn't land {{title}}", { title })
+            : t("Couldn't send {{title}} back", { title }),
+        body: failed,
+      });
+    else setNote(undefined);
+  };
+  return (
+    <div className="flex flex-col gap-2 pr-2 pb-2.5 pl-[38px]">
+      <div role="group" aria-label={title} className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void land()}
+          className="rounded-md bg-primary px-3 py-1 text-body font-medium text-primary-foreground enabled:hover:opacity-90 disabled:opacity-50"
+        >
+          {t("Land")}
+        </button>
+        <button type="button" onClick={onSeeChanges} className={landingButton}>
+          {t("See changes")}
+          {diff && (
+            <span className="text-meta tabular-nums">
+              <span className="text-diff-added">+{short(diff.insertions)}</span>{" "}
+              <span className="text-diff-removed">−{short(diff.deletions)}</span>
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          aria-expanded={note !== undefined}
+          onClick={() => setNote(note === undefined ? "" : undefined)}
+          className={landingButton}
+        >
+          {t("Send back")}
+        </button>
+      </div>
+      {note !== undefined && (
+        <div className="rounded-md border border-border bg-surface">
+          <LineForm
+            label={t("What should change")}
+            placeholder={t("What should it change?")}
+            send={t("Send")}
+            text={note}
+            busy={busy}
+            autoFocus
+            onChange={setNote}
+            onSend={() => void land(note.trim())}
+            onCancel={() => setNote(undefined)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One line to type and send. */
+function LineForm({
+  label,
+  placeholder,
+  send,
+  text,
+  busy,
+  autoFocus,
+  onChange,
+  onSend,
+  onCancel,
+}: {
+  label: string;
+  placeholder: string;
+  /** What its button is called. */
+  send: string;
+  text: string;
+  busy: boolean;
+  autoFocus?: boolean;
+  onChange: (text: string) => void;
+  onSend: () => void;
+  /** Escape in it. */
+  onCancel?: () => void;
+}) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) onSend();
+      }}
+      className="flex items-center gap-2 py-1 pr-1.5 pl-3"
+    >
+      <input
+        aria-label={label}
+        placeholder={placeholder}
+        value={text}
+        disabled={busy}
+        autoFocus={autoFocus}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          // Escape also cancels an input method's composition, which must not close it.
+          if (e.key !== "Escape" || e.nativeEvent.isComposing || !onCancel) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }}
+        className="h-7 min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
+      />
+      <button
+        type="submit"
+        aria-label={send}
+        disabled={busy || !text.trim()}
+        className="send-sky grid size-6 shrink-0 place-items-center rounded-full bg-send text-send-foreground disabled:bg-selected disabled:text-faint-foreground"
+      >
+        {busy ? <LoaderCircle className="size-3 animate-spin" /> : <ArrowUp className="size-3.5" />}
+      </button>
+    </form>
+  );
+}
+
 /**
  * A child's question, answered in place: the question, a button that keeps what the child went
  * with, and a box for any other answer.
@@ -589,34 +759,15 @@ function QuestionBox({
             <span className="shrink-0 text-meta text-muted-foreground">{t("Keep its pick")}</span>
           </button>
         )}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(text);
-          }}
-          className="flex items-center gap-2 py-1 pr-1.5 pl-3"
-        >
-          <input
-            aria-label={t("Answer: {{question}}", { question })}
-            placeholder={assumption ? t("Or answer something else") : t("Your answer")}
-            value={text}
-            disabled={busy}
-            onChange={(e) => setText(e.target.value)}
-            className="h-7 min-w-0 flex-1 bg-transparent text-body placeholder:text-faint-foreground focus-visible:outline-none disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            aria-label={t("Send answer")}
-            disabled={busy || !text.trim()}
-            className="send-sky grid size-6 shrink-0 place-items-center rounded-full bg-send text-send-foreground disabled:bg-selected disabled:text-faint-foreground"
-          >
-            {busy ? (
-              <LoaderCircle className="size-3 animate-spin" />
-            ) : (
-              <ArrowUp className="size-3.5" />
-            )}
-          </button>
-        </form>
+        <LineForm
+          label={t("Answer: {{question}}", { question })}
+          placeholder={assumption ? t("Or answer something else") : t("Your answer")}
+          send={t("Send answer")}
+          text={text}
+          busy={busy}
+          onChange={setText}
+          onSend={() => void send(text)}
+        />
       </div>
     </div>
   );

@@ -507,6 +507,7 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         LandQueue => |p| land::queue(context, p),
         LandApprove => |p| land::approve(context, p),
         LandSendBack => |p| land::send_back(context, p),
+        LandList => |p| land::list(context, p),
         TerminalOpen => |p| ready(
             daemon
                 .terminals

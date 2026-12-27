@@ -648,6 +648,7 @@ export function App() {
     orchestrator?.id ?? "",
     connected && !!orchestrator && "inbox" in connection.capabilities,
     answerable,
+    connected && "landList" in connection.capabilities,
   );
   // The orchestrator's context files, which its orchestrator tab reads.
   const context = useOrchestratorContext(
@@ -676,6 +677,8 @@ export function App() {
   const threadRun =
     selection.kind === "thread" ? threads.state.runs[selection.threadId] : undefined;
   const linksPrs = connected && "pullRequests" in connection.capabilities;
+  // Whose changes the side panel's Changes view shows: the open thread's or subagent's.
+  const changesRun = threadRun ?? agent;
   // A Claude Remote Control thread's session, for Thread details (PLX-1140).
   const remoteThread = isRemoteControl(threadRun);
   const remoteSession = useRemoteControl(
@@ -2356,6 +2359,10 @@ export function App() {
                   inbox={inbox}
                   answerable={answerable}
                   onOpen={openAgent}
+                  onSeeChanges={(runId) => {
+                    openAgent(runId);
+                    setShowChanges({ runId, branch: true });
+                  }}
                 />
               ),
             }
@@ -2400,16 +2407,16 @@ export function App() {
             )
           }
           changesView={
-            threadRun && (
+            changesRun && (
               <ChangesPanel
-                key={`${host.id}/${threadRun.id}`}
+                key={`${host.id}/${changesRun.id}`}
                 hostId={host.id}
-                runId={threadRun.id}
-                prompt={threadRun.prompt}
-                backend={threadRun.backend}
-                sessionId={threadRun.sessionId}
-                running={isRunning(threadRun.status)}
-                version={threads.state.checkpoints[threadRun.id]}
+                runId={changesRun.id}
+                prompt={changesRun.prompt}
+                backend={changesRun.backend}
+                sessionId={changesRun.sessionId}
+                running={isRunning(changesRun.status)}
+                version={threads.state.checkpoints[changesRun.id]}
                 request={showChanges}
                 onRequestShown={() => setShowChanges(undefined)}
                 unavailable={
@@ -2419,11 +2426,14 @@ export function App() {
                     : t("Update Parallax on this host to see a thread's changes."))
                 }
                 reviewScopes={connected && "reviewScopes" in connection.capabilities}
-                onCompose={(text) => {
-                  // The chat is under an expanded panel.
-                  setPanelExpanded(false);
-                  setCompose({ text, send: false });
-                }}
+                onCompose={
+                  threadRun &&
+                  ((text) => {
+                    // The chat is under an expanded panel.
+                    setPanelExpanded(false);
+                    setCompose({ text, send: false });
+                  })
+                }
               />
             )
           }

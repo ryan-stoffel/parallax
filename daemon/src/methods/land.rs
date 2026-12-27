@@ -1,5 +1,5 @@
 //! An orchestrator's landing queue (PLX-410, decision 0045): `land/queue`, `land/approve`, and
-//! `land/sendBack`, behind the `landing` capability, and the queue that lands its children on the
+//! `land/sendBack`, behind the `landing` capability, `land/list` (PLX-1956), and the queue that lands its children on the
 //! integration branch one at a time.
 //!
 //! The store keeps each child's place in the queue ([`parallax_store::Landing`]), so a restart
@@ -22,8 +22,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use jiff::Timestamp;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    AgentPolicy, AgentStatus, ErrorKind, InboxKind, LandApproveParams, LandQueueParams, LandResult,
-    LandSendBackParams, Landing, LandingStatus, RunId, ScopeId, TurnId,
+    AgentPolicy, AgentStatus, ErrorKind, InboxItemId, InboxKind, LandApproveParams, LandListParams,
+    LandListResult, LandQueueParams, LandResult, LandSendBackParams, Landing, LandingStatus, RunId,
+    ScopeId, TurnId,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -32,6 +33,7 @@ use super::Context;
 use super::agent::{check_message, plain_message};
 use crate::agents;
 use crate::server::Daemon;
+use crate::store::Tx;
 use crate::store::store_error;
 use crate::worktree::{CHECKS_TIMEOUT, Checked, Merged};
 
@@ -40,6 +42,10 @@ const QUEUED: &str = "queued";
 const SENT_BACK: &str = "sentBack";
 const LANDED: &str = "landed";
 const NEEDS_YOU: &str = "needsYou";
+
+/// How the inbox item of a child that waits for the user's approval ends, which is how
+/// [`approve`] and [`send_back`] find it.
+const WAITING_FOR_APPROVAL: &str = ", waiting for your approval";
 
 /// How much of a task's first line a commit title and an inbox item take.
 const TASK_CHARS: usize = 200;
@@ -61,6 +67,27 @@ fn refused(message: impl Into<String>) -> ErrorObject {
     ErrorObject::parallax(ErrorKind::LandRefused, message)
 }
 
+/// `land/list`: see [`LandListParams`].
+pub(super) async fn list(
+    context: &Context,
+    params: LandListParams,
+) -> Result<LandListResult, ErrorObject> {
+    let orchestrator = params.orchestrator;
+    context
+        .daemon
+        .reader
+        .run(&context.cancel, move |store| {
+            super::inbox::found(store, orchestrator)?;
+            let rows = store
+                .landings(orchestrator.into())
+                .map_err(|e| store_error(&e))?;
+            Ok(LandListResult {
+                landings: rows.iter().map(landing).collect::<Result<_, _>>()?,
+            })
+        })
+        .await
+}
+
 /// `land/queue`: queues an orchestrator's completed child, refusing an orchestrator, a run outside
 /// a orchestrator, one with no branch, and an exploration (0045). A child already waiting, queued,
 /// or sent back stays as it is.
@@ -70,7 +97,7 @@ pub(super) async fn queue(
 ) -> Result<LandResult, ErrorObject> {
     let run_id = params.run_id;
     let command_id = context.command_id;
-    let (row, task, fresh) = context
+    let (landing, fresh) = context
         .daemon
         .store
         .run(&context.cancel, move |store| {
@@ -87,26 +114,19 @@ pub(super) async fn queue(
                     [WAITING, QUEUED, SENT_BACK].contains(&existing.status.as_str())
                 });
             let fresh = existing.is_none();
-            let row = if let Some(existing) = existing {
-                existing
+            let landing = if let Some(existing) = existing {
+                landing(&existing)?
             } else {
                 let row = new_landing(store, &run, run_id)?;
-                store.put_landing(&row).map_err(|e| store_error(&e))?;
-                row
+                put_queued(store, &row, &task, "ready to land")?
             };
-            crate::commands::complete(
-                store,
-                command_id,
-                &LandResult {
-                    landing: landing(&row)?,
-                },
-            )?;
-            Ok((row, task, fresh))
+            let result = LandResult { landing };
+            crate::commands::complete(store, command_id, &result)?;
+            Ok((result.landing, fresh))
         })
         .await?;
-    let landing = landing(&row)?;
-    if fresh {
-        queued(&context.daemon, &landing, &task, "ready to land").await;
+    if fresh && landing.status == LandingStatus::Queued {
+        drive(&context.daemon, landing.orchestrator);
     }
     Ok(LandResult { landing })
 }
@@ -165,33 +185,30 @@ fn new_landing(
     })
 }
 
-/// `land/approve`: a waiting child lands in its turn.
+/// `land/approve`: a waiting child lands in its turn, and the item that asked is seen.
 pub(super) async fn approve(
     context: &Context,
     params: LandApproveParams,
 ) -> Result<LandResult, ErrorObject> {
-    let row = waiting(context, params.run_id).await?;
-    let row = parallax_store::Landing {
-        status: QUEUED.to_owned(),
-        queued_at: Timestamp::now(),
-        ..row
-    };
-    let result = LandResult {
-        landing: landing(&row)?,
-    };
+    let run_id = params.run_id;
     let command_id = context.command_id;
-    context
+    let result = context
         .daemon
         .store
-        .run(&context.cancel, move |db| {
-            db.put_landing(&row).map_err(|e| store_error(&e))?;
-            crate::commands::complete(
-                db,
-                command_id,
-                &LandResult {
-                    landing: landing(&row)?,
-                },
-            )
+        .run(&context.cancel, move |store| {
+            // One job checks and moves it, so of two devices answering at once only one does.
+            let row = parallax_store::Landing {
+                status: QUEUED.to_owned(),
+                queued_at: Timestamp::now(),
+                ..waiting(store, run_id)?
+            };
+            store.put_landing(&row).map_err(|e| store_error(&e))?;
+            let landing = landing(&row)?;
+            let asked = asked(store, &landing)?;
+            super::inbox::mark(store, landing.orchestrator, &asked)?;
+            let result = LandResult { landing };
+            crate::commands::complete(store, command_id, &result)?;
+            Ok(result)
         })
         .await?;
     drive(&context.daemon, result.landing.orchestrator);
@@ -199,45 +216,75 @@ pub(super) async fn approve(
 }
 
 /// `land/sendBack`: a waiting child gets the user's message instead, and is queued again when
-/// that turn ends.
+/// that turn ends. The item that asked is seen once the child has the message.
 pub(super) async fn send_back(
     context: &Context,
     params: LandSendBackParams,
 ) -> Result<LandResult, ErrorObject> {
     let LandSendBackParams { run_id, text } = params;
     check_message("text", &text, &[])?;
-    let waiting = waiting(context, run_id).await?;
-    // Stored first, so a turn that ends at once still finds it sent back.
-    let row = parallax_store::Landing {
-        status: SENT_BACK.to_owned(),
-        ..waiting.clone()
-    };
-    put(&context.daemon, row.clone()).await?;
-    if let Err(error) = send(&context.daemon, run_id, text).await {
-        put(&context.daemon, waiting).await?;
-        return Err(error);
-    }
-    Ok(LandResult {
-        landing: landing(&row)?,
-    })
-}
-
-/// `run_id`'s landing, or `landRefused` unless it waits for approval.
-async fn waiting(context: &Context, run_id: RunId) -> Result<parallax_store::Landing, ErrorObject> {
-    context
+    // Stored first, so a turn that ends at once still finds it sent back. The items are the ones
+    // from before the message, since that turn's end adds another.
+    let (before, landing, asked) = context
         .daemon
         .store
         .run(&context.cancel, move |store| {
-            match store.landing(run_id.into()).map_err(|e| store_error(&e))? {
-                Some(row) if row.status == WAITING => Ok(row),
-                Some(row) => Err(refused(format!(
-                    "run {run_id} isn't waiting for approval: it is {}",
-                    row.status
-                ))),
-                None => Err(refused(format!("run {run_id} was never queued to land"))),
-            }
+            let before = waiting(store, run_id)?;
+            let row = parallax_store::Landing {
+                status: SENT_BACK.to_owned(),
+                ..before.clone()
+            };
+            store.put_landing(&row).map_err(|e| store_error(&e))?;
+            let landing = landing(&row)?;
+            let asked = asked(store, &landing)?;
+            Ok((before, landing, asked))
         })
-        .await
+        .await?;
+    if let Err(error) = send(&context.daemon, run_id, text).await {
+        put(&context.daemon, before).await?;
+        return Err(error);
+    }
+    let orchestrator = landing.orchestrator;
+    let marked = context
+        .daemon
+        .store
+        .run(&CancellationToken::new(), move |store| {
+            super::inbox::mark(store, orchestrator, &asked)
+        })
+        .await;
+    // The child has the message, so this isn't a failure to send it back.
+    if let Err(error) = marked {
+        warn!(run = %run_id, error = %error.message, "could not mark a landing's inbox item seen");
+    }
+    Ok(LandResult { landing })
+}
+
+/// `run_id`'s landing, or `landRefused` unless it waits for approval.
+fn waiting(
+    store: &parallax_store::Store,
+    run_id: RunId,
+) -> Result<parallax_store::Landing, ErrorObject> {
+    match store.landing(run_id.into()).map_err(|e| store_error(&e))? {
+        Some(row) if row.status == WAITING => Ok(row),
+        Some(row) => Err(refused(format!(
+            "run {run_id} isn't waiting for approval: it is {}",
+            row.status
+        ))),
+        None => Err(refused(format!("run {run_id} was never queued to land"))),
+    }
+}
+
+/// The unseen inbox items asking the user to approve `landing`.
+fn asked(
+    store: &parallax_store::Store,
+    landing: &Landing,
+) -> Result<Vec<InboxItemId>, ErrorObject> {
+    super::inbox::waiting(
+        store,
+        landing.orchestrator,
+        landing.run_id,
+        WAITING_FOR_APPROVAL,
+    )
 }
 
 /// Queues a child sent back to its worktree again, now that its turn has ended. Called when any
@@ -274,13 +321,15 @@ pub(crate) fn turn_ended(daemon: &Arc<Daemon>, run_id: RunId) {
                     queued_at: Timestamp::now(),
                     ..row
                 };
-                store.put_landing(&row).map_err(|e| store_error(&e))?;
-                Ok(Some((row, task(&run.fields.prompt))))
+                let task = task(&run.fields.prompt);
+                put_queued(store, &row, &task, "ready to land again").map(Some)
             })
             .await?;
-        if let Some((row, task)) = requeued {
+        if let Some(landing) = requeued {
             info!(run = %run_id, "queued a child to land again after its turn");
-            queued(&owned, &landing(&row)?, &task, "ready to land again").await;
+            if landing.status == LandingStatus::Queued {
+                drive(&owned, landing.orchestrator);
+            }
         }
         Ok(())
     });
@@ -311,23 +360,27 @@ pub(crate) async fn resume(daemon: &Arc<Daemon>) {
     }
 }
 
-/// A child just queued: it lands in its turn, or waits for the user, who gets a `needsYou` item.
-async fn queued(daemon: &Arc<Daemon>, landing: &Landing, task: &str, what: &str) {
-    match landing.status {
-        LandingStatus::Queued => drive(daemon, landing.orchestrator),
-        LandingStatus::Waiting => {
-            let text = format!("{task}: {what}, waiting for your approval");
-            super::inbox::add(
-                daemon,
-                landing.orchestrator,
-                landing.run_id,
-                InboxKind::NeedsYou,
-                text,
-            )
-            .await;
-        }
-        _ => {}
+/// Stores a child just queued. One that waits for the user also gets its `needsYou` item, in the
+/// same job, so an approval always finds the item it answers. The caller drives one that doesn't.
+fn put_queued(
+    store: &mut Tx,
+    row: &parallax_store::Landing,
+    task: &str,
+    what: &str,
+) -> Result<Landing, ErrorObject> {
+    store.put_landing(row).map_err(|e| store_error(&e))?;
+    let landing = landing(row)?;
+    if landing.status == LandingStatus::Waiting {
+        let text = format!("{task}: {what}{WAITING_FOR_APPROVAL}");
+        super::inbox::record(
+            store,
+            landing.orchestrator,
+            landing.run_id,
+            InboxKind::NeedsYou,
+            text,
+        )?;
     }
+    Ok(landing)
 }
 
 /// Lands `orchestrator`'s queued children, oldest first, one at a time, in the background.

@@ -12,6 +12,7 @@ import type {
   ContextFile,
   DetectedCli,
   InboxItem,
+  Landing,
   JsonValue,
   KeyAccount,
   MemoryFile,
@@ -71,6 +72,7 @@ interface Fixtures {
   events: Record<string, RunEvent[]>;
   /** By orchestrator id. */
   inbox: Record<string, InboxItem[]>;
+  landings: Landing[];
   questions: Record<string, Question[]>;
   context: Record<string, ContextDoc[]>;
   /** By scope key: `you`, `repo:<id>`, `orchestrator:<id>`. */
@@ -1763,6 +1765,13 @@ export function createFixtures(now = Date.now()): Fixtures {
       createdAt: ago(41),
     },
     {
+      id: uuid(108),
+      kind: "needsYou",
+      run: retry.id,
+      text: "Retry failed update downloads: ready to land, waiting for your approval",
+      createdAt: ago(41),
+    },
+    {
       id: uuid(102),
       kind: "learned",
       run: ids.orchestratorRun,
@@ -2335,6 +2344,14 @@ See PR https://github.com/ryanstoffel/parallax/pull/512 for the routing groundwo
     threads,
     runs,
     events,
+    landings: [
+      {
+        runId: retry.id,
+        orchestrator: ids.orchestratorParallax,
+        status: "waiting",
+        queuedAt: ago(41),
+      },
+    ],
     inbox: {
       [ids.orchestratorParallax]: inbox,
       [ids.orchestratorDocs]: [],

@@ -1,7 +1,7 @@
 ---
 title: Landing work
 description: How finished subagents' work is combined on the integration branch, checked, and turned into a pull request.
-sources: [daemon/src/methods/land.rs, daemon/src/worktree/landing.rs, daemon/src/worktree/integration.rs, daemon/src/worktree/checks.rs, daemon/src/mcp/land.rs, apps/desktop/src/renderer/settings/OrchestratorSettings.tsx]
+sources: [daemon/src/methods/land.rs, daemon/src/worktree/landing.rs, daemon/src/worktree/integration.rs, daemon/src/worktree/checks.rs, daemon/src/mcp/land.rs, apps/desktop/src/renderer/OrchestratorHome.tsx, apps/desktop/src/renderer/settings/OrchestratorSettings.tsx, apps/mobile/src/OrchestratorInbox.tsx]
 ---
 
 Landing takes a subagent's finished branch and adds it to the orchestrator's integration branch as one commit. The integration branch collects the work of all subagents, so you can test it together and open one pull request from it. Your own checkout and your base branch aren't touched.
@@ -25,15 +25,22 @@ A finished subagent lands in one of two ways, set by **Land automatically** in t
 | Off (default) | It waits, and shows under **Needs you** as "ready to land, waiting for your approval" |
 | On | It lands in its turn, without asking you |
 
-> [!WARNING]
-> The app has no button to approve waiting work yet. If you want an orchestrator to land work itself, turn on **Land automatically** when you create it, before it queues anything. Turning it on later doesn't release work that's already waiting.
+Waiting work has three buttons on its row under **Needs you**, in the [Orchestrator tab](/docs/orchestrators/inbox) or in the orchestrator's inbox on your phone:
 
-For work that's stuck waiting, open the subagent and take it from there. Its changes are committed on its own branch, so you can [open a pull request](/docs/git/pull-requests) from that branch or merge it yourself with git.
+| Button | What it does |
+| --- | --- |
+| **Land** | Approves it. It lands in its turn |
+| **See changes** | Opens the subagent and what its branch changes since it was cut |
+| **Send back** | Asks what it should change, and sends your note to the subagent. The work is queued again when it's done |
+
+Once you've answered on one device, the row leaves **Needs you** on all of them.
 
 To turn automatic landing on:
 
 1. Open **Settings > Orchestrators** and choose the orchestrator.
 2. Under **Git**, turn on **Land automatically**.
+
+Work that was already waiting keeps waiting. A line under the switch says how much there is, and **Land now** lands all of it.
 
 ## What happens when work lands
 

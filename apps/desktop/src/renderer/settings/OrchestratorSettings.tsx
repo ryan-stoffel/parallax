@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Orchestrator, RepoRef } from "../../protocol/generated/protocol";
 import { useConnectedNow, useShownConnection } from "../ConnectionStatus";
 import { useHosts, type Host } from "../hosts";
+import { useInbox } from "../Inbox";
 import { notify } from "../notifications";
 import { autonomyLevels } from "../OrchestratorPermission";
 import { orchestratorPrefs } from "../prefs";
@@ -169,6 +170,51 @@ function NewOrchestrators() {
         </Row>
       </Section>
     </>
+  );
+}
+
+/**
+ * The children that were waiting for approval when Land automatically went on, which it leaves
+ * waiting (PLX-1956), and a button that lands them, the one queued first ahead. Nothing when none is.
+ */
+function WaitingToLand({ hostId, orchestrator }: { hostId: string; orchestrator: string }) {
+  const { landings, land } = useInbox(hostId, orchestrator, true, false, true);
+  const [busy, setBusy] = useState(false);
+  const waiting = landings.filter((l) => l.status === "waiting");
+  if (waiting.length === 0) return null;
+  const count = waiting.length;
+  const landAll = async () => {
+    setBusy(true);
+    const failures: string[] = [];
+    for (const { runId } of waiting) {
+      const failed = await land(runId);
+      if (failed) failures.push(failed);
+    }
+    setBusy(false);
+    if (failures.length)
+      notify({
+        tone: "error",
+        title: t("Couldn't land all of them"),
+        body: failures[0],
+      });
+  };
+  return (
+    <Row
+      title={t("{{count}} threads still wait for your approval", {
+        count,
+        defaultValue_one: "{{count}} thread still waits for your approval",
+      })}
+      description={t("Finished before this was on. Review under Needs you, or land now.")}
+    >
+      <button
+        type="button"
+        disabled={busy}
+        className={outlineButton}
+        onClick={() => void landAll()}
+      >
+        {t("Land now")}
+      </button>
+    </Row>
   );
 }
 
@@ -357,6 +403,9 @@ export function OrchestratorPane({
                 onChange={(autoLand) => void save({ autoLand })}
               />
             </Row>
+          )}
+          {"landList" in capabilities && orchestrator.autoLand && (
+            <WaitingToLand hostId={hostId} orchestrator={orchestrator.id} />
           )}
         </Section>
       )}

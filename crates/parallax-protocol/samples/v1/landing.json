@@ -94,5 +94,31 @@
         "updatedAt": "2026-10-04T11:00:00Z"
       }
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "method": "land/list",
+    "params": { "orchestrator": "01a0f755-f200-74dd-8cfc-06d0b225c5e0" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "result": {
+      "landings": [
+        {
+          "runId": "01a0f755-f200-74dd-8cfc-06d0b225c5e1",
+          "orchestrator": "01a0f755-f200-74dd-8cfc-06d0b225c5e0",
+          "status": "landed",
+          "queuedAt": "2026-10-04T12:01:00Z"
+        },
+        {
+          "runId": "01a0f755-f200-74dd-8cfc-06d0b225c5e2",
+          "orchestrator": "01a0f755-f200-74dd-8cfc-06d0b225c5e0",
+          "status": "waiting",
+          "queuedAt": "2026-10-04T12:05:00Z"
+        }
+      ]
+    }
   }
 ]
