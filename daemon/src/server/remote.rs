@@ -141,9 +141,15 @@ const MAX_HOOK_BYTES: usize = 1024 * 1024;
 /// address, each for at most [`remote::REQUEST_TIMEOUT`]. A browser loading the web client opens
 /// up to 6 connections to a host at once, and with Connect's 2 per address it lost some: about one
 /// load in three failed in e2e/web.spec.ts. Every client of `tailscale serve` comes from loopback,
-/// so they share one address's 6.
+/// so they share one address's 6, with the relay's hosted and guest streams.
 const MAX_PENDING: usize = 16;
 const MAX_PENDING_PER_IP: usize = 6;
+
+/// How many of the user's own relay streams may be in their TLS handshake and request at once: as
+/// many as the relay gives one host (`MAX_STREAMS` in relay/src/host.ts). They all come from
+/// loopback, so [`MAX_PENDING_PER_IP`] refused some of a burst, such as every device reconnecting
+/// after an outage (PLX-1939).
+const MAX_PENDING_RELAYED: usize = 16;
 
 /// How long a kept connection waits for a sign-in's next step (PLX-1462). Its steps follow each
 /// other at once, and through the relay a waiting connection holds one of the host's 16 streams,
@@ -556,6 +562,7 @@ pub(super) async fn run(serving: Serving, stop: CancellationToken) {
     let mut retry = false;
     let mut connection_id = 0_u64;
     let checks = Checks::new(MAX_PENDING, MAX_PENDING_PER_IP);
+    let relayed_checks = Checks::new(MAX_PENDING_RELAYED, MAX_PENDING_RELAYED);
     loop {
         if settle {
             settle = false;
@@ -601,12 +608,27 @@ pub(super) async fn run(serving: Serving, stop: CancellationToken) {
                         warn!(%peer, "refused a remote connection from outside the local network");
                         continue;
                     }
+                    // Relay stream or direct, and who the relay says opened it (0108), decided once
+                    // from the accepted connection, before TLS: plxd lists a stream before it dials
+                    // the listener and unlists it when the stream ends, so a later look could take
+                    // a stream that ended for a direct one (PLX-1629).
+                    let relayed = match serving.daemon.relay.joined(&stream) {
+                        Ok(relayed) => relayed,
+                        Err(error) => {
+                            debug!(%peer, %error, "closed a remote connection with no address");
+                            continue;
+                        }
+                    };
+                    let checks = match &relayed {
+                        Some(relayed) if !relayed.mark.marked() => &relayed_checks,
+                        _ => &checks,
+                    };
                     let Some(check) = checks.start(peer.ip()) else {
-                        debug!(%peer, "closed a remote connection: too many are pending");
+                        debug!(%peer, relay = relayed.is_some(), "closed a remote connection: too many are pending");
                         continue;
                     };
                     let bound = bound.as_ref().expect("accepted");
-                    serving.admit_remote(stream, peer, bound, (check, checks.clone()), connection_id);
+                    serving.admit_remote(stream, peer, relayed, bound, (check, checks.clone()), connection_id);
                 }
                 Err(error) => {
                     warn!(%error, "could not accept a remote connection");
@@ -982,20 +1004,11 @@ impl Serving {
         &self,
         stream: TcpStream,
         peer: SocketAddr,
+        relayed: Option<Arc<RelayStream>>,
         bound: &Bound,
         (check, checks): (Check, Checks),
         id: u64,
     ) {
-        // Relay stream or direct, and who the relay says opened it (0108), decided once from the
-        // accepted connection, before TLS: plxd lists a stream before it dials the listener and
-        // unlists it when the stream ends, so a later look could take a stream that ended for a
-        // direct one (PLX-1629).
-        let relayed = match self.daemon.relay.joined(&stream) {
-            Ok(relayed) => relayed,
-            Err(error) => {
-                return debug!(%peer, %error, "closed a remote connection with no address");
-            }
-        };
         debug!(%peer, relay = relayed.is_some(), "accepted a remote connection");
         let daemon = Arc::clone(&self.daemon);
         let stop_reading = self.stop_reading.clone();
