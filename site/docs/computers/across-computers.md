@@ -69,7 +69,7 @@ It needs Parallax Connect on both computers. Turning it on also turns on **Netwo
 > [!WARNING]
 > An agent that's allowed in can do whatever you can on this computer. If an agent on one computer is misled by something it reads, it can reach every computer that has this on.
 
-To stop one computer's agents, choose **Revoke** on its entry in **Devices with access**. They stay out until you turn the setting off and on again.
+To stop one computer's agents, choose **Revoke** on its entry in **Devices with access**. They stay out until you turn the setting off and on again, or remove that computer from your account and set it up again.
 
 [Agent tools](/docs/agent-tools) describes what agents can do with it.
 

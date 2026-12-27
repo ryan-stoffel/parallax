@@ -283,7 +283,9 @@ export class AccountHosts {
    * until it's listed again (0115).
    */
   async absorb<T extends Known>(known: T[]): Promise<(T & { union: Lists })[]> {
-    this.heard = joinRemovals([this.heard, ...known.map((each) => each.lists.hostRemovals)]);
+    const usable = ({ lists }: Known) =>
+      Object.fromEntries(Object.entries(lists.hostRemovals ?? {}).filter(([, n]) => (n ?? 0) <= MOST_HEARD));
+    this.heard = joinRemovals([this.heard, ...known.map(usable)]);
     await this.takeRemovals(known);
     const removals = this.stored.removals ?? {};
     const current = (each: T, name: "approvedHosts" | "allowedHosts") =>
@@ -753,8 +755,7 @@ export class AccountHosts {
     if (!session) throw new Error(t("That computer sent no session."));
     const { trusted, books, allowed = [], removals } = this.stored;
     // Above every count heard, or a computer that knows of a removal would undo this (0115).
-    const heard = removalsOf(this.heard, hostId);
-    const known = heard <= MOST_HEARD ? joinRemovals([removals, { [hostId]: heard }]) : removals;
+    const known = joinRemovals([removals, { [hostId]: removalsOf(this.heard, hostId) }]);
     const back = how ? addedBack(known, hostId) : {};
     this.stored = {
       ...this.stored,

@@ -577,11 +577,12 @@ test("typing a removed computer's code brings it back when no code was ever type
   expect(accounts.trusts("lost")).toBe(true);
   expect(of(known, "lost").union.hostRemovals).toEqual({ lost: 2 });
 
-  // A count too high to follow is left alone.
-  await accounts.absorb([{ id: "fake", lists: { ...none, hostRemovals: { other: 0xffffffff } } }]);
+  // A count too high to follow is left alone, and doesn't hide another computer's.
+  const real = { id: "a", lists: { ...a.lists, hostRemovals: { lost: 2, other: 1 } } };
+  await accounts.absorb([real, { id: "fake", lists: { ...none, hostRemovals: { other: 0xffffffff } } }]);
   net.answers["other"] = () => session;
   await accounts.setup("other", { routes: [] }, "123456");
-  expect(accounts.trusts("other")).toBe(true);
+  expect(of(await accounts.absorb([real]), "a").union.hostRemovals).toEqual({ lost: 2, other: 2 });
 });
 
 test("a computer paired on the LAN gives lists to every computer, and isn't named as a host", async () => {

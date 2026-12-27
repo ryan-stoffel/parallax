@@ -90,6 +90,8 @@ A computer can use your other computers, and your account lists it as one of the
 
 If the lost computer isn't in **Devices with access**, open its menu in **Settings > Computers** and choose **Remove…** instead of steps 1 and 2.
 
+If you paired your phone with the lost computer on your local network, open that computer in the phone app and choose **Remove from this phone** too.
+
 A removed computer stays off your account until you [set it up again](/docs/computers/connect) with its code. An older version of Parallax on one of your other computers learns of the removal only from an updated app that connects to it, so keep them all up to date.
 
 If your system can lock or erase a lost device from afar, do that as well. None of these steps deletes what's on the lost computer.
