@@ -215,6 +215,10 @@ article > .contents {
   margin-top: 0.5rem;
 }
 
+.prose li > p:first-child {
+  margin-top: 0;
+}
+
 .prose li > :is(p, .code, .callout, table):not(:first-child) {
   margin-top: 0.8rem;
 }
@@ -230,6 +234,12 @@ article > .contents {
 
 .prose .one {
   white-space: nowrap;
+}
+
+@media (max-width: 350px) {
+  .prose .one {
+    white-space: normal;
+  }
 }
 
 /* Code */
@@ -267,6 +277,27 @@ article > .contents {
   font: 0.875rem/1.65 var(--mono);
   overflow-wrap: normal;
   tab-size: 2;
+}
+
+/* Cut at the edge, a command can look like a shorter one that also works. */
+@media (max-width: 600px) {
+  .prose .code :is(.sh, .powershell) {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .prose .code:has(.copy) pre:has(.sh, .powershell) {
+    margin-right: 0;
+    border-radius: inherit;
+  }
+
+  /* The lines go around the copy button. */
+  .prose .code:has(.copy) pre:has(.sh, .powershell)::before {
+    float: right;
+    width: 4.6rem;
+    height: 2.2rem;
+    content: "";
+  }
 }
 
 .t-c { color: #838a9f; }
