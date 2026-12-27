@@ -1,12 +1,13 @@
-// Writes what public/ has that nobody types: the scripts from src/, and in each page the parts all pages
-// share (parts.mjs). The scripts are site.js, which every page runs, read.js, for the long pages, home.js,
-// which decides whether the home page draws, and stage.js, which holds three.js and the scenes.
-// `node build.mjs` writes them, and the tests build them again to catch one that is out of date. esbuild
-// is the one wrangler brings.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+// Writes what public/ has that nobody types: the scripts from src/, the documentation from docs/, and in
+// each other page the parts all pages share (parts.mjs). The scripts are site.js, which every page runs,
+// read.js, for the long pages, home.js, which decides whether the home page draws, docs.js, which has the
+// docs' search, and stage.js, which holds three.js and the scenes. `node build.mjs` writes them, and the
+// tests build them again to catch one that is out of date. esbuild is the one wrangler brings.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { docs } from "./docs-build/docs.mjs";
 import { footer, head, header } from "./parts.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -47,6 +48,9 @@ const contents = (html) => `<nav class="contents" aria-label="On this page">
           </details>
         </nav>`;
 
+/** Lets the docs be short of whole sections while they are being written (PLX-1948). Then take it out. */
+export const draft = true;
+
 /** A page of public/ with the parts nobody types put in it. Every page has the first three. */
 function whole(name) {
   const path = name === "index.html" ? "/" : name === "404.html" ? undefined : `/${name.slice(0, -5)}`;
@@ -64,7 +68,7 @@ function whole(name) {
 
 /** What each file in public/ should hold. */
 export async function bundle() {
-  const out = {};
+  const out = docs(undefined, { draft });
   for (const name of readdirSync(join(here, "public"))) if (name.endsWith(".html") && name !== "docs.html") out[name] = whole(name);
   for (const name of ["site", "read", "home", "docs", "stage"]) {
     const { outputFiles } = await build({
@@ -85,8 +89,20 @@ export async function bundle() {
   return out;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url))
-  for (const [name, text] of Object.entries(await bundle())) {
-    writeFileSync(join(here, "public", name), text);
-    console.log(`${name}: ${Math.round(text.length / 1024)} KB`);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let out;
+  try {
+    out = await bundle();
+  } catch (error) {
+    if (!error.problems) throw error;
+    console.error(error.message);
+    process.exit(1);
   }
+  const old = join(here, "public/docs"); // it may have pages whose text is gone
+  if (existsSync(old)) rmSync(old, { recursive: true });
+  for (const [name, text] of Object.entries(out)) {
+    mkdirSync(dirname(join(here, "public", name)), { recursive: true });
+    writeFileSync(join(here, "public", name), text);
+    if (!/^docs\/.*html$/.test(name)) console.log(`${name}: ${Math.round(text.length / 1024)} KB`);
+  }
+}

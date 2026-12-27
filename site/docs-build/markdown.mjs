@@ -13,6 +13,9 @@ export const words = (html) =>
 /** A heading's address: lowercase, with hyphens for spaces and no other punctuation. */
 export const anchor = (text) => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
 
+/** Where a link may go: a path or a heading on this site, an https page, or an email address. */
+const PLACE = /^(?:\/(?![/\\])[\w./~-]*(?:#[\p{L}\p{N}_-]+)?|#[\p{L}\p{N}_-]+|https:\/\/[^\s\\@]+|mailto:[^\s\\?]+)$/u;
+
 export class Refused extends Error {}
 
 // ---- Code ---------------------------------------------------------------------------------------
@@ -65,6 +68,7 @@ function inline(text, page, line) {
         if (end > 0) i = end + ticks.length - 1;
       } else if (text.startsWith(mark, i) && i > from && !/\s/.test(text[i - 1])) {
         if (mark === "*" && text[i + 1] === "*") i++;
+        else if (mark === "**" && text[i + 2] === "*") continue; // the first of three closes what is inside
         else if (mark !== "_" || !/[\p{L}\p{N}]/u.test(text[i + 1] ?? "")) return i;
       }
     }
@@ -101,6 +105,7 @@ function inline(text, page, line) {
       if (link) {
         const [whole, label, to] = link;
         if (!label.trim()) refuse("a link with no text");
+        if (!PLACE.test(to) || /(^|\/)\.\.?(\/|#|$)/.test(to.replace(/^https:.*/, ""))) refuse(`${to} is neither a path on this site, a heading, nor https`);
         page.links.push({ to, line });
         out += `<a href="${escape(to)}">${inline(label, page, line)}</a>`;
         i += whole.length;
@@ -110,7 +115,11 @@ function inline(text, page, line) {
         i++;
       }
     } else if (/^&(#\d+|#x[\da-f]+|\w+);/i.test(rest)) refuse(`write the character itself, not ${rest.match(/^&[^;]*;/)[0]}`);
-    else if ((c === "*" || c === "_") && !(c === "_" && /[\p{L}\p{N}]$/u.test(text.slice(0, i)))) {
+    else if (rest.startsWith("__")) {
+      const [run] = rest.match(/^_+/); // part of a name, such as __init__.py
+      out += run;
+      i += run.length;
+    } else if ((c === "*" || c === "_") && !(c === "_" && /[\p{L}\p{N}]$/u.test(text.slice(0, i)))) {
       const mark = rest.startsWith("**") ? "**" : c;
       const from = i + mark.length;
       const end = /\s/.test(text[from] ?? " ") ? -1 : closing(mark, from);

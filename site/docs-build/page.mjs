@@ -69,6 +69,7 @@ export function layout({ page, groups, before, after }) {
     <div class="frame">
       <nav class="pages" id="pages" aria-label="Documentation" popover>
         <button class="key-button seek" type="button" data-search hidden>${GLASS}<span>Search the docs</span><kbd>/</kbd></button>
+        <button class="key-button away" type="button" popovertarget="pages" popovertargetaction="hide">Close</button>
         <p class="up"><a href="/docs">Docs home</a></p>${tree(groups, page)}
       </nav>
 

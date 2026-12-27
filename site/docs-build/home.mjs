@@ -4,23 +4,27 @@ import { escape } from "./markdown.mjs";
 import { shell, short } from "./page.mjs";
 
 /** The way to a first thread. Each step's words are checked against the app and the README. */
-const STEPS = [
+export const STEPS = [
   ["Install the app", "On a Mac with Apple silicon, Windows, or Linux. It updates itself after that.", ["Install Parallax", "/docs/start/install"]],
-  ["Sign in to an agent", "On its first launch the app looks for coding agents on your computer, and installs or signs in to the ones you pick.", ["All providers", "/docs/providers"]],
-  ["Pick a repository", "Press New thread, then choose a folder with a git repository in it.", ["Projects and repositories", "/docs/start/first-thread"]],
-  ["Say what you want", "The agent works in a new worktree, so your own checkout stays as it is. Read its diff when it's done.", ["Threads", "/docs/threads"]],
+  ["Sign in to an agent", "On its first launch the app looks for coding agents on your computer, and installs or signs in to the ones you pick.", ["Sign in to a provider", "/docs/start/sign-in"]],
+  ["Add a repository", "One on your computer, one from GitHub, or a new one. Choose Add repository in the sidebar.", ["Your first thread", "/docs/start/first-thread"]],
+  ["Say what you want", "The agent works in a new worktree, so your own checkout stays as it is. Read its diff when it's done.", ["New threads", "/docs/threads/new-threads"]],
 ];
 
-/** Things people come to do, each with the page that says how. */
-const TASKS = [
-  ["Approve a command from my phone", "/docs/phone-and-browser"],
-  ["Run threads on a Linux server", "/docs/computers"],
+/** Things people come to do, each with the page that says how. They stand in two columns, so an even number. */
+export const TASKS = [
+  ["Sign in to Claude Code, Codex, or another agent", "/docs/start/sign-in"],
+  ["Use several accounts with one provider", "/docs/providers/accounts"],
+  ["Run threads on a server", "/docs/computers/connect#in-a-terminal"],
+  ["Fix a computer that won't connect", "/docs/help/connect"],
+  ["Approve a command from my phone", "/docs/phone-and-browser/phone"],
   ["Hand a big job to several agents", "/docs/orchestrators/start"],
-  ["Undo what a turn changed", "/docs/threads"],
-  ["Start an agent on a schedule", "/docs/automation"],
-  ["Use an API key instead of a subscription", "/docs/providers"],
-  ["Merge a pull request from the app", "/docs/git"],
-  ["Find out why a computer won't connect", "/docs/help"],
+  ["Run a prompt on a schedule", "/docs/automation/schedules"],
+  ["Undo what a turn changed", "/docs/threads/checkpoints#go-back-to-before-a-turn"],
+  ["Merge a pull request from the app", "/docs/git/pull-requests"],
+  ["Use an API key", "/docs/providers/api-keys"],
+  ["Turn off usage events", "/docs/security/usage-events"],
+  ["Uninstall Parallax", "/docs/start/uninstall"],
 ];
 
 export function home({ groups, pages, has }) {
@@ -55,7 +59,7 @@ export function home({ groups, pages, has }) {
         </div>
         <div class="field" id="field" hidden></div>
         <div class="deck" id="deck" aria-hidden="true">
-          <picture><source media="(max-width: 760px)" srcset="/art/deck-slim.webp"><img class="still" src="/art/deck.webp" alt="" width="1600" height="620"></picture>
+          <picture><source media="(max-width: 760px)" srcset="/art/deck-slim.webp"><img class="still" src="/art/deck.webp" alt="" width="1600" height="668"></picture>
         </div>
       </section>
 

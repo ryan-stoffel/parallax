@@ -27,8 +27,18 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.key-button[hidden] {
+.key-button[hidden],
+.look .field[hidden] {
   display: none;
+}
+
+/* Room is kept for what needs the script until it runs, and none where it can't. */
+@media (scripting: enabled) {
+  .key-button[data-search][hidden],
+  .look .field[hidden] {
+    display: flex;
+    visibility: hidden;
+  }
 }
 
 .key-button .i {
@@ -660,7 +670,8 @@ article {
 }
 
 .here,
-.bar {
+.bar,
+.away {
   display: none;
 }
 
@@ -915,10 +926,6 @@ article {
   transition: box-shadow 0.25s;
 }
 
-.look .field[hidden] {
-  display: none;
-}
-
 .look .field:focus-within {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.95) inset, 0 0 0 2px #7f9dff, 0 12px 70px rgba(43, 92, 255, 0.5);
 }
@@ -942,11 +949,13 @@ article {
   margin-top: 0.75rem;
 }
 
+/* As far past the box as src/deck.js draws. */
 .deck .still {
   position: absolute;
-  inset: 0;
+  top: -22%;
+  left: 0;
   width: 100%;
-  height: 100%;
+  height: 144%;
   object-fit: contain;
 }
 
@@ -1264,6 +1273,15 @@ html:not(.live) .deck .key {
     background: rgba(0, 1, 6, 0.7);
   }
 
+  .pages .seek {
+    display: none;
+  }
+
+  .away {
+    display: flex;
+    margin: 0 0.25rem 0.75rem auto;
+  }
+
   .pages a,
   .pages summary {
     padding-block: 0.55rem;
@@ -1346,17 +1364,21 @@ html:not(.live) .deck .key {
   }
 
   .prose .wide td + td {
-    position: relative;
+    display: flow-root;
     margin-top: 0.4rem;
     padding-left: 7rem;
   }
 
   .prose .wide td + td::before {
-    position: absolute;
-    left: 0;
+    float: left;
     width: 6.25rem;
+    margin-left: -7rem;
     color: var(--dim);
     content: attr(data-label);
+  }
+
+  .prose .wide td:empty {
+    display: none;
   }
 
   .tasks ul,

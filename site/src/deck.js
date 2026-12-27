@@ -124,7 +124,7 @@ export const deck = {
       root.add(key.object);
       if (!name) return key;
       this.keys.set(name, key);
-      const shine = light(back ? 0xffa284 : 0xa9c3ff, 2.7);
+      const shine = light(back ? 0xff5a22 : 0x3f6dff, 1.5); // in color, not burnt out to white
       const stem = make(stretch(models.stem, (wide - 1) / 2), { tray: surface.void, glow: shine });
       stem.position.set(x, y, -0.02);
       root.add(stem);

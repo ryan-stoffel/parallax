@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { home } from "./home.mjs";
 import { parse } from "./markdown.mjs";
 import { layout } from "./page.mjs";
+import { FILES } from "../worker/download.js";
 
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -61,6 +62,7 @@ function read(root, problems, draft) {
       return json;
     });
     if (!about) return [];
+    if (about.pages[0] !== "index") problems.push(`${name}/section.json: index goes first, since /docs/${name} is the section's address`);
     about.pages.forEach((slug, i) => {
       if (about.pages.indexOf(slug) !== i) problems.push(`${name}/section.json: lists ${slug} twice`);
       if (!files.includes(`${slug}.md`)) problems.push(`${name}/section.json: lists ${slug}, and there is no ${slug}.md`);
@@ -83,15 +85,12 @@ function read(root, problems, draft) {
 function wrong(to, from, pages) {
   if (/^(https:\/\/|mailto:)/.test(to)) return undefined;
   const [path, hash] = to.split("#");
-  if (path && !path.startsWith("/")) return "is neither a path on this site nor https";
   const address = path || from;
   let anchors = pages.get(address);
   if (!anchors && !/^\/docs(\/|$)/.test(address)) {
-    if (address === "/" || address === "/download") anchors = new Set();
-    for (const file of [address, `${address}.html`]) {
-      const own = join(site, "public", file);
-      if (address !== "/" && !anchors && existsSync(own)) anchors = new Set([...(file.endsWith(".html") ? readFileSync(own, "utf8") : "").matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id));
-    }
+    const file = join(site, "public", address === "/" ? "index.html" : /\.\w+$/.test(address) ? address : `${address}.html`);
+    if (!address.endsWith(".html") && existsSync(file)) anchors = new Set([...readFileSync(file, "utf8").matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id));
+    else if (Object.keys(FILES).some((system) => address === `/download/${system}`)) anchors = new Set();
   }
   if (!anchors) return "goes to a page that isn't there";
   if (hash === undefined || anchors.has(hash)) return undefined;
@@ -107,15 +106,17 @@ const index = (pages) =>
 
 /**
  * Every file the docs are served from, by its path in public/. `root` holds the sections. Throws
- * Broken, with all that is wrong. A `draft` leaves out links to pages in sections that aren't there.
+ * Broken, with all that is wrong. A `draft` may be short of whole sections: links into those are let
+ * through, and the home page leaves its own out.
  */
 export function docs(root = join(site, "docs"), { draft = false } = {}) {
   const problems = [];
   const sections = read(root, problems, draft);
   const pages = sections.flatMap((section) => section.pages);
+  if (draft && !pages.length && !problems.length) return {};
   const anchors = new Map(pages.map(({ url, headings }) => [url, new Set(headings.map(({ id }) => id))]));
   anchors.set("/docs", new Set());
-  const missing = (to) => draft && ORDER.some((name) => !sections.some((section) => section.name === name) && (to.split("#")[0] + "/").startsWith(`/docs/${name}/`));
+  const missing = (to) => draft && ORDER.some((name) => !existsSync(join(root, name)) && `${to.split("#")[0]}/`.startsWith(`/docs/${name}/`));
   for (const { file, url, links } of pages)
     for (const { to, line } of links) {
       const why = wrong(to, url, anchors);
@@ -123,7 +124,7 @@ export function docs(root = join(site, "docs"), { draft = false } = {}) {
     }
   const groups = GROUPS.map(({ title, sections: names }) => ({ title, sections: names.flatMap((name) => sections.filter((section) => section.name === name)) })).filter((group) => group.sections.length);
   const out = {};
-  out["docs.html"] = home({ groups, pages, has: (to) => !draft || anchors.has(to.split("#")[0]) });
+  out["docs.html"] = home({ groups, pages, has: (to) => !missing(to) });
   pages.forEach((page, i) => (out[`${page.url.slice(1)}.html`] = layout({ page, groups, before: pages[i - 1], after: pages[i + 1] })));
   out["docs/search.json"] = index(pages);
   // The home page's own links, and what the layout adds.

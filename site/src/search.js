@@ -14,6 +14,9 @@ export function close(a, b) {
   return x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
 }
 
+/** Whether some start of `word` is one letter from `typed`, as "approvals" is for "aprov". The first letter must be right. */
+const near = (word, typed) => word[0] === typed[0] && [0, 1, -1].some((more) => close(word.slice(0, typed.length + more), typed));
+
 /** How much a word counts for, by where it stands. */
 const WORTH = { title: 14, heading: 9, page: 3, section: 2, text: 1 };
 
@@ -56,11 +59,14 @@ export class Search {
     return out;
   }
 
-  /** What each part scores for one typed word. A word that starts none is taken for one a letter away. */
+  /** What each part scores for one typed word. One that no word starts with is taken for a slip of a letter. */
   scores(typed) {
     let words = this.starting(typed);
     let share = 1;
-    if (!words.length && typed.length > 3) [words, share] = [this.sorted.filter((word) => close(word, typed)), 0.5];
+    if (!words.length && typed.length > 3) {
+      words = this.sorted.filter((word) => close(word, typed) || near(word, typed));
+      share = 0.5;
+    }
     const out = new Map();
     for (const word of words) {
       const fit = share * (word === typed ? 1 : 0.35 + (0.4 * typed.length) / word.length);
@@ -88,10 +94,11 @@ export class Search {
       hits.push({ ...this.parts[part], part, score });
     }
     hits.sort((a, b) => b.score - a.score || a.part - b.part);
+    const total = hits.length;
     const seen = new Map();
     hits = hits.filter(({ page }) => seen.set(page, (seen.get(page) ?? 0) + 1).get(page) <= 3);
     const words = new Set(each.flatMap((found) => found.words));
-    return { hits: hits.slice(0, most).map((hit) => ({ ...hit, cut: cut(hit.text, words, typed) })), total: hits.length };
+    return { hits: hits.slice(0, most).map((hit) => ({ ...hit, cut: cut(hit.text, words, typed) })), total };
   }
 
   /**
