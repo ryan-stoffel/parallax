@@ -609,6 +609,31 @@ button.pill {
   }
 }
 
+/* The narrowest phones, where counts of four digits would push the menu off the screen. */
+@media (max-width: 350px) {
+  .top {
+    column-gap: 0.5rem;
+  }
+
+  .pill.github > span {
+    gap: 0.4rem;
+    padding-left: 0.6rem;
+  }
+
+  .tally {
+    gap: 0.45rem;
+    padding: 0 0.45rem;
+  }
+
+  .tally > span {
+    gap: 0.25rem;
+  }
+
+  .flap {
+    min-width: 0.94em;
+  }
+}
+
 @keyframes unfold {
   from {
     opacity: 0;

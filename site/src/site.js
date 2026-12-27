@@ -50,26 +50,48 @@ function show(button, counts) {
   }
 }
 
+/** How long to wait after each ask before the next, in milliseconds: a minute, then twice as long each time. */
+export const waits = (asks) => Math.min(2 ** (asks - 1), 10) * 60_000;
+/** Someone who comes back to a tab gets new counts when its last are this old. */
+const OLD = 120_000;
+
 function follow(button) {
-  let asked = -Infinity;
+  let asks = 0;
+  let asked, timer;
   const ask = async () => {
-    if (document.hidden || performance.now() - asked < EVERY - 1000) return;
-    asked = performance.now();
+    clearTimeout(timer);
+    // The first may be the browser's own copy, from the page before. The others are for something newer.
+    const cache = asks++ ? "no-cache" : "default";
+    asked = Date.now();
+    timer = setTimeout(look, waits(asks));
     try {
-      const reply = await fetch("/counts");
+      const reply = await fetch("/counts", { cache });
       if (reply.status === 200) show(button, await reply.json());
     } catch {
-      // The numbers that are there stay, and the next minute asks again.
+      // The numbers that are there stay, and it asks again later.
     }
   };
-  ask();
-  setInterval(ask, EVERY);
-  document.addEventListener("visibilitychange", ask);
+  // Nobody sees a hidden page, so it doesn't ask. When it's shown again it asks if that's due.
+  const look = () => {
+    if (document.hidden) return;
+    const age = Date.now() - asked;
+    if (!asks || age >= OLD || age >= waits(asks)) return ask();
+    clearTimeout(timer);
+    timer = setTimeout(look, waits(asks) - age);
+  };
+  look();
+  document.addEventListener("visibilitychange", look);
 }
 
 if (globalThis.document) {
   const button = $(".github");
   if (button) follow(button);
-  // The menu is for a narrow screen. One that is turned or widened while it's open shows its links itself.
-  matchMedia("(max-width: 640px)").addEventListener("change", () => $("#menu:popover-open")?.hidePopover());
+  const menu = $("#menu");
+  const shut = () => menu.matches(":popover-open") && menu.hidePopover();
+  if (menu?.hidePopover) {
+    // The menu is for a narrow screen. One that is turned or widened while it's open shows its links itself.
+    matchMedia("(max-width: 640px)").addEventListener("change", shut);
+    // Tab leads out of it to the page behind. Its own button is still part of it.
+    document.addEventListener("focusin", ({ target }) => menu.contains(target) || target.matches(".menu") || shut());
+  }
 }

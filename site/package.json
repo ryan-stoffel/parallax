@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev --env staging",
     "build": "node build.mjs",
-    "test": "node --test test/pages.test.mjs test/download.test.mjs test/counts.test.mjs",
+    "test": "node --test test/pages.test.mjs test/download.test.mjs test/counts.test.mjs test/worker.test.mjs",
     "deploy:staging": "node scripts/deploy-staging.mjs"
   },
   "devDependencies": {

@@ -56,7 +56,7 @@ test("the scripts collect, store, and send nothing, as the privacy policy says",
       name,
     );
     // They ask for files by a path on this site, and send nothing with it.
-    for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^(`\/models\/[^,]*`|"\/counts")$/, `${name} fetches ${asked}`);
+    for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^(`\/models\/[^,]*`|"\/counts", \{ cache \})$/, `${name} fetches ${asked}`);
     for (const [, path] of code.matchAll(/["'`](\/[a-z][^"'`]*)["'`]/g)) if (!path.includes("${")) assert.ok(served(path), `${name} loads ${path}`);
   }
 });
@@ -216,6 +216,20 @@ test("the GitHub button's numbers are short to see and whole to hear, and never 
   for (const [count, text] of Object.entries(shown)) assert.equal(short(Number(count)), text);
   assert.equal(said({ stars: 4, forks: 1 }), "4 stars, 1 fork");
   assert.equal(said({ stars: 1, forks: 12_345 }), "1 star, 12,345 forks");
+});
+
+test("an open page asks for the counts less and less often", async () => {
+  const { waits } = await import("../src/site.js");
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 200].map((asks) => waits(asks) / 60_000), [1, 2, 4, 8, 10, 10, 10]);
+  let day = 0;
+  for (let time = 0; time < 86_400_000; time += waits(day)) day++;
+  assert.equal(day, 147, "from one visible all day");
+});
+
+test("the licenses cover the font, and are the same in both places", () => {
+  const [text, page] = [read("licenses.txt"), read("licenses.html")];
+  assert.ok(text.includes(read("OFL.txt").trim()), "the font's license is there whole");
+  for (const name of ["three.js", "react-3d-mockups", "Sora", "LobeHub", "Simple Icons", "Inter", "Codicons", "Natural Earth"]) assert.ok(text.includes(name) && page.includes(name), name);
 });
 
 test("stylesheets load only files the site serves", () => {

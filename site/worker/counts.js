@@ -13,16 +13,18 @@ const NAME = { "User-Agent": "parallax.codes" }; // the API answers nobody who g
 const FRESH = 120; // seconds the counts are kept before GitHub is asked again
 const AGAIN = 60; // and after GitHub gave none
 const REFUSED = 1800; // how long the API is left alone after it refuses
-const SOON = 800; // milliseconds a visitor waits for GitHub when there are last counts to show meanwhile
 const LAST = 604_800; // how long the last counts stand in when GitHub gives none
-const BROWSER = 30; // and how long a browser may reuse them from one page to the next
+const API_TIME = 2500; // milliseconds the API has to answer
+const TIME = 6000; // and the API and the page together
+const SOON = 800; // how long a visitor waits when there are last counts to show meanwhile
+const LOOK = 25; // and how often they look
 
 const good = (count) => Number.isSafeInteger(count) && count >= 0;
 /** The counts as they are sent, or nothing if they aren't two whole numbers. */
 const written = (stars, forks) => (good(stars) && good(forks) ? JSON.stringify({ stars, forks }) : undefined);
 
 async function fromApi(get, all) {
-  const reply = await get(API, { headers: { ...NAME, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }, signal: AbortSignal.any([all, AbortSignal.timeout(2500)]) });
+  const reply = await get(API, { headers: { ...NAME, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }, signal: AbortSignal.any([all, AbortSignal.timeout(API_TIME)]) });
   if (!reply.ok) return undefined;
   const { stargazers_count: stars, forks_count: forks } = await reply.json();
   return written(stars, forks);
@@ -37,36 +39,56 @@ async function fromPage(get, all) {
 
 const quiet = (asked) => asked.catch(() => undefined);
 
-/** The counts as JSON, or an empty string when none are known. */
-async function counts(world) {
-  const { cache, wait } = world;
-  const key = "https://parallax.codes/counts";
-  const [last, refused] = [`${key}?last`, `${key}?refused`];
-  const kept = await cache.match(key);
-  if (kept) return kept.text();
-  const before = (await (await cache.match(last))?.text()) ?? "";
-  const asked = ask(world, { key, last, refused, before });
-  if (!before) return asked;
-  wait(asked); // GitHub's answer is kept for the next one who asks, even when it's too late for this one
-  let timer;
-  const late = new Promise((done) => (timer = setTimeout(done, SOON, before)));
-  return Promise.race([asked, late]).finally(() => clearTimeout(timer));
-}
+const later = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** Asks GitHub, keeps what it says, and gives that, or `before` when it says nothing. */
-async function ask({ get, cache, wait }, { key, last, refused, before }) {
-  const keep = (at, text, seconds) => wait(cache.put(at, new Response(text, { headers: { "Cache-Control": `max-age=${seconds}` } })));
-  const all = AbortSignal.timeout(6000);
+/** What a data center keeps, in Cloudflare's cache: `fresh` and `last` counts, and the notes `refused` and `tried`. */
+const store = (cache) => {
+  const at = (name) => `https://parallax.codes/counts?${name}`;
+  return {
+    read: async (name) => (await cache.match(at(name)))?.text(),
+    keep: (name, text, seconds) => cache.put(at(name), new Response(text, { headers: { "Cache-Control": `max-age=${seconds}` } })),
+  };
+};
+
+/** Asks GitHub and keeps what it says. Only an answer touches the counts, so a failure, however late, replaces none. */
+async function ask({ get, cache, now, shared }) {
+  const { read, keep } = store(cache);
+  if ((await read("tried")) !== undefined) return;
+  // While this asks, the data center's other copies of the script give the last counts too.
+  if (await read("last")) await keep("tried", "", TIME / 1000);
+  const all = AbortSignal.timeout(TIME);
   let found;
-  if (!(await cache.match(refused))) {
+  if ((await read("refused")) === undefined) {
     found = await quiet(fromApi(get, all));
-    if (!found) keep(refused, "", REFUSED);
+    if (!found) await keep("refused", "", REFUSED);
   }
   found ??= await quiet(fromPage(get, all));
-  const text = found ?? before;
-  keep(key, text, found ? FRESH : AGAIN);
-  if (found) keep(last, found, LAST);
-  return text;
+  if (!found) return keep("tried", "", AGAIN);
+  Object.assign(shared, { text: found, until: now() + FRESH * 1000 });
+  await Promise.all([keep("last", found, LAST), keep("fresh", found, FRESH)]);
+}
+
+/** The counts as JSON, or an empty string when none are known.
+ *
+ *  Requests that come at once share one question to GitHub, through `shared`, which lives as long as this
+ *  copy of the script. Only plain values go in it. In a Worker a promise belongs to the request that made
+ *  it, and is never settled if that request is cut off, so nobody waits for another's: each looks at the
+ *  values on a timer of its own, and a question that never ends stops counting after a while. */
+async function counts(world) {
+  const { cache, now, shared, wait } = world;
+  const { read } = store(cache);
+  const known = () => (shared.until > now() ? shared.text : undefined);
+  const fresh = known() ?? (await read("fresh"));
+  if (fresh) return fresh;
+  const last = await read("last");
+  // From here to the claim nothing is awaited, so only one request makes it.
+  if (!known() && !(shared.asking > now())) {
+    const mine = (shared.asking = now() + TIME + 1000);
+    const over = () => shared.asking === mine && (shared.asking = 0);
+    wait(ask(world).then(over, over));
+  }
+  for (let left = last ? SOON : TIME; !known() && shared.asking > now() && left > 0; left -= LOOK) await later(LOOK);
+  return known() ?? (await read("last")) ?? shared.text ?? "";
 }
 
 /** Answers /counts: `{"stars":4,"forks":1}`, or 204 with nothing when no counts are known. */
@@ -77,7 +99,7 @@ export async function answerCounts({ method }, world) {
     status: text ? 200 : 204,
     headers: {
       ...(text && { "Content-Type": "application/json" }),
-      "Cache-Control": text ? `max-age=${BROWSER}` : "no-store",
+      "Cache-Control": text ? `max-age=${FRESH}` : `max-age=${AGAIN}`,
       "Content-Security-Policy": "default-src 'none'",
       "Cross-Origin-Resource-Policy": "same-origin",
       "Referrer-Policy": "no-referrer",

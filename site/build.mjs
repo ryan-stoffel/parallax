@@ -1,7 +1,8 @@
 // Writes what public/ has that nobody types: the scripts from src/, and in each page the parts all pages
-// share (parts.mjs). The scripts are site.js, which every page runs, read.js, for the long pages, home.js, which decides whether the
-// home page draws, and stage.js, which holds three.js and the scenes. `node build.mjs` writes them, and
-// the tests build them again to catch one that is out of date. esbuild is the one wrangler brings.
+// share (parts.mjs). The scripts are site.js, which every page runs, read.js, for the long pages, home.js,
+// which decides whether the home page draws, and stage.js, which holds three.js and the scenes.
+// `node build.mjs` writes them, and the tests build them again to catch one that is out of date. esbuild
+// is the one wrangler brings.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -17,6 +18,8 @@ const notice = (path) => readFileSync(join(here, path), "utf8").trim();
 const NOTICES = [
   ["three.js", "Draws the models. MIT license.", notice("node_modules/three/LICENSE")],
   ["The laptop's model", "Dimensions from react-3d-mockups, MIT, Copyright (c) 2026 Ye Joo Park.", notice("art/machines/LICENSE.react-3d-mockups")],
+  ["Sora", "The font of the Parallax name and of the letters on the keys. Copyright 2019 The Sora Project Authors (https://github.com/sora-xor/sora-font), under the SIL Open Font License 1.1.", notice("public/OFL.txt")],
+  ["Product logos", "The Claude, OpenAI, Cursor, and GitHub logos are drawings from LobeHub's icon set (https://github.com/lobehub/lobe-icons), MIT license. Apple's is from Simple Icons (https://simpleicons.org), in the public domain under CC0 1.0. OpenCode's, Grok's, and Ollama's are from their brand kits. Every logo is a trademark of its owner.", notice("art/LICENSE.lobe-icons")],
   ["The letters on the laptop's keys", "Drawn from Inter, Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter), under the SIL Open Font License 1.1 (https://openfontlicense.org)."],
   ["Tux, the Linux penguin", "By Larry Ewing (lewing@isc.tamu.edu), made with The GIMP. The one-color drawing of it is from Codicons, Copyright (c) Microsoft Corporation, under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/). It was changed: the font's outline was turned into an SVG path, and resized."],
   ["The globe's land", "Made with Natural Earth (https://www.naturalearthdata.com), which is in the public domain."],
@@ -31,7 +34,7 @@ const linked = (text) =>
 const notices = NOTICES.map(([name, about, license]) => `<section class="panel">
           <h2>${escaped(name)}</h2>
           <p>${linked(about)}</p>${license ? `
-          <pre tabindex="0">${escaped(license.replace(/(\S)\n(?=\S)/g, "$1 "))}</pre>` : ""}
+          <pre tabindex="0">${escaped(license.replace(/([^\n]{50}[^-\n])\n(?=[^\s-])/g, "$1 "))}</pre>` : ""}
         </section>`).join("\n        ");
 
 /** A list of a page's own headings. It opens on a phone, and always shows beside the text on a wide screen. */
