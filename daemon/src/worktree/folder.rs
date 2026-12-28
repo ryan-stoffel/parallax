@@ -145,7 +145,8 @@ impl WorktreeManager {
         };
         // Diff from HEAD's entries rather than the user's index: a staged deletion may already
         // have been recreated in the working tree. They start as a copy of that index, so a file
-        // it knows is unchanged isn't read again.
+        // it knows is unchanged isn't read again. `-i` keeps an edited file that git was told to
+        // skip from failing the reset.
         let temp = tempfile::tempdir().map_err(|source| WorktreeError::Io {
             path: std::env::temp_dir(),
             source,
@@ -155,7 +156,7 @@ impl WorktreeManager {
         self.git_with_index(
             folder,
             &index,
-            &["read-tree", "--reset", base.trim()].map(str::to_owned),
+            &["read-tree", "--reset", "-i", base.trim()].map(str::to_owned),
         )
         .await?;
         let diff = self
