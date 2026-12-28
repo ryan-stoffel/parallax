@@ -67,6 +67,7 @@ import type {
   ImageId,
   JsonValue,
   PromptImage,
+  ThreadPrompt,
   ThreadRun,
   ModelRef,
   RemoteThreadRef,
@@ -174,6 +175,7 @@ import {
   type Subagent,
   type Work,
   seqOf,
+  type Gap,
 } from "./transcript";
 import { TurnChanges, TurnChangesContext, type TurnChangesTarget } from "./TurnChanges";
 import {
@@ -215,7 +217,10 @@ type Row =
       remoteThreads?: RemoteThreadRef[];
       models?: ModelRef[];
       turnId?: string;
-    };
+    }
+  | GapRow;
+/** What a jump on the rail skipped, which isn't loaded yet. */
+type GapRow = { kind: "gap"; key: string; gap: Gap };
 /**
  * What the list shows: a turn's activity is folded into one `Work` row, its plan apart. While a
  * turn goes, a `working` row under its prompt says how long it has gone, and a `musing` row, a
@@ -419,8 +424,11 @@ export function AgentChat({
     background,
     watching,
     runs,
-    older,
+    gaps,
     loadOlder,
+    loadGap,
+    prompts,
+    loadPrompt,
     cut,
     openedAt,
   } = useAgentRun(hostId, runId, opening, "small");
@@ -487,18 +495,23 @@ export function AgentChat({
   );
   const { run } = transcript;
   const items = useMemo(() => withAnswers(transcript.items, answers), [transcript.items, answers]);
+  // Those after the last gap. What an older turn left open or in progress isn't so now.
+  const recent = useMemo(() => {
+    const { after = 0, before = 0 } = gaps.at(-1) ?? {};
+    return after > 0 ? items.filter((i) => seqOf(i.key) >= before) : items;
+  }, [items, gaps]);
   const asked = useMemo(
     () =>
       queueOf(
-        [...waitingApprovals(items).map((approval) => ({ runId, approval })), ...(others ?? [])],
+        [...waitingApprovals(recent).map((approval) => ({ runId, approval })), ...(others ?? [])],
         answers,
       ),
-    [items, others, answers, runId],
+    [recent, others, answers, runId],
   );
-  const plan = useMemo(() => latestPlan(items), [items]);
-  const goal = useMemo(() => pursuedGoal(items), [items]);
+  const plan = useMemo(() => latestPlan(recent), [recent]);
+  const goal = useMemo(() => pursuedGoal(recent), [recent]);
   // The oldest secret the agent waits on (0063).
-  const secret = useMemo(() => waitingSecrets(items)[0], [items]);
+  const secret = useMemo(() => waitingSecrets(recent)[0], [recent]);
   const showImage = useCallback((id: ImageId) => loadImage(hostId, runId, id), [hostId, runId]);
 
   const sendText = async (
@@ -532,7 +545,14 @@ export function AgentChat({
     const shown = items.filter(
       (i) => !(i.kind === "notice" && i.turnId && cancelled.has(i.turnId)),
     );
-    const all = [...shown, ...pending];
+    const loaded: Row[] = [...shown];
+    // The oldest gap is above everything, where the list's top stands for it.
+    for (const gap of gaps.filter((g) => g.after > 0)) {
+      const at = loaded.findIndex((r) => r.kind !== "gap" && seqOf(r.key) >= gap.before);
+      const row: Row = { kind: "gap", key: `gap:${gap.id}`, gap };
+      loaded.splice(at < 0 ? loaded.length : at, 0, row);
+    }
+    const all = [...loaded, ...pending];
     // Before the transcript loads, only a run just started shows its prompt: an older one's
     // alone would show as all it holds.
     const listed: Row[] =
@@ -549,7 +569,7 @@ export function AgentChat({
     const { turnId } = editing.row;
     const at = turnId ? -1 : listed.findLastIndex((r) => r.kind === "user" || r.kind === "pending");
     return listed.filter((r, i) => i !== at && !(turnId && "turnId" in r && r.turnId === turnId));
-  }, [items, sent, prompt, going, run, queue, cancelled, editing]);
+  }, [items, gaps, sent, prompt, going, run, queue, cancelled, editing]);
   // The user's prompts, for the composer's Up: not Parallax's wake-ups or other threads' messages.
   const history = useMemo(
     () =>
@@ -1108,7 +1128,11 @@ export function AgentChat({
                       onResend={resend}
                       loadImage={showImage}
                       onCite={setCite}
-                      onNearTop={older ? loadOlder : undefined}
+                      gaps={gaps}
+                      onNearTop={gaps[0]?.after === 0 ? loadOlder : undefined}
+                      onNearGap={loadGap}
+                      prompts={gaps.length > 0 ? (prompts ?? "loading") : noPrompts}
+                      onReach={loadPrompt}
                       onScrolledUp={setAway}
                       docked={docked}
                       onEdit={
@@ -1295,7 +1319,11 @@ export function TranscriptView({
   stalled = false,
   onResend,
   loadImage,
+  gaps = noGaps,
   onNearTop,
+  onNearGap,
+  prompts: all = noPrompts,
+  onReach,
   end,
   copiedAt,
   turnDone = false,
@@ -1323,11 +1351,22 @@ export function TranscriptView({
   onResend?: (turnId: string, message: SentMessage) => void;
   /** Fetches a message's image by id, as a data URL. */
   loadImage?: (imageId: ImageId) => Promise<string | undefined>;
+  /** What isn't loaded, oldest first. `rows` has a row for each but the one above them all. */
+  gaps?: readonly Gap[];
   /**
    * Called while the top is near, to load older rows (PLX-490): `ahead` of the reader, or without
    * it once the top is within a screen of view.
    */
   onNearTop?: (ahead: boolean) => void;
+  /** Called in the same way near a `gap` row: `up` from below it, or down from above. */
+  onNearGap?: (gap: Gap, up: boolean, ahead: boolean) => void;
+  /**
+   * Every message the user sent, for the rail, whether or not it's in `rows` (PLX-1980).
+   * `"loading"` until that's known.
+   */
+  prompts?: readonly ThreadPrompt[] | "loading";
+  /** Loads a prompt that isn't in `rows`, which the rail went to. Resolves once it's done. */
+  onReach?: (prompt: Pick<ThreadPrompt, "seq" | "end">) => Promise<void>;
   /** Shown after the last row, such as a waiting run's resume card. */
   end?: ReactNode;
   /** In a fork, when its history copied from the original was logged: rows up to it show muted. */
@@ -1359,11 +1398,19 @@ export function TranscriptView({
   // The user scrolls the list up or down. Up stops following at once, before the scroll lands, so
   // an update in between can't pull the list back down.
   const scrolled = (up: boolean) => {
+    reaching.current = undefined;
+    wentTo.current = undefined;
     way.current = up ? "up" : "down";
     if (up) atBottom.current = false;
   };
   // Whether Scroll to end's smooth scroll is on its way down.
   const ending = useRef(false);
+  // The prompt the rail goes to once it's loaded, unless the user scrolls meanwhile, and the one
+  // whose bar shows that it's loading.
+  const reaching = useRef<number>(undefined);
+  // The row a prompt's mark or Find last went to, until the user scrolls from there.
+  const wentTo = useRef<string>(undefined);
+  const [reachingAt, setReachingAt] = useState<number>();
   // Which tool calls and thoughts are expanded, kept here since rows unmount off screen.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = useCallback(
@@ -1429,9 +1476,11 @@ export function TranscriptView({
       last?.kind === "end";
     if (stalled || !(pending || going)) return shown;
     if (pending || !busy) shown.splice(at + 1, 0, { kind: "musing", key: "musing" });
-    const prompt = shown.findLastIndex((r) => r.kind === "user" || r.kind === "pending");
-    const since = shown[prompt]?.kind === "user" ? (shown[prompt] as Item).at : undefined;
-    if (prompt >= 0) shown.splice(prompt + 1, 0, { kind: "working", key: "working", since });
+    const prompt = shown.findLast((r) => ["user", "pending", "gap"].includes(r.kind));
+    if (prompt && prompt.kind !== "gap") {
+      const since = prompt.kind === "user" ? prompt.at : undefined;
+      shown.splice(shown.indexOf(prompt) + 1, 0, { kind: "working", key: "working", since });
+    }
     return shown;
   }, [rows, going, stalled, streaming, toolCalls]);
   // The work the agent is doing now: the last row's, while a call in it runs.
@@ -1450,7 +1499,7 @@ export function TranscriptView({
     const byTurn = new Map<string | undefined, number>();
     let turn: string | undefined;
     view.forEach((row, i) => {
-      if (row.kind === "user" || row.kind === "pending")
+      if (row.kind === "user" || row.kind === "pending" || row.kind === "gap")
         turn = row.kind === "user" ? row.turnId : undefined;
       else if (row.kind === "assistant") byTurn.set(turn, i);
       // In the turn going now, work after it makes it commentary, which has no Fork or Copy, so
@@ -1460,6 +1509,8 @@ export function TranscriptView({
     return new Map([...byTurn].map(([id, i]) => [i, id]));
   }, [view, going, latest]);
 
+  // Where `place` last put a row, from the view's top.
+  const placedAt = useRef(0);
   const virtualizer = useVirtualizer({
     count: view.length,
     getScrollElement: () => scrollRef.current,
@@ -1467,12 +1518,18 @@ export function TranscriptView({
     overscan: 8,
     paddingStart: 16,
     paddingEnd: 24,
+    scrollPaddingStart: placedAt.current,
     getItemKey: (i) => view[i]!.key,
     // An older page put in above leaves the row at the top of the view where it is. The list
     // renders the rows around that row's new place in the same pass, so it never measures rows
     // at the old offset and moves the view by their error (PLX-545).
     anchorTo: "end",
   });
+  // Scrolls the row at `index` to `top`, where it stays as the rows above it are measured.
+  const place = (index: number, top = 0) => {
+    placedAt.current = virtualizer.options.scrollPaddingStart = top;
+    virtualizer.scrollToIndex(index, { align: "start" });
+  };
   const total = virtualizer.getTotalSize();
   // Whether it's scrolled up from the end, which offers Scroll to end.
   const [scrolledUp, setScrolledUp] = useState(false);
@@ -1482,20 +1539,29 @@ export function TranscriptView({
     return () => onScrolledUp?.(false);
   }, [away, onScrolledUp]);
   // The user's prompts, for the rail, and which one is being read.
-  const prompts = useMemo(() => promptsOf(view, sent), [view, sent]);
+  const prompts = useMemo(
+    () => withUnloaded(promptsOf(view, sent), all === "loading" ? noPrompts : all, gaps, view),
+    [view, sent, all, gaps],
+  );
   const [reading, setReading] = useState(-1);
-  // The prompt being read: the last one starting above the viewport's top third, so a prompt
-  // counts once its reply fills the view, and at the end, the latest.
+  // The prompt being read: the one the user went to, until they scroll. Otherwise the last one
+  // starting above the viewport's top third, so a prompt counts once its reply fills the view, and
+  // at the end, the latest.
   const follow = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const line = el.scrollTop + el.clientHeight / 3;
     const starts = virtualizer.measurementsCache;
-    const at = atBottom.current
-      ? prompts.length - 1
-      : prompts.findLastIndex((p) => (starts[p.index]?.start ?? Infinity) <= line);
-    setReading(Math.max(0, at));
-  }, [prompts, virtualizer]);
+    const passed = ({ index, gap }: Prompt) => {
+      if (index !== undefined) return (starts[index]?.start ?? Infinity) <= line;
+      return gap === undefined || (starts[gap]?.end ?? Infinity) <= line;
+    };
+    const went = prompts.findIndex(
+      ({ index }) => index !== undefined && view[index]?.key === wentTo.current,
+    );
+    const now = atBottom.current ? prompts.length - 1 : prompts.findLastIndex(passed);
+    setReading(went >= 0 ? went : Math.max(0, now));
+  }, [prompts, view, virtualizer]);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
@@ -1518,17 +1584,56 @@ export function TranscriptView({
     const timer = window.setTimeout(() => setSettled(true), settleMs);
     return () => window.clearTimeout(timer);
   }, [canPage]);
-  const loadNearTop = (el: HTMLElement) => {
-    const screens = atBottom.current ? screensAhead.atEnd : screensAhead.reading;
-    if (!canPage || !onNearTop || el.scrollTop >= el.clientHeight * screens) return;
+  // A gap in view that the reader scrolled up into, and where the rows under it are, from the
+  // view's top. The list keeps the gap's row in place as it fills, so these would move away.
+  const under = useRef<{ gap: Gap; rows: { key: string; top: number }[] }>(undefined);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const was = under.current;
+    if (!el || !was || atBottom.current) return;
+    if (view.some((r) => r.kind === "gap" && r.gap === was.gap)) return;
+    for (const { key, top } of was.rows) {
+      const at = view.findIndex((r) => r.key === key);
+      if (at >= 0) return place(at, top);
+    }
+  }, [view]);
+  // Loads into whatever isn't loaded nearest the view, before the reader gets there.
+  const loadNear = (el: HTMLElement) => {
+    // Not from where a jump is about to leave.
+    if (!canPage || reaching.current !== undefined) return;
+    const top = el.scrollTop;
+    const height = el.clientHeight;
     // While following the end, fill only a page that can't scroll until it settles. A jump to
     // the very top also counts, even if the bottom is still close enough to follow.
-    if (atBottom.current && el.scrollTop > 0 && !settled) return;
-    // Following the end of a short transcript isn't asking for more, however near the top is.
-    onNearTop(el.scrollTop >= el.clientHeight || (atBottom.current && el.scrollTop > 0));
+    if (atBottom.current && top > 0 && !settled) return;
+    under.current = undefined;
+    const went = wentTo.current ? view.findIndex((r) => r.key === wentTo.current) : -1;
+    const edges = view.flatMap((row, i) => {
+      const at = row.kind === "gap" && virtualizer.measurementsCache[i];
+      if (!at) return [];
+      // Which side of it the reader is on: the row they went to, or else by where it is in view.
+      const up = went >= 0 ? i < went : at.start < top + height / 3;
+      if (up && at.end > top) {
+        const rows = virtualizer.measurementsCache
+          .slice(i + 1)
+          .filter((r) => r.start < top + height);
+        under.current = {
+          gap: row.gap,
+          rows: rows.map((r) => ({ key: String(r.key), top: r.start - top })),
+        };
+      }
+      const away = Math.max(0, up ? top - at.end : at.start - top - height);
+      return [{ away, load: (ahead: boolean) => onNearGap?.(row.gap, up, ahead) }];
+    });
+    if (onNearTop) edges.unshift({ away: top, load: onNearTop });
+    const near = edges.sort((a, b) => a.away - b.away)[0];
+    const screens = atBottom.current ? screensAhead.atEnd : screensAhead.reading;
+    if (near && near.away < height * screens)
+      // Following the end of a short transcript isn't asking for more, however near the top is.
+      near.load(near.away >= height || (atBottom.current && top > 0));
   };
   useLayoutEffect(() => {
-    if (scrollRef.current) loadNearTop(scrollRef.current);
+    if (scrollRef.current) loadNear(scrollRef.current);
   });
   // As the window shrinks the list from below, keep the latest output in view.
   useEffect(() => {
@@ -1548,13 +1653,37 @@ export function TranscriptView({
     setAway(false);
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
-  const jump = (prompt: Prompt) => {
+  const goTo = (index: number) => {
     ending.current = false;
-    const row = virtualizer.measurementsCache[prompt.index];
+    const row = virtualizer.measurementsCache[index];
     const top = scrollRef.current?.scrollTop ?? 0;
     if (row && row.start !== top) scrolled(row.start < top);
-    virtualizer.scrollToIndex(prompt.index, { align: "start" });
+    wentTo.current = view[index]?.key;
+    place(index);
   };
+  // Goes to the prompt at `at`, once its row is in. Prompts only join at the end, so it keeps its
+  // place as they load.
+  const jump = (at: number) => {
+    const prompt = prompts[at]!;
+    if (prompt.index !== undefined) return goTo(prompt.index);
+    if (!onReach || reachingAt === at) return;
+    ending.current = false;
+    scrolled(true);
+    reaching.current = at;
+    setReachingAt(at);
+    void onReach(prompt).then(() => setReachingAt((now) => (now === at ? undefined : now)));
+  };
+  useLayoutEffect(() => {
+    if (reaching.current === undefined) return;
+    const index = prompts[reaching.current]?.index;
+    if (index === undefined) {
+      // It didn't load, so what's near the view can again.
+      if (reachingAt === undefined) reaching.current = undefined;
+      return;
+    }
+    reaching.current = undefined;
+    goTo(index);
+  });
   // What each row says, for Find: the messages, as they read rendered. Read only while it's open.
   const texts = useCallback(
     () =>
@@ -1573,6 +1702,8 @@ export function TranscriptView({
     list: scrollRef,
     scrollToRow: (row) => {
       ending.current = false;
+      wentTo.current = view[row]?.key;
+      placedAt.current = virtualizer.options.scrollPaddingStart = 0;
       virtualizer.scrollToIndex(row, { align: "center" });
     },
   });
@@ -1595,7 +1726,7 @@ export function TranscriptView({
               setScrolledUp(!atBottom.current);
               if (atBottom.current || gap > awayGap) setAway(!atBottom.current);
             }
-            loadNearTop(el);
+            loadNear(el);
             follow();
           }}
           // Scrolling by hand cuts Scroll to end's scroll short. Only a scroll that moves the list
@@ -1608,7 +1739,10 @@ export function TranscriptView({
               return;
             if (e.deltaY > 0 || el.scrollTop > 0) scrolled(e.deltaY < 0);
           }}
-          onPointerDown={() => (ending.current = false)}
+          onPointerDown={() => {
+            ending.current = false;
+            wentTo.current = undefined;
+          }}
           onKeyDown={(e) => {
             ending.current = false;
             if (editable(e.target)) return;
@@ -1667,7 +1801,9 @@ export function TranscriptView({
           <div aria-hidden className="dock-room" />
         </div>
         {/* One prompt is no choice of where to go, so there's no rail for it. */}
-        {prompts.length > 1 && <PromptRail prompts={prompts} current={reading} onJump={jump} />}
+        {prompts.length > 1 && all !== "loading" && (
+          <PromptRail prompts={prompts} current={reading} loading={reachingAt} onJump={jump} />
+        )}
         {scrolledUp && <ScrollToEnd onClick={scrollToEnd} bottom={docked} />}
         {findBar}
         {onCite && <CiteSelection log={scrollRef} onCite={onCite} />}
@@ -1737,15 +1873,53 @@ function promptsOf(view: readonly ViewRow[], sent: ReadonlyMap<string, SentMessa
   const prompts: Prompt[] = [];
   let last: Prompt | undefined;
   view.forEach((row, index) => {
-    if (row.kind === "user" && notTheUsers(row)) last = undefined;
+    if ((row.kind === "user" && notTheUsers(row)) || row.kind === "gap") last = undefined;
     else if (row.kind === "user" || row.kind === "pending") {
       const said = row.text ?? (row.kind === "user" && row.turnId && sent.get(row.turnId)?.text);
       const text = said ? plainText(said) : "";
-      last = { index, text: text || (row.images?.length ? t("Image") : t("Follow-up message")) };
+      last = {
+        index,
+        turnId: row.turnId,
+        seq: row.kind === "user" ? seqOf(row.key) : Infinity,
+        text: text || (row.images?.length ? t("Image") : t("Follow-up message")),
+      };
       prompts.push(last);
     } else if (row.kind === "assistant" && last) (last.replies ??= []).push(row.text);
   });
   return prompts;
+}
+
+const noPrompts: readonly ThreadPrompt[] = [];
+const noGaps: readonly Gap[] = [];
+
+/**
+ * `loaded`, the prompts among `view`'s rows, with those of `all` that are in `gaps` put in their
+ * places.
+ */
+function withUnloaded(
+  loaded: Prompt[],
+  all: readonly ThreadPrompt[],
+  gaps: readonly Gap[],
+  view: readonly ViewRow[],
+): Prompt[] {
+  // The prompt the thread started with has no turn, in its row or in `all`.
+  const turns = new Set(loaded.map((p) => p.turnId));
+  const starts = new Map(all.map((p) => [p.turnId as string | undefined, p.seq]));
+  const missing = all.flatMap(({ text, ...p }) => {
+    const gap = gaps.find((g) => g.after <= p.seq && p.seq < g.before);
+    if (!gap || turns.has(p.turnId)) return [];
+    const at = view.findIndex((row) => row.kind === "gap" && row.gap === gap);
+    return [{ ...p, gap: at < 0 ? undefined : at, text: plainText(text) || t("Image") }];
+  });
+  let next = 0;
+  const out = loaded.flatMap((prompt) => {
+    // A rewritten turn's rows are all at its end (0052).
+    const seq = (prompt.turnId ? starts.get(prompt.turnId) : undefined) ?? prompt.seq;
+    const from = next;
+    while (next < missing.length && missing[next]!.seq < seq) next++;
+    return [...missing.slice(from, next), prompt];
+  });
+  return [...out, ...missing.slice(next)];
 }
 
 // A proposed plan the user sent back, by its row, so the row keeps its object (RowView's memo).
@@ -2004,6 +2178,12 @@ export const RowView = memo(function RowView({
       return <WorkingFor since={row.since} />;
     case "musing":
       return <Musing />;
+    case "gap":
+      return (
+        <div role="status" aria-label={t("Loading…")} className="flex justify-center py-4">
+          <LoaderCircle aria-hidden className="size-4 animate-spin text-muted-foreground" />
+        </div>
+      );
     case "epoch":
       // An orchestrator's new session (0079): the conversation before it is no longer the agent's.
       return (

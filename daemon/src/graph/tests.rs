@@ -3,7 +3,7 @@ use std::path::Path;
 use jiff::Timestamp;
 use parallax_protocol::{
     AgentApprovalBy, AgentApprovalDecision, AgentOutputItem, AgentToolStatus, ApprovalId,
-    ParallaxEvent, RunId, ScopeId, ThreadRun, ThreadRunStatus, TurnId,
+    ParallaxEvent, QueuedMessage, RunId, ScopeId, ThreadRun, ThreadRunStatus, TurnId,
 };
 use parallax_store::{Store, StoredEvent};
 use tokio_util::sync::CancellationToken;
@@ -49,6 +49,15 @@ fn started(turn_id: Option<TurnId>, text: &str) -> AgentOutputItem {
         remote_threads: Vec::new(),
         models: Vec::new(),
     }
+}
+
+/// A thread's first turn starting, whose text the thread has.
+fn opened() -> AgentOutputItem {
+    let mut start = started(None, "");
+    if let AgentOutputItem::TurnStarted { text, .. } = &mut start {
+        *text = None;
+    }
+    start
 }
 
 fn finished(turn_id: Option<TurnId>) -> AgentOutputItem {
@@ -304,4 +313,150 @@ async fn a_thread_from_before_the_graph_is_imported_on_its_next_event() {
     assert!(tagged.iter().all(Option::is_some), "{tagged:?}");
     assert_eq!(tagged[2], Some(Uuid::from(second).to_string()));
     assert_eq!(tagged[3], Some(Uuid::from(third).to_string()));
+}
+
+/// Every message the user sent is a prompt, at the event its turn starts with. What plxd or
+/// another thread sent, a turn the CLI started, what waits, and what a revert undid aren't.
+#[tokio::test]
+async fn prompts_are_the_messages_the_user_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let (thread, project) = (RunId::generate(), ScopeId::generate());
+    let [long, woken, sent, undone, last] = std::array::from_fn(|_| TurnId::generate());
+    let mut turns = vec![vec![opened(), finished(None)]];
+    turns.push(turns[0].clone());
+    for (id, text) in [
+        (long, "é".repeat(300).as_str()),
+        (woken, "A check failed"),
+        (sent, "From another thread"),
+        (undone, "Undo this"),
+        (last, "Last"),
+    ] {
+        let mut start = started(Some(id), text);
+        if let AgentOutputItem::TurnStarted { wake, from, .. } = &mut start {
+            *wake = id == woken;
+            *from = (id == sent).then(RunId::generate);
+        }
+        turns.push(vec![start, finished(Some(id))]);
+    }
+    let mut events: Vec<_> = turns.into_iter().map(|turn| output(thread, turn)).collect();
+    events.insert(
+        6,
+        ParallaxEvent::ThreadReverted {
+            run_id: thread,
+            ordinal: 5,
+            turns: vec![undone],
+            restore_files: false,
+        },
+    );
+    events.push(ParallaxEvent::QueueUpdated {
+        run_id: thread,
+        messages: vec![QueuedMessage {
+            id: TurnId::generate(),
+            text: "Waiting".to_owned(),
+            images: 0,
+            threads: Vec::new(),
+        }],
+        held: false,
+    });
+    stage(&store, project, events).await;
+    let prompts = store
+        .run(&CancellationToken::new(), move |db| {
+            super::prompts(db, thread.into(), "Fix the bug")
+        })
+        .await
+        .unwrap();
+    let shown: Vec<_> = prompts
+        .iter()
+        .map(|p| (p.seq, p.end, p.text.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (0, Some(2), "Fix the bug"),
+            (3, Some(4), "é".repeat(200).as_str()),
+            (8, None, "Last")
+        ]
+    );
+    let turns: Vec<_> = prompts.iter().map(|p| p.turn_id).collect();
+    assert_eq!(turns, [None, Some(long), Some(last)]);
+}
+
+/// Thread `events`' prompts, opened with "Fix the bug", as where each starts and ends and its text.
+async fn prompts_after(events: Vec<ParallaxEvent>) -> Vec<(u64, Option<u64>, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let ParallaxEvent::AgentOutput { run_id: thread, .. } = events[0] else {
+        panic!("starts with output");
+    };
+    stage(&store, ScopeId::generate(), events).await;
+    store
+        .run(&CancellationToken::new(), move |db| {
+            super::prompts(db, thread.into(), "Fix the bug")
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.seq, p.end, p.text))
+        .collect()
+}
+
+#[tokio::test]
+async fn prompts_that_start_in_one_event_both_end_after_it() {
+    let thread = RunId::generate();
+    let [stopped, steered, last] = std::array::from_fn(|_| Some(TurnId::generate()));
+    let shown = prompts_after(vec![
+        output(thread, vec![opened(), finished(None)]),
+        output(
+            thread,
+            vec![
+                started(stopped, "Stop this"),
+                started(steered, "Do this"),
+                finished(stopped),
+                finished(steered),
+            ],
+        ),
+        output(thread, vec![started(last, "Last"), finished(last)]),
+    ])
+    .await;
+    assert_eq!(
+        shown,
+        [
+            (0, Some(2), "Fix the bug".to_owned()),
+            (2, Some(3), "Stop this".to_owned()),
+            (2, Some(3), "Do this".to_owned()),
+            (3, None, "Last".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_opening_prompt_goes_with_a_revert_and_stays_after_a_failed_start() {
+    let thread = RunId::generate();
+    let [first, second] = std::array::from_fn(|_| TurnId::generate());
+    // The thread failed to start, so the first turn is the next message's.
+    let turns = vec![
+        output(
+            thread,
+            vec![started(Some(first), "Again"), finished(Some(first))],
+        ),
+        ParallaxEvent::ThreadReverted {
+            run_id: thread,
+            ordinal: 0,
+            turns: vec![first],
+            restore_files: false,
+        },
+        output(
+            thread,
+            vec![started(Some(second), "Anew"), finished(Some(second))],
+        ),
+    ];
+    assert_eq!(
+        prompts_after(turns[..1].to_vec()).await,
+        [
+            (0, Some(1), "Fix the bug".to_owned()),
+            (1, None, "Again".to_owned()),
+        ]
+    );
+    assert_eq!(prompts_after(turns).await, [(3, None, "Anew".to_owned())]);
 }

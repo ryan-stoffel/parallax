@@ -11,7 +11,8 @@ use parallax_protocol::{
     AgentOutputItem, DispatchResult, LoggedEvent, MAX_REPLAY_BYTES, MAX_REPLAY_EVENTS,
     OrchestrationCommand, ParallaxEvent, RunId, RunWaiting, ScopeId, ShellSnapshot,
     SubscribeShellParams, SubscribeShellResult, SubscribeThreadParams, SubscribeThreadResult,
-    SubscriptionId, ThreadHistoryParams, ThreadHistoryResult, ThreadSnapshot,
+    SubscriptionId, ThreadHistoryParams, ThreadHistoryResult, ThreadPromptsParams,
+    ThreadPromptsResult, ThreadSnapshot,
 };
 use parallax_store::Store;
 
@@ -308,6 +309,26 @@ pub(super) async fn thread_history(
         before: None,
         cut: Vec::new(),
     })
+}
+
+/// `orchestration/threadPrompts`.
+pub(super) async fn thread_prompts(
+    context: &Context,
+    params: ThreadPromptsParams,
+) -> Result<ThreadPromptsResult, ErrorObject> {
+    let thread = params.thread_id;
+    let prompts = context
+        .daemon
+        .reader
+        .run(&context.cancel, move |db| {
+            let row = db
+                .get_run(thread.into())
+                .map_err(|error| store_error(&error))?
+                .ok_or_else(|| agents::run_not_found(thread))?;
+            graph::prompts(db, thread.into(), &row.fields.prompt)
+        })
+        .await?;
+    Ok(ThreadPromptsResult { prompts })
 }
 
 /// Thread `thread`'s newest events before `before`, oldest first, within a page's limits, and

@@ -118,6 +118,7 @@ fn level(method: RequestName) -> Level {
         | M::OrchestrationSubscribeThread
         | M::OrchestrationThreadHistory
         | M::OrchestrationCallDetails
+        | M::OrchestrationThreadPrompts
         | M::OrchestrationThreadRuns
         | M::OrchestrationGetTurnDiff
         | M::OrchestrationGetFullThreadDiff

@@ -2,7 +2,7 @@
 import type { TiptapEditorHTMLElement } from "@tiptap/react";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 
 import samples from "../../../../crates/parallax-protocol/samples/v1/agents.json";
 import type {
@@ -728,6 +728,203 @@ test("a browser tab opened in an older page doesn't open the side panel (PLX-197
   expect(onPreview.mock.calls.filter(([, open]) => open)).toEqual([]);
   await emit(opened(901, "newer"));
   expect(onPreview).toHaveBeenLastCalledWith(runId, true);
+});
+
+const opening = "Add a README that explains how to build the app.";
+
+/**
+ * A thread of seven prompts, ten `seq`s apart, that opens with only its last turn. `requests` lists
+ * where each page was asked for from, and `hold` keeps the next ones until `release`.
+ */
+async function sevenPrompts(prompts = true) {
+  const { request, snapshot } = watchedBridge();
+  const turns = [1, 2, 3, 4, 5, 6].map((i) => ({ turnId: `turn-${i}`, text: `Message ${i}` }));
+  const events: LoggedEvent[] = [
+    { ...logged[0]!, seq: 1 },
+    output(2, { kind: "text", text: "Answer 0" }),
+    ...turns.flatMap(({ turnId, text }, i) => [
+      output(10 * i + 10, { kind: "turnStarted", turnId, text }),
+      output(10 * i + 11, { kind: "text", text: `Answer ${i + 1}` }),
+    ]),
+  ];
+  const requests: number[] = [];
+  const held: (() => void)[] = [];
+  const hold = {
+    on: false,
+    fail: false,
+    release: () => act(async () => held.splice(0).forEach((go) => go())),
+  };
+  request.mockImplementation(async (_host, method, params) => {
+    if (method === "orchestration/threadPrompts") {
+      if (!prompts) return { error: { code: -32601, message: "Unknown method" } } as never;
+      const first = { seq: 0, end: 10, text: opening };
+      const rest = turns.map((turn, i) => ({
+        ...turn,
+        seq: 10 * i + 10,
+        ...(i < 5 && { end: 10 * i + 20 }),
+      }));
+      return { result: { prompts: [first, ...rest] }, logId: "log-1" };
+    }
+    if (method !== "orchestration/threadHistory") return { result: { runs: [] }, logId: "log-1" };
+    requests.push(params.before!);
+    if (hold.on) await new Promise<void>((go) => held.push(go));
+    if (hold.fail) return { error: { code: -32000, message: "Lost it" } } as never;
+    const older = events.filter((e) => e.seq < params.before!);
+    return { result: { events: older.slice(-2), more: older.length > 2 }, logId: "log-1" };
+  });
+  return { requests, hold, open: () => snapshot(events.slice(-2), true) };
+}
+
+const marks = () =>
+  [...document.querySelectorAll('nav[aria-label="Prompts"] button')].map((b) =>
+    b.getAttribute("aria-label")!.replace(/^Go to prompt /, ""),
+  );
+
+test("the rail marks prompts that aren't loaded, and goes to one without what's between (PLX-1980)", async () => {
+  const { requests, hold, open } = await sevenPrompts();
+  // Tall enough that nothing loads ahead of a reader at its end.
+  const tall = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(300_000);
+  onTestFinished(() => tall.mockRestore());
+  await renderChat();
+  await open();
+  await settle();
+  const all = [`1: ${opening}`, ...[1, 2, 3, 4, 5, 6].map((i) => `${i + 1}: Message ${i}`)];
+  expect(marks()).toEqual(all);
+  expect(requests).toEqual([]);
+
+  const mark = document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Prompts"] button')[3]!;
+  hold.on = true;
+  await act(async () => mark.click());
+  expect(requests).toEqual([40]);
+  expect(mark.getAttribute("aria-busy")).toBe("true");
+  // Its page only: the next one, for what's between, is still on its way. That one goes on from
+  // the prompt, which holds its place, however short its turn is.
+  await hold.release();
+  expect(requests).toEqual([40, 50]);
+  expect(mark.hasAttribute("aria-busy")).toBe(false);
+  expect(mark.getAttribute("aria-current")).toBe("true");
+  expect(transcriptText()).toMatch(/Message 3.*Answer 3.*Message 6.*Answer 6/s);
+  expect(transcriptText()).not.toContain("Message 4");
+  expect(document.querySelectorAll('[role="log"] [role="status"]')).toHaveLength(1);
+  expect(marks()).toEqual(all);
+});
+
+test("older messages still load after a prompt that couldn't (PLX-1980)", async () => {
+  const { requests, hold, open } = await sevenPrompts();
+  const tall = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(300_000);
+  onTestFinished(() => tall.mockRestore());
+  await renderChat();
+  await open();
+  await settle();
+  hold.fail = true;
+  const mark = document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Prompts"] button')[3]!;
+  await act(async () => mark.click());
+  await settle();
+  expect(requests).toEqual([40]);
+  expect(mark.hasAttribute("aria-busy")).toBe(false);
+
+  // By the scrollbar, which has no wheel or key to say the reader moved.
+  const log = document.querySelector('[role="log"]')!;
+  log.scrollTop = 0;
+  await act(async () => void log.dispatchEvent(new Event("scroll")));
+  expect(requests).toEqual([40, 60]);
+});
+
+test("the rail has only the loaded prompts with an older plxd (PLX-1980)", async () => {
+  const { open } = await sevenPrompts(false);
+  let view: ReturnType<typeof useAgentRun>;
+  function Reader() {
+    view = useAgentRun("local", runId, true, "small");
+    return null;
+  }
+  render(<Reader />);
+  await settle();
+  await open();
+  await settle();
+  expect(view!.prompts).toEqual([]);
+  expect(view!.error).toBeUndefined();
+});
+
+test("what a jump skipped loads from either end, and a jump goes ahead of it (PLX-1980)", async () => {
+  const { requests, hold, open } = await sevenPrompts();
+  let view: ReturnType<typeof useAgentRun>;
+  function Reader() {
+    view = useAgentRun("local", runId, true, "small");
+    return null;
+  }
+  render(<Reader />);
+  await settle();
+  await open();
+  await settle();
+  const texts = () =>
+    view.transcript.items.flatMap((i) =>
+      i.kind === "user" ? [i.text!.replace("Message ", "")] : [],
+    );
+  const spans = () => view.gaps.map(({ after, before }) => [after, before]);
+
+  // Asked for while a page is on its way, which still shows once both are in.
+  hold.on = true;
+  await act(async () => view.loadOlder());
+  act(() => void view.loadPrompt({ seq: 10, end: 20 }));
+  hold.on = false;
+  await hold.release();
+  await settle();
+  expect(texts()).toEqual(["1", "5", "6"]);
+  expect(spans()).toEqual([
+    [0, 10],
+    [20, 50],
+  ]);
+  // Tokens don't add up over a gap.
+  expect(view!.transcript.threadUsage?.fromStart).not.toBe(true);
+
+  // Down from its start, the next prompt's turn, and up from its end, a page.
+  await act(async () => view.loadGap(view.gaps[1]!, false));
+  expect(texts()).toEqual(["1", "2", "5", "6"]);
+  await act(async () => view.loadGap(view.gaps[1]!, true));
+  expect(texts()).toEqual(["1", "2", "4", "5", "6"]);
+  expect(spans()).toEqual([
+    [0, 10],
+    [30, 40],
+  ]);
+  await act(async () => view.loadGap(view.gaps[1]!, true));
+  await act(async () => view.loadOlder());
+  expect(texts()).toEqual([opening, "1", "2", "3", "4", "5", "6"]);
+  expect(spans()).toEqual([]);
+  expect(requests).toEqual([60, 20, 30, 50, 40, 10]);
+});
+
+test("a gap in view loads from the side the reader is on (PLX-1980)", async () => {
+  const near = vi.fn();
+  const gap = { id: 0, after: 20, before: 50 };
+  const rows = [
+    { kind: "user", key: "10:0", text: "Old" },
+    { kind: "gap", key: "gap:0", gap },
+    { kind: "assistant", key: "50:0", text: "New" },
+  ] as ComponentProps<typeof TranscriptView>["rows"];
+  render(
+    <TranscriptView
+      rows={rows}
+      sent={new Map()}
+      live={false}
+      onNearTop={() => {}}
+      onNearGap={near}
+    />,
+  );
+  const log = document.querySelector<HTMLElement>('[role="log"]')!;
+  Object.defineProperties(log, {
+    clientHeight: { value: 30 },
+    scrollHeight: { value: 900 },
+  });
+  await settle();
+  const scroll = (top: number) =>
+    act(() => {
+      log.scrollTop = top;
+      log.dispatchEvent(new Event("scroll"));
+    });
+  scroll(100);
+  expect(near).toHaveBeenLastCalledWith(gap, true, true);
+  scroll(0);
+  expect(near.mock.calls.filter(([, up]) => !up)).toEqual([]);
 });
 
 test("the box keeps its focus as the transcript arrives under it (PLX-1051)", async () => {

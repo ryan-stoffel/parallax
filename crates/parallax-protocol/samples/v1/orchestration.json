@@ -418,5 +418,21 @@
     "jsonrpc": "2.0",
     "id": 13,
     "result": { "subscription": "01a0f100-0000-7000-8000-000000000006" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 33,
+    "method": "orchestration/threadPrompts",
+    "params": { "threadId": "01a0d390-2c3d-7e4f-9a0b-1c2d3e4f5a6b" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 33,
+    "result": {
+      "prompts": [
+        { "seq": 0, "end": 205, "text": "Fix the login test" },
+        { "turnId": "01a0d6c3-2a3b-7c4d-8e5f-6a7b8c9d0e04", "seq": 412, "text": "Now rename it" }
+      ]
+    }
   }
 ]

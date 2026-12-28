@@ -27,7 +27,7 @@ use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     AgentApprovalDecision, AgentOutcome, AgentOutputItem, AgentSubagentStatus, AgentToolStatus,
     ApprovalId, CheckpointStatus, LoggedEvent, ParallaxEvent, QueuedMessage, RunId, ScopeId,
-    ThreadRun, ThreadRunStatus, TurnId,
+    ThreadPrompt, ThreadRun, ThreadRunStatus, TurnId,
 };
 use parallax_store::{GraphNode, GraphRun, RuntimeRequest, Store, StoreError};
 use tokio_util::sync::CancellationToken;
@@ -761,6 +761,57 @@ pub(crate) fn listed_runs(
         });
     }
     Ok(runs)
+}
+
+/// How much of each prompt [`prompts`] keeps, in characters: what the card beside its mark fits.
+const PROMPT_CHARS: usize = 200;
+
+/// What the user sent thread `thread`, which opened with `opening`, oldest first (PLX-1980). A
+/// turn plxd or another thread sent isn't theirs, nor is one with nothing in it, which the CLI
+/// started itself. Compacting a turn's events leaves its run as it was, so none is missing.
+pub(crate) fn prompts(
+    db: &Store,
+    thread: Uuid,
+    opening: &str,
+) -> Result<Vec<ThreadPrompt>, ErrorObject> {
+    let prompt = |turn_id, seq, end, text: &str| ThreadPrompt {
+        turn_id,
+        seq,
+        end,
+        text: text.chars().take(PROMPT_CHARS).collect(),
+    };
+    let rows = db.graph_runs(thread).map_err(|error| store_error(&error))?;
+    let runs: Vec<_> = rows
+        .iter()
+        .filter_map(|row| Some((row.first_seq, parse(row)?)))
+        .collect();
+    // A fork copies a compacted row whole, so the turns in it can start at the same place.
+    let next = |seq| {
+        let mut starts = runs.iter().filter_map(|(start, _)| *start);
+        starts.find(|start| *start > seq)
+    };
+    let mut prompts = Vec::new();
+    let first = runs.iter().find(|(_, run)| run.ordinal == Some(1));
+    if first.is_none_or(|(_, run)| run.status != ThreadRunStatus::RolledBack) {
+        // Its turn's log leaves out the text. A first turn with its own text is a later message's,
+        // sent after the thread failed to start.
+        let end = match first {
+            Some((start, run)) if run.text.is_none() => next(start.unwrap_or(0)),
+            _ => next(0),
+        };
+        prompts.push(prompt(None, 0, end, opening));
+    }
+    for (start, run) in &runs {
+        let opened = run.ordinal == Some(1) && run.text.is_none();
+        let sent = run.text.is_some() || run.images > 0;
+        let theirs = sent && !run.wake && run.from.is_none() && !opened;
+        let undone = run.status == ThreadRunStatus::RolledBack;
+        if let (Some(seq), true, false) = (*start, theirs, undone) {
+            let text = run.text.as_deref().unwrap_or_default();
+            prompts.push(prompt(Some(run.id), seq, next(seq), text));
+        }
+    }
+    Ok(prompts)
 }
 
 /// The permission requests thread `thread`, or every thread, waits on, oldest first.

@@ -16,6 +16,7 @@ import {
   type Item,
   type Subagent,
   type ToolCallVisibility,
+  type Transcript,
 } from "./transcript";
 import { uuidv7 } from "./uuidv7";
 
@@ -630,6 +631,45 @@ test("a revert drops the turns it undid, from their first message on (0062)", ()
   expect(build(turn(kept, "one"), reverted(0, [kept])).items).toEqual([]);
 });
 
+test("a turn before a gap doesn't say how the run is now, and a revert reaches into the gap (PLX-1980)", () => {
+  const [kept, undone, later] = [uuidv7(), uuidv7(), uuidv7()];
+  const turn = (turnId: string, text: string, ...rest: AgentOutputItem[]) =>
+    output({ kind: "turnStarted", turnId, text } as AgentOutputItem, ...rest);
+  const usage: AgentOutputItem = {
+    kind: "usage",
+    inputTokens: 5,
+    outputTokens: 1,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+  const agent: AgentOutputItem = { kind: "toolCall", callId: "old", name: "Agent", input: {} };
+  const old = turn(kept, "one", agent, usage);
+  const [first, second] = [turn(undone, "two"), turn(later, "three", usage)];
+  const gaps = [{ id: 0, after: old.seq + 1, before: second.seq }];
+  const said = (t: Transcript) => t.items.flatMap((i) => (i.kind === "user" ? [i.text] : []));
+
+  const t = rebuild(emptyTranscript, [old, second], runId, gaps);
+  expect(said(t)).toEqual(["one", "three"]);
+  expect(t.openTurns).toBe(1);
+  expect(t.threadUsage).toMatchObject({ inputTokens: 5, fromStart: false });
+  expect(subagentState(t.subagents!["old"]!, true)).toBe("stopped");
+  expect(subagentState(t.subagents!["old"]!, true, new Set(["old"]))).toBe("running");
+
+  // The first turn undone is in the gap: what's before it stays, whether the revert comes with
+  // the page or later.
+  const reverted = at({
+    kind: "thread.reverted",
+    runId,
+    ordinal: 1,
+    turns: [undone, later],
+    restoreFiles: false,
+  });
+  expect(said(rebuild(emptyTranscript, [old, second, reverted], runId, gaps))).toEqual(["one"]);
+  expect(said(applyEvents(t, [reverted], runId, gaps))).toEqual(["one"]);
+  // As it reads with nothing left to load.
+  expect(said(rebuild(emptyTranscript, [old, first, second, reverted], runId))).toEqual(["one"]);
+});
+
 test("a first message and a follow-up keep the computers, remote threads, and models they name (0101, 0110)", () => {
   const named = {
     computers: ["box"],
@@ -760,6 +800,21 @@ test("a tool call announced without its input fills in when it repeats whole (PL
   const tools = of(t.items, "tool");
   expect(tools).toHaveLength(1);
   expect(tools[0]).toMatchObject({ callId: "c1", input: { file_path: "a.txt" }, status: "ok" });
+});
+
+test("what isn't loaded between two turns keeps each one's answer (PLX-1980)", () => {
+  const rows = [
+    { kind: "user", key: "ask", text: "Fix it" },
+    { kind: "assistant", key: "old", text: "Fixed." },
+    { kind: "gap", key: "gap" },
+    { kind: "assistant", key: "found", text: "Found it." },
+    { kind: "assistant", key: "new", text: "Done." },
+    { kind: "end", key: "end", outcome: { status: "completed" } },
+  ] as Item[];
+  const shown = (show: ToolCallVisibility) =>
+    shownRows(rows, show, false).map((row) => (row.kind === "work" ? "work" : row.key));
+  expect(shown("showAll")).toEqual(["ask", "old", "gap", "work", "new", "end"]);
+  expect(shown("zen")).toEqual(["ask", "old", "gap", "new", "end"]);
 });
 
 test("each Tool calls mode shows its rows: all, all but the calls that passed, no calls, or only answers (PLX-1519)", () => {
