@@ -63,13 +63,13 @@ Pairing with a code still works for a computer that isn't on your account, or on
 2. Beside Browser link, choose Show link. Open that link in the browser, or scan its QR code, and sign in to the same account.
 3. The browser and a device you already use show six digits. If they all match, choose Allow on the device and All six digits match in the browser.
 
-The desktop's Allow has Read-only ticked, so the browser can read threads and can't change anything. Untick it to give the browser full control. On the phone, choose Allow Read-Only or Allow Full Control. To give a read-only browser full control later, revoke it and allow it again.
+The desktop's Allow has Read-only ticked, so the browser can read threads and can't change anything. Untick it to give the browser full control. On the phone, choose Allow Read-Only or Allow Full Control. To give a read-only browser full control later, choose Sign out in the page's profile menu, then connect it again from Browser link and untick Read-only. If you revoked it first, clear the browser's data for app.parallax.codes instead.
 
 The browser shows one computer at a time. The others are in Settings > Computers on the page. Each asks you to sign in the first time you open it, and a sign-in lasts a day.
 
 The connection is encrypted between the browser and your computer, as on every other device. But a browser loads the app from the website each time, so whoever publishes that site could read anything the browser can read. If you gave the browser full control, they could also control your computers. Leave the setting off on a computer where that matters.
 
-On your own network, Open in a browser on the same page serves the app from your computer instead, and uses neither the website nor the relay. It needs Network access on, and the browser pairs with a code from Pair a device.
+On your own network, Open in a browser in Settings > Sharing & access serves the app from your computer instead, and uses neither the website nor the relay. It needs Network access on, and the browser pairs with a code from Pair a device.
 
 ## Share a thread with a guest
 
