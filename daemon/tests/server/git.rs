@@ -366,7 +366,7 @@ async fn a_slow_push_runs_off_the_actor_and_a_follow_up_waits_for_it() {
 
 /// Holds every git status of `repo`'s worktrees: a clean filter on README.md, which a status runs
 /// to read the file's changes, adds a line to the first path returned, then waits until the second
-/// exists.
+/// exists. A status reads README.md only if it changed since git last read it.
 fn hold_statuses(repo: &Path) -> (PathBuf, PathBuf) {
     let git_dir = repo.join(".git");
     let (started, gate) = (git_dir.join("status-started"), git_dir.join("status-gate"));
@@ -417,11 +417,13 @@ async fn a_slow_status_holds_up_a_delete_but_no_approval_or_stop() {
         ..start_params(project.id, "Run the tests")
     };
     let run_id = start.run_id;
-    client.call::<AgentStart>(start).await.unwrap();
+    let run = client.call::<AgentStart>(start).await.unwrap().run;
+    let readme = Path::new(&run.worktree_path.unwrap()).join("README.md");
     let events = until(&mut client, |event| !requested(event).is_empty()).await;
     let approval_id = events.iter().flat_map(requested).next().unwrap();
 
     let (started, gate) = hold_statuses(&repo);
+    fs::write(&readme, "edited\n").unwrap();
     let first = asked_status(&host, run_id).await;
     eventually("a status is held", || started.exists()).await;
     let second = asked_status(&host, run_id).await;
@@ -450,7 +452,8 @@ async fn a_slow_status_holds_up_a_delete_but_no_approval_or_stop() {
     assert!(!first.is_finished() && !second.is_finished());
     assert_eq!(held(&started), 1, "one status at a time");
 
-    // The cancelled turn's checkpoint runs the filter too, so the next hold waits for it.
+    // The cancelled turn's commit and checkpoint run the filter too, so the next hold waits for
+    // them. The commit takes the edit, so the next status needs another.
     fs::write(&gate, "").unwrap();
     first.await.unwrap();
     second.await.unwrap();
@@ -461,6 +464,7 @@ async fn a_slow_status_holds_up_a_delete_but_no_approval_or_stop() {
 
     fs::remove_file(&started).unwrap();
     fs::remove_file(&gate).unwrap();
+    fs::write(&readme, "edited again\n").unwrap();
     let status = asked_status(&host, run_id).await;
     eventually("a status is held", || started.exists()).await;
     let mut other = host.client().await;
