@@ -30,7 +30,7 @@ export const shell = ({ path, title, description, name, body }) => `<!doctype ht
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${escape(title)}</title>
     <meta name="description" content="${escape(description)}">
-    ${head}
+    ${head(path)}
     <link rel="stylesheet" href="/assets/css/text.css">
     <link rel="stylesheet" href="/assets/css/docs.css">
     <script type="module" src="/assets/docs.js"></script>

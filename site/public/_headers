@@ -2,7 +2,8 @@
 # pages' `read.js`, the home page's `home.js`, and the docs' `docs.js`, with the `stage.js` that the two
 # homes bring in. So nothing here allows another origin, an inline script, `eval`, or WebAssembly.
 # `connect-src 'self'` is for the counts that `site.js` fetches from `/counts`, and the models and the
-# docs' search index, which are in `/assets`, and it can reach nothing else.
+# docs' search index, which are in `/assets`, and it can reach nothing else. parallax.codes has one
+# exception, below.
 /*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Strict-Transport-Security: max-age=63072000
@@ -19,3 +20,10 @@
 # that page. The Worker takes this off a name that isn't there.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# The live site alone also allows Cloudflare's Web Analytics (parts.mjs): its script, and the one address it
+# reports to. Staging and a local copy keep the policy above, so a browser never loads the script there, and
+# their visits don't count. Cloudflare applies this rule after `/*`, and `!` takes that one's policy away.
+https://parallax.codes/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://cloudflareinsights.com/cdn-cgi/rum; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

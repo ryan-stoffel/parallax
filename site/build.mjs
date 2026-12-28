@@ -145,7 +145,7 @@ async function scripts(shelf) {
 function whole(name) {
   const path = name === "index.html" ? "/" : name === "404.html" ? undefined : `/${name.slice(0, -5)}`;
   let html = readFileSync(join(here, "public", name), "utf8");
-  const parts = { head, header: header(path), footer: footer(path), contents: contents(html), notices };
+  const parts = { head: head(path), header: header(path), footer: footer(path), contents: contents(html), notices };
   for (const [part, text] of Object.entries(parts)) {
     const [start, end] = [`<!--${part}-->`, `<!--/${part}-->`];
     const [from, to] = [html.indexOf(start), html.indexOf(end)];

@@ -1,7 +1,10 @@
 // /download and what is under it. counts.js has the site's other code on Cloudflare, and the rest is in
 // public/. A download link finds the newest nightly on GitHub that has a file for the system asked
 // for, and sends the browser there. It writes no logs, stores nothing about the visitor, and uses the
-// request only to pick from the fixed list below: no part of it goes into a URL.
+// request only to pick from the fixed list below and to tell whether to count it (tally.js): no part of it
+// goes into a URL.
+import { counts } from "./tally.js";
+
 const REPO = "https://github.com/ryan-stoffel/parallax";
 export const RELEASES = `${REPO}/releases`;
 
@@ -97,7 +100,7 @@ async function where(system, { get, cache, wait, now = Date.now }) {
   return url;
 }
 
-/** Answers one request. `page` gives a file of public/, and the rest is Cloudflare's, or a test's. */
+/** Answers one request. `page` gives a file of public/, `count` adds to a system's total, and the rest is Cloudflare's, or a test's. */
 export async function answer(request, { page, ...world }) {
   const path = new URL(request.url).pathname;
   const named = /^\/download\/([a-z0-9-]+)$/.exec(path)?.[1];
@@ -105,10 +108,12 @@ export async function answer(request, { page, ...world }) {
   // Any other path, and a phone or an unknown system at /download, which gets the page that lists them.
   if (!system || !Object.hasOwn(FILES, system)) return page(request);
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  const url = await where(system, world);
+  if (url !== RELEASES && counts(request)) world.count(system); // the releases page isn't a download
   return new Response(null, {
     status: 302,
     headers: {
-      Location: await where(system, world),
+      Location: url,
       "Cache-Control": "no-store",
       "Content-Security-Policy": "default-src 'none'",
       "Referrer-Policy": "no-referrer",
