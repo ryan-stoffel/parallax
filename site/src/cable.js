@@ -44,9 +44,9 @@ let port; // the laptop's, until the laptop is there to say
 
 export const cable = {
   fov: 12,
-  /** From the hero's port down to the laptop's. */
+  /** From the hero's port down to the laptop's. It has no place without the hero. */
   place() {
-    if (!joint.bar) return null;
+    if (!joint.bar) return undefined;
     if (!joint.port || joint.port === port?.port) {
       port ??= awaited(document.querySelector("#devices"));
       port.layout();

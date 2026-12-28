@@ -82,7 +82,7 @@ export function terminal(stage, windows) {
     const lent = await ready?.lend($("#bench"), lit, plain).catch(() => undefined);
     // It may have been closed or made too small for a laptop since.
     if (!dialog.classList.contains("drawn")) lent?.end();
-    else laptop = lent;
+    else laptop ??= lent; // one that was asked for before the dialog was closed and opened again may be there
     if (!laptop) plain();
   };
 
@@ -137,11 +137,14 @@ export function terminal(stage, windows) {
     copied = setTimeout(fresh, 4000);
   });
 
-  for (const link of document.querySelectorAll("[data-terminal]"))
+  for (const link of document.querySelectorAll("[data-terminal]")) {
+    // The laptop's files, a moment before they're needed. A finger enters it too.
+    for (const type of ["pointerenter", "focus"]) link.addEventListener(type, () => room.matches && stage()?.expect());
     link.addEventListener("click", (event) => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       open(link);
     });
+  }
   return open;
 }
