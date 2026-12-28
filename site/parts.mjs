@@ -3,7 +3,7 @@
 // the like. A page that something else builds calls these with its own address:
 //
 //   import { footer, head, header } from "./parts.mjs";
-//   `<head>…${head}…</head><body>${header("/docs/install")}<main id="main">…</main>${footer()}</body>`
+//   `<head>…${head("/docs/install")}…</head><body>${header("/docs/install")}<main id="main">…</main>${footer()}</body>`
 //
 // site.css styles them, and site.js (src/site.js) keeps the GitHub button's numbers.
 const REPO = "https://github.com/ryan-stoffel/parallax";
@@ -20,10 +20,24 @@ const GITHUB = icon('<path fill-rule="evenodd" d="M12 0c6.63 0 12 5.276 12 11.79
 const STAR = icon('<path d="M12.0 1.2L14.9 8.6L22.8 9.1L16.8 14.1L18.7 21.8L12.0 17.6L5.3 21.8L7.2 14.1L1.2 9.1L9.1 8.6z"/>');
 const FORK = icon('<path d="M6 7v1.5c0 3 2 4 6 4s6-1 6-4V7M12 12.5V18" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="6" cy="4.7" r="3.3"/><circle cx="18" cy="4.7" r="3.3"/><circle cx="12" cy="19.3" r="3.3"/>');
 
-export const head = `<meta name="theme-color" content="#000000">
+/**
+ * Cloudflare's Web Analytics, which counts visits. Its token is public. `async` keeps the page's own scripts
+ * from waiting for it, and without `"spa": false` it would count a jump to a heading as another page.
+ * It runs only on parallax.codes: public/_headers has the CSP refuse it on staging and on a computer.
+ */
+export const VISITS = `<script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>`;
+/**
+ * Not on the account deletion page, since a visit there says something about a person, nor on the 404 page
+ * (no path), whose address can be anything someone typed or pasted.
+ */
+export const visited = (path) => Boolean(path) && path !== "/delete-account";
+
+/** What goes in the <head> of the page at `path`. */
+export const head = (path) => `<meta name="theme-color" content="#000000">
     <link rel="icon" href="/mark.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/assets/css/site.css">
-    <script type="module" src="/assets/site.js"></script>`;
+    <script type="module" src="/assets/site.js"></script>${visited(path) ? `
+    ${VISITS}` : ""}`;
 
 /** Marks the link to the page at `path`, or to the section it is in. */
 function here(href, path = "") {

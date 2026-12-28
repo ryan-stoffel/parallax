@@ -3,7 +3,8 @@
 #
 # A Worker of its own, apart from the relay's (`relay/`) and the hosted client's
 # (`app.parallax.codes`, 0108). It serves the files in `public/`, and has small scripts for the
-# download links and GitHub's counts. The top level is production, which only Ryan deploys, by hand.
+# download links and GitHub's counts, and a database for how many downloads there were. The top level
+# is production, which only Ryan deploys, by hand.
 name = "parallax-site"
 main = "worker/index.js"
 compatibility_date = "2026-10-01"
@@ -25,13 +26,21 @@ html_handling = "auto-trailing-slash"
 not_found_handling = "none"
 run_worker_first = ["/download", "/download/*", "/counts"]
 
+# How many downloads there were, by day and system (worker/tally.js). Production alone counts them. `wrangler
+# deploy` finds the database by its name, and makes it the first time. The Worker makes its table. The site
+# works the same without either.
+[[d1_databases]]
+binding = "DOWNLOADS"
+database_name = "parallax-downloads"
+
 # No Workers Logs, here or in staging, as the privacy policy says.
 [observability]
 enabled = false
 
 # Staging: a second Worker, `parallax-site-staging`, on its `workers.dev` URL with no route on
 # `parallax.codes`, for agents to deploy to and look at. Deploy it only with `pnpm deploy:staging`.
-# `pnpm dev` runs it locally. It takes the script, the files, and no logs from the top level.
+# `pnpm dev` runs it locally. It takes the script, the files, and no logs from the top level, and
+# not the database, so wrangler warns that it has none.
 [env.staging]
 name = "parallax-site-staging"
 workers_dev = true

@@ -1,5 +1,6 @@
-// What the site promises of its own pages: no script but the site's own files, nothing loaded from
-// another origin, nothing collected, and every local link and file resolves. `node --test`.
+// What the site promises of its own pages: no script but the site's own files and Cloudflare's Web
+// Analytics, nothing else loaded from another origin, nothing collected by the site's own, and every local
+// link and file resolves. `node --test`.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -8,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
 import { bundle } from "../build.mjs";
-import { footer, head, header } from "../parts.mjs";
+import { footer, head, header, VISITS, visited } from "../parts.mjs";
 import { FILES } from "../worker/download.js";
 
 const site = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -29,8 +30,14 @@ const at = (name) => {
 };
 const inside = (folder) => assets.map(plain).filter((name) => name.startsWith(`${folder}/`)).map((name) => name.slice(folder.length + 1));
 
+/** A page without Cloudflare's Web Analytics, the one thing it may load from elsewhere. A test below has which pages have it. */
+const own = (html) => html.replace(VISITS, "");
+
 /** The pages docs-build/ makes, which test/docs.test.mjs has more on. */
 const docs = ["docs.html", ...readdirSync(join(pub, "docs"), { recursive: true }).filter((name) => name.endsWith(".html")).map((name) => `docs/${name}`)];
+
+/** The address of a page of public/, as the build gives it to parts.mjs. The 404 page has none. */
+const address = (name) => (name === "index.html" ? "/" : name === "404.html" ? undefined : `/${name.slice(0, -5)}`);
 
 /** Whether the site serves `path`, as `html_handling` resolves it: `/privacy` is `privacy.html`. The Worker answers a download. */
 const served = (path) => path === "/" || path === "/counts" || Object.keys(FILES).some((system) => path === `/download/${system}`) || existsSync(join(pub, path)) || existsSync(join(pub, `${path}.html`));
@@ -42,9 +49,9 @@ test("the store pages exist", () => {
 
 test("a page runs site.js, the home page home.js too, a long page read.js, the docs docs.js, and none is inline", () => {
   for (const name of [...pages, ...docs]) {
-    let html = read(name);
-    const own = name === "index.html" ? ["home"] : docs.includes(name) ? ["docs"] : html.includes('class="contents"') ? ["read"] : [];
-    for (const file of ["site", ...own]) {
+    let html = own(read(name));
+    const more = name === "index.html" ? ["home"] : docs.includes(name) ? ["docs"] : html.includes('class="contents"') ? ["read"] : [];
+    for (const file of ["site", ...more]) {
       const script = `<script type="module" src="${at(`${file}.js`)}"></script>`;
       assert.ok(html.includes(script), `${name} runs ${script}`);
       html = html.replace(script, "");
@@ -65,7 +72,7 @@ test("the scripts are what src/ builds, and each page has the shared parts as th
 
 test("the scripts collect, store, and send nothing, as the privacy policy says", () => {
   const policy = read("privacy.html").replace(/\s+/g, " ");
-  assert.match(policy, /They load only from this site, and collect and store nothing\./);
+  assert.match(policy, /Our own scripts load only from this site, and collect and store nothing\./);
   for (const name of readdirSync(join(site, "src"))) {
     const code = readFileSync(join(site, "src", name), "utf8");
     assert.doesNotMatch(
@@ -228,7 +235,7 @@ test("the header has Docs, Support, Privacy, and GitHub, marks where you are, an
   assert.doesNotMatch(header("/").replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]*>/g, ""), /\d/, "no number is written into it");
   for (const name of pages) {
     const html = read(name);
-    assert.ok(html.replace(new RegExp(HASHED.source.replace("$", "\\b"), "g"), "").includes(`<!--head-->${head}<!--/head-->`), name);
+    assert.ok(html.replace(new RegExp(HASHED.source.replace("$", "\\b"), "g"), "").includes(`<!--head-->${head(address(name))}<!--/head-->`), name);
     assert.equal(html.match(/ id="main"/g)?.length, 1, `${name} has a place for the skip link`);
     assert.equal(html.match(/<header\b/g).length + html.match(/<footer\b/g).length, 2, name);
   }
@@ -269,7 +276,7 @@ test("stylesheets load only files the site serves", () => {
 
 test("pages load only their own files, and every local link resolves", () => {
   for (const name of [...pages, ...docs]) {
-    const html = read(name);
+    const html = own(read(name));
     for (const [tag, element] of html.matchAll(/<(\w+)\b[^>]*>/g)) {
       for (const [, url] of tag.matchAll(/\s(?:src|srcset|href)="([^"]*)"/g)) {
         // A link may leave the site. Anything the page loads may not.
@@ -294,14 +301,31 @@ test("every email address is marked so Cloudflare doesn't rewrite it", () => {
   }
 });
 
-test("the headers apply to every path and allow no other origin", () => {
-  const headers = read("_headers");
-  assert.match(headers, /^\/\*$/m);
-  const csp = headers.match(/Content-Security-Policy: (.*)/)?.[1] ?? "";
-  assert.match(csp, /default-src 'none'/);
-  assert.match(csp, /script-src 'self';/);
-  assert.match(csp, /connect-src 'self';/);
-  assert.doesNotMatch(csp, /https?:|\*|unsafe|blob:|data:/);
+/** Each rule of public/_headers: its path, then its lines. */
+const rules = read("_headers").replace(/^#.*$/gm, "").trim().split(/\n(?=\S)/).map((rule) => rule.split("\n").map((line) => line.trim()).filter(Boolean));
+
+test("the headers allow no other origin, but for Web Analytics on parallax.codes alone", () => {
+  assert.deepEqual(rules.map(([path]) => path), ["/*", "/assets/*", "https://parallax.codes/*"]);
+  const [every, , live] = rules;
+  const policies = every.filter((line) => /content-security-policy/i.test(line));
+  assert.deepEqual(policies, ["Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"]);
+  // The same, with the script's own address and the one it reports to. The first line takes the other policy away.
+  const wider = policies[0]
+    .replace("script-src 'self'", "script-src 'self' https://static.cloudflareinsights.com/beacon.min.js")
+    .replace("connect-src 'self'", "connect-src 'self' https://cloudflareinsights.com/cdn-cgi/rum");
+  assert.deepEqual(live.slice(1), ["! Content-Security-Policy", wider]);
+});
+
+test("every page counts visits with Ryan's snippet, but the account deletion page and the 404 page", () => {
+  assert.equal(VISITS, `<script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>`);
+  for (const name of [...pages, ...docs]) {
+    const without = ["404.html", "delete-account.html"].includes(name);
+    assert.equal(visited(address(name)), !without, name);
+    assert.equal(read(name).split(VISITS).length - 1, without ? 0 : 1, name);
+    assert.doesNotMatch(own(read(name)), /<[^>]*(cloudflareinsights|cf-beacon)/, name); // the policy's text names it
+  }
+  // Without `async` the page's own scripts would wait for it, and one that never came would hold them up.
+  for (const name of scripts) assert.doesNotMatch(read(`assets/${name}`), /cloudflareinsights|__cfBeacon/, name);
 });
 
 test("a file's address changes with what it holds, and everything a page loads has such an address", () => {
@@ -317,7 +341,7 @@ test("a file's address changes with what it holds, and everything a page loads h
   const kept = ["/mark.svg", "/mark-dark.svg"];
   const used = new Set();
   for (const name of [...pages, ...docs]) {
-    for (const [tag] of read(name).matchAll(/<(?:link|script|img|source)\b[^>]*>/g))
+    for (const [tag] of own(read(name)).matchAll(/<(?:link|script|img|source)\b[^>]*>/g))
       for (const [, url] of tag.matchAll(/\s(?:src|srcset|href)="([^"]*)"/g)) assert.ok(kept.includes(url) || (made.has(url) && used.add(url)), `${name} loads ${url}`);
   }
   for (const name of [...scripts, ...stylesheets.map((path) => path.slice(7))])
@@ -328,9 +352,7 @@ test("a file's address changes with what it holds, and everything a page loads h
 });
 
 test("a browser keeps what has a hash for good, and asks about everything else", () => {
-  const rules = read("_headers").replace(/^#.*$/gm, "").trim().split(/\n(?=\S)/).map((rule) => rule.split("\n").map((line) => line.trim()).filter(Boolean));
-  assert.deepEqual(rules.map(([path]) => path), ["/*", "/assets/*"]);
-  assert.ok(!rules[0].some((line) => /^cache-control/i.test(line)), "Cloudflare's own is max-age=0, must-revalidate");
+  assert.ok(![...rules[0], ...rules[2]].some((line) => /^cache-control/i.test(line)), "Cloudflare's own is max-age=0, must-revalidate");
   assert.deepEqual(rules[1].slice(1), ["Cache-Control: public, max-age=31536000, immutable"]);
   // Cloudflare's own 404 page would have that year too. The Worker's has none.
   assert.match(readFileSync(join(site, "wrangler.toml"), "utf8"), /^not_found_handling = "none"$/m);

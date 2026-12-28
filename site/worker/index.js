@@ -1,6 +1,7 @@
 // The site's Worker. Only its default export is here, because the runtime takes any other for a handler.
 import { answerCounts } from "./counts.js";
 import { answer } from "./download.js";
+import { add } from "./tally.js";
 
 /** What every request to this copy of the script can see. counts.js says what may go in it. */
 const shared = {};
@@ -29,6 +30,8 @@ export default {
       cache: caches.default,
       wait: (work) => context.waitUntil(work),
       now: () => Date.now(),
+      // After the answer, which never waits for it.
+      count: (system) => context.waitUntil(add(env.DOWNLOADS, system, Date.now())),
       shared,
     };
     return new URL(request.url).pathname === "/counts" ? answerCounts(request, world) : answer(request, world);

@@ -8,7 +8,8 @@
     <!--head--><meta name="theme-color" content="#000000">
     <link rel="icon" href="/mark.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/assets/css/site.43e68948.css">
-    <script type="module" src="/assets/site.TZOP77P3.js"></script><!--/head-->
+    <script type="module" src="/assets/site.TZOP77P3.js"></script>
+    <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script><!--/head-->
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/read.536d59d6.css">
     <script type="module" src="/assets/read.7HUAANKZ.js"></script>
@@ -83,6 +84,7 @@
           </li>
           <li>Notifications carry a thread's title and text sealed with a key only your devices hold.</li>
           <li>The phone app has no analytics and no advertising code. The desktop app sends usage counts under a hash of your account's id, which you can turn off.</li>
+          <li>This website counts visits with Cloudflare's Web Analytics, without cookies, and counts downloads by day and system.</li>
           <li>We don't sell your data, and we don't use it for advertising.</li>
           <li>You can delete your account in the app or on the web.</li>
         </ul>
@@ -238,7 +240,7 @@
         security and traffic analytics, for at least 31 days, on every Cloudflare plan. A sampled request's record can
         include its IP address, its path, and its query string. For the relay, those can hold a computer's full id, a
         webhook's token, or a token for a connection. We don't send Cloudflare's request logs anywhere, and
-        Cloudflare's Web Analytics is off.
+        Cloudflare's Web Analytics is on for <a href="#visits">this website</a> only.
       </p>
       <p>
         Cloudflare handles every request to the relay and so processes the IP address of your device or a guest's.
@@ -522,17 +524,26 @@
         <li><strong>Linear and Jira</strong>, if you connect them, for your issues.</li>
         <li><strong>Open VSX</strong>, when you search for a theme in the desktop app.</li>
       </ul>
+      <p id="visits">
+        This website sets no cookies. It uses Cloudflare's Web Analytics to count visits. Its script tells Cloudflare
+        the page you opened, when, and whether you reloaded it or went back to it, the page that linked you to it when
+        your browser says, your browser and system with their versions, how much memory the page used, and how fast it
+        loaded and answered you. It also names the largest part of the page, one that moved and where, and one you
+        clicked, tapped, or pressed a key in, but not what you typed. Both addresses go without anything after a <code>?</code> or <code>#</code>. Cloudflare
+        works out your country from your IP address. The script gives each page you open a random id, and keeps
+        nothing in your browser. If you block it, the site works the same. It isn't on the
+        <a href="/delete-account">account deletion page</a>.
+      </p>
       <p>
-        This website sets no cookies and runs no analytics. Its pages run scripts of its own, to draw and animate the
-        page, to offer the download for your system, to search the documentation and copy its code, and to show how
-        many stars and forks Parallax has on GitHub. They load only from this site, and collect and store nothing.
-        Cloudflare serves the website and processes each request's IP address to do so, and keeps a sample of its
+        This website's pages also run scripts of our own, to draw and animate the page, to offer the download for your
+        system, to search the documentation and copy its code, and to show how many stars and forks Parallax has on
+        GitHub. Our own scripts load only from this site, and collect and store nothing. Cloudflare serves the website and processes each request's IP address to do so, and keeps a sample of its
         requests as <a href="#logs">Logs</a> says.
       </p>
       <p>
         A download link on this website runs a small script of ours on Cloudflare. It reads what your browser says
-        about its system, finds a recent nightly on GitHub, and sends your browser there. It stores nothing about
-        you. GitHub then handles the download, and sees your IP address.
+        about itself and its system, finds a recent nightly on GitHub, and sends your browser there. It adds one to
+        that day's count of downloads for the file's system, and stores nothing about you. GitHub then handles the download, and sees your IP address.
       </p>
       <p>
         The star and fork counts come from another small script of ours on Cloudflare. It asks GitHub for them and
@@ -549,6 +560,7 @@
         <li>Send the notifications you turned on.</li>
         <li>Keep the relay's cost and abuse within limits.</li>
         <li>Count how much the desktop app is used.</li>
+        <li>Count visits to this website and downloads from it, and see how fast its pages are.</li>
       </ul>
       <p>
         We don't sell personal data. We don't use it for advertising or share it with advertisers or data brokers. We
@@ -573,7 +585,8 @@
             <td><a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a></td>
             <td>
               Runs the relay, serves this website and the browser client at <code>app.parallax.codes</code>, stores what
-              the relay stores, and forwards email sent to our support address.
+              the relay stores, counts visits to this website with its Web Analytics, stores the counts of downloads,
+              and forwards email sent to our support address.
             </td>
           </tr>
           <tr>
@@ -631,6 +644,13 @@
         <li>
           <strong>Cloudflare's sample of requests and the desktop app's usage events</strong> are kept as the
           <a href="#logs">Logs</a> and <a href="#desktop">desktop app</a> sections say.
+        </li>
+        <li>
+          <strong>Visits to this website</strong> can be seen in Cloudflare's Web Analytics for six months.
+        </li>
+        <li>
+          <strong>The counts of downloads</strong> have no end date. Each is a day, a system, and a number, with
+          nothing about you.
         </li>
         <li>
           <strong>Earlier states of the relay's storage.</strong> Cloudflare keeps a history of the relay's storage
@@ -732,10 +752,10 @@
       <ul>
         <li><strong>A contract with you</strong>, to provide your account, Parallax Connect, and notifications.</li>
         <li>
-          <strong>Legitimate interests</strong>, for the desktop app's usage events, for security, and for answering
-          email you send us. They also cover a guest, who has no account, when the relay uses the guest's IP address
-          to limit requests. Those interests are knowing how much the app is used, protecting the relay from abuse,
-          and replying to you.
+          <strong>Legitimate interests</strong>, for the desktop app's usage events, for counting visits to this
+          website, for security, and for answering email you send us. They also cover a guest, who has no account,
+          when the relay uses the guest's IP address to limit requests. Those interests are knowing how much the app
+          and this website are used, protecting the relay from abuse, and replying to you.
         </li>
       </ul>
       <p>You can ask us to:</p>
@@ -745,7 +765,8 @@
         <li>Restrict how we use it.</li>
         <li>
           Stop a use based on legitimate interests, which is your right to object. For usage events you can also set
-          <code>DO_NOT_TRACK=1</code>.
+          <code>DO_NOT_TRACK=1</code>. For visit counts you can also block
+          <code>static.cloudflareinsights.com</code> in your browser.
         </li>
       </ul>
       <p>
@@ -799,9 +820,9 @@
         </li>
         <li>
           <strong>Internet or other electronic network activity information</strong>: sign-in sessions, when a
-          computer last connected, byte counts, and the desktop app's usage events.
+          computer last connected, byte counts, the desktop app's usage events, and visits to this website.
         </li>
-        <li><strong>Geolocation data</strong>: the approximate location of each sign-in session, kept by Clerk.</li>
+        <li><strong>Geolocation data</strong>: the approximate location of each sign-in session, kept by Clerk, and the country of each visit to this website, kept by Cloudflare.</li>
         <li><strong>Visual information</strong>: your profile picture, if your account has one.</li>
         <li>
           <strong>Other personal information</strong>: whatever is in a webhook request the relay holds, with its

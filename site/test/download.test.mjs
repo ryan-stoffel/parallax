@@ -28,6 +28,10 @@ function world(atom, { missing = () => false, status = 200, fails = 0, error = 5
     set: (next) => ({ atom = atom, missing = missing, fails = 0 } = next),
     page: () => new Response("a page", { status: 404 }),
     wait: () => {},
+    counted: [],
+    count(system) {
+      this.counted.push(system);
+    },
     cache: { match: async (key) => kept.get(key)?.clone(), put: async (key, reply) => void kept.set(key, reply) },
     async get(url, { method = "GET" } = {}) {
       asked.push(`${method} ${url}`);
@@ -179,13 +183,55 @@ test("no part of a request reaches GitHub, and an unlisted path is a page's", as
   assert.equal(post.status, 405);
 });
 
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+test("a browser that is sent to a file adds one to its system's count, and nothing else does", async () => {
+  const counted = async (path, { agent = MAC, atom = feed(`v${NEW}`), method = "GET", headers = {}, ...options } = {}) => {
+    const github = world(atom, options);
+    await ask(path, github, { method, headers: { "User-Agent": agent, ...headers } });
+    return github.counted;
+  };
+  for (const system of Object.keys(FILES)) assert.deepEqual(await counted(`/download/${system}`), [system]);
+  assert.deepEqual(await counted("/download"), ["mac"], "by what the browser says");
+  assert.deepEqual(await counted("/download/mac?from=mail"), ["mac"]);
+  for (const agent of [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 Edg/150.0.0.0",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
+  ])
+    assert.deepEqual(await counted("/download/linux", { agent }), ["linux"], agent);
+
+  assert.deepEqual(await counted("/download/mac", { method: "HEAD" }), []);
+  assert.deepEqual(await counted("/download/mac", { method: "POST" }), []);
+  for (const agent of [
+    "",
+    "curl/8.9.1",
+    "Wget/1.24.5",
+    "python-requests/2.32",
+    "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+    "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+    "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/150.0.0.0 Safari/537.36",
+  ])
+    assert.deepEqual(await counted("/download/mac", { agent }), [], agent);
+  for (const headers of [{ "Sec-Purpose": "prefetch" }, { "Sec-Purpose": "prefetch;prerender" }, { Purpose: "prefetch" }, { "X-Moz": "prefetch" }, { "X-Purpose": "preview" }])
+    assert.deepEqual(await counted("/download/mac", { headers }), [], JSON.stringify(headers));
+  assert.deepEqual(await counted("/download/mac", { atom: "" }), [], "the releases page isn't a file");
+  assert.deepEqual(await counted("/download/beos"), []);
+  assert.deepEqual(await counted("/download", { agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile/15E148" }), [], "a phone gets the page");
+});
+
 test("the script runs for the download links and the counts, keeps no logs, and needs no secret", () => {
   const config = readFileSync(join(site, "wrangler.toml"), "utf8");
   assert.match(config, /^main = "worker\/index\.js"$/m);
   assert.match(config, /^run_worker_first = \["\/download", "\/download\/\*", "\/counts"\]$/m);
   assert.match(config, /^\[observability\]\nenabled = false$/m);
   assert.equal(config.match(/enabled = /g).length, 1);
-  assert.doesNotMatch(config, /^\[vars|kv_namespaces|d1_databases|r2_buckets|durable_objects|analytics_engine|tail_consumers|logpush/m);
+  // One database, for the counts, and it's production's: an environment takes none from the top level.
+  assert.deepEqual(config.match(/^.*d1_databases.*\n.*\n.*$/gm), ['[[d1_databases]]\nbinding = "DOWNLOADS"\ndatabase_name = "parallax-downloads"']);
+  assert.ok(config.indexOf("d1_databases") < config.indexOf("[env.staging]"));
+  assert.doesNotMatch(config, /^\[vars|kv_namespaces|r2_buckets|durable_objects|analytics_engine|tail_consumers|logpush/m);
   for (const name of readdirSync(join(site, "worker"))) {
     const code = readFileSync(join(site, "worker", name), "utf8");
     assert.doesNotMatch(code, /console\.|Set-Cookie|cf\b\.|CF-Connecting-IP/i, name);
