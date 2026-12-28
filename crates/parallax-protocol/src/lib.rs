@@ -272,12 +272,12 @@ pub use queue::{
 pub use remote::{
     AccessApproveParams, AccessForgetHostParams, AccessGetParams, AccessMergeParams,
     AccessRemoveParams, AccessRequest, AccessRequestParams, AccessSetReadOnlyParams,
-    AccessSetupCodeParams, AccessSetupCodeResult, AccessState, RelayCheckParams, RelayCheckPart,
-    RelayCheckResult, RelayHost, RelayHostsParams, RelayHostsResult, RelayIdParams, RelayIdResult,
-    RelayMoveParams, RelayMoveResult, RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams,
-    RelayRemoveParams, RelaySignParams, RelaySignResult, RelayStatus, RelayUsage, RemotePairParams,
-    RemotePairResult, RemoteRevokeParams, RemoteSession, RemoteSessionsParams,
-    RemoteSessionsResult,
+    AccessSetupCodeParams, AccessSetupCodeResult, AccessState, AccountProof, JoinedClient,
+    RelayCheckParams, RelayCheckPart, RelayCheckResult, RelayHost, RelayHostsParams,
+    RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult,
+    RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams,
+    RelaySignParams, RelaySignResult, RelayStatus, RelayUsage, RemotePairParams, RemotePairResult,
+    RemoteRevokeParams, RemoteSession, RemoteSessionsParams, RemoteSessionsResult,
 };
 pub use remote_control::{
     RemoteControlOrigin, RemoteControlSession, RemoteControlState, ThreadRemoteControlOriginParams,

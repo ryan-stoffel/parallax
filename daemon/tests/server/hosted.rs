@@ -699,6 +699,8 @@ async fn allow_is_read_only_by_default_for_a_hosted_clients_request_alone() {
             marked,
             "{read_only:?}"
         );
+        // A browser that starts read-only says nothing of the user's devices (0116).
+        assert_eq!(state.require_approval, Some(read_only == Some(true)));
     }
     server.stop().await;
 }

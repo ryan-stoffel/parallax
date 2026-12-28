@@ -26,6 +26,8 @@ export function waitingForAccess(access: AccountAccess): string {
     case "signingIn":
     case "pairing":
       return t("Connecting…");
+    case "finishSignIn":
+      return t("Waiting for you to finish signing in");
     default:
       return t("Needs approval");
   }

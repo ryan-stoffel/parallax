@@ -9,6 +9,7 @@ import { newGuestMessages } from "./guestLinks";
 import type { Host } from "./hosts";
 import { locale } from "./locale";
 import { dismiss, notify, update, type Notice } from "./notifications";
+import { finishSignIn, finishStep } from "./profile";
 import { relayCapNotice } from "./relayCap";
 import type { HostThreads } from "./Sidebar";
 import { approvalsOf, asksOf, waitingOf } from "./threads";
@@ -503,6 +504,72 @@ export function useAccountMoveNotices() {
       stopProfile();
     };
   }, []);
+}
+
+/** Offers the step an `unfinished` sign-in has left (0116), once there's another computer it's for. */
+export function useFinishSignInNotice() {
+  useEffect(() => {
+    let [unfinished, others, shown] = [false, false, false];
+    const follow = () => {
+      if (shown === (unfinished && others)) return;
+      shown = !shown;
+      if (!shown) return dismiss("finishSignIn");
+      notify({
+        key: "finishSignIn",
+        tone: "attention",
+        title: t("Finish signing in"),
+        body: finishStep(),
+        action: { label: t("Finish signing in"), run: () => void finishSignIn() },
+      });
+    };
+    const stopProfile = window.parallax.onProfile((profile) => {
+      unfinished = !!profile?.unfinished;
+      follow();
+    });
+    const stopDevices = window.parallax.onDevices((devices) => {
+      others = devices.some((d) => d.enabled && d.id.startsWith("account:"));
+      follow();
+    });
+    return () => {
+      stopProfile();
+      stopDevices();
+    };
+  }, []);
+}
+
+/**
+ * Tells of each device that got into one of the user's computers by itself (0116), with Remove. It
+ * stays until closed, as someone else's would be the one sign that they have the user's account.
+ */
+export function useJoinedNotices() {
+  useEffect(
+    () =>
+      window.parallax.onDeviceJoined(({ id, name: given, host }) => {
+        const name = given || t("A new device");
+        const remove = async () => {
+          const failed = await window.parallax.removeJoined(id);
+          if (failed)
+            notify({ tone: "error", title: t("Couldn't remove {{name}}", { name }), body: failed });
+          else
+            notify({
+              tone: "success",
+              title: t("Removed {{name}}", { name }),
+              body: t("Your computers now ask you before letting in a new device."),
+            });
+        };
+        notify({
+          key: `joined:${id}`,
+          tone: "info",
+          sticky: true,
+          title: host
+            ? t("{{name}} joined {{host}}", { name, host })
+            : t("{{name}} joined", { name }),
+          body: t("It's signed in to your Parallax account. If you don't know it, remove it."),
+          action: { label: t("Remove"), run: () => void remove() },
+        });
+      }),
+    [],
+  );
 }
 
 /** What to say about `host`'s traffic through Parallax Relay today, if anything. */

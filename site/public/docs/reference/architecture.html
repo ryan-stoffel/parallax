@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.KWEXBKRZ.js"></script>
+    <script type="module" src="/assets/docs.WTSE5OGS.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -120,7 +120,7 @@
       └─── relay ────┘</code></pre></div>
 <h2 id="plxd"><a class="self" href="#plxd">plxd</a></h2>
 <p><code>plxd</code> is written in Rust. One runs for each user on each computer. It:</p>
-<ul><li>Starts agents, keeps their sessions, and passes on what they say.</li><li>Makes worktrees, and saves a checkpoint of each turn.</li><li>Keeps threads, projects and settings in a SQLite database in <a href="/docs/computers/data-folder">the data folder</a>.</li><li>Runs schedules and watches pull requests.</li><li>Lets your other devices in, after you approve them.</li></ul>
+<ul><li>Starts agents, keeps their sessions, and passes on what they say.</li><li>Makes worktrees, and saves a checkpoint of each turn.</li><li>Keeps threads, projects and settings in a SQLite database in <a href="/docs/computers/data-folder">the data folder</a>.</li><li>Runs schedules and watches pull requests.</li><li>Lets your other devices in, once they show they're yours.</li></ul>
 <p>Every change is an event in the database. A device that connects gets the state, and then each new event as it happens.</p>
 <h2 id="agents"><a class="self" href="#agents">Agents</a></h2>
 <p>Agents are the providers' own programs, such as Claude Code, or their official libraries. <code>plxd</code> starts them on the computer, with the sign-in you made there. For Claude Code and Cursor it uses a small Node.js program beside it, which is why those need Node.js.</p>

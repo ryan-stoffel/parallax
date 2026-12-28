@@ -301,7 +301,7 @@ function PublishDialog({
                 <AccessRow
                   title={t("Publish this computer")}
                   description={t(
-                    "Make {{name}} available to approved devices over the internet and your local network.",
+                    "Make {{name}} available to your devices over the internet and your local network.",
                     { name },
                   )}
                 >
@@ -337,7 +337,9 @@ function PublishDialog({
               </div>
               <p className="mt-4 flex gap-2 text-meta text-muted-foreground">
                 <LockKeyhole aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-                {t("Connections are end-to-end encrypted. New devices need approval.")}
+                {access.approval === false
+                  ? t("Connections are end-to-end encrypted. Only devices on your account get in.")
+                  : t("Connections are end-to-end encrypted. New devices need approval.")}
               </p>
               {waitingForPush && <SettingsRetry access={access} />}
               {(error || !access.connectedNow) && (

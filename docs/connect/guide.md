@@ -8,6 +8,8 @@ In this guide, `plx` means `npx plx-cli`, or `npx.cmd plx-cli` in Windows PowerS
 
 Each computer runs `plxd`, which keeps one outgoing connection to Parallax Relay (`relay.parallax.codes`). Your account lists your computers, so a signed-in device finds them without a pairing step.
 
+When you sign in, your browser asks you to allow Parallax twice. The first signs you in. In the second, Clerk, the sign-in service, signs your device's own key, which shows your computers that the device is yours. So they let it in with full access and no code, and they trust each other the same way. The relay can't make such a signature, so it can't let anything in.
+
 A device tries these routes to reach a computer:
 
 1. The computer's LAN addresses, and its Tailscale address if it has one.
@@ -19,15 +21,11 @@ Every route is TLS from your device to `plxd`, pinned to that computer's key. Th
 
 ## Add a computer
 
-Start from a device that's already signed in, if you have one. In the desktop app, go to Settings > Connections > Add computer. On the phone, go to Settings > Connections > Add computer.
+**With the app.** On the new computer, install Parallax and sign in to the same account. In the window that opens, choose Continue, which lets your other devices reach this computer. Your computers and it then connect by themselves.
 
-**In a terminal.** Add computer shows a command for macOS or Linux and one for Windows. Run it on the new computer. It needs nothing installed. It names the device you copied it from, so Allow on that device is all it takes.
+**In a terminal.** Run `npx plx-cli connect` on the new computer. Or, in the desktop app or on the phone, go to Settings > Connections > Add computer and copy the command for its system, which needs nothing installed. With a browser on that computer, sign in there and you're done.
 
-**With the app.** On the new computer, install Parallax, sign in to the same account, and choose Show setup code in Settings > Connections. Allow the code on both computers, or type it on the device you're adding from.
-
-**With `npx plx-cli connect`.** This command doesn't name a device, so it takes two steps: Allow on your device, then Enter in the terminal. Press `n` to deny. Compare the code on both screens first.
-
-**By typing a code.** The terminal also prints a 6-digit setup code. Choose Type a code instead on your device and enter it. This works with all of the above, and it's the way in when no device can Allow. A code lasts 10 minutes and works once. A device gets 5 tries an hour per computer. `plx connect approve` shows a new code.
+**A server with no browser.** Over SSH, plx signs in with a link you open on another device. Your devices connect to the server by themselves, and you can use everything on it. The one thing left is agents that work across the server and your other computers, since nothing yet shows those computers that the server is yours. If the desktop app also has it as an SSH host, the app takes care of that. Otherwise type the 6-digit code the terminal shows, for that server in Settings > Connections. A code lasts 10 minutes and works once. `plx connect approve` shows a new one.
 
 **Over SSH from this computer.** `plx connect add <ssh destination>` runs the same setup on another computer, with the sign-in here. `--user <user>` and `--port <port>` set the SSH user and port. It uses SSH only that once.
 
@@ -35,7 +33,7 @@ Start from a device that's already signed in, if you have one. In the desktop ap
 
 ### Signing in
 
-With a browser on the computer, plx opens it and you sign in there.
+With a browser on the computer, plx opens it. You sign in there, and allow Parallax a second time so your other computers trust this one.
 
 Over SSH, without a display, or with `--no-browser`, plx prints a link and a short code. Open the link on any device, sign in, and allow the computer. plx continues by itself.
 
@@ -49,7 +47,15 @@ plx installs the newest stable release when it supports Parallax Relay, from `v2
 
 ## Add a phone or another device
 
-Sign in to the same account. The device asks the first computer that answers, and a device that already uses that computer shows Allow with a code. Check that both show the same code, then allow it. One Allow covers all your computers.
+Sign in to the same account, and allow Parallax both times your browser asks. The device then reaches all your computers by itself. The Parallax desktop app shows a notice when a device joins. If you don't know it, choose Remove.
+
+If you closed the browser before the second step, choose Finish signing in. A device that was signed in before this needs it once too. Until then it keeps what it could reach, and new computers ask it for a code.
+
+### Require approval for new devices
+
+Anyone who can sign in to your account can reach your computers, so keep that account safe. To be asked about each new device first, turn on Require approval for new devices in Settings > Sharing & access. It's a setting of each computer, so turn it on for all of them. Removing a device or a computer, or making a device read-only, turns it on by itself, because someone holding a lost device may still be signed in.
+
+With it on, a new device asks the first computer that answers, and a device that already uses that computer shows Allow with a code. Check that both show the same code, then allow it. Allow it on a device that also reaches your other computers, and they let it in too. A new computer shows the same kind of code. For one you set up with a bare `npx plx-cli connect`, also press Enter in its terminal.
 
 With no other device at hand, run `plx connect approve` on one of your computers. It shows the waiting request's code. Enter approves and `n` denies. A request lasts 10 minutes. A denied or lapsed request doesn't try again until you choose Ask again.
 
@@ -154,15 +160,17 @@ A device has full access or is read-only. A read-only device can read threads, t
 
 To mark a device, choose Make read-only beside it in Settings > Connections on the desktop, or Read-only on a computer's page on the phone. Its connections close and come back read-only, and the mark spreads to your other computers.
 
-You can't undo this for that device's key. To get full access back, choose Start over with a new key on that device, in Settings > Connections. That device then asks as a new device, and you have to allow it.
+You can't undo this for that device's key. To get full access back, choose Start over with a new key on that device, in Settings > Connections. That device then asks as a new device, and you have to allow it. Making a device read-only also turns on [Require approval](#require-approval-for-new-devices), or it could get full access back by itself.
 
 Read-only limits that key only. It doesn't limit Tailscale on port 7340, `plxd attach` over SSH, or a shell on the computer.
 
 ## Remove a computer or a device
 
-**A computer.** In Settings > Connections, open the computer's menu and choose Remove. It leaves your account and your devices stop reaching it. You can't remove the computer you're on from its own app. To do that, run `plx connect remove` there, which signs in again. To add a computer back, run the setup on it again.
+**A computer.** In Settings > Connections, open the computer's menu and choose Remove. It leaves your account and your devices stop reaching it. Your computers ask you before letting in a new device from then on. You can't remove the computer you're on from its own app. To do that, run `plx connect remove` there, which signs in again. To add a computer back, run the setup on it again.
 
-**A device.** Choose Revoke beside it in Settings > Connections. Your computer signs a removal and the relay passes it to your other online computers, which end that device's sessions right away. A computer that's offline catches up when one of your devices next reaches it, and until then the session there still works. A removed key can't come back. That device can choose Start over with a new key, and you have to allow it again.
+**A device.** Choose Revoke beside it in Settings > Connections. Your computer signs a removal and the relay passes it to your other online computers, which end that device's sessions right away. A computer that's offline catches up when it's back and another of your computers is online, or when one of your devices reaches it. Until then the session there still works. A removed key can't come back, and your computers [ask you](#require-approval-for-new-devices) before letting in a new one. That device can choose Start over with a new key, and you have to allow it again.
+
+Removing a device doesn't sign it out of your account. If someone has it, turn on your computers while you're at it, so each hears of the removal.
 
 **Stop using the relay but stay registered.** `plx connect unlink` turns the relay off on that computer and keeps its id and webhook URLs. Devices already signed in keep their sessions until you remove them. Run `plx connect` to turn it back on. With the relay off, the computer gets no webhooks or phone notifications. The relay holds webhooks for up to 24 hours.
 

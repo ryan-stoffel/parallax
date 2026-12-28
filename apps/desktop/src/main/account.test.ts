@@ -44,13 +44,13 @@ vi.mock("./windows", () => ({
   broadcast: (_channel: string, profile: Profile | null) => published.push(profile),
 }));
 
-const { accountPortal, frontendApi, issuedBy, passwordStore, startAccount } =
+const { accountPortal, frontendApi, issuedBy, passwordStore, proofNonce, startAccount } =
   await import("./account");
 
 // A mocked Clerk instance at https://clerk.parallax.test: the OAuth endpoints the app calls, as
 // Clerk documents them, with a public client that must use PKCE (S256).
 const clerk = {
-  codes: new Map<string, { challenge: string; redirectUri: string }>(),
+  codes: new Map<string, { challenge: string; redirectUri: string; nonce?: string }>(),
   access: new Set<string>(),
   refresh: new Set<string>(),
   revoked: [] as string[],
@@ -65,7 +65,23 @@ const clerk = {
   pictureDown: false,
   /** How the token endpoint fails, if it does: a refused connection or a 503. */
   tokenDown: undefined as "refused" | "503" | undefined,
+  /** The key it signs ID tokens with, and what the application for proofs (0116) does wrong. */
+  signingKey: "key1",
+  devices: {} as { revokeDown?: boolean; sub?: string; nonce?: string },
 };
+/** What the application for proofs gives for `grant`: Clerk adds a refresh token nobody asked for. */
+function issueProof(grant: { nonce?: string }) {
+  const part = (json: object) => Buffer.from(JSON.stringify(json)).toString("base64url");
+  const claims = { sub: clerk.user.sub, nonce: grant.nonce, ...clerk.devices };
+  const refresh_token = `spare${++clerk.issued}`;
+  clerk.refresh.add(refresh_token);
+  return Response.json({
+    access_token: `unused${clerk.issued}`,
+    refresh_token,
+    expires_in: 86400,
+    id_token: `${part({ alg: "RS256", kid: clerk.signingKey })}.${part(claims)}.sig`,
+  });
+}
 function issue(refreshToken = `rt${++clerk.issued}`) {
   const accessToken = `at${clerk.issued}`;
   clerk.access.add(accessToken);
@@ -111,7 +127,8 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
   if (url.pathname === "/oauth/token" && clerk.tokenDown === "503")
     return new Response(null, { status: 503 });
   const form = new URLSearchParams(init?.body as URLSearchParams | undefined);
-  if (form.get("client_id") !== null && form.get("client_id") !== "desktop")
+  const forProofs = form.get("client_id") === "devices";
+  if (form.get("client_id") !== null && form.get("client_id") !== "desktop" && !forProofs)
     return oauthError("invalid_client");
   switch (url.pathname) {
     case "/oauth/token": {
@@ -125,7 +142,7 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
           grant.challenge !== verifier.digest("base64url")
         )
           return oauthError("invalid_grant");
-        return issue();
+        return forProofs ? issueProof(grant) : issue();
       }
       const old = form.get("refresh_token")!;
       if (!clerk.refresh.delete(old)) return oauthError("invalid_grant");
@@ -136,7 +153,10 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
       if (!clerk.access.has(bearer!)) return new Response(null, { status: 401 });
       return Response.json({ object: "oauth_user_info", ...clerk.user });
     }
+    case "/.well-known/jwks.json":
+      return Response.json({ keys: [{ kid: clerk.signingKey }] });
     case "/oauth/token/revoke":
+      if (forProofs && clerk.devices.revokeDown) return new Response(null, { status: 503 });
       clerk.revoked.push(form.get("token")!);
       clerk.refresh.delete(form.get("token")!);
       return new Response(null, { status: 200 });
@@ -149,8 +169,10 @@ async function signInInBrowser(sent: string, state = new URL(sent).searchParams.
   const authorize = new URL(sent);
   const redirectUri = authorize.searchParams.get("redirect_uri")!;
   const code = `code${clerk.codes.size + 1}`;
-  clerk.codes.set(code, { challenge: authorize.searchParams.get("code_challenge")!, redirectUri });
-  return realFetch(`${redirectUri}?code=${code}&state=${state}`);
+  const nonce = authorize.searchParams.get("nonce") ?? undefined;
+  const challenge = authorize.searchParams.get("code_challenge")!;
+  clerk.codes.set(code, { challenge, redirectUri, ...(nonce && { nonce }) });
+  return realFetch(`${redirectUri}?code=${code}&state=${state}`, { redirect: "manual" });
 }
 
 const call = (channel: string, ...args: unknown[]) =>
@@ -411,4 +433,132 @@ test("Linux asks for the Secret Service where Chromium wouldn't find a keychain 
   expect(on({ KDE_FULL_SESSION: "true" })).toBeUndefined();
   expect(on({ XDG_CURRENT_DESKTOP: "Hyprland" }, true)).toBeUndefined();
   expect(passwordStore("darwin", {}, false)).toBeUndefined();
+});
+
+// The second step of a sign-in (0116): an ID token that names this device's keys.
+
+test("a proof's nonce names both keys, as plxd, the phone, and plx connect make it", () => {
+  const device = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
+  const computer = "kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA";
+  expect(proofNonce({ device, computer })).toBe("ZtP8US5LgvCw5SoTSNLbGiURpn2Cj5wbPF6c4vrfEYw");
+  expect(proofNonce({ device })).toBe("kDuZ5N1-YZZr0xLW21MSyhMU2UT3xzjMgup9rEnFZ8Y");
+  expect(proofNonce({ computer })).toBe("c8tGANvDw1FAVQTG6oPtj4KKdhx6VOLcSsrlvUMuzBk");
+});
+
+const keys = { device: "this-device", computer: "this-computer" };
+/** The app on an instance with the application for proofs, with `keys` to prove. */
+async function startWithProofs(proves: object = keys) {
+  vi.stubEnv("PLX_CLERK_DEVICE_CLIENT_ID", "devices");
+  const account = startAccount();
+  let finishes = 0;
+  account.onFinish(() => finishes++);
+  await account.readKeys(async () => proves);
+  return { account, finishes: () => finishes };
+}
+const savedSession = () =>
+  JSON.parse(electron.safeStorage.decryptString(fs.readFileSync(savedFile())));
+/** Signs in, and answers where the same browser tab was then sent for the second step. */
+async function firstStep() {
+  const answer = call("parallax:signIn", false);
+  const before = electron.opened.length;
+  await vi.waitFor(() => expect(electron.opened).toHaveLength(before + 1));
+  const back = await signInInBrowser(electron.opened.at(-1)!);
+  await expect(answer).resolves.toBeUndefined();
+  return back.headers.get("location")!;
+}
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  clerk.devices = {};
+  clerk.signingKey = "key1";
+  clerk.revoked.length = 0;
+});
+
+test("a sign-in goes on to have Clerk name this device's keys, whose spare refresh token is revoked and never kept", async () => {
+  const { account, finishes } = await startWithProofs();
+  const sent = new URL(await firstStep());
+  expect(sent.origin + sent.pathname).toBe("https://clerk.parallax.test/oauth/authorize");
+  expect(Object.fromEntries(sent.searchParams)).toMatchObject({
+    client_id: "devices",
+    scope: "openid",
+    nonce: proofNonce(keys),
+    code_challenge_method: "S256",
+  });
+  // The app is signed in by now, and says nothing of what's left while the browser is on it.
+  expect(published.at(-1)).toMatchObject({ name: expect.any(String) as string });
+  expect(published.at(-1)).not.toHaveProperty("unfinished");
+  expect(account.proof()).toBeUndefined();
+
+  expect(await (await signInInBrowser(sent.href)).text()).toContain("Signed in to Parallax");
+  await vi.waitFor(() => expect(finishes()).toBe(1));
+  expect(account.proof()).toEqual({ idToken: expect.any(String) as string, ...keys });
+  expect(account.computerProof()).toEqual(account.proof());
+  expect(published.at(-1)).not.toHaveProperty("unfinished");
+  expect(clerk.revoked).toEqual([expect.stringMatching(/^spare/)]);
+  expect(JSON.stringify(savedSession())).not.toMatch(/spare|unused/);
+
+  // It lasts through restarts and new tokens, and Starting over leaves the computer's.
+  const { account: next } = await startWithProofs();
+  expect(await next.freshToken()).toMatch(/^at/);
+  expect(next.proof()?.idToken).toBe(savedSession().proof.idToken);
+  await next.readKeys(async () => ({ ...keys, device: "new-key" }));
+  expect(next.proof()).toBeUndefined();
+  expect(next.computerProof()).toBeDefined();
+  expect(next.canFinish()).toBe(true);
+  expect(published.at(-1)).not.toHaveProperty("unfinished");
+});
+
+test.each([
+  ["a refresh token Clerk didn't confirm revoking", { revokeDown: true }],
+  ["another account", { sub: "user_2" }],
+  ["other keys", { nonce: proofNonce({ device: "someone-elses" }) }],
+])("the second step keeps nothing after %s, and the sign-in stands", async (_what, wrong) => {
+  const { account, finishes } = await startWithProofs();
+  clerk.devices = wrong;
+  const page = await signInInBrowser(await firstStep());
+  expect(await page.text()).toContain("choose Finish signing in");
+  await vi.waitFor(() => expect(finishes()).toBe(1));
+  expect(account.proof()).toBeUndefined();
+  expect(savedSession()).not.toHaveProperty("proof");
+  expect(published.at(-1)).toMatchObject({ unfinished: true });
+  // New computers take a code meanwhile, as nothing says a second try would go better.
+  expect(account.canFinish()).toBe(false);
+  expect(await account.freshToken()).toMatch(/^at/);
+
+  // Finish signing in does that step alone.
+  clerk.devices = {};
+  const finishing = call("parallax:finishSignIn");
+  await vi.waitFor(() => expect(electron.opened).toHaveLength(2));
+  await signInInBrowser(electron.opened[1]!);
+  await expect(finishing).resolves.toBeUndefined();
+  expect(account.proof()).toMatchObject(keys);
+  expect(published.at(-1)).not.toHaveProperty("unfinished");
+});
+
+test("a proof signed with a key Clerk has since replaced is dropped, so the app asks to finish again", async () => {
+  await startWithProofs();
+  await signInInBrowser(await firstStep());
+  await vi.waitFor(() => expect(savedSession()).toHaveProperty("proof"));
+  const { account } = await startWithProofs();
+  await settle();
+  expect(account.proof()).toBeDefined();
+
+  clerk.signingKey = "key2";
+  const { account: later } = await startWithProofs();
+  await vi.waitFor(() => expect(later.proof()).toBeUndefined());
+  expect(published.at(-1)).toMatchObject({ unfinished: true });
+  expect(later.canFinish()).toBe(true);
+});
+
+test("an instance with no application for proofs, or a plxd with no key, signs in in one step", async () => {
+  const account = startAccount();
+  await account.readKeys(async () => keys);
+  const answer = call("parallax:signIn", false);
+  await vi.waitFor(() => expect(electron.opened).toHaveLength(1));
+  expect((await signInInBrowser(electron.opened[0]!)).status).toBe(200);
+  await expect(answer).resolves.toBeUndefined();
+  expect(account.canFinish()).toBe(false);
+  expect(published.at(-1)).not.toHaveProperty("unfinished");
+
+  const { account: keyless } = await startWithProofs({ computer: "this-computer" });
+  expect(keyless.canFinish()).toBe(false);
 });

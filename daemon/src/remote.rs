@@ -42,6 +42,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use data_encoding::BASE64URL_NOPAD;
 use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
 use parallax_pin::thumbprint;
+use parallax_protocol::AccountProof;
 // The pin check, shared with the browser's TLS (0108).
 pub use parallax_pin::{Pin, fingerprint, key_id};
 use ring::rand::SystemRandom;
@@ -257,6 +258,19 @@ pub fn approval_code(
         .concat(),
     );
     digits(&hash)
+}
+
+/// The `nonce` of a browser sign-in that names a device's key, a computer's, or both, each by its
+/// thumbprint (0116). Clerk signs it into the ID token, which so names those keys and no others.
+/// The desktop app, the mobile app, and the `plx` package make the same hash.
+#[must_use]
+pub fn proof_nonce(device: Option<&str>, computer: Option<&str>) -> String {
+    let named = format!(
+        "parallax-account-keys\ndevice:{}\ncomputer:{}",
+        device.unwrap_or_default(),
+        computer.unwrap_or_default()
+    );
+    base64url(&sha256(named.as_bytes()))
 }
 
 /// Whether `text` looks like a host's relay id: a JWK thumbprint, 43 characters of base64url.
@@ -636,6 +650,21 @@ struct RemovalStatement {
     y: String,
     removed: Vec<String>,
     signature: String,
+    #[serde(default, flatten)]
+    hello: Hello,
+}
+
+/// What a statement that removes nothing says instead (0116): its signer is online. A plxd from
+/// before it finds nothing removed and does nothing. Neither part is signed. The proof stands on
+/// its own, and asking twice only gets the same answer twice.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    /// What shows the signer is on the account, if it has that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<AccountProof>,
+    /// The signer wants to hear what the others removed, and their own proofs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
 }
 
 /// What a host signs: the keys `removed` are removed on `account`. Tagged so no other signature of
@@ -648,6 +677,16 @@ fn removal_message(account: &str, removed: &[String]) -> String {
 /// A statement that `key`'s holder removed the keys `removed` on `account`.
 #[must_use]
 pub fn signed_removal(key: &DpopKey, account: &str, removed: &[String]) -> String {
+    statement(key, account, removed, Hello::default())
+}
+
+/// A statement that `key`'s holder is online on `account`, and what it says as it arrives.
+#[must_use]
+pub fn signed_hello(key: &DpopKey, account: &str, hello: Hello) -> String {
+    statement(key, account, &[], hello)
+}
+
+fn statement(key: &DpopKey, account: &str, removed: &[String], hello: Hello) -> String {
     let (x, y) = key.coordinates();
     let signature = key.sign(removal_message(account, removed).as_bytes());
     serde_json::to_string(&RemovalStatement {
@@ -655,16 +694,21 @@ pub fn signed_removal(key: &DpopKey, account: &str, removed: &[String]) -> Strin
         y,
         removed: removed.to_vec(),
         signature: base64url(&signature),
+        hello,
     })
     .unwrap_or_default()
 }
 
-/// The host id that signed `statement` for `account`, and the keys it says are removed.
+/// The host id that signed `statement` for `account`, the keys it says are removed, and what it
+/// says when it removes none.
 ///
 /// # Errors
 ///
 /// Why it doesn't check out, for the log.
-pub fn open_removal(statement: &str, account: &str) -> Result<(String, Vec<String>), &'static str> {
+pub fn open_removal(
+    statement: &str,
+    account: &str,
+) -> Result<(String, Vec<String>, Hello), &'static str> {
     if statement.len() > MAX_REMOVAL_BYTES {
         return Err("too long");
     }
@@ -679,7 +723,78 @@ pub fn open_removal(statement: &str, account: &str) -> Result<(String, Vec<Strin
         &statement.signature,
         &removal_message(account, &statement.removed),
     )?;
-    Ok((signer, statement.removed))
+    Ok((signer, statement.removed, statement.hello))
+}
+
+/// A statement of read-only keys (0116), signed and passed on as a [`RemovalStatement`] is, so a
+/// computer that was off when a device became read-only hears of it. A plxd from before it finds no
+/// `removed` in it and ignores it.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadOnlyStatement {
+    x: String,
+    y: String,
+    read_only: Vec<String>,
+    /// Whether the signer requires approval for new devices, and so should whoever hears of these.
+    approval: bool,
+    signature: String,
+}
+
+/// What a host signs to say the keys `read_only` are read-only on `account`, under a tag of its
+/// own. A replay changes nothing, since a read-only key stays read-only.
+fn read_only_message(account: &str, read_only: &[String], approval: bool) -> String {
+    format!(
+        "parallax-access-read-only\n{account}\n{approval}\n{}",
+        read_only.join("\n")
+    )
+}
+
+/// A statement that the keys `read_only` are read-only on `account`, as `key`'s holder has them,
+/// and whether it requires `approval` for new devices.
+#[must_use]
+pub fn signed_read_only(
+    key: &DpopKey,
+    account: &str,
+    read_only: &[String],
+    approval: bool,
+) -> String {
+    let (x, y) = key.coordinates();
+    let signature = key.sign(read_only_message(account, read_only, approval).as_bytes());
+    serde_json::to_string(&ReadOnlyStatement {
+        x,
+        y,
+        read_only: read_only.to_vec(),
+        approval,
+        signature: base64url(&signature),
+    })
+    .unwrap_or_default()
+}
+
+/// The host id that signed `statement` for `account`, the keys it says are read-only, and whether it
+/// requires approval for new devices.
+///
+/// # Errors
+///
+/// Why it doesn't check out, for the log.
+pub fn open_read_only(
+    statement: &str,
+    account: &str,
+) -> Result<(String, Vec<String>, bool), &'static str> {
+    if statement.len() > MAX_REMOVAL_BYTES {
+        return Err("too long");
+    }
+    let statement: ReadOnlyStatement =
+        serde_json::from_str(statement).map_err(|_| "not a read-only statement")?;
+    if !statement.read_only.iter().all(|key| is_host_id(key)) {
+        return Err("not key thumbprints");
+    }
+    let signer = signer_of(
+        &statement.x,
+        &statement.y,
+        &statement.signature,
+        &read_only_message(account, &statement.read_only, statement.approval),
+    )?;
+    Ok((signer, statement.read_only, statement.approval))
 }
 
 /// The host id of the key `x`, `y`, if `signature` is its signature of `message`.
@@ -1857,6 +1972,36 @@ pub async fn sign_in(
     compare: bool,
     data_dir: &Path,
 ) -> Result<(String, SignIn), Error> {
+    sign_in_with(routes, host_id, token, name, compare, None, data_dir).await
+}
+
+/// [`sign_in`] showing the `proof` that names this device's key (0116). A host that takes it gives a
+/// session at once. One that requires approval, or is older, starts a request as for any other new
+/// device, whose code the user compares.
+///
+/// # Errors
+///
+/// As [`sign_in`].
+pub async fn join(
+    routes: &[String],
+    host_id: &str,
+    token: &str,
+    name: &str,
+    proof: &AccountProof,
+    data_dir: &Path,
+) -> Result<(String, SignIn), Error> {
+    sign_in_with(routes, host_id, token, name, false, Some(proof), data_dir).await
+}
+
+async fn sign_in_with(
+    routes: &[String],
+    host_id: &str,
+    token: &str,
+    name: &str,
+    compare: bool,
+    account: Option<&AccountProof>,
+    data_dir: &Path,
+) -> Result<(String, SignIn), Error> {
     if !is_host_id(host_id) {
         return Err(Error::Protocol(format!("{host_id} isn't a relay id")));
     }
@@ -1871,8 +2016,12 @@ pub async fn sign_in(
                 continue;
             }
         };
-        let attempt = sign_in_at(tls, route, host_id, token, name, compare, data_dir, &key);
-        match tokio::time::timeout(REQUEST_TIMEOUT, attempt).await {
+        let attempt = sign_in_at(
+            tls, route, host_id, token, name, compare, account, data_dir, &key,
+        );
+        // A host that just came online holds a new device's sign-in for a moment (0116).
+        let limit = if account.is_some() { 2 } else { 1 } * REQUEST_TIMEOUT;
+        match tokio::time::timeout(limit, attempt).await {
             Ok(Ok(signed_in)) => return Ok((route.clone(), signed_in)),
             Ok(Err(error @ (Error::Refused | Error::Removed | Error::WrongHost))) => {
                 return Err(error);
@@ -1895,13 +2044,17 @@ async fn sign_in_at(
     token: &str,
     name: &str,
     compare: bool,
+    account: Option<&AccountProof>,
     data_dir: &Path,
     key: &DpopKey,
 ) -> Result<SignIn, Error> {
     let pin = Pin::HostId(host_id.to_owned());
     let path = "/api/auth/account";
     let proof = key.proof("POST", &url(route, path), Some(token));
-    let body = json!({ "token": token, "clientLabel": name });
+    let mut body = json!({ "token": token, "clientLabel": name });
+    if let Some(account) = account {
+        body["proof"] = json!(account);
+    }
     let headers = [("DPoP", proof.as_str())];
     let (status, answer) =
         send(tls, route, Some(&pin), "POST", path, &headers, Some(&body)).await?;
@@ -2977,6 +3130,25 @@ mod tests {
         let mut gate = EarlyGate::default();
         assert!(!gate.admits(&call(1, "host/settings/set")));
         assert!(!gate.admits("not json"));
+    }
+
+    /// The apps and the `plx` package check the same three.
+    #[test]
+    fn a_proofs_nonce_names_the_device_and_the_computer() {
+        let device = Some("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs");
+        let computer = Some("kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA");
+        assert_eq!(
+            [
+                proof_nonce(device, computer),
+                proof_nonce(device, None),
+                proof_nonce(None, computer),
+            ],
+            [
+                "ZtP8US5LgvCw5SoTSNLbGiURpn2Cj5wbPF6c4vrfEYw",
+                "kDuZ5N1-YZZr0xLW21MSyhMU2UT3xzjMgup9rEnFZ8Y",
+                "c8tGANvDw1FAVQTG6oPtj4KKdhx6VOLcSsrlvUMuzBk",
+            ]
+        );
     }
 
     #[test]

@@ -812,6 +812,12 @@ export type ParallaxRequests = {
 	 */
 	"access/merge": { params: AccessMergeParams, result: AccessState },
 	/**
+	 * `access/prove`: gives this host the [`AccountProof`] that names it (0116), which it checks
+	 * and keeps, and shows the account's other computers over the relay so they trust it.
+	 * Gated on `accountJoin`.
+	 */
+	"access/prove": { params: AccountProof, result: AccessState },
+	/**
 	 * `access/setReadOnly`: makes a session's device read-only, for every session of its key,
 	 * and closes those sessions' connections so they reconnect read-only. No method undoes
 	 * it (0091). Answers as `remote/sessions` does. Gated on `readOnlyDevices`.
@@ -1516,6 +1522,7 @@ export const REQUEST_METHODS = [
 	"relay/pushKey",
 	"access/get",
 	"access/merge",
+	"access/prove",
 	"access/setReadOnly",
 	"access/approve",
 	"access/deny",
@@ -9423,6 +9430,12 @@ export type HostSettings = {
 	 */
 	agentWork?: boolean,
 	/**
+	 * Whether a new device on the account needs the user's Allow here, labelled "Require approval
+	 * for new devices" (0116). Off by default, and removing a device or making one read-only turns
+	 * it on. An older plxd, without the `accountJoin` capability, leaves it out.
+	 */
+	requireApproval?: boolean,
+	/**
 	 * This device's nickname for Parallax Connect, when one is set.
 	 */
 	deviceName?: string,
@@ -9525,6 +9538,10 @@ export type HostSettingsSetParams = {
 	 * Off closes the sessions it gave, and answers with `remote` as it stands.
 	 */
 	agentWork?: boolean,
+	/**
+	 * The new `requireApproval`, behind the `accountJoin` capability (0116). Absent leaves it.
+	 */
+	requireApproval?: boolean,
 	/**
 	 * The new `deviceName`, behind the `connect` capability. `""` clears it. Control characters
 	 * are dropped and the rest trimmed to at most 64 characters.
@@ -10315,6 +10332,25 @@ export type AccessState = {
 	 */
 	hostRemovals?: { [key in string]: number },
 	/**
+	 * The devices that let themselves in (0116), which nobody approved by hand, so they're apart
+	 * from `approved_clients` and no client copies them to another host. This and the rest down to
+	 * `require_approval` are behind the `accountJoin` capability.
+	 */
+	joinedClients?: Array<JoinedClient>,
+	/**
+	 * The computers trusted here on their [`AccountProof`] alone (0116), kept apart the same way.
+	 */
+	joinedHosts?: Array<string>,
+	/**
+	 * Whether this computer can show the account's other ones that it's on the account. False
+	 * until `access/prove` gives it an [`AccountProof`] for the account it's on now.
+	 */
+	proven?: boolean,
+	/**
+	 * `requireApproval` in `host/settings`: nothing joins here by itself.
+	 */
+	requireApproval?: boolean,
+	/**
 	 * A new device's request, while it waits.
 	 */
 	pending?: AccessRequest,
@@ -10357,6 +10393,29 @@ export type AccessRequest = {
 };
 
 /**
+ * A device that let itself in with the account (0116).
+ */
+export type JoinedClient = {
+	/**
+	 * The device's `DPoP` key thumbprint.
+	 */
+	thumbprint: string,
+	/**
+	 * The name it gave.
+	 */
+	name: string,
+	/**
+	 * When it first got in, in RFC 3339.
+	 */
+	joinedAt: string,
+	/**
+	 * The relay id of the computer it runs on, once that computer's proof names it back, so removing
+	 * the device can remove that computer too.
+	 */
+	computer?: string,
+};
+
+/**
  * Params of `access/merge`: lists another host keeps, merged into this one's. A removed key
  * stays removed and leaves the approved list.
  */
@@ -10387,6 +10446,37 @@ export type AccessMergeParams = {
 	 * this side's number is as high as the host's own.
 	 */
 	hostRemovals?: { [key in string]: number },
+	/**
+	 * False when every computer these lists come from has `requireApproval` off, so a removal
+	 * among them is old news and doesn't turn it on here (0116).
+	 */
+	requireApproval?: boolean,
+	/**
+	 * The calling device's own proof (0116), when its key is approved here and its computer isn't
+	 * trusted: the device vouches for the computer, which is then trusted even with
+	 * `requireApproval` on or after being added with Allow alone.
+	 */
+	proof?: AccountProof,
+};
+
+/**
+ * What shows a device's or a computer's key belongs to the account (0116): the ID token of a
+ * browser sign-in whose `nonce` is the hash of the keys here. It opens nothing by itself, since
+ * whoever shows it must also hold the key.
+ */
+export type AccountProof = {
+	/**
+	 * Clerk's ID token, from the OAuth application that does only this.
+	 */
+	idToken: string,
+	/**
+	 * The device's `DPoP` key thumbprint, if the sign-in named one.
+	 */
+	device?: string,
+	/**
+	 * The computer's relay id, if the sign-in named one.
+	 */
+	computer?: string,
 };
 
 /**

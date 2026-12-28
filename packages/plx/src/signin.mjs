@@ -7,7 +7,8 @@
 // desktop application's `relay.parallax.codes/connect/code` redirect. Its loopback redirects and
 // the phone's `parallax://oauth/callback` stay. In both flows only this process holds what
 // redeems the code (the PKCE verifier or the device code), so a code seen elsewhere is useless.
-// The access token is handed to plxd once and never saved.
+// The access token is handed to plxd once and never saved. With a browser here, a second flow has
+// Clerk sign the computer's key into an ID token (0116), which the device grant has no room for.
 
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -21,6 +22,15 @@ const PUBLISHABLE_KEY = "pk_live_Y2xlcmsucGFyYWxsYXguY29kZXMk";
 const CLIENT_ID = "mp9Q72aAbB0LC83O";
 const SCOPES = "profile email";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+/**
+ * The OAuth application that only signs keys into ID tokens (0116), on each Clerk instance that has
+ * one, as the app's accountProof.ts lists them. PLX_CLERK_DEVICE_CLIENT_ID names another.
+ * @type {Record<string, string>}
+ */
+const DEVICE_CLIENT_IDS = {
+  "https://clerk.parallax.codes": "pSYBuQAECNZfqmyp",
+  "https://adjusted-mastodon-8705.clerk.accounts.dev": "KJR0Dse1v9LNmajv",
+};
 
 /**
  * The page the browser lands on after a loopback sign-in, styled as the app's onboarding. A
@@ -96,6 +106,8 @@ ${body}
  * @typedef {object} Clerk
  * @property {string} api The Frontend API, such as `https://clerk.parallax.codes`.
  * @property {string} clientId The OAuth application's client id.
+ * @property {string} [deviceClientId] The client id of the one for {@link proveComputer}, if the
+ *   instance has one.
  */
 
 /** The Frontend API a publishable key names: `pk_test_` or `pk_live_`, then base64 of `<host>$`. @param {string} key */
@@ -105,10 +117,11 @@ export function frontendApi(key) {
 }
 
 /** The Clerk application to sign in with, from `env`. @param {NodeJS.ProcessEnv} env @returns {Clerk} */
-export const clerkOf = (env) => ({
-  api: frontendApi(env["PLX_CLERK_PUBLISHABLE_KEY"] || PUBLISHABLE_KEY),
-  clientId: env["PLX_CLERK_CLIENT_ID"] || CLIENT_ID,
-});
+export const clerkOf = (env) => {
+  const api = frontendApi(env["PLX_CLERK_PUBLISHABLE_KEY"] || PUBLISHABLE_KEY);
+  const deviceClientId = env["PLX_CLERK_DEVICE_CLIENT_ID"] || DEVICE_CLIENT_IDS[api];
+  return { api, clientId: env["PLX_CLERK_CLIENT_ID"] || CLIENT_ID, ...(deviceClientId && { deviceClientId }) };
+};
 
 /**
  * Whether sign-in can open a browser here: not with `--no-browser`, not over SSH, and on Linux
@@ -126,10 +139,11 @@ export function canOpenBrowser(env, platform, noBrowser) {
 /**
  * Clerk's authorize URL for this sign-in.
  * @param {Clerk} clerk
- * @param {{ redirectUri: string, state: string, verifier: string, scope?: string }} request `scope`
- *   replaces plx's own, for a caller that needs more, such as a refresh token.
+ * @param {{ redirectUri: string, state: string, verifier: string, scope?: string, nonce?: string }} request
+ *   `scope` replaces plx's own, for a caller that needs more, such as a refresh token. The ID token
+ *   repeats `nonce`.
  */
-export function authorizeUrl(clerk, { redirectUri, state, verifier, scope = SCOPES }) {
+export function authorizeUrl(clerk, { redirectUri, state, verifier, scope = SCOPES, nonce }) {
   const url = new URL(`${clerk.api}/oauth/authorize`);
   url.search = new URLSearchParams({
     response_type: "code",
@@ -139,18 +153,19 @@ export function authorizeUrl(clerk, { redirectUri, state, verifier, scope = SCOP
     state,
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
+    ...(nonce && { nonce }),
   }).toString();
   return url.href;
 }
 
 /**
- * Trades an authorization code for an access token at Clerk's token endpoint, as the public
- * client, with the PKCE verifier.
+ * Trades an authorization code for tokens at Clerk's token endpoint, as the public client, with the
+ * PKCE verifier. Resolves to Clerk's answer, which has at least an access token.
  * @param {Clerk} clerk
  * @param {{ code: string, verifier: string, redirectUri: string }} grant
- * @returns {Promise<string>}
+ * @returns {Promise<Record<string, unknown>>}
  */
-export async function redeem(clerk, { code, verifier, redirectUri }) {
+async function redeem(clerk, { code, verifier, redirectUri }) {
   const res = await fetch(`${clerk.api}/oauth/token`, {
     method: "POST",
     body: new URLSearchParams({
@@ -163,7 +178,7 @@ export async function redeem(clerk, { code, verifier, redirectUri }) {
     signal: AbortSignal.timeout(15_000),
   });
   const body = /** @type {Record<string, unknown>} */ (await res.json().catch(() => ({})));
-  if (res.ok && typeof body["access_token"] === "string") return body["access_token"];
+  if (res.ok && typeof body["access_token"] === "string") return body;
   const why = [body["error_description"], body["error"]].find((v) => typeof v === "string");
   throw new Error(`Clerk didn't accept the code: ${why ?? `it answered ${res.status}`}.`);
 }
@@ -198,8 +213,42 @@ const INSTEAD = {
  * @returns {Promise<string>}
  */
 export async function signIn(options) {
-  if (options.browser) return signInHere(options);
+  if (options.browser) return String((await signInHere(options))["access_token"]);
   return finishDeviceGrant(await startDeviceGrant(options.clerk, options.command), options);
+}
+
+/**
+ * What a proof's `nonce` names: this computer's key alone, as plxd checks it (0116).
+ * @param {string} hostId
+ */
+export const proofNonce = (hostId) =>
+  createHash("sha256").update(`parallax-account-keys\ndevice:\ncomputer:${hostId}`).digest("base64url");
+
+/**
+ * Has Clerk sign computer `hostId`'s key into an ID token, in the browser here, so the account's
+ * other computers can tell it from one the relay made up (0116). Clerk always adds a refresh token,
+ * and one could sign other keys in, so it's revoked before anything else is done with the answer,
+ * and if Clerk doesn't confirm that, this rejects and nothing is kept.
+ * @param {{ clerk: Clerk, open: SignInOptions["open"], timeoutMs?: number, sleep?: SignInOptions["sleep"] }} options
+ * @param {string} hostId
+ * @returns {Promise<{ idToken: string, computer: string }>} What `access/prove` takes.
+ */
+export async function proveComputer({ clerk, open, timeoutMs, sleep = wait }, hostId) {
+  const device = { ...clerk, clientId: clerk.deviceClientId ?? "" };
+  const body = await signInHere({ clerk: device, open, timeoutMs }, { scope: "openid", nonce: proofNonce(hostId) });
+  const { refresh_token: spare, id_token: idToken } = body;
+  for (let tries = 1; typeof spare === "string"; tries++) {
+    const revoked = await fetch(`${clerk.api}/oauth/token/revoke`, {
+      method: "POST",
+      body: new URLSearchParams({ client_id: device.clientId, token: spare }),
+      signal: AbortSignal.timeout(15_000),
+    }).then((res) => res.ok, () => false);
+    if (revoked) break;
+    if (tries === 5) throw new Error("Clerk didn't finish it. Run plx connect again in a minute.");
+    await sleep(1000 * 2 ** tries);
+  }
+  if (typeof idToken !== "string") throw new Error("Clerk sent no ID token.");
+  return { idToken, computer: hostId };
 }
 
 /**
@@ -327,14 +376,15 @@ async function finishDeviceGrant(device, { sleep = wait }) {
 /**
  * The loopback flow: waits on 127.0.0.1, on a port the OS picks, for Clerk to send the browser
  * back to `/callback` with `state`, then redeems its code here. Any other request, such as a page
- * guessing the port, gets a 403 and the wait goes on.
- * @param {SignInOptions} options
- * @returns {Promise<string>}
+ * guessing the port, gets a 403 and the wait goes on. Resolves to Clerk's answer.
+ * @param {Pick<SignInOptions, "clerk" | "open" | "timeoutMs">} options
+ * @param {{ scope?: string, nonce?: string }} [asks] What to ask Clerk for, for {@link authorizeUrl}.
+ * @returns {Promise<Record<string, unknown>>}
  */
-async function signInHere({ clerk, open, timeoutMs = 10 * 60_000 }) {
+async function signInHere({ clerk, open, timeoutMs = 10 * 60_000 }, asks = {}) {
   const verifier = randomBytes(32).toString("base64url");
   const state = randomBytes(16).toString("base64url");
-  /** @type {(result: { token?: string, error?: string }) => void} */
+  /** @type {(result: { body?: Record<string, unknown>, error?: string }) => void} */
   let settle = () => {};
   const done = new Promise((resolve) => (settle = resolve));
   let answered = false;
@@ -346,9 +396,9 @@ async function signInHere({ clerk, open, timeoutMs = 10 * 60_000 }) {
     if (answered || url.searchParams.get("state") !== state) return void res.writeHead(403).end("Start signing in from plx connect.");
     answered = true;
     const code = url.searchParams.get("code");
-    /** @type {Promise<{ token?: string, error?: string }>} */
+    /** @type {Promise<{ body?: Record<string, unknown>, error?: string }>} */
     const redeemed = code
-      ? redeem(clerk, { code, verifier, redirectUri }).then((token) => ({ token }), (error) => ({ error: String(error.message) }))
+      ? redeem(clerk, { code, verifier, redirectUri }).then((body) => ({ body }), (error) => ({ error: String(error.message) }))
       : Promise.resolve({ error: url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? "Clerk sent no code." });
     void redeemed.then((result) => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", connection: "close" }).end(signedInPage(!!result.error));
@@ -361,12 +411,12 @@ async function signInHere({ clerk, open, timeoutMs = 10 * 60_000 }) {
   const redirectUri = `http://${host}/callback`;
   const timer = setTimeout(() => settle({ error: "Sign-in timed out. Run it again." }), timeoutMs);
   try {
-    const url = authorizeUrl(clerk, { redirectUri, state, verifier });
+    const url = authorizeUrl(clerk, { redirectUri, state, verifier, ...asks });
     const opened = await open(url);
     console.log(`${opened ? "Opened your browser to sign in. If it didn't open, go" : "Go"} to:\n\n  ${url}\n`);
-    const result = /** @type {{ token?: string, error?: string }} */ (await done);
-    if (!result.token) throw new Error(result.error);
-    return result.token;
+    const result = /** @type {{ body?: Record<string, unknown>, error?: string }} */ (await done);
+    if (!result.body) throw new Error(result.error);
+    return result.body;
   } finally {
     clearTimeout(timer);
     server.close();

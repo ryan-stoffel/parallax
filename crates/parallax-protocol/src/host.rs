@@ -412,6 +412,10 @@ pub struct HostSettingsSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent_work: Option<bool>,
+    /// The new `requireApproval`, behind the `accountJoin` capability (0116). Absent leaves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub require_approval: Option<bool>,
     /// The new `deviceName`, behind the `connect` capability. `""` clears it. Control characters
     /// are dropped and the rest trimmed to at most 64 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -536,6 +540,12 @@ pub struct HostSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub agent_work: Option<bool>,
+    /// Whether a new device on the account needs the user's Allow here, labelled "Require approval
+    /// for new devices" (0116). Off by default, and removing a device or making one read-only turns
+    /// it on. An older plxd, without the `accountJoin` capability, leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub require_approval: Option<bool>,
     /// This device's nickname for Parallax Connect, when one is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

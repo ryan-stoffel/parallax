@@ -2,6 +2,8 @@
 //! (0091). [`check`] makes every check `packages/clerk-verify` makes, on ring's RSA, against the
 //! Clerk instance's JWKS, which [`Clerk`] fetches over HTTPS and caches. [`check_sign_in`] adds
 //! plxd's own: the token is its account's, and fresh by this computer's clock.
+//!
+//! [`check_proof`] is another check, of an ID token that names a device's own keys (0116).
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -30,6 +32,38 @@ pub const DEFAULT_CLIENT_ID: &str = "mp9Q72aAbB0LC83O";
 /// access tokens count and mark a sign-in as the hosted client's.
 /// `PLXD_CLERK_HOSTED_CLIENT_IDS` lists others, separated by commas.
 pub const DEFAULT_HOSTED_CLIENT_IDS: &[&str] = &["0WKpwzdJpSLpzrrw"];
+
+/// "Parallax Devices" on production: the OAuth application whose ID tokens name a device's keys
+/// (0116). It does only that, and it must never offer the device grant, which could name no key.
+/// `PLXD_CLERK_DEVICE_CLIENT_IDS` lists others, separated by commas.
+pub const DEFAULT_DEVICE_CLIENT_ID: &str = "pSYBuQAECNZfqmyp";
+
+/// "Parallax Devices" on the development instance.
+/// `PLXD_CLERK_LEGACY_DEVICE_CLIENT_IDS` lists others, separated by commas.
+pub const DEVELOPMENT_DEVICE_CLIENT_ID: &str = "KJR0Dse1v9LNmajv";
+
+/// The keys each instance may sign a device's proof with (0116), by RFC 7638 thumbprint: the one it
+/// signs with, and the RSA-3072 one it publishes to move to. A proof lets a device in with no click,
+/// and whoever holds the `parallax.codes` domain could publish keys of their own there, so being
+/// published isn't enough. An instance not listed, as in tests, needs no more than that. Clerk
+/// changes keys only when asked to, in its dashboard, and a new one has to ship here first.
+/// `scripts/ci/check-clerk` compares these with what Clerk publishes.
+const PROOF_KEYS: [(&str, [&str; 2]); 2] = [
+    (
+        DEFAULT_ISSUER,
+        [
+            "SraMRNopzt3OQu8Fd16egDqIi9qvkCzEiokLiEt4wuQ",
+            "O2kmuU9xmu0_B9I5GvcIXTioJ7gYKmMdFhn89GhRpHk",
+        ],
+    ),
+    (
+        DEVELOPMENT_ISSUER,
+        [
+            "PHApHXpcLrBnIHni67SpRj9qk70aPtZCT8PqQfzHQjE",
+            "hMOJk97R7bXLrq3EPr5QlzLyXEIfv3wE4Qtj4IHsErM",
+        ],
+    ),
+];
 
 /// The desktop app's OAuth application on the development instance.
 /// `PLXD_CLERK_LEGACY_CLIENT_IDS` lists others, separated by commas.
@@ -63,36 +97,45 @@ pub struct Config {
     /// The hosted browser client's OAuth applications (0108), whose access tokens count too, and
     /// say the sign-in came through it.
     pub hosted_client_ids: Vec<String>,
+    /// The OAuth applications whose ID tokens name a device's keys (0116). Their access tokens
+    /// don't count.
+    pub device_client_ids: Vec<String>,
     /// The origins a browser's session token may come from (its `azp`). Empty accepts no browser;
     /// a session token without `azp`, as Clerk's native SDKs send, passes.
     pub authorized_parties: Vec<String>,
 }
 
 impl Config {
-    /// `PLXD_CLERK_ISSUER`, `PLXD_CLERK_CLIENT_IDS`, `PLXD_CLERK_HOSTED_CLIENT_IDS`, and
-    /// `PLXD_CLERK_AUTHORIZED_PARTIES` (comma lists), else the desktop app's instance and
-    /// application, the hosted client's, and no browser.
+    /// `PLXD_CLERK_ISSUER`, `PLXD_CLERK_CLIENT_IDS`, `PLXD_CLERK_HOSTED_CLIENT_IDS`,
+    /// `PLXD_CLERK_DEVICE_CLIENT_IDS`, and `PLXD_CLERK_AUTHORIZED_PARTIES` (comma lists), else the
+    /// desktop app's instance and application, the hosted client's, the one that names devices'
+    /// keys, and no browser.
     #[must_use]
     pub fn from_env() -> Self {
         Self::read(
             "PLXD_CLERK_ISSUER",
             "PLXD_CLERK_CLIENT_IDS",
             Some("PLXD_CLERK_HOSTED_CLIENT_IDS"),
+            ("PLXD_CLERK_DEVICE_CLIENT_IDS", DEFAULT_DEVICE_CLIENT_ID),
             DEFAULT_ISSUER,
             DEFAULT_CLIENT_ID,
         )
     }
 
     /// The legacy instance, whose accounts are moving to the home one (PLX-1465):
-    /// `PLXD_CLERK_LEGACY_ISSUER` and `PLXD_CLERK_LEGACY_CLIENT_IDS`, else the development
-    /// instance and the desktop app's application there. None when it's the home instance. It has
-    /// no hosted client (0108).
+    /// `PLXD_CLERK_LEGACY_ISSUER`, `PLXD_CLERK_LEGACY_CLIENT_IDS`, and
+    /// `PLXD_CLERK_LEGACY_DEVICE_CLIENT_IDS`, else the development instance and the applications
+    /// there. None when it's the home instance. It has no hosted client (0108).
     #[must_use]
     pub fn legacy_from_env() -> Option<Self> {
         let legacy = Self::read(
             "PLXD_CLERK_LEGACY_ISSUER",
             "PLXD_CLERK_LEGACY_CLIENT_IDS",
             None,
+            (
+                "PLXD_CLERK_LEGACY_DEVICE_CLIENT_IDS",
+                DEVELOPMENT_DEVICE_CLIENT_ID,
+            ),
             DEVELOPMENT_ISSUER,
             DEVELOPMENT_CLIENT_ID,
         );
@@ -103,6 +146,7 @@ impl Config {
         issuer: &str,
         client_ids: &str,
         hosted_client_ids: Option<&str>,
+        (device_client_ids, default_device): (&str, &str),
         default_issuer: &str,
         default_client: &str,
     ) -> Self {
@@ -125,6 +169,8 @@ impl Config {
             hosted_client_ids: hosted_client_ids
                 .map(|name| var(name).map_or_else(hosted_default, list))
                 .unwrap_or_default(),
+            device_client_ids: var(device_client_ids)
+                .map_or_else(|| vec![default_device.to_owned()], list),
             authorized_parties: var("PLXD_CLERK_AUTHORIZED_PARTIES")
                 .map(list)
                 .unwrap_or_default(),
@@ -230,20 +276,10 @@ pub fn subject(token: &str) -> Option<String> {
 ///
 /// Why it doesn't count, for the log.
 pub fn check(jwt: &Jwt, keys: &Keys, config: &Config, now: f64) -> Result<Verified, &'static str> {
-    let (n, e) = keys.get(&jwt.kid).ok_or("an unknown signing key")?;
-    RsaPublicKeyComponents { n, e }
-        .verify(
-            &RSA_PKCS1_2048_8192_SHA256,
-            jwt.input.as_bytes(),
-            &jwt.signature,
-        )
-        .map_err(|_| "a bad signature")?;
+    signed_by(jwt, keys, &config.issuer)?;
     let claims = &jwt.claims;
     let text = |name: &str| claims.get(name).and_then(Value::as_str);
     let number = |name: &str| claims.get(name).and_then(Value::as_f64);
-    if text("iss") != Some(config.issuer.as_str()) {
-        return Err("the wrong issuer");
-    }
     if number("exp").is_none_or(|exp| exp + SKEW_SECONDS <= now) {
         return Err("expired");
     }
@@ -280,6 +316,92 @@ pub fn check(jwt: &Jwt, keys: &Keys, config: &Config, now: f64) -> Result<Verifi
         issued_at: number("iat"),
         hosted,
     })
+}
+
+/// Checks that `issuer` issued `jwt`: one of its `keys` signed it, and it says so.
+fn signed_by(jwt: &Jwt, keys: &Keys, issuer: &str) -> Result<(), &'static str> {
+    let (n, e) = keys.get(&jwt.kid).ok_or("an unknown signing key")?;
+    RsaPublicKeyComponents { n, e }
+        .verify(
+            &RSA_PKCS1_2048_8192_SHA256,
+            jwt.input.as_bytes(),
+            &jwt.signature,
+        )
+        .map_err(|_| "a bad signature")?;
+    if jwt.claims.get("iss").and_then(Value::as_str) != Some(issuer) {
+        return Err("the wrong issuer");
+    }
+    Ok(())
+}
+
+/// Whether `issuer` may sign proofs with the RSA key `(n, e)`, as [`PROOF_KEYS`] has it.
+fn signs_proofs(issuer: &str, (n, e): &(Vec<u8>, Vec<u8>)) -> bool {
+    let Some((_, pinned)) = PROOF_KEYS.iter().find(|(named, _)| *named == issuer) else {
+        return true;
+    };
+    let (n, e) = (BASE64URL_NOPAD.encode(n), BASE64URL_NOPAD.encode(e));
+    let jwk = format!(r#"{{"e":"{e}","kty":"RSA","n":"{n}"}}"#);
+    let thumbprint = crate::remote::base64url(&crate::remote::sha256(jwk.as_bytes()));
+    pinned.contains(&thumbprint.as_str())
+}
+
+/// Checks `jwt` as an ID token that names a device's keys (0116), and answers with its user: signed
+/// by `config`'s issuer, with one of its [`PROOF_KEYS`], for one of `device_client_ids` and nobody else, with `nonce`, the hash of
+/// the keys the caller has in front of it ([`crate::remote::proof_nonce`]).
+///
+/// Its `exp` isn't checked. It names a key for as long as that key counts, and shows nothing about
+/// whether the device is still signed in, which a fresh access token beside it does.
+///
+/// Only a browser sign-in's counts, whose `sid` names the browser's session. Clerk also gives an ID
+/// token for a refresh token, with whatever nonce the caller asks for and no `sid`, so without this
+/// check a caught refresh token could name any key.
+///
+/// # Errors
+///
+/// Why it doesn't count, for the log.
+pub fn check_proof(
+    jwt: &Jwt,
+    keys: &Keys,
+    config: &Config,
+    nonce: &str,
+    now: f64,
+) -> Result<String, &'static str> {
+    signed_by(jwt, keys, &config.issuer)?;
+    if !keys
+        .get(&jwt.kid)
+        .is_some_and(|key| signs_proofs(&config.issuer, key))
+    {
+        return Err("a signing key this plxd doesn't know yet; it may need an update");
+    }
+    let text = |name: &str| jwt.claims.get(name).and_then(Value::as_str);
+    // Clerk sends a list of one. Two audiences would mean another application may use it too.
+    let audience = match jwt.claims.get("aud") {
+        Some(Value::String(one)) => Some(one.as_str()),
+        Some(Value::Array(all)) if all.len() == 1 => all[0].as_str(),
+        _ => None,
+    };
+    let ours = |id: &str| {
+        let is = |ids: &[String]| ids.iter().any(|each| each == id);
+        // An application that also signs people in may offer the device grant.
+        is(&config.device_client_ids) && !is(&config.client_ids) && !is(&config.hosted_client_ids)
+    };
+    if !audience.is_some_and(ours) {
+        return Err("an ID token for another application");
+    }
+    if text("sid").is_none_or(str::is_empty) {
+        return Err("an ID token that no browser sign-in gave");
+    }
+    if text("nonce") != Some(nonce) {
+        return Err("an ID token for another key");
+    }
+    let issued = jwt.claims.get("iat").and_then(Value::as_f64);
+    if issued.is_none_or(|at| at > now + CLOCK_SKEW_SECONDS) {
+        return Err("an ID token issued in the future");
+    }
+    text("sub")
+        .filter(|sub| !sub.is_empty())
+        .map(str::to_owned)
+        .ok_or("no user")
 }
 
 /// plxd's own checks of a sign-in's token (0091): it is the token of one of `accounts`, each an
@@ -373,13 +495,33 @@ impl Clerk {
     /// Whom `token` speaks for, at `now`, after every check of [`check`] by the instance it names.
     pub(crate) async fn verify(&self, token: &str, now: f64) -> Result<Verified, &'static str> {
         let jwt = Jwt::parse(token)?;
-        let named = jwt.claims.get("iss").and_then(Value::as_str);
-        let instance = match &self.legacy {
-            Some(legacy) if named == Some(legacy.config.issuer.as_str()) => legacy,
-            _ => &self.home,
-        };
+        let instance = self.named(&jwt);
         let keys = instance.keys(&jwt.kid).await?;
         check(&jwt, &keys, &instance.config, now)
+    }
+
+    /// The account, an issuer and a user id there, whose person signed in on the keys `nonce` is
+    /// the hash of, after every check of [`check_proof`] by the instance `id_token` names.
+    pub(crate) async fn verify_proof(
+        &self,
+        id_token: &str,
+        nonce: &str,
+        now: f64,
+    ) -> Result<(String, String), &'static str> {
+        let jwt = Jwt::parse(id_token)?;
+        let instance = self.named(&jwt);
+        let keys = instance.keys(&jwt.kid).await?;
+        let user = check_proof(&jwt, &keys, &instance.config, nonce, now)?;
+        Ok((instance.config.issuer.clone(), user))
+    }
+
+    /// The instance `jwt` names, or the home one, whose check then refuses it.
+    fn named(&self, jwt: &Jwt) -> &Instance {
+        let named = jwt.claims.get("iss").and_then(Value::as_str);
+        match &self.legacy {
+            Some(legacy) if named == Some(legacy.config.issuer.as_str()) => legacy,
+            _ => &self.home,
+        }
     }
 }
 
@@ -487,6 +629,8 @@ mod tests {
 
     const ISSUER: &str = "https://clerk.example";
     const NOW: f64 = 1_800_000_000.0;
+    /// The modulus of the key production signs with, which `plan-release.test` also reads.
+    const N: &str = "8OrmFc10elKsceJ7lriWp9sqTJ111aTEfu_EotQTHeTdJDKv7WAp_8n1uYf-K2udlEdSXJhdTzVsX2s3MH7-weqm_xUB1hwN2JJ3JvVFJ9tOSXQnBpLmsKzmqoyQcBYq5_cmkxv81SOQPFDRShZj3q9syFkddXPXbPmMTBymXFQyXpgJD5PnDfJLP43KfZFALmINe5r2yyrw7QZdCManeN2Jj3VY7Qtmerbqi6YEs_g1b6kBjZ8pnOde17JkYkZPhAwDAM4SvxI9eQptjI0IYcUVcu-IMTzm8_j9IrnK0G-2iKUuzZdl_4sFI1Dx4DG3todh3SIqHUG-U1Bf64FlcQ";
 
     fn key() -> KeyPair {
         let der = include_bytes!("../tests/fixtures/clerk-test-key.der");
@@ -503,6 +647,7 @@ mod tests {
             issuer: ISSUER.to_owned(),
             client_ids: vec!["desktop".to_owned()],
             hosted_client_ids: vec!["hosted".to_owned()],
+            device_client_ids: vec!["devices".to_owned()],
             authorized_parties: vec!["https://app.example".to_owned()],
         }
     }
@@ -648,6 +793,89 @@ mod tests {
         assert_eq!(verify(&forged), Err("a bad signature"));
     }
 
+    /// An ID token of the application that names devices' keys, as Clerk sends one.
+    fn id_token(change: impl FnOnce(&mut Map<String, Value>)) -> String {
+        let mut claims = json!({
+            "iss": ISSUER, "sub": "user_1", "aud": ["devices"], "sid": "sess_1", "nonce": "n",
+            "iat": NOW, "auth_time": NOW, "exp": NOW + 86_400.0,
+        });
+        change(claims.as_object_mut().unwrap());
+        sign(&json!({ "alg": "RS256", "kid": "k1" }), &claims)
+    }
+
+    #[test]
+    fn an_id_token_names_only_the_keys_it_was_signed_for() {
+        let check_at = |token: &str, now: f64| {
+            let jwt = Jwt::parse(token)?;
+            check_proof(&jwt, &keys(), &config(), "n", now)
+        };
+        let check = |token: String| check_at(&token, NOW);
+        assert_eq!(check(id_token(|_| {})).as_deref(), Ok("user_1"));
+        let old = check_at(&id_token(|_| {}), NOW + 365.0 * 86_400.0);
+        assert!(old.is_ok(), "a key stays the device's past the token's end");
+
+        let set = |name: &'static str, value: Value| {
+            check(id_token(move |c| drop(c.insert(name.into(), value))))
+        };
+        assert_eq!(set("nonce", json!("m")), Err("an ID token for another key"));
+        assert_eq!(
+            set("nonce", Value::Null),
+            Err("an ID token for another key")
+        );
+        assert_eq!(set("iss", json!("https://evil")), Err("the wrong issuer"));
+        let elsewhere = Err("an ID token for another application");
+        assert_eq!(
+            set("aud", json!(["desktop"])),
+            elsewhere,
+            "it signs people in"
+        );
+        assert_eq!(set("aud", json!(["devices", "other"])), elsewhere);
+        assert_eq!(set("aud", json!([])), elsewhere);
+        assert_eq!(set("aud", Value::Null), elsewhere);
+        assert_eq!(
+            check(id_token(|c| drop(c.remove("sid")))),
+            Err("an ID token that no browser sign-in gave"),
+            "a refresh token's"
+        );
+        assert_eq!(
+            set("iat", json!(NOW + 301.0)),
+            Err("an ID token issued in the future")
+        );
+        assert_eq!(set("sub", json!("")), Err("no user"));
+        // The same application listed as one that signs people in names no keys.
+        let both = Config {
+            client_ids: vec!["devices".to_owned()],
+            ..config()
+        };
+        let jwt = Jwt::parse(&id_token(|_| {})).unwrap();
+        assert_eq!(check_proof(&jwt, &keys(), &both, "n", NOW), elsewhere);
+        // It opens nothing itself.
+        assert!(verify(&id_token(|_| {})).is_err());
+        let good = id_token(|_| {});
+        let (input, _) = good.rsplit_once('.').unwrap();
+        assert_eq!(check(format!("{input}.AAAA")), Err("a bad signature"));
+    }
+
+    /// Whoever holds the domain could publish a key of their own, and forge a proof for any account.
+    #[test]
+    fn a_published_key_this_plxd_doesnt_carry_signs_no_proof() {
+        let config = Config {
+            issuer: DEFAULT_ISSUER.to_owned(),
+            ..config()
+        };
+        let token = id_token(|c| drop(c.insert("iss".into(), json!(DEFAULT_ISSUER))));
+        let jwt = Jwt::parse(&token).unwrap();
+        assert_eq!(
+            check_proof(&jwt, &keys(), &config, "n", NOW),
+            Err("a signing key this plxd doesn't know yet; it may need an update")
+        );
+
+        let decode = |text: &str| BASE64URL_NOPAD.decode(text.as_bytes()).unwrap();
+        let production = (decode(N), decode("AQAB"));
+        assert!(signs_proofs(DEFAULT_ISSUER, &production));
+        assert!(!signs_proofs(DEVELOPMENT_ISSUER, &production));
+    }
+
     #[test]
     fn a_sign_in_needs_this_accounts_token_issued_lately_by_this_clock() {
         let at = |iat: Option<f64>| Verified {
@@ -725,6 +953,7 @@ mod tests {
             issuer: LEGACY.to_owned(),
             client_ids: vec!["legacy-app".to_owned()],
             hosted_client_ids: Vec::new(),
+            device_client_ids: vec!["legacy-devices".to_owned()],
             authorized_parties: Vec::new(),
         };
         let clerk = Clerk::new(config(), Some(legacy));

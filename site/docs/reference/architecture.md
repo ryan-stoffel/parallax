@@ -24,7 +24,7 @@ Parallax is two main programs: an app that shows you things, and `plxd`, which d
 - Makes worktrees, and saves a checkpoint of each turn.
 - Keeps threads, projects and settings in a SQLite database in [the data folder](/docs/computers/data-folder).
 - Runs schedules and watches pull requests.
-- Lets your other devices in, after you approve them.
+- Lets your other devices in, once they show they're yours.
 
 Every change is an event in the database. A device that connects gets the state, and then each new event as it happens.
 

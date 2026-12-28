@@ -43,11 +43,16 @@ fn clerk_key() -> KeyPair {
 
 /// Serves the test key as a Clerk instance's JWKS on loopback, and answers with its issuer.
 pub(crate) async fn clerk() -> String {
+    clerk_signing_as("k1").await
+}
+
+/// [`clerk`], which calls its signing key `kid`.
+pub(crate) async fn clerk_signing_as(kid: &str) -> String {
     let listener = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
     let issuer = format!("http://{}", listener.local_addr().unwrap());
     let public: PublicKeyComponents<Vec<u8>> = clerk_key().public().into();
     let jwks = json!({ "keys": [{
-        "kty": "RSA", "kid": "k1", "n": remote::base64url(&public.n), "e": remote::base64url(&public.e),
+        "kty": "RSA", "kid": kid, "n": remote::base64url(&public.n), "e": remote::base64url(&public.e),
     }] })
     .to_string();
     tokio::spawn(async move {
@@ -84,8 +89,13 @@ pub(crate) fn oauth_token(issuer: &str, user: &str, client_id: &str) -> String {
 }
 
 /// `claims` as a JWT the test Clerk instance signed.
-fn signed(claims: &serde_json::Value) -> String {
-    let header = json!({ "alg": "RS256", "kid": "k1" });
+pub(crate) fn signed(claims: &serde_json::Value) -> String {
+    signed_as("k1", claims)
+}
+
+/// `claims` as a JWT the test Clerk instance signed with the key it calls `kid`.
+pub(crate) fn signed_as(kid: &str, claims: &serde_json::Value) -> String {
+    let header = json!({ "alg": "RS256", "kid": kid });
     let input = format!(
         "{}.{}",
         remote::base64url(header.to_string().as_bytes()),
@@ -113,6 +123,7 @@ pub(crate) fn config(dir: &Path, issuer: &str, relay: &str, port: u16) -> plxd::
         issuer: issuer.to_owned(),
         client_ids: Vec::new(),
         hosted_client_ids: Vec::new(),
+        device_client_ids: vec!["devices".to_owned()],
         authorized_parties: Vec::new(),
     };
     config
@@ -1437,8 +1448,8 @@ async fn an_allow_copied_from_another_computer_ends_the_request_waiting_here() {
 }
 
 /// A relay on loopback that takes one plxd's control socket: frames sent on the first answer go to
-/// plxd, and the `removed` frames plxd sends come out of the second.
-async fn fake_control_relay() -> (
+/// plxd, and the removals plxd sends come out of the second.
+pub(crate) async fn fake_control_relay() -> (
     String,
     mpsc::Sender<String>,
     mpsc::Receiver<serde_json::Value>,
@@ -1460,7 +1471,13 @@ async fn fake_control_relay() -> (
                 read = socket.next() => {
                     let Some(Ok(Message::Text(text))) = read else { return };
                     let frame: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-                    if frame["t"] == "removed" {
+                    let statement = frame["statement"].as_str().unwrap_or_default();
+                    let hello = matches!(
+                        remote::open_removal(statement, USER),
+                        Ok((_, removed, _)) if removed.is_empty()
+                    );
+                    let read_only = remote::open_read_only(statement, USER).is_ok();
+                    if frame["t"] == "removed" && !hello && !read_only {
                         removal.send(frame).await.unwrap();
                     }
                 }
@@ -1473,7 +1490,7 @@ async fn fake_control_relay() -> (
 /// The key the removal frame `frame` names, once `signer` is checked as what signed it for [`USER`].
 fn announced(frame: &serde_json::Value, signer: &str) -> Vec<String> {
     let statement = frame["statement"].as_str().unwrap();
-    let (signed_by, removed) = remote::open_removal(statement, USER).unwrap();
+    let (signed_by, removed, _) = remote::open_removal(statement, USER).unwrap();
     assert_eq!(signed_by, signer);
     removed
 }
@@ -1507,6 +1524,8 @@ async fn a_removal_from_the_relay_counts_only_when_an_approved_computer_signed_i
             allowed_hosts: vec![restricted.thumbprint(), in_both.thumbprint()],
             read_only_clients: vec![tablet_key.clone()],
             host_removals: BTreeMap::new(),
+            require_approval: None,
+            proof: None,
         })
         .await
         .unwrap();
@@ -1822,6 +1841,7 @@ async fn a_move_trusts_the_production_account_beside_the_development_one() {
             issuer: development.clone(),
             client_ids: Vec::new(),
             hosted_client_ids: Vec::new(),
+            device_client_ids: vec!["devices".to_owned()],
             authorized_parties: Vec::new(),
         });
         config
@@ -1919,6 +1939,7 @@ async fn a_removal_counts_when_signed_for_either_account_of_a_move() {
             issuer: development.clone(),
             client_ids: Vec::new(),
             hosted_client_ids: Vec::new(),
+            device_client_ids: vec!["devices".to_owned()],
             authorized_parties: Vec::new(),
         });
         config
@@ -1978,6 +1999,7 @@ async fn a_computer_on_production_refuses_to_go_back_to_development() {
         issuer: development.clone(),
         client_ids: Vec::new(),
         hosted_client_ids: Vec::new(),
+        device_client_ids: vec!["devices".to_owned()],
         authorized_parties: Vec::new(),
     });
     // The production app set it up.

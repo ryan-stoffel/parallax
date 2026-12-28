@@ -3,6 +3,7 @@
 - Status: accepted; amends [0091](0091-connect-over-relay.md) (what Remove tells the other computers) and [0101](0101-agents-work-across-computers.md) (when a computer's agents lose access)
 - Date: 2026-12-27
 - Issue: PLX-1393
+- Amended by: [0116](0116-same-account-devices.md). Remove and Revoke also turn `requireApproval` on, on every computer that hears of them, since a removed one is still signed in and new keys otherwise join by themselves. Each `plxd` now also sends what it removed whenever it connects to the relay and asks the others for theirs, so a computer that was off no longer waits for one of the user's apps to copy the lists. A computer trusted on its own proof is kept in `joinedHosts`, which has no count and is never copied
 
 ## Context
 

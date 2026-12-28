@@ -16,7 +16,7 @@ Every download is checked against the SHA-256 its GitHub release reports, and pl
 
 | Command | What it does |
 | --- | --- |
-| `plx connect` | Signs in, installs plxd here, registers it with the relay, and turns on `relay` and `remote`. Once it's online, Parallax on your other device shows a 6-digit code, and so does plx. Allow it there if they match. With the command from that device's Add computer, which names it with `--device`, that's all. Otherwise you also press Enter here. No device at hand? plx also shows a setup code to type on a signed-in device. plx says when a device joined, and exits. |
+| `plx connect` | Signs in, installs plxd here, registers it with the relay, and turns on `relay` and `remote`. With a browser here, a second Allow has your account vouch for this computer. Devices signed in to your account then connect to it by themselves ([0116](../../docs/decisions/0116-same-account-devices.md)), and plx is done. With no browser, plx also shows a setup code. Your devices connect without it, and typing it on one of them lets agents on your other computers work here too. plx says when a device joined, and exits. Where Require approval for new devices is on, your other device and plx show the same 6-digit code instead. Allow it there if they match. With the command from that device's Add computer, which names it with `--device`, that's all. Otherwise you also press Enter here. |
 | `plx connect add <ssh destination>` | The same on another computer over SSH, with the sign-in here. |
 | `plx connect approve` | Approves a device waiting to sign in, once its code matches, or shows a new code to type on a device. |
 | `plx connect status [--json]` | Prints the account, host id, relay state, and routes, then opens a real stream through the relay back to this computer and says whether sign-in, the relay, the listener, or the stream failed, and what to do. It exits 0 either way. plx holds no token, so a Clerk sign-in is checked only in Settings. See [Scripts](#scripts) for `--json`. |
@@ -31,7 +31,7 @@ Options:
 
 - `--channel stable|nightly`: which release to install. Without it, `connect` chooses as above, and `add` and `setup` install the nightly. `plx connect` stops before sign-in when that release is older than Parallax Relay, and says what to run instead.
 - `--no-browser`: sign in on any device, with a link and a short code printed here. This is automatic over SSH, on Linux without a display, and with no terminal.
-- `--device=<key>`: for `connect` and `connect add`, the signed-in device whose Allow is enough, by its key. Add computer's command fills this in. It isn't a secret. It works because it reaches this computer through you, not the relay.
+- `--device=<key>`: for `connect` and `connect add`, the signed-in device whose Allow is enough where new devices need approval, by its key. Add computer's command fills this in. It isn't a secret. It works because it reaches this computer through you, not the relay.
 - `--user <user>` and `--port <port>`: the SSH user and port for `add`.
 - `--headless`: install plxd alone, without the app, for the Tailscale `add` and `setup`. `connect` always installs plxd alone.
 - `--dry-run`: print the Tailscale steps and install script without installing anything.
@@ -43,6 +43,8 @@ Options:
 
 `plx connect` uses the Parallax app's Clerk OAuth application. With a browser on this computer, sign-in uses PKCE and returns to a listener on 127.0.0.1. Otherwise plx uses Clerk's device authorization grant: it prints a link and a short code, you approve on any device, and plx carries on by itself. The code is useless without the device code plx holds. If Clerk refuses the grant, plx stops and says so, with Clerk's reason. The pasted code that used to fill in for it, and the relay's `/connect/code` page, are gone. From a computer with a browser, `plx connect add` still works. The token goes to plxd once, to register, and nothing keeps it.
 
+With a browser, plx then opens a second page, of an OAuth application named Parallax Devices. Clerk signs this computer's key into an ID token there, which plxd keeps and shows your other computers ([0116](../../docs/decisions/0116-same-account-devices.md)). Closing that page leaves the computer online, as with no browser. The device grant has no room for the key.
+
 ## Scripts
 
 `plx connect`, `scripts/connect.sh`, and `scripts/connect.ps1` run with no terminal, which for plx means stdin isn't one. With no terminal, both scripts need plx-cli 0.7.0 or newer on npm, and fail without it.
@@ -51,7 +53,7 @@ On Windows, don't start `powershell.exe` with `DETACHED_PROCESS` (Node's `detach
 
 - No browser opens. plx prints the sign-in link and a short code, each on its own indented line. Approve on any device and plx carries on, with nothing needed on stdin. When the code expires first, it exits 1.
 - If Clerk refuses the grant, plx prints no link and exits 1, with the reason on stderr.
-- Once the computer is online, plx prints one setup code and exits 0, rather than waiting for a device. plxd keeps the code for 10 minutes, and `plx connect approve` shows a new one. With `--device=<key>`, that device's Allow is also enough while the code lasts. Without it, Allow gets no session, since nobody is here to confirm it, so the code has to be typed.
+- Once the computer is online, plx prints one setup code and exits 0, rather than waiting for a device. plxd keeps the code for 10 minutes, and `plx connect approve` shows a new one. With `--device=<key>`, that device's Allow is also enough while the code lasts. Without it, Allow gets no session, since nobody is here to confirm it, so the code has to be typed. Where devices connect by themselves, which is the default, neither is needed for that.
 - `plx connect approve` with a device waiting reads its answer from stdin too. When input ends first, it exits 1 and neither approves nor denies.
 
 Read these from stdout, along with the exit code: 0 when it worked, 1 when it failed, and 2 for a bad command line.
@@ -79,7 +81,7 @@ Each `plx connect status` that gets as far as the stream spends one of this comp
 | `remote.listening` | boolean | Whether plxd's remote listener is bound. |
 | `remote.problem` | string or null | Why it isn't listening, for people. |
 | `routes` | string array | Where clients can reach this computer, best first. Empty unless it's listening. |
-| `approvedDevices` | number | How many devices are approved. |
+| `approvedDevices` | number | How many devices may sign in, approved or by themselves. |
 | `waitingDevice` | string or null | The name of a device waiting for approval. |
 | `check.ok` | boolean | Whether a real stream through the relay reached this computer. |
 | `check.failed` | string or null | The first part that failed: `signIn`, `relay`, `listener`, or `stream`. Null when it passed, or when plxd couldn't run the check. |

@@ -767,6 +767,7 @@ const guestFiles = (() => {
 const lan = {
   on: false,
   relay: guestShown,
+  approval: false,
   sessions: (guestShown
     ? [
         { id: "s-phone", name: "Ryan's iPhone", createdAt: "2026-11-02T18:04:00Z" },
@@ -1081,6 +1082,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
     relay: lan.relay,
     hostedClient: hosted.on,
     localhostSites: hosted.localhost,
+    requireApproval: lan.approval,
     deviceIcon: connect.icon,
   }),
   "guest/list": () => ({ links: hosted.links }),
@@ -1097,6 +1099,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
   "host/settings/set": (p) => {
     lan.on = p.remote ?? lan.on;
     lan.relay = p.relay ?? lan.relay;
+    lan.approval = p.requireApproval ?? lan.approval;
     hosted.on = p.hostedClient ?? hosted.on;
     hosted.localhost = p.localhostSites ?? hosted.localhost;
     if (!hosted.on) hosted.links = [];
@@ -1114,6 +1117,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
       relay: lan.relay,
       hostedClient: hosted.on,
       localhostSites: hosted.localhost,
+      requireApproval: lan.approval,
       deviceIcon: connect.icon,
     };
   },
@@ -2837,6 +2841,17 @@ export const mockBridge: ParallaxBridge = {
     accessListeners.add(listener);
     return () => accessListeners.delete(listener);
   },
+  onDeviceJoined: (listener) => {
+    if (location.hash.includes("joined"))
+      setTimeout(() => listener({ id: "s-phone", name: "Ryan's iPhone", host: "Mac mini" }), 500);
+    return () => {};
+  },
+  removeJoined: () => delay(undefined),
+  finishSignIn: async () => {
+    await delay(undefined, 1500);
+    for (const listener of profileListeners) listener(profile);
+    return undefined;
+  },
   answerAccess: async (id) => {
     await delay(undefined, 400);
     accessRequests = accessRequests.filter((r) => r.id !== id);
@@ -2938,7 +2953,10 @@ export const mockBridge: ParallaxBridge = {
 
   onProfile: (listener) => {
     profileListeners.add(listener);
-    listener(onboarding || /signedout|moved/.test(location.hash) ? null : profile);
+    const unfinished = location.hash.includes("unfinished") || undefined;
+    listener(
+      onboarding || /signedout|moved/.test(location.hash) ? null : { ...profile, unfinished },
+    );
     return () => profileListeners.delete(listener);
   },
   accountMoved: () => delay(location.hash.includes("moved")),

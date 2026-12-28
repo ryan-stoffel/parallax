@@ -11,7 +11,7 @@ import * as connect from "./connect.mjs";
 import { doctor } from "./doctor.mjs";
 import { readDetails } from "./install.mjs";
 import { attach, VERSION } from "./plxd.mjs";
-import { canOpenBrowser, clerkOf, openBrowser, signIn } from "./signin.mjs";
+import { canOpenBrowser, clerkOf, openBrowser, proveComputer, signIn } from "./signin.mjs";
 import { add, setup } from "./tailscale-setup.mjs";
 import { listDevices, TAGGED } from "./tailscale.mjs";
 import { verify, WEB_ORIGIN } from "./web.mjs";
@@ -49,9 +49,9 @@ Options:
   --no-browser               Sign in on any device, with a link and a short code printed here,
                              rather than in a browser on this computer. Automatic over SSH,
                              without a display, and with no terminal
-  --device=<key>             For connect and connect add: the signed-in device whose Allow is
-                             enough, as Add computer's command names it. Without it, Allow also
-                             takes Enter in this terminal
+  --device=<key>             For connect and connect add, where new devices need approval: the
+                             signed-in device whose Allow is enough, as Add computer's command
+                             names it. Without it, Allow also takes Enter in this terminal
   --user <user>              The SSH user for add (default: ssh's own)
   --port <port>              The SSH port for add
   --headless                 Install plxd alone, without the app, for the Tailscale add and setup
@@ -135,24 +135,23 @@ const prompt = (question, signal) => (stdinReader ??= lineReader(process.stdin, 
  * @param {boolean} noBrowser
  * @returns {import("./connect.mjs").Deps}
  */
-export const realDeps = (noBrowser) => ({
-  terminal: process.stdin.isTTY === true,
-  signIn: (command) =>
-    signIn({
-      command,
-      clerk: clerkOf(process.env),
-      browser: canOpenBrowser(process.env, process.platform, noBrowser || process.stdin.isTTY !== true),
-      open: openBrowser,
-    }),
-  release: (channel) => connect.findRelease(channel),
-  details: readDetails,
-  install: connect.install,
-  plxd: (runner, os) => attach(runner.attach(os)),
-  prompt,
-  routes: () => connect.localRoutes(),
-  // Unref'd: a wait for a setup code to lapse never keeps plx running after it's done.
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
-});
+export const realDeps = (noBrowser) => {
+  const clerk = clerkOf(process.env);
+  const browser = canOpenBrowser(process.env, process.platform, noBrowser || process.stdin.isTTY !== true);
+  return {
+    terminal: process.stdin.isTTY === true,
+    signIn: (command) => signIn({ command, clerk, browser, open: openBrowser }),
+    ...(browser && clerk.deviceClientId && { prove: (hostId) => proveComputer({ clerk, open: openBrowser }, hostId) }),
+    release: (channel) => connect.findRelease(channel),
+    details: readDetails,
+    install: connect.install,
+    plxd: (runner, os) => attach(runner.attach(os)),
+    prompt,
+    routes: () => connect.localRoutes(),
+    // Unref'd: a wait for a setup code to lapse never keeps plx running after it's done.
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
+  };
+};
 
 /**
  * Runs the command line and resolves to the exit code.

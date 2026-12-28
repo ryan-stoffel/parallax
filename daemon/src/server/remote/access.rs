@@ -4,7 +4,8 @@
 //! - `POST /api/auth/account`: a Clerk token, with a `DPoP` proof bound to it, only while `relay`
 //!   is on. [`crate::clerk`] checks the token, that it is this host's account's, and that it is
 //!   fresh by this computer's clock. An approved key gets a session as pairing gives, a removed
-//!   one is refused, and any other starts a request, or finds its own, which waits for approval.
+//!   one is refused, and any other joins by itself with an [`AccountProof`] ([`join`]), or starts a
+//!   request, or finds its own, which waits for approval.
 //! - `POST /api/auth/approval`: the request's next step, with a proof from the same key. The
 //!   client sends its random value once, and the host answers with its own, which it committed to
 //!   in its first answer, so both show the same [`remote::approval_code`] and neither picked its
@@ -25,7 +26,7 @@
 //! approved clients copy them between hosts (`access/merge`). A removed key is never approved
 //! again, so the lists merge with no clock. A removal also goes straight to the account's other
 //! online hosts, signed by this host's key and carried by the relay, which can't forge one
-//! ([`remove`], [`receive_removal`]). Read-only keys (`access/setReadOnly`) are a list of their
+//! ([`remove`], [`receive_statement`]). Read-only keys (`access/setReadOnly`) are a list of their
 //! own that merges the same way: nothing takes a key off, so no merge, removal, or compromised
 //! host can raise a device.
 //!
@@ -36,18 +37,26 @@
 //! ignored, so one that was off during a removal can't undo it. A removal goes to the account's
 //! other online hosts as a device's does, and each ends the computer's agents' sessions.
 //!
+//! Devices and computers join by themselves (0116) unless `requireApproval` is on, which removing
+//! one or making it read-only does, so the same person can't come back under a new key. Those are
+//! `joined_clients` and `joined_hosts`, which no client copies: each host judges for itself. On
+//! each relay connection a host says everything it has removed and asks the others for theirs
+//! ([`announce`]), so one that was off learns of a removal before anything new joins it.
+//!
 //! - `POST /api/auth/peer` (0101): another of the user's computers, with a `DPoP` proof from its
 //!   host key and no Clerk token, only while `agentWork` is on, when the key's thumbprint is in the
-//!   approved hosts and neither removed nor refused here. It gets an ordinary session named
+//!   approved or joined hosts and neither removed nor refused here. It gets an ordinary session named
 //!   "`<name>` agents", replacing its earlier one, so Settings lists one per computer and revokes
 //!   it there. plxd keeps the token in memory, and asks again after a restart.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use parallax_protocol::jsonrpc::ErrorObject;
-use parallax_protocol::{AccessMergeParams, AccessRequest, AccessState};
+use parallax_protocol::{
+    AccessMergeParams, AccessRequest, AccessState, AccountProof, JoinedClient,
+};
 use parallax_store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -88,13 +97,101 @@ pub(super) struct Lists {
     /// merges leave it, and turning `agentWork` off forgets it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     refused_peers: BTreeSet<String>,
+    /// The devices that joined by themselves (0116), by key. Never one that's approved or removed.
+    /// This host's alone, as is everything below, so merges leave it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    joined_clients: BTreeMap<String, Joined>,
+    /// The computers trusted on their proof (0116), those added with Allow alone among them, each
+    /// with the device its proof named. That device's removal or read-only mark ends it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    joined_hosts: BTreeMap<String, Option<String>>,
+    /// The read-only keys that are no reason to require approval: a browser's, which starts
+    /// read-only (0108), and those a computer that doesn't require approval told of.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    harmless: BTreeSet<String>,
+    /// `requireApproval`, once something set it. See [`Lists::requires_approval`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    require_approval: Option<bool>,
+    /// This computer's own proof, and the account it's for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own_proof: Option<(AccountProof, Account)>,
+}
+
+/// A device that joined by itself, as the user's other devices show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Joined {
+    name: String,
+    at: String,
+    /// The computer it says it runs on, by relay id, if its proof named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    computer: Option<String>,
 }
 
 impl Lists {
-    /// Allow alone isn't proof of the computer's identity (0091). A stale list can
-    /// carry both marks, in which case the restriction still wins.
-    fn trusts_direct_host(&self, id: &str) -> bool {
-        self.approved_hosts.contains(id) && !self.allowed_hosts.contains(id)
+    /// Whether this computer vouches for the one with relay id `id`: it joined, or it was approved.
+    /// Allow alone isn't proof of the computer's identity (0091), and a stale list can carry both
+    /// marks, in which case the restriction still wins.
+    fn trusts_host(&self, id: &str) -> bool {
+        self.joined_hosts.contains_key(id)
+            || (self.approved_hosts.contains(id) && !self.allowed_hosts.contains(id))
+    }
+
+    /// Whether the user let the computer with relay id `id` in here at all, Allow alone included.
+    fn knows_host(&self, id: &str) -> bool {
+        self.approved_hosts.contains(id) || self.joined_hosts.contains_key(id)
+    }
+
+    /// Whether a new device or computer needs the user's Allow here (0116). Until something sets
+    /// it, it's on where a device is already removed or was made read-only, since the person holding
+    /// that one may still be signed in.
+    pub(super) fn requires_approval(&self) -> bool {
+        self.require_approval.unwrap_or_else(|| {
+            !self.removed_clients.is_empty()
+                || !self.read_only_clients.is_subset(&self.harmless)
+                || !self.removed_hosts().is_empty()
+        })
+    }
+
+    /// Whether the device with key `thumbprint` has full access: approved or joined, and neither
+    /// removed nor read-only.
+    pub(super) fn trusts_client(&self, thumbprint: &str) -> bool {
+        self.lets_in(thumbprint) && !self.read_only_clients.contains(thumbprint)
+    }
+
+    /// Whether the device with key `thumbprint` may sign in without asking.
+    pub(super) fn lets_in(&self, thumbprint: &str) -> bool {
+        (self.approved_clients.contains(thumbprint) || self.joined_clients.contains_key(thumbprint))
+            && !self.removed_clients.contains(thumbprint)
+    }
+
+    /// Whether the device with key `thumbprint` was removed or made read-only.
+    fn limits(&self, thumbprint: &str) -> bool {
+        self.removed_clients.contains(thumbprint) || self.read_only_clients.contains(thumbprint)
+    }
+
+    /// Whether the computer `id`, whose proof names the device `device`, joins by itself (0116).
+    /// One added with Allow alone does too, and is then trusted here. A removed one stays removed,
+    /// and so does the computer of a device the user removed or limited.
+    fn joins(&self, id: &str, device: Option<&str>) -> bool {
+        !self.requires_approval() && self.may_join(id, device)
+    }
+
+    /// Whether the device with key `thumbprint` may join with `proof` (0116): this computer doesn't
+    /// require approval, or the device's own computer already joined with it.
+    fn lets_join(&self, thumbprint: &str, proof: &AccountProof) -> bool {
+        let computer = proof.computer.as_ref();
+        let with = computer.and_then(|id| self.joined_hosts.get(id)?.as_deref());
+        !self.requires_approval() || with == Some(thumbprint)
+    }
+
+    /// [`Self::joins`], for a computer that `device` itself vouches for in a session with full
+    /// access: that device may add any computer here, so no more approval is needed.
+    fn may_join(&self, id: &str, device: Option<&str>) -> bool {
+        // One that joined before it had an app is tied to the app's key now.
+        let untied = device.is_some() && self.joined_hosts.get(id) == Some(&None);
+        !remote::is_removed(self.removals(id))
+            && (untied || !self.trusts_host(id))
+            && !device.is_some_and(|device| self.limits(device))
     }
 
     /// How often the computer `id` was removed and added back.
@@ -117,6 +214,7 @@ impl Lists {
         self.host_removals.insert(id.to_owned(), removals);
         self.approved_hosts.remove(id);
         self.allowed_hosts.remove(id);
+        self.joined_hosts.remove(id);
         self.refused_peers.remove(id);
     }
 
@@ -152,6 +250,27 @@ impl Lists {
         self.read_only_clients.extend(other.read_only_clients);
         let removed = &self.removed_clients;
         self.approved_clients.retain(|key| !removed.contains(key));
+        let approved = &self.approved_clients;
+        self.joined_clients
+            .retain(|key, _| !removed.contains(key) && !approved.contains(key));
+    }
+
+    /// Forgets the computers that joined with a device since removed or made read-only. Their
+    /// lists would otherwise count, and could approve that device's next key everywhere.
+    fn drop_limited(&mut self) {
+        let mut joined = std::mem::take(&mut self.joined_hosts);
+        joined.retain(|_, device| !device.as_deref().is_some_and(|device| self.limits(device)));
+        self.joined_hosts = joined;
+    }
+
+    /// Whether these lists hold back a device or computer that `before` didn't.
+    fn limits_more_than(&self, before: &Self) -> bool {
+        let (now, then) = (self.removed_hosts(), before.removed_hosts());
+        !self.removed_clients.is_subset(&before.removed_clients)
+            || !self.read_only_clients.is_subset(&before.read_only_clients)
+            || now
+                .iter()
+                .any(|(id, removals)| then.get(id) != Some(removals))
     }
 }
 
@@ -160,6 +279,9 @@ impl Lists {
 pub(crate) struct Access {
     state: Mutex<State>,
     version: watch::Sender<u64>,
+    /// The computers whose proof is good but which this one doesn't trust yet, as it waits to hear
+    /// whether they were removed ([`greeted`]).
+    joining: Mutex<BTreeSet<String>>,
 }
 
 impl Default for Access {
@@ -167,6 +289,7 @@ impl Default for Access {
         Self {
             state: Mutex::default(),
             version: watch::Sender::new(0),
+            joining: Mutex::default(),
         }
     }
 }
@@ -450,6 +573,17 @@ impl Access {
         counted
     }
 
+    /// Drops the request of `thumbprint`, which is let in now. It would keep other devices from
+    /// asking until it lapsed.
+    fn drop_settled(&self, thumbprint: &str) {
+        let mut state = self.live();
+        let dropped = state.pending.take_if(|p| p.thumbprint == thumbprint);
+        drop(state);
+        if dropped.is_some() {
+            self.changed();
+        }
+    }
+
     /// Drops the waiting request, as unlinking (`relay` off) does.
     pub(crate) fn clear(&self) {
         if lock(&self.state).pending.take().is_some() {
@@ -552,9 +686,15 @@ pub(super) fn read_lists(db: &Store) -> Result<Lists, ErrorObject> {
     let Some(json) = db.account_access().map_err(|e| store_error(&e))? else {
         return Ok(Lists::default());
     };
-    serde_json::from_str(&json).map_err(|e| {
+    let mut lists: Lists = serde_json::from_str(&json).map_err(|e| {
         ErrorObject::internal_error(format!("the account's approvals are unreadable: {e}"))
-    })
+    })?;
+    // A plxd from before `harmless` let browsers in without noting them.
+    if lists.require_approval.is_none() && !lists.read_only_clients.is_empty() {
+        let hosted = read_sessions(db)?.into_iter().filter(|s| s.hosted);
+        lists.harmless.extend(hosted.map(|s| s.thumbprint));
+    }
+    Ok(lists)
 }
 
 async fn lists(daemon: &Daemon) -> Result<Lists, ErrorObject> {
@@ -687,27 +827,24 @@ pub(crate) fn issuer_for(daemon: &Daemon, named: Option<&str>, fallback: &str) -
         .to_owned()
 }
 
-/// Whether the account approved the computer with relay id `host_id` (0091).
+/// Whether the computer with relay id `host_id` was approved here (0091) or joined (0116).
 pub(crate) async fn approved_host(daemon: &Daemon, host_id: &str) -> Result<bool, ErrorObject> {
-    Ok(lists(daemon).await?.approved_hosts.contains(host_id))
+    Ok(lists(daemon).await?.knows_host(host_id))
 }
 
-/// Whether the account approved a computer other than this one, whose relay id is `own`: the app
-/// puts that in the list too.
+/// Whether a computer other than this one, whose relay id is `own`, was approved here or joined:
+/// the app puts its own in the list too.
 pub(crate) async fn approved_another_host(daemon: &Daemon, own: &str) -> Result<bool, ErrorObject> {
-    let approved = lists(daemon).await?.approved_hosts;
-    Ok(approved.iter().any(|id| id != own))
+    let lists = lists(daemon).await?;
+    let mut known = lists.approved_hosts.iter().chain(lists.joined_hosts.keys());
+    Ok(known.any(|id| id != own))
 }
 
 /// Watch before checking local approval, so forgetting a host as it connects still ends
 /// the dial. A device with no local list continues to use the encrypted relay.
 pub(crate) async fn direct_host(daemon: &Daemon, id: &str) -> Option<watch::Receiver<u64>> {
     let changes = daemon.remote.access.version.subscribe();
-    lists(daemon)
-        .await
-        .ok()?
-        .trusts_direct_host(id)
-        .then_some(changes)
+    lists(daemon).await.ok()?.trusts_host(id).then_some(changes)
 }
 
 /// Ends a negotiated dial when this computer no longer vouches for its peer.
@@ -715,18 +852,37 @@ pub(crate) async fn lost_approval(daemon: &Daemon, host: &str, mut changes: watc
     while changes.changed().await.is_ok() {
         if !lists(daemon)
             .await
-            .is_ok_and(|lists| lists.trusts_direct_host(host))
+            .is_ok_and(|lists| lists.trusts_host(host))
         {
             return;
         }
     }
 }
 
+/// [`write`], where a change that removes something or makes it read-only turns `requireApproval`
+/// on (0116): the person holding that device may still be signed in, and could come back under a new
+/// key.
+async fn update(
+    daemon: &Daemon,
+    cancel: &CancellationToken,
+    change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject> + Send + 'static,
+) -> Result<Lists, ErrorObject> {
+    let change = move |lists: &mut Lists| {
+        let before = lists.clone();
+        change(lists)?;
+        if lists.limits_more_than(&before) {
+            lists.require_approval = Some(true);
+        }
+        Ok(())
+    };
+    write(daemon, cancel, change).await
+}
+
 /// Changes the stored lists with `change`, ends the sessions of every removed key and of each
 /// computer no longer approved, and closes the connections of every key that just became read-only,
 /// which reconnect read-only. A computer this removes also loses the session saved for it here and
 /// this host's connection to it, so setting it up again takes its code (0115).
-async fn update(
+async fn write(
     daemon: &Daemon,
     cancel: &CancellationToken,
     change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject> + Send + 'static,
@@ -738,6 +894,7 @@ async fn update(
             let read_only_before = lists.read_only_clients.clone();
             let removed_before = lists.removed_hosts();
             change(&mut lists)?;
+            lists.drop_limited();
             let mut gone = lists.removed_hosts();
             gone.retain(|id, removals| removed_before.get(id) != Some(removals));
             let json = serde_json::to_string(&lists)
@@ -747,7 +904,7 @@ async fn update(
             let mut sessions = read_sessions(db)?;
             let (ended, kept) = sessions.drain(..).partition::<Vec<_>, _>(|s| {
                 lists.removed_clients.contains(&s.thumbprint)
-                    || (s.peer && !lists.approved_hosts.contains(&s.thumbprint))
+                    || (s.peer && !lists.knows_host(&s.thumbprint))
             });
             if !ended.is_empty() {
                 write_sessions(db, &kept)?;
@@ -791,6 +948,7 @@ fn approve_key(lists: &mut Lists, thumbprint: String) -> Result<(), ErrorObject>
             "That device was removed. It can start over with a new key in its Settings.",
         ));
     }
+    lists.joined_clients.remove(&thumbprint);
     lists.approved_clients.insert(thumbprint);
     Ok(())
 }
@@ -814,6 +972,7 @@ pub(crate) async fn state(
     }
     let version = *access.version.borrow();
     let lists = lists(daemon).await?;
+    let accounts = accounts(daemon).await;
     let host_id = host_key(daemon)
         .await
         .map_err(|e| ErrorObject::internal_error(e.to_string()))?
@@ -821,7 +980,11 @@ pub(crate) async fn state(
     let (pending, setup_approved) = access.view(&host_id);
     Ok(AccessState {
         version,
-        account: account(daemon).await,
+        require_approval: Some(lists.requires_approval()),
+        proven: Some(proof_for(&lists, &accounts).is_some()),
+        joined_clients: joined(lists.joined_clients, &lists.joined_hosts),
+        joined_hosts: lists.joined_hosts.into_keys().collect(),
+        account: accounts.into_iter().next().map(|(_, user)| user),
         approved_clients: lists.approved_clients.into_iter().collect(),
         removed_clients: lists.removed_clients.into_iter().collect(),
         approved_hosts: lists.approved_hosts.into_iter().collect(),
@@ -833,7 +996,30 @@ pub(crate) async fn state(
     })
 }
 
-/// `access/merge`: merges another host's lists into this one's.
+/// `clients` as the user's apps read them. A device's proof may name any computer, such as one of the
+/// user's to pass for its app, so the computer counts as its own only once that one's proof, which
+/// its key signed for, names the device too.
+fn joined(
+    clients: BTreeMap<String, Joined>,
+    hosts: &BTreeMap<String, Option<String>>,
+) -> Vec<JoinedClient> {
+    let joined = clients.into_iter();
+    joined
+        .map(|(thumbprint, joined)| {
+            let names_it = |id: &String| hosts.get(id) == Some(&Some(thumbprint.clone()));
+            let computer = joined.computer.filter(names_it);
+            JoinedClient {
+                thumbprint,
+                name: joined.name,
+                joined_at: joined.at,
+                computer,
+            }
+        })
+        .collect()
+}
+
+/// `access/merge`: merges another host's lists into this one's. When the hosts they come from let
+/// new devices join, so does this one, whatever they removed before.
 pub(crate) async fn merge(
     daemon: &Daemon,
     cancel: &CancellationToken,
@@ -846,6 +1032,17 @@ pub(crate) async fn merge(
         &params.allowed_hosts,
         &params.read_only_clients,
     ];
+    // A bad one mustn't keep the lists out: it may be signed by a key Clerk has retired.
+    let vouched = match params.proof {
+        Some(proof) => match check_proof(daemon, &proof).await {
+            Ok(_) => proof.device.zip(proof.computer),
+            Err(why) => {
+                debug!(why, "ignored a device's word for its computer");
+                None
+            }
+        },
+        None => None,
+    };
     let ids = all.into_iter().flatten().chain(params.host_removals.keys());
     if let Some(bad) = { ids }.find(|id| !remote::is_host_id(id)) {
         return Err(ErrorObject::invalid_params(format!(
@@ -859,14 +1056,60 @@ pub(crate) async fn merge(
         allowed_hosts: params.allowed_hosts.into_iter().collect(),
         read_only_clients: params.read_only_clients.into_iter().collect(),
         host_removals: params.host_removals,
-        refused_peers: BTreeSet::new(),
+        ..Lists::default()
     };
-    update(daemon, cancel, move |lists| {
+    let change = move |lists: &mut Lists| {
         lists.merge(other);
+        if let Some((device, computer)) = vouched
+            && lists.approved_clients.contains(&device)
+            && lists.may_join(&computer, Some(&device))
+        {
+            lists.joined_hosts.insert(computer, Some(device));
+        }
+        Ok(())
+    };
+    if params.require_approval == Some(false) {
+        write(daemon, cancel, move |lists| {
+            if !lists.requires_approval() {
+                lists.require_approval = Some(false);
+            }
+            change(lists)
+        })
+        .await?;
+        return Ok(());
+    }
+    update(daemon, cancel, change).await?;
+    Ok(())
+}
+
+/// `requireApproval`, for what this computer tells the others of its read-only keys.
+pub(crate) async fn approval_required(daemon: &Daemon) -> bool {
+    lists(daemon)
+        .await
+        .map_or(true, |lists| lists.requires_approval())
+}
+
+/// `requireApproval` in `host/settings` (0116). Turning it off asks the account's other online
+/// computers for their proofs, so those it kept out join.
+pub(crate) async fn set_require_approval(
+    daemon: &Daemon,
+    cancel: &CancellationToken,
+    on: bool,
+) -> Result<(), ErrorObject> {
+    write(daemon, cancel, move |lists| {
+        lists.require_approval = Some(on);
         Ok(())
     })
     .await?;
+    if !on {
+        daemon.relay.say_hello(true);
+    }
     Ok(())
+}
+
+/// Whether a new device or computer needs the user's Allow here.
+pub(crate) fn requires_approval(db: &Store) -> Result<bool, ErrorObject> {
+    Ok(read_lists(db)?.requires_approval())
 }
 
 /// `access/approve`: approves request `id`'s key, so its client's next step gets a session. With
@@ -882,14 +1125,25 @@ pub(crate) async fn approve(
     let (thumbprint, hosted) = access.approvable(id).map_err(ErrorObject::invalid_params)?;
     let read_only = read_only.unwrap_or(hosted);
     let key = thumbprint.clone();
-    update(daemon, cancel, move |lists| {
+    let change = move |lists: &mut Lists| {
         if read_only {
             lists.read_only_clients.insert(key.clone());
         }
+        // A browser never joins by itself, and read-only is how it starts.
+        if read_only && hosted {
+            lists.harmless.insert(key.clone());
+        }
         approve_key(lists, key)
-    })
-    .await?;
+    };
+    if hosted {
+        write(daemon, cancel, change).await?;
+    } else {
+        update(daemon, cancel, change).await?;
+    }
     access.mark_approved(&thumbprint);
+    if read_only {
+        daemon.relay.tell_read_only(thumbprint.clone());
+    }
     info!(%thumbprint, read_only, "approved a new device");
     Ok(())
 }
@@ -928,19 +1182,30 @@ pub(crate) async fn remove(
     Ok(())
 }
 
-/// What a removal statement removes: devices' keys, or computers with their counts (0115).
-enum Removal {
-    Devices(BTreeSet<String>),
+/// What another host's statement says: devices' keys or computers with their counts (0115) that
+/// are removed, keys that are read-only and whether their computer requires approval (0116), or only
+/// hello (0116).
+enum Said {
+    Removed(BTreeSet<String>),
     Computers(BTreeMap<String, u32>),
+    ReadOnly(BTreeSet<String>, bool),
+    Hello(remote::Hello),
 }
 
-/// Who signed the removal `statement` for the account of `user`, and what it removes.
-fn open_statement(statement: &str, user: &str) -> Result<(String, Removal), &'static str> {
+/// Who signed `statement` for the account of `user`, and what it says.
+fn open_statement(statement: &str, user: &str) -> Result<(String, Said), &'static str> {
     if let Ok((signer, hosts)) = remote::open_host_removal(statement, user) {
-        return Ok((signer, Removal::Computers(hosts)));
+        return Ok((signer, Said::Computers(hosts)));
     }
-    let (signer, removed) = remote::open_removal(statement, user)?;
-    Ok((signer, Removal::Devices(removed.into_iter().collect())))
+    if let Ok((signer, keys, approval)) = remote::open_read_only(statement, user) {
+        return Ok((signer, Said::ReadOnly(keys.into_iter().collect(), approval)));
+    }
+    let (signer, removed, hello) = remote::open_removal(statement, user)?;
+    Ok(if removed.is_empty() {
+        (signer, Said::Hello(hello))
+    } else {
+        (signer, Said::Removed(removed.into_iter().collect()))
+    })
 }
 
 /// A removal the relay passed on from another host: applied as [`remove`] or [`forget_host`]
@@ -951,7 +1216,9 @@ fn open_statement(statement: &str, user: &str) -> Result<(String, Removal), &'st
 /// merges can leave.
 /// While this host moves to production, a statement signed for either of its accounts counts
 /// (PLX-1465).
-pub(crate) async fn receive_removal(daemon: &Daemon, statement: &str) {
+///
+/// Read-only keys come the same way. A hello counts from anyone ([`greeted`]).
+pub(crate) async fn receive_statement(daemon: &Arc<Daemon>, statement: &str) {
     let mut opened = Err("this computer isn't on an account");
     for (_, user) in accounts(daemon).await {
         opened = open_statement(statement, &user);
@@ -959,7 +1226,7 @@ pub(crate) async fn receive_removal(daemon: &Daemon, statement: &str) {
             break;
         }
     }
-    let (signer, removed) = match opened {
+    let (signer, said) = match opened {
         Ok(opened) => opened,
         Err(why) => {
             debug!(why, "ignored a removal from the relay");
@@ -969,34 +1236,212 @@ pub(crate) async fn receive_removal(daemon: &Daemon, statement: &str) {
     let Ok(known) = lists(daemon).await else {
         return;
     };
-    if !known.approved_hosts.contains(&signer) || known.allowed_hosts.contains(&signer) {
+    if let Said::Hello(hello) = said {
+        return greeted(daemon, &known, signer, hello).await;
+    }
+    if !known.trusts_host(&signer) {
+        if lock(&daemon.remote.access.joining).contains(&signer) {
+            return heed(daemon, said).await;
+        }
         debug!(%signer, "ignored a removal signed by a computer not approved here");
         return;
     }
+    let harmless = matches!(said, Said::ReadOnly(_, false));
     let mut fresh = Lists::default();
-    match removed {
-        Removal::Devices(mut keys) => {
+    let count = match said {
+        Said::Removed(mut keys) => {
             keys.retain(|key| !known.removed_clients.contains(key));
             fresh.removed_clients = keys;
+            fresh.removed_clients.len()
         }
-        Removal::Computers(mut hosts) => {
+        Said::Computers(mut hosts) => {
             hosts.retain(|id, removals| *removals > known.removals(id));
             fresh.host_removals = hosts;
+            fresh.host_removals.len()
         }
-    }
-    let count = fresh.removed_clients.len() + fresh.host_removals.len();
+        Said::ReadOnly(mut keys, _) => {
+            keys.retain(|key| !known.read_only_clients.contains(key));
+            fresh.read_only_clients = keys;
+            fresh.read_only_clients.len()
+        }
+        Said::Hello(_) => 0,
+    };
     if count == 0 {
         return;
     }
-    info!(%signer, count, "another computer removed a device or a computer");
-    let applied = update(daemon, &CancellationToken::new(), move |lists| {
-        lists.merge(fresh);
-        Ok(())
-    })
-    .await;
+    info!(%signer, count, "another computer removed or limited a device or a computer");
+    let stop = CancellationToken::new();
+    let applied = if harmless {
+        write(daemon, &stop, move |lists| {
+            lists.harmless.extend(fresh.read_only_clients.clone());
+            lists.merge(fresh);
+            Ok(())
+        })
+        .await
+    } else {
+        update(daemon, &stop, move |lists| {
+            lists.merge(fresh);
+            Ok(())
+        })
+        .await
+    };
     if let Err(error) = applied {
         warn!(error = %error.message, "could not keep a removal");
     }
+}
+
+/// What a computer that's still joining says. It may be the new one of someone whose device was
+/// removed, so nothing it says is kept. But its user removed or limited something, and this
+/// computer, whose user never set `requireApproval`, can't tell who's who, so it asks from now on.
+async fn heed(daemon: &Daemon, said: Said) {
+    if matches!(said, Said::ReadOnly(_, false) | Said::Hello(_)) {
+        return;
+    }
+    let heeded = write(daemon, &CancellationToken::new(), |lists| {
+        lists.require_approval.get_or_insert(true);
+        Ok(())
+    })
+    .await;
+    if let Err(error) = heeded {
+        warn!(error = %error.message, "could not turn on requireApproval");
+    }
+}
+
+/// Another computer says it's online (0116). Its proof is taken as [`Lists::joins`] has it, once
+/// Clerk's signature and the account on it check out and it names the key that signed the hello.
+/// Like a device ([`join`]), it joins only after this computer had time to hear whether it was
+/// removed elsewhere. One that asks is answered whoever it is: what this computer says is what the
+/// relay carries anyway, and it's worth something only to a computer that trusts this one.
+async fn greeted(daemon: &Arc<Daemon>, known: &Lists, signer: String, hello: remote::Hello) {
+    let own = known.own_proof.as_ref();
+    let ours = own.is_some_and(|(own, _)| own.computer.as_deref() == Some(signer.as_str()));
+    if let Some(proof) = hello.proof
+        && proof.computer.as_deref() == Some(signer.as_str())
+        && !ours
+        && known.joins(&signer, proof.device.as_deref())
+    {
+        match check_proof(daemon, &proof).await {
+            // What it removed comes next, and counts once it joined.
+            Ok(_) if daemon.relay.is_settled(daemon.remote.join_settle) => {
+                join_host(Arc::clone(daemon), signer, proof.device).await;
+            }
+            // One task for each computer, however often the relay repeats its hello.
+            Ok(_) => {
+                if lock(&daemon.remote.access.joining).insert(signer.clone()) {
+                    tokio::spawn(join_host(Arc::clone(daemon), signer, proof.device));
+                }
+            }
+            Err(why) => debug!(%signer, why, "ignored a computer's proof"),
+        }
+    }
+    if hello.ask {
+        announce(daemon, false).await;
+    }
+}
+
+/// Lets the computer `id` join, whose good proof names `device`, unless it turns out not to be one
+/// that does by the time this computer heard from the others.
+async fn join_host(daemon: Arc<Daemon>, id: String, device: Option<String>) {
+    let settled = daemon.relay.settled(daemon.remote.join_settle).await;
+    let host = id.clone();
+    let taken = write(&daemon, &CancellationToken::new(), move |lists| {
+        if settled && lists.joins(&host, device.as_deref()) {
+            lists.joined_hosts.insert(host, device);
+        }
+        Ok(())
+    })
+    .await;
+    lock(&daemon.remote.access.joining).remove(&id);
+    match taken {
+        Ok(lists) => {
+            let trusted = lists.trusts_host(&id);
+            info!(%id, trusted, "a computer showed it's on the account");
+            // What it removed counts from now on, so it's asked again.
+            if trusted {
+                daemon.relay.say_hello(true);
+            }
+        }
+        Err(error) => warn!(error = %error.message, "could not keep a computer that joined"),
+    }
+}
+
+/// Tells the account's other online computers that this one is too, with its proof and everything
+/// it has removed or made read-only (0116). With `ask`, they answer with theirs.
+pub(crate) async fn announce(daemon: &Daemon, ask: bool) {
+    let Ok(lists) = lists(daemon).await else {
+        return;
+    };
+    let relay = &daemon.relay;
+    relay.say_hello(ask);
+    for (host_id, removals) in lists.removed_hosts() {
+        relay.tell_host_removed(host_id, removals);
+    }
+    for key in lists.removed_clients {
+        relay.tell_removed(key);
+    }
+    for key in lists.read_only_clients {
+        relay.tell_read_only(key);
+    }
+}
+
+/// The account `proof` is on, one of this computer's, if Clerk signed it for exactly the keys it
+/// names. The caller checks that the key in front of it is one of those.
+async fn check_proof(daemon: &Daemon, proof: &AccountProof) -> Result<Account, &'static str> {
+    let keys = [&proof.device, &proof.computer];
+    let mut named = keys.into_iter().flatten().peekable();
+    if named.peek().is_none() || !named.all(|key| remote::is_host_id(key)) {
+        return Err("a proof that names no key");
+    }
+    let nonce = remote::proof_nonce(proof.device.as_deref(), proof.computer.as_deref());
+    let clerk = &daemon.clerk;
+    let account = clerk
+        .verify_proof(&proof.id_token, &nonce, clerk::now())
+        .await?;
+    if !accounts(daemon).await.contains(&account) {
+        return Err("a proof for another account");
+    }
+    Ok(account)
+}
+
+/// This computer's own proof in `lists`, if it's for one of `accounts`.
+fn proof_for<'a>(lists: &'a Lists, accounts: &[Account]) -> Option<&'a AccountProof> {
+    let (proof, account) = lists.own_proof.as_ref()?;
+    accounts.contains(account).then_some(proof)
+}
+
+/// What shows the account's other computers that this one is on it (0116), if it has that.
+pub(crate) async fn own_proof(daemon: &Daemon) -> Option<AccountProof> {
+    let lists = lists(daemon).await.ok()?;
+    proof_for(&lists, &accounts(daemon).await).cloned()
+}
+
+/// `access/prove`: keeps this computer's own proof, and shows it to the account's other online
+/// computers.
+pub(crate) async fn prove(
+    daemon: &Daemon,
+    cancel: &CancellationToken,
+    proof: AccountProof,
+) -> Result<(), ErrorObject> {
+    let own = host_key(daemon)
+        .await
+        .map_err(|e| ErrorObject::internal_error(e.to_string()))?
+        .host_id();
+    if proof.computer != Some(own) {
+        return Err(ErrorObject::invalid_params(
+            "that proof isn't this computer's",
+        ));
+    }
+    let account = check_proof(daemon, &proof)
+        .await
+        .map_err(ErrorObject::invalid_params)?;
+    write(daemon, cancel, move |lists| {
+        lists.own_proof = Some((proof, account));
+        Ok(())
+    })
+    .await?;
+    info!("this computer can show it's on the account");
+    daemon.relay.say_hello(true);
+    Ok(())
 }
 
 /// `access/setReadOnly`: makes session `id`'s device read-only. The mark is the key's, so signing
@@ -1017,11 +1462,13 @@ pub(crate) async fn set_read_only(
         .await?
         .ok_or_else(|| ErrorObject::invalid_params(format!("no session is {id}")))?;
     info!(%thumbprint, "made a device read-only");
+    let key = thumbprint.clone();
     update(daemon, cancel, move |lists| {
-        lists.read_only_clients.insert(thumbprint);
+        lists.read_only_clients.insert(key);
         Ok(())
     })
     .await?;
+    daemon.relay.tell_read_only(thumbprint);
     Ok(())
 }
 
@@ -1122,6 +1569,9 @@ pub(super) async fn sign_in(
         token: String,
         #[serde(default)]
         client_label: String,
+        /// What names this device's key (0116). An older client sends none.
+        #[serde(default)]
+        proof: Option<AccountProof>,
     }
     let Ok(body) = serde_json::from_slice::<SignIn>(&request.body) else {
         return (400, json!({ "error": "invalid_request" }));
@@ -1162,17 +1612,24 @@ pub(super) async fn sign_in(
     if !daemon.remote.first_use(&proven) {
         return refused("a replayed DPoP proof");
     }
+    let name = clean_name(&body.client_label);
+    // Nothing in a hosted client's sign-in names its key, so it always asks (0108).
+    if let Some(proof) = body.proof.filter(|_| !hosted)
+        && let Err(why) = join(daemon, &proven, &proof, &name).await
+    {
+        info!(%name, why, "a new device couldn't join by itself");
+    }
     let Ok(lists) = lists(daemon).await else {
         return (500, json!({ "error": "server_error" }));
     };
     if lists.removed_clients.contains(&proven.thumbprint) {
         return removed(remote::DEVICE_REMOVED);
     }
-    if lists.approved_clients.contains(&proven.thumbprint) {
-        info!(name = %clean_name(&body.client_label), hosted, "an approved device signed in");
+    if lists.lets_in(&proven.thumbprint) {
+        info!(%name, hosted, "an approved device signed in");
+        daemon.remote.access.drop_settled(&proven.thumbprint);
         return session(daemon, &proven, &body.client_label, hosted).await;
     }
-    let name = clean_name(&body.client_label);
     match daemon
         .remote
         .access
@@ -1189,6 +1646,61 @@ pub(super) async fn sign_in(
     }
 }
 
+/// Adds the device whose key is `proven`'s, named `name`, to those that joined, by its `proof`
+/// (0116), after giving this computer time to hear whether it was removed elsewhere while this one
+/// was off. One already let in, or removed, is left as it is.
+///
+/// # Errors
+///
+/// Why it doesn't join, for the log. The device then asks as any new one does.
+async fn join(
+    daemon: &Daemon,
+    proven: &Proven,
+    proof: &AccountProof,
+    name: &str,
+) -> Result<(), &'static str> {
+    let known = lists(daemon)
+        .await
+        .map_err(|_| "the lists couldn't be read")?;
+    let key = &proven.thumbprint;
+    if known.lets_in(key) || known.removed_clients.contains(key) {
+        return Ok(());
+    }
+    if !known.lets_join(key, proof) {
+        return Err("new devices need approval here");
+    }
+    if proof.device.as_ref() != Some(key) {
+        return Err("a proof for another key");
+    }
+    check_proof(daemon, proof).await?;
+    if !daemon.relay.settled(daemon.remote.join_settle).await {
+        return Err("this computer just came online");
+    }
+    let (key, shown) = (key.clone(), proof.clone());
+    let device = Joined {
+        name: name.to_owned(),
+        at: jiff::Timestamp::now().to_string(),
+        computer: proof.computer.clone(),
+    };
+    // Checked again in this write, since a removal may have come while it waited.
+    let lists = write(daemon, &CancellationToken::new(), move |lists| {
+        if lists.lets_join(&key, &shown)
+            && !lists.removed_clients.contains(&key)
+            && !lists.approved_clients.contains(&key)
+        {
+            lists.joined_clients.entry(key).or_insert(device);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "the lists couldn't be kept")?;
+    if !lists.lets_in(&proven.thumbprint) {
+        return Err("something was removed as it joined");
+    }
+    info!(%name, thumbprint = %proven.thumbprint, "a device on the account joined by itself");
+    Ok(())
+}
+
 /// Why a computer with key `thumbprint` gets no session for its agents here now, if it doesn't:
 /// the words its agent reads.
 fn peer_refusal(db: &Store, thumbprint: &str) -> Result<Option<&'static str>, ErrorObject> {
@@ -1203,7 +1715,7 @@ fn peer_refusal(db: &Store, thumbprint: &str) -> Result<Option<&'static str>, Er
         Some("it removed this computer")
     } else if lists.refused_peers.contains(thumbprint) {
         Some("its user revoked this computer's agents there")
-    } else if lists.approved_hosts.contains(thumbprint) {
+    } else if lists.knows_host(thumbprint) {
         None
     } else {
         Some("it hasn't approved this computer")
@@ -1444,13 +1956,34 @@ mod tests {
     #[test]
     fn direct_host_needs_local_approval_and_no_allow_only_mark() {
         let mut lists = Lists::default();
-        assert!(!lists.trusts_direct_host(KEY));
+        assert!(!lists.trusts_host(KEY));
         lists.approved_hosts.insert(KEY.to_owned());
-        assert!(lists.trusts_direct_host(KEY));
+        assert!(lists.trusts_host(KEY));
         let mut other = Lists::default();
         other.allowed_hosts.insert(KEY.to_owned());
         lists.merge(other);
-        assert!(!lists.trusts_direct_host(KEY));
+        assert!(!lists.trusts_host(KEY));
+    }
+
+    /// What a plxd from before 0116 kept: a browser the user let in read-only, or a device they made
+    /// read-only.
+    #[test]
+    fn an_older_store_requires_approval_for_a_limited_device_but_not_for_a_browser() {
+        for hosted in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = Store::open(dir.path().join("plxd.sqlite3")).unwrap();
+            let lists = json!({
+                "approvedClients": [KEY], "removedClients": [], "approvedHosts": [],
+                "readOnlyClients": [KEY],
+            });
+            db.set_account_access(&lists.to_string()).unwrap();
+            let session = json!([{
+                "id": "s", "name": "", "tokenHash": "", "thumbprint": KEY, "createdAt": "",
+                "hosted": hosted,
+            }]);
+            db.set_remote_sessions(Some(&session.to_string())).unwrap();
+            assert_eq!(read_lists(&db).unwrap().requires_approval(), !hosted);
+        }
     }
 
     fn hosts(approved: &[&str], removals: &[(&str, u32)]) -> Lists {
@@ -1490,7 +2023,7 @@ mod tests {
         let both = merged(&here, &offline);
         assert_eq!(both.approved_hosts, hosts(&[OTHER], &[]).approved_hosts);
         assert!(both.allowed_hosts.is_empty());
-        assert!(!both.trusts_direct_host(KEY));
+        assert!(!both.trusts_host(KEY));
         assert_eq!(both.removed_hosts().len(), 1);
     }
 
@@ -1499,21 +2032,21 @@ mod tests {
         let mut removed = hosts(&[KEY], &[]);
         removed.remove_host(KEY);
         let back = merged(&removed, &hosts(&[KEY], &[(KEY, 2)]));
-        assert!(back.trusts_direct_host(KEY));
+        assert!(back.trusts_host(KEY));
         // Copies from before the removal, or from before the return, leave it be.
-        assert!(merged(&back, &hosts(&[KEY], &[])).trusts_direct_host(KEY));
-        assert!(merged(&back, &removed).trusts_direct_host(KEY));
+        assert!(merged(&back, &hosts(&[KEY], &[])).trusts_host(KEY));
+        assert!(merged(&back, &removed).trusts_host(KEY));
         // Allow alone still restricts it, and an old restriction doesn't.
         let mut allowed = hosts(&[], &[]);
         allowed.allowed_hosts.insert(KEY.to_owned());
-        assert!(merged(&back, &allowed).trusts_direct_host(KEY));
+        assert!(merged(&back, &allowed).trusts_host(KEY));
         allowed.host_removals.insert(KEY.to_owned(), 2);
-        assert!(!merged(&back, &allowed).trusts_direct_host(KEY));
+        assert!(!merged(&back, &allowed).trusts_host(KEY));
 
         let mut again = back.clone();
         again.remove_host(KEY);
         assert_eq!(again.removals(KEY), 3);
-        assert!(!merged(&again, &back).trusts_direct_host(KEY));
+        assert!(!merged(&again, &back).trusts_host(KEY));
     }
 
     #[test]
@@ -1521,7 +2054,7 @@ mod tests {
         let mut stale = hosts(&[], &[(KEY, 1)]);
         stale.remove_host(KEY);
         assert_eq!(stale.removals(KEY), 3);
-        assert!(!merged(&stale, &hosts(&[KEY], &[(KEY, 2)])).trusts_direct_host(KEY));
+        assert!(!merged(&stale, &hosts(&[KEY], &[(KEY, 2)])).trusts_host(KEY));
         // At the last count it stays removed.
         let mut last = hosts(&[], &[(KEY, u32::MAX)]);
         last.remove_host(KEY);

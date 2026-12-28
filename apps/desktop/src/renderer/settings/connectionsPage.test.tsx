@@ -46,6 +46,8 @@ let agentWork: boolean | undefined;
 let hostedClient: boolean | undefined;
 // Absent on a plxd that can't open its localhost sites to other devices.
 let localhostSites: boolean | undefined;
+// Absent on a plxd where every new device asks (0116).
+let requireApproval: boolean | undefined;
 let sessions: RemoteSession[] = [];
 let hosts: SavedHost[] = [];
 type Set = {
@@ -54,6 +56,7 @@ type Set = {
   relay?: boolean;
   hostedClient?: boolean;
   localhostSites?: boolean;
+  requireApproval?: boolean;
 };
 const request = vi.fn(async (_host: string, method: string, params: Set) => {
   const settings = () => ({
@@ -65,6 +68,7 @@ const request = vi.fn(async (_host: string, method: string, params: Set) => {
       ...(agentWork !== undefined && { agentWork }),
       ...(hostedClient !== undefined && { hostedClient }),
       ...(localhostSites !== undefined && { localhostSites }),
+      ...(requireApproval !== undefined && { requireApproval }),
     },
     logId: "log",
   });
@@ -75,6 +79,7 @@ const request = vi.fn(async (_host: string, method: string, params: Set) => {
     relay = params.relay ?? relay;
     hostedClient = params.hostedClient ?? hostedClient;
     localhostSites = params.localhostSites ?? localhostSites;
+    requireApproval = params.requireApproval ?? requireApproval;
     return settings();
   }
   if (method === "remote/pair")
@@ -138,6 +143,7 @@ const device = (id: string, name: string, more: object = {}) =>
 beforeEach(() => {
   remote = false;
   remoteWeb = false;
+  requireApproval = undefined;
   relay = false;
   agentWork = undefined;
   localhostSites = undefined;
@@ -188,6 +194,7 @@ beforeEach(() => {
     onKeyStanding: () => () => {},
     onAccountMove: () => () => {},
     onConnectNotice: () => () => {},
+    onDeviceJoined: () => () => {},
     onRelayUsage: () => () => {},
     connectionState: async () => connected,
     onConnectionState: (listener) => {
@@ -390,8 +397,16 @@ test("a computer that can't take agent work says why in its card, with its switc
     )!;
   expect((await open("account:old", "old-box")).textContent).toContain("Needs updating");
   expect(toggle("old-box").disabled).toBe(true);
-  expect((await open("account:allow", "allow-box")).textContent).toContain("Added with Allow");
+  const unproven = await open("account:allow", "allow-box");
+  expect(unproven.textContent).toContain("Type the code it shows first");
   expect(toggle("allow-box").disabled).toBe(true);
+  // Its code is typed right there, and a connected computer has none to compare instead (0116).
+  await click(
+    [...unproven.querySelectorAll("button")].find((b) => b.textContent === "Enter code")!,
+  );
+  const asked = document.querySelector("dialog[open]")!;
+  expect(asked.querySelector("input")).not.toBeNull();
+  expect(asked.textContent).not.toContain("Compare codes instead");
   // One that can says what turning it on allows, at the switch.
   expect((await open("account:fine", "fine-box")).textContent).toContain(
     "Agents on your other computers can run commands there as you. Also turns on pairing there.",
@@ -422,6 +437,7 @@ test("every setting a search finds on Computers or Sharing & access is on that p
     agentWork = false;
     hostedClient = false;
     localhostSites = true;
+    requireApproval = false;
     profile = on ? signedIn : null;
     window.parallax.connectionState = async () => ({
       ...connected,
@@ -922,4 +938,62 @@ test("revoking a lost laptop offers to cut off its computer and agents in the sa
   expect(dialog.textContent).not.toContain("Cut off everything");
   await press(dialog, "Revoke");
   expect(revokeDevice).toHaveBeenLastCalledWith("s3");
+});
+
+test("Require approval is one switch, off lets devices in by themselves, and revoking one turns it on (0116)", async () => {
+  relay = true;
+  requireApproval = false;
+  sessions = [{ id: "s1", name: "phone", createdAt: "2026-11-03T00:00:00Z" }];
+  window.parallax.revokeDevice = async () => {
+    // As plxd does with the removal.
+    requireApproval = true;
+    return { sessions: [], listening: true, pairing: false } as RevokedDevice;
+  };
+  await show(SharingSettings);
+  const toggle = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[role="switch"][aria-label="Require approval for new devices"]',
+    )!;
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(document.body.textContent).toContain("reach this one by themselves");
+  await click(toggle());
+  expect(request).toHaveBeenCalledWith("local", "host/settings/set", { requireApproval: true });
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(document.body.textContent).toContain("New devices need approval");
+  await click(toggle());
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+
+  await click(button("Revoke"));
+  const dialog = document.querySelector("dialog[open]")!;
+  // It says so first, and how to undo a mistake.
+  expect(dialog.textContent).toContain("they ask you before letting in another new device");
+  expect(dialog.textContent).toContain("To add it again");
+  await click([...dialog.querySelectorAll("button")].find((b) => b.textContent === "Revoke")!);
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  unmount();
+
+  // An older plxd asks for every device, with nothing to switch.
+  requireApproval = undefined;
+  await show(SharingSettings);
+  expect(toggle()).toBeNull();
+  expect(document.body.textContent).toContain("New devices need approval");
+});
+
+test("a sign-in with its second step left offers it on Computers (0116)", async () => {
+  profile = { ...signedIn, unfinished: true };
+  const finishSignIn = vi.fn(async () => undefined);
+  window.parallax.finishSignIn = finishSignIn;
+  devices = [device("account:b", "macbook-b", { access: { step: "finishSignIn" } })];
+  window.parallax.connectionState = async (id) =>
+    id === "local"
+      ? connected
+      : { status: "failed", error: { reason: "refused", message: "no" }, retrying: false };
+  await show(ConnectionSettings);
+  const offers = [...document.querySelectorAll("button")].filter(
+    (b) => b.textContent === "Finish signing in",
+  );
+  // Once for this computer, and once on the one that waits for it.
+  expect(offers).toHaveLength(2);
+  for (const offer of offers) await click(offer);
+  expect(finishSignIn).toHaveBeenCalledTimes(2);
 });

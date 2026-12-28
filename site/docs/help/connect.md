@@ -104,6 +104,7 @@ If a device is waiting, the last line says so. Run `npx plx-cli connect approve`
 
 | Message | What to do |
 | --- | --- |
+| Finish signing in | Choose it, and allow Parallax once more in your browser. Your computers then trust this one with no code. What it reached before keeps working meanwhile |
 | Can't reach Parallax Connect | Wait. Computers on your network keep working, and the others come back with it. If only this computer shows it, check its internet connection |
 | This computer isn't on your account | Choose **Set up again**, unless you removed it on purpose |
 | This computer was removed | Choose **Start over with a new key** in **Settings > Computers**, then allow this computer on another device |
@@ -124,11 +125,22 @@ If a device is waiting, the last line says so. Run `npx plx-cli connect approve`
 | It hasn't let this computer in. Ask again. | Choose **Ask again**, then allow it on another device |
 | It didn't let this computer in: the request was denied or lapsed. | Choose **Ask again**, and allow it within 10 minutes. Also check that computer's clock |
 | It removed this computer. Start over with a new key above. | Choose **Start over with a new key** |
-| It says it removed this computer, but it was added with Allow alone, so Parallax doesn't act on that. | Choose **Ask again** if you want to use it |
+| It says it removed this computer, but nothing shows it's really yours, so Parallax doesn't act on that. | Choose **Ask again** if you want to use it |
 | Parallax couldn't sign in there: … | Check that computer's network and [its log](/docs/help/logs) |
 | Couldn't reach … Check that it's on, and that `plx connect status` there says it's connected. | Do what it says |
 | … hasn't let this computer in yet. | Allow it on a device that already uses that computer |
 | That computer isn't on your account anymore. | Add it again if you want it back |
+
+### Finishing the sign-in
+
+| Message | What to do |
+| --- | --- |
+| Clerk didn't finish the sign-in. Try again in a minute. | Choose **Finish signing in** again shortly. You're still signed in |
+| Clerk's answer doesn't name this device. | Try again. If it repeats, [report it](/docs/help/report) |
+| That was another account. Use the one you're signed in with here. | Your browser is signed in to another account. Sign out there, or pick the right one, then try again |
+| Parallax couldn't read this device's key. Try again. | Try again. If it repeats, restart Parallax |
+
+If a new device still has to wait for an **Allow** after that, check [Require approval for new devices](/docs/computers/devices#require-approval-for-new-devices) on that computer, and update Parallax there.
 
 ### Turning it on
 

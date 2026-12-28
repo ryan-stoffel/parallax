@@ -8,11 +8,11 @@ use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     AccessApproveParams, AccessForgetHostParams, AccessGetParams, AccessMergeParams,
     AccessRemoveParams, AccessRequestParams, AccessSetReadOnlyParams, AccessSetupCodeParams,
-    AccessSetupCodeResult, AccessState, RelayCheckParams, RelayCheckResult, RelayHostsParams,
-    RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult,
-    RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams,
-    RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult, RemoteRevokeParams,
-    RemoteSessionsParams, RemoteSessionsResult,
+    AccessSetupCodeResult, AccessState, AccountProof, RelayCheckParams, RelayCheckResult,
+    RelayHostsParams, RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams,
+    RelayMoveResult, RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams,
+    RelayRemoveParams, RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult,
+    RemoteRevokeParams, RemoteSessionsParams, RemoteSessionsResult,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -199,6 +199,15 @@ pub(crate) async fn access_forget_host(
     params: AccessForgetHostParams,
 ) -> Result<AccessState, ErrorObject> {
     access::forget_host(&context.daemon, &context.cancel, params.host_id).await?;
+    access_now(context).await
+}
+
+/// `access/prove`.
+pub(crate) async fn access_prove(
+    context: &Context,
+    params: AccountProof,
+) -> Result<AccessState, ErrorObject> {
+    access::prove(&context.daemon, &context.cancel, params).await?;
     access_now(context).await
 }
 

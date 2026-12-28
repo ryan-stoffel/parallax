@@ -239,6 +239,103 @@ test("a computer past its descriptor when the phone starts over asks for no toke
   expect(posted).toContain("/api/auth/account");
 });
 
+/** A phone whose sign-in proved its key (0116), once `proven` is set. */
+async function withProof() {
+  const phone = { proven: true };
+  const hosts = await AccountHosts.load(async () => "token", "iPhone", (device) =>
+    phone.proven ? { device, idToken: "id" } : undefined,
+  );
+  return { phone, hosts };
+}
+
+/** Lets in a phone that shows its proof, as a computer with Require approval off does, and else asks. */
+const joins = (sent: unknown[], poll: () => Answer = () => session) => (path: string, body: Record<string, unknown>) => {
+  if (path !== "/api/auth/account") return holding(poll)(path, body);
+  sent.push(body["proof"]);
+  return body["proof"] ? session : holding(poll)(path, body);
+};
+
+test("a computer that takes this phone's proof lets it in with no code, and proves nothing of itself", async () => {
+  const { hosts } = await withProof();
+  const sent: unknown[] = [];
+  net.answers["h"] = joins(sent);
+  const listed = [{ hostId: "h", name: "h", online: true }];
+  expect(await allowThisPhone(hosts, listed, () => expect.unreachable())).toBe("allowed");
+  expect(sent).toEqual([{ device: hosts.thumbprint, idToken: "id" }]);
+  expect(hosts.sessions).toEqual(["h"]);
+
+  net.answers["made-up"] = joins(sent);
+  await hosts.compare("made-up", { routes: [] }, async () => expect.unreachable());
+  expect(hosts.trusts("made-up")).toBe(true);
+  expect(hosts.allowed).toEqual([]);
+  // Neither adds to the other's lists, as either may be one the relay made up.
+  const [absorbed] = await hosts.absorb([
+    { id: "h", lists: none },
+    { id: "made-up", lists: { ...none, approvedClients: ["stranger"], removedClients: ["mine"] } },
+  ]);
+  expect(absorbed!.union).toEqual(none);
+});
+
+test("a computer that requires approval still asks a phone that shows its proof", async () => {
+  const { hosts } = await withProof();
+  net.answers["h"] = holding(() => session);
+  let code = "";
+  await hosts.ask("h", { routes: [] }, (shown) => (code = shown));
+  expect(code).toMatch(/^\d{6}$/);
+  expect(hosts.sessions).toEqual(["h"]);
+});
+
+test("a computer the user removed gets no proof, so it can't add itself back", async () => {
+  const { hosts } = await withProof();
+  const sent: unknown[] = [];
+  await hosts.absorb([{ id: "lan", paired: true, lists: { ...none, hostRemovals: { gone: 1 } } }]);
+  net.answers["gone"] = joins(sent);
+  await expect(hosts.compare("gone", { routes: [] }, async () => false)).rejects.toThrow("didn't allow it");
+  expect(sent).toEqual([undefined]);
+  expect(hosts.trusts("gone")).toBe(false);
+});
+
+test("a phone that joined by itself hears that it was removed, starts over, and takes a typed code", async () => {
+  const { phone, hosts } = await withProof();
+  const removed = () => ({ status: 403, json: { error_description: "this device was removed" } });
+  net.answers["h"] = joins([]);
+  await hosts.ask("h", { routes: [] }, () => {});
+  // A computer it doesn't use can't say so.
+  net.answers["stranger"] = removed;
+  await expect(hosts.ask("stranger", { routes: [] }, () => {})).rejects.toThrow("this device was removed");
+  expect(hosts.standing).toBeUndefined();
+
+  net.answers["h"] = removed;
+  await expect(hosts.ask("h", { routes: [] }, () => {})).rejects.toThrow("this device was removed");
+  expect(hosts.standing).toBe("removed");
+  expect(await hosts.startOver()).toBe(true);
+  // The old key's proof doesn't name the new one, which gives no computer a token on its own.
+  phone.proven = false;
+  expect(hosts.askable([{ hostId: "h" }])).toEqual([]);
+  net.answers["h"] = holding(() => session);
+  await expect(hosts.compare("h", { routes: [] }, async () => true)).rejects.toThrow("Type the code");
+});
+
+test("finishing the sign-in lets the phone in where its request was still waiting", async () => {
+  const { phone, hosts } = await withProof();
+  phone.proven = false;
+  const sent: unknown[] = [];
+  let ended = (_: Answer) => {};
+  const poll = new Promise<Answer>((resolve) => (ended = resolve));
+  // The computer drops the request once the phone's proof lets it in.
+  net.answers["h"] = joins(sent, () => poll as unknown as Answer);
+  const asking = new Promise<void>((resolve, reject) => {
+    hosts.ask("h", { routes: [] }, () => resolve()).then(() => undefined, reject);
+  });
+  await asking;
+  const asked = hosts.ask("h", { routes: [] }, () => {});
+  phone.proven = true;
+  await hosts.showProof([{ hostId: "h", choices: { routes: [] } }]);
+  expect(hosts.sessions).toEqual(["h"]);
+  ended({ status: 401 });
+  await expect(asked).resolves.toBeUndefined();
+});
+
 test("first run's asking goes through the same gate as Settings' after starting over", async () => {
   const hosts = await startedOver(async () => "token");
   expect(await hosts.startOver()).toBe(true);

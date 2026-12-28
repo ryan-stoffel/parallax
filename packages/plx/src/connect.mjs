@@ -26,6 +26,8 @@ import { installScript, REMOTE_PORT } from "./scripts.mjs";
  *   or to wait, so setup ends at a printed code, and approves no device from input.
  * @property {(command: import("./signin.mjs").SignInCommand) => Promise<string>} signIn Signs in for
  *   `command` and resolves to a Clerk access token.
+ * @property {(hostId: string) => Promise<{ idToken: string, computer: string }>} [prove] Has the
+ *   account vouch for a computer's key in the browser here (0116). Missing with no browser.
  * @property {(runner: Runner, os: Os) => Promise<Target>} details Finds the OS details of the
  *   computer `runner` reaches.
  * @property {(runner: Runner, target: Target, name: string, release: Release, channel: Channel) => Promise<void>} install
@@ -72,7 +74,11 @@ async function exitCode(body) {
  * @param {import("./signin.mjs").SignInCommand} command
  * @returns {Promise<string>}
  */
-const signInStep = (deps, done, command) => step("Signing in to Parallax", async () => [done, await deps.signIn(command)], console.error);
+const signInStep = (deps, done, command) => {
+  if (deps.prove && command !== "remove")
+    console.log("Your browser asks you to allow Parallax twice: once to sign in, and once so your other computers trust this one.");
+  return step("Signing in to Parallax", async () => [done, await deps.signIn(command)], console.error);
+};
 
 /**
  * Runs `body` with plxd open through `runner` on an `os` computer, this one by default, closing
@@ -113,8 +119,7 @@ export function connect(options, deps) {
     await withPlxd(
       deps,
       async (plxd) => {
-        const others = await link(plxd, token, deps);
-        await approveNewDevice(plxd, deps, others, options.device);
+        await finish(plxd, deps, await link(plxd, token, deps), options.device);
       },
       runner,
       os,
@@ -142,8 +147,7 @@ export function add(destination, options, deps) {
     await withPlxd(
       deps,
       async (plxd) => {
-        const others = await link(plxd, token, deps);
-        await approveNewDevice(plxd, deps, others, options.device);
+        await finish(plxd, deps, await link(plxd, token, deps), options.device);
       },
       runner,
       details.os,
@@ -227,6 +231,32 @@ async function link(plxd, token, deps) {
   });
 }
 
+/**
+ * What's left once the computer is online: the account vouches for it, in a browser here, and its
+ * first device gets in. With both the account's word and `requireApproval` off, devices signed in to
+ * the account connect by themselves (0116), and there's nothing to wait for.
+ * @param {Plxd} plxd
+ * @param {Deps} deps
+ * @param {string[]} others
+ * @param {string} [device]
+ */
+async function finish(plxd, deps, others, device) {
+  let state = await plxd.call("access/get");
+  // An older plxd leaves `proven` out, and takes no proof.
+  if (deps.prove && state.proven === false) {
+    const { prove } = deps;
+    const proved = step("Asking your account to vouch for this computer", async () => {
+      const { hostId } = await plxd.call("relay/id");
+      return ["Your account's other computers can trust this one", await plxd.call("access/prove", await prove(hostId))];
+    });
+    // Its step says why it failed. The code shown next does the same.
+    state = await proved.catch(() => state);
+  }
+  if (deps.terminal && state.proven && state.requireApproval === false)
+    return console.log("✓ Devices signed in to your account connect to it by themselves. You're done, and you can close this terminal.");
+  await approveNewDevice(plxd, deps, state, others, device);
+}
+
 /** 6 digits as every screen shows them. @param {string} code */
 const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
 
@@ -235,13 +265,17 @@ const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
  * name. A device that asks shows its code here and there. The device named by `device` needs only
  * its own Allow. Any other also needs Enter here, since nothing it holds tells it from a client
  * with a caught token. With no terminal, it prints one setup code and ends, so with no device
- * named, the code has to be typed.
+ * named, the code has to be typed. Where devices join by themselves (0116), the code is for showing
+ * them that this computer is the user's.
  * @param {Plxd} plxd
  * @param {Deps} deps
+ * @param {any} state `access/get`'s answer.
  * @param {string[]} [others] The account's other computers, to say where to look.
  * @param {string} [device] The thumbprint of the device whose Allow is enough.
  */
-async function approveNewDevice(plxd, deps, others = [], device) {
+async function approveNewDevice(plxd, deps, state, others = [], device) {
+  // An older plxd leaves it out, and asks about every device.
+  const joins = state.requireApproval === false;
   // plxd keeps the code and the device it names after plx exits, so a script ends here rather than
   // waiting on a person.
   if (!deps.terminal) {
@@ -251,10 +285,18 @@ async function approveNewDevice(plxd, deps, others = [], device) {
     return;
   }
   const where = others.length === 1 ? others[0] : "your other computer";
-  console.log(`\nParallax on ${where} shows a code to compare when you go back to it.`);
+  console.log(
+    joins
+      ? "\nDevices signed in to your account connect to this computer by themselves."
+      : `\nParallax on ${where} shows a code to compare when you go back to it.`,
+  );
   for (;;) {
     const { code, expiresAt } = await plxd.call("access/setupCode", device ? { device } : {});
-    console.log(`\nNo device at hand? Type ${spaced(code)} in Parallax on any signed-in device.`);
+    console.log(
+      joins
+        ? `\nTo let agents on your other computers work here too, type ${spaced(code)} for this one in Settings > Connections there.`
+        : `\nNo device at hand? Type ${spaced(code)} in Parallax on any signed-in device.`,
+    );
     console.log("Waiting for a device (Ctrl-C to stop; plx connect approve picks this up later).");
     const lapses = deps.sleep(Math.max(0, Date.parse(expiresAt) - Date.now())).then(() => undefined);
     const name = await waitForDevice(plxd, deps, device, lapses);
@@ -277,6 +319,9 @@ async function approveNewDevice(plxd, deps, others = [], device) {
  */
 async function waitForDevice(plxd, deps, device, lapses) {
   let state = await plxd.call("access/get");
+  /** @type {(access: any) => { thumbprint: string, name: string }[]} */
+  const joined = (access) => access.joinedClients ?? [];
+  const before = joined(state).map(({ thumbprint }) => thumbprint);
   /** @type {string | undefined} The request shown. */
   let shown;
   /** @type {{ name: string, thumbprint: string } | undefined} Whose request was shown last. */
@@ -290,6 +335,8 @@ async function waitForDevice(plxd, deps, device, lapses) {
       if (state.setupApproved) return state.setupApproved;
       // An approved device, or this computer's own app, allowed it.
       if (asker && state.approvedClients.includes(asker.thumbprint)) return asker.name;
+      const late = joined(state).find(({ thumbprint }) => !before.includes(thumbprint));
+      if (late) return late.name;
       const pending = state.pending?.code ? state.pending : undefined;
       if (pending?.id !== shown) {
         asking?.abort();
@@ -339,7 +386,7 @@ export function approve(deps) {
   return exitCode(() =>
     withPlxd(deps, async (plxd) => {
       let state = await plxd.call("access/get");
-      if (!state.pending) return approveNewDevice(plxd, deps);
+      if (!state.pending) return approveNewDevice(plxd, deps, state);
       if (!state.pending.code) console.log(`${state.pending.name} asked to sign in. Waiting for it to show its code…`);
       while (state.pending && !state.pending.code) state = await plxd.call("access/get", { after: state.version });
       const pending = state.pending;
@@ -475,7 +522,7 @@ async function readStatus(plxd, deps) {
     /** @type {string[]} */
     routes: sessions.listening ? await deps.routes().catch(() => []) : [],
     /** @type {number} */
-    approvedDevices: access.approvedClients.length,
+    approvedDevices: access.approvedClients.length + (access.joinedClients?.length ?? 0),
     /** @type {string | null} */
     waitingDevice: access.pending?.name ?? null,
     check: await readCheck(plxd),

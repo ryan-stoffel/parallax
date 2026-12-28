@@ -30,7 +30,7 @@ async fn set_agent_work(client: &mut Client, on: bool) {
 }
 
 /// `POST /api/auth/peer` by `key`, as another computer named `Mac`: its status and JSON body.
-async fn ask(port: u16, key: &DpopKey) -> (u16, Value) {
+pub(crate) async fn ask(port: u16, key: &DpopKey) -> (u16, Value) {
     let proof = key.proof(
         "POST",
         &format!("https://127.0.0.1:{port}/api/auth/peer"),

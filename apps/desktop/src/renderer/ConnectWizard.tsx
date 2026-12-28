@@ -239,9 +239,9 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
           <Step n={2} title={t("Sign in")}>
             {email ? t("Use the same account, {{email}}.", { email }) : t("Use the same account.")}
           </Step>
-          <Step n={3} title={t("Choose Show setup code")}>
+          <Step n={3} title={t("Publish this computer")}>
             {t(
-              "In Settings › Parallax Connect, publish this computer. Compare the codes on both screens or type the setup code here.",
+              "In Settings › Parallax Connect, turn on its switch. It then connects here by itself.",
             )}
           </Step>
         </ol>
@@ -258,10 +258,8 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
           <Step n={2} title={t("Sign in")}>
             {t("In a browser there, or with a link it prints that opens on any device.")}
           </Step>
-          <Step n={3} title={t("Allow its code here")}>
-            {t(
-              "Parallax shows a code as soon as that computer is ready. Allow it if that computer shows the same.",
-            )}
+          <Step n={3} title={t("It connects here by itself")}>
+            {t("If Parallax asks for a code, use the one that computer shows.")}
           </Step>
         </ol>
       )}
@@ -437,6 +435,8 @@ export function accessLabel({ access }: Pick<DeviceHost, "access">): string | un
       return access.why;
     case "offline":
       return t("Offline");
+    case "finishSignIn":
+      return t("Waiting for you to finish signing in");
     default:
       return undefined;
   }

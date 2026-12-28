@@ -15,7 +15,8 @@ import { useId, useRef, useState } from "react";
 import { AccountDialog, SecuredByClerk } from "./Account";
 import { useShortcutLabel } from "./keybindings";
 import { ParallaxMark } from "./logos";
-import { Avatar, useProfile } from "./profile";
+import { Avatar, finishSignIn, finishStep, signInSteps, useProfile } from "./profile";
+import { outlineButton } from "./settings/parts";
 import type { SettingsSection } from "./App";
 import type { HostThreads } from "./Sidebar";
 import { icons } from "./icons";
@@ -112,6 +113,21 @@ export function ProfileButton({
                 )}
               </div>
             </div>
+            {!profile && (
+              <p className="px-2 pb-2 text-meta text-muted-foreground">{signInSteps()}</p>
+            )}
+            {profile?.unfinished && (
+              <div className="px-2 pb-2">
+                <p className="text-meta text-muted-foreground">{finishStep()}</p>
+                <button
+                  type="button"
+                  onClick={closing(() => void finishSignIn())}
+                  className={`${outlineButton} mt-2 w-full justify-center`}
+                >
+                  {t("Finish signing in")}
+                </button>
+              </div>
+            )}
             <div role="separator" className="my-1 h-px bg-border" />
           </>
         )}

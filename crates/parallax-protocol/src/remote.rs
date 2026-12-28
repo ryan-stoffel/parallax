@@ -372,6 +372,25 @@ pub struct AccessState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
     pub host_removals: BTreeMap<String, u32>,
+    /// The devices that let themselves in (0116), which nobody approved by hand, so they're apart
+    /// from `approved_clients` and no client copies them to another host. This and the rest down to
+    /// `require_approval` are behind the `accountJoin` capability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<JoinedClient>>", optional)]
+    pub joined_clients: Vec<JoinedClient>,
+    /// The computers trusted here on their [`AccountProof`] alone (0116), kept apart the same way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub joined_hosts: Vec<String>,
+    /// Whether this computer can show the account's other ones that it's on the account. False
+    /// until `access/prove` gives it an [`AccountProof`] for the account it's on now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proven: Option<bool>,
+    /// `requireApproval` in `host/settings`: nothing joins here by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub require_approval: Option<bool>,
     /// A new device's request, while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -380,6 +399,41 @@ pub struct AccessState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub setup_approved: Option<String>,
+}
+
+/// A device that let itself in with the account (0116).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinedClient {
+    /// The device's `DPoP` key thumbprint.
+    pub thumbprint: String,
+    /// The name it gave.
+    pub name: String,
+    /// When it first got in, in RFC 3339.
+    pub joined_at: String,
+    /// The relay id of the computer it runs on, once that computer's proof names it back, so removing
+    /// the device can remove that computer too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub computer: Option<String>,
+}
+
+/// What shows a device's or a computer's key belongs to the account (0116): the ID token of a
+/// browser sign-in whose `nonce` is the hash of the keys here. It opens nothing by itself, since
+/// whoever shows it must also hold the key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountProof {
+    /// Clerk's ID token, from the OAuth application that does only this.
+    pub id_token: String,
+    /// The device's `DPoP` key thumbprint, if the sign-in named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device: Option<String>,
+    /// The computer's relay id, if the sign-in named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub computer: Option<String>,
 }
 
 /// A new device's request to sign in, which one of the user's approved devices approves once
@@ -434,6 +488,17 @@ pub struct AccessMergeParams {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
     pub host_removals: BTreeMap<String, u32>,
+    /// False when every computer these lists come from has `requireApproval` off, so a removal
+    /// among them is old news and doesn't turn it on here (0116).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub require_approval: Option<bool>,
+    /// The calling device's own proof (0116), when its key is approved here and its computer isn't
+    /// trusted: the device vouches for the computer, which is then trusted even with
+    /// `requireApproval` on or after being added with Allow alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proof: Option<AccountProof>,
 }
 
 /// Params of `access/approve` and `access/deny`.

@@ -205,6 +205,8 @@ pub(crate) struct Remote {
     sessions: Mutex<HashMap<String, Arc<SessionWatch>>>,
     /// Account sign-in's approvals (0091).
     pub access: access::Access,
+    /// How long the relay connection must be up before a device joins by itself (0116).
+    join_settle: Duration,
 }
 
 /// Owned by the WebSocket reader until it closes, even if replies are still draining.
@@ -248,6 +250,7 @@ impl Remote {
         address: Option<IpAddr>,
         web_dir: Option<PathBuf>,
         code_lifetime: Duration,
+        join_settle: Duration,
     ) -> Self {
         Self {
             port,
@@ -263,6 +266,7 @@ impl Remote {
             proofs: Mutex::default(),
             sessions: Mutex::default(),
             access: access::Access::default(),
+            join_settle,
         }
     }
 
@@ -2113,8 +2117,7 @@ impl StoredSession {
                 && !self.peer
                 && !self.browser
                 && !self.hosted
-                && lists.approved_clients.contains(&self.thumbprint)
-                && !lists.removed_clients.contains(&self.thumbprint),
+                && lists.trusts_client(&self.thumbprint),
         }
     }
 }
@@ -2204,30 +2207,35 @@ pub(crate) async fn sessions(
 }
 
 /// Revokes the session `id` and closes its connections. Answers with the sessions left. A session
-/// whose key the account approved also removes that key (0091), so the device can't sign straight
+/// whose key was approved or joined also removes that key (0091), so the device can't sign straight
 /// back in. Another computer's agents' session refuses that computer here instead, until `agentWork`
-/// turns off (0101): its host key can't be replaced, so it stays out of what hosts copy.
+/// turns off (0101): its host key can't be replaced, so it stays out of what hosts copy. A device
+/// that only paired isn't removed, and can pair again, but it may be signed in to this computer's
+/// account too, so new devices need approval here from then on (0116).
 pub(crate) async fn revoke(
     daemon: &Daemon,
     cancel: &CancellationToken,
     id: String,
 ) -> Result<Vec<RemoteSession>, ErrorObject> {
     let gone = id.clone();
-    let (sessions, approved) = daemon
+    let on_account = access::account(daemon).await.is_some();
+    let (sessions, approved, paired) = daemon
         .store
         .run(cancel, move |db| {
             let mut sessions = read_sessions(db)?;
             let found = sessions.iter().find(|s| s.id == gone);
             let thumbprint = found.map(|s| s.thumbprint.clone());
             let peer = found.is_some_and(|s| s.peer);
+            let app = found.is_some_and(|s| !s.peer && !s.browser && !s.hosted);
             sessions.retain(|s| s.id != gone);
             write_sessions(db, &sessions)?;
             if peer && let Some(key) = &thumbprint {
                 access::refuse_peer(db, key)?;
             }
             let lists = access::read_lists(db)?;
-            let approved = thumbprint.filter(|key| lists.approved_clients.contains(key));
-            Ok((listed(sessions, &lists), approved))
+            let approved = thumbprint.filter(|key| lists.lets_in(key));
+            let paired = app && approved.is_none();
+            Ok((listed(sessions, &lists), approved, paired))
         })
         .await?;
     daemon.remote.revoke(&id);
@@ -2235,6 +2243,9 @@ pub(crate) async fn revoke(
     if let Some(thumbprint) = approved {
         access::remove(daemon, cancel, thumbprint).await?;
         return self::sessions(daemon, cancel).await;
+    }
+    if paired && on_account {
+        access::set_require_approval(daemon, cancel, true).await?;
     }
     Ok(sessions)
 }

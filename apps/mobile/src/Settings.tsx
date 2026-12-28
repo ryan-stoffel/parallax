@@ -43,7 +43,7 @@ import { useEffect, useState } from "react";
 import { AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { appVersion } from "../modules/pinned-tls";
-import { Avatar, nameOf, useAccount } from "./Account";
+import { Avatar, finishStep, nameOf, useAccount } from "./Account";
 import { formatCode } from "./accountPrompts";
 import { restarting, useRestarting } from "./computerUpdate";
 import { ComputerVersion } from "./ComputerVersion";
@@ -387,7 +387,7 @@ export function NewThreadsSection() {
 export function PhoneConnections() {
   const c = useColors();
   const nav = useNav();
-  const { computers, defaultId, discover, removed, restore, keyStanding, startOver } = useFleet();
+  const { computers, defaultId, discover, removed, restore, keyStanding, startOver, finishSignIn } = useFleet();
   useEffect(discover, []);
   const confirmStartOver = () =>
     showAlert(
@@ -417,6 +417,19 @@ export function PhoneConnections() {
           }
         >
           <Row icon={KeyRound} iconColor={c.accent} title={t("Start over with a new key")} last onPress={confirmStartOver} />
+        </Section>
+      )}
+      {finishSignIn && !keyStanding && (
+        <Section footer={finishStep()}>
+          <Row
+            icon={KeyRound}
+            iconColor={c.accent}
+            title={t("Finish signing in")}
+            last
+            onPress={() =>
+              void finishSignIn().then((failed) => failed && showAlert(t("Couldn't finish signing in"), failed))
+            }
+          />
         </Section>
       )}
       <Section

@@ -26,6 +26,7 @@ async fn on_development(
         issuer: plxd::clerk::issuer_of(token).unwrap(),
         client_ids: Vec::new(),
         hosted_client_ids: Vec::new(),
+        device_client_ids: vec!["devices".to_owned()],
         authorized_parties: Vec::new(),
     });
     let server = InProcess::start(config);

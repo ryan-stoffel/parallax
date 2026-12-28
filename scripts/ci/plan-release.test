@@ -51,7 +51,28 @@ fi
 echo "fake gh: unhandled: $*" >&2
 exit 1
 EOF
-chmod +x "$bindir/gh"
+cat > "$bindir/curl" << 'EOF'
+#!/usr/bin/env bash
+# Clerk, for check-clerk: as it should be, or as $PLAN_FIXTURE/clerk says it's wrong.
+clerk=$(cat "${PLAN_FIXTURE:?}/clerk" 2> /dev/null || true)
+page=https://accounts.test/sign-in?redirect_url=consent
+echo asked >> "$PLAN_FIXTURE/clerk-asked"
+if [ "$clerk" = down ]; then exit 28; fi
+case "$*" in
+  */oauth/device_authorization)
+    if [ "$clerk" = device ]; then echo '{"device_code":"d"}'; else echo '{"error":"invalid_grant"}'; fi ;;
+  */jwks.json)
+    n=$PLAN_KEY; if [ "$clerk" = key ]; then n=another; fi
+    printf '{"keys":[{"kty":"RSA","kid":"k","use":"sig","n":"%s","e":"AQAB"}]}' "$n" ;;
+  *code_challenge=*) printf %s "$page" ;;
+  *) if [ "$clerk" = pkce ]; then printf %s "$page"; else printf %s "parallax://oauth/callback?error=invalid_request&state=s"; fi ;;
+esac
+EOF
+chmod +x "$bindir/gh" "$bindir/curl"
+export RETRY_WAIT=0
+# The key production signs with, as clerk.rs's test has it.
+PLAN_KEY=$(sed -n 's/^ *const N: &str = "\(.*\)";$/\1/p' "$root/daemon/src/clerk.rs")
+export PLAN_KEY
 
 export PATH="$bindir:$PATH" PLAN_FIXTURE=$fixture GH_REPO=ryan-stoffel/parallax
 # 2026-10-04 02:00:00 UTC is version 2610.10402.10000.
@@ -257,5 +278,37 @@ printf '%s\n' behind > "$fixture/compare"
 run env EVENT=workflow_dispatch CHANNEL_INPUT=stable REF=refs/heads/main SHA=tip DEFAULT_BRANCH=main "$plan"
 expect_status 1
 grep -q "not contained" <<< "$RUN_ERR"
+
+# Clerk's applications for joining by account (0116): a definite wrong answer stops the release, and
+# no answer only warns, after three tries.
+dry=(env EVENT=workflow_dispatch CHANNEL_INPUT=dry-run REF=refs/heads/x SHA=tip DEFAULT_BRANCH=main "$plan")
+for wrong in device pkce; do
+  echo "$wrong" > "$fixture/clerk"
+  run "${dry[@]}"
+  expect_status 1
+  grep -q "::error::Clerk application .* is set up wrong" <<< "$RUN_ERR"
+done
+echo down > "$fixture/clerk"
+: > "$fixture/clerk-asked"
+run "${dry[@]}"
+expect_status 0
+expect_out "build=true"
+[ "$(grep -c "::warning::Couldn't check Clerk" <<< "$RUN_ERR")" = 2 ]
+[ "$(wc -l < "$fixture/clerk-asked")" -eq 20 ]
+# A signing key plxd doesn't carry warns too.
+echo key > "$fixture/clerk"
+run "${dry[@]}"
+expect_status 0
+[ "$(grep -c "::warning::Clerk publishes the signing key" <<< "$RUN_ERR")" = 2 ]
+rm -f "$fixture/clerk"
+run "${dry[@]}"
+expect_status 0
+[ "$(grep -c "is fine" <<< "$RUN_ERR")" = 2 ]
+if grep "::warning::" <<< "$RUN_ERR"; then echo "a key plxd carries warned"; exit 1; fi
+# It checks the applications the app uses, and the keys plxd carries.
+used=$(sed -n 's/^  "\(https:.*\)": "\(.*\)",$/\1 \2/p' "$root/apps/desktop/src/preload/accountProof.ts")
+[ "$used" = "$(sed -n '/^apps="/,/"$/p' "$root/scripts/ci/check-clerk" | sed 's/^apps=//; s/"//g')" ]
+carried=$(sed -n '/^const PROOF_KEYS/,/^];/s/^ *"\(.*\)",$/\1/p' "$root/daemon/src/clerk.rs" | xargs)
+[ "$carried" = "$(sed -n '/^known="/,/"$/p' "$root/scripts/ci/check-clerk" | sed 's/^known=//; s/"//g' | xargs)" ]
 
 echo "plan-release.test: ok"

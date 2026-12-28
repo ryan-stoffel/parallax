@@ -5,7 +5,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { Profile } from "../preload/bridge";
-import { serveCallback, type Callback } from "./loopback";
+import {
+  DEVICE_CLIENT_IDS,
+  proofText,
+  readIdToken,
+  signedByOldKey,
+  type ProofKeys,
+} from "../preload/accountProof";
+import type { AccountProof } from "../protocol/generated/protocol";
+import { serveCallback, type Callback, type NextStep } from "./loopback";
 import { broadcast } from "./windows";
 
 // The Clerk instance that holds Parallax accounts (0067), named by its publishable key, and the
@@ -19,6 +27,10 @@ const CLIENT_ID = process.env["PLX_CLERK_CLIENT_ID"] ?? "mp9Q72aAbB0LC83O";
 const DEVELOPMENT_API = "https://adjusted-mastodon-8705.clerk.accounts.dev";
 /** The app's OAuth application on the development instance. */
 const DEVELOPMENT_CLIENT_ID = "SXDueyOLOJ2v4Vmq";
+
+/** The `nonce` that names `keys` to Clerk, which signs it into the ID token (0116). */
+export const proofNonce = (keys: ProofKeys) =>
+  createHash("sha256").update(proofText(keys)).digest("base64url");
 
 /** The Frontend API that issued a saved session (PLX-1049). */
 export const issuedBy = (saved: { api?: unknown }) =>
@@ -43,6 +55,7 @@ export function accountPortal(api: string): string {
 
 /** What Clerk's userinfo says of the user (OpenID Connect claims), as much as the app shows. */
 type User = {
+  sub?: string;
   email?: string;
   given_name?: string;
   family_name?: string;
@@ -53,9 +66,10 @@ type User = {
  * What the app keeps, encrypted: the refresh token, the user, to show before Clerk answers, and
  * the Frontend API that issued them. One saved before the app kept it is the development
  * instance's (PLX-1049), which is kept beside production's until its computers move (PLX-1465).
- * A session from any other instance is signed out.
+ * A session from any other instance is signed out. `proof` is what the sign-in's second step gave
+ * (0116).
  */
-type Session = { refreshToken: string; user: User; api: string };
+type Session = { refreshToken: string; user: User; api: string; proof?: AccountProof };
 
 /** A failed call to Clerk. `revoked` if Clerk refused the refresh token itself, `down` for a 5xx. */
 class ClerkError extends Error {
@@ -122,6 +136,22 @@ export type Account = {
   onSignIn(listener: () => void): void;
   /** Whether the last refresh failed because Clerk didn't answer, rather than being signed out. */
   clerkUnreachable(): boolean;
+  /**
+   * Says how to read the keys to prove (0116), and reads them now, as after either may have
+   * changed, which decides whether the sign-in still has its second step to do.
+   */
+  readKeys(read: () => Promise<ProofKeys>): Promise<void>;
+  /**
+   * What shows a computer that this device is on the account (0116), for the keys last read.
+   * Nothing for computer `hostId` while it's on the development account.
+   */
+  proof(hostId?: string): AccountProof | undefined;
+  /** What this computer's plxd shows the account's other computers (0116), once there's one. */
+  computerProof(): AccountProof | undefined;
+  /** Whether finishing the sign-in would give a proof, and nothing went wrong with that yet. */
+  canFinish(hostId?: string): boolean;
+  /** Calls `listener` each time a sign-in's second step ends, with a proof or refused. */
+  onFinish(listener: () => void): void;
   /** The move from the development account to production, while there's one (PLX-1465). */
   move: AccountMove;
 };
@@ -154,6 +184,8 @@ export type AccountMove = {
  */
 export function startAccount(): Account {
   const api = frontendApi(PUBLISHABLE_KEY);
+  // PLX_CLERK_DEVICE_CLIENT_ID names another instance's.
+  const deviceClientId = process.env["PLX_CLERK_DEVICE_CLIENT_ID"] ?? DEVICE_CLIENT_IDS[api];
   const file = path.join(app.getPath("userData"), "account");
   // Linux without a keyring falls back to `basic_text`, a hardcoded password: as good as plain
   // text for a refresh token that never expires, so the session stays in memory there.
@@ -227,8 +259,20 @@ export function startAccount(): Account {
     return {
       access: { token: body["access_token"], expiresAt: Date.now() + expiresIn * 1000 },
       refreshToken: typeof body["refresh_token"] === "string" ? body["refresh_token"] : undefined,
+      idToken: typeof body["id_token"] === "string" ? body["id_token"] : undefined,
     };
   }
+
+  /** Revokes a refresh token of application `clientId`. Resolves to whether Clerk said it did. */
+  const revoke = (refreshToken: string, base = api, clientId = CLIENT_ID) =>
+    fetch(`${base}/oauth/token/revoke`, {
+      method: "POST",
+      body: new URLSearchParams({ client_id: clientId, token: refreshToken }),
+      signal: AbortSignal.timeout(10_000),
+    }).then(
+      (res) => res.ok,
+      () => false,
+    );
 
   // Whether the last refresh failed because Clerk didn't answer, while signed in (PLX-1351).
   let unreachable = false;
@@ -321,12 +365,7 @@ export function startAccount(): Account {
     const held = legacy;
     saveLegacy(undefined);
     legacyAccess = undefined;
-    if (held)
-      void fetch(`${DEVELOPMENT_API}/oauth/token/revoke`, {
-        method: "POST",
-        body: new URLSearchParams({ client_id: DEVELOPMENT_CLIENT_ID, token: held.refreshToken }),
-        signal: AbortSignal.timeout(10_000),
-      }).catch(() => undefined);
+    if (held) void revoke(held.refreshToken, DEVELOPMENT_API, DEVELOPMENT_CLIENT_ID);
   }
 
   async function userinfo(bearer: string): Promise<User> {
@@ -335,13 +374,34 @@ export function startAccount(): Account {
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) throw new ClerkError(t("Clerk answered {{status}}.", { status: res.status }));
-    const { email, given_name, family_name, picture } = (await res.json()) as User;
-    return { email, given_name, family_name, picture };
+    const { sub, email, given_name, family_name, picture } = (await res.json()) as User;
+    return { sub, email, given_name, family_name, picture };
   }
 
+  // The keys to prove, as hosts.ts last read them, and whether Clerk or the user turned the second
+  // step down, which leaves new computers to today's codes until the next try (0116).
+  let readKeys: () => Promise<ProofKeys> = async () => ({});
+  let keys: ProofKeys = {};
+  let refused = false;
+  const finished: (() => void)[] = [];
+  /** The proof, if it names this device's key, or this computer's relay id. */
+  const proofOf = (key: keyof ProofKeys) =>
+    keys[key] && session?.proof?.[key] === keys[key] ? session.proof : undefined;
+  const provable = () => !!deviceClientId && !!session && !!keys.device;
+  /**
+   * Whether to ask the user to finish. Starting over changes the device's key alone, and the
+   * computers it's asked at want an Allow by then, so that isn't a reason.
+   */
+  const unfinished = () =>
+    provable() && !finishing && !proofOf(keys.computer ? "computer" : "device");
+  /** While the browser is still on its way through a sign-in's second step. */
+  let finishing = false;
+
+  let shownProfile: Profile | null = null;
   let profile: Profile | null = null;
   const publish = (next: Profile | null) => {
-    profile = next;
+    shownProfile = next;
+    profile = next && unfinished() ? { ...next, unfinished: true } : next;
     broadcast("parallax:profile", profile);
   };
   // The last picture fetched, so a profile refresh doesn't fetch it again. A failed fetch isn't
@@ -370,6 +430,7 @@ export function startAccount(): Account {
   let fetchedAt = 0;
   async function refreshProfile() {
     fetchedAt = Date.now();
+    void dropStaleProof().catch(() => undefined);
     const held = epoch;
     const bearer = await accessToken();
     if (!bearer || epoch !== held) return;
@@ -381,6 +442,27 @@ export function startAccount(): Account {
     } catch {
       // Offline, or Clerk is down: the saved profile stays.
     }
+  }
+  let signingKeysAt = -Infinity;
+  /**
+   * Drops a proof Clerk signed with a key it has since replaced (0116), which no computer can check
+   * anymore, so the app asks to finish the sign-in again. Whatever let this device in still does.
+   */
+  async function dropStaleProof() {
+    const proof = session?.proof;
+    if (!proof || Date.now() - signingKeysAt < 3_600_000) return;
+    signingKeysAt = Date.now();
+    const jwks: unknown = await fetch(`${api}/.well-known/jwks.json`, {
+      signal: AbortSignal.timeout(15_000),
+    }).then(
+      (res) => (res.ok ? res.json() : undefined),
+      () => undefined,
+    );
+    if (!signedByOldKey(proof.idToken, jwks)) return;
+    if (session?.proof !== proof) return;
+    const { proof: _stale, ...rest } = session;
+    save(rest);
+    publish(shownProfile);
   }
   /** Shows the signed-in account: production's, else the development one still kept, else none. */
   function showAccount() {
@@ -401,18 +483,123 @@ export function startAccount(): Account {
   ipcMain.handle("parallax:profile", () => profile);
   ipcMain.handle("parallax:accountMoved", () => moved);
 
+  /** Clerk's page for a code flow of application `clientId` with PKCE, and what goes with it. */
+  function flow(clientId: string, scope: string, more: Record<string, string> = {}) {
+    const verifier = randomBytes(32).toString("base64url");
+    const state = randomBytes(16).toString("base64url");
+    const url = (redirectUri: string) => {
+      const authorize = new URL(`${api}/oauth/authorize`);
+      authorize.search = new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        scope,
+        state,
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        code_challenge_method: "S256",
+        ...more,
+      }).toString();
+      return authorize.href;
+    };
+    const trade = (code: string, redirectUri: string) => {
+      const params = { code, code_verifier: verifier, redirect_uri: redirectUri };
+      return token({ grant_type: "authorization_code", ...params }, api, clientId);
+    };
+    return { state, url, trade };
+  }
+
+  /** Revokes a refresh token nothing here uses, trying again from memory until Clerk answers. */
+  async function dropSpare(refreshToken: string): Promise<boolean> {
+    if (await revoke(refreshToken, api, deviceClientId)) return true;
+    const again = (wait: number) =>
+      setTimeout(async () => {
+        if (!(await revoke(refreshToken, api, deviceClientId)))
+          again(Math.min(wait * 2, 3_600_000));
+      }, wait).unref();
+    again(5000);
+    return false;
+  }
+
+  /**
+   * The sign-in's second step (0116): Clerk signs this device's keys into an ID token, which lets
+   * it into the account's computers with no code. `sub` is who's signed in. Undefined on an
+   * instance with no application for it, or before plxd has a key.
+   *
+   * Clerk always adds a refresh token, and one could sign other keys in, so it's revoked before
+   * anything is kept or used, and if Clerk doesn't confirm that, nothing is.
+   */
+  async function proofStep(sub: string | undefined) {
+    if (!deviceClientId || !sub) return undefined;
+    keys = await readKeys();
+    if (!keys.device) return undefined;
+    refused = false;
+    const held = epoch;
+    const named = keys;
+    const nonce = proofNonce(named);
+    const { state, url, trade } = flow(deviceClientId, "openid", { nonce });
+    const take = async (code: string, redirectUri: string) => {
+      const { idToken, refreshToken } = await trade(code, redirectUri);
+      if (refreshToken && !(await dropSpare(refreshToken)))
+        return t("Clerk didn't finish the sign-in. Try again in a minute.");
+      if (epoch !== held || !session) return t("Sign-in was cancelled.");
+      const claims = idToken ? readIdToken(idToken) : {};
+      if (!idToken || claims.nonce !== nonce) return t("Clerk's answer doesn't name this device.");
+      if (claims.sub !== sub)
+        return t("That was another account. Use the one you're signed in with here.");
+      save({ ...session, proof: { idToken, ...named } });
+      publish(shownProfile);
+      return undefined;
+    };
+    return { state, url, take };
+  }
+  /** The end of a second step, whose error, if any, was the browser's or Clerk's answer. */
+  function ended(current: Callback, error: string | undefined) {
+    if (page === current) page = undefined;
+    if (!error) bringForward();
+    refused = !!error && current.answered();
+    finishing = false;
+    publish(shownProfile);
+    if (!error || refused) for (const listener of finished) listener();
+  }
+
+  /** `window.parallax.finishSignIn`: the second step alone, for a sign-in that doesn't have it. */
+  ipcMain.handle("parallax:finishSignIn", async () => {
+    page?.close();
+    const bearer = await accessToken();
+    if (!session || !bearer)
+      return unreachable
+        ? t("Parallax can't reach Clerk, its sign-in service. Try again once it's back.")
+        : t("Sign in to Parallax from Profile in the sidebar first.");
+    const { sub } = await userinfo(bearer).catch(() => ({ sub: undefined }));
+    const step = await proofStep(sub);
+    if (!step) return t("Parallax couldn't read this device's key. Try again.");
+    const current = await serveCallback(step.state, step.take, undefined, true);
+    page = current;
+    const failed = await open(step.url(current.redirectUri), current);
+    if (failed) return failed;
+    const error = await current.done;
+    ended(current, error);
+    return error;
+  });
+
+  /** Opens `url` in the browser, or ends `current`, whose page it is, and says why it couldn't. */
+  async function open(url: string, current: Callback): Promise<string | undefined> {
+    try {
+      await shell.openExternal(url);
+      return undefined;
+    } catch (error) {
+      current.close();
+      return t("Couldn't open your browser: {{why}}", { why: (error as Error).message });
+    }
+  }
+
   ipcMain.handle("parallax:signIn", async (_event, create: boolean) => {
     // One sign-in at a time, so a late one can't switch accounts.
     page?.close();
-    const verifier = randomBytes(32).toString("base64url");
-    const state = randomBytes(16).toString("base64url");
-    const current = await serveCallback(state, async (code) => {
-      const fresh = await token({
-        grant_type: "authorization_code",
-        code,
-        code_verifier: verifier,
-        redirect_uri: current.redirectUri,
-      });
+    const { state, url, trade } = flow(CLIENT_ID, SCOPES);
+    let steps = 1;
+    const current = await serveCallback(state, async (code, redirectUri) => {
+      const fresh = await trade(code, redirectUri);
       if (!fresh.refreshToken) return t("Clerk sent no refresh token.");
       const user = await userinfo(fresh.access.token);
       if (page !== current) return t("Sign-in was cancelled.");
@@ -421,35 +608,36 @@ export function startAccount(): Account {
       save({ refreshToken: fresh.refreshToken, user, api });
       moved = false;
       fetchedAt = Date.now();
+      finishing = true;
       show(user);
       for (const listener of signedIn) listener();
-      return undefined;
+      // The sign-in stands whatever becomes of the second step.
+      const next = await proofStep(user.sub).catch(() => undefined);
+      if (!next) {
+        finishing = false;
+        publish(shownProfile);
+        return undefined;
+      }
+      steps = 2;
+      return { state: next.state, take: next.take, url: next.url(redirectUri) } satisfies NextStep;
     });
     page = current;
 
-    const authorize = new URL(`${api}/oauth/authorize`);
-    authorize.search = new URLSearchParams({
-      response_type: "code",
-      client_id: CLIENT_ID,
-      redirect_uri: current.redirectUri,
-      scope: SCOPES,
-      state,
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      code_challenge_method: "S256",
-    }).toString();
+    const authorize = url(current.redirectUri);
     // Create an account starts on Clerk's sign-up page, which then continues the same sign-in.
-    const url = create
-      ? `${accountPortal(api)}/sign-up?redirect_url=${encodeURIComponent(authorize.href)}`
-      : authorize.href;
-    try {
-      await shell.openExternal(url);
-    } catch (error) {
-      current.close();
-      return t("Couldn't open your browser: {{why}}", { why: (error as Error).message });
+    const failed = await open(
+      create
+        ? `${accountPortal(api)}/sign-up?redirect_url=${encodeURIComponent(authorize)}`
+        : authorize,
+      current,
+    );
+    if (failed) return failed;
+    const error = await current.first;
+    if (steps === 2) void current.done.then((why) => ended(current, why));
+    else {
+      if (page === current) page = undefined;
+      if (!error) bringForward();
     }
-    const error = await current.done;
-    if (page === current) page = undefined;
-    if (!error) bringForward();
     return error;
   });
 
@@ -470,12 +658,7 @@ export function startAccount(): Account {
     dropLegacy();
     publish(null);
     // Revokes this computer's refresh token only: other devices stay signed in.
-    if (held)
-      await fetch(`${api}/oauth/token/revoke`, {
-        method: "POST",
-        body: new URLSearchParams({ client_id: CLIENT_ID, token: held.refreshToken }),
-        signal: AbortSignal.timeout(10_000),
-      }).catch(() => undefined);
+    if (held) await revoke(held.refreshToken);
   });
 
   return {
@@ -493,6 +676,15 @@ export function startAccount(): Account {
       (await (onDevelopment(hostId) ? legacyRefresh() : refresh()))?.token,
     onSignIn: (listener) => void signedIn.push(listener),
     clerkUnreachable: () => (session ? unreachable : !!legacy && legacyUnreachable),
+    async readKeys(read) {
+      readKeys = read;
+      keys = await read();
+      if (!!profile?.unfinished !== unfinished()) publish(shownProfile);
+    },
+    proof: (hostId) => (onDevelopment(hostId) ? undefined : proofOf("device")),
+    computerProof: () => proofOf("computer"),
+    canFinish: (hostId) => !onDevelopment(hostId) && provable() && !proofOf("device") && !refused,
+    onFinish: (listener) => void finished.push(listener),
     move: {
       pending: () =>
         legacy && { ...(legacy.hosts && { hosts: legacy.hosts }), signedIn: !!session },

@@ -235,10 +235,13 @@ export function SetupCodeField({
   id,
   name,
   form: { code, setCode, busy, error },
+  canCompare = true,
 }: {
   id: string;
   name: string;
   form: ReturnType<typeof useSetupCode>;
+  /** Whether comparing codes would do instead, as it does for a computer not connected yet. */
+  canCompare?: boolean;
 }) {
   return (
     <>
@@ -267,20 +270,25 @@ export function SetupCodeField({
           "No code there? Run the setup command on {{name}} again, or in Parallax there, choose Show setup code in Settings › Sharing & access.",
           { name },
         )}{" "}
-        <button
-          type="button"
-          className="underline"
-          disabled={busy}
-          onClick={() => void window.parallax.askAgain(id)}
-        >
-          {t("Compare codes instead")}
-        </button>
+        {canCompare && (
+          <button
+            type="button"
+            className="underline"
+            disabled={busy}
+            onClick={() => void window.parallax.askAgain(id)}
+          >
+            {t("Compare codes instead")}
+          </button>
+        )}
       </p>
     </>
   );
 }
 
-/** A new computer on the account shows a code to allow, or asks for one typed (0091). */
+/**
+ * A new computer on the account shows a code to allow, or asks for one typed (0091). One that's
+ * connected, with no `access`, only takes its code typed, which shows it's the user's (0116).
+ */
 export function NewComputerDialog({
   computer,
   onClose,
@@ -320,7 +328,12 @@ export function NewComputerDialog({
       onClose={onClose}
       onSubmit={(e) => void form.submit(e)}
     >
-      <SetupCodeField id={computer.id} name={computer.name} form={form} />
+      <SetupCodeField
+        id={computer.id}
+        name={computer.name}
+        form={form}
+        canCompare={!!computer.access}
+      />
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" className={quietButton} onClick={onClose}>
           {t("Cancel")}

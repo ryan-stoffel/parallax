@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.KWEXBKRZ.js"></script>
+    <script type="module" src="/assets/docs.WTSE5OGS.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -131,7 +131,7 @@
 <p>When two of your computers are connected through Parallax Connect, they also try to open a direct encrypted connection to each other. If it works, your data stops passing through the relay, which makes answers faster and doesn't count against the <a href="/docs/computers/limits#traffic">daily limit</a>. If it doesn't, nothing changes: the relay carries on.</p>
 <p>The connection through the relay stays open beside it. It carries on if the direct path breaks, and closes both if the device loses its access.</p>
 <p>A direct connection is tried only when all of these hold:</p>
-<ul><li>Both ends are computers. Phones, web browsers and guests never use one.</li><li>The device is approved for full access, and it trusts the other computer. A computer added with <strong>Allow</strong> alone, without typing its setup code, <a href="/docs/computers/connect#compare-a-code-or-type-one">doesn't qualify</a>.</li><li>You haven't set your own route order.</li><li>Neither end reaches the relay through a proxy.</li><li>Neither end has turned direct connections off.</li></ul>
+<ul><li>Both ends are computers. Phones, web browsers and guests never use one.</li><li>The device has full access, and it trusts the other computer. Two computers signed in to your account do. A server you signed in over SSH <a href="/docs/computers/connect#compare-a-code-or-type-one">needs its setup code typed first</a>.</li><li>You haven't set your own route order.</li><li>Neither end reaches the relay through a proxy.</li><li>Neither end has turned direct connections off.</li></ul>
 <p>To set it up, each computer asks <code>stun.cloudflare.com</code> for its own public address. The two then tell each other their addresses inside the encrypted connection. Some networks and routers block this, and then the relay is used.</p>
 <h3 id="when-theres-no-direct-path"><a class="self" href="#when-theres-no-direct-path">When there's no direct path</a></h3>
 <p>When two computers can't connect directly, their data goes through Cloudflare's servers in a faster way than through the relay. Every account has this, with nothing to turn on, inside <a href="/docs/computers/limits#traffic">its limits</a>. The app shows <strong>Fast route through Parallax Connect</strong>. The same rules as above apply, and both computers need a Parallax version that has it.</p>

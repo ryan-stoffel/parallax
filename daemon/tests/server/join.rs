@@ -1,0 +1,919 @@
+//! Devices and computers on the account that join by themselves (0116): what names their keys, what
+//! `requireApproval` holds back, and how a computer hears what was removed while it was off.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt as _, StreamExt as _};
+use parallax_protocol::methods::{
+    AccessApprove, AccessForgetHost, AccessMerge, AccessProve, AccessRemove, AccessSetReadOnly,
+    HostSettingsSet, RemoteRevoke, RemoteSessions,
+};
+use parallax_protocol::{
+    AccessApproveParams, AccessForgetHostParams, AccessMergeParams, AccessRemoveParams,
+    AccessSetReadOnlyParams, AccessState, AccountProof, HostSettings, HostSettingsSetParams,
+    RemoteRevokeParams, RemoteSessionsParams,
+};
+use plxd::remote::{self, DpopKey, Hello, SignIn};
+use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+use tokio::time::{Instant, sleep};
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::account::{
+    USER, access, clerk, clerk_signing_as, config, host_at, signed, signed_as, thumbprint, token,
+};
+use crate::connect::free_port;
+use crate::peers::ask;
+use crate::remote::{LOOPBACK, https, open_account};
+use crate::support::{Client, InProcess, temp_dir};
+
+/// Nothing answers here, so no relay is reached.
+const NO_RELAY: &str = "http://127.0.0.1:9";
+
+/// The claims of an ID token that names `device` and `computer`.
+fn claims(
+    issuer: &str,
+    user: &str,
+    device: Option<&str>,
+    computer: Option<&str>,
+) -> serde_json::Value {
+    let now = remote::now_seconds();
+    json!({
+        "iss": issuer, "sub": user, "aud": ["devices"], "sid": "sess", "iat": now,
+        "exp": now + 86_400, "nonce": remote::proof_nonce(device, computer),
+    })
+}
+
+/// What a browser sign-in of `user` that names `device` and `computer` leaves.
+fn proof(issuer: &str, user: &str, device: Option<&str>, computer: Option<&str>) -> AccountProof {
+    AccountProof {
+        id_token: signed(&claims(issuer, user, device, computer)),
+        device: device.map(str::to_owned),
+        computer: computer.map(str::to_owned),
+    }
+}
+
+/// A host on [`USER`]'s account that joins devices without waiting for a relay.
+async fn host(dir: &Path, issuer: &str) -> (InProcess, Client, [String; 1], String) {
+    let mut config = config(dir, issuer, NO_RELAY, free_port());
+    config.join_settle = Duration::ZERO;
+    let (server, client, route, host_id) = host_at(config).await;
+    (server, client, [route], host_id)
+}
+
+/// Signs in to `host_id` from the device whose data folder is `dir`, showing `proof`.
+async fn join(
+    issuer: &str,
+    routes: &[String],
+    host_id: &str,
+    proof: &AccountProof,
+    dir: &Path,
+) -> Result<SignIn, remote::Error> {
+    let token = token(issuer, USER);
+    let joined = remote::join(routes, host_id, &token, "phone", proof, dir).await;
+    joined.map(|(_, signed_in)| signed_in)
+}
+
+/// [`join`] with a proof that names the device's own key.
+async fn join_as_itself(
+    issuer: &str,
+    routes: &[String],
+    host_id: &str,
+    dir: &Path,
+) -> Result<SignIn, remote::Error> {
+    let own = proof(issuer, USER, Some(&thumbprint(dir)), None);
+    join(issuer, routes, host_id, &own, dir).await
+}
+
+fn let_in(signed_in: &Result<SignIn, remote::Error>) -> bool {
+    matches!(signed_in, Ok(SignIn::Approved { .. }))
+}
+
+fn asked(signed_in: &Result<SignIn, remote::Error>) -> bool {
+    matches!(signed_in, Ok(SignIn::Pending { .. }))
+}
+
+async fn require_approval(client: &mut Client, on: bool) -> HostSettings {
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            require_approval: Some(on),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap()
+}
+
+/// `client`'s state once `ready` holds for it, or the last one after 5 s.
+async fn until(client: &mut Client, ready: impl Fn(&AccessState) -> bool) -> AccessState {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = access(client).await;
+        if ready(&state) || Instant::now() > deadline {
+            return state;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A relay on loopback that passes each `removed` statement on to the other connected computers,
+/// as the real one does, and to whoever listens to `all`. What's sent on `all` goes to every
+/// computer.
+struct Hub {
+    url: String,
+    all: broadcast::Sender<(usize, String)>,
+}
+
+impl Hub {
+    async fn start() -> Self {
+        let listener = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (all, _) = broadcast::channel::<(usize, String)>(256);
+        let statements = all.clone();
+        tokio::spawn(async move {
+            let mut id = 0;
+            loop {
+                let (tcp, _) = listener.accept().await.unwrap();
+                id += 1;
+                let statements = statements.clone();
+                let mut others = statements.subscribe();
+                tokio::spawn(async move {
+                    let Ok(mut socket) = tokio_tungstenite::accept_async(tcp).await else {
+                        return;
+                    };
+                    let ready = Message::text(r#"{"t":"ready"}"#);
+                    if socket.send(ready).await.is_err() {
+                        return;
+                    }
+                    loop {
+                        tokio::select! {
+                            Ok((from, statement)) = others.recv() => {
+                                let frame = json!({ "t": "removed", "statement": statement });
+                                let frame = Message::text(frame.to_string());
+                                if from != id && socket.send(frame).await.is_err() {
+                                    return;
+                                }
+                            }
+                            read = socket.next() => {
+                                let Some(Ok(Message::Text(text))) = read else { return };
+                                let frame: serde_json::Value =
+                                    serde_json::from_str(&text).unwrap_or_default();
+                                if let Some(statement) = frame["statement"].as_str() {
+                                    let _ = statements.send((id, statement.to_owned()));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        Self { url, all }
+    }
+
+    /// Sends `statement` to every connected computer, as one the relay made or passed on.
+    fn say(&self, statement: String) {
+        self.all.send((0, statement)).unwrap();
+    }
+}
+
+fn hello(key: &DpopKey, proof: Option<AccountProof>) -> String {
+    remote::signed_hello(key, USER, Hello { proof, ask: false })
+}
+
+#[tokio::test]
+async fn a_device_on_the_account_joins_by_itself_with_full_access() {
+    let issuer = clerk().await;
+    let (dir, phone) = (temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host(dir.path(), &issuer).await;
+    let joined = join_as_itself(&issuer, &routes, &host_id, phone.path()).await;
+    assert!(let_in(&joined), "{joined:?}");
+
+    let state = access(&mut client).await;
+    assert_eq!(state.require_approval, Some(false));
+    assert!(state.pending.is_none());
+    assert!(
+        state.approved_clients.is_empty(),
+        "an older app copies those to every computer"
+    );
+    let [device] = &state.joined_clients[..] else {
+        panic!("{:?}", state.joined_clients);
+    };
+    assert_eq!(device.thumbprint, thumbprint(phone.path()));
+    assert_eq!(device.name, "phone");
+    let sessions = client.call::<RemoteSessions>(RemoteSessionsParams {}).await;
+    assert!(!sessions.unwrap().sessions[0].read_only);
+
+    // From then on the key is enough, as an approved one is.
+    let token = token(&issuer, USER);
+    let again = remote::sign_in(&routes, &host_id, &token, "phone", false, phone.path()).await;
+    assert!(let_in(&again.map(|(_, signed_in)| signed_in)));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn only_a_proof_of_this_account_for_this_key_lets_a_device_in() {
+    let issuer = clerk().await;
+    let (dir, phone) = (temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host(dir.path(), &issuer).await;
+    let key = thumbprint(phone.path());
+    let other = DpopKey::generate().thumbprint();
+    let with = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut claims = claims(&issuer, USER, Some(&key), None);
+        change(&mut claims);
+        AccountProof {
+            id_token: signed(&claims),
+            device: Some(key.clone()),
+            computer: None,
+        }
+    };
+    let relabeled = AccountProof {
+        device: Some(key.clone()),
+        ..proof(&issuer, USER, Some(&other), None)
+    };
+    let cases = [
+        (
+            "another account's",
+            proof(&issuer, "user_2", Some(&key), None),
+        ),
+        ("another key's", proof(&issuer, USER, Some(&other), None)),
+        ("another key's under this one's name", relabeled),
+        ("a computer's", proof(&issuer, USER, None, Some(&key))),
+        (
+            "another application's",
+            with(&|c| c["aud"] = json!(["other"])),
+        ),
+        (
+            "a refresh token's",
+            with(&|c| drop(c.as_object_mut().unwrap().remove("sid"))),
+        ),
+        (
+            "an access token",
+            AccountProof {
+                id_token: token(&issuer, USER),
+                ..with(&|_| {})
+            },
+        ),
+    ];
+    for (what, proof) in cases {
+        let refused = join(&issuer, &routes, &host_id, &proof, phone.path()).await;
+        assert!(asked(&refused), "{what}: {refused:?}");
+        assert!(
+            access(&mut client).await.joined_clients.is_empty(),
+            "{what}"
+        );
+    }
+
+    // The proof lets nobody in without a fresh access token of the account and the key itself.
+    let own = proof(&issuer, USER, Some(&key), None);
+    let device = remote::device_key(phone.path()).unwrap();
+    let now = remote::now_seconds();
+    let stale = signed(&json!({
+        "iss": issuer, "sub": USER, "sid": "sess", "iat": now - 900, "exp": now + 600,
+    }));
+    let url = format!("https://{}/api/auth/account", routes[0]);
+    let post = async |token: &str, dpop: &str| {
+        let body = json!({ "token": token, "clientLabel": "x", "proof": own }).to_string();
+        let port = routes[0].rsplit(':').next().unwrap().parse().unwrap();
+        let headers = [("DPoP", dpop)];
+        https(port, "POST", "/api/auth/account", &headers, &body)
+            .await
+            .0
+    };
+    let elsewhere = token(&issuer, "user_2");
+    for bad in [&own.id_token, &elsewhere, &stale] {
+        let dpop = device.proof("POST", &url, Some(bad));
+        assert_eq!(post(bad, &dpop).await, 401);
+    }
+    let fresh = token(&issuer, USER);
+    let thief = DpopKey::generate().proof("POST", &url, Some(&fresh));
+    assert_ne!(post(&fresh, &thief).await, 200, "a caught proof and token");
+    let dpop = device.proof("POST", &url, Some(&fresh));
+    assert!(access(&mut client).await.joined_clients.is_empty());
+    assert_eq!(post(&fresh, &dpop).await, 200);
+    assert_eq!(post(&fresh, &dpop).await, 401, "replayed");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn with_require_approval_on_a_new_device_asks_as_before() {
+    let issuer = clerk().await;
+    let (dir, phone) = (temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host(dir.path(), &issuer).await;
+    let settings = require_approval(&mut client, true).await;
+    assert_eq!(settings.require_approval, Some(true));
+    let waiting = join_as_itself(&issuer, &routes, &host_id, phone.path()).await;
+    assert!(asked(&waiting), "{waiting:?}");
+    let state = access(&mut client).await;
+    assert_eq!(state.require_approval, Some(true));
+    assert!(state.pending.is_some_and(|request| request.code.is_some()));
+
+    require_approval(&mut client, false).await;
+    let joined = join_as_itself(&issuer, &routes, &host_id, phone.path()).await;
+    assert!(let_in(&joined), "{joined:?}");
+    let state = access(&mut client).await;
+    assert!(state.pending.is_none(), "the request it no longer needs");
+
+    // An allowed device that signs in anew, rather than wait on its request, leaves none behind.
+    require_approval(&mut client, true).await;
+    let (tablet, laptop) = (temp_dir(), temp_dir());
+    assert!(asked(
+        &join_as_itself(&issuer, &routes, &host_id, tablet.path()).await
+    ));
+    let request = access(&mut client).await.pending.unwrap().id;
+    let allow = AccessApproveParams {
+        request,
+        read_only: None,
+    };
+    client.call::<AccessApprove>(allow).await.unwrap();
+    assert!(let_in(
+        &join_as_itself(&issuer, &routes, &host_id, tablet.path()).await
+    ));
+    let next = join_as_itself(&issuer, &routes, &host_id, laptop.path()).await;
+    assert!(asked(&next), "{next:?}");
+    server.stop().await;
+}
+
+/// The person holding a removed device is still signed in to the account, so a new key would be
+/// all it takes to come back.
+#[tokio::test]
+async fn a_removed_device_cant_come_back_under_a_new_key() {
+    let issuer = clerk().await;
+    let (dir, laptop) = (temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host(dir.path(), &issuer).await;
+    let joined = join_as_itself(&issuer, &routes, &host_id, laptop.path()).await;
+    assert!(let_in(&joined));
+    let mut app = open_account(&routes, &host_id, laptop.path())
+        .await
+        .unwrap();
+    app.initialize().await;
+    let key = thumbprint(laptop.path());
+    client
+        .call::<AccessRemove>(AccessRemoveParams {
+            thumbprint: key.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(app.closes().await);
+    let state = access(&mut client).await;
+    assert!(state.joined_clients.is_empty());
+    assert_eq!(state.require_approval, Some(true));
+
+    let same = join_as_itself(&issuer, &routes, &host_id, laptop.path()).await;
+    assert!(matches!(same, Err(remote::Error::Removed)), "{same:?}");
+    let fresh = temp_dir();
+    let back = join_as_itself(&issuer, &routes, &host_id, fresh.path()).await;
+    assert!(asked(&back), "{back:?}");
+
+    // Turned off by hand, the removed key itself stays out.
+    require_approval(&mut client, false).await;
+    let same = join_as_itself(&issuer, &routes, &host_id, laptop.path()).await;
+    assert!(matches!(same, Err(remote::Error::Removed)), "{same:?}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_read_only_device_cant_lift_itself_with_a_new_key() {
+    let issuer = clerk().await;
+    let (dir, tablet) = (temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host(dir.path(), &issuer).await;
+    assert!(let_in(
+        &join_as_itself(&issuer, &routes, &host_id, tablet.path()).await
+    ));
+    let sessions = client.call::<RemoteSessions>(RemoteSessionsParams {}).await;
+    let id = sessions.unwrap().sessions[0].id.clone();
+    client
+        .call::<AccessSetReadOnly>(AccessSetReadOnlyParams { id })
+        .await
+        .unwrap();
+    assert_eq!(access(&mut client).await.require_approval, Some(true));
+
+    assert!(let_in(
+        &join_as_itself(&issuer, &routes, &host_id, tablet.path()).await
+    ));
+    let sessions = client.call::<RemoteSessions>(RemoteSessionsParams {}).await;
+    let sessions = sessions.unwrap().sessions;
+    assert!(
+        sessions.iter().all(|session| session.read_only),
+        "{sessions:?}"
+    );
+    let fresh = temp_dir();
+    let back = join_as_itself(&issuer, &routes, &host_id, fresh.path()).await;
+    assert!(asked(&back), "{back:?}");
+    server.stop().await;
+}
+
+/// A device paired with a code may be signed in to the account too, so revoking it holds new
+/// devices back, though its key can pair again.
+#[tokio::test]
+async fn revoking_a_device_that_joined_removes_its_key() {
+    let issuer = clerk().await;
+    let (dir, phone) = (temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host(dir.path(), &issuer).await;
+    assert!(let_in(
+        &join_as_itself(&issuer, &routes, &host_id, phone.path()).await
+    ));
+    let sessions = client.call::<RemoteSessions>(RemoteSessionsParams {}).await;
+    let id = sessions.unwrap().sessions[0].id.clone();
+    client
+        .call::<RemoteRevoke>(RemoteRevokeParams { id })
+        .await
+        .unwrap();
+    let state = access(&mut client).await;
+    assert_eq!(state.removed_clients, [thumbprint(phone.path())]);
+    assert_eq!(state.require_approval, Some(true));
+    server.stop().await;
+}
+
+/// Where a device was removed or made read-only before this version, new ones ask from the start.
+/// A new computer whose lists come from ones the user turned that off on doesn't.
+#[tokio::test]
+async fn lists_with_a_removal_turn_require_approval_on_unless_their_computers_have_it_off() {
+    let issuer = clerk().await;
+    let gone = DpopKey::generate().thumbprint();
+    let merge = |require_approval| AccessMergeParams {
+        removed_clients: vec![gone.clone()],
+        require_approval,
+        ..AccessMergeParams::default()
+    };
+    for (sources, on) in [(None, true), (Some(true), true), (Some(false), false)] {
+        let dir = temp_dir();
+        let (server, mut client, _, _) = host(dir.path(), &issuer).await;
+        let state = client.call::<AccessMerge>(merge(sources)).await.unwrap();
+        assert_eq!(state.require_approval, Some(on), "{sources:?}");
+        server.stop().await;
+    }
+    // One that has it on keeps it on, whatever the others do.
+    let dir = temp_dir();
+    let (server, mut client, _, _) = host(dir.path(), &issuer).await;
+    require_approval(&mut client, true).await;
+    let state = client
+        .call::<AccessMerge>(merge(Some(false)))
+        .await
+        .unwrap();
+    assert_eq!(state.require_approval, Some(true));
+    server.stop().await;
+}
+
+/// Clerk's old ID tokens stop checking out once it changes its signing key.
+#[tokio::test]
+async fn a_device_already_let_in_doesnt_notice_clerks_new_signing_key() {
+    let issuer = clerk_signing_as("k2").await;
+    let (dir, old, new) = (temp_dir(), temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host(dir.path(), &issuer).await;
+    client
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_clients: vec![thumbprint(old.path())],
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    let now = remote::now_seconds();
+    let session = json!({
+        "iss": issuer, "sub": USER, "sid": "sess", "iat": now, "exp": now + 600,
+    });
+    let token = signed_as("k2", &session);
+    for (dir, welcome) in [(&old, true), (&new, false)] {
+        // `proof` signs with the key Clerk no longer lists.
+        let proof = proof(&issuer, USER, Some(&thumbprint(dir.path())), None);
+        let signed_in = remote::join(&routes, &host_id, &token, "x", &proof, dir.path()).await;
+        let signed_in = signed_in.map(|(_, signed_in)| signed_in);
+        assert_eq!(let_in(&signed_in), welcome, "{signed_in:?}");
+        assert_eq!(asked(&signed_in), !welcome, "never a dead end");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_computer_is_trusted_once_it_shows_its_own_proof() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    let dir = temp_dir();
+    let mut settings = config(dir.path(), &issuer, &hub.url, free_port());
+    settings.join_settle = Duration::ZERO;
+    let (server, mut client, route, _) = host_at(settings).await;
+    let [new, allowed, gone, liar] = [(); 4].map(|()| DpopKey::generate());
+    let own = |key: &DpopKey| proof(&issuer, USER, None, Some(&key.thumbprint()));
+    client
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_hosts: vec![allowed.thumbprint()],
+            allowed_hosts: vec![allowed.thumbprint()],
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    client
+        .call::<AccessForgetHost>(AccessForgetHostParams {
+            host_id: gone.thumbprint(),
+        })
+        .await
+        .unwrap();
+
+    // A device was removed, so nothing joins by itself.
+    hub.say(hello(&new, Some(own(&new))));
+    hub.say(hello(&allowed, Some(own(&allowed))));
+    sleep(Duration::from_millis(200)).await;
+    let state = access(&mut client).await;
+    assert!(state.joined_hosts.is_empty(), "{:?}", state.joined_hosts);
+
+    // One added with Allow alone is trusted on its proof like a new one. Its count stays, so its
+    // removal on a computer this one hasn't heard from still wins.
+    require_approval(&mut client, false).await;
+    hub.say(hello(&allowed, Some(own(&allowed))));
+    let state = until(&mut client, |state| !state.joined_hosts.is_empty()).await;
+    assert_eq!(state.joined_hosts, [allowed.thumbprint()]);
+    assert_eq!(state.host_removals.get(&allowed.thumbprint()), None);
+
+    hub.say(hello(&gone, Some(own(&gone))));
+    hub.say(hello(&liar, None));
+    hub.say(hello(&liar, Some(own(&new))));
+    hub.say(hello(
+        &liar,
+        Some(proof(&issuer, "user_2", None, Some(&liar.thumbprint()))),
+    ));
+    hub.say(hello(&new, Some(own(&new))));
+    let state = until(&mut client, |state| state.joined_hosts.len() > 1).await;
+    let mut both = vec![new.thumbprint(), allowed.thumbprint()];
+    both.sort();
+    assert_eq!(state.joined_hosts, both);
+
+    // It counts as an approved one from then on: its agents get in once they may work here, and
+    // what it removed is removed here.
+    let port = route.rsplit(':').next().unwrap().parse().unwrap();
+    assert_eq!(ask(port, &new).await.0, 403, "the switch is off");
+    client
+        .call::<HostSettingsSet>(HostSettingsSetParams {
+            agent_work: Some(true),
+            ..HostSettingsSetParams::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(ask(port, &new).await.0, 200);
+    assert_eq!(ask(port, &liar).await.0, 403);
+    let phone = DpopKey::generate().thumbprint();
+    let removal = |by: &DpopKey| remote::signed_removal(by, USER, std::slice::from_ref(&phone));
+    hub.say(removal(&liar));
+    hub.say(removal(&new));
+    let state = until(&mut client, |state| !state.removed_clients.is_empty()).await;
+    assert_eq!(state.removed_clients, [phone]);
+    let state = client
+        .call::<AccessForgetHost>(AccessForgetHostParams {
+            host_id: new.thumbprint(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(state.joined_hosts, [allowed.thumbprint()]);
+    server.stop().await;
+}
+
+/// The app's Remove takes a device's computer with it, and tells of the two once. So a device can't
+/// name one of the user's computers as its own.
+#[tokio::test]
+async fn a_device_has_the_computer_that_names_it_back() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    let (dir, app, other) = (temp_dir(), temp_dir(), temp_dir());
+    let mut settings = config(dir.path(), &issuer, &hub.url, free_port());
+    settings.join_settle = Duration::ZERO;
+    let (server, mut client, route, host_id) = host_at(settings).await;
+    let laptop = DpopKey::generate();
+    let on_laptop = |dir: &Path| {
+        let (device, computer) = (thumbprint(dir), laptop.thumbprint());
+        proof(&issuer, USER, Some(&device), Some(&computer))
+    };
+    for dir in [&app, &other] {
+        let shown = on_laptop(dir.path());
+        let route = std::slice::from_ref(&route);
+        assert!(let_in(
+            &join(&issuer, route, &host_id, &shown, dir.path()).await
+        ));
+    }
+    let computers = |state: &AccessState| {
+        let of = |dir: &Path| {
+            let key = thumbprint(dir);
+            let mut clients = state.joined_clients.iter();
+            clients
+                .find(|c| c.thumbprint == key)
+                .unwrap()
+                .computer
+                .clone()
+        };
+        (of(app.path()), of(other.path()))
+    };
+    assert_eq!(computers(&access(&mut client).await), (None, None));
+
+    hub.say(hello(&laptop, Some(on_laptop(app.path()))));
+    let state = until(&mut client, |state| !state.joined_hosts.is_empty()).await;
+    assert_eq!(computers(&state), (Some(laptop.thumbprint()), None));
+    server.stop().await;
+}
+
+/// A device with full access may add any computer, so its word for its own is enough with
+/// `requireApproval` on: Ryan's two Macs, where one holds the other as added with Allow alone.
+#[tokio::test]
+async fn an_approved_device_vouches_for_its_computer_where_approval_is_required() {
+    let issuer = clerk().await;
+    let dir = temp_dir();
+    let (server, mut client, _, _) = host(dir.path(), &issuer).await;
+    let [app, limited, stranger, mac] = [(); 4].map(|()| DpopKey::generate().thumbprint());
+    client
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_clients: vec![app.clone(), limited.clone()],
+            read_only_clients: vec![limited.clone()],
+            approved_hosts: vec![mac.clone()],
+            allowed_hosts: vec![mac.clone()],
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    let vouch = async |client: &mut Client, by: &str, user: &str| {
+        let params = AccessMergeParams {
+            proof: Some(proof(&issuer, user, Some(by), Some(&mac))),
+            ..AccessMergeParams::default()
+        };
+        client.call::<AccessMerge>(params).await.unwrap()
+    };
+    for (by, user) in [(&limited, USER), (&stranger, USER), (&app, "user_2")] {
+        assert!(vouch(&mut client, by, user).await.joined_hosts.is_empty());
+    }
+    let state = vouch(&mut client, &app, USER).await;
+    assert_eq!(state.joined_hosts, std::slice::from_ref(&mac));
+    assert_eq!(state.require_approval, Some(true));
+
+    // Removed, it takes more than that to come back.
+    let state = client
+        .call::<AccessForgetHost>(AccessForgetHostParams {
+            host_id: mac.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(state.joined_hosts.is_empty());
+    let state = vouch(&mut client, &app, USER).await;
+    assert!(state.joined_hosts.is_empty());
+    server.stop().await;
+}
+
+/// The computer a device runs on could approve that device's next key for every other computer, so
+/// it's trusted no longer than the device.
+#[tokio::test]
+async fn a_limited_devices_computer_is_no_longer_trusted() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    for remove in [true, false] {
+        let (dir, laptop) = (temp_dir(), temp_dir());
+        let mut settings = config(dir.path(), &issuer, &hub.url, free_port());
+        settings.join_settle = Duration::ZERO;
+        let (server, mut client, route, host_id) = host_at(settings).await;
+        let routes = [route];
+        let (key, computer) = (thumbprint(laptop.path()), DpopKey::generate());
+        let shown = proof(&issuer, USER, Some(&key), Some(&computer.thumbprint()));
+        hub.say(hello(&computer, Some(shown.clone())));
+        let state = until(&mut client, |state| !state.joined_hosts.is_empty()).await;
+        assert_eq!(state.joined_hosts, [computer.thumbprint()]);
+
+        // The app its proof names joined with it, so approval turned on in between doesn't matter.
+        require_approval(&mut client, true).await;
+        let joined = join(&issuer, &routes, &host_id, &shown, laptop.path()).await;
+        assert!(let_in(&joined), "{joined:?}");
+        let mut lists = AccessMergeParams::default();
+        if remove {
+            lists.removed_clients.push(key);
+        } else {
+            lists.read_only_clients.push(key);
+        }
+        let state = client.call::<AccessMerge>(lists).await.unwrap();
+        assert!(state.joined_hosts.is_empty(), "{:?}", state.joined_hosts);
+
+        // Nor does it come back by itself, with the old key or a new one, whatever is turned off.
+        let fresh = temp_dir();
+        let next = proof(
+            &issuer,
+            USER,
+            Some(&thumbprint(fresh.path())),
+            Some(&computer.thumbprint()),
+        );
+        hub.say(hello(&computer, Some(next.clone())));
+        let back = join(&issuer, &routes, &host_id, &next, fresh.path()).await;
+        assert!(asked(&back), "{back:?}");
+        require_approval(&mut client, false).await;
+        hub.say(hello(&computer, Some(shown)));
+        sleep(Duration::from_millis(200)).await;
+        assert!(access(&mut client).await.joined_hosts.is_empty());
+        server.stop().await;
+    }
+}
+
+/// Two computers wake at once. Each comes to trust the other and learns what it removed while the
+/// other slept, though neither has an app open.
+#[tokio::test]
+async fn two_computers_that_wake_together_trust_each_other_and_catch_up() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    let dirs = [temp_dir(), temp_dir()];
+    let [phone, tablet] = [(); 2].map(|()| DpopKey::generate().thumbprint());
+    let mut ids = Vec::new();
+    // Each is set up and removes or limits a device while the relay is out of reach.
+    for (dir, removed, read_only) in [
+        (&dirs[0], vec![phone.clone()], vec![]),
+        (&dirs[1], vec![], vec![tablet.clone()]),
+    ] {
+        let (server, mut client, _, id) = host(dir.path(), &issuer).await;
+        let state = client
+            .call::<AccessProve>(proof(&issuer, USER, None, Some(&id)))
+            .await
+            .unwrap();
+        assert_eq!(state.proven, Some(true));
+        client
+            .call::<AccessMerge>(AccessMergeParams {
+                removed_clients: removed,
+                read_only_clients: read_only,
+                require_approval: Some(false),
+                ..AccessMergeParams::default()
+            })
+            .await
+            .unwrap();
+        ids.push(id);
+        server.stop().await;
+    }
+    let mut running = Vec::new();
+    for dir in &dirs {
+        let mut config = config(dir.path(), &issuer, &hub.url, free_port());
+        config.join_settle = Duration::from_millis(500);
+        let server = InProcess::start(config);
+        let client = Client::ready(&server.socket).await;
+        running.push((server, client));
+    }
+    for ((_, client), other) in running.iter_mut().zip([&ids[1], &ids[0]]) {
+        let caught_up = |state: &AccessState| {
+            state.removed_clients == [phone.clone()] && state.read_only_clients == [tablet.clone()]
+        };
+        let state = until(client, caught_up).await;
+        assert!(caught_up(&state), "{state:?}");
+        assert_eq!(state.joined_hosts, std::slice::from_ref(other));
+    }
+    for (server, _) in running {
+        server.stop().await;
+    }
+}
+
+/// A computer asleep as a laptop was removed wakes to find it at the door, under its old keys and a
+/// new one, before it has heard. It asks the others first. One that trusts none of them yet can't
+/// tell whose word counts, so it takes nobody's, and asks the user.
+#[tokio::test]
+async fn a_computer_that_was_off_hears_of_a_removal_before_anything_joins() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    let (awake, laptop) = (temp_dir(), temp_dir());
+    let (first, mut client, _, id) =
+        host_at(config(awake.path(), &issuer, &hub.url, free_port())).await;
+    client
+        .call::<AccessProve>(proof(&issuer, USER, None, Some(&id)))
+        .await
+        .unwrap();
+    let old_key = thumbprint(laptop.path());
+    client
+        .call::<AccessRemove>(AccessRemoveParams {
+            thumbprint: old_key.clone(),
+        })
+        .await
+        .unwrap();
+    let [stolen, new] = [(); 2].map(|()| DpopKey::generate());
+    client
+        .call::<AccessForgetHost>(AccessForgetHostParams {
+            host_id: stolen.thumbprint(),
+        })
+        .await
+        .unwrap();
+
+    for trusts in [true, false] {
+        let asleep = temp_dir();
+        let mut config = config(asleep.path(), &issuer, &hub.url, free_port());
+        config.join_settle = Duration::from_secs(1);
+        let (second, mut waking, route, host_id) = host_at(config).await;
+        // The laptop's computer was added with Allow alone here too.
+        waking
+            .call::<AccessMerge>(AccessMergeParams {
+                approved_hosts: vec![if trusts {
+                    id.clone()
+                } else {
+                    stolen.thumbprint()
+                }],
+                allowed_hosts: vec![stolen.thumbprint()],
+                ..AccessMergeParams::default()
+            })
+            .await
+            .unwrap();
+        for computer in [&stolen, &new] {
+            let own = proof(&issuer, USER, None, Some(&computer.thumbprint()));
+            hub.say(hello(computer, Some(own)));
+        }
+        // It asks, as on each connection to the relay.
+        waking
+            .call::<AccessProve>(proof(&issuer, USER, None, Some(&host_id)))
+            .await
+            .unwrap();
+        let (routes, fresh) = ([route], temp_dir());
+        let back = join_as_itself(&issuer, &routes, &host_id, fresh.path()).await;
+        assert!(asked(&back), "{back:?}");
+        sleep(Duration::from_millis(200)).await;
+        let state = access(&mut waking).await;
+        assert_eq!(state.require_approval, Some(true));
+        assert!(state.joined_hosts.is_empty(), "{:?}", state.joined_hosts);
+        let heard = if trusts {
+            vec![old_key.clone()]
+        } else {
+            vec![]
+        };
+        assert_eq!(state.removed_clients, heard);
+        second.stop().await;
+    }
+    first.stop().await;
+}
+
+/// A browser starts read-only, which is no reason to ask about devices, here or on the account's
+/// other computers. A device the user made read-only is.
+#[tokio::test]
+async fn only_a_limit_the_user_chose_turns_require_approval_on_elsewhere() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    for approval in [false, true] {
+        let dir = temp_dir();
+        let mut settings = config(dir.path(), &issuer, &hub.url, free_port());
+        settings.join_settle = Duration::ZERO;
+        let (server, mut client, _, _) = host_at(settings).await;
+        let other = DpopKey::generate();
+        let own = proof(&issuer, USER, None, Some(&other.thumbprint()));
+        hub.say(hello(&other, Some(own)));
+        until(&mut client, |state| !state.joined_hosts.is_empty()).await;
+        let key = DpopKey::generate().thumbprint();
+        let keys = std::slice::from_ref(&key);
+        hub.say(remote::signed_read_only(&other, USER, keys, approval));
+        let state = until(&mut client, |state| !state.read_only_clients.is_empty()).await;
+        assert_eq!(state.read_only_clients, keys);
+        assert_eq!(state.require_approval, Some(approval));
+        server.stop().await;
+    }
+}
+
+/// With no relay connection there's nobody to ask what was removed, so a new device asks the user.
+/// With one, and no other computer online, it joins.
+#[tokio::test]
+async fn a_new_computer_joins_devices_only_once_the_relay_connection_settled() {
+    let issuer = clerk().await;
+    let phone = temp_dir();
+    for (relay, welcome) in [(NO_RELAY.to_owned(), false), (Hub::start().await.url, true)] {
+        let dir = temp_dir();
+        let mut config = config(dir.path(), &issuer, &relay, free_port());
+        config.join_settle = Duration::from_millis(300);
+        let (server, _, route, host_id) = host_at(config).await;
+        let routes = [route];
+        let signed_in = join_as_itself(&issuer, &routes, &host_id, phone.path()).await;
+        assert_eq!(let_in(&signed_in), welcome, "{signed_in:?}");
+        server.stop().await;
+    }
+}
+
+/// A computer takes only its own proof from an app, and shows it only on the account it's for.
+#[tokio::test]
+async fn a_computer_keeps_only_its_own_proof() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (mut all, kept) = (hub.all.subscribe(), Arc::clone(&heard));
+    tokio::spawn(async move {
+        while let Ok((_, statement)) = all.recv().await {
+            kept.lock().unwrap().push(statement);
+        }
+    });
+    let dir = temp_dir();
+    let (server, mut client, _, id) =
+        host_at(config(dir.path(), &issuer, &hub.url, free_port())).await;
+    assert_eq!(access(&mut client).await.proven, Some(false));
+    let other = DpopKey::generate().thumbprint();
+    for wrong in [
+        proof(&issuer, USER, None, Some(&other)),
+        proof(&issuer, "user_2", None, Some(&id)),
+        proof(&issuer, USER, Some(&id), None),
+    ] {
+        assert!(client.call::<AccessProve>(wrong).await.is_err());
+    }
+    // The app's own key and its computer's, named by one sign-in.
+    let both = proof(&issuer, USER, Some(&other), Some(&id));
+    let state = client.call::<AccessProve>(both.clone()).await.unwrap();
+    assert_eq!(state.proven, Some(true));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let shown = loop {
+        let said = heard.lock().unwrap().clone();
+        let hellos = said
+            .iter()
+            .filter_map(|s| remote::open_removal(s, USER).ok());
+        let shown = { hellos }.find_map(|(by, _, hello)| hello.proof.map(|proof| (by, proof)));
+        if shown.is_some() || Instant::now() > deadline {
+            break shown;
+        }
+        sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(shown, Some((id, both)));
+    server.stop().await;
+}

@@ -64,7 +64,10 @@ export function RevokeDialog({
         </h2>
         <p className="text-body text-muted-foreground">
           {t(
-            "This ends its access to this computer. If it signed in with your account, its key stops working on all your computers for good.",
+            "This ends its access to this computer. If it signed in with your account, its key stops working on all your computers for good, and they ask you before letting in another new device.",
+          )}{" "}
+          {t(
+            "To add it again, choose Start over with a new key in its Settings, then allow it or type a setup code there.",
           )}
         </p>
         {others.length > 0 && (

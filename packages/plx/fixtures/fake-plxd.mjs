@@ -7,7 +7,9 @@
 // unreachable), `pending` (a new device's request), `pairAfterCodes` (the setup code count after
 // which a device pairs), `pairInMs` (how long after that code it pairs), `expiresInMs` (each
 // setup code's life), `idleMs` (when set, it exits after that long without a request, as plxd
-// closes a silent connection), and `noCheck` (it has no `relay/check`, as an older plxd).
+// closes a silent connection), `noCheck` (it has no `relay/check`, as an older plxd), and
+// `requireApproval` and `proven` (0116), which an older plxd leaves out, with `joinsInMs` (how long
+// after the first code a device lets itself in).
 
 import { appendFileSync } from "node:fs";
 
@@ -25,12 +27,19 @@ const state = {
   /** @type {number | undefined} */
   idleMs: undefined,
   noCheck: false,
+  /** @type {boolean | undefined} */
+  requireApproval: undefined,
+  /** @type {boolean | undefined} */
+  proven: undefined,
+  /** @type {number | undefined} */
+  joinsInMs: undefined,
   ...JSON.parse(process.env["FAKE_PLXD"] ?? "{}"),
 };
 let version = 1;
 let codes = 0;
 /** @type {string | undefined} */
 let setupApproved;
+const joined = [{ thumbprint: "old", name: "Old phone", joinedAt: "2026-12-01T00:00:00Z" }];
 /** @type {(() => void)[]} */
 let waiters = [];
 const changed = () => {
@@ -47,6 +56,11 @@ const access = () => ({
   approvedHosts: [],
   pending: state.pending,
   setupApproved,
+  ...(state.requireApproval !== undefined && {
+    requireApproval: state.requireApproval,
+    proven: state.proven,
+    joinedClients: joined,
+  }),
 });
 
 /** @type {Record<string, (params: any) => unknown>} */
@@ -97,6 +111,11 @@ const methods = {
     codes++;
     setupApproved = undefined;
     changed();
+    if (state.joinsInMs !== undefined && codes === 1)
+      setTimeout(() => {
+        joined.push({ thumbprint: "new", name: "iPhone", joinedAt: "2026-12-27T00:00:00Z" });
+        changed();
+      }, state.joinsInMs);
     if (state.asks) {
       // A device's request waits, and then, as its own Allow or a typed code does, it joins.
       setTimeout(() => {
@@ -118,6 +137,12 @@ const methods = {
   "access/get": ({ after }) => {
     if (after === undefined || after !== version) return access();
     return new Promise((resolve) => waiters.push(() => resolve(access())));
+  },
+  "access/prove": ({ idToken }) => {
+    if (idToken !== "good-id") throw new Error("That proof is another account's.");
+    state.proven = true;
+    changed();
+    return access();
   },
   "access/approve": () => {
     state.pending = undefined;

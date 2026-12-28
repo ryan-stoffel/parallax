@@ -1,0 +1,175 @@
+# 0116: Devices on the same account connect by themselves
+
+- Status: accepted, by Ryan's decision of 2026-12-27. Replaces Ryan's call 1 in [0091](0091-connect-over-relay.md) as the default, and amends its Access section, [0108](0108-hosted-browser-client-guest-links.md) (who still needs an Allow), and [0115](0115-removed-computers-stay-removed.md) (what else Remove does)
+- Date: 2026-12-27
+- Issue: PLX-1798
+
+## Context
+
+Until now a device signed in to the user's account still needed one approval, by comparing or typing a 6-digit code (0091). Most people click Allow without typing anything, and a computer added that way was only partly trusted, because a click doesn't prove which computer answered. Agents couldn't work across the two, no direct connection opened between them, and nothing on screen said why.
+
+Ryan decided on 2026-12-27: "Clicking Allow without the code gives only partial access. T3 connects same-account devices automatically. so we are like t3code by default."
+
+T3 trusts its relay here: one that is taken over can catch a token and use it. We wanted T3's behavior without that. The approval did one job, which was to show that a key belongs to one of the user's own devices. The sign-in can do that job itself.
+
+Three keys and tokens matter below:
+
+- **D, the device's key.** Each app has one, and proves it holds it on every sign-in (DPoP, 0065).
+- **H, the computer's key.** Each `plxd` has one. Its thumbprint is the computer's relay id, and every connection to the computer is pinned to it.
+- **The access token** Clerk gives a signed-in app. It says who the user is and names no key. The relay sees one each time an app connects.
+
+## Decision
+
+A device or computer signed in to the user's account connects by itself, in both directions, with full access. It shows the user's computers a proof, signed by Clerk, that the user signed in on that very key. `requireApproval`, a setting on each computer that's off by default, brings back 0091's codes there.
+
+### The proof
+
+OpenID Connect lets an app put a `nonce` in its sign-in, and the provider must repeat it in the ID token it signs. We put the keys there:
+
+```
+nonce = base64url(SHA-256("parallax-account-keys\ndevice:<D>\ncomputer:<H>"))
+```
+
+A device with no computer of its own, such as a phone, leaves `<H>` empty, and `plx connect` leaves `<D>` empty. The proof is the ID token with the thumbprints it was made for. `plxd` accepts one when all of this holds (`check_proof` in `daemon/src/clerk.rs` and in `daemon/src/server/remote/access.rs`):
+
+- Clerk signed it, with a key Clerk publishes and this `plxd` carries (below).
+- `iss` and `sub` are an account **this computer is signed in to itself**. They're never compared only with the token sent beside it.
+- `aud` is the one application that makes proofs, "Parallax Devices", and nothing else.
+- `nonce` is the hash of the thumbprints beside it, and the key in front of `plxd` is one of them.
+- It has a `sid`, which only a browser sign-in gives.
+- `iat` isn't in the future.
+
+Its `exp` is ignored on purpose. The proof says whose key this is, which doesn't change after a day. Whether the device is still signed in is shown each time by an access token under 60 seconds old, which every sign-in still needs, and whether it's still wanted is what Remove is for. With a day's limit, a server set up a month after the phone signed in would refuse the phone.
+
+A proof isn't a secret. The relay carries it, and it's useless to anyone who doesn't hold the key it names. No sign-in takes it as a token, since it names an application neither `plxd` nor the relay takes tokens from.
+
+**We checked that Clerk does this.** Its documentation lists `nonce` among the ID token's claims, though its discovery document doesn't. Real sign-ins with the test account on the development instance returned it unchanged.
+
+### A second sign-in step, in an application of its own
+
+"Parallax desktop", the OAuth application the apps sign in with, can't make proofs. It offers the device grant, where a link opened on one computer signs in another, and that flow can't carry a key. So each Clerk instance has one more application, "Parallax Devices", which allows only `openid`, requires PKCE, and offers no device grant. The apps use it for the proof and nothing else, and throw its access token away.
+
+So signing in takes two Allows in the browser, one after the other in the same tab. The app says so before it opens the browser, and what the second one is for. Closing the second page leaves a working sign-in that takes codes as before, with one button, Finish signing in.
+
+- **The consent page stays on**, though it costs that second click. Any program on a computer can start a sign-in that returns to `127.0.0.1`. With no page to agree to, one could have Clerk sign its own key while the user is signed in to Clerk in their browser, with nothing shown.
+- **The refresh token is thrown away first.** Clerk always issues one, even unasked, and whoever holds it can ask for an ID token with any `nonce`. So the app revokes it in the step that receives it, before it looks at the ID token. If Clerk doesn't confirm that, the app keeps nothing from this step, and goes on trying to revoke it from memory. What's left is a token that existed only in the memory of an app that then quit, at a moment Clerk was failing.
+- **`sid` is a second barrier.** ID tokens made from a refresh token had none in any of our tests, so a caught refresh token names no key. Clerk doesn't document this, so it isn't the only barrier.
+- **Before each release, `scripts/ci/check-clerk`** asks both instances from outside for a device code and for a sign-in without PKCE. Either one working stops the release, because no test here would notice a changed switch in Clerk's dashboard. When Clerk doesn't answer, it warns and the release goes on.
+
+### Only the keys we carry may sign a proof
+
+`plxd` fetches Clerk's public keys from `clerk.parallax.codes`, which is on the same Cloudflare account as the relay. 0108 describes what that means: whoever takes over that account can publish keys of their own there and forge any token, and only the user's Allow stops them. A proof has no Allow behind it. So `plxd` carries the thumbprints of the keys Clerk may sign one with (`PROOF_KEYS`), and a proof needs a key that is both published and carried.
+
+Clerk changes an instance's key only when its owner asks for it in the dashboard, and publishes the next one beforehand. Both instances' present and next keys are carried, so that change needs no release. After a later one, new devices would fall back to codes until `plxd` updates. `check-clerk` warns when Clerk publishes a key we don't carry. Access tokens aren't covered, since one still gets nothing without an Allow. PLX-1632 tracks those.
+
+### A device gets in
+
+The app sends its proof with its sign-in (`POST /api/auth/account`), beside the fresh access token and the DPoP proof from its key, which all have to be there as before. With `requireApproval` off and a good proof that names D, `plxd` adds D to `joinedClients` and gives it a session with full access. In every other case the sign-in goes on as 0091 has it: a request that waits for an Allow. An older `plxd` ignores the proof and does the same.
+
+### A computer is trusted
+
+Computers have to trust each other before their lists of devices and removals count, before their agents work on one another (0101), and before they open direct connections (PLX-1785). 0091 kept a computer added with Allow alone out of all that, because a relay that was taken over can put a made-up computer in the user's list.
+
+Now each `plxd` says hello to the account's other online computers when it connects to the relay: a statement signed with H, with its proof if it has one. It travels as a removal does (0091, PLX-1367), so the relay needs no change, and an older `plxd` finds nothing removed in it and does nothing. A `plxd` that gets a good proof naming the key that signed the hello adds that computer to `joinedHosts`, and from then on treats it as one that was approved with a typed code. That includes one the user once added with Allow alone.
+
+- **Each computer finds this out for itself.** `joinedClients` and `joinedHosts` are never copied to another computer, and don't touch 0115's counts. If they did, a computer that's behind could bring back one that was removed.
+- **An approved device can vouch for its own computer.** Where a computer requires approval, a device that has full access there may send its proof with the lists it copies (`access/merge`), and the computer named in it is trusted. That device could already add any computer there, so this gives it nothing new. The proof alone, from a computer's hello, isn't enough when it names an approved device, because nothing in it shows that this device agreed. A person with the user's sign-in could put any thumbprint in it.
+- **`agentWork` is still separate** and still off by default (0101).
+
+### A server set up over SSH
+
+`plx connect` with a browser on the same computer makes a proof as the app does. Over SSH there's no browser to return to, so it signs in with the device grant, which can't name a key. Such a server knows whose account it's on, so it can check others, but it can't show them anything of itself.
+
+| | Without a proof |
+| --- | --- |
+| The user's devices open its threads, start agents, and use its terminals and files | Yes, with full access. It checks their proofs |
+| Agents on another computer work on it, or its agents on another computer | Not yet |
+| Its lists of devices and removals count on other computers | Not yet |
+| Direct connections across networks | Not yet. The LAN, Tailscale, and the relay work |
+
+It can't be otherwise. To the user's other computers, a server like this and one a relay made up look the same, and trusting its lists would let the relay add a key of its own everywhere.
+
+Two things settle it. When the desktop app also reaches the server as one of the user's own SSH hosts, it asks for its relay id there and trusts the match with no step for the user, since the relay never touches that connection. Otherwise the user types the setup code the server shows, once, and only when they want agents to work across the two.
+
+There's room for a third: the command from Add computer could carry a one-time code, which the app would then type for the user. That needs a `plx-cli` that knows the option to be published first, so it isn't in this change.
+
+### Browsers
+
+`app.parallax.codes` stays as 0108 has it: off on each computer until the user turns it on, one Allow with matching codes, and read-only unless the user says otherwise. Its sign-in carries no key, and it loads its code from a website each time. If `plxd` took a sign-in with no proof from a browser, anything holding a caught token could claim to be one.
+
+### Require approval, and staying removed
+
+A removed laptop is still signed in to the account, so on its own, joining would let it straight back in under a new key. So **removing a device or computer, or making a device read-only, turns `requireApproval` on**, on that computer and on every other that hears of it. The dialogs say so. There's no box to untick, since one couldn't reach a computer that's offline. The user can turn the setting off again on each computer once the danger has passed.
+
+With it on:
+
+- A new device or computer waits for the user with 0091's codes. What's already in stays in.
+- A device still gets in where its own computer has joined with a proof naming it, and an approved device can vouch for its computer, as above.
+- The user's own switch isn't copied to the other computers. A device that gets in at a computer with it off can run anything there, and what that computer is trusted with elsewhere comes with it. **Someone who wants the protection should turn it on everywhere.** Remove does that by itself.
+
+These close the ways around it:
+
+- **A computer that was off during a removal.** On each connection to the relay, a computer sends everything it has removed or made read-only and asks the others for theirs. It lets nothing join by itself until it has been connected for 5 seconds, so the answers come first.
+- **A new computer that trusts nobody yet.** While another computer's proof is good but it hasn't joined, what it says it removed isn't kept, since it may be the thief's own. It does turn `requireApproval` on, unless the user has set it here before. So a new server on an account with a removed device asks from the start.
+- **The computer of a removed device.** A computer that joined with a proof naming a device is forgotten once that device is removed or made read-only. Otherwise its lists could approve the device's next key.
+- **An update.** A computer that already has something removed, or a device that was made read-only, starts with `requireApproval` on. A browser doesn't count, as it starts read-only and never joins by itself.
+
+A device removed by mistake comes back as before: Start over with a new key in its own Settings (PLX-1400), then an Allow or a typed setup code. A computer comes back when it's set up again (0115). A removed browser has no way to start over yet (PLX-2000).
+
+### The user sees who joined
+
+`access/get` lists what joined, and the desktop app shows a notice for each new one, once, with Remove. On a computer the app sees for the first time, such as a new server, it tells of what joined within the last day. Remove takes the device's key off every computer the app reaches, takes the computer it runs on off the account, and turns `requireApproval` on. The name in the notice is what the device calls itself.
+
+A device's proof can name any computer, so one could claim to be the app of a computer the user knows, and go unnoticed or have Remove take that computer instead. `plxd` therefore says a device runs on a computer only once that computer's own hello, signed with its key, shows a proof that names the device.
+
+The phone doesn't show the notice yet.
+
+## What an attacker can do
+
+| Who | Can | Can't |
+| --- | --- | --- |
+| **The relay, taken over** | See which computers connect, hold messages back, list a made-up computer, and catch access tokens and proofs | Get into a computer. A caught token gets a waiting request, and a caught proof needs the key it names. It can't read or change a connection, as each is pinned to H |
+| **Its made-up computer** | Get what the user types into it, and appear in the list and in the notice | Be used by agents, have its lists count, get a direct connection, or pass for a real computer |
+| **Someone who takes over `parallax.codes` at Cloudflare** | All of the above, forge access tokens, and show a false sign-in page to someone who signs in meanwhile, which gives them that person's sign-in | Forge a proof |
+| **Someone with the user's sign-in**, by password, open browser, or a link the user was talked into | **Sign in on their own device and get full access to every computer with `requireApproval` off.** The user's desktop app shows it with Remove | Come back after Remove without an Allow |
+| **Someone with a stolen laptop** | Everything the laptop could, until it's removed, and on a computer that's offline until it hears of it | Come back with a new key, other than as below |
+| **A program on one of the user's computers** | What its user can, which includes the app's own key | Get a key of its own signed without a click on Allow in the browser |
+| **Clerk itself, or someone who takes it over** | Get in as any user | |
+
+The fourth row is what this decision costs, and 0091 chose against it. Until now, a stolen sign-in got a waiting request. T3, and Tailscale without device approval, make the same trade. Require approval is for the person who doesn't want it.
+
+**A removed device can still get back in** in one case. A computer wakes up, or a new server is set up, while none of the user's other computers is online to tell it of the removal, and whoever holds the removed device is still signed in and tries just then. With its old key it's put out as soon as one of the others connects. With a new key, which is on nobody's list, it stays until the user removes it, and until then it can do anything on that one computer. The notice shows it. A relay that was taken over could hold the answers back to widen that moment, but only together with whoever holds the device. What closes it for good is signing the device out of the account from another one, which Parallax can't do yet (PLX-743).
+
+**Pinned computers and unproven lists are what we have over T3, and they must stay.** A relay that adds a made-up computer gets one entry in a list. If a later change ever takes that computer's word for anything, it gets every computer.
+
+**Read-only stops a device, not a person with a shell** on a computer the user approved by code, as 0091 says (PLX-1400, PLX-1413). To shut out someone who holds a computer, remove the computer too, which Cut off everything in the Revoke dialog does (0115).
+
+## Moving over
+
+- **Nothing that works stops working.** Sessions, approvals, and pairings from before stay. Those let in by a proof stay in when Clerk changes its key, as `plxd` remembers the key it let in and doesn't look at the proof again.
+- **Each app that was already signed in needs its proof once.** It shows Finish signing in, one Allow in the browser. The same button comes back if Clerk ever withdraws the key that signed the proof.
+- **A computer where nobody does that** goes on as today. Its app reaches what it reached, it lets in other devices by their proofs, and what it's trusted with elsewhere stays the same. It isn't trusted anywhere new, and a new computer asks it to finish signing in, or for a code.
+- **Two Macs where one added the other with Allow alone, and the other never approved it.** After the update and Finish signing in on each, both trust each other with nothing else to click. If the first one has a read-only phone or Mac, it starts with `requireApproval` on. It then takes the second Mac's word for itself, and its own app needs one Allow on the second.
+
+| Older | What happens |
+| --- | --- |
+| App or phone | It sends no proof, so a new one waits for an Allow. One that's in stays in |
+| `plxd` | It ignores the proof and the hello, and asks with codes. It hears of removals as before |
+| Relay | Nothing changes for it |
+
+`plxd` says `accountJoin` in its capabilities, and `requireApproval` in `host/settings` and `access/get` is absent on an older one.
+
+## Considered
+
+- **Account trust as T3 has it**, with no proof. A relay that's taken over would get into every computer.
+- **`openid` on "Parallax desktop"**, for one Allow. A person tricked into approving a device code would then have signed someone else's key.
+- **A code from the user for each new computer, typed or compared**, as before. It's what Ryan decided against.
+- **Copying who joined between computers.** Fewer checks, but a computer that's behind could then undo a removal.
+- **An ID token that counts for a day.** A new server would ask every device to sign in again.
+
+## Consequences
+
+- One sign-in on each of a person's devices is all the setup there is. Codes remain for servers set up over SSH, browsers, Require approval, and older versions.
+- The account's password now matters as much as the computers do. The [guide](../connect/guide.md) says so and points to Require approval.
+- Clerk's dashboard has three switches this depends on: PKCE, the device grant, and the consent page, all on "Parallax Devices". The first two are checked before each release. The consent page can't be checked from outside.
+- A new Clerk signing key has to ship in a release before Clerk signs with it.

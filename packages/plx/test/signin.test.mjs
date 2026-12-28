@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
-import { authorizeUrl, canOpenBrowser, signIn } from "../src/signin.mjs";
+import { authorizeUrl, canOpenBrowser, proofNonce, proveComputer, signIn } from "../src/signin.mjs";
 
 test("authorizeUrl asks for plx's scope unless told another", () => {
   const clerk = { api: "https://clerk.test", clientId: "client" };
@@ -103,6 +103,41 @@ test("the loopback flow takes only the callback with its state, and redeems its 
   assert.equal(clerk.grants.length, 1);
   assert.match(clerk.grants[0]?.get("redirect_uri") ?? "", /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
   clerk.close();
+});
+
+test("a computer's proof has the nonce plxd checks, and its refresh token is revoked before it's used", async () => {
+  // plxd, the desktop, and the phone have the same vector.
+  const computer = "kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA";
+  assert.equal(proofNonce(computer), "c8tGANvDw1FAVQTG6oPtj4KKdhx6VOLcSsrlvUMuzBk");
+  for (const failures of [0, 2, 99]) {
+    /** @type {string[]} */
+    const asked = [];
+    const server = createServer((req, res) => {
+      asked.push(req.url ?? "");
+      const down = req.url === "/oauth/token/revoke" && asked.length - 1 <= failures;
+      res.writeHead(down ? 503 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ access_token: "access", refresh_token: "spare", id_token: "id" }));
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+    const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+    const proving = proveComputer(
+      {
+        clerk: { api: `http://127.0.0.1:${port}`, clientId: "client", deviceClientId: "device" },
+        sleep: async () => {},
+        open: async (url) => {
+          const params = new URL(url).searchParams;
+          assert.deepEqual(["client_id", "scope", "nonce"].map((name) => params.get(name)), ["device", "openid", proofNonce(computer)]);
+          void fetch(`${params.get("redirect_uri")}?code=c&state=${params.get("state")}`);
+          return true;
+        },
+      },
+      computer,
+    );
+    if (failures > 5) await assert.rejects(quietly(async () => (await proving).idToken), /Run plx connect again in a minute/);
+    else assert.deepEqual((await quietly(async () => JSON.stringify(await proving))).token, JSON.stringify({ idToken: "id", computer }));
+    assert.deepEqual(asked, ["/oauth/token", ...Array(Math.min(failures + 1, 5)).fill("/oauth/token/revoke")]);
+    server.close();
+  }
 });
 
 test("the loopback flow reports Clerk's error", async () => {

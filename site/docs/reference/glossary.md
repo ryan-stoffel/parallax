@@ -11,7 +11,7 @@ sources: [docs/PLAN.md, docs/decisions/0093-orchestrator-threads-and-projects.md
 | ACP | Agent Client Protocol, an open way for apps to talk to coding agents. Parallax can run agents that support it |
 | Agent | A program such as Claude Code or Codex that works on your code with an AI model |
 | Approval | Your answer when an agent asks before it does something. Also, allowing a new device to reach your computers |
-| Approved device | A phone, computer or browser you allowed to reach a computer |
+| Approved device | A phone, computer or browser you allowed to reach a computer. A phone or computer signed in to your account needs that only where you [require approval](/docs/computers/devices#require-approval-for-new-devices) |
 | Checkpoint | A saved state of a thread's files at each turn, so you can see or undo what the turn changed |
 | Computer | Any machine that runs `plxd`, which can run agents for you. Called a host in the code and in `plx` |
 | Direct connection | A connection between two computers over the internet that doesn't go through the relay |
@@ -23,7 +23,7 @@ sources: [docs/PLAN.md, docs/decisions/0093-orchestrator-threads-and-projects.md
 | Orchestrator | A thread that plans a larger job and gives parts of it to other agents. See [Orchestrators](/docs/orchestrators) |
 | Pairing | Letting a device in on the same network with a 6-character code, without an account |
 | Parallax Connect | The feature that lets your devices reach a computer from anywhere, through the relay |
-| Publish | To let your approved devices reach a computer through Parallax Connect |
+| Publish | To let your devices reach a computer through Parallax Connect |
 | `plx` | The [command](/docs/reference/plx) that sets up and checks a computer |
 | `plxd` | The [program](/docs/reference/plxd) that runs agents and keeps threads |
 | Project | A group of threads with shared instructions and files |

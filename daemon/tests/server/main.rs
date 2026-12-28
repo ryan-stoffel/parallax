@@ -23,6 +23,7 @@ mod guest;
 mod handshake;
 mod hosted;
 mod inbox;
+mod join;
 mod keys;
 mod landing;
 mod legacy_names;

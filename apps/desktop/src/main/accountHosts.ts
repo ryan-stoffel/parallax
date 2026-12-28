@@ -68,6 +68,7 @@ export const tokenSubject = (token: string) => claim(token, "sub");
 /** A Clerk token's instance, its JWT's `iss`, read as [`tokenSubject`] reads `sub` (PLX-1465). */
 export const tokenIssuer = (token: string) => claim(token, "iss");
 
+/** A string in a JWT's payload, or of its header with a `.` before it, unchecked as above. */
 function claim(token: string, name: string): string | undefined {
   try {
     const payload = JSON.parse(
@@ -526,7 +527,8 @@ export function parseSignIn(line: string): SignInAnswer | undefined {
 /**
  * A host's approved, removed, and read-only keys and approved host ids, as `access/merge` takes
  * them, with its counts of removed computers (0115). A plxd from before read-only devices leaves
- * out the read-only keys, and one from before the counts leaves them out.
+ * out the read-only keys, and one from before the counts leaves them out. `joinedHosts` are the
+ * computers whose proof it took (0116), which no merge carries.
  */
 export type Lists = Pick<
   AccessState,
@@ -536,7 +538,8 @@ export type Lists = Pick<
   | "allowedHosts"
   | "readOnlyClients"
   | "hostRemovals"
->;
+> &
+  Partial<Pick<AccessState, "joinedHosts">>;
 
 /** `plxd dial` exits with this when no route answered. */
 export const EXIT_UNAVAILABLE = 4;
@@ -565,40 +568,56 @@ export type Trusted<T> = {
 
 /**
  * Which of `known` this app takes lists from (0091), `own` being this computer's plxd, which it
- * always trusts. A computer added with Allow alone may be a fake one the user clicked through, so
- * it gets lists but gives none: nothing it says reaches the user's other computers. Marks count
- * only from a computer that isn't marked itself, so a fake one can't demote the real ones. A
- * removed computer gives none either, whatever it says of itself, and only the removals it knows of
- * still count, no returns. A mark from before the last
- * change to a computer that `own` knows of doesn't count (0115). Each `relayId` must be what the
- * connection pins, never what the computer says of itself.
+ * always trusts. The rest need something that shows they're the user's (0116): `shown` have it from
+ * outside the lists, as Tailscale or ssh vouches for them, `own` took their proof, or one of these
+ * approves them. Any other may be one the relay made up, so it gets lists but gives none: nothing it
+ * says reaches the user's other computers. One added with Allow alone gives none either, whatever
+ * else a list says of it, unless `own` took its proof since, and marks count only from a computer that isn't marked itself, so a fake
+ * one can't demote the real ones. A removed computer gives none, whatever it says of itself, and only
+ * the removals it knows of still count, no returns. A mark or approval from before the last change to
+ * a computer that `own` knows of doesn't count (0115). Each `relayId` must be what the connection
+ * pins, never what the computer says of itself.
  */
 export function trustedLists<T extends { relayId: string; state: Lists }>(
   known: T[],
   own: T | undefined,
+  shown: Iterable<string> = [],
 ): Trusted<T> {
   const ours = own?.state.hostRemovals;
-  const speaks = known.filter((each) => each === own || !isRemoved(ours, each.relayId));
-  const allowed = new Set(own?.state.allowedHosts ?? []);
-  for (let size = -1; size !== allowed.size;) {
-    size = allowed.size;
-    for (const { relayId, state } of speaks)
-      if (!allowed.has(relayId))
-        for (const id of state.allowedHosts ?? [])
-          if (removalsOf(state.hostRemovals, id) >= removalsOf(ours, id)) allowed.add(id);
-  }
-  const unmarked = (each: T) => each === own || !allowed.has(each.relayId);
-  let sources = speaks.filter(unmarked);
+  const joined = own?.state.joinedHosts ?? [];
+  const counted = ({ state }: T, name: "approvedHosts" | "allowedHosts") =>
+    (state[name] ?? []).filter((id) => removalsOf(state.hostRemovals, id) >= removalsOf(ours, id));
+  const marks = (each: T) => counted(each, "allowedHosts").filter((id) => !joined.includes(id));
+  const allowed = new Set(own ? marks(own) : []);
   let gone: Removals = {};
+  const out = new Set<string>();
+  // Each mark or removal starts the walk again, as that computer may have vouched for another.
   for (;;) {
+    const vouched = new Set([...shown, ...joined]);
+    const gives = (each: T) =>
+      each === own ||
+      (vouched.has(each.relayId) &&
+        !allowed.has(each.relayId) &&
+        !isRemoved(ours, each.relayId) &&
+        !out.has(each.relayId));
+    for (let size = -1; size !== vouched.size;) {
+      size = vouched.size;
+      for (const each of known.filter(gives))
+        for (const id of counted(each, "approvedHosts")) vouched.add(id);
+    }
+    const sources = known.filter(gives);
+    const marked = allowed.size;
+    for (const each of sources)
+      if (each === own || !allowed.has(each.relayId)) for (const id of marks(each)) allowed.add(id);
+    if (allowed.size !== marked) continue;
     const said = sources.map((each) =>
       each === own ? (ours ?? {}) : exceptOwn(each.state.hostRemovals, each.relayId),
     );
     const removals = joinRemovals([gone, ...said]);
-    const left = sources.filter((each) => each === own || !isRemoved(removals, each.relayId));
-    if (left.length === sources.length) return { sources, allowed, removals };
+    const removed = sources.filter((each) => each !== own && isRemoved(removals, each.relayId));
+    if (!removed.length) return { sources, allowed, removals };
+    for (const { relayId } of removed) out.add(relayId);
     gone = joinRemovals([gone, ...said.map(onlyRemoved)]);
-    sources = left;
   }
 }
 

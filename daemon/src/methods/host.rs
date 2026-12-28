@@ -347,7 +347,9 @@ fn capabilities_advertised(orchestrator_computer: bool) -> Capabilities {
 /// The capabilities [`capabilities_advertised`] always advertises with no options.
 /// `accountHomes`: plxd expands `~/` in an account's home, makes the folder, and probes each
 /// account in its own home, so several accounts of one kind run apart (0088). `accountAccess`:
-/// `relay/id`, `access/*`, and account sign-in on the remote listener (0091). `readOnlyDevices`
+/// `relay/id`, `access/*`, and account sign-in on the remote listener (0091). `accountJoin` (0116):
+/// a device or computer on the account joins by itself with an `AccountProof`, unless
+/// `requireApproval` in `host/settings` is on, and `access/prove`. `readOnlyDevices`
 /// (PLX-1364): `access/setReadOnly`, and a read-only device is refused what isn't a read.
 /// `hostRemovals` (0115): `hostRemovals` in `access/get` and `access/merge`, so a removed computer
 /// stays removed.
@@ -359,6 +361,7 @@ fn capabilities_advertised(orchestrator_computer: bool) -> Capabilities {
 const PLAIN_CAPABILITIES: &[&str] = &[
     "accountAccess",
     "accountHomes",
+    "accountJoin",
     "accounts",
     "agentClis",
     "agentReview",
@@ -896,6 +899,7 @@ pub(crate) async fn set_settings(
         relay_push,
         relay_webhooks,
         agent_work,
+        require_approval,
         device_name,
         device_icon,
     } = params;
@@ -931,7 +935,7 @@ pub(crate) async fn set_settings(
     }
     let stored_prefix = branch_prefix.clone();
     let daemon = context.daemon.clone();
-    let settings = context
+    let mut settings = context
         .daemon
         .store
         .run(&context.cancel, move |db| {
@@ -1084,6 +1088,15 @@ pub(crate) async fn set_settings(
     if hosted_client == Some(false) {
         crate::server::remote::close_hosted(&context.daemon).await;
     }
+    if let Some(on) = require_approval {
+        crate::server::remote::access::set_require_approval(&context.daemon, &context.cancel, on)
+            .await?;
+        info!(
+            require_approval = on,
+            "changed whether a new device needs approval"
+        );
+        settings.require_approval = Some(on);
+    }
     if let Some(prefix) = &branch_prefix {
         context.daemon.agents.set_branch_prefix(prefix);
     }
@@ -1165,6 +1178,7 @@ fn read_settings(db: &parallax_store::Store) -> Result<HostSettings, ErrorObject
         relay_push: Some(db.relay_push().map_err(|e| store_error(&e))?),
         relay_webhooks: Some(db.relay_webhooks().map_err(|e| store_error(&e))?),
         agent_work: Some(db.agent_work().map_err(|e| store_error(&e))?),
+        require_approval: Some(crate::server::remote::access::requires_approval(db)?),
         device_name: db.device_name().map_err(|e| store_error(&e))?,
         device_icon: db.device_icon().map_err(|e| store_error(&e))?,
     })

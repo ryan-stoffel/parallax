@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Accounts and devices · Security · Parallax docs</title>
-    <meta name="description" content="What a Parallax account is, what it holds, and why signing in isn't enough to reach a computer.">
+    <meta name="description" content="What a Parallax account is, what it holds, and what someone who signs in to it can reach.">
     <meta name="theme-color" content="#000000">
     <link rel="icon" href="/mark.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/assets/css/site.43e68948.css">
@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.KWEXBKRZ.js"></script>
+    <script type="module" src="/assets/docs.WTSE5OGS.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -101,12 +101,12 @@
           <div>
             <p class="where"><a href="/docs">Docs</a><span aria-hidden="true">/</span><a href="/docs/security">Security</a></p>
             <h1>Accounts and devices</h1>
-            <p class="lead">What a Parallax account is, what it holds, and why signing in isn't enough to reach a computer.</p>
+            <p class="lead">What a Parallax account is, what it holds, and what someone who signs in to it can reach.</p>
           </div>
           <nav class="contents" aria-label="On this page">
             <p aria-hidden="true">On this page</p>
             <details><summary>On this page</summary>
-              <ul><li><a href="#what-the-account-holds">What the account holds</a></li><li><a href="#signing-in-isnt-enough">Signing in isn't enough</a></li><li><a href="#where-the-sign-in-is-kept">Where the sign-in is kept</a></li><li><a href="#see-and-change-it">See and change it</a></li></ul>
+              <ul><li><a href="#what-the-account-holds">What the account holds</a></li><li><a href="#keep-it-as-safe-as-your-computers">Keep it as safe as your computers</a></li><li><a href="#where-the-sign-in-is-kept">Where the sign-in is kept</a></li><li><a href="#see-and-change-it">See and change it</a></li></ul>
             </details>
           </nav>
           <div class="text prose">
@@ -116,14 +116,15 @@
 <p><a href="https://clerk.com">Clerk</a>, a sign-in service, keeps it:</p>
 <ul><li>Your email address, name and picture.</li><li>How you sign in: GitHub, Google, Apple, or an email address with a password. You can add passkeys.</li><li>Your sign-in sessions, with their device, browser, IP address and approximate location.</li></ul>
 <p>If you set a password, Clerk stores it hashed. The apps never see it.</p>
-<h2 id="signing-in-isnt-enough"><a class="self" href="#signing-in-isnt-enough">Signing in isn't enough</a></h2>
-<p>An account alone doesn't open a computer. Each new device has its own key, and one of your computers or approved devices has to <a href="/docs/computers/devices#approve-a-device">approve it</a>. Someone who got into your account could see your computers' names, and could ask to connect. They couldn't open a thread unless you allowed them.</p>
-<p>So if a request appears that you didn't start, choose <strong>Deny</strong> and check your account's sign-in methods.</p>
+<h2 id="keep-it-as-safe-as-your-computers"><a class="self" href="#keep-it-as-safe-as-your-computers">Keep it as safe as your computers</a></h2>
+<p>A phone or computer that signs in to your account <a href="/docs/computers/devices">gets full access</a> to the computers you published. So someone who can sign in as you can use them too. Use a strong password or a passkey, and protect the GitHub, Google or Apple account you sign in with.</p>
+<p>To be asked about each new device first, turn on <a href="/docs/computers/devices#require-approval-for-new-devices">Require approval for new devices</a> on every computer. A stolen sign-in then gets only a request that waits for you.</p>
+<p>The desktop app shows a notice when a device joins. If you don't know the device, choose <strong>Remove</strong>. If a request appears that you didn't start, choose <strong>Deny</strong>. In both cases, change your password, check your sign-in methods, and end the sessions you don't know.</p>
 <h2 id="where-the-sign-in-is-kept"><a class="self" href="#where-the-sign-in-is-kept">Where the sign-in is kept</a></h2>
 <table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Where you signed in</th><th role="columnheader" scope="col">Where it's kept</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">Desktop app</td><td role="cell">In the system keychain or the system's encrypted storage. On Linux without a keyring, only in memory, so you sign in again after you quit</td></tr><tr role="row"><td role="cell">Phone app</td><td role="cell">In the system keychain or encrypted storage</td></tr><tr role="row"><td role="cell">Browser client</td><td role="cell">In the browser's own storage, for a day</td></tr></tbody></table>
 <p><code>npx plx-cli</code> commands that change your account open a browser to sign in each time.</p>
 <h2 id="see-and-change-it"><a class="self" href="#see-and-change-it">See and change it</a></h2>
-<p>Open the profile menu at the bottom of the app's sidebar and choose <strong>Manage account</strong>. Changes to your email address, password, passkeys and browser sessions open your account page in the browser, at <code>accounts.parallax.codes</code>. Ending a browser session there signs out that browser, not a Parallax app. To take away a device's access, <a href="/docs/computers/devices#take-a-device-off">revoke it</a>. <a href="/docs/help/delete-account">Delete your account</a> explains how to remove the account.</p>
+<p>Open the profile menu at the bottom of the app's sidebar and choose <strong>Manage account</strong>. Changes to your email address, password, passkeys and browser sessions open your account page in the browser, at <code>accounts.parallax.codes</code>. Ending a browser session there signs out that browser, not a Parallax app. To take away a device's access, <a href="/docs/computers/devices#take-a-device-off">revoke it</a>. That doesn't sign it out of your account, but it can't get back in without you. <a href="/docs/help/delete-account">Delete your account</a> explains how to remove the account.</p>
           </div>
           <p class="edit"><a href="https://github.com/ryan-stoffel/parallax/edit/develop/site/docs/security/accounts.md"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Edit this page on GitHub</a></p>
         </article>

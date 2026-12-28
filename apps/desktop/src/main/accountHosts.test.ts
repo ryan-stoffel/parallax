@@ -462,7 +462,7 @@ test("a computer added with Allow alone gives no lists, and can't demote a real 
   const real = { relayId: "real", state: lists() };
   // It tries to add its attacker's key, and to mark the real computer as added with Allow.
   const fake = { relayId: "fake", state: lists(["real", "own"], ["attacker"]) };
-  const sources = trustedLists([own, real, fake], own).sources;
+  const sources = trustedLists([own, real, fake], own, ["real", "fake"]).sources;
   expect(sources).toEqual([own, real]);
   expect(
     unionLists(
@@ -478,10 +478,50 @@ test("a computer added with Allow alone gives no lists, and can't demote a real 
   // Another device allowed it: a mark from a real computer counts here too.
   const marked = { relayId: "real", state: lists(["fake"]) };
   const here = { relayId: "own", state: lists() };
-  expect(trustedLists([here, marked, fake], here).sources).toEqual([here, marked]);
+  expect(trustedLists([here, marked, fake], here, ["real", "fake"]).sources).toEqual([
+    here,
+    marked,
+  ]);
   // This computer's own plxd is always read, though another device may have allowed it.
   const self = { relayId: "own", state: lists(["own"]) };
   expect(trustedLists([self], self).sources).toEqual([self]);
+});
+
+test("a computer nothing shows to be the user's gives no lists, and one that proved itself does (0116)", () => {
+  const lists = (more: object = {}) => ({
+    approvedClients: [],
+    removedClients: [],
+    approvedHosts: [],
+    ...more,
+  });
+  // The relay can list a computer it made up. This app connects to it, and it says what it likes.
+  const madeUp = {
+    relayId: "made-up",
+    state: lists({ approvedClients: ["attacker"], approvedHosts: ["made-up", "other"] }),
+  };
+  const other = { relayId: "other", state: lists() };
+  const own = (more: object = {}) => ({ relayId: "own", state: lists(more) });
+  const alone = own();
+  expect(trustedLists([alone, madeUp, other], alone).sources).toEqual([alone]);
+
+  const studio = { relayId: "studio", state: lists({ approvedHosts: ["other"] }) };
+  const joined = own({ joinedHosts: ["studio"] });
+  // Its proof was enough, and it vouches for a third one in turn.
+  expect(trustedLists([joined, studio, other, madeUp], joined).sources).toEqual([
+    joined,
+    studio,
+    other,
+  ]);
+  // Its proof also lifts one added with Allow alone, whoever still has that mark.
+  const allowed = { relayId: "other", state: lists({ allowedHosts: ["studio"] }) };
+  const lifted = own({ joinedHosts: ["studio"], allowedHosts: ["studio"] });
+  expect(trustedLists([lifted, studio, allowed], lifted).sources).toEqual([
+    lifted,
+    studio,
+    allowed,
+  ]);
+  const marked = own({ allowedHosts: ["studio"] });
+  expect(trustedLists([marked, studio, other], marked).sources).toEqual([marked]);
 });
 
 test("lists merge with removal winning, and only a host that lacks something is merged into", () => {
@@ -528,7 +568,7 @@ test("a removed computer stays out whatever an older list says, until it's set u
   // Set up again on another computer, it's back here too, and an old mark no longer restricts it.
   const back = { relayId: "studio", state: lists(["lost"], { lost: 2 }) };
   const marked = { relayId: "own", state: { ...lists([], { lost: 1 }), allowedHosts: ["lost"] } };
-  const again = trustedLists([marked, back], marked);
+  const again = trustedLists([marked, back], marked, ["studio"]);
   expect(again.removals).toEqual({ lost: 2 });
   const joined = unionLists(
     again.sources.map((s) => s.state),
@@ -556,7 +596,8 @@ test("a removed computer gives no lists, and its own word doesn't bring it back"
   };
   const own = { relayId: "own", state: lists({ hostRemovals: { lost: 1 } }) };
   const studio = { relayId: "studio", state: lists({}) };
-  expect(trustedLists([own, studio, lost], own)).toEqual({
+  const both = ["studio", "lost"];
+  expect(trustedLists([own, studio, lost], own, both)).toEqual({
     sources: [own, studio],
     allowed: new Set(),
     removals: { lost: 1 },
@@ -565,18 +606,20 @@ test("a removed computer gives no lists, and its own word doesn't bring it back"
   const unaware = { relayId: "own", state: lists({ approvedHosts: ["lost"] }) };
   const aware = { relayId: "studio", state: lists({ hostRemovals: { lost: 1 } }) };
   const alone = { ...lost, state: lists({ hostRemovals: { lost: 2 } }) };
-  expect(trustedLists([unaware, aware, alone], unaware).sources).toEqual([unaware, aware]);
+  expect(trustedLists([unaware, aware, alone], unaware, both).sources).toEqual([unaware, aware]);
   // While it's removed, what it says of a third computer counts only as another removal.
   const third = (count: number) => ({
     relayId: "lost",
     state: lists({ hostRemovals: { third: count } }),
   });
   const knows = { relayId: "studio", state: lists({ hostRemovals: { lost: 1, third: 1 } }) };
-  expect(trustedLists([unaware, knows, third(2)], unaware).removals).toEqual({ lost: 1, third: 1 });
-  expect(trustedLists([unaware, aware, third(3)], unaware).removals).toEqual({ lost: 1, third: 3 });
+  const read = (each: typeof knows, count: number) =>
+    trustedLists([unaware, each, third(count)], unaware, both).removals;
+  expect(read(knows, 2)).toEqual({ lost: 1, third: 1 });
+  expect(read(aware, 3)).toEqual({ lost: 1, third: 3 });
   // A count that makes no sense isn't one.
   const odd = { relayId: "studio", state: lists({ hostRemovals: { own: 2 ** 40, lost: -1 } }) };
-  expect(trustedLists([own, odd], own).removals).toEqual({ lost: 1 });
+  expect(trustedLists([own, odd], own, both).removals).toEqual({ lost: 1 });
 });
 
 test("a key read-only anywhere is read-only everywhere, and a host without the mark gets it", () => {

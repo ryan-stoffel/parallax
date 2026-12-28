@@ -19,7 +19,7 @@
 //!   title and the start of its reply sealed with a key only the user's phones get ([`seal`], 0100).
 //! - It tells the account's other online hosts when a device or a computer is removed here, in a
 //!   statement signed by its host key, and takes theirs
-//!   ([`crate::server::remote::access::receive_removal`], 0091, 0115).
+//!   ([`crate::server::remote::access::receive_statement`], 0091, 0115).
 //!
 //! It reconnects with jittered exponential backoff, and at once after a wake or a change of network
 //! ([`Link`]). Clients' streams each have their own socket, so they stay open through a reconnect
@@ -1435,8 +1435,17 @@ pub(crate) struct Relay {
     /// The computers removed here that the others haven't been told of, with their counts of
     /// removals and returns (0115). Kept as [`Relay::removals`] are.
     host_removals: Mutex<BTreeMap<String, u32>>,
-    /// Wakes the connection to send [`Relay::removals`] and [`Relay::host_removals`].
+    /// The keys made read-only here that the others haven't been told of (0116). Kept as
+    /// [`Relay::removals`] are.
+    read_only: Mutex<BTreeSet<String>>,
+    /// This computer's hello to the others (0116), while it waits to go: whether it asks them for
+    /// theirs.
+    hello: Mutex<Option<bool>>,
+    /// Wakes the connection to send [`Relay::hello`] and what's removed or read-only.
     removed: Notify,
+    /// When the relay was last heard from, in milliseconds since the epoch by this computer's
+    /// clock, which unlike [`Instant`] goes on while it sleeps.
+    heard_at: AtomicI64,
     /// The streams joined to the remote listener, by the address each connects from.
     streams: Mutex<HashMap<SocketAddr, Arc<RelayStream>>>,
     /// Wakes the connection to ask the relay for a connection check's ticket.
@@ -1541,6 +1550,12 @@ struct Status {
     checks: bool,
     /// It hands out TURN credentials (0118). An older one, or one with no TURN key, doesn't say so.
     turn: bool,
+    /// When it connected, while connected.
+    since: Option<Instant>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Relay {
@@ -1558,7 +1573,10 @@ impl Relay {
             status: Mutex::default(),
             removals: Mutex::default(),
             host_removals: Mutex::default(),
+            read_only: Mutex::default(),
+            hello: Mutex::default(),
             removed: Notify::new(),
+            heard_at: AtomicI64::new(0),
             streams: Mutex::default(),
             check_asked: Notify::new(),
             check_answer: Mutex::default(),
@@ -1571,22 +1589,59 @@ impl Relay {
     /// Tells the account's other online hosts, on this connection or the next, that `key` is
     /// removed.
     pub(crate) fn tell_removed(&self, key: String) {
-        self.removals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(key);
+        self.waiting_keys(Limit::Removed).insert(key);
         self.removed.notify_one();
     }
 
-    /// The keys the next removal statement names.
-    fn waiting_removals(&self) -> Vec<String> {
-        let waiting = self.removals.lock().unwrap_or_else(PoisonError::into_inner);
-        waiting.iter().take(MAX_REMOVALS).cloned().collect()
+    /// Tells the account's other online hosts, on this connection or the next, that `key` is
+    /// read-only (0116).
+    pub(crate) fn tell_read_only(&self, key: String) {
+        self.waiting_keys(Limit::ReadOnly).insert(key);
+        self.removed.notify_one();
+    }
+
+    /// Says hello to the account's other online hosts, on this connection or the next (0116). With
+    /// `ask`, each answers with a hello of its own and everything it has removed or made
+    /// read-only.
+    pub(crate) fn say_hello(&self, ask: bool) {
+        let mut hello = lock(&self.hello);
+        *hello = Some(ask || *hello == Some(true));
+        drop(hello);
+        self.removed.notify_one();
+    }
+
+    /// Whether this computer has had time to hear, on this connection, what the others removed
+    /// while it was off (0116): it's been connected for `settle`, and the link isn't one that died
+    /// as this computer slept.
+    pub(crate) fn is_settled(&self, settle: Duration) -> bool {
+        let quiet = now_ms().saturating_sub(self.heard_at.load(Ordering::Relaxed));
+        let live = u128::try_from(quiet).is_ok_and(|quiet| quiet < (3 * PING).as_millis());
+        let since = self.get().since;
+        settle.is_zero() || live && since.is_some_and(|since| since.elapsed() >= settle)
+    }
+
+    /// [`Self::is_settled`], waiting for that, a little longer than `settle` at most.
+    pub(crate) async fn settled(&self, settle: Duration) -> bool {
+        let until = Instant::now() + settle + Duration::from_secs(2);
+        while !self.is_settled(settle) {
+            if Instant::now() >= until {
+                return false;
+            }
+            time::sleep(Duration::from_millis(100)).await;
+        }
+        true
+    }
+
+    fn waiting_keys(&self, limit: Limit) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        lock(match limit {
+            Limit::Removed => &self.removals,
+            Limit::ReadOnly => &self.read_only,
+        })
     }
 
     /// Stops waiting to tell of `keys`, and wakes the connection for any others.
-    fn sent_removals(&self, keys: &[String]) {
-        let mut waiting = self.removals.lock().unwrap_or_else(PoisonError::into_inner);
+    fn sent_keys(&self, limit: Limit, keys: &[String]) {
+        let mut waiting = self.waiting_keys(limit);
         for key in keys {
             waiting.remove(key);
         }
@@ -1603,9 +1658,7 @@ impl Relay {
     }
 
     fn waiting_hosts(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u32>> {
-        self.host_removals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        lock(&self.host_removals)
     }
 
     /// Stops waiting to tell of `hosts`, unless one was removed again since, and wakes the
@@ -1671,6 +1724,10 @@ impl Relay {
     }
 
     fn set(&self, status: Status) {
+        // A link that just came up was heard from as it did.
+        if status.connected.is_some() {
+            self.heard_at.store(now_ms(), Ordering::Relaxed);
+        }
         *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     }
 
@@ -2390,6 +2447,7 @@ async fn connected(
         connected: Some(host_id.clone()),
         checks,
         turn,
+        since: Some(Instant::now()),
         ..Status::default()
     });
     let linked = Instant::now();
@@ -2442,7 +2500,7 @@ fn removal_queue(daemon: &Arc<Daemon>) -> mpsc::Sender<String> {
     let daemon = Arc::clone(daemon);
     tokio::spawn(async move {
         while let Some(statement) = statements.recv().await {
-            crate::server::remote::access::receive_removal(&daemon, &statement).await;
+            crate::server::remote::access::receive_statement(&daemon, &statement).await;
         }
     });
     queue
@@ -2463,24 +2521,55 @@ fn queue_removal(queue: &mpsc::Sender<String>, statement: &str) -> bool {
     true
 }
 
-/// The next removal statement to send, with the keys it names. None with nothing waiting. With no
-/// account to sign for, the keys are dropped, and other computers learn of them from a client.
-async fn next_removal(daemon: &Daemon) -> Option<(Vec<String>, Message)> {
-    let keys = daemon.relay.waiting_removals();
+/// What the user took from a device: all of it, or all but reading (0116).
+#[derive(Clone, Copy, Debug)]
+enum Limit {
+    Removed,
+    ReadOnly,
+}
+
+/// The next statement to send of removed or read-only keys, with the keys it names. None with
+/// nothing waiting. With no account to sign for, the keys are dropped, and other computers learn of
+/// them from a client.
+async fn next_keys(daemon: &Daemon, limit: Limit) -> Option<(Vec<String>, Message)> {
+    let keys: Vec<String> = {
+        let waiting = daemon.relay.waiting_keys(limit);
+        waiting.iter().take(MAX_REMOVALS).cloned().collect()
+    };
     if keys.is_empty() {
         return None;
     }
     let Some(account) = crate::server::remote::access::account(daemon).await else {
-        daemon.relay.sent_removals(&keys);
+        daemon.relay.sent_keys(limit, &keys);
         return None;
     };
     let key = signer(daemon).await.ok()?;
-    let statement = remote::signed_removal(&key, &account, &keys);
-    let message = json!({ "t": "removed", "statement": statement });
-    Some((keys, Message::text(message.to_string())))
+    let statement = match limit {
+        Limit::Removed => remote::signed_removal(&key, &account, &keys),
+        Limit::ReadOnly => {
+            let approval = crate::server::remote::access::approval_required(daemon).await;
+            remote::signed_read_only(&key, &account, &keys, approval)
+        }
+    };
+    Some((keys, statement_frame(&statement)))
 }
 
-/// The next statement of removed computers to send (0115), as [`next_removal`] has it for keys.
+/// The hello waiting to go (0116), if any, which then no longer waits.
+async fn next_hello(daemon: &Daemon) -> Option<Message> {
+    let ask = lock(&daemon.relay.hello).take()?;
+    let account = crate::server::remote::access::account(daemon).await?;
+    let proof = crate::server::remote::access::own_proof(daemon).await;
+    let key = signer(daemon).await.ok()?;
+    let statement = remote::signed_hello(&key, &account, remote::Hello { proof, ask });
+    Some(statement_frame(&statement))
+}
+
+/// The frame the relay passes `statement` on from, to the account's other online hosts.
+fn statement_frame(statement: &str) -> Message {
+    Message::text(json!({ "t": "removed", "statement": statement }).to_string())
+}
+
+/// The next statement of removed computers to send (0115), as [`next_keys`] has it for keys.
 async fn next_host_removal(daemon: &Daemon) -> Option<(BTreeMap<String, u32>, Message)> {
     let hosts: BTreeMap<String, u32> = {
         let waiting = daemon.relay.waiting_hosts();
@@ -2496,8 +2585,7 @@ async fn next_host_removal(daemon: &Daemon) -> Option<(BTreeMap<String, u32>, Me
     };
     let key = signer(daemon).await.ok()?;
     let statement = remote::signed_host_removal(&key, &account, &hosts);
-    let message = json!({ "t": "removed", "statement": statement });
-    Some((hosts, Message::text(message.to_string())))
+    Some((hosts, statement_frame(&statement)))
 }
 
 /// Milliseconds since the epoch, by this computer's clock.
@@ -2585,9 +2673,9 @@ async fn serve(
     if daemon.guests.any_live() {
         sink.send(guests()).await.map_err(failed)?;
     }
-    // Any removal the last connection didn't send. None waiting wakes nothing.
-    daemon.relay.sent_removals(&[]);
-    daemon.relay.sent_host_removals(&BTreeMap::new());
+    // Everything removed or read-only here, since a computer that was off missed it, and a request
+    // for theirs, since this one may have been (0116).
+    crate::server::remote::access::announce(daemon, true).await;
     let ended = loop {
         // `remote` on with no spare asks for one; `remote` off closes it.
         match (serving(daemon).await, &streams.spare) {
@@ -2639,9 +2727,15 @@ async fn serve(
                 sink.send(guests()).await.map_err(failed)?;
             }
             () = daemon.relay.removed.notified() => {
-                if let Some((keys, removal)) = next_removal(daemon).await {
-                    sink.send(removal).await.map_err(failed)?;
-                    daemon.relay.sent_removals(&keys);
+                // First, so a computer this one is new to trusts it before the rest arrives.
+                if let Some(hello) = next_hello(daemon).await {
+                    sink.send(hello).await.map_err(failed)?;
+                }
+                for limit in [Limit::Removed, Limit::ReadOnly] {
+                    if let Some((keys, statement)) = next_keys(daemon, limit).await {
+                        sink.send(statement).await.map_err(failed)?;
+                        daemon.relay.sent_keys(limit, &keys);
+                    }
                 }
                 if let Some((hosts, removal)) = next_host_removal(daemon).await {
                     sink.send(removal).await.map_err(failed)?;
@@ -2675,6 +2769,7 @@ async fn serve(
             }
             frame = frames.next() => {
                 ping.heard = true;
+                daemon.relay.heard_at.store(now_ms(), Ordering::Relaxed);
                 match frame {
                     Some(Ok(Message::Text(text))) => {
                         // No frame the relay sends plxd is this long, so none costs a parse.

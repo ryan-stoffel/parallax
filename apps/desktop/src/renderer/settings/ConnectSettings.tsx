@@ -49,6 +49,7 @@ import { DeviceIcon, deviceIconNames } from "../DeviceIcon";
 import { localId, type Host } from "../hosts";
 import { ParallaxMark } from "../logos";
 import { notify } from "../notifications";
+import { finishSignIn, finishStep, useProfile } from "../profile";
 import { hostIcon } from "../RunTargetMenu";
 import { ConfirmDialog, IconButton, Menu, menuItem } from "../ui";
 import { AgentWorkRow, reachOf } from "./AgentsAcrossComputers";
@@ -111,7 +112,15 @@ const runningPlxd = (state?: ConnectionState) =>
 type Kind = "account" | "tailnet" | "lan" | "ssh";
 
 /** The one thing a computer needs from the user, which its card offers as a button. */
-export type Need = "code" | "compare" | "askAgain" | "reach" | "install" | "update" | "signIn";
+export type Need =
+  | "code"
+  | "compare"
+  | "askAgain"
+  | "finishSignIn"
+  | "reach"
+  | "install"
+  | "update"
+  | "signIn";
 
 /** A computer's card in two lines: its connection, and what's wrong or what it needs, if anything. */
 export interface ComputerStatus {
@@ -132,6 +141,7 @@ const ACCESS_NEEDS: Partial<Record<AccountAccess["step"], Need>> = {
   needsCode: "code",
   compare: "compare",
   ask: "askAgain",
+  finishSignIn: "finishSignIn",
 };
 
 /**
@@ -543,7 +553,7 @@ const removedHere = (name: string) =>
 /** What removing a computer from the account does. */
 const removedFromAccount = () =>
   t(
-    "It leaves your account, none of your computers or devices reach it anymore, and its agents can't work on your other computers. Its threads leave your sidebars. If it's lost, also revoke it in Settings › Sharing & access › Devices with access. To add it again, run the setup on it from Add computer.",
+    "It leaves your account, none of your computers or devices reach it anymore, and its agents can't work on your other computers. Its threads leave your sidebars. From then on, your computers ask you before letting in a new device. If it's lost, also revoke it in Settings › Sharing & access › Devices with access. To add it again, run the setup on it from Add computer.",
   );
 
 /**
@@ -822,6 +832,10 @@ function DeviceCard({
           >
             <RefreshCw aria-hidden />
             {t("Ask again")}
+          </button>
+        ) : status.need === "finishSignIn" ? (
+          <button type="button" onClick={() => void finishSignIn()} className={outlineButton}>
+            {t("Finish signing in")}
           </button>
         ) : undefined
       }
@@ -1261,6 +1275,7 @@ export function Computers({
   removeDevice: (deviceId: string) => Promise<string | undefined>;
 }) {
   const { notice, usage } = useNotices();
+  const unfinished = useProfile()?.unfinished;
   const [standing, setStanding] = useState<KeyStanding | null>(null);
   useEffect(() => window.parallax.onKeyStanding(setStanding), []);
   // The way to add a computer that's open, or the SSH host being edited, by id.
@@ -1391,9 +1406,16 @@ export function Computers({
       >
         {t("The other computers your agents run on from this app.")}
       </PageTitle>
-      {(standing || outage || capped.length > 0) && (
+      {(standing || unfinished || outage || capped.length > 0) && (
         <div className={`${card} mb-3`}>
           {standing && <StartOverRow standing={standing} />}
+          {unfinished && (
+            <NoticeRow title={t("Finish signing in")} body={finishStep()}>
+              <button type="button" onClick={() => void finishSignIn()} className={quietButton}>
+                {t("Finish signing in")}
+              </button>
+            </NoticeRow>
+          )}
           {outage && (
             <NoticeRow
               title={t(CONNECT_NOTICE_TEXT[outage].title)}

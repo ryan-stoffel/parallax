@@ -24,6 +24,11 @@ export type Settings = {
   accounts?: SavedAccount[];
   /** The key and account that joined the relay, so not being listed means removed (PLX-1312). */
   joinedRelay?: { hostId: string; user: string };
+  /**
+   * The devices that joined by themselves (0116) this app told of, or found at its first look, by
+   * key or relay id, and the hosts it has looked at, so each is news once.
+   */
+  joined?: { hosts: string[]; told: string[] };
   /** The ssh destination Open in uses for a host, by host id, when the user set one (PLX-1343). */
   sshDestinations?: Record<string, string>;
 };
@@ -62,6 +67,7 @@ export function readSettings(file: string): Settings {
     devices = [],
     lan = [],
     accounts = [],
+    joined,
     sshDestinations = {},
   } = raw as Record<string, unknown>;
   if (!Array.isArray(hosts)) throw new Error(t("`hosts` isn't a list"));
@@ -136,7 +142,11 @@ export function readSettings(file: string): Settings {
       typeof destination === "string" ? checkHost({ name: "", destination }) : t("not a string");
     if (typeof checked === "string") throw new Error(`\`sshDestinations\` ${id}: ${checked}`);
   }
-  return { ...raw, hosts } as Settings;
+  // Only what this app already told of, so one that isn't right starts over.
+  const { hosts: looked, told } = (joined ?? {}) as Record<string, unknown>;
+  const names = (list: unknown) => Array.isArray(list) && list.every((s) => typeof s === "string");
+  const kept = names(looked) && names(told) ? joined : undefined;
+  return { ...raw, hosts, joined: kept } as Settings;
 }
 
 /** Writes the settings whole, through a temporary file, so a crash never leaves half a file. */
