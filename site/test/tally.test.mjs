@@ -48,7 +48,7 @@ test("a database that is missing or fails is left at that, and nothing is counte
   let tries = 0;
   const failing = (error) => {
     const one = { bind: () => one, run: async () => { tries++; throw error; } };
-    return { prepare: () => one, batch: async () => { throw error; } };
+    return { prepare: () => one, batch: async () => { tries++; throw error; } };
   };
   await add(failing(new Error("D1_ERROR: network connection lost")), "mac", NOW);
   assert.equal(tries, 1, "it may have been counted before the answer was lost");

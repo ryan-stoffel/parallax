@@ -1,8 +1,14 @@
 // The page of downloads for Ryan's own computer (scripts/stats.mjs), with made-up rows. `node --test`.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { get } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { advice, page, serve, totals } from "../scripts/stats.mjs";
+import { fileURLToPath } from "node:url";
+import { childEnv } from "../../relay/scripts/staging-target.mjs";
+import { advice, ask, page, serve, totals } from "../scripts/stats.mjs";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
 const ROWS = [
@@ -73,6 +79,24 @@ test("it answers on 127.0.0.1 alone, to that name alone, and keeps nothing", asy
   const failed = await fetch(address);
   assert.equal(failed.status, 502);
   assert.match(await failed.text(), /no &#60;login&#62;/);
+});
+
+test("the rows come from the database through wrangler, and one without a table has none", async (t) => {
+  // wrangler's own D1, in a folder of the test's. It has no login, and nothing here is asked of Cloudflare.
+  const folder = mkdtempSync(join(tmpdir(), "stats-test-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const { CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ...parent } = childEnv(process.env);
+  const env = { ...parent, WRANGLER_SEND_METRICS: "false", WRANGLER_LOG_PATH: join(folder, "logs") };
+  const where = ["--local", "--persist-to", join(folder, "d1")];
+  assert.deepEqual(await ask(where, env), []);
+
+  const site = fileURLToPath(new URL("..", import.meta.url));
+  const sql = "CREATE TABLE downloads (day TEXT, system TEXT, count INTEGER); INSERT INTO downloads VALUES ('2026-12-27', 'mac', 2), ('2026-12-26', 'linux', 1)";
+  execFileSync(join(site, "node_modules", ".bin", "wrangler"), ["d1", "execute", "parallax-downloads", ...where, "--env=", "--command", sql], { cwd: site, env, stdio: "pipe" });
+  assert.deepEqual(await ask(where, env), [
+    { day: "2026-12-26", system: "linux", count: 1 },
+    { day: "2026-12-27", system: "mac", count: 2 },
+  ]);
 });
 
 test("an error says what to do, and never repeats wrangler's words", () => {
