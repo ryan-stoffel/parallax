@@ -1,4 +1,4 @@
-"""Builds the home page's models and writes them where the page loads them, in public/models.
+"""Builds the home page's models, in art/models. pack.mjs then packs them for the page.
 README.md, "The home page's models", says how to run it.
 
     python models.py [file ...]      keys phone cards chip counter light
@@ -18,14 +18,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 import marks
 from shapes import boxed, fillet, fresh, group, link, logo_polys, loft, paint, raised, ring, slab, solid, tube, turned
 
-OUT = marks.ROOT / "site/public/models"
+OUT = marks.ROOT / "site/art/models"
 OUT.mkdir(exist_ok=True)
 
 LOGOS = {"opencode": "OpenCodeLogo", "claude": "ClaudeLogo", "codex": "OpenAILogo", "cursor": "CursorLogo", "grok": "GrokLogo", "ollama": "OllamaLogo"}
 
 
 def write(name, objects):
-    """One .glb with plain attributes: no compression, so the page needs no decoder."""
+    """One .glb with plain attributes, which pack.mjs reads."""
     bpy.ops.object.select_all(action="DESELECT")
     for ob in objects:
         ob.select_set(True)

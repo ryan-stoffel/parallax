@@ -1,28 +1,28 @@
 // Draws the models of the home page and the docs' home: one canvas that follows the scroll, and one view of it for each
 // scene on screen. The canvas moves with the page and reaches past the screen's edges, so the models
 // never slip against the text while the browser scrolls between two frames.
-import { ACESFilmicToneMapping, PerspectiveCamera, PMREMGenerator, Scene, WebGLRenderer } from "three";
-import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { board, hero, sky } from "./keys.js";
-import { cable, desk } from "./desk.js";
-import { cards } from "./cards.js";
-import { deck } from "./deck.js";
-import { globe } from "./globe.js";
-import { install } from "./install.js";
-import { relay } from "./relay.js";
-import { chip, counter, machines, phones, review } from "./things.js";
+//
+// A scene's code, models, and screens come one scene at a time, the nearest to the reader first. Until all
+// of it is there, the page's own picture of the scene stays, and leaves in the same frame that draws the scene.
+import { ACESFilmicToneMapping, PerspectiveCamera, Scene, WebGLRenderer } from "three";
 import { load } from "./models.js";
-import { clamp, page, pointer, still, wake } from "./shared.js";
+import { NEEDS } from "./needs.js";
+import { lightRoom } from "./room.js";
+import { BENCH, SCENES } from "./scenes.js";
+import { built, clamp, page, pointer, still, wake } from "./shared.js";
 
 const PAST = 0.18; // how far the canvas reaches past the screen, as a share of its height
+const SOON = 1.2; // how many screens away a scene gets ready to be drawn
 export const views = [];
-export { deck };
+const root = document.documentElement;
 let renderer, room, canvas, ratio, size, frame = 0, slow = 0, last = 0;
+let early; // replies to what was asked for before this ran
+let bench = BENCH;
 let cast = views; // what the canvas draws: the page's scenes, or a dialog's while it is lent
 let base = 0; // where the canvas's parent starts on the page
 
 function layout() {
-  const { clientWidth: width } = document.documentElement;
+  const { clientWidth: width } = root;
   const height = innerHeight;
   if (!size || size.width !== width || Math.abs(size.height - height) > 120 || height > size.height) {
     size = { width, height, over: Math.round(height * PAST) };
@@ -56,19 +56,104 @@ function fit(view, box = view.box) {
 
 const near = (box, by) => box && box.y < scrollY + size.height + by && box.y + box.height > scrollY - by;
 
+/** How far `box` is from the screen, in pixels. */
+const away = (box) => Math.max(box.y - scrollY - size.height, scrollY - box.y - box.height, 0);
+const onScreen = (view) => Boolean(view.element && view.box?.width) && near(view.box, 0);
+
+/** A scene's code and models. Asking again gives the same. */
+const bring = (view) =>
+  Promise.all([
+    view.load(),
+    ...NEEDS[view.at].map((name) => {
+      const asked = early.get(name);
+      early.delete(name);
+      return load(name, asked);
+    }),
+  ]);
+
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+/** Lets the browser see to the reader between two long steps. */
+const breath = () => pause(0);
+
+const pictureOf = (view) => view.element?.querySelector(".still");
+
+/** Gets a scene ready to draw, in the place of `view`, which only says where it goes. */
 async function build(view) {
   view.asked = true;
-  const models = Object.assign({}, ...(await Promise.all((view.needs ?? []).map(load))));
-  view.scene = new Scene();
-  view.scene.environment = room;
-  view.camera = new PerspectiveCamera(view.fov ?? 20, 1, 1, 100);
-  Object.assign(view, view.build(models, view));
+  const [scene, ...models] = await bring(view);
+  // The app's screens are larger than the picture that the reader is waiting for, so that goes first.
+  if (onScreen(view)) await Promise.race([pictureOf(view)?.decode().catch(() => {}), pause(1500)]);
+  await document.fonts.load("500 20px Sora").catch(() => {}); // for the letters on the keys
+  Object.assign(scene, view);
+  if (view === bench) bench = scene, cast[0] === view && (cast = [scene]);
+  else views[views.indexOf(view)] = scene;
+  scene.scene = new Scene();
+  scene.scene.environment = room;
+  scene.camera = new PerspectiveCamera(scene.fov ?? 20, 1, 1, 100);
+  await breath();
+  const [made, files] = built(() => scene.build(Object.assign({}, ...models), scene));
+  Object.assign(scene, made);
   layout();
-  await renderer.compileAsync(view.scene, view.camera);
-  view.ready = true;
-  view.born = performance.now();
-  view.element?.classList.add("shown");
+  await breath();
+  await Promise.all([files, renderer.compileAsync(scene.scene, scene.camera)]);
+  // Where the reader has been looking at the picture, the scene goes on from that.
+  if (onScreen(scene)) scene.late?.();
+  scene.ready = true;
+  scene.born = performance.now();
   page.dirty = true;
+  return scene;
+}
+
+/** The scene's own picture goes. The first to come also lets the rest of the page's pictures load. */
+function reveal(view) {
+  view.shown = true;
+  view.element?.classList.add("shown");
+  root.classList.add("free");
+}
+
+const { saveData, effectiveType = "4g" } = navigator.connection ?? {};
+const thrifty = Boolean(saveData) || effectiveType !== "4g";
+const idle = () => new Promise((done) => ("requestIdleCallback" in window ? requestIdleCallback(done, { timeout: 400 }) : setTimeout(done, 80)));
+const making = new Set();
+let ahead = false;
+
+/**
+ * Starts on the scene nearest to the reader. One at a time, so that a phone never has two to compile at once,
+ * unless the reader has come to one while another is still on its way.
+ */
+function next() {
+  if (cast !== views) return;
+  const middle = (box) => Math.abs(box.y + box.height / 2 - scrollY - size.height / 2);
+  // The cable last: it joins two others, and its box is as tall as the way between them.
+  const [first] = views
+    .filter((view) => !view.asked && view.box)
+    .sort((a, b) => away(a.box) - away(b.box) || (a.at === "#cable") - (b.at === "#cable") || middle(a.box) - middle(b.box));
+  if (!first) return;
+  const far = away(first.box);
+  if (making.size && (far || [...making].some(onScreen))) return;
+  if (far > size.height * SOON) return void bringMore();
+  making.add(first);
+  build(first)
+    .catch((error) => (console.warn(error), root.classList.add("free")))
+    .then(idle)
+    .then(() => making.delete(first));
+}
+
+/** While nothing else is going on, brings the files of the scenes farther on, but not on a connection that is slow or paid for. */
+async function bringMore() {
+  if (thrifty || ahead || making.size) return;
+  ahead = true;
+  for (const view of [...views].sort((a, b) => away(a.box) - away(b.box))) {
+    if (view.asked) continue;
+    await idle();
+    while (making.size) await pause(200);
+    await bring(view).catch(() => {}); // it is asked for again when it's near
+    // And its picture, for a reader who gets there at once.
+    const picture = pictureOf(view);
+    if (!picture) continue;
+    picture.loading = "eager";
+    await picture.decode().catch(() => {});
+  }
 }
 
 /** Draws one frame. The page's own loop calls it; so does anything that wants to time it. */
@@ -79,13 +164,13 @@ export function draw(now = performance.now(), always = false) {
   let moving = page.dirty || top !== canvas.top;
   const seen = [];
   for (const view of cast) {
-    if (!view.asked && near(view.box, size.height * (view.eager ? 9 : 1.2))) build(view).catch(fail);
     if (view.ready && near(view.area, 0)) seen.push(view);
   }
   // The cable last, since it goes where the others have moved to.
   for (const view of [...seen].sort((a, b) => !!a.place - !!b.place)) {
     if (view.update({ now, step, still, view, seconds: (now - view.born) / 1000 }) && !still) moving = true;
   }
+  for (const view of cast) if (view.ready && !view.shown && !seen.includes(view)) reveal(view);
   if (!moving && !always) return false;
   page.dirty = false;
   if (top !== canvas.top) canvas.style.transform = `translate3d(0, ${(canvas.top = top) - base}px, 0)`;
@@ -105,6 +190,7 @@ export function draw(now = performance.now(), always = false) {
     renderer.clearDepth();
     renderer.render(scene, camera);
   }
+  for (const view of seen) if (!view.shown) reveal(view);
   return true;
 }
 
@@ -112,6 +198,7 @@ function loop(now) {
   frame = requestAnimationFrame(loop);
   // Fewer pixels when frames come late for a second and a half.
   const gap = now - last;
+  next();
   if (draw(now) && gap < 200) {
     slow = Math.max(0, slow + (gap > 24 ? 1 : -1));
     if (slow > 60 && ratio > 1) {
@@ -123,17 +210,14 @@ function loop(now) {
   }
 }
 
-function fail(error) {
-  console.warn(error);
-  stop();
-}
-
 /** Puts the page's own pictures back. */
 function stop() {
   cancelAnimationFrame(frame);
-  document.documentElement.classList.remove("live");
+  root.classList.remove("live");
+  root.classList.add("plain", "free");
+  for (const { element } of [...views, bench]) element?.classList.remove("shown");
   canvas.remove();
-  if (cast !== views) install.lost();
+  if (cast !== views) bench.lost();
 }
 
 /**
@@ -150,8 +234,8 @@ export async function lend(element, lit, lost) {
   draw(performance.now(), true);
   behind.getContext("2d").drawImage(canvas, 0, 0);
   canvas.after(behind);
-  Object.assign(install, { element, lit, lost });
-  cast = [install];
+  Object.assign(bench, { element, lit, lost });
+  cast = [bench];
   base = scrollY;
   canvas.top = undefined;
   element.prepend(canvas);
@@ -164,46 +248,45 @@ export async function lend(element, lit, lost) {
     else behind.remove();
   };
   try {
-    if (install.ready) layout();
-    else await build(install);
+    if (bench.ready) layout();
+    else await build(bench);
     if (!canvas.isConnected) return void end();
-    install.begin();
+    bench.begin();
   } catch (error) {
     end();
     throw error;
   }
-  return { end, close: install.close, nod: install.nod };
+  return { end, close: bench.close, nod: bench.nod };
 }
 
-export async function start() {
-  canvas = document.createElement("canvas");
+/** The scene that goes at `at`, once its code is there. */
+export const scene = (at) => SCENES.find((view) => view.at === at).load();
+
+/** Starts drawing, on the canvas and with the replies that start.js has. */
+export function start(begun) {
+  ({ canvas, early } = begun);
   canvas.className = "stage";
   canvas.setAttribute("aria-hidden", "true");
-  renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
+  renderer = new WebGLRenderer({ canvas, context: begun.context, antialias: true, alpha: true });
+  renderer.debug.checkShaderErrors = false; // asking makes the browser wait for each shader
   renderer.autoClear = false;
   renderer.toneMapping = ACESFilmicToneMapping;
   const small = Math.min(innerWidth, innerHeight) < 600;
   // A plain screen gets half as many pixels again, or thin metal edges break into dots.
   ratio = clamp(devicePixelRatio || 1, 1.5, small ? 1.75 : 2);
-  const [light] = await Promise.all([new HDRLoader().loadAsync("/models/studio.hdr"), document.fonts.load("500 20px Sora")]);
-  const rooms = new PMREMGenerator(renderer);
-  room = rooms.fromEquirectangular(light).texture;
-  light.dispose();
-  rooms.dispose();
+  room = lightRoom(renderer);
 
-  document.documentElement.classList.add("live");
+  root.classList.add("live");
   document.body.prepend(canvas);
   canvas.addEventListener("webglcontextlost", stop);
-  // In the order they are painted: the cable's ends go behind the bar and the laptop.
-  for (const view of [cable, hero, desk, cards, review, phones, machines, globe, relay, counter, chip, sky, board, deck]) {
-    view.element = document.querySelector(view.at);
-    if (view.element) views.push(view); // the docs' home has only the last
-  }
-  for (const view of views) {
+  for (const scene of SCENES) {
+    const view = { ...scene, element: document.querySelector(scene.at) };
+    if (!view.element) continue;
     view.clip = view.within && document.querySelector(view.within);
+    views.push(view);
   }
   addEventListener("pointermove", (event) => Object.assign(pointer, { x: event.clientX, y: event.clientY + scrollY, near: event.pointerType === "mouse" }), { passive: true });
-  document.documentElement.addEventListener("pointerleave", () => (pointer.near = false));
+  root.addEventListener("pointerleave", () => (pointer.near = false));
   wake(document);
   layout();
   new ResizeObserver(layout).observe(document.body);

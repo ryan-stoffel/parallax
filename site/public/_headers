@@ -1,8 +1,8 @@
 # Sent with every file. The pages load only the site's own: `site.js`, which every page runs, the long
 # pages' `read.js`, the home page's `home.js`, and the docs' `docs.js`, with the `stage.js` that the two
 # homes bring in. So nothing here allows another origin, an inline script, `eval`, or WebAssembly.
-# `connect-src 'self'` is for the counts that `site.js` fetches from `/counts`, the models that
-# `stage.js` fetches from `/models`, and the search's `/docs/search.json`, and it can reach nothing else.
+# `connect-src 'self'` is for the counts that `site.js` fetches from `/counts`, and the models and the
+# docs' search index, which are in `/assets`, and it can reach nothing else.
 /*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Strict-Transport-Security: max-age=63072000
@@ -12,3 +12,10 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+# The build puts a hash of what a file holds in its name here (build.mjs), so a name never gets other
+# contents, and a browser may keep the file without asking again. Everything else, each page among them, has
+# Cloudflare's own `public, max-age=0, must-revalidate`: a browser asks each time, and gets the names that go with
+# that page. The Worker takes this off a name that isn't there.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

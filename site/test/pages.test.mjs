@@ -1,10 +1,12 @@
 // What the site promises of its own pages: no script but the site's own files, nothing loaded from
 // another origin, nothing collected, and every local link and file resolves. `node --test`.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, constants } from "node:zlib";
 import { bundle } from "../build.mjs";
 import { footer, head, header } from "../parts.mjs";
 import { FILES } from "../worker/download.js";
@@ -13,8 +15,19 @@ const site = dirname(dirname(fileURLToPath(import.meta.url)));
 const pub = join(site, "public");
 const files = readdirSync(pub);
 const pages = files.filter((name) => name.endsWith(".html") && name !== "docs.html");
-const scripts = files.filter((name) => /\.m?js$/.test(name));
 const read = (name) => readFileSync(join(pub, name), "utf8");
+/** What the build puts in public/assets, each with a hash in its name, by the plain name: `art/hero.webp`. */
+const HASHED = /\.([A-Za-z0-9]{8})(?=\.\w+$)/;
+const assets = readdirSync(join(pub, "assets"), { recursive: true }).map((name) => name.replaceAll("\\", "/")).filter((name) => statSync(join(pub, "assets", name)).isFile());
+const plain = (name) => name.replace(HASHED, "");
+const scripts = [...files, ...assets].filter((name) => /\.m?js$/.test(name));
+const stylesheets = [...files, ...assets.map((name) => `assets/${name}`)].filter((name) => name.endsWith(".css"));
+const at = (name) => {
+  const found = assets.filter((file) => plain(file) === name);
+  assert.equal(found.length, 1, `one ${name}`);
+  return `/assets/${found[0]}`;
+};
+const inside = (folder) => assets.map(plain).filter((name) => name.startsWith(`${folder}/`)).map((name) => name.slice(folder.length + 1));
 
 /** The pages docs-build/ makes, which test/docs.test.mjs has more on. */
 const docs = ["docs.html", ...readdirSync(join(pub, "docs"), { recursive: true }).filter((name) => name.endsWith(".html")).map((name) => `docs/${name}`)];
@@ -32,7 +45,7 @@ test("a page runs site.js, the home page home.js too, a long page read.js, the d
     let html = read(name);
     const own = name === "index.html" ? ["home"] : docs.includes(name) ? ["docs"] : html.includes('class="contents"') ? ["read"] : [];
     for (const file of ["site", ...own]) {
-      const script = `<script type="module" src="/${file}.js"></script>`;
+      const script = `<script type="module" src="${at(`${file}.js`)}"></script>`;
       assert.ok(html.includes(script), `${name} runs ${script}`);
       html = html.replace(script, "");
     }
@@ -41,11 +54,13 @@ test("a page runs site.js, the home page home.js too, a long page read.js, the d
 });
 
 test("the scripts are what src/ builds, and each page has the shared parts as they are now", async () => {
-  assert.deepEqual(scripts.sort(), ["docs.js", "home.js", "read.js", "site.js", "stage.js"]);
+  const scenes = ["board", "cable", "cards", "deck", "desk", "globe", "hero", "install", "relay", "sky", "things"];
+  assert.deepEqual(scripts.map(plain).filter((name) => name !== "chunk.js").sort(), ["docs", "home", "read", "site", "stage", ...scenes].map((name) => `${name}.js`).sort());
   const built = await bundle();
   assert.deepEqual(docs.filter((name) => !(name in built)), [], "a page whose text is gone");
-  for (const [name, text] of Object.entries(built))
-    assert.ok(read(name) === text, `public/${name} is out of date: run pnpm build`);
+  assert.deepEqual(assets.filter((name) => !(`assets/${name}` in built)), [], "a file that nothing makes");
+  for (const [name, body] of Object.entries(built))
+    assert.ok(readFileSync(join(pub, name)).equals(Buffer.from(body)), `public/${name} is out of date: run pnpm build`);
 });
 
 test("the scripts collect, store, and send nothing, as the privacy policy says", () => {
@@ -59,8 +74,10 @@ test("the scripts collect, store, and send nothing, as the privacy policy says",
       name,
     );
     // They ask for files by a path on this site, and send nothing with it.
-    for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^(`\/models\/[^,]*`|"\/counts", \{ cache \}|"\/docs\/search\.json")$/, `${name} fetches ${asked}`);
+    for (const [, asked] of code.matchAll(/\bfetch\(([^)]*)\)/g)) assert.match(asked, /^(files\[(`\$\{name\}\.bin`|"land\.bin"|"search\.json")\]|"\/counts", \{ cache \})$/, `${name} fetches ${asked}`);
     for (const [, path] of code.matchAll(/["'`](\/[a-z][^"'`]*)["'`]/g)) if (!path.includes("${")) assert.ok(served(path), `${name} loads ${path}`);
+    // Nor do they bring in a script by an address that isn't the build's own.
+    for (const [, asked] of code.matchAll(/\bimport\(([^)]*)\)/g)) assert.match(asked, /^(path|"\.\/[\w-]+\.js")$/, `${name} imports ${asked}`);
   }
 });
 
@@ -146,26 +163,25 @@ test("a command that sets up another computer installs the nightly, as the site'
 });
 
 test("every model and screen the page asks for is there, and no other", () => {
-  const [stage, page] = [read("stage.js"), read("index.html") + readFileSync(join(site, "docs-build/home.mjs"), "utf8")];
-  for (const file of readdirSync(join(pub, "models"))) assert.match(stage, new RegExp(`"${file.split(".")[0]}"|/models/${file}`), file);
-  for (const file of readdirSync(join(pub, "screens"))) {
-    const name = file.split(".")[0];
-    assert.ok(stage.includes(name) || page.includes(name), `nothing shows ${file}`);
-  }
+  const page = read("index.html") + read("docs.html");
+  // The scenes' own words, and not files.js's table, which the build makes of what is there.
+  const stage = readdirSync(join(site, "src")).map((name) => readFileSync(join(site, "src", name), "utf8").replace(/^\s*\/?[/*].*$/gm, "")).join("\n");
+  for (const file of inside("models")) assert.match(stage, new RegExp(`"${file.split(".")[0]}"|"${file}"`), file);
+  for (const file of inside("screens")) assert.ok(stage.includes(`"${file.split(".")[0]}"`), `nothing shows ${file}`);
   for (const [name] of stage.matchAll(/\b(?:laptop|phone)-[a-z-]+(?=["'`])/g))
-    if (name !== "phone-screen") assert.ok(served(`/screens/${name}.avif`), name); // the name of a part of the phone's model
-  for (const file of readdirSync(join(pub, "art"))) assert.ok(page.includes(`/art/${file}`), `nothing shows ${file}`);
+    if (name !== "phone-screen") at(`screens/${name}.avif`); // the name of a part of the phone's model
+  for (const file of inside("art")) assert.ok(page.includes(at(`art/${file}`)), `nothing shows ${file}`);
 });
 
 test("each reading page has a picture of its own at its head, and no 3D", () => {
   const seen = pages.filter((name) => name !== "index.html").map((name) => {
-    const [, picture] = /<img class="piece[^"]*" src="\/pieces\/([^"]+)"/.exec(read(name)) ?? [];
+    const [, picture] = /<img class="piece[^"]*" src="\/assets\/pieces\/([^"]+)"/.exec(read(name)) ?? [];
     assert.ok(picture, name);
-    assert.doesNotMatch(read(name), /stage\.js|home\.js|\/models\//, name);
+    assert.doesNotMatch(read(name), /\/(stage|home)\.|\/models\//, name);
     return picture;
   });
-  assert.deepEqual(seen.sort(), readdirSync(join(pub, "pieces")).sort());
-  for (const picture of seen) assert.ok(statSync(join(pub, "pieces", picture)).size < 40_000, `${picture} is small`);
+  assert.deepEqual(seen.sort(), readdirSync(join(pub, "assets/pieces")).sort());
+  for (const picture of seen) assert.ok(statSync(join(pub, "assets/pieces", picture)).size < 40_000, `${picture} is small`);
 });
 
 test("a long page lists its own sections, and the list needs no script", () => {
@@ -212,7 +228,7 @@ test("the header has Docs, Support, Privacy, and GitHub, marks where you are, an
   assert.doesNotMatch(header("/").replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]*>/g, ""), /\d/, "no number is written into it");
   for (const name of pages) {
     const html = read(name);
-    assert.ok(html.includes(`<!--head-->${head}<!--/head-->`), name);
+    assert.ok(html.replace(new RegExp(HASHED.source.replace("$", "\\b"), "g"), "").includes(`<!--head-->${head}<!--/head-->`), name);
     assert.equal(html.match(/ id="main"/g)?.length, 1, `${name} has a place for the skip link`);
     assert.equal(html.match(/<header\b/g).length + html.match(/<footer\b/g).length, 2, name);
   }
@@ -242,7 +258,8 @@ test("the licenses cover the font, and are the same in both places", () => {
 });
 
 test("stylesheets load only files the site serves", () => {
-  for (const name of files.filter((file) => file.endsWith(".css"))) {
+  assert.deepEqual(stylesheets.map((name) => plain(name)).sort(), ["docs", "home", "read", "site", "text"].map((name) => `assets/css/${name}.css`));
+  for (const name of stylesheets) {
     const css = read(name);
     assert.doesNotMatch(css, /@import/, name);
     for (const [, url] of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g))
@@ -285,4 +302,116 @@ test("the headers apply to every path and allow no other origin", () => {
   assert.match(csp, /script-src 'self';/);
   assert.match(csp, /connect-src 'self';/);
   assert.doesNotMatch(csp, /https?:|\*|unsafe|blob:|data:/);
+});
+
+test("a file's address changes with what it holds, and everything a page loads has such an address", () => {
+  const made = new Set();
+  for (const name of assets) {
+    const [, hash] = HASHED.exec(name) ?? [];
+    assert.ok(hash, `${name} has no hash`);
+    // The scripts' are esbuild's own, and a test above builds those again.
+    if (!name.endsWith(".js")) assert.equal(hash, createHash("sha256").update(readFileSync(join(pub, "assets", name))).digest("hex").slice(0, 8), name);
+    made.add(`/assets/${name}`);
+  }
+  // The icons keep their names, which others link to.
+  const kept = ["/mark.svg", "/mark-dark.svg"];
+  const used = new Set();
+  for (const name of [...pages, ...docs]) {
+    for (const [tag] of read(name).matchAll(/<(?:link|script|img|source)\b[^>]*>/g))
+      for (const [, url] of tag.matchAll(/\s(?:src|srcset|href)="([^"]*)"/g)) assert.ok(kept.includes(url) || (made.has(url) && used.add(url)), `${name} loads ${url}`);
+  }
+  for (const name of [...scripts, ...stylesheets.map((path) => path.slice(7))])
+    for (const [url] of read(`assets/${name}`).matchAll(/\/assets\/[\w./-]+/g)) assert.ok(made.has(url) && used.add(url), `${name} loads ${url}`);
+  // Scripts bring in others by a name beside them.
+  for (const name of scripts) for (const [, file] of read(`assets/${name}`).matchAll(/["']\.\/([\w-]+\.\w+\.js)["']/g)) assert.ok(made.has(`/assets/${file}`) && used.add(`/assets/${file}`), `${name} loads ${file}`);
+  assert.deepEqual([...made].filter((url) => !used.has(url)), [], "files nothing loads");
+});
+
+test("a browser keeps what has a hash for good, and asks about everything else", () => {
+  const rules = read("_headers").replace(/^#.*$/gm, "").trim().split(/\n(?=\S)/).map((rule) => rule.split("\n").map((line) => line.trim()).filter(Boolean));
+  assert.deepEqual(rules.map(([path]) => path), ["/*", "/assets/*"]);
+  assert.ok(!rules[0].some((line) => /^cache-control/i.test(line)), "Cloudflare's own is max-age=0, must-revalidate");
+  assert.deepEqual(rules[1].slice(1), ["Cache-Control: public, max-age=31536000, immutable"]);
+  // Cloudflare's own 404 page would have that year too. The Worker's has none.
+  assert.match(readFileSync(join(site, "wrangler.toml"), "utf8"), /^not_found_handling = "none"$/m);
+});
+
+test("the first screen asks for the page, the hero's picture, and what draws its model, and for little of each", () => {
+  const html = read("index.html");
+  const pictures = [...html.matchAll(/<img\b[^>]*class="still"[^>]*>/g)].map(([tag]) => tag);
+  const [hero, ...others] = pictures;
+  assert.ok(hero.includes(at("art/hero.webp")) && hero.includes('fetchpriority="high"') && !hero.includes("lazy"), hero);
+  assert.ok(others.length > 8);
+  for (const tag of others) assert.match(tag, / loading="lazy"/, tag);
+  assert.doesNotMatch(html, /rel="(?:preload|modulepreload|prefetch)"/, "a browser that can't draw the models would get them too");
+
+  const home = read(at("home.js").slice(1));
+  const list = (text) => [...text.matchAll(/"(\/assets\/[^"]+)"/g)].map(([, url]) => url);
+  const named = Object.fromEntries([...home.matchAll(/"(#\w+)":(\[(?:"\/assets[^\]]*)?\])/g)].map(([, scene, urls]) => [scene, list(urls)]));
+  assert.deepEqual(Object.keys(named).sort(), ["#cable", "#keys"], "it knows of the first screen's scenes only");
+  const code = list(home).filter((url) => url.endsWith(".js"));
+  assert.ok(code.includes(at("stage.js")) && named["#keys"].includes(at("hero.js")));
+  for (const later of ["cards", "deck", "desk", "globe", "relay", "sky", "things", "board", "install"]) assert.ok(!code.includes(at(`${later}.js`)), `${later} can wait`);
+  // Every script that one of those brings in as it loads is asked for with it, and not found one by one.
+  for (const url of code) for (const [, file] of read(url.slice(1)).matchAll(/(?:from|import)\s*"\.\/([^"]+)"/g)) assert.ok(code.includes(`/assets/${file}`), `${url} needs ${file}`);
+
+  const size = (url) => brotliCompressSync(readFileSync(join(pub, url)), { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }).length; // as Cloudflare does
+  const sum = (urls) => urls.reduce((total, url) => total + size(url), 0) / 1024;
+  assert.ok(sum(["index.html", at("css/site.css"), at("css/home.css"), at("site.js"), at("home.js"), at("sora.woff2")]) < 60, "the page");
+  assert.ok(sum(code) < 175, `the scripts: ${sum(code)}`);
+  assert.ok(sum(["keys", "plug", "dock"].map((name) => at(`models/${name}.bin`))) < 50, "the models");
+  for (const url of others.flatMap((tag) => tag.match(/\/assets\/[^"]+/g))) assert.ok(existsSync(join(pub, url)), url);
+});
+
+test("nothing is asked for that the browser can't draw, and what it can is asked for at once", async (t) => {
+  const classes = new Set();
+  const root = {};
+  globalThis.document = { documentElement: root };
+  t.after(() => delete globalThis.document);
+  const { code, files: table } = await import("../src/files.js");
+  const { begin } = await import("../src/start.js");
+  root.classList = { add: (...names) => names.forEach((name) => classes.add(name)), remove: (name) => classes.delete(name) };
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => (asked.push(url), new Response("")));
+  code.stage = "data:text/javascript,export const start = (begun) => (globalThis.begun = begun)";
+  code.scenes = { "#keys": [], "#cable": [] };
+  for (const name of ["keys", "plug", "dock"]) table[`${name}.bin`] = `/${name}`;
+  let graphics = null;
+  const made = [];
+  Object.assign(globalThis, {
+    window: globalThis,
+    addEventListener() {},
+    requestAnimationFrame: (run) => setTimeout(run),
+  });
+  document.createElement = () => ({ getContext: (kind, options) => (made.push([kind, options]), graphics) });
+
+  const { WebGL2RenderingContext: had } = globalThis;
+  delete globalThis.WebGL2RenderingContext;
+  assert.equal(await begin(["#keys"]).stage, undefined);
+  assert.ok(classes.has("plain") && !made.length, "a browser without WebGL2 keeps the pictures");
+
+  classes.clear();
+  globalThis.WebGL2RenderingContext = had ?? class {};
+  assert.equal(await begin(["#keys"]).stage, undefined);
+  assert.ok(classes.has("plain"), "so does one that would draw slowly");
+  assert.ok(made[0][1].failIfMajorPerformanceCaveat);
+  assert.deepEqual(asked, [], "and neither gets a model");
+
+  classes.clear();
+  graphics = { RENDERER: 1, getParameter: () => "A chip" };
+  const { chip, stage } = begin(["#keys", "#cable"]);
+  assert.equal(await chip, "A chip");
+  assert.ok(await stage);
+  assert.deepEqual(asked, ["/keys", "/plug", "/dock"]);
+  assert.deepEqual([...globalThis.begun.early.keys()], ["keys", "plug", "dock"]);
+  assert.equal(globalThis.begun.context, graphics, "and stage.js goes on with the same canvas");
+  assert.ok(!classes.has("plain"));
+});
+
+test("a section's picture goes only when its own model is there", () => {
+  const css = readFileSync(join(site, "assets/css/home.css"), "utf8") + readFileSync(join(site, "assets/css/docs.css"), "utf8");
+  assert.match(css, /^\.shown \.still \{\n  display: none;\n\}/m);
+  assert.doesNotMatch(css, /\.live\b[^{]*\{[^}]*(?:display: none|visibility: hidden|opacity: 0)/, "a canvas that has yet to draw a scene hides nothing");
+  // And one that never gets a script shows every picture.
+  assert.match(css, /@media \(scripting: enabled\) \{\n  :root:not\(\.free\) \.still\[loading="lazy"\]/);
 });

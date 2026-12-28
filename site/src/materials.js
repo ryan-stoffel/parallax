@@ -1,4 +1,4 @@
-// What things are made of. Every surface is lit by studio.hdr, which art/models.py renders.
+// What things are made of. Every surface is lit by the room in room.js.
 import {
   AddEquation,
   CanvasTexture,
@@ -78,8 +78,12 @@ function bumps(size, strength, height, channel = 1) {
     for (let x = 0; x < size; x++) {
       const dx = (at(x - 1, y) - at(x + 1, y)) * strength;
       const dy = (at(x, y - 1) - at(x, y + 1)) * strength;
-      const long = Math.hypot(dx, dy, 1);
-      data.set([127.5 + (127.5 * dx) / long, 127.5 + (127.5 * dy) / long, 127.5 + 127.5 / long, 255 * Math.min(at(x, y), 1)], (y * size + x) * 4);
+      const long = Math.sqrt(dx * dx + dy * dy + 1);
+      const spot = (y * size + x) * 4;
+      data[spot] = 127.5 + (127.5 * dx) / long;
+      data[spot + 1] = 127.5 + (127.5 * dy) / long;
+      data[spot + 2] = 127.5 + 127.5 / long;
+      data[spot + 3] = 255 * Math.min(at(x, y), 1);
     }
   const map = new DataTexture(data, size, size, RGBAFormat);
   map.wrapS = map.wrapT = RepeatWrapping;
@@ -95,19 +99,25 @@ function bumps(size, strength, height, channel = 1) {
 let seed = 7;
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
-/** Smooth noise that wraps: a lattice of `cells` by `cells` random heights across the tile. */
+/** Smooth noise that wraps: a lattice of `cells` by `cells` random heights across the tile. Quickest row by row. */
 function lattice(size, cells) {
   const values = Float32Array.from({ length: cells * cells }, random);
   const ease = (t) => t * t * (3 - 2 * t);
   const n = (p, q) => values[(q % cells) * cells + (p % cells)];
+  const row = new Float64Array(cells + 1); // the heights along the last `y`
+  let last;
   return (x, y) => {
+    if (y !== last) {
+      const v = (y / size) * cells;
+      const j = Math.floor(v);
+      const b = ease(v - j);
+      for (let i = 0; i <= cells; i++) row[i] = n(i, j) * (1 - b) + n(i, j + 1) * b;
+      last = y;
+    }
     const u = (x / size) * cells;
-    const v = (y / size) * cells;
     const i = Math.floor(u);
-    const j = Math.floor(v);
     const a = ease(u - i);
-    const b = ease(v - j);
-    return (n(i, j) * (1 - a) + n(i + 1, j) * a) * (1 - b) + (n(i, j + 1) * (1 - a) + n(i + 1, j + 1) * a) * b;
+    return row[i] * (1 - a) + row[i + 1] * a;
   };
 }
 

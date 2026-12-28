@@ -1,22 +1,23 @@
 // Takes the pictures the home page and the docs' home show where they can't draw their models:
-// public/art/*.webp, each scene on a clear background, once as a wide screen frames it and once as a
+// assets/art/*.webp, each scene on a clear background, once as a wide screen frames it and once as a
 // phone does.
 //
 //   pnpm dev                                      # in another terminal
 //   CHROME=/path/to/chrome node art/stills.mjs [http://localhost:8787 [scene ...]]
 //
-// It also prints where the hero's keys are, which home.css repeats as `.k-*`.
+// Run `pnpm build` after it. It also prints where the hero's keys are, which home.css repeats as `.k-*`.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run, send, wait } from "./chrome.mjs";
 
-const out = fileURLToPath(new URL("../public/art/", import.meta.url));
+const out = fileURLToPath(new URL("../assets/art/", import.meta.url));
 const [, , url = "http://localhost:8787", ...only] = process.argv;
 
 /** In the page: one scene's part of the canvas, as a WebP. */
 async function take(at, widest) {
-  const { draw, views } = await import("/stage.js");
+  const [stage] = performance.getEntriesByType("resource").filter(({ name }) => /\/stage\.\w+\.js$/.test(name));
+  const { draw, views } = await import(stage.name);
   document.documentElement.style.scrollBehavior = "auto";
   const box = document.querySelector(at).getBoundingClientRect();
   scrollTo(0, scrollY + box.top + box.height / 2 - innerHeight / 2);

@@ -27,3 +27,26 @@ test("/counts reaches the counts, /download the downloads, and anything else the
   for (const path of ["/download", "/countless", "/privacy"]) assert.match(await (await get(path, "an unknown system")).text(), /^file \//, path);
   await Promise.all(waits);
 });
+
+test("a file that is gone is answered with the site's 404 page, which no browser keeps", async (t) => {
+  const { default: worker } = await import("../worker/index.js");
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+  t.after(() => delete globalThis.caches);
+  // public/_headers gives the year to every answer in /assets, whatever it is.
+  const kept = { "Cache-Control": "public, max-age=31536000, immutable", ETag: '"1"', "Content-Security-Policy": "default-src 'none'" };
+  const ASSETS = { fetch: async ({ url }) => {
+    const { pathname } = new URL(url);
+    if (pathname === "/404") return new Response("Page not found", { headers: { ...kept, "Cache-Control": "public, max-age=0, must-revalidate" } });
+    return pathname === "/assets/here.js" ? new Response("here", { headers: kept }) : new Response(null, { status: 404, headers: kept });
+  } };
+  const get = (path, method = "GET") => worker.fetch(new Request(`https://parallax.codes${path}`, { method }), { ASSETS }, { waitUntil() {} });
+  for (const path of ["/assets/gone.1a2b3c4d.js", "/assets/models/keys.1a2b3c4d.bin", "/nowhere"]) {
+    const reply = await get(path);
+    assert.deepEqual([reply.status, reply.headers.get("Cache-Control"), reply.headers.get("ETag")], [404, "no-store", null], path);
+    assert.equal(reply.headers.get("Content-Security-Policy"), "default-src 'none'");
+    assert.equal(await reply.text(), "Page not found");
+  }
+  assert.equal(await (await get("/nowhere", "HEAD")).text(), "");
+  const here = await get("/assets/here.js");
+  assert.deepEqual([here.status, here.headers.get("Cache-Control")], [200, kept["Cache-Control"]]);
+});

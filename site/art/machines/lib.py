@@ -4,7 +4,7 @@ from pathlib import Path
 warnings.filterwarnings("ignore")
 import bpy, numpy as np
 from mathutils import Matrix, Vector
-OUT = Path(__file__).resolve().parents[2] / "public/models"
+OUT = Path(__file__).resolve().parents[1] / "models"
 PAINT = {  # what the file starts from; the page gives each name its own
     "aluminium": ((.60, .61, .63), .30, 1), "trackpad": ((.56, .57, .59), .26, 1), "keys": ((.018, .018, .02), .55, 0), "well": ((.008, .008, .009), .6, 0),
     "legend": ((.75, .76, .78), .6, 0), "glass": ((.004, .004, .005), .06, 0), "screen": ((.02, .03, .06), .3, 0), "menubar": ((.0, .0, .0), .15, 0),

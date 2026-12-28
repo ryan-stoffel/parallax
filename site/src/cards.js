@@ -150,8 +150,6 @@ const silver = (uniforms, power) =>
   });
 
 export const cards = {
-  at: "#fan",
-  needs: ["cards"],
   fov: 9,
   pad: { x: 0, y: -0.006 }, // short of the box, so the dark at its foot covers every row
   build(models, view) {
@@ -248,6 +246,10 @@ export const cards = {
           }
         }
         printed = fresh;
+      },
+      late() {
+        dealt = 0;
+        for (const { open } of list) open.value = 1;
       },
       update({ now, step }) {
         if (dealt === Infinity && scrollY + innerHeight > view.box.y + view.box.height * 0.55) dealt = now;

@@ -1,5 +1,6 @@
 // What every scene uses: the pointer, damped motion, and the ways from a model to the page.
-import { Group, TextureLoader, Vector3 } from "three";
+import { Group, Texture, Vector3 } from "three";
+import { files } from "./files.js";
 
 export const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const pointer = { x: 0, y: 0, near: false };
@@ -82,8 +83,34 @@ export function held(element) {
   return state;
 }
 
-const pictures = new TextureLoader();
-export const picture = (path) => pictures.load(path, () => (page.dirty = true));
+let waits; // what the scene that is being built needs before it can be shown
+/** Runs `build`, and gives what it gives, and a promise for the files it asked for. One that fails holds nothing up. */
+export function built(build) {
+  const all = (waits = []);
+  try {
+    return [build(), Promise.allSettled(all)];
+  } finally {
+    waits = undefined;
+  }
+}
+export function waitFor(promise) {
+  promise.catch(() => {});
+  waits?.push(promise);
+}
+
+/** One of the app's screens, as a texture. */
+export function picture(name) {
+  const map = new Texture();
+  const image = new Image();
+  image.src = files[`${name}.avif`];
+  // Decoded before it's drawn, or the frame that first shows it would wait for that.
+  waitFor(image.decode().then(() => {
+    map.image = image;
+    map.needsUpdate = true;
+    page.dirty = true;
+  }));
+  return map;
+}
 
 /** Models are built with z up; this stands them in a scene with y up and z toward the reader. */
 export function upright(...children) {

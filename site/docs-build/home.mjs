@@ -59,7 +59,7 @@ export function home({ groups, pages }) {
         </div>
         <div class="field" id="field" hidden></div>
         <div class="deck" id="deck" aria-hidden="true">
-          <picture><source media="(max-width: 760px)" srcset="/art/deck-slim.webp"><img class="still" src="/art/deck.webp" alt="" width="1600" height="668"></picture>
+          <picture><source media="(max-width: 760px)" srcset="/assets/art/deck-slim.webp"><img class="still" src="/assets/art/deck.webp" alt="" width="1600" height="668" fetchpriority="high"></picture>
         </div>
       </section>
 
