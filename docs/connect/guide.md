@@ -59,15 +59,17 @@ Pairing with a code still works for a computer that isn't on your account, or on
 
 [app.parallax.codes](https://app.parallax.codes) runs Parallax in a browser, with nothing to install.
 
-1. On each computer you want to reach, turn on Parallax on the web in Settings > Connections. It's off until you do.
-2. Open app.parallax.codes in the browser and sign in to the same account.
-3. The browser and a device you already use show the same six digits. Compare them, then choose Allow on that device.
+1. On each computer you want to reach, turn on Parallax on the web in Settings > Sharing & access. It's off until you do, and it needs Parallax Connect.
+2. Beside Browser link, choose Show link. Open that link in the browser, or scan its QR code, and sign in to the same account.
+3. The browser and a device you already use show six digits. If they all match, choose Allow on the device and All six digits match in the browser.
 
-Allow has Read only ticked, so the browser can read threads and can't change anything. Untick it to give the browser full access. The browser shows one computer at a time and asks you to sign in for each one, and again after a day.
+The desktop's Allow has Read-only ticked, so the browser can read threads and can't change anything. Untick it to give the browser full control. On the phone, choose Allow Read-Only or Allow Full Control. To give a read-only browser full control later, revoke it and allow it again.
 
-The connection is encrypted between the browser and your computer, as on every other device. But a browser loads the app from the website each time, so whoever publishes that site could read what the browser opens. Leave the setting off on a computer where that matters.
+The browser shows one computer at a time. The others are in Settings > Computers on the page. Each asks you to sign in the first time you open it, and a sign-in lasts a day.
 
-On your own network, Open in a browser in Settings > Connections serves the app from your computer instead, and uses neither the website nor the relay.
+The connection is encrypted between the browser and your computer, as on every other device. But a browser loads the app from the website each time, so whoever publishes that site could read anything the browser can read. If you gave the browser full control, they could also control your computers. Leave the setting off on a computer where that matters.
+
+On your own network, Open in a browser on the same page serves the app from your computer instead, and uses neither the website nor the relay. It needs Network access on, and the browser pairs with a code from Pair a device.
 
 ## Share a thread with a guest
 
@@ -75,13 +77,18 @@ A guest link opens one thread in a browser, for someone with no Parallax account
 
 1. In the thread's menu, choose Share with guest.
 2. Tick Guest can suggest messages if you want to hear from them.
-3. Create the link and send it. Parallax shows it only once.
+3. Choose Create link, then Copy link, and send it. Copy it before you close the window, because Parallax doesn't keep it.
 
-The link works in the first browser that opens it, for 24 hours. The guest sees the thread's messages, replies, and tool calls with their output, live. That includes anything the agent read or printed, so check the thread first. A guest can't see files, diffs, images, or other threads, and can't start, stop, or approve anything.
+The link works in the first browser that opens it, until 24 hours after you create it. The guest sees the thread's title, your messages after the first one, the agent's replies, and its tool calls with their output, live. That includes anything the agent read, printed, or edited, so check the thread first. A guest can't open files, the thread's changes, images, or other threads, and can't start, stop, or approve anything.
 
-A message a guest suggests waits in the thread until you choose Send or Dismiss.
+A message a guest suggests waits in the thread until you choose Send or Dismiss. Up to 5 can wait at once, and they're gone when the link ends.
 
-Choose Stop sharing to end the link at once. A new link for the same thread, archiving or deleting the thread, and turning off Parallax on the web end it too.
+Choose Stop sharing to end the link at once. These end it too:
+
+- creating a new link for the same thread
+- archiving or deleting the thread
+- turning off Parallax on the web
+- `plxd` restarting, as it does for an app update
 
 ## Routes
 
