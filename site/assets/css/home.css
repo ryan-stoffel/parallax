@@ -199,9 +199,15 @@
   visibility: hidden;
 }
 
-/* A script may draw the cable, so the plain one waits a while for word that none will. */
+/* Its end goes behind the laptop, which the canvas may well draw. */
+.cable.kept {
+  z-index: 0;
+}
+
+/* A script may draw the cable, so the plain one waits a while for word that none will. `kept` is that word for
+   one scene. */
 @media (scripting: enabled) {
-  :root:not(.plain) .cable svg {
+  :root:not(.plain) .cable:not(.kept) svg {
     animation: waiting 8s;
   }
 }
@@ -225,10 +231,21 @@
   }
 }
 
-/* While the phones are on their way, it comes with them. */
+/* While the phones are on their way, it comes with them. If no script is there to draw them after a while, it
+   shows. That is no motion, so it's also for a reader who wants none. */
 @media (scripting: enabled) {
-  :root:not(.plain) .tilt:not(.shown) .toast {
+  :root:not(.plain) .tilt:not(.shown, .kept) .toast {
     visibility: hidden;
+  }
+
+  :root:not(.plain, .live) .tilt .toast {
+    animation: alone 0s 8s forwards !important;
+  }
+}
+
+@keyframes alone {
+  to {
+    visibility: visible;
   }
 }
 

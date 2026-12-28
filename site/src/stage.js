@@ -13,6 +13,8 @@ import { built, clamp, page, pointer, still, wake } from "./shared.js";
 
 const PAST = 0.18; // how far the canvas reaches past the screen, as a share of its height
 const SOON = 1.2; // how many screens away a scene gets ready to be drawn
+const LONG = 8000; // milliseconds until a scene's picture stops waiting for it, as long as home.css waits for a script
+const PATIENCE = 500; // and until a dialog does without the laptop
 export const views = [];
 const root = document.documentElement;
 let renderer, room, canvas, ratio, size, frame = 0, slow = 0, last = 0;
@@ -85,7 +87,7 @@ async function build(view) {
   if (onScreen(view)) await Promise.race([pictureOf(view)?.decode().catch(() => {}), pause(1500)]);
   await document.fonts.load("500 20px Sora").catch(() => {}); // for the letters on the keys
   Object.assign(scene, view);
-  if (view === bench) bench = scene, cast[0] === view && (cast = [scene]);
+  if (view === bench) bench = scene;
   else views[views.indexOf(view)] = scene;
   scene.scene = new Scene();
   scene.scene.environment = room;
@@ -111,6 +113,11 @@ function reveal(view) {
   root.classList.add("free");
 }
 
+/** The picture of the scene at `at` is what there is to see, and that of what hangs from it. A scene that comes late still takes over. */
+function keep(at) {
+  for (const view of views) if (view.at === at || view.hangs === at) view.element.classList.add("kept");
+}
+
 const { saveData, effectiveType = "4g" } = navigator.connection ?? {};
 const thrifty = Boolean(saveData) || effectiveType !== "4g";
 const idle = () => new Promise((done) => ("requestIdleCallback" in window ? requestIdleCallback(done, { timeout: 400 }) : setTimeout(done, 80)));
@@ -133,8 +140,10 @@ function next() {
   if (making.size && (far || [...making].some(onScreen))) return;
   if (far > size.height * SOON) return void bringMore();
   making.add(first);
+  const late = setTimeout(keep, LONG, first.at);
   build(first)
-    .catch((error) => (console.warn(error), root.classList.add("free")))
+    .catch((error) => (console.warn(error), root.classList.add("free"), keep(first.at)))
+    .then(() => clearTimeout(late))
     .then(idle)
     .then(() => making.delete(first));
 }
@@ -170,7 +179,8 @@ export function draw(now = performance.now(), always = false) {
   for (const view of [...seen].sort((a, b) => !!a.place - !!b.place)) {
     if (view.update({ now, step, still, view, seconds: (now - view.born) / 1000 }) && !still) moving = true;
   }
-  for (const view of cast) if (view.ready && !view.shown && !seen.includes(view)) reveal(view);
+  // One that was passed while it was on its way counts too, but not a cable that has nothing to hang from.
+  for (const view of cast) if (view.ready && view.area && !view.shown && !seen.includes(view)) reveal(view);
   if (!moving && !always) return false;
   page.dirty = false;
   if (top !== canvas.top) canvas.style.transform = `translate3d(0, ${(canvas.top = top) - base}px, 0)`;
@@ -220,14 +230,22 @@ function stop() {
   if (cast !== views) bench.lost();
 }
 
+/** Asks for the laptop's files, for a reader who may be about to open the dialog. */
+export const expect = () => void bring(bench).catch(() => {}); // it is asked for again when it's lent
+
+let readying; // the laptop, until it is ready
+
 /**
  * Lends the canvas to a dialog, for the laptop that `element` leaves room for. A picture of the
  * page's models stays behind it. `lit` is called when the laptop's screen is open, and
  * `lost` if the browser drops the canvas. Gives a way to close the lid, one to nudge it, and one to
- * give the canvas back.
+ * give the canvas back, or nothing if the laptop isn't ready in time.
  */
 export async function lend(element, lit, lost) {
   if (!canvas.isConnected || cast !== views) return undefined;
+  // The page keeps the canvas until then, or files that never come would hold it.
+  if (!bench.ready) await Promise.race([(readying ??= build(bench).finally(() => (readying = undefined))), pause(PATIENCE)]);
+  if (!bench.ready || !canvas.isConnected || cast !== views) return undefined;
   const behind = document.createElement("canvas");
   Object.assign(behind, { width: canvas.width, height: canvas.height, className: "stage" });
   Object.assign(behind.style, { width: canvas.style.width, height: canvas.style.height, transform: canvas.style.transform });
@@ -247,15 +265,8 @@ export async function lend(element, lit, lost) {
     if (canvas.isConnected) behind.replaceWith(canvas), layout(), draw(performance.now(), true);
     else behind.remove();
   };
-  try {
-    if (bench.ready) layout();
-    else await build(bench);
-    if (!canvas.isConnected) return void end();
-    bench.begin();
-  } catch (error) {
-    end();
-    throw error;
-  }
+  layout();
+  bench.begin();
   return { end, close: bench.close, nod: bench.nod };
 }
 
