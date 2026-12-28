@@ -55,6 +55,34 @@ With no other device at hand, run `plx connect approve` on one of your computers
 
 Pairing with a code still works for a computer that isn't on your account, or on a LAN with no internet. Use Pair a device and Pair computer in Settings > Connections.
 
+## Use a web browser
+
+[app.parallax.codes](https://app.parallax.codes) runs Parallax in a browser, with nothing to install.
+
+1. On each computer you want to reach, turn on Parallax on the web in Settings > Connections. It's off until you do.
+2. Open app.parallax.codes in the browser and sign in to the same account.
+3. The browser and a device you already use show the same six digits. Compare them, then choose Allow on that device.
+
+Allow has Read only ticked, so the browser can read threads and can't change anything. Untick it to give the browser full access. The browser shows one computer at a time and asks you to sign in for each one, and again after a day.
+
+The connection is encrypted between the browser and your computer, as on every other device. But a browser loads the app from the website each time, so whoever publishes that site could read what the browser opens. Leave the setting off on a computer where that matters.
+
+On your own network, Open in a browser in Settings > Connections serves the app from your computer instead, and uses neither the website nor the relay.
+
+## Share a thread with a guest
+
+A guest link opens one thread in a browser, for someone with no Parallax account. The thread's computer needs Parallax on the web turned on.
+
+1. In the thread's menu, choose Share with guest.
+2. Tick Guest can suggest messages if you want to hear from them.
+3. Create the link and send it. Parallax shows it only once.
+
+The link works in the first browser that opens it, for 24 hours. The guest sees the thread's messages, replies, and tool calls with their output, live. That includes anything the agent read or printed, so check the thread first. A guest can't see files, diffs, images, or other threads, and can't start, stop, or approve anything.
+
+A message a guest suggests waits in the thread until you choose Send or Dismiss.
+
+Choose Stop sharing to end the link at once. A new link for the same thread, archiving or deleting the thread, and turning off Parallax on the web end it too.
+
 ## Routes
 
 You can add a direct address to a computer and change the order of its routes. Both stay on that device and don't sync.

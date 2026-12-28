@@ -36,12 +36,13 @@ To turn this off on a computer, create an empty file named `disable-direct` in i
 
 ## Docs
 
-- [User guide](guide.md): adding computers and devices, routes, limits, and removing them.
+- [User guide](guide.md): adding computers and devices, using a browser, sharing a thread with a guest, routes, limits, and removing them.
 - [Troubleshooting](troubleshooting.md): every error, what it means, and what to do, and where the logs are.
 
 ## What's available
 
 - The desktop app for macOS (Apple silicon), Windows, and Linux, from the [install steps](../../README.md#install) or the [releases page](https://github.com/ryan-stoffel/parallax/releases).
-- Nightly builds only. Parallax has no stable release yet.
-- An iOS app, whose source is in [`apps/mobile`](../../apps/mobile). It isn't on the App Store, and there's no Play Store or Android release.
-- No hosted browser client. A browser can only use the app your own `plxd` serves on your network, with Open in a browser in Settings > Connections.
+- Stable and nightly releases. The install steps get the newest nightly, and new Connect work reaches nightlies first.
+- A web browser, at [app.parallax.codes](https://app.parallax.codes), for the computers you turn it on for. See [Use a web browser](guide.md#use-a-web-browser).
+- Guest links, which show one thread to someone with no Parallax account. See [Share a thread with a guest](guide.md#share-a-thread-with-a-guest).
+- iOS and Android apps, whose source is in [`apps/mobile`](../../apps/mobile). Neither is on the App Store or Play Store yet.
