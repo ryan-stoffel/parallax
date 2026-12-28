@@ -1350,7 +1350,10 @@ test("a transcript left open loads ahead of the reader, and further once they sc
     const rows: Item[] = [{ kind: "assistant", key: "a", text: "The newest reply." }];
     render(<TranscriptView rows={rows} sent={new Map()} live={false} onNearTop={older} />);
     const log = document.querySelector<HTMLElement>('[role="log"]')!;
-    Object.defineProperties(log, { clientHeight: { value: 100 }, scrollHeight: { value: 400 } });
+    Object.defineProperties(log, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 400, configurable: true },
+    });
     const scroll = (top: number) =>
       act(() => {
         log.scrollTop = top;
@@ -1365,6 +1368,11 @@ test("a transcript left open loads ahead of the reader, and further once they sc
     // Within a screen of the top, a failure is worth saying.
     scroll(50);
     expect(older).toHaveBeenLastCalledWith(false);
+
+    // Not at the end of a transcript that short, which the reader only follows.
+    Object.defineProperty(log, "scrollHeight", { value: 150 });
+    scroll(50);
+    expect(older).toHaveBeenLastCalledWith(true);
   } finally {
     vi.useRealTimers();
   }

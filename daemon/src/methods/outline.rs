@@ -3,7 +3,7 @@
 //! opened, so an `outline` page of `orchestration/threadHistory` leaves them out and reaches much
 //! further back in the same bytes. `orchestration/callDetails` reads them for one call.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use parallax_protocol::jsonrpc::ErrorObject;
@@ -119,8 +119,9 @@ fn page(log: &EventLog, params: &ThreadHistoryParams) -> Result<ThreadHistoryRes
 struct Outline {
     /// The calls something was left out of.
     cut: BTreeSet<String>,
-    /// The subagents something is in from. The last thing each did says when, and on which model.
-    subagents: HashSet<String>,
+    /// The subagents something is in from, and whether it names their model. The last thing each
+    /// did says when.
+    subagents: HashMap<String, bool>,
     /// Whether a `requestUsage` is in. Only the newest one shows.
     usage: bool,
 }
@@ -222,7 +223,9 @@ impl Outline {
                 model,
                 item,
             } => {
-                let last = self.subagents.insert(call_id.clone());
+                let last = !self.subagents.contains_key(&call_id);
+                let named = self.subagents.entry(call_id.clone()).or_default();
+                let first_model = model.is_some() && !std::mem::replace(named, true);
                 let whole = matches!(&*item, AgentOutputItem::Text { .. })
                     || matches!(&*item, AgentOutputItem::ToolCall { call_id, .. }
                         if shown.get(call_id) == Some(&true));
@@ -232,7 +235,7 @@ impl Outline {
                 // How a subagent it started ended.
                 let answer = matches!(&*item, AgentOutputItem::ToolResult { call_id, .. }
                     if shown.get(call_id) != Some(&false));
-                (whole || answer || last).then(|| AgentOutputItem::Subagent {
+                (whole || answer || last || first_model).then(|| AgentOutputItem::Subagent {
                     call_id,
                     agent_type,
                     model,
@@ -436,13 +439,20 @@ mod tests {
             result("files", &padding),
             text("Done"),
         ];
+        let on_opus = |item| AgentOutputItem::Subagent {
+            call_id: "agent".to_owned(),
+            agent_type: None,
+            model: Some("opus".to_owned()),
+            item: Box::new(item),
+        };
         let mut turn = shown.clone();
         turn.insert(3, by_subagent("agent", call("inner", "Bash")));
         turn.insert(4, by_subagent("agent", result("inner", "short")));
         turn.extend([
             by_subagent("agent", call("nested", "Agent")),
             by_subagent("agent", result("nested", &padding)),
-            by_subagent("agent", call("last", "Bash")),
+            on_opus(call("earlier", "Bash")),
+            on_opus(call("last", "Bash")),
             by_subagent("agent", result("last", &padding)),
             result("bash", &padding),
             result("agent", "ok"),
@@ -471,6 +481,12 @@ mod tests {
         left.extend([
             by_subagent("agent", call("nested", "Agent")),
             by_subagent("agent", emptied("nested")),
+            // The newest one that names its model, and the last one.
+            on_opus(AgentOutputItem::ToolCall {
+                call_id: "last".to_owned(),
+                name: "Bash".to_owned(),
+                input: json!(null),
+            }),
             by_subagent("agent", emptied("last")),
             emptied("bash"),
             result("agent", "ok"),

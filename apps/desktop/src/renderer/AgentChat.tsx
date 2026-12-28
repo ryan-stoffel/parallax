@@ -1524,7 +1524,8 @@ export function TranscriptView({
     // While following the end, fill only a page that can't scroll until it settles. A jump to
     // the very top also counts, even if the bottom is still close enough to follow.
     if (atBottom.current && el.scrollTop > 0 && !settled) return;
-    onNearTop(el.scrollTop >= el.clientHeight);
+    // Following the end of a short transcript isn't asking for more, however near the top is.
+    onNearTop(el.scrollTop >= el.clientHeight || (atBottom.current && el.scrollTop > 0));
   };
   useLayoutEffect(() => {
     if (scrollRef.current) loadNearTop(scrollRef.current);
