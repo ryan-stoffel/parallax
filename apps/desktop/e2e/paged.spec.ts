@@ -141,8 +141,7 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
   // Scrolled to within `screens` of the top, the page before loads, and the first message in view
   // stays where it was, at a greater scroll offset, until there's no page left.
   let pages = 0;
-  // Off the end, where fewer are kept loaded.
-  await page.evaluate(`document.querySelector('[role="log"]').scrollTop -= 100`);
+  let stopped = "";
   const plxd = servePids(launched.dataDir).at(-1)!;
   for (;;) {
     // Every other page arrives after the list has stopped scrolling, as from a slow host: plxd
@@ -162,6 +161,12 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
           height = log.scrollHeight;
           since = performance.now();
         }
+        // Off the end first, where fewer are kept loaded. While a thread opens, measuring its rows
+        // can undo a scroll (PLX-1988).
+        if (log.scrollHeight - log.scrollTop - log.clientHeight < 50) {
+          log.scrollTop -= 100;
+          continue;
+        }
         if (log.scrollTop < line + 300) return;
         while (log.scrollTop >= line + 300) {
           log.scrollTop -= 250;
@@ -169,7 +174,8 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
         }
       }
     })()`);
-    // Then past it, which loads the page before. No row has moved for the load yet.
+    // Then past it, which loads the page before. No row has moved for the load yet. Never down: a
+    // chat still short of it would go to its end.
     if (slow) {
       process.kill(plxd, "SIGSTOP");
       // Well past the 150 ms after its last scroll event that the virtualizer counts as scrolling.
@@ -181,7 +187,7 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
       scrollTop: number;
     }>(`(async () => {
       const log = document.querySelector('[role="log"]');
-      log.scrollTop = log.clientHeight * ${screens} - 1;
+      log.scrollTop = Math.min(log.scrollTop, log.clientHeight * ${screens} - 1);
       for (;;) {
         const { top, bottom } = log.getBoundingClientRect();
         const row = [...log.querySelectorAll("div")].find((d) => {
@@ -197,7 +203,13 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
       .toBeGreaterThan(shown.scrollTop + 100)
       .then(() => true)
       .catch(() => false);
-    if (!loaded) break;
+    if (!loaded) {
+      stopped = await page.evaluate<string>(`(() => {
+        const { scrollTop, clientHeight, scrollHeight } = document.querySelector('[role="log"]');
+        return scrollTop + " px down, " + clientHeight + " of " + scrollHeight + " px in view";
+      })()`);
+      break;
+    }
     // The row can be out of the window for a frame while the list catches up with the new
     // offset, so a slow machine sees it missing once. It must settle where it was.
     await expect
@@ -207,7 +219,7 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
       .toBeLessThan(2);
     pages += 1;
   }
-  expect(pages).toBeGreaterThanOrEqual(3);
+  expect(pages, `pages loaded before it stopped ${stopped}`).toBeGreaterThanOrEqual(3);
   await page.evaluate(`document.querySelector('[role="log"]').scrollTop = 0`);
   await expect(first).toBeVisible();
 });
