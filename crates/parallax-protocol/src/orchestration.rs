@@ -12,7 +12,8 @@
 //! - With `afterSeq`, either one replays the events after it instead, when there are at most
 //!   [`MAX_REPLAY_EVENTS`] of them and [`MAX_REPLAY_BYTES`] of JSON still in plxd's window, and
 //!   answers with a fresh snapshot otherwise (T3 Code's `decideThreadResume`).
-//! - `orchestration/threadHistory` pages a thread's older events.
+//! - `orchestration/threadHistory` pages a thread's older events, and
+//!   `orchestration/callDetails` reads what an outline page left out of one tool call.
 //!
 //! Events arrive as `events/event` notifications, a subscription that falls behind ends with
 //! `events/resync`, and `events/unsubscribe` ends one, as for `events/subscribe`.
@@ -488,6 +489,11 @@ pub struct ThreadHistoryParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub known_compacted: Option<u64>,
+    /// Leave out what chat shows only once a row is opened: long tool output, and what subagents
+    /// did apart from their messages (PLX-1979). `orchestration/callDetails` has it. The page
+    /// then reaches further back in the same number of bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outline: bool,
 }
 
 /// Result of `orchestration/threadHistory`.
@@ -498,6 +504,42 @@ pub struct ThreadHistoryResult {
     pub events: Vec<LoggedEvent>,
     /// Whether older ones remain.
     pub more: bool,
+    /// The `before` of the next page, for an `outline` page, whose oldest events may be left out.
+    /// Absent means the first event's `seq`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before: Option<u64>,
+    /// The tool calls an `outline` page left output or a subagent's work out of, by call id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut: Vec<String>,
+}
+
+/// Params of `orchestration/callDetails`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CallDetailsParams {
+    /// The thread: its run id.
+    pub thread_id: RunId,
+    /// The tool call.
+    pub call_id: String,
+    /// Reads the events after this `seq`: the one before the call's event, or a page's `next`.
+    pub after: u64,
+    /// Everything the subagent the call started did, up to its end, instead of only the call
+    /// and its result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subagent: bool,
+}
+
+/// Result of `orchestration/callDetails`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CallDetailsResult {
+    /// The call's events, oldest first, each with only the call's own items, in full.
+    pub events: Vec<LoggedEvent>,
+    /// The `after` of the next page. Absent once the call's events are all read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next: Option<u64>,
 }
 
 /// Params of `orchestration/threadRuns`.

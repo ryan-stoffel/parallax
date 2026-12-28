@@ -281,7 +281,12 @@ export interface Subagent {
   finished?: { status: AgentSubagentStatus; summary?: string };
   /** When its call was made. */
   at?: string;
+  /** Its call's row, as `Item`'s `key`. */
+  key?: string;
 }
+
+/** The `seq` of the event a row came from. */
+export const seqOf = (key: string) => Number.parseInt(key, 10);
 
 /** The tools that start one of Claude Code's own subagents: `Agent`, once `Task`. */
 const isSubagentTool = (name: string | null) => name === "Agent" || name === "Task";
@@ -767,6 +772,7 @@ function applyOutput(
         const sub = subagents[callId];
         subagents[callId] = {
           callId,
+          key,
           items: [],
           ...sub,
           ...(owner && { parent: owner }),

@@ -51,9 +51,18 @@ interface AgentRunView {
   cancel: (drop?: boolean) => Promise<string | undefined>;
   /** Whether older events are left to load, for a transcript that opened at its end (PLX-490). */
   older: boolean;
-  /** Loads the page of events before the oldest loaded, one page at a time. */
-  loadOlder: () => void;
+  /**
+   * Loads the page of events before the oldest loaded, one page at a time. `ahead` of the reader,
+   * a failure shows nothing, since they ask again once they get there.
+   */
+  loadOlder: (ahead?: boolean) => void;
+  /** The calls whose output or subagent's work the pages in leave out (`useCallDetails`). */
+  cut: ReadonlySet<string>;
+  /** The oldest `seq` of the snapshot it opened with, or of the last fresh one. */
+  openedAt?: number;
 }
+
+const noneCut: ReadonlySet<string> = new Set();
 
 /**
  * A transcript's events loaded so far, oldest first, and the `seq` to load older ones before,
@@ -63,6 +72,10 @@ interface Pages {
   events: LoggedEvent[];
   before?: number;
   loading?: boolean;
+  /** Whether that page is `ahead` of the reader, who isn't told if it fails. */
+  ahead?: boolean;
+  /** Whether the last page failed. No more load ahead until the reader asks for one. */
+  failed?: boolean;
 }
 
 /**
@@ -117,6 +130,8 @@ export function useAgentRun(
   const [sent, setSent] = useState<ReadonlyMap<string, SentMessage>>(new Map());
   const pages = useRef<Pages>(undefined);
   const [older, setOlder] = useState(false);
+  const [cut, setCut] = useState(noneCut);
+  const [openedAt, setOpenedAt] = useState<number>();
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   const [held, setHeld] = useState(false);
   const [background, setBackground] = useState<AgentBackgroundTask[]>([]);
@@ -127,9 +142,12 @@ export function useAgentRun(
   // Loads the page before `p`'s oldest event into it, one at a time: `false` while another is
   // on its way, or once a fresh snapshot replaced `p` or the page failed.
   const loadPage = useCallback(
-    async (p: Pages) => {
-      if (p.before === undefined || p.loading) return false;
+    async (p: Pages, ahead = false) => {
+      // Someone who reaches the top while a page is on its way is told if it fails.
+      if (!ahead) p.ahead = false;
+      if (p.before === undefined || p.loading || (ahead && p.failed)) return false;
       p.loading = true;
+      p.ahead = ahead;
       const before = p.before;
       // A rewritten turn may span pages of queue edits. A raw output at the same seq still
       // needs the rewrite, so acknowledge only a compacted row that covers this cursor (0052).
@@ -142,19 +160,22 @@ export function useAgentRun(
       const page = await window.parallax.request(hostId, "orchestration/threadHistory", {
         threadId: runId,
         before,
-        ...(history === "small" && { chat: true }),
+        // Without what closed rows don't show. An older plxd sends it anyway.
+        ...(history === "small" && { chat: true, outline: true }),
         ...(known && { knownCompacted: output.seq }),
       });
       p.loading = false;
+      p.failed = "error" in page;
       if (pages.current !== p) return false;
       if ("error" in page) {
-        setError(page.error.message);
+        if (!p.ahead) setError(page.error.message);
         return false;
       }
-      const { events, more } = page.result;
+      const { events, more, before: next, cut } = page.result;
       p.events = [...events, ...p.events];
-      p.before = more ? events[0]?.seq : undefined;
+      p.before = more ? (next ?? events[0]?.seq) : undefined;
       setOlder(p.before !== undefined);
+      if (cut?.length) setCut((prev) => new Set([...prev, ...cut]));
       setTranscript((prev) => rebuild(prev, p.events, runId));
       return true;
     },
@@ -212,6 +233,8 @@ export function useAgentRun(
           events = [];
           reverted = false;
           setOlder(p.before !== undefined);
+          setCut(noneCut);
+          setOpenedAt(s.events[0]?.seq ?? s.seq);
           showQueue(queuedOf(s.runs));
           setHeld(s.runs.some((r) => r.status === "queued" && r.queueHeld));
           setBackground(s.background ?? []);
@@ -270,9 +293,12 @@ export function useAgentRun(
     };
   }, [hostId, runId, watchKey, failed, loadPage]);
 
-  const loadOlder = useCallback(() => {
-    if (pages.current) void loadPage(pages.current);
-  }, [loadPage]);
+  const loadOlder = useCallback(
+    (ahead?: boolean) => {
+      if (pages.current) void loadPage(pages.current, ahead);
+    },
+    [loadPage],
+  );
 
   const send = useCallback(
     async (
@@ -353,5 +379,7 @@ export function useAgentRun(
     runs,
     older,
     loadOlder,
+    cut,
+    openedAt,
   };
 }

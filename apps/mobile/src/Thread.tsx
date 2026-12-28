@@ -789,7 +789,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
             keyboardDismissMode="interactive"
             accessibilityLabel={t("Transcript")}
             // Inverted, the end is the top: scrolling up to it loads the older page (PLX-1001).
-            onEndReached={older ? loadOlder : undefined}
+            onEndReached={older ? () => loadOlder() : undefined}
             onEndReachedThreshold={1}
             ListHeaderComponent={
               <View style={{ gap: 14, marginTop: 14 }}>
