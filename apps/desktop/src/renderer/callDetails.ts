@@ -37,8 +37,8 @@ export function useCallDetails(
     asked.current.clear();
     setRead(noneRead);
   }, [cut]);
-  const load = useCallback(
-    async (callId: string, key: string, subagent = false) => {
+  const readCall = useCallback(
+    async (callId: string, key: string, subagent: boolean) => {
       if (asked.current.has(callId)) return;
       asked.current.add(callId);
       const put = (detail: CallDetail) => setRead((prev) => new Map(prev).set(callId, detail));
@@ -64,7 +64,13 @@ export function useCallDetails(
     },
     [hostId, runId],
   );
-  return useMemo(() => ({ cut, read, load: (...args) => void load(...args) }), [cut, read, load]);
+  // The same function whatever has been read, since rows ask in an effect that depends on it: one
+  // that failed is asked for again only as its row opens again.
+  const load = useCallback(
+    (callId: string, key: string, subagent = false) => void readCall(callId, key, subagent),
+    [readCall],
+  );
+  return useMemo(() => ({ cut, read, load }), [cut, read, load]);
 }
 
 /** A transcript's subagents, those read whole in place of what its pages hold of them. */
@@ -77,9 +83,9 @@ export function withDetails(
   for (const [callId, detail] of read) {
     const held = subagents?.[callId];
     if (!held || !detail.whole || !cut.has(callId)) continue;
-    // One still going has done more since it was read.
+    // One read while it was still going has done more since, up to its end.
     const { seq } = detail.whole;
-    const now = held.finished
+    const now = detail.whole.subagents?.[callId]?.finished
       ? detail.whole
       : applyEvents(
           detail.whole,

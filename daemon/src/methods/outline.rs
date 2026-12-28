@@ -3,7 +3,7 @@
 //! opened, so an `outline` page of `orchestration/threadHistory` leaves them out and reaches much
 //! further back in the same bytes. `orchestration/callDetails` reads them for one call.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use parallax_protocol::jsonrpc::ErrorObject;
@@ -119,6 +119,8 @@ fn page(log: &EventLog, params: &ThreadHistoryParams) -> Result<ThreadHistoryRes
 struct Outline {
     /// The calls something was left out of.
     cut: BTreeSet<String>,
+    /// The subagents something is in from. The last thing each did says when, and on which model.
+    subagents: HashSet<String>,
     /// Whether a `requestUsage` is in. Only the newest one shows.
     usage: bool,
 }
@@ -126,16 +128,21 @@ struct Outline {
 impl Outline {
     /// `events`, newest first, without what a closed row doesn't show.
     fn apply(&mut self, events: Vec<LoggedEvent>) -> Vec<LoggedEvent> {
-        // Whether each call's answer shows, by its tool, since a result names only its call. The
-        // output of a call that isn't here stays whole.
+        // Whether each call's answer shows, by its tool, since a result names only its call: for a
+        // subagent's own call, whether it started another. The answer to a call that isn't here
+        // stays in.
         let mut shown = HashMap::new();
         for logged in &events {
             let ParallaxEvent::AgentOutput { items, .. } = &logged.event else {
                 continue;
             };
             for item in items {
+                let (item, tools) = match item {
+                    AgentOutputItem::Subagent { item, .. } => (&**item, SUBAGENT_TOOLS),
+                    item => (item, SHOWN_ANSWERS),
+                };
                 if let AgentOutputItem::ToolCall { call_id, name, .. } = item {
-                    shown.insert(call_id.clone(), SHOWN_ANSWERS.contains(&name.as_str()));
+                    shown.insert(call_id.clone(), tools.contains(&name.as_str()));
                 }
             }
         }
@@ -209,17 +216,55 @@ impl Outline {
                     images,
                 })
             }
-            // A subagent's row shows the last thing it said, and one it started has its own row.
-            AgentOutputItem::Subagent { call_id, item, .. }
-                if !matches!(&*item, AgentOutputItem::Text { .. })
-                    && !matches!(&*item, AgentOutputItem::ToolCall { name, .. }
-                        if SUBAGENT_TOOLS.contains(&name.as_str())) =>
-            {
-                self.cut.insert(call_id);
-                None
+            AgentOutputItem::Subagent {
+                call_id,
+                agent_type,
+                model,
+                item,
+            } => {
+                let last = self.subagents.insert(call_id.clone());
+                let whole = matches!(&*item, AgentOutputItem::Text { .. })
+                    || matches!(&*item, AgentOutputItem::ToolCall { call_id, .. }
+                        if shown.get(call_id) == Some(&true));
+                if !whole {
+                    self.cut.insert(call_id.clone());
+                }
+                // How a subagent it started ended.
+                let answer = matches!(&*item, AgentOutputItem::ToolResult { call_id, .. }
+                    if shown.get(call_id) != Some(&false));
+                (whole || answer || last).then(|| AgentOutputItem::Subagent {
+                    call_id,
+                    agent_type,
+                    model,
+                    item: if whole {
+                        item
+                    } else {
+                        Box::new(emptied(*item))
+                    },
+                })
             }
             item => Some(item),
         }
+    }
+}
+
+/// `item` without its contents, where a closed row needs only that it happened.
+fn emptied(item: AgentOutputItem) -> AgentOutputItem {
+    match item {
+        AgentOutputItem::ToolCall { call_id, name, .. } => AgentOutputItem::ToolCall {
+            call_id,
+            name,
+            input: serde_json::Value::Null,
+        },
+        AgentOutputItem::ToolResult {
+            call_id, status, ..
+        } => AgentOutputItem::ToolResult {
+            call_id,
+            status,
+            output: None,
+            images: Vec::new(),
+        },
+        item => item,
     }
 }
 
@@ -229,13 +274,15 @@ fn details(log: &EventLog, params: &CallDetailsParams) -> Result<CallDetailsResu
     let mut after = params.after;
     let mut events = Vec::new();
     let (mut bytes, mut read) = (0, 0);
+    // The id as the stored JSON has it. Cursor's have a newline in them.
+    let quoted = serde_json::Value::from(params.call_id.as_str()).to_string();
     loop {
         let (entries, more) =
             log.run_events(params.thread_id, after, PAGE_EVENTS, SNAPSHOT_PAGE_BYTES)?;
         for entry in &entries {
             after = entry.seq;
             read += entry.bytes();
-            if !entry.json.get().contains(&params.call_id) {
+            if !entry.json.get().contains(&quoted) {
                 continue;
             }
             let mut event = logged(entry);
@@ -392,7 +439,14 @@ mod tests {
         let mut turn = shown.clone();
         turn.insert(3, by_subagent("agent", call("inner", "Bash")));
         turn.insert(4, by_subagent("agent", result("inner", "short")));
-        turn.extend([result("bash", &padding), result("agent", "ok")]);
+        turn.extend([
+            by_subagent("agent", call("nested", "Agent")),
+            by_subagent("agent", result("nested", &padding)),
+            by_subagent("agent", call("last", "Bash")),
+            by_subagent("agent", result("last", &padding)),
+            result("bash", &padding),
+            result("agent", "ok"),
+        ]);
         put(&log, run, turn, None);
         log.append_in_memory(
             jiff::Timestamp::now(),
@@ -408,13 +462,17 @@ mod tests {
         };
         let mut left = vec![result("lost", &padding)];
         left.extend(shown);
+        let emptied = |call_id: &str| AgentOutputItem::ToolResult {
+            call_id: call_id.to_owned(),
+            status: AgentToolStatus::Ok,
+            output: None,
+            images: Vec::new(),
+        };
         left.extend([
-            AgentOutputItem::ToolResult {
-                call_id: "bash".to_owned(),
-                status: AgentToolStatus::Ok,
-                output: None,
-                images: Vec::new(),
-            },
+            by_subagent("agent", call("nested", "Agent")),
+            by_subagent("agent", emptied("nested")),
+            by_subagent("agent", emptied("last")),
+            emptied("bash"),
             result("agent", "ok"),
         ]);
         assert_eq!(items(events), left, "a result with no call stays whole");
@@ -466,11 +524,12 @@ mod tests {
         let log = EventLog::new(1_000);
         let run = RunId::generate();
         let padding = "x".repeat(SNAPSHOT_PAGE_BYTES);
+        let bash = "call-0\nfc_0";
         let first = put(&log, run, vec![text("Hi"), call("agent", "Agent")], None);
         put(
             &log,
             run,
-            vec![call("bash", "Bash"), result("agent", "started")],
+            vec![call(bash, "Bash"), result("agent", "started")],
             None,
         );
         let mut work = vec![call("agent", "Agent"), result("agent", "started")];
@@ -489,12 +548,7 @@ mod tests {
             status: parallax_protocol::AgentSubagentStatus::Completed,
             summary: None,
         };
-        put(
-            &log,
-            run,
-            vec![done.clone(), result("bash", &padding)],
-            None,
-        );
+        put(&log, run, vec![done.clone(), result(bash, &padding)], None);
         work.push(done);
         put(&log, run, vec![by_subagent("agent", text("Late"))], None);
 
@@ -517,8 +571,8 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            read("bash", false).0,
-            [call("bash", "Bash"), result("bash", &padding)]
+            read(bash, false).0,
+            [call(bash, "Bash"), result(bash, &padding)]
         );
         let (all, pages) = read("agent", true);
         assert_eq!(all, work);

@@ -422,6 +422,7 @@ export function AgentChat({
     older,
     loadOlder,
     cut,
+    openedAt,
   } = useAgentRun(hostId, runId, opening, "small");
   const details = useCallDetails(hostId, runId, cut);
   // Permission requests (PLX-196): those answered here read as answered at once.
@@ -723,9 +724,7 @@ export function AgentChat({
     (usage: ComposerUsageData | undefined) => onUsage?.(runId, usage),
     [onUsage, runId],
   );
-  // The oldest row the transcript opened with. The calls older pages bring in open nothing.
-  const [openedAt, setOpenedAt] = useState<number>();
-  if (openedAt === undefined && items[0]) setOpenedAt(seqOf(items[0].key));
+  // The calls older pages bring in open nothing, nor do those a fresh snapshot does.
   const sinceOpened = (i: Item) => openedAt !== undefined && seqOf(i.key) >= openedAt;
   // The agent's browser tool calls that have answered (PLX-639). Each new one refreshes the side
   // panel's agent tabs; a new preview_open, unless it asked for the background, shows its tab.
@@ -734,14 +733,15 @@ export function AgentChat({
   );
   const previewCount = previews.length;
   const newPreviews = previews.filter(sinceOpened);
-  const seenPreviews = useRef<{ all: number; since: number }>(undefined);
+  const seenPreviews = useRef<{ all: number; since: number; openedAt?: number }>(undefined);
   useEffect(() => {
     const seen = seenPreviews.current;
-    seenPreviews.current = { all: previewCount, since: newPreviews.length };
+    seenPreviews.current = { all: previewCount, since: newPreviews.length, openedAt };
     if (previewCount === 0 || seen?.all === previewCount) return;
     // Several calls can answer at once, so any new preview_open counts.
     const opened =
       seen !== undefined &&
+      seen.openedAt === openedAt &&
       newPreviews
         .slice(seen.since)
         .some(
@@ -754,7 +754,7 @@ export function AgentChat({
     onPreview?.(runId, opened);
     // `newPreviews` is new each render; the count of all says when it changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewCount, onPreview, runId]);
+  }, [previewCount, openedAt, onPreview, runId]);
   // Each new device_open that worked shows its device in the side panel (PLX-886).
   const devicesOpened = items.filter(
     (i) =>
@@ -765,14 +765,15 @@ export function AgentChat({
   );
   const lastOpened = devicesOpened.at(-1);
   const openedDevice = lastOpened?.kind === "tool" ? openedDeviceId(lastOpened.output) : undefined;
-  const seenDevices = useRef<number>(undefined);
+  const seenDevices = useRef<{ count: number; openedAt?: number }>(undefined);
   useEffect(() => {
     const seen = seenDevices.current;
-    seenDevices.current = devicesOpened.length;
-    if (seen !== undefined && devicesOpened.length > seen) onDevice?.(runId, openedDevice);
+    seenDevices.current = { count: devicesOpened.length, openedAt };
+    if (seen?.openedAt === openedAt && seen && devicesOpened.length > seen.count)
+      onDevice?.(runId, openedDevice);
     // `devicesOpened` is new each render; its length says when it changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [devicesOpened.length, onDevice, runId]);
+  }, [devicesOpened.length, openedAt, onDevice, runId]);
   const subagents = useMemo(
     () =>
       onOpenSubagent && {

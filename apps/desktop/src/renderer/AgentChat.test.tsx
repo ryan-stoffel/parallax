@@ -610,7 +610,90 @@ test("a subagent an older page cut down opens whole, with what it has done since
     subagent: true,
   });
   await emit(said(21, "Third"));
-  expect(transcriptText()).toMatch(/Look around the repo.*First.*Second.*Third/);
+  const whole = /Look around the repo.*First.*Second.*Third/;
+  expect(transcriptText()).toMatch(whole);
+  await emit(output(22, { kind: "subagentFinished", callId: "a1", status: "completed" }));
+  expect(transcriptText()).toMatch(whole);
+});
+
+test("a call that can't be read says why, and is asked for once each time its row opens (PLX-1979)", async () => {
+  const { request, snapshot } = watchedBridge();
+  const cut: ThreadHistoryResult = {
+    events: [
+      output(
+        5,
+        { kind: "toolCall", callId: "c1", name: "Bash", input: { command: "ls" } },
+        { kind: "toolResult", callId: "c1", status: "ok" },
+      ),
+    ],
+    more: false,
+    cut: ["c1"],
+  };
+  const error = { code: -32000, message: "The computer went away." };
+  let asked = 0;
+  request.mockImplementation(async (_host, method) => {
+    if (method === "orchestration/callDetails" && ++asked)
+      return { error, logId: "log-1" } as never;
+    return {
+      result: method === "orchestration/threadHistory" ? cut : { runs: [] },
+      logId: "log-1",
+    };
+  });
+  await renderChat();
+  await snapshot([output(20)], true);
+  await settle();
+  const rows = () => [
+    ...document.querySelectorAll<HTMLDetailsElement>('[role="log"] details:not(:has(details))'),
+  ];
+  const toggle = async () => {
+    await act(async () => rows()[0]!.querySelector("summary")!.click());
+    await settle();
+    await settle();
+  };
+  for (const fold of document.querySelectorAll<HTMLElement>('[role="log"] details > summary'))
+    if (!rows()[0]?.contains(fold)) await act(async () => fold.click());
+  await toggle();
+  expect(transcriptText()).toContain(error.message);
+  expect(asked).toBe(1);
+  await toggle();
+  await toggle();
+  expect(asked).toBe(2);
+});
+
+test("a page that fails ahead of the reader waits for them to ask, and then says why (PLX-1979)", async () => {
+  const { request, snapshot } = watchedBridge();
+  const asked: ((answer: never) => void)[] = [];
+  request.mockImplementation((_host, method) =>
+    method === "orchestration/threadHistory"
+      ? new Promise((resolve) => asked.push(resolve))
+      : Promise.resolve({ result: { runs: [] }, logId: "log-1" }),
+  );
+  let view: ReturnType<typeof useAgentRun>;
+  function Reader() {
+    view = useAgentRun("local", runId, true, "small");
+    return view.error;
+  }
+  render(<Reader />);
+  await settle();
+  await snapshot([output(20, { kind: "text", text: "Newest" })], true);
+  const load = (ahead?: boolean) => act(async () => view.loadOlder(ahead));
+  const fail = () =>
+    act(async () => asked.at(-1)!({ error: { code: 1, message: "Too long" } } as never));
+
+  await load(true);
+  await fail();
+  await load(true);
+  expect(asked).toHaveLength(1);
+  expect(view!.error).toBeUndefined();
+
+  // Asked for at the top, and then while one loads ahead.
+  await load();
+  await act(async () => asked.at(-1)!({ result: { events: [], more: true, before: 9 } } as never));
+  await load(true);
+  await load();
+  expect(asked).toHaveLength(3);
+  await fail();
+  expect(view!.error).toBe("Too long");
 });
 
 test("a browser tab opened in an older page doesn't open the side panel (PLX-1979)", async () => {
@@ -621,10 +704,11 @@ test("a browser tab opened in an older page doesn't open the side panel (PLX-197
       { kind: "toolCall", callId, name: "mcp__plxd__preview_open", input: {} },
       { kind: "toolResult", callId, status: "ok" },
     );
-  request.mockImplementation(async (_host, method) => ({
+  const calls = [opened(5, "old"), opened(21, "new")];
+  request.mockImplementation(async (_host, method, params) => ({
     result:
       method === "orchestration/threadHistory"
-        ? { events: [opened(5, "old")], more: false }
+        ? { events: calls.filter((e) => e.seq < params.before!), more: false }
         : { runs: [] },
     logId: "log-1",
   }));
@@ -634,7 +718,15 @@ test("a browser tab opened in an older page doesn't open the side panel (PLX-197
   await snapshot([output(20, { kind: "text", text: "Opened it." })], true);
   await settle();
   expect(onPreview.mock.calls).toEqual([[runId, false]]);
-  await emit(opened(21, "new"));
+  await emit(calls[1]!);
+  expect(onPreview).toHaveBeenLastCalledWith(runId, true);
+
+  // A fresh snapshot, after a gap too long to replay, puts that call in an older page too.
+  onPreview.mockClear();
+  await snapshot([output(900, { kind: "text", text: "Done." })], true);
+  await settle();
+  expect(onPreview.mock.calls.filter(([, open]) => open)).toEqual([]);
+  await emit(opened(901, "newer"));
   expect(onPreview).toHaveBeenLastCalledWith(runId, true);
 });
 

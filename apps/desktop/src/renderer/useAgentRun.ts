@@ -58,6 +58,8 @@ interface AgentRunView {
   loadOlder: (ahead?: boolean) => void;
   /** The calls whose output or subagent's work the pages in leave out (`useCallDetails`). */
   cut: ReadonlySet<string>;
+  /** The oldest `seq` of the snapshot it opened with, or of the last fresh one. */
+  openedAt?: number;
 }
 
 const noneCut: ReadonlySet<string> = new Set();
@@ -70,6 +72,10 @@ interface Pages {
   events: LoggedEvent[];
   before?: number;
   loading?: boolean;
+  /** Whether that page is `ahead` of the reader, who isn't told if it fails. */
+  ahead?: boolean;
+  /** Whether the last page failed. No more load ahead until the reader asks for one. */
+  failed?: boolean;
 }
 
 /**
@@ -125,6 +131,7 @@ export function useAgentRun(
   const pages = useRef<Pages>(undefined);
   const [older, setOlder] = useState(false);
   const [cut, setCut] = useState(noneCut);
+  const [openedAt, setOpenedAt] = useState<number>();
   const [queue, setQueue] = useState<QueuedMessage[]>([]);
   const [held, setHeld] = useState(false);
   const [background, setBackground] = useState<AgentBackgroundTask[]>([]);
@@ -136,8 +143,11 @@ export function useAgentRun(
   // on its way, or once a fresh snapshot replaced `p` or the page failed.
   const loadPage = useCallback(
     async (p: Pages, ahead = false) => {
-      if (p.before === undefined || p.loading) return false;
+      // Someone who reaches the top while a page is on its way is told if it fails.
+      if (!ahead) p.ahead = false;
+      if (p.before === undefined || p.loading || (ahead && p.failed)) return false;
       p.loading = true;
+      p.ahead = ahead;
       const before = p.before;
       // A rewritten turn may span pages of queue edits. A raw output at the same seq still
       // needs the rewrite, so acknowledge only a compacted row that covers this cursor (0052).
@@ -155,9 +165,10 @@ export function useAgentRun(
         ...(known && { knownCompacted: output.seq }),
       });
       p.loading = false;
+      p.failed = "error" in page;
       if (pages.current !== p) return false;
       if ("error" in page) {
-        if (!ahead) setError(page.error.message);
+        if (!p.ahead) setError(page.error.message);
         return false;
       }
       const { events, more, before: next, cut } = page.result;
@@ -223,6 +234,7 @@ export function useAgentRun(
           reverted = false;
           setOlder(p.before !== undefined);
           setCut(noneCut);
+          setOpenedAt(s.events[0]?.seq ?? s.seq);
           showQueue(queuedOf(s.runs));
           setHeld(s.runs.some((r) => r.status === "queued" && r.queueHeld));
           setBackground(s.background ?? []);
@@ -368,5 +380,6 @@ export function useAgentRun(
     older,
     loadOlder,
     cut,
+    openedAt,
   };
 }
