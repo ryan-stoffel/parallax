@@ -17,8 +17,10 @@ import { close, launch, printFailure, servePids, type Launched } from "./launch"
 const measure = process.env["PLX_LOAD"] === "1";
 // Each turn is 21 events: its message, a thought, eight tool calls and results, its answer,
 // its end, and the run's end.
-const turns = measure ? 476 : 96;
+const turns = measure ? 476 : 192;
 const prompt = "The long run's first message";
+// How far above the view older pages load once it's scrolled up: `screensAhead.reading` (PLX-1979).
+const screens = 12;
 
 let launched: Launched | undefined;
 test.afterEach(async () => {
@@ -136,25 +138,38 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
     return;
   }
 
-  // Scrolled to within a screen of the top, the page before loads, and the first message in view
+  // Scrolled to within `screens` of the top, the page before loads, and the first message in view
   // stays where it was, at a greater scroll offset, until there's no page left.
   let pages = 0;
+  // Off the end, where fewer are kept loaded.
+  await page.evaluate(`document.querySelector('[role="log"]').scrollTop -= 100`);
   const plxd = servePids(launched.dataDir).at(-1)!;
   for (;;) {
     // Every other page arrives after the list has stopped scrolling, as from a slow host: plxd
     // is paused until then (PLX-545). Windows has no way to pause it.
     const slow = pages % 2 === 1 && process.platform !== "win32";
-    // 300 px under the last screen, where nothing loads, so the rows the jump lands on render and
-    // are measured, whatever the window's height: the list's overscan reaches up past the last
-    // screen's top, and the margin takes the drift of rows measured from their estimate.
-    await page.evaluate(`(() => {
+    // Up to just under where a page loads, a little at a time, so every row on the way renders and
+    // is measured, as when it's scrolled by hand. A jump past rows measured from their estimate
+    // would move the view as they render. Nothing loads there once the list has been still.
+    await page.evaluate(`(async () => {
       const log = document.querySelector('[role="log"]');
-      log.scrollTop = log.clientHeight + 300;
+      const line = log.clientHeight * ${screens};
+      for (;;) {
+        let height = log.scrollHeight;
+        for (let since = performance.now(); performance.now() - since < 500; ) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          if (log.scrollHeight === height) continue;
+          height = log.scrollHeight;
+          since = performance.now();
+        }
+        if (log.scrollTop < line + 300) return;
+        while (log.scrollTop >= line + 300) {
+          log.scrollTop -= 250;
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+      }
     })()`);
-    await page.waitForTimeout(300);
-    // Then up into the last screen in one go, which loads the page before. The rows rendered
-    // above the old view are in the new one, and none has moved for the load yet.
-    // The rows around the new offset render a frame later, so it waits for one in view.
+    // Then past it, which loads the page before. No row has moved for the load yet.
     if (slow) {
       process.kill(plxd, "SIGSTOP");
       // Well past the 150 ms after its last scroll event that the virtualizer counts as scrolling.
@@ -166,7 +181,7 @@ test("a long run opens at its end and scrolls back to its start (PLX-490)", asyn
       scrollTop: number;
     }>(`(async () => {
       const log = document.querySelector('[role="log"]');
-      log.scrollTop = log.clientHeight - 1;
+      log.scrollTop = log.clientHeight * ${screens} - 1;
       for (;;) {
         const { top, bottom } = log.getBoundingClientRect();
         const row = [...log.querySelectorAll("div")].find((d) => {
