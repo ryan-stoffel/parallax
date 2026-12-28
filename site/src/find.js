@@ -1,5 +1,6 @@
 // The docs' search as it is used: a field, and the list of what it finds. The keyboard on the docs' home
 // and the box that "/" opens on every page each have one. Nothing typed here leaves the page.
+import { files } from "./files.js";
 import { Search } from "./search.js";
 
 /** An element with its attributes and what goes in it. */
@@ -13,7 +14,7 @@ export function el(name, own = {}, ...inside) {
 let asked, ready;
 /** The index, read the first time a search starts, and again after a failure. */
 const index = () =>
-  (asked ??= fetch("/docs/search.json")
+  (asked ??= fetch(files["search.json"])
     .then((reply) => (reply.ok ? reply.json() : Promise.reject(new Error(String(reply.status)))))
     .then((json) => (ready = new Search(json)))
     .catch((error) => {

@@ -31,7 +31,7 @@ export function exactly(system, processor = "", graphics = "") {
 
 export let system;
 
-/** Sets the buttons up. `graphics` is what the browser calls its graphics, and `terminal` opens the other way to install. */
+/** Sets the buttons up. `graphics` is a promise for what the browser calls its graphics, and `terminal` opens the other way to install. */
 export async function downloads(graphics, terminal) {
   const card = $("#got");
   const [title, body, again, more, share, mark] = ["h3", "p", ".again", ".more", ".share", "use"].map((part) => card.querySelector(part));
@@ -113,9 +113,10 @@ export async function downloads(graphics, terminal) {
   addEventListener("pagehide", shut); // nor is the card still there after coming back from that page
   addEventListener("keydown", (event) => event.key === "Escape" && !$("dialog[open]") && shut());
 
-  system = exactly(systemOf(navigator), "", graphics);
+  system = systemOf(navigator);
   settle();
-  const { architecture } = (await navigator.userAgentData?.getHighEntropyValues?.(["architecture"]).catch(() => undefined)) ?? {};
-  system = exactly(system, architecture, graphics);
+  const about = navigator.userAgentData?.getHighEntropyValues?.(["architecture"]).catch(() => undefined);
+  system = exactly(system, "", await graphics);
+  system = exactly(system, (await about)?.architecture, await graphics);
   settle();
 }

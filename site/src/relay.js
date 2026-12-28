@@ -140,13 +140,11 @@ const DEEP = 1.1;
 const SIDE = 0.2; // of the scene's width, past each side of it, for the two glows to fade out in
 
 export const relay = {
-  at: "#wire",
-  needs: ["phone", "server", "keys"],
   fov: 14,
   pad: { x: SIDE, y: 0.1 },
   build(models, view) {
     const { titanium, bezel, void: dark, navy } = surface;
-    const phone = make(models.phone, { titanium, bezel, void: dark, "phone-screen": screen(picture("/screens/phone-approval.avif")) });
+    const phone = make(models.phone, { titanium, bezel, void: dark, "phone-screen": screen(picture("phone-approval")) });
     const gloss = make(models.phone.filter((part) => part.material === "phone-screen"), { "phone-screen": glare(0.12) });
     gloss.position.z = 0.002;
     phone.add(gloss);
@@ -236,6 +234,7 @@ export const relay = {
         // Held still: one leaving, one there, and one sealed on each side of the relay.
         if (still) [0, 1, 0.68, 0.7].forEach((t, i) => put(talk[i], t)), talk.slice(4).forEach((one) => put(one, 0, 0));
       },
+      late: () => (t = plan.every * 2 + REST),
       update({ step }) {
         lean.step(view.box, step);
         all.rotation.set(lean.y.value * 0.05, lean.x.value * 0.09, 0);

@@ -1,10 +1,11 @@
 // The globe: a computer that stays at home, a phone that goes from place to place, and the line between them.
 import { Box3, BufferAttribute, BufferGeometry, Color, CustomBlending, Euler, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, OneFactor, OneMinusSrcAlphaFactor, PlaneGeometry, ShaderMaterial, SphereGeometry, Vector2, Vector3 } from "three";
-import { glaze } from "./desk.js";
+import { files } from "./files.js";
+import { glaze } from "./laptop.js";
 import { adding, COBALT, glare, halo, LIT, machined, ORANGE, screen, surface } from "./materials.js";
 import { make } from "./models.js";
 import { letters, message } from "./relay.js";
-import { clamp, Follow, frame, held, inView, Lean, mix, page, passed, picture, smooth, still } from "./shared.js";
+import { clamp, Follow, frame, held, inView, Lean, mix, page, passed, picture, smooth, still, waitFor } from "./shared.js";
 
 const DOTS = 16000; // as art/land.mjs counts them
 /**
@@ -174,18 +175,16 @@ const air = () =>
   }));
 
 export const globe = {
-  at: "#globe",
-  needs: ["phone", "laptop"],
   fov: 18,
   pad: { x: 0.22, y: 0.1 },
   build(models, view) {
     const { titanium, bezel, void: dark } = surface;
-    const phone = make(models.phone, { titanium, bezel, void: dark, "phone-screen": screen(picture("/screens/phone-thread.avif")) });
+    const phone = make(models.phone, { titanium, bezel, void: dark, "phone-screen": screen(picture("phone-thread")) });
     const gloss = make(models.phone.filter((part) => part.material === "phone-screen"), { "phone-screen": glare(0.12) });
     gloss.position.z = 0.002;
     phone.add(gloss);
     phone.scale.setScalar(0.33);
-    const face = screen(picture("/screens/laptop-orchestrator.avif"));
+    const face = screen(picture("laptop-orchestrator"));
     const laptop = make(models.laptop, machined(face));
     const lid = laptop.getObjectByName("lid");
     lid.rotation.x = -Math.PI / 2 - 0.26;
@@ -198,11 +197,11 @@ export const globe = {
     const ball = new Mesh(new SphereGeometry(1, 96, 64), sea(uniforms));
     ball.renderOrder = -4;
     const earth = new Group().add(ball);
-    fetch(`/models/land.bin`).then(async (answer) => {
+    waitFor(fetch(files["land.bin"]).then(async (answer) => {
       if (!answer.ok) return;
       earth.add(land(new Uint16Array(await answer.arrayBuffer()), uniforms));
       page.dirty = true;
-    }, () => {});
+    }));
     const thread = line();
     const [cool, warm] = [halo(COBALT, 0.6, 1.9, 1.5), halo(ORANGE, 0.3, 1.3, 1.5)];
     const sky = air();
@@ -230,7 +229,7 @@ export const globe = {
     const lean = new Lean();
     const at = new Follow(0, 5);
     const lit = new Follow(0, 6);
-    let base = 0, idle = 0, from = 0, to = 1, clock = still ? THERE - 0.45 : 0, turn = 0, slim = false, wide = 1, drag = null;
+    let base = 0, idle = 0, from = 0, to = 1, clock = still ? THERE - 0.45 : 0, turn = 0, slim = false, wide = 1, drag = null, level = 0.5;
     const hold = held(view.element);
     view.element.addEventListener("pointerdown", (event) => {
       drag = { x: event.clientX, base };
@@ -262,6 +261,11 @@ export const globe = {
         wide = slim ? 2.47 : 2.4;
         frame(view.camera, new Vector3(0, slim ? 0.19 : 0.02, 0.1), 0, wide * (1 + 2 * view.pad.x));
       },
+      late() {
+        clock = THERE - 0.14;
+        lit.value = 1;
+        level = passed(view.box);
+      },
       update({ step }) {
         lean.step(view.box, step);
         if (!hold.on) idle += step;
@@ -270,7 +274,7 @@ export const globe = {
         if (clock < LEAVES) (from = base), (to = Math.floor(base + 0.4) + 1);
         else base = mix(from, to, smooth((clock - LEAVES) / (NEXT - LEAVES)));
         // Scrolling carries it along too.
-        at.goal = base + (still ? 0 : (passed(view.box) - 0.5) * 1.3);
+        at.goal = base + (still ? 0 : (passed(view.box) - level) * 1.3);
         at.step(step);
 
         // The globe turns so that the middle of the line faces the reader, or a little south of it, so

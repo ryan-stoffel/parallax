@@ -1,4 +1,4 @@
-// Works out the dots the globe shows as land, and writes public/models/land.bin.
+// Works out the dots the globe shows as land, and writes assets/models/land.bin.
 //
 //   node art/land.mjs path/to/ne_110m_land.geojson
 //
@@ -40,5 +40,5 @@ for (let i = 0; i < DOTS; i++) {
 }
 const bytes = Buffer.alloc(land.length * 2);
 land.forEach((i, n) => bytes.writeUInt16LE(i, n * 2));
-writeFileSync(new URL("../public/models/land.bin", import.meta.url), bytes);
+writeFileSync(new URL("../assets/models/land.bin", import.meta.url), bytes);
 console.log(`${land.length} of ${DOTS} dots are land`);

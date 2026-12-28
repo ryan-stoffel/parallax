@@ -195,19 +195,40 @@
   stroke-dasharray: 3 3;
 }
 
-.live .cable {
+.cable.shown {
   visibility: hidden;
 }
 
-/* Without the canvas, the notification stays on the phone that asks. */
-:root:not(.live) .toast {
+/* A script may draw the cable, so the plain one waits a while for word that none will. */
+@media (scripting: enabled) {
+  :root:not(.plain) .cable svg {
+    animation: waiting 8s;
+  }
+}
+
+@keyframes waiting {
+  from,
+  to {
+    visibility: hidden;
+  }
+}
+
+/* Until the canvas draws the phones, the notification stays on the one that asks. */
+.tilt:not(.shown) .toast {
   top: 58%;
   left: 86%;
 }
 
 @media (max-width: 1000px) {
-  :root:not(.live) .toast {
+  .tilt:not(.shown) .toast {
     display: none;
+  }
+}
+
+/* While the phones are on their way, it comes with them. */
+@media (scripting: enabled) {
+  :root:not(.plain) .tilt:not(.shown) .toast {
+    visibility: hidden;
   }
 }
 
@@ -340,7 +361,7 @@
 }
 
 /* The canvas draws the card, its text, and the ring of the one that has focus. */
-.live .card {
+.shown .card {
   background: none;
   box-shadow: none;
   opacity: 0;
@@ -788,19 +809,14 @@
   letter-spacing: 0;
 }
 
-/* Until its model is there, it says nothing, or the count would show before it starts. */
-.live .flip:not(.shown) b {
-  color: transparent;
-}
-
 /* The canvas draws the counter in the same place. */
-.live .shown.flip {
+.shown.flip {
   background: none;
   box-shadow: none;
   color: transparent;
 }
 
-.live .shown .digit {
+.shown .digit {
   visibility: hidden;
 }
 
@@ -1066,8 +1082,24 @@
   height: 42.6%;
 }
 
-.live .still {
+.shown .still {
   display: none;
+}
+
+/* The pictures farther down wait until the first scene is there, or the reader scrolls, so that nothing holds
+   that scene up. A browser asks for a picture as it comes near the screen, and these are far from it
+   until then, or for as long as a script that never runs is given. */
+@media (scripting: enabled) {
+  :root:not(.free) .still[loading="lazy"] {
+    animation: away 8s;
+  }
+}
+
+@keyframes away {
+  from,
+  to {
+    transform: translateY(-200000px);
+  }
 }
 
 .stage {

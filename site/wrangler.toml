@@ -13,16 +13,16 @@ routes = [{ pattern = "parallax.codes", custom_domain = true }]
 workers_dev = false
 preview_urls = false
 
-# `/privacy` serves `public/privacy.html`, and an unknown path serves `public/404.html`. The
-# response headers, with the CSP, are in `public/_headers`. The script runs first only for the
-# download links, which send a browser to the newest nightly on GitHub, and for `/counts`, the
-# repository's stars and forks. A path with no file reaches it too, and it hands that straight back
-# for the 404.
+# `/privacy` serves `public/privacy.html`. The response headers, with the CSP, are in
+# `public/_headers`. The script runs first only for the download links, which send a browser to the
+# newest nightly on GitHub, and for `/counts`, the repository's stars and forks. A path with no file
+# reaches it too, and it serves `public/404.html`. Cloudflare could do that without it ("404-page"),
+# but then a browser would keep the answer that a file in `/assets` is missing for a year.
 [assets]
 directory = "./public"
 binding = "ASSETS"
 html_handling = "auto-trailing-slash"
-not_found_handling = "404-page"
+not_found_handling = "none"
 run_worker_first = ["/download", "/download/*", "/counts"]
 
 # No Workers Logs, here or in staging, as the privacy policy says.

@@ -3,6 +3,7 @@
 import { heard } from "./code.js";
 import { el, Finder } from "./find.js";
 import { $ } from "./page.js";
+import { begin } from "./start.js";
 import "./read.js"; // the contents that follow the reader
 
 const look = $("#look");
@@ -68,18 +69,15 @@ if (look) {
     if (!event.metaKey && !event.ctrlKey && !event.altKey) deck?.press(event.key);
   });
 
-  const probe = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true });
-  if (probe && "DecompressionStream" in window) {
-    probe.getExtension("WEBGL_lose_context")?.loseContext();
-    import("./stage.js").then(async (stage) => {
-      stage.deck.take = (key) => {
-        finder.take(key);
-        if (!coarse.matches) input.focus({ preventScroll: true });
-      };
-      await stage.start();
-      deck = stage.deck;
-    }).catch((error) => console.warn(error));
-  }
+  begin(["#deck"]).stage.then(async (stage) => {
+    const board = await stage?.scene("#deck");
+    if (!board) return;
+    board.take = (key) => {
+      finder.take(key);
+      if (!coarse.matches) input.focus({ preventScroll: true });
+    };
+    deck = board;
+  }).catch(() => {}); // start.js has said why
 }
 
 addEventListener("keydown", (event) => {

@@ -1,6 +1,6 @@
 // The laptop with the diff, the phones, the machines on their floor, the counter, and the chip.
 import { BufferAttribute, BufferGeometry, Color, CubicBezierCurve3, Curve, Group, Mesh, MeshPhysicalMaterial, PlaneGeometry, ShaderMaterial, TubeGeometry, Vector2, Vector3, Vector4 } from "three";
-import { glaze, LAPTOP } from "./desk.js";
+import { glaze, LAPTOP } from "./laptop.js";
 import { adding, drawn, EMBER, glare, halo, light, LIT, machined, OPEN, ORANGE, screen, surface, tuned } from "./materials.js";
 import { make } from "./models.js";
 import { clamp, Follow, frame, held, Lean, mix, onPage, page, passed, picture, pixels, smooth, still, upright } from "./shared.js";
@@ -17,12 +17,10 @@ function lit(parts, name, map, gloss, more) {
 
 /** A laptop that opens on a diff as it comes up the page, and turns with the pointer or a drag. */
 export const review = {
-  at: "#turn",
-  needs: ["laptop"],
   fov: 14,
   pad: { x: 0.12, y: 0.12 },
   build(models, view) {
-    const laptop = make(models.laptop, machined(screen(picture("/screens/laptop-diff.avif"))));
+    const laptop = make(models.laptop, machined(screen(picture("laptop-diff"))));
     const lid = laptop.getObjectByName("lid");
     glaze(lid, 0.09);
     laptop.scale.setScalar(LAPTOP);
@@ -56,6 +54,7 @@ export const review = {
       layout() {
         frame(view.camera, target, 13, 5.1);
       },
+      late: () => (open.value = 1),
       update({ step }) {
         const at = passed(view.box);
         open.goal = still ? 1 : smooth(clamp((at - 0.16) / 0.26));
@@ -158,9 +157,6 @@ function news(first) {
 const SLOPE = { wide: 1, slim: 0.7 }; // the way down, from level: toward the bottom left
 
 export const phones = {
-  at: "#tilt",
-  within: "#phone",
-  needs: ["phone"],
   fov: 20,
   pad: { x: 0.35, y: 0.05 },
   build(models, view) {
@@ -169,7 +165,7 @@ export const phones = {
     const lanes = LANES.map((lane, l) => ({
       ...lane,
       phones: lane.shows.map((name, i) => {
-        const holder = new Group().add(lit(models.phone, "phone-screen", picture(`/screens/${name}.avif`), 0.12, { titanium, bezel, void: dark }));
+        const holder = new Group().add(lit(models.phone, "phone-screen", picture(name), 0.12, { titanium, bezel, void: dark }));
         view.scene.add(holder);
         return { name, holder, i, phase: l * 1.9 + i * 2.4 };
       }),
@@ -188,7 +184,7 @@ export const phones = {
     }, { passive: true });
     for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => (push.held = null));
     const hold = held(view.element);
-    let wide = 1, drift = 0, slim = false, down = 0, left = 0;
+    let wide = 1, drift = 0, slim = false, down = 0, left = 0, level = 0.5;
     return {
       layout(box, area) {
         pixels(view.camera, area.height);
@@ -204,6 +200,10 @@ export const phones = {
           lane.span = Math.max((box.height / down + wide * 3) / lane.scale, lane.phones.length * wide * lane.gap);
         }
       },
+      late() {
+        seen.value = 1;
+        level = passed(view.box);
+      },
       update({ step }) {
         const box = view.box;
         const at = passed(box);
@@ -211,7 +211,7 @@ export const phones = {
         lean.step(box, step), seen.step(step);
         if (!push.held) push.at += push.speed * step, (push.speed *= Math.exp(-2.6 * step));
         if (!still && seen.goal && !hold.on) drift += step;
-        const scrolled = still ? 0 : (at - 0.5) * box.height * 0.36;
+        const scrolled = still ? 0 : (at - level) * box.height * 0.36;
         const away = 1 - seen.value;
         for (const lane of lanes) {
           const share = 1 / (1 + lane.back * 0.3);
@@ -349,12 +349,10 @@ function link(uniforms) {
 }
 
 export const machines = {
-  at: "#floor",
-  needs: ["laptop", "server", "mini", "keys"],
   fov: 24,
   pad: { x: 0, y: 0.08 },
   build(models, view) {
-    const map = picture("/screens/laptop-game.avif");
+    const map = picture("laptop-game");
     /** A file with y up, in the floor's units. */
     const stood = (model, scale, face) => {
       const object = make(model, machined(face));
@@ -492,8 +490,6 @@ const WHEELS = [1000, 100, 10, 1]; // what one step of each is worth
 const SLOTS = [-1.8, -0.34, 0.72, 1.78];
 
 export const counter = {
-  at: "#flip",
-  needs: ["counter"],
   fov: 16,
   pad: { x: 0.12, y: 0.4 },
   build(models, view) {
@@ -557,6 +553,8 @@ export const counter = {
         pixels(view.camera, area.height);
         all.scale.setScalar(box.width / 5.12);
       },
+      // Its number was there to read while it wasn't, so it doesn't go back to 0.
+      late: () => (began = -1),
       update({ now, step }) {
         // It waits at 0 until it is well on the screen, wherever the page was opened.
         const middle = view.box.y + view.box.height / 2 - scrollY;
@@ -626,8 +624,6 @@ const traces = () =>
   });
 
 export const chip = {
-  at: "#chip",
-  needs: ["chip"],
   fov: 6,
   pad: { x: 0.1, y: 0.12 },
   build(models, view) {
@@ -666,6 +662,7 @@ export const chip = {
       layout() {
         frame(view.camera, target, 35.6, 5.19 * 1.2);
       },
+      late: () => (lift.value = 1),
       update({ step }) {
         // Closed as it comes in from below, apart by the time it is centered, and closed again on the way back.
         const { y, height } = view.box;

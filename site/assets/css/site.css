@@ -4,7 +4,7 @@
   font-family: "Sora";
   font-weight: 500;
   font-display: swap;
-  src: url("/sora-500.ttf") format("truetype");
+  src: url("/assets/sora.woff2") format("woff2");
 }
 
 :root {

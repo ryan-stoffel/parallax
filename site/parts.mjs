@@ -22,8 +22,8 @@ const FORK = icon('<path d="M6 7v1.5c0 3 2 4 6 4s6-1 6-4V7M12 12.5V18" fill="non
 
 export const head = `<meta name="theme-color" content="#000000">
     <link rel="icon" href="/mark.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/site.css">
-    <script type="module" src="/site.js"></script>`;
+    <link rel="stylesheet" href="/assets/css/site.css">
+    <script type="module" src="/assets/site.js"></script>`;
 
 /** Marks the link to the page at `path`, or to the section it is in. */
 function here(href, path = "") {
@@ -51,7 +51,7 @@ const COLUMNS = [
 
 const KEYS = `
       <div class="board-keys" id="board" aria-hidden="true">
-        <picture><source media="(max-width: 760px)" srcset="/art/board-slim.webp"><img class="still" src="/art/board.webp" alt="" width="1600" height="861" loading="lazy"></picture>
+        <picture><source media="(max-width: 760px)" srcset="/assets/art/board-slim.webp"><img class="still" src="/assets/art/board.webp" alt="" width="1600" height="861" loading="lazy"></picture>
         <span class="key" data-key="p"></span>
         <span class="key" data-key="l"></span>
         <span class="key" data-key="x"></span>

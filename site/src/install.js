@@ -1,7 +1,7 @@
 // The laptop behind the terminal dialog. It rises from under the page and opens until its screen
 // faces the reader square on, exactly where the dialog's own text is.
 import { Box3, Color, Group, MeshBasicMaterial, Vector3 } from "three";
-import { glaze, LAPTOP } from "./desk.js";
+import { glaze, LAPTOP } from "./laptop.js";
 import { halo, machined, shade } from "./materials.js";
 import { make } from "./models.js";
 import { Follow, mix, pixels, Spring, still } from "./shared.js";
@@ -9,7 +9,6 @@ import { Follow, mix, pixels, Spring, still } from "./shared.js";
 const PAST = 0.36; // how far past upright the lid stops, in radians: that is also how much of the keys shows
 
 export const install = {
-  needs: ["laptop"],
   fov: 16,
   build(models, view) {
     const face = new MeshBasicMaterial({ color: 0x000000, toneMapped: false });

@@ -1,8 +1,8 @@
 // Runs in the page, for pieces.mjs: one still life for each reading page, made of the home page's keys.
-import { ACESFilmicToneMapping, Group, PerspectiveCamera, PMREMGenerator, Scene, Vector3, Vector4, WebGLRenderer } from "three";
-import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { ACESFilmicToneMapping, Group, PerspectiveCamera, Scene, Vector3, Vector4, WebGLRenderer } from "three";
 import { cap, light, surface, tray } from "../src/materials.js";
 import { load, make } from "../src/models.js";
+import { lightRoom } from "../src/room.js";
 import { frame, upright } from "../src/shared.js";
 
 const BLUE = { color: 0x1d4cff, reach: 1.5, ink: 1 };
@@ -83,10 +83,10 @@ export async function take(name) {
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.setPixelRatio(2);
   renderer.setSize(...size);
-  const [studio, models] = await Promise.all([new HDRLoader().loadAsync("/models/studio.hdr"), load("keys"), document.fonts.load("500 20px Sora")]);
+  const [keys, back] = await Promise.all([load("keys"), load("return"), document.fonts.load("500 20px Sora")]);
   const scene = new Scene();
-  scene.environment = new PMREMGenerator(renderer).fromEquirectangular(studio).texture;
-  scene.add(...build(models));
+  scene.environment = lightRoom(renderer);
+  scene.add(...build({ ...keys, ...back }));
   const camera = new PerspectiveCamera(16, size[0] / size[1], 1, 100);
   frame(camera, new Vector3(0, 0, 0), rise, wide);
   camera.updateProjectionMatrix();

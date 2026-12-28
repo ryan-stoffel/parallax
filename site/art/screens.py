@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-OUT = Path(__file__).parent.parent / "public/screens"
+OUT = Path(__file__).parent.parent / "assets/screens"
 SCREENS = {
     # name here: (screenshot, width)
     "laptop-orchestrator": ("desktop-orchestrator", 2560),

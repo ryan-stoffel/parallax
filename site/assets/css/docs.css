@@ -882,8 +882,8 @@ article > .contents {
   object-fit: contain;
 }
 
-.live .deck .still,
-html:not(.live) .deck .key {
+.deck.shown .still,
+.deck:not(.shown) .key {
   display: none;
 }
 

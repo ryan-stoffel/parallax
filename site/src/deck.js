@@ -70,9 +70,6 @@ class Lamp extends Key {
 }
 
 export const deck = {
-  at: "#deck",
-  needs: ["keys"],
-  eager: true,
   fov: 15,
   pad: { x: 0, y: 0.22 },
   keys: new Map(),
@@ -157,7 +154,13 @@ export const deck = {
     const lean = new Lean();
     const target = new Vector3(0, 0, 0.12);
     let played = still ? 99 : 0;
+    let waiting = false;
     return {
+      // Its picture has Return lit, which goes out as the word is typed.
+      late: () => {
+        waiting = true;
+        for (const name of ["/", "Enter"]) this.keys.get(name).glow.value = 1;
+      },
       layout(box) {
         // A narrow page shows the letters and Return, and lets the ends run off it.
         const slim = box.width < 760;
@@ -171,7 +174,7 @@ export const deck = {
         // Types one word by itself, and stops at once if the reader starts to.
         if (this.touched) played = 99;
         while (played < EXAMPLE.length && seconds > 0.7 + played * 0.13) this.keys.get(EXAMPLE[played++]).press(100);
-        const idle = still || played >= EXAMPLE.length;
+        const idle = still || played >= EXAMPLE.length || (waiting && !played);
         for (const [name, key] of this.keys) key.on = this.lit ? this.lit.has(name) : name === "/" || (name === "Enter" && idle);
         let moving = lean.step(view.box, step, 0.5);
         root.rotation.z = lean.x.value * 0.025;

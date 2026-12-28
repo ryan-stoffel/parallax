@@ -31,9 +31,9 @@ export const shell = ({ path, title, description, name, body }) => `<!doctype ht
     <title>${escape(title)}</title>
     <meta name="description" content="${escape(description)}">
     ${head}
-    <link rel="stylesheet" href="/text.css">
-    <link rel="stylesheet" href="/docs.css">
-    <script type="module" src="/docs.js"></script>
+    <link rel="stylesheet" href="/assets/css/text.css">
+    <link rel="stylesheet" href="/assets/css/docs.css">
+    <script type="module" src="/assets/docs.js"></script>
   </head>
   <body class="${name}">
     ${header(path)}
