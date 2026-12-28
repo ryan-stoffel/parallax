@@ -1235,6 +1235,10 @@ export type ParallaxRequests = {
 	 */
 	"orchestration/callDetails": { params: CallDetailsParams, result: CallDetailsResult },
 	/**
+	 * `orchestration/threadPrompts`: every message the user sent a thread, loaded or not.
+	 */
+	"orchestration/threadPrompts": { params: ThreadPromptsParams, result: ThreadPromptsResult },
+	/**
 	 * `orchestration/threadRuns`: a thread's runs, each with its checkpoint (0062). Gated on
 	 * the `checkpoints` capability, like `orchestration/getTurnDiff`,
 	 * `orchestration/getFullThreadDiff`, and `checkpoint.rollback`.
@@ -1540,6 +1544,7 @@ export const REQUEST_METHODS = [
 	"orchestration/subscribeThread",
 	"orchestration/threadHistory",
 	"orchestration/callDetails",
+	"orchestration/threadPrompts",
 	"orchestration/threadRuns",
 	"orchestration/getTurnDiff",
 	"orchestration/getFullThreadDiff",
@@ -13762,6 +13767,51 @@ export type CallDetailsResult = {
 	 * The `after` of the next page. Absent once the call's events are all read.
 	 */
 	next?: number,
+};
+
+/**
+ * Params of `orchestration/threadPrompts`.
+ */
+export type ThreadPromptsParams = {
+	/**
+	 * The thread: its run id.
+	 */
+	threadId: RunId,
+};
+
+/**
+ * Result of `orchestration/threadPrompts`.
+ */
+export type ThreadPromptsResult = {
+	/**
+	 * What the user sent the thread, oldest first: not what plxd or another thread sent, what
+	 * waits in the queue, or what a revert undid.
+	 */
+	prompts: Array<ThreadPrompt>,
+};
+
+/**
+ * One message the user sent a thread, for the marks beside its transcript (PLX-1980).
+ */
+export type ThreadPrompt = {
+	/**
+	 * Its turn. Absent for the prompt the thread started with.
+	 */
+	turnId?: TurnId,
+	/**
+	 * Where the thread's log has it: history read back to this `seq` shows it. 0 for the prompt
+	 * the thread started with.
+	 */
+	seq: number,
+	/**
+	 * Where the next turn starts, so history before it ends with this one's. Absent for the
+	 * thread's last turn.
+	 */
+	end?: number,
+	/**
+	 * The start of its text. Empty when it's only images.
+	 */
+	text: string,
 };
 
 /**

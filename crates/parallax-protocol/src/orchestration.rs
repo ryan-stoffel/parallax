@@ -542,6 +542,43 @@ pub struct CallDetailsResult {
     pub next: Option<u64>,
 }
 
+/// Params of `orchestration/threadPrompts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPromptsParams {
+    /// The thread: its run id.
+    pub thread_id: RunId,
+}
+
+/// Result of `orchestration/threadPrompts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPromptsResult {
+    /// What the user sent the thread, oldest first: not what plxd or another thread sent, what
+    /// waits in the queue, or what a revert undid.
+    pub prompts: Vec<ThreadPrompt>,
+}
+
+/// One message the user sent a thread, for the marks beside its transcript (PLX-1980).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPrompt {
+    /// Its turn. Absent for the prompt the thread started with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turn_id: Option<TurnId>,
+    /// Where the thread's log has it: history read back to this `seq` shows it. 0 for the prompt
+    /// the thread started with.
+    pub seq: u64,
+    /// Where the next turn starts, so history before it ends with this one's. Absent for the
+    /// thread's last turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub end: Option<u64>,
+    /// The start of its text. Empty when it's only images.
+    pub text: String,
+}
+
 /// Params of `orchestration/threadRuns`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

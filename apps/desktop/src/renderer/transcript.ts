@@ -262,6 +262,15 @@ export interface Transcript {
   openTurns?: number;
 }
 
+/** A stretch of a run's log that isn't loaded: its events from `after` up to `before`. */
+export interface Gap {
+  /** The same as it fills from either end. */
+  id: number;
+  /** 0 for one that goes back to the thread's start. */
+  after: number;
+  before: number;
+}
+
 /**
  * One of the agent's own subagents (PLX-382, 0041), such as Claude Code's Agent tool: read-only,
  * with no run of its own. Its task, type, and model come from the call that started it, and the
@@ -279,6 +288,8 @@ export interface Subagent {
   /** How its call ended. A subagent started in the background has its call end at once. */
   call?: AgentToolStatus;
   finished?: { status: AgentSubagentStatus; summary?: string };
+  /** Whether the log after it isn't all loaded, so its run going on doesn't say that it does. */
+  past?: boolean;
   /** When its call was made. */
   at?: string;
   /** Its call's row, as `Item`'s `key`. */
@@ -309,7 +320,7 @@ export function subagentState(
   if (status === "completed" || status === "failed") return status;
   if (status) return "stopped";
   if (s.call === "error" || s.call === "denied") return "failed";
-  return live || background.has(s.callId) ? "running" : "stopped";
+  return (live && !s.past) || background.has(s.callId) ? "running" : "stopped";
 }
 
 const noCalls: ReadonlySet<string> = new Set();
@@ -415,7 +426,12 @@ function mergeHeld(held: LoggedEvent[], incoming: LoggedEvent[]): LoggedEvent[] 
  * Applies events, in `seq` order, for one run. Repeats and other runs' events are
  * skipped, and kinds this version doesn't know still count their `seq`.
  */
-export function applyEvents(t: Transcript, events: LoggedEvent[], runId: string): Transcript {
+export function applyEvents(
+  t: Transcript,
+  events: LoggedEvent[],
+  runId: string,
+  gaps: readonly Gap[] = [],
+): Transcript {
   const incoming = applyCompacted(events);
   const all = mergeHeld(t.events ?? [], incoming);
   const replacing = incoming.some((event) => {
@@ -428,10 +444,10 @@ export function applyEvents(t: Transcript, events: LoggedEvent[], runId: string)
     );
   });
   if (replacing) {
-    const built = applyEventsInner({ ...emptyTranscript, run: t.run }, all, runId);
+    const built = applyEventsInner({ ...emptyTranscript, run: t.run }, all, runId, gaps);
     return { ...built, run: t.run ?? built.run, events: all };
   }
-  return { ...applyEventsInner(t, incoming, runId), events: all };
+  return { ...applyEventsInner(t, incoming, runId, gaps), events: all };
 }
 
 const noUsage: ThreadUsage = {
@@ -465,13 +481,23 @@ function applyEventsInner(
   transcript: Transcript,
   events: LoggedEvent[],
   runId: string,
+  gaps: readonly Gap[],
 ): Transcript {
+  // Where the log goes on after each gap in it. The oldest gap has nothing loaded before it.
+  const resumes = gaps.flatMap((gap) => (gap.after > 0 ? [gap.before] : []));
   let { run, seq, turnDone, openTurns = 0, requestUsage, threadUsage } = transcript;
   const items = [...transcript.items];
   const subagents = { ...transcript.subagents };
 
   for (const { seq: at, time, event } of events) {
     if (at <= seq) continue;
+    // What's before a gap doesn't say how the run is after it, nor add up to all it used.
+    if (resumes.some((before) => seq < before && before <= at)) {
+      turnDone = requestUsage = threadUsage = undefined;
+      openTurns = 0;
+      for (const [id, sub] of Object.entries(subagents))
+        if (!sub.finished) subagents[id] = { ...sub, past: true };
+    }
     seq = at;
     if (!("runId" in event) || event.runId !== runId) continue;
     const key = (i: number | string = 0) => `${at}:${i}`;
@@ -549,8 +575,16 @@ function applyEventsInner(
             : items.findIndex(
                 (x) => x.kind === "user" && !!x.turnId && x.turnId === event.turns[0],
               );
-        // A snapshot can start inside the undone turn, after its user message.
-        if (i >= 0 || undone.size > 0) items.splice(Math.max(0, i));
+        // The first undone turn's message can be in a gap, after a turn that stays.
+        const stays = items.findLast(
+          (x) => x.kind === "user" && !(x.turnId && undone.has(x.turnId)),
+        );
+        const resume = i < 0 && stays && resumes.find((before) => before > seqOf(stays.key));
+        if (resume) {
+          const after = items.findIndex((x) => seqOf(x.key) >= resume);
+          if (after >= 0) items.splice(after);
+          // A snapshot can start inside the undone turn, after its user message.
+        } else if (i >= 0 || undone.size > 0) items.splice(Math.max(0, i));
         break;
       }
       case "agent.output":
@@ -618,11 +652,16 @@ const activityKinds = new Set<string>([
  * transcript that opened at its end gets an older page in front (PLX-490). A page that starts
  * inside a turn reads on its own as a message's tail, or a tool result with no call; built again
  * with the page before, it reads as a full load does. The run stays as `t` has it, since older
- * events never change it.
+ * events never change it. `gaps` are the stretches of the log that aren't in `events`.
  */
-export function rebuild(t: Transcript, events: LoggedEvent[], runId: string): Transcript {
+export function rebuild(
+  t: Transcript,
+  events: LoggedEvent[],
+  runId: string,
+  gaps: readonly Gap[] = [],
+): Transcript {
   const all = mergeHeld([], events);
-  const built = applyEventsInner({ ...emptyTranscript, run: t.run }, all, runId);
+  const built = applyEventsInner({ ...emptyTranscript, run: t.run }, all, runId, gaps);
   return { ...built, run: t.run, seq: Math.max(t.seq, built.seq), events: all };
 }
 
@@ -1036,7 +1075,7 @@ export interface Work {
 /**
  * The rows of each turn an `end` row closes that fold into its work, as T3 Code shows a finished
  * turn (PLX-326): its messages before the last, its answered permission requests, and its context
- * compactions; and every row of those turns, `ended`. One CLI
+ * compactions; and every row of those turns, `ended`. A `gap` in what's loaded parts turns. One CLI
  * process can run several turns, as follow-ups arrive, so its `end` closes them all. A turn still
  * going has no `end`, so its messages stream in place and its requests stay in view.
  */
@@ -1057,7 +1096,7 @@ function finishedTurnRows(rows: readonly { kind: string }[]): {
     turn = [];
   };
   rows.forEach((row, i) => {
-    if (row.kind === "user" || row.kind === "pending") close();
+    if (row.kind === "user" || row.kind === "pending" || row.kind === "gap") close();
     else if (
       row.kind === "assistant" ||
       (row.kind === "approval" && (row as Approval).resolved) ||
@@ -1177,7 +1216,7 @@ export function shownRows<R extends { kind: string; at?: string }>(
   let last: Item | R | undefined;
   for (const row of rows) {
     if (row.kind === "assistant") last = row;
-    else if (row.kind === "user" || row.kind === "pending" || row.kind === "end") {
+    else if (["user", "pending", "end", "gap"].includes(row.kind)) {
       if (last) answers.add(last);
       last = undefined;
     }

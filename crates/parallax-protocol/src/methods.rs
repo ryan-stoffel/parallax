@@ -114,13 +114,13 @@ use crate::{
     ThreadForkParams, ThreadHistoryParams, ThreadHistoryResult, ThreadImportChatParams,
     ThreadImportParams, ThreadImportableParams, ThreadImportableResult, ThreadImportedChatsParams,
     ThreadImportedChatsResult, ThreadListParams, ThreadListResult, ThreadMergeBackParams,
-    ThreadMergeBackResult, ThreadReceiveParams, ThreadRunsParams, ThreadRunsResult,
-    ThreadSearchParams, ThreadSearchResult, ThreadSetProjectParams, ThreadSetProjectResult,
-    ThreadStartParams, ThreadStartResult, ThreadUpdateParams, ThreadUpdateResult, TurnDiffParams,
-    TurnDiffResult, UsageDailyParams, UsageDailyResult, UsageGetParams, UsageGetResult,
-    UsageHistoryParams, UsageHistoryResult, UsageLimitsParams, UsageLimitsResult,
-    UsageReportClaimParams, UsageReportClaimResult, UsageReportReleaseParams,
-    UsageReportReleaseResult, VoiceCleanParams, VoiceCleanResult,
+    ThreadMergeBackResult, ThreadPromptsParams, ThreadPromptsResult, ThreadReceiveParams,
+    ThreadRunsParams, ThreadRunsResult, ThreadSearchParams, ThreadSearchResult,
+    ThreadSetProjectParams, ThreadSetProjectResult, ThreadStartParams, ThreadStartResult,
+    ThreadUpdateParams, ThreadUpdateResult, TurnDiffParams, TurnDiffResult, UsageDailyParams,
+    UsageDailyResult, UsageGetParams, UsageGetResult, UsageHistoryParams, UsageHistoryResult,
+    UsageLimitsParams, UsageLimitsResult, UsageReportClaimParams, UsageReportClaimResult,
+    UsageReportReleaseParams, UsageReportReleaseResult, VoiceCleanParams, VoiceCleanResult,
 };
 use crate::{
     BundleApplyParams, BundleBeginParams, BundleBeginResult, BundleDropParams, BundleOkResult,
@@ -994,6 +994,8 @@ method_table! {
         OrchestrationThreadHistory = "orchestration/threadHistory": ThreadHistoryParams => ThreadHistoryResult;
         /// `orchestration/callDetails`: what an `outline` history page left out of a tool call.
         OrchestrationCallDetails = "orchestration/callDetails": CallDetailsParams => CallDetailsResult;
+        /// `orchestration/threadPrompts`: every message the user sent a thread, loaded or not.
+        OrchestrationThreadPrompts = "orchestration/threadPrompts": ThreadPromptsParams => ThreadPromptsResult;
         /// `orchestration/threadRuns`: a thread's runs, each with its checkpoint (0062). Gated on
         /// the `checkpoints` capability, like `orchestration/getTurnDiff`,
         /// `orchestration/getFullThreadDiff`, and `checkpoint.rollback`.

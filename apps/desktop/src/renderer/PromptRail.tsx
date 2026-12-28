@@ -1,11 +1,18 @@
 import { t } from "i18next";
 import { ChevronDown } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 /** One of the user's prompts in a transcript: its row, what it says, and how the agent replied. */
 export interface Prompt {
-  /** Its row's index in the transcript's list. */
-  index: number;
+  /** Its row's index in the transcript's list. Absent while it isn't loaded. */
+  index?: number;
+  /** The index of the row that stands for what's missing there, unless that's all above the list. */
+  gap?: number;
+  /** Its turn. The one the thread started with has none in the transcript. */
+  turnId?: string;
+  /** Where its turn starts in the run's log, and where the next one does. */
+  seq: number;
+  end?: number;
   text: string;
   /** The agent's replies to it, as Markdown, oldest first. */
   replies?: string[];
@@ -29,21 +36,36 @@ const replyOf = (prompt: Prompt) =>
 
 /**
  * A bar for each of the user's prompts, down the transcript's left edge. The bar for the prompt
- * being read is brighter, so the highlight moves as the transcript scrolls. Hovering or focusing a bar makes it
- * longer and brighter and shows its prompt and the start of the reply beside it, and clicking it
- * scrolls back to that prompt.
+ * being read is brighter, so the highlight moves as the transcript scrolls. Hovering or focusing a
+ * bar makes it longer and brighter and shows its prompt and the start of the reply beside it, and
+ * clicking it goes to that prompt, loading it first if it has to. Many bars sit
+ * closer together, and past what fits, the rail scrolls to keep the one being read in view.
  */
 export function PromptRail({
   prompts,
   current,
+  loading,
   onJump,
 }: {
   prompts: readonly Prompt[];
   /** The position in `prompts` of the one being read. */
   current: number;
-  onJump: (prompt: Prompt) => void;
+  /** The position of the one being loaded. */
+  loading?: number;
+  onJump: (at: number) => void;
 }) {
   const rail = useRef<HTMLDivElement>(null);
+  const bars = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = bars.current;
+    const bar = nav?.children[current] as HTMLElement | undefined;
+    if (!nav || !bar) return;
+    // Its few neighbors too, so there's always somewhere to go.
+    const room = bar.offsetHeight * 4;
+    const top = bar.offsetTop - room;
+    const bottom = bar.offsetTop + bar.offsetHeight + room - nav.clientHeight;
+    nav.scrollTop = Math.max(bottom, Math.min(top, nav.scrollTop));
+  }, [current, prompts.length]);
   // The bar whose card shows, and the card's middle, from the rail's top.
   const [shown, setShown] = useState<{ at: number; middle: number }>();
   const show = (at: number, bar: HTMLElement) => {
@@ -60,6 +82,7 @@ export function PromptRail({
       className="absolute top-1/2 left-1 z-10 flex max-h-[70%] -translate-y-1/2"
     >
       <nav
+        ref={bars}
         aria-label={t("Prompts")}
         onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setShown(undefined)}
         onScroll={() => setShown(undefined)}
@@ -67,7 +90,8 @@ export function PromptRail({
       >
         {prompts.map((p, at) => (
           <button
-            key={p.index}
+            // Its place, which it keeps as its row loads.
+            key={at}
             type="button"
             aria-label={t("Go to prompt {{number}}: {{text}}", { number: at + 1, text: p.text })}
             aria-current={at === current ? "true" : undefined}
@@ -75,12 +99,17 @@ export function PromptRail({
             data-tooltip="off"
             onMouseEnter={(e) => show(at, e.currentTarget)}
             onFocus={(e) => show(at, e.currentTarget)}
-            onClick={() => onJump(p)}
-            className="group flex h-2.5 w-5 shrink-0 items-center px-0.5 focus-visible:outline-none"
+            onClick={() => onJump(at)}
+            aria-busy={at === loading || undefined}
+            className="group flex h-2.5 min-h-1 w-5 items-center px-0.5 focus-visible:outline-none"
           >
             <span
               className={`h-0.5 w-2.5 rounded-full transition-[width,background-color] group-hover:w-4 group-hover:bg-foreground group-focus-visible:w-4 group-focus-visible:bg-foreground ${
-                at === current ? "bg-foreground" : "bg-faint-foreground/60"
+                at === loading
+                  ? "w-4 animate-pulse bg-foreground"
+                  : at === current
+                    ? "bg-foreground"
+                    : "bg-faint-foreground/60"
               }`}
             />
           </button>
