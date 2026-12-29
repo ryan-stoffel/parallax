@@ -4,6 +4,9 @@
 //! bundle file in 1 MiB chunks of base64, at most 64 MiB, checked with its SHA-256. Then
 //! `git/startMerge` starts a conflict merge in the run's worktree.
 //!
+//! A thread moving to another computer takes its work there the same way (0104): `thread/packWork`
+//! makes the bundle, and `thread/receive` takes it instead of `bundle/apply`.
+//!
 //! Only a run id and hex object ids come from the caller. plxd reads the branch and repository
 //! from the run and builds every ref name itself.
 
@@ -89,8 +92,11 @@ pub struct BundleDropParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleBeginParams {
-    /// The run whose repository the bundle goes into. It must have a worktree.
-    pub run: RunId,
+    /// The run whose repository the bundle goes into. It must have a worktree. Absent for a moving
+    /// thread's work, which `thread/receive` takes (PLX-1992).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run: Option<RunId>,
     /// The bundle's size in bytes, at most 64 MiB.
     pub size: u64,
     /// The SHA-256 of its bytes, in lowercase hex, which `bundle/apply` checks.

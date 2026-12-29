@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parallax_protocol::jsonrpc::ErrorObject;
-use parallax_protocol::{ErrorKind, GitStatus};
+use parallax_protocol::{ErrorKind, GitStatus, ThreadArchiveParams, ThreadArchiveResult, TurnId};
 use tracing::info;
 
 use super::{Actor, Finished, Reply};
-use crate::agents::{run_accepted, store};
-use crate::worktree::{RunFolder, WorktreeError};
+use crate::agents::{run_accepted, store, store_error};
+use crate::worktree::{MoveError, PackedWork, RunFolder, Work, WorktreeError};
 
 /// What the Git menu asks a run's actor to do.
 pub(crate) enum GitAction {
@@ -25,6 +25,26 @@ pub(crate) enum GitAction {
     Commit(String),
     /// `agent/push`.
     Push,
+}
+
+/// What moving the run's thread to another computer asks of its folder (PLX-1992), with where the
+/// answer goes.
+pub(crate) enum WorkAction {
+    /// `thread/inspectWork`.
+    Inspect(Reply<Work>),
+    /// `thread/packWork`, with its checked params, into `file`. Answers with the newest turn too.
+    Pack {
+        have: Vec<String>,
+        branch_tip: Option<String>,
+        file: PathBuf,
+        reply: Reply<(PackedWork, Option<TurnId>)>,
+    },
+    /// `thread/finishMove`, with what `Pack` answered.
+    Finish {
+        packed: PackedWork,
+        turn: Option<TurnId>,
+        reply: Reply<ThreadArchiveResult>,
+    },
 }
 
 /// A run's folder, owned: where its git calls run, the worktree's pinned git folder, and the
@@ -43,6 +63,17 @@ impl Folder {
                 git_dir,
             },
             None => RunFolder::Checkout(&self.path),
+        }
+    }
+}
+
+impl WorkAction {
+    /// Answers with `error` without running.
+    pub(super) fn refuse(self, error: ErrorObject) {
+        match self {
+            Self::Inspect(reply) => drop(reply.send(Err(error))),
+            Self::Pack { reply, .. } => drop(reply.send(Err(error))),
+            Self::Finish { reply, .. } => drop(reply.send(Err(error))),
         }
     }
 }
@@ -101,6 +132,156 @@ impl Actor {
                 self.start_effect(effect, reply, Finished::Push);
             }
         }
+    }
+
+    /// Runs `action` between the run's other commands, so no turn or commit changes the folder
+    /// meanwhile.
+    pub(super) async fn on_work(&mut self, action: WorkAction) {
+        if let WorkAction::Finish {
+            packed,
+            turn,
+            reply,
+        } = action
+        {
+            let _ = reply.send(self.finish_move(&packed, turn).await);
+            return;
+        }
+        let folder = self.movable().await;
+        let worktrees = &self.daemon.agents.worktrees;
+        let failed = |error| crate::methods::moving::failed(&error);
+        match (action, folder) {
+            (WorkAction::Inspect(reply), Ok(folder)) => {
+                let work = worktrees.inspect_work(folder.run_folder(), &folder.repo);
+                let _ = reply.send(work.await.map_err(failed));
+            }
+            (
+                WorkAction::Pack {
+                    have,
+                    branch_tip,
+                    file,
+                    reply,
+                },
+                Ok(folder),
+            ) => {
+                let packed = worktrees.pack_work(
+                    folder.run_folder(),
+                    &folder.repo,
+                    self.id,
+                    &have,
+                    branch_tip.as_deref(),
+                    &file,
+                );
+                let packed = match packed.await {
+                    Ok(packed) => self.latest_turn().await.map(|turn| (packed, turn)),
+                    Err(error) => Err(failed(error)),
+                };
+                let _ = reply.send(packed);
+            }
+            (action, Err(error)) => action.refuse(error),
+            (WorkAction::Finish { .. }, Ok(_)) => unreachable!("answered above"),
+        }
+    }
+
+    /// `thread/finishMove`: archives the thread if it's still `packed`, at `turn`. A command of the
+    /// run's waits meanwhile, so nothing it does comes between the check and the archiving.
+    async fn finish_move(
+        &self,
+        packed: &PackedWork,
+        turn: Option<TurnId>,
+    ) -> Result<ThreadArchiveResult, ErrorObject> {
+        let changed = || {
+            refused(
+                "This thread changed while it was moving. Try again to move it as it is now."
+                    .to_owned(),
+            )
+        };
+        let folder = self
+            .movable()
+            .await
+            .map_err(|error| match error.parallax_data() {
+                Some(data) if data.kind == ErrorKind::GitRefused => changed(),
+                _ => error,
+            })?;
+        let worktrees = &self.daemon.agents.worktrees;
+        let now = worktrees.packed_as(folder.run_folder(), &folder.repo).await;
+        let same = match now {
+            Ok(now) => now == *packed && self.latest_turn().await? == turn,
+            Err(MoveError::Refused(_) | MoveError::TooLarge(_)) => false,
+            Err(error) => return Err(crate::methods::moving::failed(&error)),
+        };
+        if !same {
+            return Err(changed());
+        }
+        let params = ThreadArchiveParams {
+            run_id: self.id,
+            archived: true,
+        };
+        crate::threads::archive(&self.daemon, params, None).await
+    }
+
+    /// The thread's newest turn, or `None` with only its prompt's.
+    async fn latest_turn(&self) -> Result<Option<TurnId>, ErrorObject> {
+        let id = self.id.into();
+        let turn = store(&self.daemon, move |db| {
+            db.latest_turn(id).map_err(|e| store_error(&e))
+        })
+        .await?;
+        turn.map(|turn| {
+            TurnId::try_from(turn).map_err(|_| ErrorObject::internal_error("a turn id is corrupt"))
+        })
+        .transpose()
+    }
+
+    /// The run's folder, unless something is still working in it, or soon will.
+    async fn movable(&self) -> Result<Folder, ErrorObject> {
+        if self.accepted() {
+            return Err(run_accepted(self.id));
+        }
+        if self.busy() {
+            return Err(refused(
+                "This thread is still running. Move it once its turn ends.".to_owned(),
+            ));
+        }
+        self.effect_busy(ErrorKind::GitRefused)?;
+        if !super::listed(&self.queued).is_empty() {
+            return Err(refused(
+                "This thread has messages waiting to be sent. Let them run or remove them, then \
+                 move the thread."
+                    .to_owned(),
+            ));
+        }
+        if self.resume_due().is_some() {
+            return Err(refused(
+                "This thread carries on by itself once its usage limit resets. Turn off Resume \
+                 after usage limits in its menu, then move the thread."
+                    .to_owned(),
+            ));
+        }
+        if self.wants_slot() || self.pending_revert.is_some() {
+            return Err(refused(
+                "This thread is about to carry on. Move it once its turn ends.".to_owned(),
+            ));
+        }
+        if !crate::agents::background(&self.daemon, self.id).is_empty() {
+            return Err(refused(
+                "This thread has a background task running. Stop it or let it finish, then move \
+                 the thread."
+                    .to_owned(),
+            ));
+        }
+        let id = self.id.into();
+        let users = store(&self.daemon, move |db| {
+            crate::delegation::busy_users(db, id)
+        })
+        .await?;
+        if !users.is_empty() {
+            return Err(refused(
+                "Another thread is still working in this thread's folder. Stop it or let it \
+                 finish, then move the thread."
+                    .to_owned(),
+            ));
+        }
+        self.folder().await
     }
 
     /// Answers `reply` with `folder`'s git status, read in a task off the actor's loop, so the run

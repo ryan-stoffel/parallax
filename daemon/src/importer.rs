@@ -412,6 +412,7 @@ async fn create(
                 keep_permission: false,
                 transcript,
             }),
+            work: None,
         }),
     };
     let mut created = match agents::create(Arc::clone(&daemon), new).await {

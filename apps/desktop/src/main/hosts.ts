@@ -191,6 +191,20 @@ const CLONE_TIMEOUT_MS = 60 * 60_000;
 const IMPORTABLE_TIMEOUT_MS = 3 * 60_000;
 
 /**
+ * How long each step of moving a thread's work may take (PLX-1992): plxd packs or unpacks up to
+ * 1 GiB with git, or fetches `origin`, and gives each git command up to 2 minutes.
+ */
+const MOVE_TIMEOUT_MS = 10 * 60_000;
+const MOVE_METHODS = new Set([
+  "thread/inspectWork",
+  "thread/packWork",
+  "repo/hasCommits",
+  "thread/receive",
+  "thread/finishMove",
+  "thread/undoMove",
+]);
+
+/**
  * Every host's connection, by host id: `local`, each saved SSH host, each Connect device, and each
  * LAN computer.
  */
@@ -432,7 +446,9 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
                 ? CLONE_TIMEOUT_MS
                 : method === "thread/importable" || method === "thread/remoteControlOrigin"
                   ? IMPORTABLE_TIMEOUT_MS
-                  : undefined;
+                  : MOVE_METHODS.has(method)
+                    ? MOVE_TIMEOUT_MS
+                    : undefined;
       return host.request(method as RendererMethod, params as never, timeout).then((answer) => {
         if ("result" in answer) requestAccepted(method, params);
         return answer;

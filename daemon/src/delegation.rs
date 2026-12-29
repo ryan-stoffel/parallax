@@ -256,6 +256,7 @@ pub(crate) async fn delegate(
                     title,
                 },
                 fork: None,
+                work: None,
             }),
         };
         agents::create(Arc::clone(&daemon), new).await

@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use super::{WorktreeError, WorktreeManager, describe_failure};
 
 /// How long creating or unbundling a bundle may take: up to 64 MiB of objects.
-const BUNDLE_TIMEOUT: Duration = Duration::from_mins(2);
+pub(super) const BUNDLE_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// What [`WorktreeManager::create_bundle`] made.
 #[derive(Debug, PartialEq, Eq)]
@@ -82,34 +82,8 @@ impl WorktreeManager {
         tip: &str,
     ) -> Result<(), WorktreeError> {
         let repo_root = self.repo_root(repo_path).await?;
+        self.check_bundle(&repo_root, file, tip).await?;
         let file_arg = file.to_string_lossy();
-        // Read from the header, so a missing commit is told apart without git's localized text.
-        let mut missing = Vec::new();
-        for commit in prerequisites(file).await? {
-            let object = format!("{commit}^{{commit}}");
-            let args = ["cat-file", "-e", &object];
-            if !self.run_git(&repo_root, &args).await?.success() {
-                missing.push(commit);
-            }
-        }
-        if !missing.is_empty() {
-            return Err(WorktreeError::MissingCommits(missing));
-        }
-        let verified = self
-            .run_git(&repo_root, &["bundle", "verify", &file_arg])
-            .await?;
-        if !verified.success() {
-            return Err(WorktreeError::BadBundle(format!(
-                "the repository can't take the bundle: {}",
-                describe_failure(&verified)
-            )));
-        }
-        let found = self.bundle_tip(&repo_root, file).await?;
-        if found != tip {
-            return Err(WorktreeError::BadBundle(format!(
-                "the bundle's ref is at {found}, not {tip}"
-            )));
-        }
         let args = ["bundle", "unbundle", &*file_arg];
         self.run_git_for(&repo_root, &args, BUNDLE_TIMEOUT)
             .await?
@@ -120,6 +94,46 @@ impl WorktreeManager {
         self.run_git_ok(&repo_root, &["update-ref", target, tip])
             .await?;
         Ok(())
+    }
+
+    /// Checks the bundle at `file` as [`Self::apply_bundle`] says, up to adding its objects.
+    /// Returns where its pack starts in the file.
+    pub(super) async fn check_bundle(
+        &self,
+        repo_root: &Path,
+        file: &Path,
+        tip: &str,
+    ) -> Result<u64, WorktreeError> {
+        let file_arg = file.to_string_lossy();
+        // Read from the header, so a missing commit is told apart without git's localized text.
+        let mut missing = Vec::new();
+        let (prerequisites, pack) = header(file).await?;
+        for commit in prerequisites {
+            let object = format!("{commit}^{{commit}}");
+            let args = ["cat-file", "-e", &object];
+            if !self.run_git(repo_root, &args).await?.success() {
+                missing.push(commit);
+            }
+        }
+        if !missing.is_empty() {
+            return Err(WorktreeError::MissingCommits(missing));
+        }
+        let verified = self
+            .run_git(repo_root, &["bundle", "verify", &file_arg])
+            .await?;
+        if !verified.success() {
+            return Err(WorktreeError::BadBundle(format!(
+                "the repository can't take the bundle: {}",
+                describe_failure(&verified)
+            )));
+        }
+        let found = self.bundle_tip(repo_root, file).await?;
+        if found != tip {
+            return Err(WorktreeError::BadBundle(format!(
+                "the bundle's ref is at {found}, not {tip}"
+            )));
+        }
+        Ok(pack)
     }
 
     /// The commit the bundle at `file` has its one ref at.
@@ -146,8 +160,9 @@ impl WorktreeManager {
 const MAX_HEADER_BYTES: u64 = 1024 * 1024;
 
 /// The commits the bundle at `file` needs a repository to have: the `-<object id>` lines of its
-/// header, which ends at the first empty line.
-async fn prerequisites(file: &Path) -> Result<Vec<String>, WorktreeError> {
+/// header, which ends at the first empty line. And where that header ends, which is where its pack
+/// starts.
+async fn header(file: &Path) -> Result<(Vec<String>, u64), WorktreeError> {
     let io = |source| WorktreeError::Io {
         path: file.to_owned(),
         source,
@@ -156,16 +171,17 @@ async fn prerequisites(file: &Path) -> Result<Vec<String>, WorktreeError> {
     let mut header = BufReader::new(opened.take(MAX_HEADER_BYTES));
     let mut commits = Vec::new();
     let mut line = Vec::new();
+    let mut read = 0;
     loop {
         line.clear();
-        header.read_until(b'\n', &mut line).await.map_err(io)?;
+        read += header.read_until(b'\n', &mut line).await.map_err(io)? as u64;
         let Some(text) = line.strip_suffix(b"\n") else {
             return Err(WorktreeError::BadBundle(
                 "the bundle's header doesn't end".to_owned(),
             ));
         };
         if text.is_empty() {
-            return Ok(commits);
+            return Ok((commits, read));
         }
         let Some(rest) = text.strip_prefix(b"-") else {
             continue;

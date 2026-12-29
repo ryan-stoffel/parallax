@@ -369,6 +369,11 @@ fn level(method: RequestName) -> Level {
         | M::BundleWrite
         | M::BundleApply
         | M::RepoFetchBase
+        | M::RepoHasCommits
+        | M::ThreadInspectWork
+        | M::ThreadPackWork
+        | M::ThreadFinishMove
+        | M::ThreadUndoMove
         | M::PeerComputers
         | M::PeerCall
         | M::PeerStart

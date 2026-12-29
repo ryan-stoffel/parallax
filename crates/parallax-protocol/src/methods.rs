@@ -100,28 +100,31 @@ use crate::{
     RemoteRevokeParams, RemoteSessionsParams, RemoteSessionsResult, RepoAddParams, RepoAddResult,
     RepoCloneParams, RepoCloneProgressParams, RepoCloneProgressResult, RepoFetchBaseParams,
     RepoFetchBaseResult, RepoFilesParams, RepoFilesResult, RepoGitStatusParams, RepoGrepParams,
-    RepoGrepResult, RepoLogoParams, RepoLogoResult, RepoMatchParams, RepoMatchResult,
-    RepoRefsParams, RepoRefsResult, RepoRemoteParams, RepoRemoteResult, RepoSaveScriptsParams,
-    RepoScriptsParams, RepoScriptsResult, RepoUpdateParams, RepoUpdateResult, ReviewCommitsParams,
-    ReviewCommitsResult, ReviewDiffParams, ScheduleDeleteResult, ScheduleIdParams,
-    ScheduleListParams, ScheduleListResult, ScheduleSaveParams, ScheduledTask, SecretAnswerParams,
-    SecretAnswerResult, SecretDeleteParams, SecretListParams, SecretListResult,
-    SecretRequestParams, SecretRequestResult, SecretSaveParams, SecretSavedResult, SecretUseParams,
-    SecretUseResult, SubscribeShellParams, SubscribeShellResult, SubscribeThreadParams,
-    SubscribeThreadResult, TaskDelegateParams, TaskStatusParams, TerminalExitParams, TerminalKey,
-    TerminalListParams, TerminalListResult, TerminalOpenParams, TerminalOutputParams,
-    TerminalResizeParams, TerminalResult, TerminalWriteParams, ThreadArchiveParams,
-    ThreadArchiveResult, ThreadDeleteParams, ThreadDeleteResult, ThreadExportParams,
-    ThreadForkParams, ThreadHistoryParams, ThreadHistoryResult, ThreadImportChatParams,
-    ThreadImportParams, ThreadImportableParams, ThreadImportableResult, ThreadImportedChatsParams,
-    ThreadImportedChatsResult, ThreadListParams, ThreadListResult, ThreadMergeBackParams,
-    ThreadMergeBackResult, ThreadPromptsParams, ThreadPromptsResult, ThreadReceiveParams,
+    RepoGrepResult, RepoHasCommitsParams, RepoHasCommitsResult, RepoLogoParams, RepoLogoResult,
+    RepoMatchParams, RepoMatchResult, RepoRefsParams, RepoRefsResult, RepoRemoteParams,
+    RepoRemoteResult, RepoSaveScriptsParams, RepoScriptsParams, RepoScriptsResult,
+    RepoUpdateParams, RepoUpdateResult, ReviewCommitsParams, ReviewCommitsResult, ReviewDiffParams,
+    ScheduleDeleteResult, ScheduleIdParams, ScheduleListParams, ScheduleListResult,
+    ScheduleSaveParams, ScheduledTask, SecretAnswerParams, SecretAnswerResult, SecretDeleteParams,
+    SecretListParams, SecretListResult, SecretRequestParams, SecretRequestResult, SecretSaveParams,
+    SecretSavedResult, SecretUseParams, SecretUseResult, SubscribeShellParams,
+    SubscribeShellResult, SubscribeThreadParams, SubscribeThreadResult, TaskDelegateParams,
+    TaskStatusParams, TerminalExitParams, TerminalKey, TerminalListParams, TerminalListResult,
+    TerminalOpenParams, TerminalOutputParams, TerminalResizeParams, TerminalResult,
+    TerminalWriteParams, ThreadArchiveParams, ThreadArchiveResult, ThreadDeleteParams,
+    ThreadDeleteResult, ThreadExportParams, ThreadFinishMoveParams, ThreadForkParams,
+    ThreadHistoryParams, ThreadHistoryResult, ThreadImportChatParams, ThreadImportParams,
+    ThreadImportableParams, ThreadImportableResult, ThreadImportedChatsParams,
+    ThreadImportedChatsResult, ThreadInspectWorkParams, ThreadInspectWorkResult, ThreadListParams,
+    ThreadListResult, ThreadMergeBackParams, ThreadMergeBackResult, ThreadPackWorkParams,
+    ThreadPackWorkResult, ThreadPromptsParams, ThreadPromptsResult, ThreadReceiveParams,
     ThreadRunsParams, ThreadRunsResult, ThreadSearchParams, ThreadSearchResult,
     ThreadSetProjectParams, ThreadSetProjectResult, ThreadStartParams, ThreadStartResult,
-    ThreadUpdateParams, ThreadUpdateResult, TurnDiffParams, TurnDiffResult, UsageDailyParams,
-    UsageDailyResult, UsageGetParams, UsageGetResult, UsageHistoryParams, UsageHistoryResult,
-    UsageLimitsParams, UsageLimitsResult, UsageReportClaimParams, UsageReportClaimResult,
-    UsageReportReleaseParams, UsageReportReleaseResult, VoiceCleanParams, VoiceCleanResult,
+    ThreadUndoMoveParams, ThreadUpdateParams, ThreadUpdateResult, TurnDiffParams, TurnDiffResult,
+    UsageDailyParams, UsageDailyResult, UsageGetParams, UsageGetResult, UsageHistoryParams,
+    UsageHistoryResult, UsageLimitsParams, UsageLimitsResult, UsageReportClaimParams,
+    UsageReportClaimResult, UsageReportReleaseParams, UsageReportReleaseResult, VoiceCleanParams,
+    VoiceCleanResult,
 };
 use crate::{
     BundleApplyParams, BundleBeginParams, BundleBeginResult, BundleDropParams, BundleOkResult,
@@ -534,6 +537,9 @@ method_table! {
         /// `repo/fetchBase`: brings a ref a new worktree will start from up to date (0101). Gated
         /// on the `agentWork` capability.
         RepoFetchBase = "repo/fetchBase": RepoFetchBaseParams => RepoFetchBaseResult;
+        /// `repo/hasCommits`: which commits of a thread on another computer a repo entry has, and
+        /// where its own copy of the thread's branch is (PLX-1992). Gated on `threadMoveWork`.
+        RepoHasCommits = "repo/hasCommits": RepoHasCommitsParams => RepoHasCommitsResult;
         /// `thread/start`: starts a normal thread's agent in a worktree of a repo entry, or in a
         /// scratch repository of its own when no repo is given. Idempotent on its
         /// client-generated run id.
@@ -548,6 +554,18 @@ method_table! {
         /// `thread/receive`: makes a thread another computer exported a thread here, at rest with
         /// its conversation. Idempotent on the exported thread. Gated on `threadMove`.
         ThreadReceive = "thread/receive": ThreadReceiveParams => ThreadStartResult;
+        /// `thread/inspectWork`: whether a thread's unpushed commits and uncommitted changes can
+        /// move to another computer (PLX-1992). Gated on `threadMoveWork`.
+        ThreadInspectWork = "thread/inspectWork": ThreadInspectWorkParams => ThreadInspectWorkResult;
+        /// `thread/packWork`: bundles them for `thread/receive`'s `work`. Gated on
+        /// `threadMoveWork`.
+        ThreadPackWork = "thread/packWork": ThreadPackWorkParams => ThreadPackWorkResult;
+        /// `thread/finishMove`: archives a moved thread, unless it changed since it was bundled.
+        /// Gated on `threadMoveWork`.
+        ThreadFinishMove = "thread/finishMove": ThreadFinishMoveParams => ThreadArchiveResult;
+        /// `thread/undoMove`: deletes a received thread that `thread/finishMove` refused to
+        /// archive where it came from. Gated on `threadMoveWork`.
+        ThreadUndoMove = "thread/undoMove": ThreadUndoMoveParams => ThreadDeleteResult;
         /// `thread/importable`: the past sessions the Claude, Codex, and Cursor desktop apps
         /// keep on the host, and Claude Code's and Codex's Remote Control sessions that ran on
         /// it (PLX-881). Gated on the `threadImport` capability.

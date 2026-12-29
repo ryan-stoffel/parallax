@@ -471,6 +471,11 @@ export type ParallaxRequests = {
 	 */
 	"repo/fetchBase": { params: RepoFetchBaseParams, result: RepoFetchBaseResult },
 	/**
+	 * `repo/hasCommits`: which commits of a thread on another computer a repo entry has, and
+	 * where its own copy of the thread's branch is (PLX-1992). Gated on `threadMoveWork`.
+	 */
+	"repo/hasCommits": { params: RepoHasCommitsParams, result: RepoHasCommitsResult },
+	/**
 	 * `thread/start`: starts a normal thread's agent in a worktree of a repo entry, or in a
 	 * scratch repository of its own when no repo is given. Idempotent on its
 	 * client-generated run id.
@@ -492,6 +497,26 @@ export type ParallaxRequests = {
 	 * its conversation. Idempotent on the exported thread. Gated on `threadMove`.
 	 */
 	"thread/receive": { params: ThreadReceiveParams, result: ThreadStartResult },
+	/**
+	 * `thread/inspectWork`: whether a thread's unpushed commits and uncommitted changes can
+	 * move to another computer (PLX-1992). Gated on `threadMoveWork`.
+	 */
+	"thread/inspectWork": { params: ThreadInspectWorkParams, result: ThreadInspectWorkResult },
+	/**
+	 * `thread/packWork`: bundles them for `thread/receive`'s `work`. Gated on
+	 * `threadMoveWork`.
+	 */
+	"thread/packWork": { params: ThreadPackWorkParams, result: ThreadPackWorkResult },
+	/**
+	 * `thread/finishMove`: archives a moved thread, unless it changed since it was bundled.
+	 * Gated on `threadMoveWork`.
+	 */
+	"thread/finishMove": { params: ThreadFinishMoveParams, result: ThreadArchiveResult },
+	/**
+	 * `thread/undoMove`: deletes a received thread that `thread/finishMove` refused to
+	 * archive where it came from. Gated on `threadMoveWork`.
+	 */
+	"thread/undoMove": { params: ThreadUndoMoveParams, result: ThreadDeleteResult },
 	/**
 	 * `thread/importable`: the past sessions the Claude, Codex, and Cursor desktop apps
 	 * keep on the host, and Claude Code's and Codex's Remote Control sessions that ran on
@@ -1426,10 +1451,15 @@ export const REQUEST_METHODS = [
 	"repo/logo",
 	"repo/match",
 	"repo/fetchBase",
+	"repo/hasCommits",
 	"thread/start",
 	"thread/fork",
 	"thread/export",
 	"thread/receive",
+	"thread/inspectWork",
+	"thread/packWork",
+	"thread/finishMove",
+	"thread/undoMove",
 	"thread/importable",
 	"thread/import",
 	"thread/importChat",
@@ -7039,6 +7069,44 @@ export type RepoFetchBaseResult = {
 };
 
 /**
+ * Params of `repo/hasCommits`, behind `threadMoveWork` (PLX-1992): which commits of a thread on
+ * another computer this repository has. When it lacks one of `pushed`, `origin` is fetched first.
+ */
+export type RepoHasCommitsParams = {
+	/**
+	 * The entry's id.
+	 */
+	repo: RepoId,
+	/**
+	 * `thread/inspectWork`'s `pushed`.
+	 */
+	pushed: Array<string>,
+	/**
+	 * `thread/inspectWork`'s `commits`. At most 512 with `pushed`.
+	 */
+	commits: Array<string>,
+	/**
+	 * `thread/inspectWork`'s `branch`.
+	 */
+	branch?: string,
+};
+
+/**
+ * Result of `repo/hasCommits`.
+ */
+export type RepoHasCommitsResult = {
+	/**
+	 * Those of `pushed` and `commits` that one of the repository's refs leads to.
+	 */
+	commits: Array<string>,
+	/**
+	 * The commit its own `branch` is at, unless a folder has it checked out. The thread would take
+	 * that branch, so its history has to have this commit.
+	 */
+	branchTip?: string,
+};
+
+/**
  * Params of `thread/start`: starts a normal thread's agent in its own worktree, as `agent/start`
  * starts a worker. With `approvals`, a Claude thread is full Claude Code in every mode, with no
  * worker sandbox (0034); without it, it keeps the worker's sandbox (0013).
@@ -7348,7 +7416,215 @@ export type ThreadReceiveParams = {
 	 * default.
 	 */
 	base?: string,
+	/**
+	 * The thread's commits, staged state, and files, which its worktree starts with instead of at
+	 * `base` (PLX-1992). Behind `threadMoveWork`. The run id then also comes from the
+	 * conversation and `tip`, so a thread that changed since it was last received is a new one.
+	 */
+	work?: ReceivedWork,
 };
+
+/**
+ * A moving thread's work, for `thread/receive`: what `thread/packWork` made, written here with
+ * `bundle/begin` and `bundle/write`.
+ */
+export type ReceivedWork = {
+	/**
+	 * The written bundle. It is removed either way.
+	 */
+	bundle: BundleId,
+	/**
+	 * `thread/packWork`'s `tip`.
+	 */
+	tip: string,
+	/**
+	 * `thread/packWork`'s `branch`. The worktree gets it, unless a branch here has that name: then
+	 * the thread's short run id goes after it, and the one here stays as it is. Absent, or this
+	 * repository's default branch, means a new branch, named as usual.
+	 */
+	branch?: string,
+};
+
+/**
+ * A bundle file's id on the plxd that holds it: a version 7 UUID that `bundle/prepare` or
+ * `bundle/begin` generates.
+ */
+export type BundleId = string;
+
+/**
+ * Params of `thread/inspectWork`, behind `threadMoveWork` (PLX-1992): whether a thread's work can
+ * move to another computer as it is. Changes nothing. Fails with `gitRefused` or `bundleTooLarge`,
+ * whose message says what to do first.
+ */
+export type ThreadInspectWorkParams = {
+	/**
+	 * The thread.
+	 */
+	runId: RunId,
+};
+
+/**
+ * Result of `thread/inspectWork`: what `repo/hasCommits` asks the other computer about.
+ */
+export type ThreadInspectWorkResult = {
+	/**
+	 * The branch the thread keeps. Absent on the repository's default branch or no branch.
+	 */
+	branch?: string,
+	/**
+	 * The newest commits of the thread's history that `origin` has.
+	 */
+	pushed: Array<string>,
+	/**
+	 * Commits of its history, newest first and further apart the older they are.
+	 */
+	commits: Array<string>,
+	/**
+	 * Whether some of its files are in Git LFS. They arrive as the pointers Git keeps.
+	 */
+	pointers: boolean,
+	/**
+	 * One of its files that goes through another Git filter, if any does. Those arrive as Git
+	 * checks them out on the other computer, without what the filter leaves out of a commit.
+	 */
+	filtered?: string,
+	/**
+	 * The files Git doesn't track yet, which go along: at most the first 200.
+	 */
+	untracked: Array<string>,
+	/**
+	 * How many of those there are.
+	 */
+	untrackedCount: number,
+	/**
+	 * Whether its conversation has images. Their contents stay.
+	 */
+	images: boolean,
+	/**
+	 * Whether its conversation is too long for `thread/export`, so its oldest part stays.
+	 */
+	cut: boolean,
+};
+
+/**
+ * Params of `thread/packWork`, behind `threadMoveWork` (PLX-1992): bundles a thread's commits,
+ * staged state, and files, ignored ones aside, for `bundle/read`. Changes nothing in the thread's
+ * folder. Fails as `thread/inspectWork` does, and with `gitRefused` when the other computer's
+ * branch has commits the thread doesn't.
+ */
+export type ThreadPackWorkParams = {
+	/**
+	 * The thread.
+	 */
+	runId: RunId,
+	/**
+	 * `repo/hasCommits`'s `commits`, left out of the bundle. Empty for a scratch repository.
+	 */
+	have: Array<string>,
+	/**
+	 * `repo/hasCommits`'s `branchTip`.
+	 */
+	branchTip?: string,
+};
+
+/**
+ * Result of `thread/packWork`.
+ */
+export type ThreadPackWorkResult = {
+	/**
+	 * The commit the bundle's ref is at. Its tree is the thread's files, its parent's tree is
+	 * what is staged, and that one's parent is the thread's own commit.
+	 */
+	tip: string,
+	/**
+	 * The branch the thread keeps, as in `thread/inspectWork`.
+	 */
+	branch?: string,
+	/**
+	 * The thread's newest turn, for `thread/finishMove`. Absent when it has only its prompt's.
+	 */
+	turn?: TurnId,
+	/**
+	 * The bundle, for `bundle/read` and `bundle/drop`.
+	 */
+	bundle: BundleFile,
+};
+
+/**
+ * A bundle file `bundle/prepare` made. It is removed by `bundle/drop`, or 10 minutes after it
+ * was last read.
+ */
+export type BundleFile = {
+	/**
+	 * Its id, for `bundle/read` and `bundle/drop`.
+	 */
+	id: BundleId,
+	/**
+	 * Its size in bytes.
+	 */
+	size: number,
+	/**
+	 * The SHA-256 of its bytes, in lowercase hex.
+	 */
+	sha256: string,
+};
+
+/**
+ * Params of `thread/finishMove`, behind `threadMoveWork` (PLX-1992): archives a thread another
+ * computer has received, if it's still what `thread/packWork` bundled. Fails with `gitRefused` and
+ * leaves it as it is when its commits, staged state, files, branch, or conversation changed since,
+ * or when it's running or has a message waiting.
+ */
+export type ThreadFinishMoveParams = {
+	/**
+	 * The thread.
+	 */
+	runId: RunId,
+	/**
+	 * `thread/packWork`'s `tip`.
+	 */
+	tip: string,
+	/**
+	 * `thread/packWork`'s `branch`.
+	 */
+	branch?: string,
+	/**
+	 * `thread/packWork`'s `turn`.
+	 */
+	turn?: TurnId,
+};
+
+/**
+ * Result of `thread/archive`.
+ */
+export type ThreadArchiveResult = {
+	/**
+	 * The thread as it stands.
+	 */
+	thread: Thread,
+};
+
+/**
+ * Params of `thread/undoMove`, behind `threadMoveWork` (PLX-1992): deletes a thread
+ * `thread/receive` made, with its worktree and branch, when `thread/finishMove` refused where it
+ * came from. Fails with `gitRefused`, whose message says where the copy is, once the thread has gone
+ * on here or its folder isn't as it arrived.
+ */
+export type ThreadUndoMoveParams = {
+	/**
+	 * The received thread.
+	 */
+	runId: RunId,
+	/**
+	 * `thread/packWork`'s `tip`.
+	 */
+	tip: string,
+};
+
+/**
+ * Result of `thread/delete`.
+ */
+export type ThreadDeleteResult = Record<symbol, never>;
 
 /**
  * Params of `thread/importable`.
@@ -7654,16 +7930,6 @@ export type ThreadArchiveParams = {
 };
 
 /**
- * Result of `thread/archive`.
- */
-export type ThreadArchiveResult = {
-	/**
-	 * The thread as it stands.
-	 */
-	thread: Thread,
-};
-
-/**
  * Params of `thread/update`: marks a thread seen, or snoozes it (0033), behind the
  * `threadAttention` capability, sets its title or settled flag (0041), behind `threadLineage`,
  * or pins it (PLX-789), behind `pins`.
@@ -7931,11 +8197,6 @@ export type ThreadDeleteParams = {
 	 */
 	runId: RunId,
 };
-
-/**
- * Result of `thread/delete`.
- */
-export type ThreadDeleteResult = Record<symbol, never>;
 
 /**
  * Params of `orchestrator/start`: starts the orchestrator chat (0024), behind the
@@ -14268,31 +14529,6 @@ export type BundlePrepareResult = {
 };
 
 /**
- * A bundle file `bundle/prepare` made. It is removed by `bundle/drop`, or 10 minutes after it
- * was last read.
- */
-export type BundleFile = {
-	/**
-	 * Its id, for `bundle/read` and `bundle/drop`.
-	 */
-	id: BundleId,
-	/**
-	 * Its size in bytes.
-	 */
-	size: number,
-	/**
-	 * The SHA-256 of its bytes, in lowercase hex.
-	 */
-	sha256: string,
-};
-
-/**
- * A bundle file's id on the plxd that holds it: a version 7 UUID that `bundle/prepare` or
- * `bundle/begin` generates.
- */
-export type BundleId = string;
-
-/**
  * Params of `bundle/read`.
  */
 export type BundleReadParams = {
@@ -14341,9 +14577,10 @@ export type BundleOkResult = Record<symbol, never>;
  */
 export type BundleBeginParams = {
 	/**
-	 * The run whose repository the bundle goes into. It must have a worktree.
+	 * The run whose repository the bundle goes into. It must have a worktree. Absent for a moving
+	 * thread's work, which `thread/receive` takes (PLX-1992).
 	 */
-	run: RunId,
+	run?: RunId,
 	/**
 	 * The bundle's size in bytes, at most 64 MiB.
 	 */

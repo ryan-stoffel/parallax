@@ -21,7 +21,8 @@
 //! `integration` keeps each orchestrator's integration branch and its worktree (PLX-409, 0045),
 //! `orchestrator` its orchestrator's detached worktree at that branch's tip (PLX-397, 0042), and
 //! `landing` merges its children onto it (PLX-410). `bundle` makes and applies the bundles that
-//! move a run's commits between two plxds (0057).
+//! move a run's commits between two plxds (0057), and `moving` packs a thread's commits and
+//! uncommitted changes in one and makes a worktree of them (PLX-1992, 0104).
 //!
 //! # Layout and naming
 //!
@@ -91,6 +92,7 @@ mod checks;
 mod folder;
 mod integration;
 mod landing;
+mod moving;
 mod orchestrator;
 mod pull_request;
 mod refs;
@@ -106,6 +108,7 @@ pub use checkpoint::{DiffFormat, parse_numstat_z};
 pub use checks::{CHECKS_TIMEOUT, Checked};
 pub use folder::RunFolder;
 pub use landing::Merged;
+pub use moving::{HeldCommits, MoveError, MoveLimits, MovedWork, PackedWork, Work};
 pub use pull_request::{PrError, github_pr_urls};
 pub(crate) use pull_request::{agent_diff, files as diff_files, sections as diff_sections};
 pub use review::{AcceptError, MAX_BLOB_BYTES, MergeHow, validate_repo_path};
@@ -461,6 +464,7 @@ pub struct WorktreeManager {
     git_safe_home: PathBuf,
     max_git_line_bytes: usize,
     merge_timeout: Duration,
+    move_limits: MoveLimits,
     repo_locks: Arc<StdMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>>,
     /// What a new thread's branch starts with (PLX-1249), which plxd loads at startup and
     /// `host/settings/set` changes.
@@ -482,6 +486,7 @@ impl WorktreeManager {
             git_safe_home: data_dir_root.join(GIT_SAFE_HOME_DIR),
             max_git_line_bytes: DEFAULT_MAX_GIT_LINE_BYTES,
             merge_timeout: review::MERGE_TIMEOUT,
+            move_limits: MoveLimits::default(),
             repo_locks: Arc::new(StdMutex::new(HashMap::new())),
             branch_prefix: Arc::new(StdMutex::new(DEFAULT_BRANCH_PREFIX.to_owned())),
             pr_diffs: Arc::default(),
@@ -602,22 +607,29 @@ impl WorktreeManager {
     /// `checkout.workers`.
     async fn write_files(&self, path: &Path) -> Result<(), WorktreeError> {
         const RESET: [&str; 3] = ["reset", "--hard", "--quiet"];
-        let configured = self
-            .run_git(path, &["config", "--get", "checkout.workers"])
-            .await?
-            .success();
-        let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-        let workers = format!("checkout.workers={}", cores.min(MAX_CHECKOUT_WORKERS));
-        let mut args: Vec<&str> = Vec::new();
-        if !configured {
-            args.extend(["-c", workers.as_str()]);
-        }
+        let workers = self.checkout_workers(path).await?;
+        let mut args: Vec<&str> = workers.iter().map(String::as_str).collect();
         args.extend(RESET);
         // An error names the plain command, without the setting.
         self.exec_output(&self.git_spec(path, &args), path, &RESET, DEFAULT_TIMEOUT)
             .await?
             .ok(path, &RESET)?;
         Ok(())
+    }
+
+    /// The `-c` setting that gives a checkout at `path` its workers, or none when git's own config
+    /// has one.
+    async fn checkout_workers(&self, path: &Path) -> Result<Vec<String>, WorktreeError> {
+        let configured = self
+            .run_git(path, &["config", "--get", "checkout.workers"])
+            .await?
+            .success();
+        if configured {
+            return Ok(Vec::new());
+        }
+        let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        let workers = cores.min(MAX_CHECKOUT_WORKERS);
+        Ok(vec!["-c".into(), format!("checkout.workers={workers}")])
     }
 
     /// The branch run `run_id` gets in `repo_root`: the host's prefix then `<slug>` for a valid

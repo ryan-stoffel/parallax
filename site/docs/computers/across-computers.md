@@ -13,7 +13,8 @@ Moving takes a conversation from the computer it runs on to another one and carr
 1. Wait for the current turn to finish. A running thread can't move.
 2. In the sidebar, open the thread's menu and choose **Move to another computer…**.
 3. Pick a computer and choose **Move here**.
-4. When it's done, choose **Open thread**.
+4. If that computer doesn't have the repository, choose **Clone and move**.
+5. When it's done, choose **Open thread**.
 
 The copy on the first computer is archived, not deleted.
 
@@ -21,20 +22,21 @@ The copy on the first computer is archived, not deleted.
 
 | Part | What happens |
 | --- | --- |
-| The conversation | Copied. A very long one can lose its oldest part |
-| The code | The branch is pushed to `origin` and fetched on the other computer, in a new worktree |
+| The conversation | Copied, without its pictures. The oldest part of a very long one stays on the first computer |
+| The code | Copied into a new worktree: commits, staged and unstaged changes, deletions, and new files. The window lists new files git doesn't track yet |
+| Files that git ignores, such as `.env` | Stay on the first computer |
 | The agent's own session | Doesn't move. Your next message starts a new session that is given the conversation so far |
 
 ### What it needs
 
 - Both computers connected to this app.
-- For a thread in a repository: no uncommitted changes, a branch checked out, a remote named `origin`, and a clone of the same repository on the other computer.
+- For a thread in a repository: a remote named `origin` that the other computer can reach.
 - The provider installed and signed in on the other computer.
 
 > [!NOTE]
-> Moving a thread in a repository pushes its branch to `origin`, where others with access can see it.
+> Moving a thread doesn't push anything, unless one of the computers has an older version of Parallax. Then its changes have to be committed, and its branch is pushed to `origin`.
 
-If a step fails, the window says why. **Try again** continues from where it stopped, so nothing is copied twice. An orchestrator can't be moved this way.
+If a step fails, the window says why. **Try again** starts over and doesn't make a second copy of the thread. If you send a message or change a file while the thread moves, it stays on the first computer, and **Try again** moves it with the change. An orchestrator can't be moved this way.
 
 ## Let Parallax pick the computer
 
