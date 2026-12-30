@@ -285,7 +285,7 @@ jobs:
 
       # The tests that run that Claude Code through plxd's backend go through the Agent SDK
       # sidecar (0061), so they need Node and the SDK the sidecar pins.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: runner.os == 'Linux'
         with:
           node-version-file: apps/desktop/.node-version
@@ -330,7 +330,7 @@ jobs:
       # plxd behind the relay under `wrangler dev`, end to end (PLX-652): pairing and a session
       # through it, and webhooks forwarded and held. Reuses check-rust's test build: `-p plxd` would
       # pick other dependency features than `--workspace` and compile 43 crates again (PLX-1814).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.os == 'ubuntu-24.04'
         with:
           node-version-file: apps/desktop/.node-version
@@ -423,7 +423,7 @@ jobs:
           shared-key: test-${{ runner.os }}-${{ runner.arch }}
           save-if: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -541,7 +541,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -641,7 +641,7 @@ jobs:
           chmod +x "$plxd"
           echo "PLXD_PATH=$plxd" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -703,7 +703,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/wasm-bindgen.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/wasm-bindgen"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -780,7 +780,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -827,7 +827,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -925,7 +925,7 @@ jobs:
         if: steps.saved.outputs.whole != 'true'
         run: scripts/ci/android-emulator start ndk
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
@@ -1041,7 +1041,7 @@ jobs:
             daemon/tests/fixtures
             scripts/ci
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/desktop/.node-version
 
