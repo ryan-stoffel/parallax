@@ -677,7 +677,7 @@ fn dechunk(mut rest: &[u8]) -> Vec<u8> {
             .and_then(|line| usize::from_str_radix(line.split(';').next()?.trim(), 16).ok())
             .unwrap_or(0);
         let start = end + 2;
-        if size == 0 || rest.len() < start + size {
+        if size == 0 || rest.len() - start < size {
             break;
         }
         body.extend_from_slice(&rest[start..start + size]);
@@ -4680,6 +4680,15 @@ mod tests {
         let chunked = [json, ("transfer-encoding", "chunked")];
         let body = "18\r\n{\"error\":\"host_offline\"}\r\n0\r\n\r\n";
         assert_eq!(code(503, &chunked, body), offline);
+        // A chunk said to be longer than what came is one that's still on its way.
+        for size in ["ffffffffffffffff", "fffffffffffffff0", "1000"] {
+            let body = format!("{size}\r\n{{\"error\":\"host_offline\"}}\r\n0\r\n\r\n");
+            assert_eq!(code(503, &chunked, &body), offline, "{size}");
+            assert_eq!(code(429, &chunked, &body), None, "{size}");
+            let answer = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{body}");
+            let (status, read, _) = parse_response(answer.as_bytes(), true).unwrap().unwrap();
+            assert_eq!((status, read), (200, Value::Null), "{size}");
+        }
         // The answer to the frame sent behind the request comes right behind it.
         let body = "{\"error\":\"host_offline\"}HTTP/1.1 400 Bad Request\r\n";
         assert_eq!(code(503, &[json], body), offline);
@@ -4692,6 +4701,37 @@ mod tests {
             code(503, &[json], r#"{"message":"no healthy upstream"}"#),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn the_link_tries_again_after_a_refusal_whose_chunk_is_cut_short() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        Arc::get_mut(&mut daemon).unwrap().relay.url =
+            format!("http://{}", listener.local_addr().unwrap());
+        let stop = CancellationToken::new();
+        let on = daemon.store.run(&stop, |db| {
+            db.set_relay(true)
+                .map_err(|e| crate::store::store_error(&e))
+        });
+        on.await.unwrap();
+        let link = tokio::spawn(run(Arc::clone(&daemon), stop.clone()));
+        for _ in 0..2 {
+            let accepted = time::timeout(Duration::from_secs(10), listener.accept());
+            let (mut tcp, _) = accepted.await.expect("no other try").unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(tcp.read_u8().await.unwrap());
+            }
+            let answer = b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n\
+                           Transfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n{}\r\n";
+            tcp.write_all(answer).await.unwrap();
+            // Tries again now, not after the backoff.
+            daemon.relay.changed.notify_one();
+        }
+        stop.cancel();
+        link.await.unwrap();
     }
 
     #[tokio::test]
