@@ -16,6 +16,7 @@ import {
   ArchiveRestore,
   Check,
   ChevronDown,
+  ChevronRight,
   Folder,
   FolderGit2,
   Pencil,
@@ -65,7 +66,7 @@ import { useFleet, type Computer } from "./fleet";
 import { GlassButton } from "./Glass";
 import { ProviderLogo } from "./logos";
 import { setStarted } from "./started";
-import { OrchestratorGlyph, RepoIcon, useSharedIcons } from "./RepoIcon";
+import { RepoIcon, useSharedIcons } from "./RepoIcon";
 import { ago, SidebarControl, useNav, useShow } from "./nav";
 import {
   agentsLine,
@@ -155,23 +156,65 @@ export function useStartOrchestrator() {
 }
 
 /**
- * An orchestrator's row: its icon and name, its status, and its computer with its children's count,
- * or its folder with none. It opens its chat, or with no run starts it where its computer can. Its
- * chevron unfolds its children, each with its status, opening its own chat.
+ * A row's second line: its repository and branch, its lines changed, its computer's icon, and its
+ * provider's mark.
  */
-function OrchestratorRow({ entry }: { entry: ProjectEntry }) {
+function RowDetails({
+  source,
+  branch,
+  run,
+  computer,
+  shared,
+}: {
+  source?: Repo;
+  branch?: string;
+  run?: AgentRun;
+  computer: Computer;
+  shared: ReadonlyMap<string, ChosenIcon>;
+}) {
+  const c = useColors();
+  const diff = run?.diff;
+  return (
+    <View style={styles.line}>
+      <RepoIcon repo={source} shared={shared} size={14} />
+      <T faint numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
+        {[source && !source.scratch ? source.name : t("No repo"), branch].filter(Boolean).join(" · ")}
+      </T>
+      {!!diff?.files && (
+        <T style={styles.small}>
+          <T style={{ ...styles.small, color: c.added }}>+{diff.insertions}</T>{" "}
+          <T style={{ ...styles.small, color: c.danger }}>−{diff.deletions}</T>
+        </T>
+      )}
+      <DeviceIcon name={computer.machine.name} size={13} color={c.faintForeground} />
+      {/* ponytail: the run's instance id picks the mark, which is its kind for the built-in
+          instances; an added instance shows the bot until `providers/list` is read here. */}
+      {run && <ProviderLogo kind={run.backend} size={13} color={c.faintForeground} />}
+    </View>
+  );
+}
+
+/**
+ * An orchestrator's row, the same as a thread's, as on the desktop (0093). It opens its chat, or
+ * with no run starts it where its computer can. Under it, its agents' count unfolds them, each with
+ * its status, opening its own chat.
+ */
+function OrchestratorRow({ entry, shared }: { entry: ProjectEntry; shared: ReadonlyMap<string, ChosenIcon> }) {
   const c = useColors();
   const show = useShow();
+  const { wide, runId } = useContext(SidebarControl);
   const { ask, starting } = useStartOrchestrator();
   const [open, setOpen] = useState(false);
   const { orchestrator, computer, attention, children } = entry;
+  const { state } = computer.view;
   const hostId = computer.machine.id;
   const orchestratorRun = orchestrator.run;
   const startable = !orchestratorRun && canOrchestrate(computer) && !starting;
-  const unstarted = !orchestratorRun && (starting ? t("Starting…") : t("Not started"));
+  const selected = wide && !!orchestratorRun && runId === orchestratorRun;
+  const unseen = attention === "done" || attention === "failed";
   return (
     <View>
-      <View style={styles.orchestrator}>
+      <View style={[styles.orchestrator, selected && { backgroundColor: c.selected }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
@@ -179,75 +222,81 @@ function OrchestratorRow({ entry }: { entry: ProjectEntry }) {
               ? t("Start {{name}}, on {{computer}}", { name: orchestrator.name, computer: computer.machine.name })
               : t("{{name}}, on {{computer}}", { name: orchestrator.name, computer: computer.machine.name })
           }
+          accessibilityState={{ selected }}
           disabled={!orchestratorRun && !startable}
           onPress={() =>
             orchestratorRun ? show({ name: "Thread", params: { hostId, runId: orchestratorRun } }) : ask(entry)
           }
-          style={({ pressed }) => [styles.row, { flex: 1 }, pressed && { backgroundColor: c.hover }]}
+          style={({ pressed }) => [
+            styles.row,
+            { marginHorizontal: 0 },
+            pressed && { backgroundColor: c.hover },
+          ]}
         >
           <View style={styles.line}>
-            {orchestrator.icon?.image ? (
-              <View style={styles.orchestratorIcon}>
-                <OrchestratorGlyph icon={orchestrator.icon} size={30} />
-              </View>
+            <T numberOfLines={1} style={{ flex: 1, fontWeight: unseen || attention === "needsYou" ? "600" : "400" }}>
+              {orchestrator.name}
+            </T>
+            {!orchestratorRun || attention === "settled" ? (
+              <T faint style={styles.small}>
+                {orchestratorRun ? entry.at && ago(entry.at) : starting ? t("Starting…") : t("Not started")}
+              </T>
             ) : (
-              <View style={[styles.orchestratorIcon, { backgroundColor: c.selected }]}>
-                <OrchestratorGlyph icon={orchestrator.icon} size={16} />
-              </View>
+              <AttentionBadge attention={attention} />
             )}
-            <View style={{ flex: 1, gap: 2 }}>
-              <View style={styles.line}>
-                <T numberOfLines={1} style={{ flex: 1, fontWeight: attention === "needsYou" ? "600" : "500" }}>
-                  {orchestrator.name}
-                </T>
-                {attention === "settled" ? (
-                  !!entry.at && (
-                    <T faint style={styles.small}>
-                      {ago(entry.at)}
-                    </T>
-                  )
-                ) : (
-                  <AttentionBadge attention={attention} />
-                )}
-              </View>
-              <View style={styles.line}>
-                <DeviceIcon name={computer.machine.name} size={13} color={c.faintForeground} />
-                <T faint numberOfLines={1} ellipsizeMode="head" style={{ ...styles.small, flex: 1 }}>
-                  {[unstarted, agentsLine(children)].filter(Boolean).join(" · ") || orchestrator.repoPath.split(/[\\/]/).pop()}
-                </T>
-              </View>
-            </View>
           </View>
+          <RowDetails
+            source={state.repos.find((r) => r.path === orchestrator.repoPath)}
+            branch={orchestrator.integrationBranch ?? orchestrator.branch}
+            run={orchestratorRun ? state.runs[orchestratorRun] : undefined}
+            computer={computer}
+            shared={shared}
+          />
         </Pressable>
         {children.length > 0 && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t("{{name}}'s threads, {{count}}", { name: orchestrator.name, count: children.length })}
             accessibilityState={{ expanded: open }}
-            hitSlop={6}
+            hitSlop={{ top: 4, bottom: 4 }}
             onPress={() => setOpen(!open)}
-            style={({ pressed }) => [styles.fold, pressed && { opacity: 0.6 }]}
+            style={({ pressed }) => [styles.agents, pressed && { opacity: 0.6 }]}
           >
-            <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
-              <Icon icon={ChevronDown} size={16} color={c.faintForeground} />
-            </View>
+            <Icon icon={open ? ChevronDown : ChevronRight} size={14} color={c.faintForeground} />
+            <T muted style={styles.small}>
+              {agentsLine(children)}
+            </T>
           </Pressable>
         )}
       </View>
-      {open &&
-        children.map(({ run, title, attention: status }) => (
-          <Pressable
-            key={run.id}
-            accessibilityRole="button"
-            onPress={() => show({ name: "Thread", params: { hostId, runId: run.id } })}
-            style={({ pressed }) => [styles.child, pressed && { backgroundColor: c.hover }]}
-          >
-            <T numberOfLines={1} style={{ flex: 1, fontSize: 14 }}>
-              {title}
-            </T>
-            <AttentionBadge attention={status} />
-          </Pressable>
-        ))}
+      {open && children.length > 0 && (
+        <View style={[styles.children, { borderLeftColor: c.border }]}>
+          {children.map(({ run, title, attention: status }) => (
+            <Pressable
+              key={run.id}
+              accessibilityRole="button"
+              accessibilityState={{ selected: wide && runId === run.id }}
+              onPress={() => show({ name: "Thread", params: { hostId, runId: run.id } })}
+              style={({ pressed }) => [
+                styles.child,
+                wide && runId === run.id && { backgroundColor: c.selected },
+                pressed && { backgroundColor: c.hover },
+              ]}
+            >
+              <T muted numberOfLines={1} style={{ flex: 1, fontSize: 14 }}>
+                {title}
+              </T>
+              {status === "settled" ? (
+                <T faint style={styles.small}>
+                  {ago(run.updatedAt)}
+                </T>
+              ) : (
+                <AttentionBadge attention={status} />
+              )}
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -394,8 +443,7 @@ function ThreadRow({ entry, shared, compact }: { entry: Entry; shared: ReadonlyM
   const show = useShow();
   const { wide, runId } = useContext(SidebarControl);
   const { computers } = useFleet();
-  const { thread, run, computer, title, repo, attention } = entry;
-  const diff = run?.diff;
+  const { thread, run, computer, title, attention } = entry;
   const view = computer.view;
   const unseen = attention === "done" || attention === "failed";
   const asleep = !thread.archived && snoozed(thread, attention);
@@ -483,24 +531,7 @@ function ThreadRow({ entry, shared, compact }: { entry: Entry; shared: ReadonlyM
           </T>
           {status}
         </View>
-        {!compact && (
-          <View style={styles.line}>
-            <RepoIcon repo={entry.source} shared={shared} size={14} />
-            <T faint numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
-              {[repo ?? t("No repo"), run?.branch].filter(Boolean).join(" · ")}
-            </T>
-            {!!diff?.files && (
-              <T style={styles.small}>
-                <T style={{ ...styles.small, color: c.added }}>+{diff.insertions}</T>{" "}
-                <T style={{ ...styles.small, color: c.danger }}>−{diff.deletions}</T>
-              </T>
-            )}
-            <DeviceIcon name={computer.machine.name} size={13} color={c.faintForeground} />
-            {/* ponytail: the run's instance id picks the mark, which is its kind for the built-in
-                instances; an added instance shows the bot until `providers/list` is read here. */}
-            {run && <ProviderLogo kind={run.backend} size={13} color={c.faintForeground} />}
-          </View>
-        )}
+        {!compact && <RowDetails source={entry.source} branch={run?.branch} run={run} computer={computer} shared={shared} />}
       </Pressable>
     </Swipe>
   );
@@ -818,7 +849,7 @@ export function ThreadList() {
         }
         renderItem={({ item }) =>
           item.kind === "orchestrator" ? (
-            <OrchestratorRow entry={item.entry} />
+            <OrchestratorRow entry={item.entry} shared={shared} />
           ) : (
             <ThreadRow entry={item.entry} shared={shared} />
           )
@@ -887,11 +918,12 @@ const styles = StyleSheet.create({
   section: { fontSize: 13, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
   drawers: { flexShrink: 1, paddingTop: 6 },
   drawer: { flexDirection: "row", alignItems: "center", gap: 8, height: DRAWER, marginHorizontal: 20 },
-  orchestratorIcon: { width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", marginRight: 4 },
-  orchestrator: { flexDirection: "row", alignItems: "center" },
-  fold: { width: 32, height: 44, marginRight: 8, alignItems: "center", justifyContent: "center" },
-  // Its title lines up under the orchestrator's name.
-  child: { flexDirection: "row", alignItems: "center", gap: 6, marginLeft: 52, marginRight: 8, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 10 },
+  // An orchestrator and its agents' count, marked as one while its chat is open.
+  orchestrator: { marginHorizontal: 8, borderRadius: 12 },
+  agents: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, marginLeft: 12, marginTop: -4, paddingRight: 12, paddingBottom: 9 },
+  // Its line falls from the middle of the chevron over it.
+  children: { marginLeft: 26, marginBottom: 6, paddingLeft: 5, borderLeftWidth: StyleSheet.hairlineWidth },
+  child: { flexDirection: "row", alignItems: "center", gap: 6, marginRight: 8, paddingLeft: 9, paddingRight: 12, paddingVertical: 8, borderRadius: 10 },
   swipe: { marginVertical: 2, borderRadius: 12, borderCurve: "continuous", justifyContent: "center" },
   swipeButton: { width: SWIPE + 8, flex: 1, alignItems: "center", justifyContent: "center", gap: 3 },
   row: { marginHorizontal: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, gap: 3 },
