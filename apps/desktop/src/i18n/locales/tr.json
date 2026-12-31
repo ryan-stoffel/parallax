@@ -2760,7 +2760,7 @@
   "No changes yet": "Henüz değişiklik yok",
   "No checks": "Kontrol yok",
   "No child threads yet": "Henüz alt konu yok",
-  "No code there? Run the setup command on {{name}} again, or in Parallax there, choose Show setup code in Settings › Sharing & access.": "Kod yok mu? Kurulum komutunu {{name}} üzerinde yeniden çalıştırın veya oradaki Parallax'ta Ayarlar › Paylaşım ve erişim'dan Kurulum kodunu göster'i seçin.",
+  "No code there? Run the setup command on {{name}} again, or in Parallax there, choose Show setup code in Settings › Sharing & access.": "Kod yok mu? Kurulum komutunu {{name}} üzerinde yeniden çalıştırın veya oradaki Parallax'ta Ayarlar › Paylaşım ve erişim'den Kurulum kodunu göster'i seçin.",
   "No commits yet": "Henüz commit yok",
   "No computer can take a thread right now.": "Şu anda hiçbir bilgisayar konu alamıyor.",
   "No computer can take this thread. Pick one under the box.": "Hiçbir bilgisayar bu konuyu alamıyor. Kutunun altından birini seçin.",
