@@ -437,9 +437,11 @@ struct Link<S> {
     since: Option<Instant>,
     /// The soonest a client starts another round.
     after: Instant,
+    /// When this round is over unless both ends switched.
     deadline: Pin<Box<Sleep>>,
-    /// While much waits.
+    /// While much waits, and when it's looked at next.
     pace: Option<Pace>,
+    look: Pin<Box<Sleep>>,
     /// This round's route was too slow.
     slow: bool,
     switched: bool,
@@ -495,6 +497,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             after: Instant::now(),
             deadline: Box::pin(sleep(Duration::ZERO)),
             pace: None,
+            look: Box::pin(sleep(Duration::ZERO)),
             slow: false,
             switched: false,
             controls: VecDeque::new(),
@@ -726,17 +729,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         let waiting = match self.path {
             Path::Returning | Path::Relay => false,
             Path::Opening(_) => true,
-            Path::Direct(..) => !self.switched || self.pace.is_some(),
+            Path::Direct(..) => !self.switched,
         };
-        while waiting && self.deadline.as_mut().poll(cx).is_ready() {
-            let looked = match (&self.path, &mut self.pace) {
-                (Path::Direct(_, running), Some(pace)) => pace.look(running.traffic()),
-                _ => Err("timeout"),
-            };
-            if let Err(reason) = looked {
+        if waiting && self.deadline.as_mut().poll(cx).is_ready() {
+            return self.fallback("timeout");
+        }
+        while let (Path::Direct(_, running), Some(pace)) = (&self.path, &mut self.pace)
+            && self.look.as_mut().poll(cx).is_ready()
+        {
+            if let Err(reason) = pace.look(running.traffic()) {
                 return self.fallback(reason);
             }
-            self.deadline = Box::pin(sleep(LOOK));
+            self.look = Box::pin(sleep(LOOK));
         }
     }
 
@@ -816,6 +820,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
                 Poll::Ready(frame) => return Poll::Ready(frame),
                 Poll::Pending => {}
             }
+            // What the peer sent on the relay before its `Switch` comes first.
+            if !self.switched {
+                return Poll::Pending;
+            }
             let frame = if let Some(frame) = self.deferred.pop_front() {
                 self.deferred_bytes -= frame.len();
                 frame
@@ -849,9 +857,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         let Path::Direct(direct, _) = &mut self.path else {
             return Poll::Pending;
         };
-        if !self.switched {
-            return Poll::Pending;
-        }
         match ready!(direct.poll_next_unpin(cx)) {
             Some(Ok(Message::Binary(data))) => {
                 let count = u64::from_be_bytes(data.as_ref().try_into().map_err(|_| invalid())?);
@@ -869,17 +874,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         Poll::Ready(Ok(None))
     }
 
-    // A request can be blocked entering the daemon until a response goes out.
-    // Read through one peer window to reach our ACKs, without acknowledging any
-    // queued requests until the actual reader takes them.
+    // A request can be blocked entering the daemon until a response goes out, with
+    // the peer's `Switch` behind it on the relay. Read through one peer window to
+    // reach our ACKs, without acknowledging any queued requests until the actual
+    // reader takes them.
     fn room(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
-        while self.flight.full() {
+        while self.flight.large() {
             if matches!(self.flush_direct(cx), Poll::Ready(Err(_))) {
                 self.fallback("flush");
                 break;
             }
-            if let Some(frame) = ready!(self.poll_direct(cx))? {
-                if self.deferred_bytes >= WINDOW || self.deferred.len() >= COUNT {
+            let read = self.poll_direct(cx);
+            if read.is_pending() && !self.flight.full() {
+                break;
+            }
+            if let Some(frame) = ready!(read)? {
+                // Pings and pongs are small, and come on top of the peer's window.
+                let full = self.deferred_bytes >= WINDOW && frame.is_text();
+                if full || self.deferred.len() >= 2 * COUNT {
                     self.fallback("backpressure");
                     break;
                 }
@@ -928,7 +940,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Sink<Message> for Link<S> {
                 this.flight.pending.push_back(item.clone());
                 if this.flight.large() && this.pace.is_none() {
                     this.pace = Some(Pace::new(running.traffic()));
-                    this.deadline = Box::pin(sleep(LOOK));
+                    this.look = Box::pin(sleep(LOOK));
                 }
             }
             if direct.start_send_unpin(item).is_err() {

@@ -2385,7 +2385,9 @@ mod tests {
 
     use futures_util::{SinkExt as _, StreamExt as _};
     use serde_json::{Value, json};
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+    use tokio::io::{
+        AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
+    };
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::watch;
     use tokio_rustls::TlsConnector;
@@ -2397,7 +2399,7 @@ mod tests {
         route_of, time,
     };
     use crate::direct::turn_server::{CREDENTIAL, TurnServer, USERNAME};
-    use crate::direct::{Carried, Route as Way};
+    use crate::direct::{Carried, Credential, Route as Way};
     use crate::remote::{Pin, resuming_config};
 
     #[test]
@@ -2526,6 +2528,260 @@ mod tests {
             });
             time::timeout(PATIENCE, Box::pin(session)).await.unwrap();
         }
+    }
+
+    /// The relay between the client's end, `near`, and the host's, `far`. From `asked` on it holds
+    /// the `size` bytes the client sends next, cancels `held` once it has them, and lets them go
+    /// once the host's `Switch` has passed. They go in two parts, so what the client sent on the
+    /// route is there before the second.
+    async fn late_relay(
+        near: DuplexStream,
+        far: DuplexStream,
+        size: usize,
+        [asked, held]: [&CancellationToken; 2],
+    ) {
+        let opened = CancellationToken::new();
+        let (mut from_client, mut to_client) = tokio::io::split(near);
+        let (mut from_host, mut to_host) = tokio::io::split(far);
+        let up = async {
+            let mut buf = vec![0; 64 * 1024];
+            loop {
+                let read = tokio::select! {
+                    biased;
+                    () = asked.cancelled() => break,
+                    read = from_client.read(&mut buf) => read.unwrap(),
+                };
+                to_host.write_all(&buf[..read]).await.unwrap();
+            }
+            let mut buf = vec![0; size];
+            from_client.read_exact(&mut buf).await.unwrap();
+            held.cancel();
+            opened.cancelled().await;
+            let (first, second) = buf.split_at(size / 2);
+            to_host.write_all(first).await.unwrap();
+            time::sleep(Duration::from_millis(500)).await;
+            to_host.write_all(second).await.unwrap();
+            let _ = tokio::io::copy(&mut from_client, &mut to_host).await;
+        };
+        let down = async {
+            let mut buf = vec![0; 64 * 1024];
+            loop {
+                let read = from_host.read(&mut buf).await.unwrap();
+                if buf[..read].windows(8).any(|word| word == b"\"switch\"") {
+                    opened.cancel();
+                }
+                to_client.write_all(&buf[..read]).await.unwrap();
+            }
+        };
+        tokio::select! {
+            () = up => {}
+            () = down => {}
+        }
+    }
+
+    /// Runs `connection` behind the real `pump` and `bridge`, whose UDP route opens while the
+    /// client's `Switch` is still behind `requests` on the relay (PLX-2043). `hello` and its answer
+    /// go before that, and `later` on the route, whose credential is good for `ttl`. Answers with
+    /// what the client got after `hello`'s, `answers` lines, and whether the route lasted.
+    async fn as_the_route_opens<C: Future>(
+        [hello, requests, later]: [String; 3],
+        ttl: Duration,
+        answers: usize,
+        connection: impl FnOnce(DuplexStream) -> C,
+    ) -> (Vec<String>, bool) {
+        let network = TurnServer::start((Ipv4Addr::LOCALHOST, 0).into()).await;
+        let [asked, held] = <[CancellationToken; 2]>::default();
+        // The host asks for a credential once the client has nothing left to say for the setup.
+        let ask: crate::direct::Ask = {
+            let (asked, held) = (asked.clone(), held.clone());
+            Arc::new(move || {
+                asked.cancel();
+                let held = held.clone();
+                Box::pin(async move {
+                    held.cancelled().await;
+                    Ok(Credential {
+                        username: USERNAME.to_owned(),
+                        password: CREDENTIAL.to_owned(),
+                        ttl,
+                    })
+                })
+            })
+        };
+        let (client, near) = tokio::io::duplex(1024 * 1024);
+        let (far, host) = tokio::io::duplex(1024 * 1024);
+        let relay = late_relay(near, far, requests.len(), [&asked, &held]);
+        let session = async {
+            let client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+            let host = WebSocketStream::from_raw_socket(host, Role::Server, None).await;
+            let handshake = Arc::<super::tls::Handshake>::default();
+            handshake.finish();
+            let on_direct = Arc::default();
+            let role = crate::direct::Role::Host {
+                handshake,
+                ask,
+                on_direct,
+            };
+            let host = crate::direct::adapt(host, Some(role));
+            let (moves, carried) = watch::channel(Carried::default());
+            let client = crate::direct::adapt(client, Some(crate::direct::Role::Client(moves)));
+
+            let (local, plain) = tokio::io::duplex(64 * 1024);
+            let (local_in, local_out) = tokio::io::split(local);
+            let closing = CancellationToken::new();
+            let pump = super::pump(host, local_in, local_out, Some(&closing), Arc::default());
+            let (app, dial) = tokio::io::duplex(64 * 1024);
+            let (input, output) = tokio::io::split(dial);
+            let bridge = crate::remote::bridge(client, crate::remote::Input::new(input), output);
+            let (read, mut write) = tokio::io::split(app);
+            let mut lines = BufReader::new(read).lines();
+            let on_route = async |on: bool| {
+                let mut carried = carried.clone();
+                let there = |now: &Carried| (now.route == Way::Udp) == on;
+                drop(carried.wait_for(there).await.unwrap());
+            };
+            let lasted = std::cell::Cell::new(true);
+            let route = async {
+                on_route(true).await;
+                on_route(false).await;
+                lasted.set(false);
+                std::future::pending::<()>().await;
+            };
+            let writes = async {
+                write.write_all(hello.as_bytes()).await.unwrap();
+                asked.cancelled().await;
+                write.write_all(requests.as_bytes()).await.unwrap();
+                on_route(true).await;
+                write.write_all(later.as_bytes()).await.unwrap();
+            };
+            let reads = async {
+                lines.next_line().await.unwrap().unwrap();
+                let mut got = Vec::new();
+                while got.len() < answers {
+                    got.push(lines.next_line().await.unwrap().unwrap());
+                }
+                got
+            };
+            let got = tokio::select! {
+                _ = connection(plain) => panic!("the connection ended"),
+                _ = pump => panic!("the pump ended"),
+                _ = bridge => panic!("the bridge ended"),
+                () = relay => panic!("the relay ended"),
+                () = route => unreachable!(),
+                ((), got) = async { tokio::join!(writes, reads) } => got,
+            };
+            (got, lasted.get())
+        };
+        let session = crate::direct::on_network(&network, false, session);
+        time::timeout(PATIENCE, Box::pin(session)).await.unwrap()
+    }
+
+    /// The real connection, asked for a thread's images and sent a new one: more requests than it
+    /// takes at once, and more answers than plxd sends without an acknowledgement.
+    #[tokio::test]
+    async fn a_busy_connections_answers_dont_wait_for_the_clients_switch() {
+        const IMAGES: usize = 100;
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 10, PATIENCE);
+        let uploads = daemon.data_dir.uploads_dir();
+        std::fs::create_dir_all(&uploads).unwrap();
+        let image = uploads.join("image.png");
+        std::fs::write(&image, vec![0; 48 * 1024]).unwrap();
+        let call = |id: usize, method: &str, params: Value| {
+            let call = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+            format!("{call}\n")
+        };
+        let client = json!({ "name": "test", "version": "0" });
+        let protocol = json!({ "min": 1, "max": 1 });
+        let hello = json!({ "protocol": protocol, "client": client, "capabilities": {} });
+        let mut requests = String::new();
+        for id in 1..=IMAGES {
+            requests += &call(id, "host/readUpload", json!({ "path": image }));
+        }
+        let new = json!({ "name": "new.png", "data": "AAAA".repeat(64 * 1024) });
+        requests += &call(IMAGES + 1, "host/upload", new);
+        let lines = [call(0, "initialize", hello), requests, String::new()];
+        let serve = |plain| {
+            let [stop, closing] = <[CancellationToken; 2]>::default();
+            let direct = Arc::default();
+            super::connection::serve(
+                plain, daemon, stop, closing, true, false, true, direct, true, None,
+            )
+        };
+        let ttl = Duration::from_hours(1);
+        let (answers, lasted) = as_the_route_opens(lines, ttl, IMAGES + 1, serve).await;
+        let mut ids = Vec::new();
+        for answer in answers {
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert!(answer["error"].is_null(), "{answer}");
+            ids.push(answer["id"].as_u64().unwrap());
+        }
+        ids.sort_unstable();
+        assert!(ids.into_iter().eq(1..=IMAGES as u64 + 1));
+        assert!(lasted, "the route was given up");
+    }
+
+    /// A connection that takes no request for four seconds, and sends little after each large
+    /// answer. That says nothing against the route. When its credential ends meanwhile, every
+    /// message still arrives once and in order.
+    #[tokio::test]
+    async fn a_route_lasts_while_requests_wait_and_loses_nothing_when_it_ends() {
+        let small = |count| std::iter::repeat_n(10, count);
+        let answers: Vec<_> = std::iter::once(2 * 1024 * 1024)
+            .chain(small(15))
+            .chain([512 * 1024])
+            .chain(small(70))
+            .enumerate()
+            .map(|(n, size)| format!("{n} {}", "a".repeat(size)))
+            .collect();
+        // The last twelve fill the client's window on the route.
+        let requests: Vec<_> = (0..15)
+            .map(|n| format!("{n} {}", "r".repeat(100 * 1024)))
+            .collect();
+        let lines = |of: &[String]| of.join("\n") + "\n";
+        let connection = async |plain: DuplexStream| {
+            let (read, mut write) = tokio::io::split(plain);
+            let mut taken = BufReader::new(read).lines();
+            let mut take = async || taken.next_line().await.unwrap().unwrap();
+            assert_eq!(take().await, "hello");
+            write.write_all(b"hello\n").await.unwrap();
+            // It comes once the route is open.
+            assert!(take().await == requests[0], "another request first");
+            let (last, others) = answers.split_last().unwrap();
+            for answer in others {
+                write
+                    .write_all(format!("{answer}\n").as_bytes())
+                    .await
+                    .unwrap();
+                time::sleep(Duration::from_millis(50)).await;
+            }
+            for request in &requests[1..] {
+                assert!(take().await == *request, "a request lost or out of order");
+            }
+            let more = time::timeout(Duration::from_millis(200), take()).await;
+            assert!(more.is_err(), "a request came twice");
+            write
+                .write_all(format!("{last}\n").as_bytes())
+                .await
+                .unwrap();
+            std::future::pending::<()>().await;
+        };
+        // A session leaves the route a minute before its credential ends.
+        let session = async |ttl| {
+            let lines = [
+                "hello\n".to_owned(),
+                lines(&requests[..3]),
+                lines(&requests[3..]),
+            ];
+            let (got, lasted) = as_the_route_opens(lines, ttl, answers.len(), connection).await;
+            assert!(got == answers, "an answer lost or out of order");
+            lasted
+        };
+        let (lasting, ended) = tokio::join!(
+            session(Duration::from_hours(1)),
+            session(Duration::from_secs(62))
+        );
+        assert!(lasting, "the route was given up");
+        assert!(!ended, "the route outlived its credential");
     }
 
     /// How a connection that read EOF is explained, with what it knows and the stream's end.
