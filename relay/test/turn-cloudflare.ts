@@ -1,8 +1,7 @@
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { vi } from "vitest";
 
 import type { TurnMeter } from "../src/meter";
-import { testEnv } from "./helpers";
 
 export const TURN_SECRETS = {
   TURN_KEY_ID: "key",
@@ -99,11 +98,10 @@ export function metering(stub: DurableObjectStub<TurnMeter>, vars: Record<string
   const ready = start().then(() => runInDurableObject(stub, (_: TurnMeter, state) => state.storage.deleteAll()));
   return {
     deploy,
-    /** Ends the meter's instance and starts another on the same storage, as a deploy does. */
-    restart: async () => {
-      await runInDurableObject(stub, (_: TurnMeter, state) => state.storage.sync());
-      await runInDurableObject(stub, (_: TurnMeter, state) => state.abort("restarted")).catch(() => {});
-      stub = testEnv.TURN_METER.get(stub.id);
+    /** Unloads the meter, as Cloudflare does with one that is idle for 10 s, and starts it again. Fails
+     *  while something keeps it in memory, such as a timer. */
+    unload: async () => {
+      await evictDurableObject(stub);
       await start();
     },
     /** All it has in storage, as text. */

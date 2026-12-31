@@ -57,8 +57,20 @@ type Reading = { at: number; days: Record<string, number>; over: string[] };
 
 /** A credential that Cloudflare takes until `ends`, for the session on host `host`'s stream
  *  `stream`. Revoking it moves `ends` to that time. It holds its part of the month `until` [`TAIL`]
- *  after its own end, which nothing moves, since a revoke that Cloudflare confirms may stop nothing. */
-type Held = { username: string; account: string; host: string; stream: string; ends: number; until: number };
+ *  after its own end, which nothing moves, since a revoke that Cloudflare confirms may stop nothing.
+ *  It has its `password` only while the computer's next session may get it, which is [`reusable`]. */
+type Held = {
+  username: string;
+  password?: string;
+  account: string;
+  host: string;
+  stream: string;
+  ends: number;
+  until: number;
+};
+
+const reusable = (held: Held): held is Held & { password: string } =>
+  held.password !== undefined && held.ends - Date.now() >= REUSE;
 
 /** The UTC day of a time, as `2026-12-31`. */
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -85,10 +97,6 @@ export class TurnMeter extends DurableObject<Env> {
   /** The accounts whose credential Cloudflare is making now, so that a burst counts too. */
   private asking: string[] = [];
 
-  /** The passwords of the credentials that the next session may still get, by username. Only here,
-   *  never in storage, so a restart forgets them. */
-  private passwords = new Map<string, string>();
-
   /**
    * A credential for the session on `stream` of `account`'s host `host`, whose other open streams are
    * `others`. Or why there is none: `unavailable` without a recent reading, `daily_limit` once the
@@ -101,15 +109,15 @@ export class TurnMeter extends DurableObject<Env> {
   async issue(account: string, host: string, stream: string, others: string[]): Promise<TurnCredential | { error: string }> {
     // A session asks again only once it left its last route, and a closed one is on none.
     const free = this.working().filter((held) => held.host === host && !others.includes(held.stream));
-    const again = free.filter((held) => held.account === account && this.reusable(held));
-    const over = this.revoke(free.filter((held) => !again.includes(held)));
+    const again = free.filter(reusable).filter((held) => held.account === account);
+    const over = this.revoke(free.filter((held) => !again.some(({ username }) => username === held.username)));
     const next = this.closed(account) ? undefined : again.at(-1);
     if (next) {
       // Nothing is awaited since `free`, so no other session gets it too.
       this.save(this.held().map((held) => (held.username === next.username ? { ...held, stream } : held)));
       this.ctx.waitUntil(over);
       const ttl = Math.floor((next.ends - Date.now()) / 1000);
-      return { username: next.username, credential: this.passwords.get(next.username)!, ttl };
+      return { username: next.username, credential: next.password, ttl };
     }
     await over;
     const error = this.refusal(account);
@@ -118,25 +126,14 @@ export class TurnMeter extends DurableObject<Env> {
     try {
       const credential = await turnCredential(this.env, account);
       if (!credential) return { error: "failed" };
-      const ends = Date.now() + credential.ttl * 1000;
-      this.save([...this.held(), { username: credential.username, account, host, stream, ends, until: ends + TAIL }]);
-      this.remember(credential);
+      const { username, credential: password, ttl } = credential;
+      const ends = Date.now() + ttl * 1000;
+      this.save([...this.held(), { username, password, account, host, stream, ends, until: ends + TAIL }]);
       await this.watch();
       return credential;
     } finally {
       this.asking.splice(this.asking.indexOf(account), 1);
     }
-  }
-
-  /** Keeps a credential's password while the next session may get it. The timer also keeps this object
-   *  in memory until then, since Cloudflare unloads one that is idle for 10 s with nothing pending. */
-  private remember({ username, credential, ttl }: TurnCredential) {
-    this.passwords.set(username, credential);
-    setTimeout(() => this.passwords.delete(username), ttl * 1000 - REUSE);
-  }
-
-  private reusable({ username, ends }: Held): boolean {
-    return this.passwords.has(username) && ends - Date.now() >= REUSE;
   }
 
   /** Why the account gets no credential at all, not even one that already counts. */
@@ -228,7 +225,8 @@ export class TurnMeter extends DurableObject<Env> {
   private async revoke(credentials: Held[]): Promise<number> {
     if (!credentials.length) return 0;
     // Before anything is awaited, so that no session gets one that is about to stop.
-    for (const { username } of credentials) this.passwords.delete(username);
+    const stopping = new Set(credentials.map(({ username }) => username));
+    this.save(this.held().map((held) => (stopping.has(held.username) ? { ...held, password: undefined } : held)));
     const ended = new Set<string>();
     const end = async ({ username }: Held) => void ((await revokeTurn(this.env, username)) && ended.add(username));
     for (let at = 0; at < credentials.length; at += REVOKES)
@@ -276,7 +274,9 @@ export class TurnMeter extends DurableObject<Env> {
     return this.held().filter(({ ends }) => ends > Date.now());
   }
 
+  /** Without the passwords that no session may get any more. [`check`] saves too, so one is gone about
+   *  a minute after that. */
   private save(held: Held[]) {
-    this.ctx.storage.kv.put("held", held);
+    this.ctx.storage.kv.put("held", held.map((one) => (reusable(one) ? one : { ...one, password: undefined })));
   }
 }

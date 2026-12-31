@@ -133,6 +133,12 @@ describe("the monthly limit", () => {
   });
 });
 
+/** Until the meter hands on none of the credentials it has given so far. */
+async function tooLate(meter: ReturnType<typeof fresh>) {
+  now += TURN_TTL * 1000 - REUSE + 1;
+  await meter.check();
+}
+
 describe("an account's daily limit", () => {
   it("ends only that account's credentials, until the next UTC day", async () => {
     const meter = fresh();
@@ -169,9 +175,8 @@ describe("an account's daily limit", () => {
     expect(answers).toEqual([...streams.map(() => given), { error: "rate_limited" }, { error: "rate_limited" }]);
     expect(await meter.issue("a", "one more", streams)).toEqual({ error: "rate_limited" });
     expect(await meter.issue("b")).toEqual(given);
-    // Stream 0 closed, and stream 1 asks again, so it left the route its last one was for. The meter
-    // can hand on neither after a restart.
-    await meter.restart();
+    // Stream 0 closed, and stream 1 asks again, so it left the route its last one was for.
+    await tooLate(meter);
     expect(await meter.issue("a", "stream 1", streams.slice(2))).toEqual(given);
     await expect.poll(() => world.revoked).toEqual(["user-1", "user-2"]);
     expect(await meter.issue("a", "one more", streams.slice(1))).toEqual(given);
@@ -184,11 +189,19 @@ describe("an account's daily limit", () => {
   it("gives an account only its share of those that count, also once they're revoked", async () => {
     const meter = fresh();
     await meter.check();
-    for (let n = 1; n < MAX_HELD; n++) {
-      expect(await meter.issue("a", "stream", [])).toEqual(given);
-      await meter.restart();
-    }
-    const answers = await Promise.all(["stream", "another"].map((stream) => meter.issue("a", stream, [])));
+    const streams = ["one", "two", "three", "four"];
+    const ask = async (asking: string[]) => {
+      for (const stream of asking)
+        expect(await meter.issue("a", stream, streams.filter((other) => other !== stream))).toEqual(given);
+    };
+    // Each takes its next one, and the last but one is revoked, until one place is left.
+    await ask(streams);
+    await tooLate(meter);
+    await ask(streams);
+    await tooLate(meter);
+    await ask(streams.slice(1));
+    expect(world.issued).toHaveLength(MAX_HELD - 1);
+    const answers = await Promise.all(["x", "y"].map((stream) => meter.issue("a", stream, streams)));
     expect(answers).toEqual([given, { error: "rate_limited" }]);
     expect(await meter.issue("b")).toEqual(given);
     now += TURN_TTL * 1000 + TAIL;
@@ -403,30 +416,37 @@ describe("a computer whose session is over", () => {
     await check;
   });
 
-  it("gets a new one after a restart, since no password is ever stored", async () => {
+  it("gets it after the meter was unloaded, which nothing holds up for more than 5 s", async () => {
     const meter = fresh();
     await meter.check();
     await meter.issue("a", "one", []);
-    await meter.issue("a", "two", []);
-    const stored = await meter.stored();
-    expect(stored).toContain("user-1");
-    expect(stored).not.toContain("secret-1");
-    await meter.restart();
-    expect(await meter.issue("a", "three", [])).toEqual(user(2));
-    expect(world.revoked).toEqual(["user-1"]);
-  });
-
-  it("finds the password for as long as it may get it, and it's forgotten then", async () => {
-    const meter = fresh();
-    await meter.check();
-    // A pending timer is what keeps the meter in memory, where Cloudflare unloads an idle object.
-    const timers = vi.spyOn(globalThis, "setTimeout");
-    await meter.issue("a", "one", []);
-    const [forget] = timers.mock.calls.find(([, wait]) => wait === TURN_TTL * 1000 - REUSE)!;
-    timers.mockRestore();
+    // The time limits of its calls to Cloudflare run on after the answers.
+    await meter.unload();
     expect(await meter.issue("a", "two", [])).toEqual(user(1));
-    (forget as () => void)();
-    expect(await meter.issue("a", "three", [])).toEqual(user(2));
+  }, 10_000);
+
+  it("is what a password is stored for, and no log line has one", async () => {
+    const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error")];
+    const meter = fresh();
+    await meter.check();
+    await meter.issue("a", "one", []);
+    now += TURN_TTL * 1000 - REUSE;
+    await meter.check();
+    expect(await meter.stored()).toContain("secret-1");
+    now += 1;
+    await meter.check();
+    expect(await meter.stored()).toContain("user-1");
+    expect(await meter.stored()).not.toContain("secret-1");
+    // One that a limit ends, though Cloudflare refuses to revoke it.
+    await meter.issue("b", "two", []);
+    world.status.revoke = 500;
+    world.used = [{ hour: "2099-01-05T12:00:00Z", account: "b", into: DAILY_GB * GB }];
+    await meter.check();
+    expect(await meter.live()).toContain("two");
+    expect(await meter.stored()).not.toContain("secret-2");
+    const lines = JSON.stringify(logs.map((log) => log.mock.calls));
+    expect(lines).toContain("turn_usage");
+    expect(lines).not.toContain("secret-");
   });
 
   it.each([2, 3])("is never refused when %i sessions drop together every minute for an hour", async (sessions) => {
@@ -448,24 +468,25 @@ describe("a credential that was replaced", () => {
     const meter = fresh();
     await meter.check();
     world.status.revoke = 500;
-    for (let n = 0; n < MAX_LIVE; n++) {
-      expect(await meter.issue("a", "stream", [])).toEqual(given);
-      await meter.restart();
+    for (let round = 1; round <= MAX_LIVE / 2; round++) {
+      if (round > 1) await tooLate(meter);
+      expect(await meter.issue("a", "one", ["two"])).toEqual(given);
+      expect(await meter.issue("a", "two", ["one"])).toEqual(given);
     }
-    expect(await meter.issue("a", "stream", [])).toEqual({ error: "rate_limited" });
+    expect(await meter.issue("a", "three", ["one", "two"])).toEqual({ error: "rate_limited" });
   });
 
   it("holds its part of the month until its own end and its last packets, though it was revoked", async () => {
     const meter = fresh();
     world.used = [{ hour: "2099-01-05T11:00:00Z", into: MONTHLY_GB * GB - 2 * UNCOUNTED }];
     await meter.check();
+    const last = now + TURN_TTL * 1000 + TAIL;
     for (let n = 0; n < 2; n++) {
       expect(await meter.issue("a", "stream", [])).toEqual(given);
-      await meter.restart();
+      await tooLate(meter);
     }
     expect(await meter.issue("a", "stream", [])).toEqual({ error: "monthly_limit" });
     expect(world.revoked).toEqual(["user-1", "user-2"]);
-    const last = now + TURN_TTL * 1000 + TAIL;
     for (const [time, answer] of [[last - 1, { error: "monthly_limit" }], [last, given]] as const) {
       now = time;
       await meter.check();
@@ -477,7 +498,7 @@ describe("a credential that was replaced", () => {
     const meter = fresh();
     await meter.check();
     await meter.issue("a", "stream", []);
-    await meter.restart();
+    await tooLate(meter);
     world.status = { ...world.status, revoke: 0, issue: 0 };
     const asked = performance.now();
     expect(await meter.issue("a", "stream", [])).toEqual({ error: "failed" });
