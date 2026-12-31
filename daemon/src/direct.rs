@@ -62,7 +62,8 @@ pub(crate) enum Role {
     Host {
         handshake: Arc<Handshake>,
         ask: Ask,
-        /// Whether the session is on a direct path now, for what counts the rest.
+        /// Set while the session is on a direct path. Its messages count toward the day's Connect
+        /// traffic on any other route (0117).
         on_direct: Arc<AtomicBool>,
     },
 }
@@ -894,7 +895,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Sink<Message> for Link<S> {
 
 #[cfg(test)]
 #[path = "../tests/common/turn_server.rs"]
-mod turn_server;
+pub(crate) mod turn_server;
+
+/// Runs a test's `session`, whose sockets go through [`adapt`], on `server`'s network. `direct`
+/// says whether the two ends reach each other there without it.
+#[cfg(test)]
+pub(crate) fn on_network<F: Future>(
+    server: &turn_server::TurnServer,
+    direct: bool,
+    session: F,
+) -> impl Future<Output = F::Output> {
+    let server = server.address;
+    transport::LAB.scope(Lab { server, direct }, session)
+}
 
 #[cfg(test)]
 mod tests {

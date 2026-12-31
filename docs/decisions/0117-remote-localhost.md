@@ -29,7 +29,7 @@ Port traffic goes over a connection of its own to the same computer, by the same
 
 Over Parallax Connect it takes one of the computer's 16 streams, however many connections the page opens. Base64 adds a third to the traffic, which counts toward the 2 GiB a day there.
 
-Past those 2 GiB, Connect stops chat and approvals too, and it counts a small message as 16 KiB. So `plxd` lets sites use at most 1 GiB of a UTC day through Connect, for all devices together, and counts each message as Connect does. After that it ends their connections and refuses new ones as `localhostSitesLimit`. The panel says when they open again, and the app doesn't ask again until then, unless it connects anew. The count starts over when `plxd` restarts. Direct routes have no limit, and neither does a session from Connect while it's on a direct path (0091).
+Past those 2 GiB, Connect stops chat and approvals too, and it counts a small message as 16 KiB. So `plxd` lets sites use at most 1 GiB of a UTC day through Connect, for all devices together, and counts each message as Connect does. After that it ends their connections and refuses new ones as `localhostSitesLimit`. The panel says when they open again, and the app doesn't ask again until then, unless it connects anew. The count starts over when `plxd` restarts. Direct routes have no limit, and neither does a session from Connect while it's on a direct path (0091). One on the UDP relay (0118) has the limit.
 
 Every message counts, whatever its answer. The app refuses ports below 1024 without asking `plxd`. When one port doesn't open within a second of another, the page is told a second later, so one that keeps asking slows down.
 

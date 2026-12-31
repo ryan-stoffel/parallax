@@ -129,9 +129,19 @@ pub(super) fn candidate(address: SocketAddrV4) -> io::Result<SocketAddrV4> {
     Ok(address)
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// The test server of a unit test's whole session.
+    pub(super) static LAB: Lab;
+}
+
 /// The test server the environment names, for the end-to-end tests: its address, with `!` before
 /// it to keep the two ends from reaching each other without it.
 pub(super) fn lab() -> Option<Lab> {
+    #[cfg(test)]
+    if let Ok(lab) = LAB.try_with(|lab| *lab) {
+        return Some(lab);
+    }
     #[cfg(feature = "fake-backend")]
     if let Ok(server) = std::env::var("PLXD_TEST_TURN") {
         let relayed = server.strip_prefix('!');
@@ -468,6 +478,7 @@ mod tests {
     use std::cell::Cell;
     use std::collections::VecDeque;
     use std::ops::Range;
+    use std::sync::atomic::Ordering;
     use tokio::sync::watch;
     use tokio::time::{Instant, sleep_until};
     use tokio_tungstenite::{WebSocketStream, tungstenite::Message as Frame};
@@ -894,6 +905,9 @@ mod tests {
         let (outside, inside, ends) = behind_nats(server.address, [HIGH, HIGH]).await;
         let [mut host, mut client] = ends;
         let rate = Cell::new(0);
+        // What the host's daily count for localhost sites goes by (0117).
+        let flag = Arc::clone(&host.0.progress.on_direct);
+        let on_direct = || flag.load(Ordering::Relaxed);
         let session = async {
             for end in [&host, &client] {
                 end.0.progress.switched(true);
@@ -916,11 +930,13 @@ mod tests {
             for carried in [&mut host.2, &mut client.2] {
                 assert_eq!(becomes(carried, Route::Direct).await.why, None);
             }
+            assert!(on_direct());
             // It keeps being checked, so it's still in use later.
             sleep(Duration::from_secs(3)).await;
             for carried in [&host.2, &client.2] {
                 assert_eq!(carried.borrow().route, Route::Direct);
             }
+            assert!(!on_direct());
             let before = server.relayed();
             echo(&mut a.0, &mut b.0).await;
             assert!(
@@ -933,6 +949,7 @@ mod tests {
             for carried in [&mut host.2, &mut client.2] {
                 becomes(carried, Route::Udp).await;
             }
+            assert!(!on_direct());
         };
         let session = timeout(Duration::from_secs(40), session);
         tokio::select! {

@@ -2378,18 +2378,27 @@ pub(crate) async fn host_name(daemon: &Daemon) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
     use std::sync::Arc;
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
     use futures_util::{SinkExt as _, StreamExt as _};
+    use serde_json::{Value, json};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::watch;
+    use tokio_rustls::TlsConnector;
     use tokio_util::sync::CancellationToken;
 
     use super::{
-        Closed, MAX_HOOK_BYTES, Message, Ordering, READ_CHUNK, Reason, RelayStream, Role, Route,
-        SocketEnd, StreamEnd, WebSocketStream, explain, read_request, route_of, time,
+        Closed, Daemon, HostKey, MAX_HOOK_BYTES, Message, Ordering, READ_CHUNK, Reason,
+        RelayStream, Role, Route, SocketEnd, StreamEnd, WebSocketStream, explain, read_request,
+        route_of, time,
     };
+    use crate::direct::turn_server::{CREDENTIAL, TurnServer, USERNAME};
+    use crate::direct::{Carried, Route as Way};
+    use crate::remote::{Pin, resuming_config};
 
     #[test]
     fn only_an_approved_full_device_session_can_upgrade_to_direct() {
@@ -2432,6 +2441,91 @@ mod tests {
         assert_eq!(route("192.168.1.5", false), Route::Lan);
         assert_eq!(route("100.64.0.7", false), Route::Tailnet);
         assert_eq!(route("100.128.0.7", false), Route::Lan);
+    }
+
+    /// A whole session over the relay on each route: a direct path alone keeps localhost sites'
+    /// messages out of the day's Connect traffic (0117, 0118).
+    #[tokio::test]
+    async fn localhost_sites_count_toward_the_day_on_every_route_but_a_direct_path() {
+        for (route, counted) in [(Way::Relay, 2), (Way::Udp, 2), (Way::Direct, 0)] {
+            let network = TurnServer::start((Ipv4Addr::LOCALHOST, 0).into()).await;
+            let dir = tempfile::tempdir().unwrap();
+            let daemon = Daemon::for_tests(dir.path(), 10, PATIENCE);
+            let key = HostKey::load_or_create(&dir.path().join("key")).unwrap();
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let host = async {
+                let (io, peer) = listener.accept().await.unwrap();
+                let config = key.server_config().unwrap();
+                let mut stream = super::tls::accept(config, io).await.unwrap();
+                let request = read_request(&mut stream).await.unwrap().unwrap();
+                let level = super::Level {
+                    read_only: false,
+                    computer: false,
+                    guest: None,
+                    direct: route != Way::Relay,
+                };
+                let relayed = RelayStream {
+                    id: "stream".to_owned(),
+                    stop: CancellationToken::new(),
+                    end: Arc::default(),
+                    mark: crate::relay::Mark::None,
+                    cut: CancellationToken::new(),
+                };
+                super::open_socket(
+                    stream,
+                    &request,
+                    request.header("sec-websocket-key").unwrap(),
+                    Arc::clone(&daemon),
+                    CancellationToken::new(),
+                    CancellationToken::new(),
+                    peer,
+                    Some(Arc::new(relayed)),
+                    level,
+                    None,
+                )
+                .await;
+            };
+            let client = async {
+                let pin = Pin::Fingerprint(key.fingerprint.clone());
+                let tls = TlsConnector::from(resuming_config(&pin).unwrap());
+                let io = TcpStream::connect(address).await.unwrap();
+                let io = tls.connect("parallax".try_into().unwrap(), io).await;
+                let socket = tokio_tungstenite::client_async("wss://parallax/ws", io.unwrap());
+                let (moves, mut carried) = watch::channel(Carried::default());
+                let role = (route != Way::Relay).then_some(crate::direct::Role::Client(moves));
+                let mut socket = crate::direct::adapt(socket.await.unwrap().0, role);
+                let mut call = async |method: &str, params: Value| {
+                    let call =
+                        json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+                    socket.send(Message::text(call.to_string())).await.unwrap();
+                    while !socket.next().await.unwrap().unwrap().is_text() {}
+                };
+                let client = json!({ "name": "test", "version": "0" });
+                let protocol = json!({ "min": 1, "max": 1 });
+                let hello = json!({ "protocol": protocol, "client": client, "capabilities": {} });
+                call("initialize", hello).await;
+                // Its answer comes after the move, or on it.
+                while carried.borrow_and_update().route != route {
+                    call("host/health", json!({})).await;
+                }
+                let before = daemon.localhost_relay_day.frames();
+                call("port/list", json!({ "folder": "" })).await;
+                assert_eq!(
+                    daemon.localhost_relay_day.frames() - before,
+                    counted,
+                    "{route:?}"
+                );
+            };
+            let session = crate::direct::on_network(&network, route == Way::Direct, async {
+                tokio::select! {
+                    () = host => panic!("the host ended the session"),
+                    () = client => {}
+                    () = daemon.relay.give(USERNAME, CREDENTIAL), if route == Way::Udp => {}
+                }
+            });
+            time::timeout(PATIENCE, Box::pin(session)).await.unwrap();
+        }
     }
 
     /// How a connection that read EOF is explained, with what it knows and the stream's end.

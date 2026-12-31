@@ -70,6 +70,25 @@ impl Relay {
         }
     }
 
+    /// Answers a test's sessions as a relay with a TURN key does.
+    #[cfg(test)]
+    pub(crate) async fn give(&self, username: &str, credential: &str) {
+        self.set(super::Status {
+            turn: true,
+            ..Default::default()
+        });
+        loop {
+            self.turn_asked.notified().await;
+            for request in self.turn_requests() {
+                let mut answer: Value = serde_json::from_str(&request).unwrap();
+                answer["username"] = username.into();
+                answer["credential"] = credential.into();
+                answer["ttl"] = 3600.into();
+                self.turn_answered(answer);
+            }
+        }
+    }
+
     fn turns(&self) -> std::sync::MutexGuard<'_, super::Turns> {
         self.turns.lock().unwrap_or_else(PoisonError::into_inner)
     }
