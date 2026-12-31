@@ -2260,6 +2260,8 @@ pub(crate) async fn revoke(
         .await?;
     daemon.remote.revoke(&id);
     info!(session = %id, "revoked a remote session");
+    // The rest is part of a change that's made by now, so a cancel no longer skips it.
+    let cancel = &CancellationToken::new();
     if let Some(thumbprint) = approved {
         access::remove(daemon, cancel, thumbprint).await?;
         return self::sessions(daemon, cancel).await;
@@ -2409,9 +2411,11 @@ pub(crate) async fn host_name(daemon: &Daemon) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
     use std::net::Ipv4Addr;
     use std::sync::Arc;
     use std::sync::atomic::AtomicUsize;
+    use std::task::Poll;
     use std::time::Duration;
 
     use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
@@ -2863,12 +2867,157 @@ mod tests {
         Account,
     }
 
+    /// The key of [`store_session`]'s device.
+    const DEVICE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    /// Puts `daemon` on an account that [`DEVICE`] joined by itself (0116), whose session,
+    /// "session", has `made` on top, with the switches on that a browser's or a computer's needs.
+    async fn store_session(daemon: &Daemon, made: Value) {
+        let account = (daemon.clerk.issuer().to_owned(), "user_a".to_owned());
+        let go = CancellationToken::new();
+        let stored = daemon.store.run(&go, move |db| {
+            let lists = json!({
+                "approvedClients": [], "removedClients": [], "approvedHosts": [],
+                "joinedClients": { DEVICE: { "name": "laptop", "at": "" } },
+            });
+            db.set_account_access(&lists.to_string()).unwrap();
+            let mut session = json!({
+                "id": "session", "name": "laptop", "tokenHash": "", "thumbprint": DEVICE,
+                "createdAt": "",
+            });
+            let made = made.as_object().unwrap().clone();
+            session.as_object_mut().unwrap().extend(made);
+            let sessions = json!([session]);
+            db.set_remote_sessions(Some(&sessions.to_string())).unwrap();
+            db.set_relay_accounts(&[account]).unwrap();
+            db.set_remote_web(true).unwrap();
+            db.set_hosted_client(true).unwrap();
+            db.set_agent_work(true).unwrap();
+            db.set_relay(true).unwrap();
+            Ok(())
+        });
+        stored.await.unwrap();
+    }
+
+    /// Makes the request `method` of a daemon with [`store_session`]'s session, and lets it go as a
+    /// closing connection does, as soon as it saved something. Whether the session's connections
+    /// are closed once that daemon stopped, which waits for its work, and the lists it kept.
+    async fn let_go_once_saved(
+        made: Value,
+        method: &str,
+        params: Value,
+    ) -> (bool, super::access::Lists) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Daemon::for_tests(dir.path(), 10, PATIENCE);
+        let relay = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}", relay.local_addr().unwrap());
+        Arc::get_mut(&mut daemon).unwrap().relay.url = url;
+        // The relay takes whatever this computer registers.
+        tokio::spawn(async move {
+            let (mut io, _) = relay.accept().await.unwrap();
+            let _ = io.read(&mut [0; 4096]).await;
+            let taken = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+            io.write_all(taken).await.unwrap();
+            let _ = io.read_to_end(&mut Vec::new()).await;
+        });
+        store_session(&daemon, made).await;
+        let go = CancellationToken::new();
+        let watch = daemon.remote.watch("session", &go);
+        let db = rusqlite::Connection::open(dir.path().join("plxd.sqlite3")).unwrap();
+        let settings = || {
+            let all = "SELECT json_group_array(key || value) FROM host_settings";
+            let all = db.query_row(all, [], |row| row.get::<_, String>(0));
+            all.unwrap()
+        };
+        let before = settings();
+        let cancel = CancellationToken::new();
+        let context = crate::methods::Context {
+            daemon: Arc::clone(&daemon),
+            cancel: cancel.clone(),
+            stopped_reading: CancellationToken::new(),
+            command_id: None,
+            replies: tokio::sync::mpsc::channel(1).0,
+            over_connect: false,
+            read_only: false,
+            over_relay: false,
+            over_remote: false,
+            guest: None,
+            ports: Arc::default(),
+        };
+        let request = parallax_protocol::jsonrpc::Request {
+            id: 1.into(),
+            method: method.to_owned(),
+            params: Some(params),
+        };
+        let mut request = crate::methods::dispatch(context, request);
+        let saved = async {
+            while settings() == before {
+                let polled = poll_fn(|cx| Poll::Ready(request.as_mut().poll(cx)));
+                if let Poll::Ready(reply) = polled.await {
+                    panic!("{method} answered before it was let go: {reply:?}");
+                }
+                // Whatever that sent the store runs before this does.
+                daemon.store.run(&go, |_| Ok(())).await.unwrap();
+            }
+        };
+        time::timeout(PATIENCE, saved).await.unwrap();
+        cancel.cancel();
+        drop(request);
+        daemon.agents.shutdown().await;
+        let lists = daemon.reader.run(&go, |db| super::access::read_lists(db));
+        (watch.closing.is_cancelled(), lists.await.unwrap())
+    }
+
+    /// Whatever becomes of the connection that asked.
+    #[tokio::test]
+    async fn a_saved_change_of_access_is_carried_out_in_full() {
+        let issuer = crate::clerk::Config::from_env().issuer;
+        let token = json!({ "iss": issuer, "sub": "user_b" }).to_string();
+        let token = format!("e30.{}.", crate::remote::base64url(token.as_bytes()));
+        let account = json!({ "tokenHash": "", "userId": "user_b", "issuer": issuer });
+        let mut undone = Vec::new();
+        for (method, params) in [
+            ("access/remove", json!({ "thumbprint": DEVICE })),
+            ("access/setReadOnly", json!({ "id": "session" })),
+            ("relay/sign", account),
+            ("relay/register", json!({ "token": token })),
+            ("access/merge", json!({ "removedClients": [DEVICE] })),
+            // It removes the session first, then its key.
+            ("remote/revoke", json!({ "id": "session" })),
+        ] {
+            let (closed, lists) = let_go_once_saved(json!({}), method, params).await;
+            if !closed || lists.trusts_client(DEVICE) {
+                undone.push(method);
+            }
+        }
+        assert!(undone.is_empty(), "{undone:?}");
+    }
+
+    /// Whatever becomes of the connection that asked.
+    #[tokio::test]
+    async fn a_setting_turned_off_ends_its_sessions() {
+        let mut undone = Vec::new();
+        for (made, setting) in [
+            ("browser", "remoteWeb"),
+            ("hosted", "hostedClient"),
+            ("peer", "agentWork"),
+        ] {
+            // `requireApproval` is written after the others.
+            let params = json!({ setting: false, "requireApproval": true });
+            let made = json!({ made: true });
+            let (closed, lists) = let_go_once_saved(made, "host/settings/set", params).await;
+            if !closed || !lists.requires_approval() {
+                undone.push(setting);
+            }
+        }
+        assert!(undone.is_empty(), "{undone:?}");
+    }
+
     /// A device that joined by itself (0116) may use every route, and losing its access ends its
     /// session on each alike. Nothing asks for a route's credential again, as the session that
     /// could is over, and its next one may not.
     #[tokio::test]
     async fn a_device_that_loses_its_access_loses_its_session_on_every_route() {
-        const DEVICE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         for route in [Way::Relay, Way::Udp, Way::Direct] {
             for loss in [Loss::Removed, Loss::ReadOnly, Loss::Account] {
                 let network = TurnServer::start((Ipv4Addr::LOCALHOST, 0).into()).await;
@@ -2878,22 +3027,7 @@ mod tests {
                 let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
                 let cancel = CancellationToken::new();
                 let issuer = daemon.clerk.issuer().to_owned();
-                let account = (issuer.clone(), "user_a".to_owned());
-                let stored = daemon.store.run(&cancel, move |db| {
-                    let lists = json!({
-                        "approvedClients": [], "removedClients": [], "approvedHosts": [],
-                        "joinedClients": { DEVICE: { "name": "laptop", "at": "" } },
-                    });
-                    db.set_account_access(&lists.to_string()).unwrap();
-                    let session = json!([{
-                        "id": "session", "name": "laptop", "tokenHash": "", "thumbprint": DEVICE,
-                        "createdAt": "",
-                    }]);
-                    db.set_remote_sessions(Some(&session.to_string())).unwrap();
-                    db.set_relay_accounts(&[account]).unwrap();
-                    Ok(())
-                });
-                stored.await.unwrap();
+                store_session(&daemon, json!({})).await;
 
                 let watch = daemon.remote.watch("session", &cancel);
                 let (mut level, _) = super::session_kind(&daemon, "session").await.unwrap();

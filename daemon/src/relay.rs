@@ -1830,10 +1830,12 @@ pub(crate) async fn signer(daemon: &Daemon) -> Result<DpopKey, Error> {
 /// `relay/register`: registers a host's key with the relay under the user of the Clerk session
 /// `token`: `signed`, another computer's from its `relay/sign`, else this host's, signed now. This
 /// host's records the token's user as its account (0091), from the token the caller handed it,
-/// never from the relay, turns `relay` on unless its user chose, and reconnects. Answers why it
-/// couldn't, for people: a relay it couldn't reach as [`ErrorKind::RelayUnreachable`].
+/// never from the relay, turns `relay` on unless its user chose, and reconnects. What it does here
+/// once the relay answered is detached from the request (`Agents::detached`); the wait for the relay
+/// isn't. Answers why it couldn't, for people: a relay it couldn't reach as
+/// [`ErrorKind::RelayUnreachable`].
 pub(crate) async fn register(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     token: &str,
     signed: Option<RelaySignResult>,
 ) -> Result<(), ErrorObject> {
@@ -1874,19 +1876,26 @@ pub(crate) async fn register(
         Ok((200, _)) => {
             info!(%host_id, own, "registered with the relay");
             if own {
-                if let Some(user) = crate::clerk::subject(token) {
-                    let named = crate::clerk::issuer_of(token);
-                    let issuer = crate::server::remote::access::issuer_for(
-                        daemon,
-                        named.as_deref(),
-                        daemon.clerk.issuer(),
-                    );
-                    crate::server::remote::access::record_account(daemon, &user, &issuer)
-                        .await
-                        .map_err(ErrorObject::invalid_params)?;
-                    crate::server::remote::access::signed_in(daemon).await?;
-                }
-                relay.changed.notify_one();
+                let user = crate::clerk::subject(token);
+                let named = crate::clerk::issuer_of(token);
+                let signing_in = Arc::clone(daemon);
+                let work = async move {
+                    let daemon = &signing_in;
+                    if let Some(user) = user {
+                        let issuer = crate::server::remote::access::issuer_for(
+                            daemon,
+                            named.as_deref(),
+                            daemon.clerk.issuer(),
+                        );
+                        crate::server::remote::access::record_account(daemon, &user, &issuer)
+                            .await
+                            .map_err(ErrorObject::invalid_params)?;
+                        crate::server::remote::access::signed_in(daemon).await?;
+                    }
+                    daemon.relay.changed.notify_one();
+                    Ok(())
+                };
+                daemon.agents.detached(work).await?;
             }
             Ok(())
         }

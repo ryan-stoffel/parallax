@@ -978,7 +978,7 @@ pub(crate) async fn account(daemon: &Daemon) -> Option<String> {
 
 /// Changes the accounts this host trusts, as [`accounts`] lists them, with `change`. When the one that
 /// proofs count for goes, so does everything that joined with it (0116). What the user approved by
-/// hand stays.
+/// hand stays. Called where nothing drops it, as [`write`] is.
 async fn change_accounts(
     daemon: &Daemon,
     change: impl FnOnce(&mut Vec<Account>) -> Result<(), String> + Send + 'static,
@@ -1173,6 +1173,10 @@ async fn update(
 /// which reconnect read-only. A computer this removes also loses the session saved for it here and
 /// this host's connection to it, so setting it up again takes its code (0115). Once proofs count here
 /// again, the account's other computers show theirs, so those that were kept out join.
+///
+/// All that follows once the change is saved, so this is called where nothing drops it: a method's
+/// work is detached ([`crate::methods::Context::detached`]), and a sign-in's connection and the
+/// statements of other computers have tasks of their own.
 async fn write(
     daemon: &Daemon,
     cancel: &CancellationToken,
