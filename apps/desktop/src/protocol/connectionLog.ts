@@ -14,6 +14,10 @@
 // took. `plxd_restarted` says plxd's `startId` changed since the last connection, and is absent
 // when either plxd sent none. A disconnect can't know that yet, so it's on this line.
 //
+// `local_network`, on a Mac, is a same-network route that didn't answer, once per change (PLX-1974):
+// what the app made of it (`state`), and the OS error number and time of that probe (`lan_`) and of
+// one to this network's router (`router_`). macOS blocking Parallax is 65 from both within 1.5 s.
+//
 // `host` is the computer's name, or for ssh its destination, which can be `user@host`. No other
 // field holds an address, and none holds a token or a relay id: a route is only its kind.
 

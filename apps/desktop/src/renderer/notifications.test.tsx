@@ -176,6 +176,39 @@ test("a notice that waits to be closed is shown whatever Settings says, and none
   setBehaviorPrefs({ inAppNotifications: true });
 });
 
+test("a line's own action takes no click for half a second, and its text shows whole", () => {
+  vi.useFakeTimers();
+  const [first, second] = [vi.fn(), vi.fn()];
+  const long = "Someone's very long device name (the work one)";
+  render(<Notifications />);
+  act(() =>
+    notify({
+      tone: "info",
+      title: "New on your account",
+      sticky: true,
+      since: performance.now(),
+      rows: [
+        { text: `${long} 1`, detail: "Joined studio", action: { label: "Remove", run: first } },
+        { text: `${long} 2`, action: { label: "Remove", run: second } },
+      ],
+    }),
+  );
+  const lines = [...document.querySelectorAll('[aria-label="Notifications"] li')];
+  // Not cut: two long names that differ only at the end stay apart.
+  expect(lines.map((line) => line.querySelector(".truncate"))).toEqual([null, null]);
+  expect(lines[0]!.textContent).toContain(`${long} 1`);
+  expect(lines[0]!.textContent).toContain("Joined studio");
+  const remove = lines[1]!.querySelector("button")!;
+  // A click meant for what was there a moment ago removes nothing.
+  act(() => remove.click());
+  expect(second).not.toHaveBeenCalled();
+  expect(titles()).toEqual(["New on your account"]);
+  vi.advanceTimersByTime(500);
+  act(() => remove.click());
+  expect(second).toHaveBeenCalledOnce();
+  expect(first).not.toHaveBeenCalled();
+});
+
 // The end-to-end tests tell errors from the rest by this, and leave them up (PLX-1890).
 test("an error is an alert, and any other notice a status", () => {
   render(<Notifications />);
@@ -199,12 +232,18 @@ test("notices show inside the modal dialog on top, which makes everything outsid
   act(() => notify({ tone: "info", title: "Copied" }));
   expect(stack().closest("dialog")).toBeNull();
 
+  // Settings marks itself: there the stack sits at the bottom, clear of a page's header.
   const settings = document.body.appendChild(document.createElement("dialog"));
+  settings.dataset["toasts"] = "bottom";
   await act(async () => settings.showModal());
   expect(stack().parentElement).toBe(settings);
+  expect(stack().className).toContain("bottom-4");
+  // Any other dialog, such as first launch, has its buttons at the bottom: the stack stays up.
   const nested = settings.appendChild(document.createElement("dialog"));
   await act(async () => nested.showModal());
   expect(stack().parentElement).toBe(nested);
+  expect(stack().className).toContain("top-28");
+  expect(stack().className).not.toContain("bottom-4");
 
   // A dialog React removes while open keeps its open attribute.
   await act(async () => nested.remove());

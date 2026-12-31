@@ -148,10 +148,10 @@ export const offlineReason = (state?: ConnectionState) =>
   state?.status === "connected"
     ? undefined
     : state?.updating
-      ? t("plxd is restarting for an update…")
+      ? t("Parallax is restarting for an update…")
       : state?.status === "failed"
-        ? t("Disconnected from plxd")
-        : t("Connecting to plxd…");
+        ? t("Not connected")
+        : t("Connecting…");
 
 /** A small dot in the state's color: green, pulsing amber, or red. */
 export function StatusDot({ state }: { state: ConnectionState | undefined }) {

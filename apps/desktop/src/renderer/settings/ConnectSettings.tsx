@@ -1,5 +1,6 @@
 import { t } from "i18next";
 import {
+  ArrowUpCircle,
   Check,
   ChevronDown,
   ChevronRight,
@@ -42,19 +43,20 @@ import {
 import { msg } from "../../i18n";
 import type { RelayHost } from "../../protocol/generated/protocol";
 import { NewComputerDialog } from "../AccountPrompts";
-import { CONNECT_NOTICE_TEXT, relayCapOf, setUpAgain } from "../alarms";
+import { CONNECT_NOTICE_TEXT, notReachable, relayCapOf, setUpAgain } from "../alarms";
 import { statusLabel, useConnectedNow, useShownConnection } from "../ConnectionStatus";
+import { hereTroubles, routeWords, useHere, type Trouble } from "../connectHealth";
 import { accessLabel, ConnectWizard } from "../ConnectWizard";
 import { DeviceIcon, deviceIconNames } from "../DeviceIcon";
 import { localId, type Host } from "../hosts";
 import { ParallaxMark } from "../logos";
 import { notify } from "../notifications";
-import { finishSignIn, finishStep, useProfile } from "../profile";
 import { hostIcon } from "../RunTargetMenu";
 import { ConfirmDialog, IconButton, Menu, menuItem } from "../ui";
-import { AgentWorkRow, reachOf } from "./AgentsAcrossComputers";
-import { ConnectionMap, waitingForAccess } from "./ConnectionMap";
+import { AgentWorkRow } from "./AgentsAcrossComputers";
+import { ConnectionMap } from "./ConnectionMap";
 import { AccessRow, card, NoticeRow } from "./connectionParts";
+import { ConnectTroubles } from "./ConnectTroubles";
 import { PairDialog } from "./LanSettings";
 import {
   ConfirmRemove,
@@ -108,6 +110,10 @@ const runningPlxd = (state?: ConnectionState) =>
       ? state.error.plxd
       : undefined;
 
+/** A computer the account lists and this app has no connection to yet, on its card and the map. */
+const accountOnlyStatus = (computer: RelayHost) =>
+  computer.online ? t("Not connected") : t("Not reachable");
+
 /** How a computer got on the list: the account, Tailscale, pairing on the network, or SSH. */
 type Kind = "account" | "tailnet" | "lan" | "ssh";
 
@@ -116,11 +122,13 @@ export type Need =
   | "code"
   | "compare"
   | "askAgain"
-  | "finishSignIn"
   | "reach"
   | "install"
   | "update"
-  | "signIn";
+  | "signIn"
+  | "retry"
+  | "updateNow"
+  | "useCode";
 
 /** A computer's card in two lines: its connection, and what's wrong or what it needs, if anything. */
 export interface ComputerStatus {
@@ -141,7 +149,6 @@ const ACCESS_NEEDS: Partial<Record<AccountAccess["step"], Need>> = {
   needsCode: "code",
   compare: "compare",
   ask: "askAgain",
-  finishSignIn: "finishSignIn",
 };
 
 /**
@@ -156,6 +163,8 @@ export function computerStatus(c: {
   enabled?: boolean;
   state?: ConnectionState;
   access?: AccountAccess;
+  /** Parallax Connect lists this account computer as offline. */
+  offline?: boolean;
   /** The known route of a paired or account computer. */
   route?: string;
   carried?: Carried;
@@ -164,16 +173,51 @@ export function computerStatus(c: {
   fix?: "install" | "update";
   canSignIn?: boolean;
   tailnetOnly?: boolean;
+  /** Its name, for a sentence about it. */
+  name?: string;
+  /** What's wrong on this computer's side (`hereTroubles`' first), which is true of every card. */
+  here?: Pick<Trouble, "title" | "cuts" | "closed">;
+  /** Without how it's reached, which is how the connection map shows the same status. */
+  brief?: boolean;
 }): ComputerStatus {
   if (c.enabled === false)
     return { tone: "off", text: t("Off, with no connection or threads here") };
   const connected = c.state?.status === "connected";
+  // Every card that reaches a sentence below gives its name.
+  const name = c.name ?? "";
+  const remote = c.kind === "account" || c.kind === "tailnet";
+  // Nothing on the account works from here: its cards say so, and the fix is this computer's.
+  // One that waits for the user keeps its code and its button, which still work on this network.
+  if (
+    c.kind === "account" &&
+    !connected &&
+    c.here?.cuts === "both" &&
+    (!c.access || c.access.step === "offline")
+  )
+    return { tone: "off", text: t("Not connected"), problem: c.here.title };
+  // Asleep, offline, signed out and Parallax Connect off there all look the same from here.
+  const asleep: ComputerStatus = {
+    tone: "off",
+    text: t("Not reachable"),
+    problem: notReachable(name),
+    need: "retry",
+  };
   if (c.access && !connected) {
     const { step } = c.access;
     const label = accessLabel(c) ?? t("Connecting…");
+    if (step === "offline") return asleep;
+    if (step === "needsCode" && c.access.offline)
+      return { ...asleep, problem: `${asleep.problem} ${t("Then it needs its setup code.")}` };
+    // The button is this computer's, once, in the card above the list.
+    if (step === "finishSignIn")
+      return {
+        tone: "off",
+        text: t("Not connected"),
+        problem: t("Waiting for you to finish signing in"),
+        need: "useCode",
+      };
     // Under way with nothing for the user to do, it's only a state.
-    if (step === "pairing" || step === "signingIn" || step === "offline")
-      return { tone: "off", text: label };
+    if (step === "pairing" || step === "signingIn") return { tone: "off", text: label };
     const need = ACCESS_NEEDS[step];
     const waits =
       step === "confirm" || (step === "needsCode" && (c.access.offline || c.access.quiet));
@@ -184,33 +228,75 @@ export function computerStatus(c: {
       ...(need && { need }),
     };
   }
-  const how =
-    c.kind === "ssh"
+  // One that was connected and dropped: without this its card says Connecting… for as long as it's off.
+  if (c.kind === "account" && !connected && c.offline) return asleep;
+  const how = c.brief
+    ? undefined
+    : c.kind === "ssh"
       ? `SSH · ${c.destination}`
       : c.kind === "lan"
-        ? c.route && routeKind(c.route)
+        ? routeWords(c.route)
         : c.kind === "tailnet"
           ? "Tailscale"
-          : c.route && reachOf(c.route, c.carried);
+          : routeWords(c.route, c.carried);
   const label = c.state ? statusLabel(c.state) : t("Connecting…");
   const text =
     how && (connected || c.kind === "ssh" || c.kind === "lan") ? `${label} · ${how}` : label;
   if (c.fix === "install")
-    return { tone: "error", text, problem: t("plxd isn't installed"), need: "install" };
+    return {
+      tone: "error",
+      text,
+      problem: t("Parallax isn't installed there yet"),
+      need: "install",
+    };
   if (c.fix === "update")
     return {
       tone: connected ? "warn" : "error",
       text,
-      problem: t("plxd needs updating"),
+      problem: t("It needs an update to work with this version of Parallax"),
       need: "update",
     };
-  if (connected)
-    return c.tailnetOnly
-      ? { tone: "warn", text, problem: t("Only on Tailscale"), need: "reach" }
-      : { tone: "on", text };
+  if (connected) {
+    if (c.tailnetOnly)
+      return { tone: "warn", text, problem: t("Only on Tailscale"), need: "reach" };
+    // It can't come back through Parallax Connect. The card above the list holds the fix.
+    if (c.kind === "account" && c.here?.cuts === "in")
+      return {
+        tone: "warn",
+        // The map's card is narrow: it says Connected, and its line's color says the rest.
+        text: c.brief
+          ? label
+          : how
+            ? `${t("You can use it from here")} · ${how}`
+            : t("You can use it from here"),
+        problem: c.here.closed
+          ? t("{{name}} can't reach this computer.", { name })
+          : t("{{name}} can reach this computer only on the same network.", { name }),
+      };
+    return { tone: "on", text };
+  }
   if (c.state?.status === "failed" && !c.state.updating) {
     if (c.canSignIn)
-      return { tone: "error", text, problem: t("Needs you to sign in"), need: "signIn" };
+      return {
+        tone: "error",
+        text,
+        problem: t("Needs you to sign in"),
+        need: "signIn",
+      };
+    if (remote && c.state.error.reason === "incompatibleProtocol")
+      return {
+        tone: "error",
+        text: t("Not connected"),
+        problem: t("{{name}} needs an update to work with this version of Parallax.", { name }),
+        need: "updateNow",
+      };
+    if (remote && !c.state.retrying)
+      return {
+        tone: "error",
+        text: t("Not connected"),
+        ...(c.state.error.message && { problem: c.state.error.message }),
+        need: "retry",
+      };
     return {
       tone: c.state.retrying ? "warn" : "error",
       text,
@@ -737,16 +823,19 @@ export function VersionRow() {
 /**
  * An account computer or a Tailscale device in Settings > Computers: whether this app uses it; its
  * sign-in while it needs the user (0091), with Enter code or Ask again; a Tailscale-only device's
- * Reach from anywhere; and, opened, its routes, which an account computer's can be moved, added to
+ * Parallax Connect; and, opened, its routes, which an account computer's can be moved, added to
  * and removed in this app, and its facts. Its menu changes its icon, renames it on its own plxd, or
  * removes it.
  */
 function DeviceCard({
   device,
+  here,
   onEnterCode,
   onRemove,
 }: {
   device: DeviceHost;
+  /** What's wrong on this computer's side, which its status takes into account. */
+  here?: Pick<Trouble, "title" | "cuts"> | undefined;
   /** Opens the code dialog, for a new account computer. */
   onEnterCode: () => void;
   /** Removes it: off the account, or off this app's list. Resolves to why not. */
@@ -789,9 +878,12 @@ function DeviceCard({
     enabled,
     state,
     ...(access && { access }),
+    ...(device.offline && { offline: true }),
     ...(device.route !== undefined && { route: device.route }),
     ...(device.carried && { carried: device.carried }),
     tailnetOnly,
+    name: device.name,
+    ...(here && { here }),
   });
 
   return (
@@ -824,6 +916,27 @@ function DeviceCard({
             <Globe aria-hidden />
             {reaching ? t("Turning on…") : t("Turn on Parallax Connect")}
           </button>
+        ) : status.need === "retry" ? (
+          <button
+            type="button"
+            onClick={() => {
+              void window.parallax.retry(device.id);
+              void window.parallax.discoverAccount();
+            }}
+            className={outlineButton}
+          >
+            <RefreshCw aria-hidden />
+            {t("Try again")}
+          </button>
+        ) : status.need === "updateNow" ? (
+          <button
+            type="button"
+            onClick={() => void window.parallax.updateHostNow(device.id)}
+            className={outlineButton}
+          >
+            <ArrowUpCircle aria-hidden />
+            {t("Update {{name}}", { name: device.name })}
+          </button>
         ) : status.need === "askAgain" ? (
           <button
             type="button"
@@ -833,19 +946,15 @@ function DeviceCard({
             <RefreshCw aria-hidden />
             {t("Ask again")}
           </button>
-        ) : status.need === "finishSignIn" ? (
-          <>
-            <button
-              type="button"
-              onClick={() => void window.parallax.askAgain(device.id)}
-              className={quietButton}
-            >
-              {t("Use a code instead")}
-            </button>
-            <button type="button" onClick={() => void finishSignIn()} className={outlineButton}>
-              {t("Finish signing in")}
-            </button>
-          </>
+        ) : status.need === "useCode" ? (
+          // Quiet: Finish signing in, above the list, is the way. This one skips it for one computer.
+          <button
+            type="button"
+            onClick={() => void window.parallax.askAgain(device.id)}
+            className={quietButton}
+          >
+            {t("Use a code instead")}
+          </button>
         ) : undefined
       }
       toggle={
@@ -972,7 +1081,7 @@ function SavedHostCard({
           ? {
               tone: "warn",
               text: status.text,
-              problem: t("Updating restarts plxd there, which stops its running agents."),
+              problem: t("Updating stops the agents running there."),
             }
           : status
       }
@@ -984,7 +1093,7 @@ function SavedHostCard({
         confirming ? (
           <>
             <button type="button" className={primaryButton} onClick={() => void install()}>
-              {t("Update plxd")}
+              {t("Update")}
             </button>
             <button
               type="button"
@@ -1007,8 +1116,8 @@ function SavedHostCard({
                 ? t("Updating…")
                 : t("Installing…")
               : status.need === "install"
-                ? t("Install plxd")
-                : t("Update plxd")}
+                ? t("Install")
+                : t("Update")}
           </button>
         ) : status.need === "signIn" && !signingIn ? (
           <button type="button" className={outlineButton} onClick={() => setSigningIn(true)}>
@@ -1110,10 +1219,9 @@ function AccountOnlyCard({
       name={name}
       icon={<DeviceIcon icon={iconFor(computer.name)} />}
       status={{
-        tone: computer.online ? "on" : "off",
-        text: computer.online
-          ? t("On your account · On Parallax Connect")
-          : t("On your account · Not connected"),
+        tone: "off",
+        text: accountOnlyStatus(computer),
+        ...(!computer.online && { problem: notReachable(name) }),
       }}
       menu={{
         state: menu,
@@ -1283,8 +1391,10 @@ export function Computers({
   /** Removes a device by its id, and keeps the account's list in step. Resolves to why not. */
   removeDevice: (deviceId: string) => Promise<string | undefined>;
 }) {
-  const { notice, usage } = useNotices();
-  const unfinished = useProfile()?.unfinished;
+  const { usage } = useNotices();
+  const here = useHere();
+  // The first is the one that stops connections. Local Network only slows them.
+  const trouble = hereTroubles(here).find((each) => each.cuts !== "slow");
   const [standing, setStanding] = useState<KeyStanding | null>(null);
   useEffect(() => window.parallax.onKeyStanding(setStanding), []);
   // The way to add a computer that's open, or the SSH host being edited, by id.
@@ -1297,7 +1407,7 @@ export function Computers({
   useEffect(() => void window.parallax.discoverAccount(), []);
   const addMenu = useRowMenu();
   const list = useRef<HTMLUListElement>(null);
-  const here = hosts.find((h) => h.id === localId);
+  const local = hosts.find((h) => h.id === localId);
   const saved = hosts.filter((h) => h.destination || h.routes);
   const cards = [
     ...devices.map((d) => ({
@@ -1305,13 +1415,29 @@ export function Computers({
       name: d.name,
       icon: <DeviceIcon icon={d.icon} />,
       ...(d.route
-        ? { route: routeKind(d.route) }
+        ? // "Direct" as on its card, but not the fast route's words (0118): those don't fit the label.
+          { route: routeWords(d.route, d.carried === "direct" ? "direct" : undefined)! }
         : d.id.startsWith("tailnet:") && { route: "Tailscale" }),
-      ...(!d.enabled ? { idle: t("Off") } : d.access ? { idle: waitingForAccess(d.access) } : {}),
+      // The card's own status, so the two can't say different things.
+      ...(d.enabled
+        ? {
+            status: (state: ConnectionState | undefined) =>
+              computerStatus({
+                kind: d.id.startsWith("account:") ? "account" : "tailnet",
+                state,
+                ...(d.access && { access: d.access }),
+                ...(d.offline && { offline: true }),
+                name: d.name,
+                ...(trouble && { here: trouble }),
+                brief: true,
+              }),
+          }
+        : { idle: t("Off") }),
       card: (
         <DeviceCard
           key={d.id}
           device={d}
+          here={trouble}
           onEnterCode={() => setEnteringId(d.id)}
           onRemove={() => removeDevice(d.id)}
         />
@@ -1338,12 +1464,11 @@ export function Computers({
       id: `relay:${c.hostId}`,
       name: c.name || t("Unnamed computer"),
       icon: <DeviceIcon icon={iconFor(c.name)} />,
-      idle: c.online ? t("Not connected") : t("Offline"),
+      idle: accountOnlyStatus(c),
       card: <AccountOnlyCard key={`relay:${c.hostId}`} computer={c} remove={removeAccountOnly} />,
     })),
   ].sort((a, b) => a.name.localeCompare(b.name));
   const editing = typeof adding === "object" ? saved.find((h) => h.id === adding.edit) : undefined;
-  const outage = notice && notice !== "notListed" ? notice : undefined;
   const capped = usage.filter((h) => !h.thisComputer && relayCapOf(h));
 
   return (
@@ -1368,22 +1493,23 @@ export function Computers({
               align="end"
               className="w-80 p-1"
             >
-              {signedOut ? (
+              {/* plxd's own web client can't sign in: that takes the desktop app. */}
+              {signedOut && window.parallax.web ? null : signedOut ? (
                 <AddItem
                   icon={<ParallaxMark className="size-[1.125rem]!" />}
                   title={
                     signingIn ? t("Waiting for your browser…") : t("Sign in to Parallax Connect")
                   }
-                  description={t("Then add any computer on your account, from anywhere.")}
+                  description={t("Your other signed-in computers show up by themselves.")}
                   disabled={signingIn}
                   onClick={addMenu.choose(onSignIn)}
                 />
               ) : (
                 <AddItem
                   icon={<ParallaxMark className="size-[1.125rem]!" />}
-                  title={t("Parallax Connect")}
+                  title={t("With your Parallax account")}
                   description={t(
-                    "For a computer signed in to your Parallax account. Works from anywhere.",
+                    "Sign in on the other computer and it shows up here. Works from anywhere.",
                   )}
                   disabled={!connect}
                   onClick={addMenu.choose(() => setAdding("account"))}
@@ -1395,9 +1521,7 @@ export function Computers({
                 <AddItem
                   icon={<Wifi aria-hidden />}
                   title={t("On this network")}
-                  description={t(
-                    "For a computer on the same network, with no account. You pair it with a one-time code.",
-                  )}
+                  description={t("Without an account, for a computer on the same network.")}
                   onClick={addMenu.choose(() => setAdding("lan"))}
                 />
               )}
@@ -1415,28 +1539,23 @@ export function Computers({
       >
         {t("The other computers your agents run on from this app.")}
       </PageTitle>
-      {(standing || unfinished || outage || capped.length > 0) && (
+      <ConnectTroubles here={here} signingIn={signingIn} onSignIn={onSignIn} className="mb-3" />
+      {signedOut && window.parallax.web && (
+        <p className={`${card} mb-3 px-4 py-3 text-body text-muted-foreground`}>
+          {t(
+            "To connect the computers on your Parallax account, sign in from the Parallax desktop app.",
+          )}
+        </p>
+      )}
+      {(standing || capped.length > 0) && (
         <div className={`${card} mb-3`}>
           {standing && <StartOverRow standing={standing} />}
-          {unfinished && (
-            <NoticeRow title={t("Finish signing in")} body={finishStep()}>
-              <button type="button" onClick={() => void finishSignIn()} className={quietButton}>
-                {t("Finish signing in")}
-              </button>
-            </NoticeRow>
-          )}
-          {outage && (
-            <NoticeRow
-              title={t(CONNECT_NOTICE_TEXT[outage].title)}
-              body={t(CONNECT_NOTICE_TEXT[outage].body)}
-            />
-          )}
           <CapNotices hosts={capped} />
         </div>
       )}
-      {here && cards.length > 0 && (
+      {local && cards.length > 0 && (
         <ConnectionMap
-          here={{ name: here.name, icon: hostIcon(here) }}
+          here={{ name: local.name, icon: hostIcon(local) }}
           computers={cards}
           onSelect={(index) => {
             const row = list.current?.children[index];
@@ -1456,12 +1575,17 @@ export function Computers({
         >
           {cards.map((c) => c.card)}
         </ul>
+      ) : signedOut ? (
+        // The sign-in row above says it all.
+        <span data-setting="computers" className="mb-10 block" />
       ) : (
         <p
           data-setting="computers"
           className={`${card} mb-10 px-4 py-3 text-body text-muted-foreground`}
         >
-          {t("No other computers yet. Add one to run agents on it from here.")}
+          {t(
+            "No other computers yet. Sign in to Parallax on another one and it shows up here, ready to use.",
+          )}
         </p>
       )}
       {adding === "account" && connect && (

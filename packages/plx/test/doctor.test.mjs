@@ -62,7 +62,7 @@ test("a relay that isn't connected fails, with plxd's reason, and shows in the c
   assert.ok(check(facts, "Relay")?.detail.includes(problem));
   const context = buildContext({ generatedAt: "now", version: "0.6.2", launchedAs: "plx doctor", facts, results: evaluate(facts), sourceCache: "/src" });
   assert.ok(context.includes(`Parallax Relay: not connected: ${problem}`));
-  assert.ok(context.includes("Remote access (Reach from anywhere): listening"));
+  assert.ok(context.includes("Remote access (Network access): listening"));
 });
 
 test("a listener that can't start fails with plxd's reason", () => {

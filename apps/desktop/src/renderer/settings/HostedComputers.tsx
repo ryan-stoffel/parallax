@@ -17,11 +17,7 @@ export function HostedComputers() {
   useEffect(() => void window.parallax.computers?.().then(setComputers), []);
   const list = typeof computers === "object" ? computers : [];
   const statusOf = (c: HostedComputer) =>
-    c.current
-      ? t("Open in this page")
-      : c.online
-        ? t("On Parallax Connect")
-        : t("Offline or asleep");
+    c.current ? t("Open in this page") : c.online ? t("On Parallax Connect") : t("Not reachable");
 
   return (
     <>

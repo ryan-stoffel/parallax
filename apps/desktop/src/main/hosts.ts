@@ -1,4 +1,4 @@
-import { app, clipboard, ipcMain, net, powerMonitor, type WebContents } from "electron";
+import { app, clipboard, ipcMain, net, powerMonitor, shell, type WebContents } from "electron";
 import { t } from "i18next";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
@@ -23,6 +23,14 @@ import {
   type RemoteSessionsResult,
 } from "../protocol/generated/protocol";
 import {
+  gatewayIn,
+  isLocalRoute,
+  LOCAL_NETWORK_SETTINGS,
+  localNetworkOf,
+  stderrOf,
+  type Probe,
+} from "./localNetwork";
+import {
   HOME_VARS,
   NPM_INSTALLS,
   type AccessPrompt,
@@ -35,6 +43,7 @@ import {
   iconFor,
   type JoinedDevice,
   type KeyStanding,
+  type LocalNetwork,
   withheldMethods,
   type RendererMethod,
   type RevokeAlso,
@@ -141,6 +150,8 @@ import {
   plxdVersion,
   refreshCopy,
   replaceServe,
+  keepsService,
+  serviceNow,
   serviceRuns,
   serviceStep,
 } from "./plxd";
@@ -302,7 +313,7 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   // Connect on or off, so a `plxd connect on|off` run outside the app is followed too, and an
   // installed service is kept current either way.
   setInterval(() => {
-    void refreshConnect().then(keepServing);
+    void refreshConnect().then(() => keepServing());
     lookAtAddresses();
   }, DISCOVERY_MS);
   addresses = ownAddresses();
@@ -364,6 +375,11 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:deviceKey", () => deviceKey());
   ipcMain.handle("parallax:keyStanding", () => keyStanding());
   ipcMain.handle("parallax:startOver", () => startOver());
+  ipcMain.handle("parallax:localNetwork", () => localNetwork);
+  ipcMain.handle("parallax:startServiceNow", () => startServiceNow());
+  ipcMain.handle("parallax:openLocalNetworkSettings", () =>
+    shell.openExternal(LOCAL_NETWORK_SETTINGS),
+  );
   ipcMain.handle("parallax:accessRequests", () => accessRequests());
   ipcMain.handle("parallax:devicesJoined", () => joinedDevices());
   ipcMain.handle("parallax:closeJoined", (_event, ids: unknown) => {
@@ -1062,7 +1078,7 @@ function addConnection(
       if (hostId === "local") {
         // A new local plxd, such as after `host/update` or a service uninstall, is checked again.
         if (serviceState === "done") serviceState = "check";
-        void refreshConnect().then(keepServing);
+        void refreshConnect().then(() => keepServing());
       } else if (hostId.startsWith("tailnet:") || hostId.startsWith("account:"))
         void readLook(hostId);
     },
@@ -1623,6 +1639,7 @@ function deviceHosts(): DeviceHost[] {
         carried: accountRoutes.get(accountId(a.hostId))?.carried,
         ...(unproven(a.hostId) && { addedWithAllow: true }),
         ...(access && { access }),
+        ...(offlineAccounts.has(accountId(a.hostId)) && { offline: true }),
       };
     });
   const tailnet = connectOn
@@ -1691,6 +1708,103 @@ let serviceState: ServiceState = "check";
 let serviceFailures = 0;
 let serviceRetryAt = 0;
 
+/** Whether plxd runs under its login service, as `keepServing` last found. Undefined until it has. */
+let underService: boolean | undefined;
+
+/**
+ * `window.parallax.startServiceNow` (PLX-1974): moves plxd to its login service without waiting
+ * for agents to finish, which ends their runs, and installs that service where there was none.
+ * The user chose that, with a warning. It's one run of `keepServing`, after any that's under way,
+ * and nothing is left set for a later one: a check that runs by itself never ends agents.
+ */
+async function startServiceNow(): Promise<string | undefined> {
+  const started = await serviceNow({
+    busy: () => serviceState === "busy",
+    keep: () => {
+      // A check just installed it, and plxd isn't back yet: another run now would read that as a
+      // failure.
+      if (serviceState === "installed") return Promise.resolve();
+      serviceRetryAt = 0;
+      if (serviceState === "done") serviceState = "check";
+      return keepServing(true);
+    },
+    serving: () => serviceState === "installed" || underService === true,
+  });
+  return started ? undefined : t("Parallax couldn't start its service.");
+}
+
+/** Whether macOS lets plxd use the local network, as the last probe found (`noteLocalNetwork`). */
+let localNetwork: LocalNetwork = "unknown";
+/** The last `local_network` line's fields, so the log gets one line per change. */
+let localNetworkLogged = "";
+/** The OS error number a failed probe ended with, such as 65 for "No route to host". */
+const osError = (probe: Probe) =>
+  probe.ok ? undefined : /\(os error (\d+)\)/.exec(probe.stderr)?.[1];
+
+/**
+ * Reads what a probe of `routes` says about macOS's Local Network permission (PLX-1974), and tells
+ * the windows when that changes. A probe that failed over a same-network route is checked against
+ * this network's router, through the same plxd, before anything is called a block
+ * (`localNetworkOf`).
+ */
+async function noteLocalNetwork(
+  plxd: string,
+  relayId: string,
+  routes: string[],
+  lan: Probe,
+  answered?: string,
+): Promise<void> {
+  if (process.platform !== "darwin") return;
+  if (lan.ok ? !isLocalRoute(answered ?? "") : !routes.some(isLocalRoute)) return;
+  let router: Probe | undefined;
+  if (!lan.ok) {
+    try {
+      const { stdout } = await promisify(execFile)("route", ["-n", "get", "default"]);
+      const gateway = gatewayIn(stdout);
+      if (gateway) router = await timedProbe(plxd, relayId, [`${gateway}:443`]);
+    } catch {
+      // No default route: nothing to compare with.
+    }
+  }
+  const next = localNetworkOf({
+    platform: process.platform,
+    lan,
+    ...(router && { router }),
+    ...(underService !== undefined && { underService }),
+  });
+  if (!lan.ok) {
+    // What the two probes said, once per change, so a wrong reading can be found in the log.
+    const said = {
+      state: next,
+      lan_os_error: osError(lan),
+      router_os_error: router && osError(router),
+    };
+    const key = JSON.stringify(said);
+    if (key !== localNetworkLogged) {
+      localNetworkLogged = key;
+      const ms = (probe?: Probe) => (probe && !probe.ok ? probe.ms : undefined);
+      writeConnectionLine(
+        logLine(Date.now(), "local_network", { ...said, lan_ms: lan.ms, router_ms: ms(router) }),
+      );
+    }
+  }
+  if (next === localNetwork) return;
+  localNetwork = next;
+  broadcast("parallax:localNetwork", next);
+}
+
+/** One `plxd dial --probe` of `routes`, as a `Probe`. Its answer is the running plxd's. */
+async function timedProbe(plxd: string, relayId: string, routes: string[]): Promise<Probe> {
+  const started = Date.now();
+  try {
+    await dialPlxd(plxd, ["--probe", `--account=${relayId}`, "--", ...routes]);
+    return { ok: true };
+  } catch (error) {
+    const stderr = stderrOf(error);
+    return { ok: false, stderr, ms: Date.now() - started };
+  }
+}
+
 /** Runs the local plxd with `args`, for its `service` commands. */
 const runPlxd = (plxd: string, ...args: string[]) =>
   promisify(execFile)(plxd, args, { timeout: 60_000 });
@@ -1732,13 +1846,15 @@ async function serviceStatus(plxd: string): Promise<string | undefined> {
  * While Connect is on, keeps this computer's plxd under its login service (0072), so other
  * computers reach it after the app quits and after a restart. With Connect off, only a service
  * that's already installed is kept: on the current copy, and repaired when it runs anything else,
- * such as a plxd that's gone. Runs at each local connect and every 15 s: refreshes the copy
+ * such as a plxd that's gone. `now` is the user's Fix now (`startServiceNow`): it installs the
+ * service whatever Connect says, and doesn't wait for agents. Runs at each local connect and
+ * every 15 s: refreshes the copy
  * (`refreshCopy`), then `serviceStep` decides, running the copy's `install --replace` only when
  * `host/health` just said no agents were running (one could start in the moment before `serve`
  * stops). The next check confirms the service runs the copy; the connection reconnects through it
  * by itself. A failed step is tried again later, backing off to once every 5 minutes.
  */
-async function keepServing(): Promise<void> {
+async function keepServing(now = false): Promise<void> {
   const plxd = bundledPlxd();
   if (!plxd || serviceState === "busy" || serviceState === "done") return;
   if (Date.now() < serviceRetryAt) return;
@@ -1748,7 +1864,9 @@ async function keepServing(): Promise<void> {
   try {
     const status = await serviceStatus(plxd);
     // No service here (Windows before PLX-576), or none to keep while Connect is off.
-    if (status === undefined || (!connectOn && !/^installed: true$/m.test(status))) {
+    if (!keepsService(status, !!connectOn, now)) {
+      // plxd is then the app's child, which is what a Local Network block is read against.
+      if (status !== undefined) underService = false;
       next = "done";
       return;
     }
@@ -1760,7 +1878,8 @@ async function keepServing(): Promise<void> {
       (await serviceRuns(status, copy.plxd, (file) => readFile(file, "utf8")));
     const health = await connections.get("local")?.request("host/health", {});
     const agents = health && "result" in health ? health.result.runningAgents : undefined;
-    const step = serviceStep(status, runsCopy, agents, installed);
+    const step = serviceStep(status, runsCopy, agents, installed, now);
+    underService = step === "done";
     if (step === "failed")
       throw new Error(`it still isn't running ${copy.plxd} ${copy.version}:\n${status}`);
     if (step === "install") {
@@ -1970,7 +2089,7 @@ async function leaveRelay(relayId: string): Promise<string | undefined> {
     return t("Parallax isn't connected to this computer's plxd.");
   if (await isThisComputer(local, relayId))
     return t(
-      "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+      "This is the computer you're on. Remove it from another one, or turn off Parallax Connect.",
     );
   const answer = await local.request("relay/remove", { token, hostId: relayId });
   if ("error" in answer) return answer.error.message;
@@ -2535,13 +2654,18 @@ async function probeRoutes(
 ): Promise<string | undefined> {
   const plxd = localPlxd();
   if (!plxd) return undefined;
+  const started = Date.now();
   try {
     const order = inOrder ? ["--in-order"] : [];
     const args = ["--probe", `--account=${relayId}`, ...order, "--", ...routes];
     const { stdout } = await dialPlxd(plxd, args, await account?.accessToken(relayId));
     const { route } = JSON.parse(stdout) as { route?: unknown };
-    return typeof route === "string" ? route : undefined;
-  } catch {
+    const answered = typeof route === "string" ? route : undefined;
+    if (answered) void noteLocalNetwork(plxd, relayId, routes, { ok: true }, answered);
+    return answered;
+  } catch (error) {
+    const stderr = stderrOf(error);
+    void noteLocalNetwork(plxd, relayId, routes, { ok: false, stderr, ms: Date.now() - started });
     return undefined;
   }
 }
@@ -3722,7 +3846,7 @@ async function removeJoined(joinedId: unknown): Promise<RemovedJoined | string> 
   for (const computer of computers)
     if (await isThisComputer(local, computer))
       return t(
-        "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+        "This is the computer you're on. Remove it from another one, or turn off Parallax Connect.",
       );
   // Trying again after a failure takes the same ones.
   if (open) Object.assign(open, { computers, removing: true });
@@ -4103,7 +4227,7 @@ async function revokeDevice(id: unknown, also: unknown): Promise<RevokedDevice |
     return t("Parallax isn't connected to this computer's plxd.");
   if (computer !== undefined && (await isThisComputer(local, computer)))
     return t(
-      "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+      "This is the computer you're on. Remove it from another one, or turn off Parallax Connect.",
     );
   const before = await removedKeys(local);
   let answer = await local.request("remote/revoke", { id });

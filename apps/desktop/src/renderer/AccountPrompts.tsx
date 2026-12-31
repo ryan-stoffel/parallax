@@ -1,4 +1,5 @@
 import { t } from "i18next";
+import { ApprovalHint } from "./connectHealth";
 import { Globe } from "lucide-react";
 import {
   useEffect,
@@ -466,6 +467,8 @@ export function AllowDialog({ request, onClose }: { request: AccessPrompt; onClo
           {error}
         </p>
       )}
+      {/* A silent computer is the reason then, and the line above says so. */}
+      {!request.hosted && !request.silent?.length && <ApprovalHint host={request.host} />}
       <div className="mt-4 flex justify-end gap-2">
         <button
           ref={deny}

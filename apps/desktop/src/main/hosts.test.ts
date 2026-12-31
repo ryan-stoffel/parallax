@@ -847,6 +847,19 @@ test("a window's subscription reaches plxd with its project, which shell needs",
   }
 });
 
+test("Fix now says so when there's no bundled plxd to move to its service", async () => {
+  fake.answers.clear();
+  await start({});
+  try {
+    // A development build has none, so one run ends with nothing serving, and it says that.
+    expect(await fake.handlers.get("parallax:startServiceNow")!()).toBe(
+      "Parallax couldn't start its service.",
+    );
+  } finally {
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("a relay id that starts with a hyphen reaches plxd as a value, not a flag", async () => {
   fake.answers.clear();
   const hyphen = "-Kz8DTElabcdefghijklmnopqrstuvwxyz012345678";

@@ -185,6 +185,7 @@ export function SettingsDialog({
   }, []);
   return (
     <dialog
+      data-toasts="bottom"
       ref={dialog}
       aria-label={t("Settings")}
       tabIndex={-1}

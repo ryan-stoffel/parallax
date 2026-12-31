@@ -1,4 +1,5 @@
 import { t } from "i18next";
+import { signOut } from "./connectHealth";
 import {
   ChartNoAxesColumn,
   CircleUser,
@@ -164,7 +165,7 @@ export function ProfileButton({
           item(
             LogOut,
             t("Sign out"),
-            closing(() => void window.parallax.signOut()),
+            closing(() => void signOut()),
           )}
         {profile !== undefined && !hosted && (
           <>
@@ -178,7 +179,7 @@ export function ProfileButton({
                 {item(
                   LogOut,
                   t("Sign out"),
-                  closing(() => void window.parallax.signOut()),
+                  closing(() => void signOut()),
                 )}
               </>
             ) : (

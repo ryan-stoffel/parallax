@@ -29,6 +29,9 @@ const buildBox: DeviceHost = {
 };
 const phone: AccessPrompt = { id: "r1", name: "Ryan's iPhone", code: "731905", host: "studio" };
 
+/** Require approval on the local plxd, as it answers `host/settings/get`. Absent on an older one. */
+let requireApproval: boolean | undefined;
+
 /** Tells the rendered prompts of a change to the devices. */
 let showDevices = (_devices: DeviceHost[]) => {};
 
@@ -41,6 +44,10 @@ async function render(devices: DeviceHost[], requests: AccessPrompt[]) {
       () => {}
     ),
     onAccessRequests: (listener: (r: AccessPrompt[]) => void) => (listener(requests), () => {}),
+    onLocalName: (listener: (name: string) => void) => (listener("studio"), () => {}),
+    request: vi.fn(async () => ({
+      result: { ...(requireApproval !== undefined && { requireApproval }) },
+    })) as unknown as ParallaxBridge["request"],
     enterSetupCode: vi.fn(async (_id: string, code: string) =>
       code === "482913" ? undefined : "That code is wrong, used, or expired.",
     ),
@@ -149,6 +156,49 @@ test("a device's request comes first, shows its code, and is allowed or denied",
   expect(parallax.answerAccess).toHaveBeenLastCalledWith("r2", false);
   // Then the new computer's code.
   expect(dialog()?.textContent).toContain("Add build-box");
+});
+
+test("an Allow question says Require approval is why only when that computer has it on", async () => {
+  const why = "Asked because Require approval for new devices is on.";
+  // An older phone, an unfinished sign-in and Use a code instead all ask with it off.
+  requireApproval = false;
+  await render([], [phone]);
+  expect(dialog()?.textContent).not.toContain(why);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  // A plxd without the setting says nothing of it.
+  requireApproval = undefined;
+  await render([], [phone]);
+  expect(dialog()?.textContent).not.toContain(why);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  requireApproval = true;
+  await render([], [phone]);
+  expect(dialog()?.textContent).toContain(why);
+  // Nothing to press in the question but its answer.
+  expect(dialog()?.textContent).not.toContain("Change it in Settings");
+  // A computer this app can't ask stays silent too.
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  await render([], [{ ...phone, host: "somewhere-else" }]);
+  expect(dialog()?.textContent).not.toContain(why);
+  // Two computers of one name: nobody can say which one asked, so it says nothing.
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  const twin = (id: string, name: string): DeviceHost => ({ ...buildBox, id, name });
+  await render([twin("account:twin", "studio")], [phone]);
+  expect(dialog()?.textContent).not.toContain(why);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  await render(
+    [twin("account:a", "mini"), twin("account:b", "mini")],
+    [{ ...phone, host: "mini" }],
+  );
+  expect(dialog()?.textContent).not.toContain(why);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  await render([twin("account:a", "mini")], [{ ...phone, host: "mini" }]);
+  expect(dialog()?.textContent).toContain(why);
 });
 
 test("a web browser's request says so, says to compare all six digits, and is read-only unless unticked (0108)", async () => {

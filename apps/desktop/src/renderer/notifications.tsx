@@ -59,6 +59,11 @@ export type Notice = {
    * second click on the one before it would close it unread.
    */
   since?: number | undefined;
+  /**
+   * One line each under the body, for a notice about several things: its text, more about it in
+   * `detail`, and its own action, if it has one. Past a few, the list scrolls.
+   */
+  rows?: { text: string; detail?: string; action?: { label: string; run: () => void } }[];
 };
 
 type Shown = Notice & { id: number };
@@ -241,14 +246,17 @@ export function Notifications() {
   const list = useSyncExternalStore(subscribe, () => shown);
   const modal = useTopModal();
   if (list.length === 0) return null;
-  // In a dialog, the stack starts below Settings' header, so a toast can't cover its Close button.
+  // In Settings, the stack sits at the bottom, so a toast that stays open can't cover a page's
+  // header, where its Close button and its main action are (PLX-1995). In any other dialog it
+  // starts below the header: first launch has Continue at the bottom right.
+  const place = !modal ? "top-16" : modal.dataset["toasts"] === "bottom" ? "bottom-4" : "top-28";
   const stack = (
     <div
       ref={show}
       popover="manual"
       role="region"
       aria-label={t("Notifications")}
-      className={`inset-auto ${modal ? "top-28" : "top-16"} right-4 m-0 flex w-80 flex-col gap-2 overflow-visible border-0 bg-transparent p-0`}
+      className={`inset-auto ${place} right-4 m-0 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-visible border-0 bg-transparent p-0`}
     >
       {list.map((n) => (
         <Toast key={n.id} notice={n} onClose={() => close(n.id)} />
@@ -263,7 +271,7 @@ export function Notifications() {
  * focus last left it.
  */
 function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
-  const { tone, title, body, action, secondLink, progress } = notice;
+  const { tone, title, body, action, secondLink, progress, rows } = notice;
   const sticky = notice.sticky ?? (tone === "attention" || tone === "error" || !!progress);
   const [held, setHeld] = useState(false);
   const [enter] = useState(() => !entered.has(notice.id));
@@ -316,6 +324,35 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
         >
           {body}
         </p>
+      )}
+      {rows && (
+        <ul className="mt-1.5 flex max-h-56 flex-col gap-1 overflow-y-auto pr-1 text-body">
+          {rows.map((row, i) => (
+            // By place: two can share a name.
+            <li key={i} className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0">
+                {/* Whole, on as many lines as it takes: two long names cut short can read the same. */}
+                <span className="block break-words">{row.text}</span>
+                {row.detail && (
+                  <span className="block break-words text-muted-foreground">{row.detail}</span>
+                )}
+              </span>
+              {row.action && (
+                <button
+                  type="button"
+                  className={`${link} shrink-0 text-muted-foreground`}
+                  onClick={() => {
+                    if (unread()) return;
+                    onClose();
+                    row.action!.run();
+                  }}
+                >
+                  {row.action.label}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
       {progress && (
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-hover">

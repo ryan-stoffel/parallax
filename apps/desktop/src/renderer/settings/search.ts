@@ -107,7 +107,7 @@ export const settingsSections: {
     id: "parallaxConnect",
     name: "Parallax Connect",
     group: msg("Connections"),
-    keywords: msg("Publish this computer"),
+    keywords: msg("relay internet remote"),
   },
   {
     id: "connections",
@@ -152,6 +152,8 @@ interface SettingEntry {
   description?: string;
   keywords?: string;
   anchor?: string;
+  /** The page it's on while `section` is hidden. */
+  otherwise?: SettingsSection;
 }
 
 /** The shown language's text to its English key, built once per language. */
@@ -805,7 +807,7 @@ export const settingsIndex: SettingEntry[] = [
       msg("hosted web browser guest share link qr code"),
     ],
     [
-      msg("Browser link"),
+      msg("Open in a browser from anywhere"),
       msg("A link and QR code that open this computer in a browser"),
       msg("open in a browser web link qr code hosted"),
     ],
@@ -820,7 +822,7 @@ export const settingsIndex: SettingEntry[] = [
       msg("lan pair wifi same network local pair computers"),
     ],
     [
-      msg("Open in a browser"),
+      msg("Open in a browser on this network"),
       msg("Use Parallax from a browser on this network"),
       msg("web phone mobile certificate"),
     ],
@@ -846,14 +848,9 @@ export const settingsIndex: SettingEntry[] = [
     ],
   ]),
   {
-    section: "sharing",
-    title: msg("Reach from anywhere"),
-    description: "Parallax Connect",
-    keywords: msg("relay internet remote"),
-    anchor: "parallax-connect",
-  },
-  {
-    section: "sharing",
+    section: "parallaxConnect",
+    // Signed out, that page is hidden and the switch is in Sharing & access.
+    otherwise: "sharing",
     title: msg("Require approval for new devices"),
     description: msg("Whether a new device on your account waits for you"),
     keywords: msg("allow approve join account trust"),
@@ -907,6 +904,8 @@ interface SettingsResult {
   /** Where a setting is, for people: "General › Preferences". None for a section. */
   place?: string;
   anchor?: string;
+  /** Where it is while `section` is hidden: `SettingEntry.otherwise`, and its `place`. */
+  otherwise?: { section: SettingsSection; place: string };
 }
 
 /** A section or setting as search sees it: its result, and its fields with their weights. */
@@ -1022,6 +1021,12 @@ const settingFields = (e: SettingEntry): Searchable => {
       title: t(e.title),
       place: e.group && e.group !== e.title ? `${t(name)} › ${t(e.group)}` : t(name),
       anchor: e.anchor ?? anchorOf(e.title),
+      ...(e.otherwise && {
+        otherwise: {
+          section: e.otherwise,
+          place: t(settingsSections.find((s) => s.id === e.otherwise)!.name),
+        },
+      }),
     },
     fields: [
       [t(e.title), 10],

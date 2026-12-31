@@ -45,28 +45,31 @@ export function Switch({
   checked,
   onChange,
   disabled,
+  mixed,
 }: {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
+  /** On for some of what it sets and off for the rest: it shows neither, and a click turns it on. */
+  mixed?: boolean;
 }) {
   return (
     <button
       type="button"
       role="switch"
       aria-label={label}
-      aria-checked={checked}
+      aria-checked={mixed ? "mixed" : checked}
       disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();
-        onChange(!checked);
+        onChange(mixed || !checked);
       }}
       className="relative h-5 w-9 shrink-0 rounded-full bg-faint-foreground transition-colors outline-offset-2 aria-checked:bg-accent disabled:opacity-50"
     >
       <span
         aria-hidden
-        className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-4" : ""}`}
+        className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform ${mixed ? "translate-x-2" : checked ? "translate-x-4" : ""}`}
       />
     </button>
   );

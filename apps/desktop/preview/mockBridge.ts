@@ -25,6 +25,7 @@ import {
   type UpdateState,
   type WatchMessage,
   type WatchParams,
+  type LocalNetwork,
 } from "../src/preload/bridge";
 import {
   type AgentEntry,
@@ -766,8 +767,8 @@ const guestFiles = (() => {
   ];
 })();
 const lan = {
-  on: false,
-  relay: guestShown,
+  on: location.hash.includes("family") && !/here=(off|full|notify)/.test(location.hash),
+  relay: guestShown || (location.hash.includes("family") && !/here=(off|full)/.test(location.hash)),
   approval: false,
   sessions: (guestShown
     ? [
@@ -836,7 +837,8 @@ let relayHosts: RelayHost[] = [
   },
 ];
 const relayStatus = () => ({
-  connected: true,
+  connected: !location.hash.includes("here=unlinked"),
+  ...(location.hash.includes("here=unlinked") && { problem: "connection timed out" }),
   hookUrl: "https://relay.parallax.codes/v1/hooks/tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE",
 });
 const hostsListeners = new Set<(hosts: LanHost[]) => void>();
@@ -2040,6 +2042,8 @@ if (onboarding)
       : x,
   );
 const profileListeners = new Set<(profile: Profile | null) => void>();
+/** Signed in from the page, so a later listener hears the profile too. */
+let signedInSince = false;
 const profile: Profile = {
   name: "Ryan Stoffel",
   firstName: "Ryan",
@@ -2070,36 +2074,125 @@ function hostOf(runId: string): string {
 // `#accounts` (0091): two computers on the account, one connected and one new that asks for its
 // code (482913 works), and a phone asking to sign in.
 const accountsShown = location.hash.includes("accounts");
-const accounts: DeviceHost[] = accountsShown
-  ? [
-      {
-        id: "account:alfEbFC1hWlmHpbBo55sMKZ0PQ_RqGqTzdoMYJy-m6o",
-        name: "studio",
-        icon: "desktop",
-        detected: "laptop",
-        hostName: "studio",
-        enabled: true,
-      },
-      {
-        id: "account:Q2s9vX1k7d0b8Lr4mT6pWc3eYh5uNz2aFgJ_iK-oPqR",
-        name: "build-box",
-        icon: "server",
-        detected: "server",
-        hostName: "build-box",
-        enabled: true,
-        access: { step: "needsCode" },
-      },
-    ]
-  : [];
+// `#family` (PLX-1995): the same-account rule, where signed-in computers arrive connected with no
+// code. With `#onboarding` they arrive after the sign-in. Its switches, joined with `&`:
+// `here=off|notify|signedout|expired|full|outage|dropped|unlinked` for this computer's trouble,
+// where `notify` keeps the link on for notifications and webhooks alone,
+// `lan=service|denied` for macOS's Local Network block, `old` for a computer that needs an update,
+// `approval` for Require approval on, with a computer that asks for its code, and `joins` for a
+// device that joins a few seconds in, `finish` for a computer that waits on Finish signing in, and
+// `silent` for a device that takes a code because a computer didn't answer.
+const familyShown = location.hash.includes("family");
+/** The devices that joined and whose notice is still open, and who hears of them. */
+const joined: JoinedDevice[] = [];
+const joinedListeners = new Set<(devices: JoinedDevice[]) => void>();
+if (familyShown && location.hash.includes("joins"))
+  setTimeout(() => {
+    joined.push({ id: "air", name: "ryans-air", host: "macbook" });
+    if (location.hash.includes("joins2"))
+      joined.push({ id: "pixel", name: "Pixel 9", host: "macbook" });
+    if (location.hash.includes("joins50"))
+      for (let i = 1; i <= 48; i++)
+        joined.push({ id: `d${i}`, name: `Someone's very long device name ${i}`, host: "macbook" });
+    for (const each of joinedListeners) each([...joined]);
+  }, 4000);
+const familyParam = (key: string) =>
+  new URLSearchParams(location.hash.slice(1).replaceAll("&amp;", "&")).get(key) ?? undefined;
+const familyHere = familyShown ? familyParam("here") : undefined;
+const familyDevice = (name: string, icon: DeviceHost["icon"], more: Partial<DeviceHost> = {}) => ({
+  id: `account:${name}`,
+  name,
+  icon,
+  detected: icon,
+  hostName: name,
+  enabled: true,
+  ...more,
+});
+const family: DeviceHost[] = [
+  familyDevice("studio", "desktop", {
+    routes: ["192.168.1.20:7821", "relay:studio"],
+    // A blocked local network leaves only the way through Parallax Connect.
+    route: location.hash.includes("lan=") ? "relay:studio" : "192.168.1.20:7821",
+  }),
+  familyDevice("mac-mini", "desktop", {
+    routes: ["192.168.1.31:7821", "relay:mini"],
+    route: "relay:mini",
+    // `carried=udp` or `carried=direct`: its messages left the relay for a faster way (0118).
+    ...(/carried=(udp|direct)/.test(location.hash) && {
+      carried: /carried=udp/.test(location.hash) ? "udp" : "direct",
+    }),
+  }),
+  familyDevice("build-box", "server", {
+    routes: ["relay:build"],
+    access: location.hash.includes("approval")
+      ? { step: "needsCode" }
+      : location.hash.includes("finish")
+        ? { step: "finishSignIn" }
+        : { step: "offline" },
+  }),
+  ...(location.hash.includes("old")
+    ? [familyDevice("old-thinkpad", "laptop", { routes: ["relay:old"] })]
+    : []),
+];
+const accounts: DeviceHost[] = familyShown
+  ? location.hash.includes("onboarding") || familyHere === "signedout" || familyHere === "expired"
+    ? []
+    : family
+  : accountsShown
+    ? [
+        {
+          id: "account:alfEbFC1hWlmHpbBo55sMKZ0PQ_RqGqTzdoMYJy-m6o",
+          name: "studio",
+          icon: "desktop",
+          detected: "laptop",
+          hostName: "studio",
+          enabled: true,
+        },
+        {
+          id: "account:Q2s9vX1k7d0b8Lr4mT6pWc3eYh5uNz2aFgJ_iK-oPqR",
+          name: "build-box",
+          icon: "server",
+          detected: "server",
+          hostName: "build-box",
+          enabled: true,
+          access: { step: "needsCode" },
+        },
+      ]
+    : [];
 let accessRequests: AccessPrompt[] = accountsShown
   ? [{ id: "req-1", name: "Ryan's iPhone", code: "731905", host: "studio" }]
   : location.hash.includes("guestallow")
     ? [{ id: "req-web", name: "Chrome on Windows", code: "204817", host: "macbook", hosted: true }]
-    : [];
+    : familyShown && location.hash.includes("silent")
+      ? // A device that would have joined by itself, had mac-mini answered.
+        [{ id: "req-2", name: "iPad", code: "664371", host: "macbook", silent: ["mac-mini"] }]
+      : familyShown && location.hash.includes("allowask")
+        ? // With `approval`, this computer asks because Require approval is on.
+          [{ id: "req-3", name: "iPad", code: "664371", host: "macbook" }]
+        : [];
 const accessListeners = new Set<(requests: AccessPrompt[]) => void>();
-let tellJoined: (devices: JoinedDevice[]) => void = () => {};
-const joinedPhone = { id: "s-phone", name: "Ryan's iPhone", host: "Mac mini" };
 const setupApprovedListeners = new Set<(name: string) => void>();
+const localNetworkListeners = new Set<(state: LocalNetwork) => void>();
+
+/** `#family`: the account's computers arrive one at a time, as they would after a sign-in. */
+function familyArrives() {
+  family.forEach((device, i) =>
+    setTimeout(
+      () => {
+        if (!accounts.includes(device)) accounts.push(device);
+        connectChanged();
+      },
+      900 * (i + 1),
+    ),
+  );
+}
+if (familyShown && location.hash.includes("joins"))
+  setTimeout(() => {
+    accounts.push(
+      familyDevice("ryans-air", "laptop", { routes: ["relay:air"], route: "relay:air" }),
+    );
+    connectChanged();
+  }, 4000);
 
 function deviceHosts(): DeviceHost[] {
   if (!connect.on) return [...accounts];
@@ -2699,14 +2792,23 @@ export const mockBridge: ParallaxBridge = {
     return () => listeners.delete(entry);
   },
   connectionState: (hostId) =>
-    accounts.some((a) => a.id === hostId && a.access)
-      ? delay({ status: "connecting" }, 10)
-      : hostId === LOCAL ||
-          deviceOf(hostId) ||
-          isLanHost(hostId) ||
-          accounts.some((a) => a.id === hostId)
-        ? delay(connected, 10)
-        : Promise.reject(new Error(`no host ${hostId}`)),
+    hostId === "account:old-thinkpad"
+      ? delay(
+          {
+            status: "failed",
+            retrying: false,
+            error: { reason: "incompatibleProtocol", message: "plxd 2611.1 is too old." },
+          } as ConnectionState,
+          10,
+        )
+      : accounts.some((a) => a.id === hostId && a.access)
+        ? delay({ status: "connecting" }, 10)
+        : hostId === LOCAL ||
+            deviceOf(hostId) ||
+            isLanHost(hostId) ||
+            accounts.some((a) => a.id === hostId)
+          ? delay(connected, 10)
+          : Promise.reject(new Error(`no host ${hostId}`)),
   onConnectionState: (listener) => {
     connectionListeners.add(listener);
     return () => connectionListeners.delete(listener);
@@ -2751,7 +2853,29 @@ export const mockBridge: ParallaxBridge = {
   },
   localWebUrls: async () => ["https://192.168.1.31:7341"],
   registerRelay: () => delay(undefined, 400),
-  relayHosts: () => delay([...relayHosts], 300),
+  relayHosts: () =>
+    delay(
+      location.hash.includes("here=full")
+        ? Array.from({ length: 10 }, (_, i) => ({
+            hostId: `full-${i}`,
+            name: `computer-${i + 1}`,
+            online: i < 3,
+            thisComputer: false,
+          }))
+        : familyShown
+          ? // The family's computers are the account's, under the ids their devices carry.
+            [
+              ...relayHosts.filter((h) => h.thisComputer),
+              ...accounts.map((d) => ({
+                hostId: d.id.slice("account:".length),
+                name: d.name,
+                online: d.access?.step !== "offline",
+                thisComputer: false,
+              })),
+            ]
+          : [...relayHosts],
+      300,
+    ),
   removeRelayHost: (hostId) => {
     relayHosts = relayHosts.filter((h) => h.hostId !== hostId);
     return delay([...relayHosts], 300);
@@ -2823,6 +2947,57 @@ export const mockBridge: ParallaxBridge = {
   },
   askAgain: () => delay(undefined),
   onKeyStanding: () => () => {},
+  onLocalNetwork: (listener) => {
+    const lanParam = familyShown ? familyParam("lan") : undefined;
+    listener(lanParam === "service" || lanParam === "denied" ? lanParam : "unknown");
+    localNetworkListeners.add(listener);
+    return () => localNetworkListeners.delete(listener);
+  },
+  startServiceNow: async () => {
+    await delay(undefined, 900);
+    for (const l of localNetworkListeners) l("allowed");
+    return undefined;
+  },
+  openLocalNetworkSettings: () => delay(undefined),
+  finishSignIn: async () => {
+    await delay(undefined, 1500);
+    for (const device of accounts) if (device.access?.step === "finishSignIn") delete device.access;
+    connectChanged();
+    for (const listener of profileListeners) listener(profile);
+    return undefined;
+  },
+  // `joins` for one device a few seconds in, `joins2` for a phone with it, `joins50` for 50, and
+  // with `still`, one that a computer still lets in after Remove.
+  onDeviceJoined: (listener) => {
+    joinedListeners.add(listener);
+    listener([...joined]);
+    return () => joinedListeners.delete(listener);
+  },
+  closeJoined: async (ids) => {
+    for (const id of ids) {
+      const at = joined.findIndex((j) => j.id === id);
+      if (at >= 0) joined.splice(at, 1);
+    }
+    for (const each of joinedListeners) each([...joined]);
+  },
+  removeJoined: async (id) => {
+    await delay(undefined, 500);
+    const at = accounts.findIndex((a) => a.id === `account:ryans-${id}`);
+    if (at >= 0) accounts.splice(at, 1);
+    connectChanged();
+    const open = joined.findIndex((j) => j.id === id);
+    // `still`: a computer that's offline hasn't heard, and `stilllong` for three with a long name.
+    const still = location.hash.includes("stilllong")
+      ? ["mac-mini", "Ryan's MacBook Pro 16-inch (work)", "studio"]
+      : location.hash.includes("still")
+        ? ["mac-mini"]
+        : undefined;
+    if (open >= 0 && still) joined[open] = { ...joined[open]!, still };
+    else if (open >= 0) joined.splice(open, 1);
+    for (const each of joinedListeners) each([...joined]);
+    // `unheard`: a computer that's offline couldn't say.
+    return { unheard: location.hash.includes("unheard") ? ["studio"] : [] };
+  },
   startOver: () => delay(undefined),
   answerCompare: () => delay(undefined),
   deviceKey: () => delay(undefined),
@@ -2843,23 +3018,6 @@ export const mockBridge: ParallaxBridge = {
     listener([...accessRequests]);
     accessListeners.add(listener);
     return () => accessListeners.delete(listener);
-  },
-  onDeviceJoined: (listener) => {
-    tellJoined = listener;
-    if (location.hash.includes("joined")) setTimeout(() => listener([joinedPhone]), 500);
-    return () => {};
-  },
-  closeJoined: async () => tellJoined([]),
-  // Another computer that let it in is offline.
-  removeJoined: async () => {
-    await delay(undefined, 400);
-    tellJoined([{ ...joinedPhone, still: ["MacBook Pro"] }]);
-    return { unheard: ["studio"] };
-  },
-  finishSignIn: async () => {
-    await delay(undefined, 1500);
-    for (const listener of profileListeners) listener(profile);
-    return undefined;
   },
   answerAccess: async (id) => {
     await delay(undefined, 400);
@@ -2962,9 +3120,14 @@ export const mockBridge: ParallaxBridge = {
 
   onProfile: (listener) => {
     profileListeners.add(listener);
-    const unfinished = location.hash.includes("unfinished") || undefined;
+    if (familyHere === "expired") localStorage.setItem("parallax.account", "in");
+    if (familyHere === "signedout") localStorage.setItem("parallax.account", "out");
+    const unfinished = /unfinished|finish/.test(location.hash) || undefined;
     listener(
-      onboarding || /signedout|moved/.test(location.hash) ? null : { ...profile, unfinished },
+      !signedInSince &&
+        (onboarding || /signedout|moved/.test(location.hash) || familyHere === "expired")
+        ? null
+        : { ...profile, unfinished },
     );
     return () => profileListeners.delete(listener);
   },
@@ -2975,10 +3138,19 @@ export const mockBridge: ParallaxBridge = {
     if (step) setTimeout(() => listener(step), 500);
     return () => {};
   },
-  onConnectNotice: () => () => {},
+  onConnectNotice: (listener) => {
+    listener(familyHere === "outage" ? "relay" : familyHere === "dropped" ? "notListed" : null);
+    return () => {};
+  },
   onRelayUsage: () => () => {},
   signIn: async () => {
     await delay(undefined, 1500);
+    if (familyShown) {
+      lan.on = true;
+      lan.relay = true;
+      familyArrives();
+    }
+    signedInSince = true;
     for (const listener of profileListeners) listener(profile);
     return undefined;
   },
@@ -3048,3 +3220,36 @@ export const previewState = {
     });
   },
 };
+
+// `#family`: Require approval for new devices (PLX-1798), each computer's own. `approval` turns it
+// on for this computer alone, as an update does for one with a read-only device, and `mixed` for
+// another computer alone.
+if (familyShown) {
+  const base = mockBridge.request.bind(mockBridge);
+  const approval: Record<string, boolean> = {
+    [LOCAL]: location.hash.includes("approval"),
+    "account:studio": location.hash.includes("mixed"),
+    "account:mac-mini": false,
+  };
+  if (approval[LOCAL])
+    lan.sessions.push({
+      id: "s-old",
+      name: "Old ThinkPad",
+      createdAt: "2026-10-02T18:04:00Z",
+      readOnly: true,
+    });
+  mockBridge.request = (async (hostId: string, method: string, params: object) => {
+    const settings = hostId in approval && method.startsWith("host/settings/");
+    // An account computer answers its settings as this one does, but for the switch below.
+    const answer = await (base as (...args: unknown[]) => Promise<object>)(
+      settings ? LOCAL : hostId,
+      method,
+      settings && hostId !== LOCAL ? {} : params,
+    );
+    if (!settings || !("result" in answer)) return answer;
+    const { requireApproval } = params as { requireApproval?: boolean };
+    if (method === "host/settings/set" && requireApproval !== undefined)
+      approval[hostId] = requireApproval;
+    return { result: { ...(answer.result as object), requireApproval: approval[hostId] } };
+  }) as typeof base;
+}

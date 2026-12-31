@@ -51,10 +51,12 @@ beforeEach(() => {
   request.mockImplementation(listsNothing);
   states = { local: connected, [mini.id]: untrusted };
   window.parallax = {
+    onDeviceJoined: () => () => {},
+    onLocalNetwork: () => () => {},
+    relayHosts: async () => [],
     onProfile: () => () => {},
     onAccountMove: () => () => {},
     onConnectNotice: () => () => {},
-    onDeviceJoined: () => () => {},
     onKeyStanding: () => () => {},
     onRelayUsage: () => () => {},
     platform: "darwin",

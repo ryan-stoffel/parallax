@@ -20,6 +20,8 @@ import {
   refreshCopy,
   replaceServe,
   serviceRuns,
+  keepsService,
+  serviceNow,
   serviceStep,
   type ServeSystem,
   type PlxdLookup,
@@ -210,9 +212,48 @@ test("keepServing's next step: done once the service runs the copy, installing o
   expect(serviceStep(status(true, true, false), true, 0, false)).toBe("install");
   expect(serviceStep(status(false, false, false), false, 0, false)).toBe("install");
   expect(serviceStep(status(false, false, false), false, undefined, false)).toBe("wait");
+  // Fix now doesn't wait for agents: the user was told it ends their runs.
+  expect(serviceStep(status(true, true, true), false, 3, false, true)).toBe("install");
+  expect(serviceStep(status(false, false, false), false, undefined, false, true)).toBe("install");
   // The last check installed it, and it still isn't there: a failure, tried again after a backoff.
   expect(serviceStep(status(true, true, false), true, 0, true)).toBe("failed");
   expect(serviceStep(status(true, true, true), false, 0, true)).toBe("failed");
+});
+
+test("a login service is kept when installed, when Connect is on, or when the user chose Fix now", () => {
+  const status = (installed: boolean) => `installed: ${installed}\nloaded: false\n`;
+  // Nothing installed and Connect off, which is what a plain sign-in leaves: nothing by itself.
+  expect(keepsService(status(false), false, false)).toBe(false);
+  // Fix now installs it there too (PLX-1974).
+  expect(keepsService(status(false), false, true)).toBe(true);
+  expect(keepsService(status(false), true, false)).toBe(true);
+  expect(keepsService(status(true), false, false)).toBe(true);
+  // No service on this system.
+  expect(keepsService(undefined, true, true)).toBe(false);
+});
+
+test("Fix now waits for a check under way, runs once, and says whether the service took over", async () => {
+  const order: string[] = [];
+  let busy = 2;
+  let serving = false;
+  const fix = (works: boolean) =>
+    serviceNow({
+      busy: () => busy > 0,
+      keep: async () => {
+        order.push("keep");
+        serving = works;
+      },
+      serving: () => serving,
+      sleep: async () => {
+        order.push("wait");
+        busy--;
+      },
+    });
+  expect(await fix(true)).toBe(true);
+  expect(order).toEqual(["wait", "wait", "keep"]);
+  // It failed: it says so, and nothing is left to run later and end agents unasked.
+  expect(await fix(false)).toBe(false);
+  expect(order).toEqual(["wait", "wait", "keep", "keep"]);
 });
 
 test("the service runs the copy when status's program line names it, or an older plxd's file does", async () => {

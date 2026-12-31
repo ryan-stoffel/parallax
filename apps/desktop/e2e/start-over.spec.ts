@@ -207,10 +207,7 @@ test("a removed device, then a read-only one, starts over with a new key and get
     .click();
   await expect.poll(() => status(device, id)).toBe("connected");
   await signIn(laptop, fake.issuer);
-  // Keep the laptop as a client without publishing it or allowing agents to work there.
-  const setup = device.getByRole("dialog", { name: "Set up Parallax Connect" });
-  await setup.getByRole("button", { name: "Not now" }).click();
-  await expect(setup).toBeHidden();
+  // The laptop stays a client: signing in doesn't publish it or allow agents to work there.
   expect(
     await device.evaluate('window.parallax.request("local", "host/settings/get", {})'),
   ).toMatchObject({

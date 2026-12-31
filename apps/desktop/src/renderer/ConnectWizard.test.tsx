@@ -127,7 +127,7 @@ test("a computer that waits for the sign-in's second step offers that, or a code
   expect(parallax.askAgain).toHaveBeenCalledWith(waiting.id);
 });
 
-test("the terminal path gives a command for each OS that needs nothing installed", () => {
+test("the terminal path gives a command for each OS that needs nothing installed but curl on Linux", () => {
   const scripts = "https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts";
   expect(connectCommand("stable", "unix")).toBe(
     `curl -fsSL ${scripts}/connect.sh | sh -s -- --channel stable`,

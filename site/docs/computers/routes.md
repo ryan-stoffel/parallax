@@ -16,7 +16,7 @@ Open a computer's card in **Settings > Computers** to see its routes.
 | --- | --- |
 | Same network | An address on a private network, which the computer reports itself |
 | Tailscale | The computer's Tailscale address, also reported by the computer |
-| Direct | An address you added that is neither of those |
+| Direct | An address you added that is neither of those, or a connection that left Parallax Connect for a direct path |
 | Parallax Connect | Through the relay, from anywhere |
 
 ## The order Parallax tries them

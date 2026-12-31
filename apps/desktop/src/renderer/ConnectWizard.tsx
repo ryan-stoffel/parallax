@@ -14,6 +14,7 @@ import {
   useHoldCodePrompts,
   useSetupCode,
 } from "./AccountPrompts";
+import { routeWords } from "./connectHealth";
 import { statusLabel, useShownConnection } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
 import { finishSignIn, useProfile } from "./profile";
@@ -202,19 +203,21 @@ const isNew = (access: DeviceHost["access"]) =>
   access?.step === "compare" ||
   access?.step === "confirm";
 
-/** How to set the other computer up, with the app or in a terminal. */
+/**
+ * How to add the other computer: with the app or in a terminal, two steps either way, ending in
+ * the same sign-in. It then shows up in the dialog by itself. The command is `connectCommand`'s,
+ * so it can change without the steps around it changing.
+ */
 function Setup({ channel }: { channel: "stable" | "nightly" }) {
   const [path, setPath] = useState<"app" | "terminal">("app");
   const email = useProfile()?.email;
   const [device, setDevice] = useState<string>();
   useEffect(() => void window.parallax.deviceKey().then(setDevice), []);
+  const signIn = email
+    ? t("Use the same account, {{email}}. It shows up here by itself, ready to use.", { email })
+    : t("Use the same account. It shows up here by itself, ready to use.");
   return (
     <>
-      <p className="text-body text-muted-foreground">
-        {t(
-          "Run agents on your other computers from here. Do this on the computer you want to add.",
-        )}
-      </p>
       <div className="flex">
         <Segmented
           label={t("How to add it")}
@@ -228,7 +231,7 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
       </div>
       {path === "app" ? (
         <ol className="rounded-lg border border-border">
-          <Step n={1} title={t("Install Parallax")}>
+          <Step n={1} title={t("Install Parallax on the other computer")}>
             <Trans>
               <a href={downloadUrl(channel)} target="_blank" rel="noreferrer" className="underline">
                 Download it
@@ -236,30 +239,20 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
               for macOS, Windows, or Linux.
             </Trans>
           </Step>
-          <Step n={2} title={t("Sign in")}>
-            {email ? t("Use the same account, {{email}}.", { email }) : t("Use the same account.")}
-          </Step>
-          <Step n={3} title={t("Publish this computer")}>
-            {t(
-              "In Settings › Parallax Connect, turn on its switch. It then connects here by itself.",
-            )}
+          <Step n={2} title={t("Sign in there")}>
+            {signIn}
           </Step>
         </ol>
       ) : (
         <ol className="rounded-lg border border-border">
-          <Step n={1} title={t("Run this there")}>
-            <Command
-              label={t("macOS or Linux")}
-              command={connectCommand(channel, "unix", device)}
-            />
-            <Command label="Windows" command={connectCommand(channel, "windows", device)} />
-            {t("Setup needs nothing installed, and works on a server or over SSH.")}
+          <Step n={1} title={t("Run this on the other computer")}>
+            <Command channel={channel} device={device} />
+            {t(
+              "It needs nothing installed except curl on Linux, and works on a server or over SSH.",
+            )}
           </Step>
-          <Step n={2} title={t("Sign in")}>
-            {t("In a browser there, or with a link it prints that opens on any device.")}
-          </Step>
-          <Step n={3} title={t("It connects here by itself")}>
-            {t("If Parallax asks for a code, use the one that computer shows.")}
+          <Step n={2} title={t("Sign in there")}>
+            {t("It prints a link that opens on any device.")} {signIn}
           </Step>
         </ol>
       )}
@@ -283,20 +276,17 @@ function Finished() {
 /** A new computer's code in the dialog, to allow or to type. */
 export function CodeStep({
   computer,
-  manual,
   onCancel,
   onPaired,
 }: {
   computer: DeviceHost;
-  /** The discovery list also uses this choice to keep the form open after a rejected code. */
-  manual?: { active: boolean; enter: () => void };
   onCancel: () => void;
   onPaired: () => void;
 }) {
   const form = useSetupCode(computer, onPaired);
   const [typing, setTyping] = useState(false);
   const step = computer.access?.step;
-  if (!(manual?.active ?? typing) && (step === "compare" || step === "confirm"))
+  if (!typing && (step === "compare" || step === "confirm"))
     return (
       <div className="px-5 pb-4">
         <h3 className="flex items-center gap-2 text-body font-medium">
@@ -307,7 +297,7 @@ export function CodeStep({
           computer={computer}
           onDone={onPaired}
           onClosed={onCancel}
-          onType={manual?.enter ?? (() => setTyping(true))}
+          onType={() => setTyping(true)}
         />
       </div>
     );
@@ -319,12 +309,7 @@ export function CodeStep({
       </h3>
       <SetupCodeField id={computer.id} name={computer.name} form={form} />
       <div className="mt-4 flex justify-end gap-2">
-        <button
-          type="button"
-          className={quietButton}
-          disabled={!!manual && form.busy}
-          onClick={onCancel}
-        >
+        <button type="button" className={quietButton} onClick={onCancel}>
           {t("Not now")}
         </button>
         <button type="submit" className={primaryButton} disabled={!form.ready}>
@@ -335,16 +320,31 @@ export function CodeStep({
   );
 }
 
-/** The command to run on `label`'s OS, with its Copy. */
-function Command({ label, command }: { label: string; command: string }) {
+/** The command to run, for the OS picked, on one line that scrolls, with its Copy. */
+function Command({ channel, device }: { channel: "stable" | "nightly"; device?: string }) {
+  const [os, setOs] = useState<"unix" | "windows">("unix");
   const [copied, setCopied] = useState(false);
+  const label = os === "unix" ? t("macOS or Linux") : "Windows";
+  const command = connectCommand(channel, os, device);
   return (
     <span className="my-1.5 block">
-      <span className="block text-meta text-faint-foreground">{label}</span>
-      <span className="mt-0.5 flex items-center gap-2 rounded-lg border border-border bg-background py-1 pr-1 pl-3">
+      <span className="flex">
+        <Segmented
+          label={t("Operating system")}
+          value={os}
+          onChange={setOs}
+          options={[
+            { value: "unix", name: t("macOS or Linux") },
+            { value: "windows", name: "Windows" },
+          ]}
+        />
+      </span>
+      <span className="mt-1.5 flex items-center gap-2 rounded-lg border border-border bg-background py-1 pr-1 pl-3">
         <code
           aria-label={t("Command for {{os}}", { os: label })}
-          className="min-w-0 flex-1 font-mono text-body break-all"
+          // Focusable, so the keyboard scrolls it too.
+          tabIndex={0}
+          className="min-w-0 flex-1 overflow-x-auto font-mono text-body whitespace-nowrap"
         >
           {command}
         </code>
@@ -368,17 +368,22 @@ export function ComputerRow({
   device,
   onEnterCode,
   onConnected,
+  onUp,
 }: {
   device: DeviceHost;
-  onEnterCode: () => void;
+  /** Opens its code form. Without it, as at first launch, the row has no Enter code. */
+  onEnterCode?: () => void;
   onConnected?: () => void;
+  /** Told whenever it connects or stops being connected. */
+  onUp?: (up: boolean) => void;
 }) {
   const state = useShownConnection(device.id);
   const { access } = device;
   const up = device.enabled && !access && state?.status === "connected";
   useEffect(() => {
     if (up) onConnected?.();
-    // `onConnected` is new each render; only the connection coming up counts.
+    onUp?.(up);
+    // The callbacks are new each render; only the connection changing counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [up]);
   // Its buttons say what it waits for.
@@ -386,6 +391,10 @@ export function ComputerRow({
   const status = !device.enabled
     ? t("Off")
     : (accessLabel(device) ?? (state ? statusLabel(state) : t("Connecting…")));
+  // "Direct" as on its card, but not the fast route's words (0118): those cut off its name.
+  const route = up
+    ? routeWords(device.route, device.carried === "direct" ? "direct" : undefined)
+    : undefined;
   return (
     <li className="flex items-center gap-3 border-border px-3 py-2.5 not-last:border-b">
       <DeviceIcon icon={device.icon} className="size-5 shrink-0 text-muted-foreground" />
@@ -394,6 +403,7 @@ export function ComputerRow({
         <span className="flex items-center gap-1 text-body text-added [&_svg]:size-3.5">
           <CircleCheck aria-hidden />
           {t("Connected")}
+          {route && <span className="text-muted-foreground">· {route}</span>}
         </span>
       ) : (
         !unfinished && <span className="text-body text-muted-foreground">{status}</span>
@@ -412,7 +422,7 @@ export function ComputerRow({
           </button>
         </span>
       )}
-      {device.enabled && access?.step === "needsCode" && (
+      {device.enabled && access?.step === "needsCode" && onEnterCode && (
         <button type="button" className={quietButton} onClick={onEnterCode}>
           {t("Enter code")}
         </button>
@@ -435,7 +445,7 @@ export function ComputerRow({
 export function accessLabel({ access }: Pick<DeviceHost, "access">): string | undefined {
   switch (access?.step) {
     case "needsCode":
-      return access.offline ? t("Waiting for it to come online") : t("Needs its setup code");
+      return access.offline ? t("Not reachable") : t("Needs its setup code");
     case "pairing":
     case "signingIn":
       return t("Connecting…");
@@ -450,7 +460,7 @@ export function accessLabel({ access }: Pick<DeviceHost, "access">): string | un
     case "ask":
       return access.why;
     case "offline":
-      return t("Offline");
+      return t("Not reachable");
     case "finishSignIn":
       return t("Waiting for you to finish signing in");
     default:
@@ -550,7 +560,7 @@ export function SetupCodeDialog({
           </p>
           <p className="mt-2 text-meta text-faint-foreground">
             {t(
-              "Works once, for 10 minutes. This keeps Reach from anywhere and pairing on, so your signed-in computers can reach {{name}}.",
+              "Works once, for 10 minutes. This keeps Parallax Connect and pairing on, so your signed-in computers can reach {{name}}.",
               { name },
             )}
           </p>

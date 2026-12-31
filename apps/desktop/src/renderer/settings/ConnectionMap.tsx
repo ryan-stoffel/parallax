@@ -2,8 +2,9 @@ import { t } from "i18next";
 import { ChevronDown, ChevronLeft, ChevronRight, Network } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
-import type { AccountAccess } from "../../preload/bridge";
+import type { ConnectionState } from "../../preload/bridge";
 import { statusLabel, useShownConnections } from "../ConnectionStatus";
+import type { ComputerStatus } from "./ConnectSettings";
 import { IconButton } from "../ui";
 import { card } from "./connectionParts";
 import { StatusDot } from "./parts";
@@ -12,26 +13,12 @@ type Computer = {
   id: string;
   name: string;
   icon: ReactNode;
-  /** An account listing alone isn't a connection. A card can also be off or waiting for approval. */
+  /** What it says while this app holds no connection to watch: off here, or only on the account. */
   idle?: string;
   route?: string;
+  /** Its card's status for a connection state, so the map and the card say the same (PLX-1995). */
+  status?: (state: ConnectionState | undefined) => Pick<ComputerStatus, "tone" | "text">;
 };
-
-export function waitingForAccess(access: AccountAccess): string {
-  switch (access.step) {
-    case "offline":
-      return t("Offline");
-    case "needsCode":
-      return access.offline ? t("Offline") : t("Needs its setup code");
-    case "signingIn":
-    case "pairing":
-      return t("Connecting…");
-    case "finishSignIn":
-      return t("Waiting for you to finish signing in");
-    default:
-      return t("Needs approval");
-  }
-}
 
 const PAGE_SIZE = 4;
 
@@ -57,8 +44,11 @@ export function ConnectionMap({
   const nodes = visible.map((computer) => {
     const state = states[ids.indexOf(computer.id)];
     const connected = state?.status === "connected";
-    const label = computer.idle ?? (state ? statusLabel(state) : t("Connecting…"));
-    return { ...computer, connected, label };
+    const status = computer.idle === undefined ? computer.status?.(state) : undefined;
+    // Connected, and something on this computer keeps it from coming back the same way.
+    const oneWay = connected && status?.tone === "warn";
+    const label = computer.idle ?? status?.text ?? (state ? statusLabel(state) : t("Connecting…"));
+    return { ...computer, connected, oneWay, label };
   });
   return (
     <section className={`${card} @container mb-4`}>
@@ -128,7 +118,7 @@ export function ConnectionMap({
               viewBox={`0 0 100 ${nodes.length * 100}`}
               preserveAspectRatio="none"
             >
-              {nodes.map(({ id, connected }, i) => {
+              {nodes.map(({ id, connected, oneWay }, i) => {
                 const center = nodes.length * 50;
                 const y = i * 100 + 50;
                 return (
@@ -140,7 +130,13 @@ export function ConnectionMap({
                     vectorEffect="non-scaling-stroke"
                     strokeWidth="1.5"
                     strokeDasharray={connected ? undefined : "4 4"}
-                    className={connected ? "text-added" : "text-faint-foreground/60"}
+                    className={
+                      oneWay
+                        ? "text-warning"
+                        : connected
+                          ? "text-added"
+                          : "text-faint-foreground/60"
+                    }
                   />
                 );
               })}
@@ -158,7 +154,7 @@ export function ConnectionMap({
             </div>
           </div>
           <div>
-            {nodes.map(({ id, name, icon, connected, label, route }, i) => (
+            {nodes.map(({ id, name, icon, connected, oneWay, label, route }, i) => (
               <div key={id} className="flex h-18 items-center">
                 <button
                   type="button"
@@ -175,8 +171,8 @@ export function ConnectionMap({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium">{name}</span>
                     <span className="flex items-center gap-1.5 text-meta text-muted-foreground">
-                      <StatusDot tone={connected ? "on" : "off"} />
-                      <span className="truncate">
+                      <StatusDot tone={oneWay ? "warn" : connected ? "on" : "off"} />
+                      <span className="truncate" title={label}>
                         {label}
                         {connected && route && <span className="@xl:sr-only"> · {route}</span>}
                       </span>

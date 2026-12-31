@@ -252,6 +252,9 @@ test("the device grant prints the link and the short code, polls as RFC 8628 say
   assert.equal(token, "secret-token");
   assert.match(out, /https:\/\/clerk\.example\/oauth\/device\?user_code=WDJB-MJHT/);
   assert.match(out, /Code: WDJB-MJHT/);
+  // The link's page asks once. Only a browser plx opens itself asks twice.
+  assert.match(out, /sign in, and allow this computer if it shows this code/);
+  assert.doesNotMatch(out, /twice/);
   assert.doesNotMatch(out, /secret-device-code|secret-token/);
   assert.equal(fake.deviceRequests[0]?.get("client_id"), "client");
   assert.equal(fake.deviceRequests[0]?.get("scope"), "profile email");
