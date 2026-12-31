@@ -69,8 +69,8 @@
 //! drivers, and remote helper protocols disabled by `-c`, and with `GIT_CONFIG_NOSYSTEM`, a
 //! `/dev/null` `GIT_CONFIG_GLOBAL`, and a scrubbed, dedicated `HOME`, so the only config git can
 //! still read is the pinned repository's own local config, which the worker cannot write. A `-c`
-//! also tells them where the user's own ignore file is, so a file it covers never counts as the
-//! thread's work (PLX-2060, see `ignore`).
+//! also gives them the one ignore file git uses for the user in that worktree, so a file it covers
+//! never counts as the thread's work (PLX-2060, see `ignore`).
 //!
 //! [`WorktreeManager::create_named`] and [`WorktreeManager::remove`] are not scoped this way: their
 //! git commands run against `repo_root`, the user's own checkout, which a sandboxed worker never
@@ -465,7 +465,7 @@ pub struct WorktreeManager {
     integration_root: PathBuf,
     orchestrator_root: PathBuf,
     git_safe_home: PathBuf,
-    user_ignore: ignore::UserIgnore,
+    ignore_files: ignore::IgnoreFiles,
     max_git_line_bytes: usize,
     merge_timeout: Duration,
     move_limits: MoveLimits,
@@ -488,7 +488,7 @@ impl WorktreeManager {
             integration_root: data_dir_root.join(INTEGRATION_DIR),
             orchestrator_root: data_dir_root.join(ORCHESTRATORS_DIR),
             git_safe_home: data_dir_root.join(GIT_SAFE_HOME_DIR),
-            user_ignore: ignore::UserIgnore::default(),
+            ignore_files: ignore::IgnoreFiles::default(),
             max_git_line_bytes: DEFAULT_MAX_GIT_LINE_BYTES,
             merge_timeout: review::MERGE_TIMEOUT,
             move_limits: MoveLimits::default(),
@@ -1333,7 +1333,7 @@ impl WorktreeManager {
         args: &[&str],
     ) -> Result<ProcessSpec, WorktreeError> {
         create_dir_all(&self.git_safe_home).await?;
-        let ignore = self.user_ignore().await?;
+        let ignore = self.ignore_file(git_dir).await?;
 
         let mut spec = ProcessSpec::new("git", work_tree);
         spec.args = worktree_argv(work_tree, git_dir, &ignore, args);
@@ -1369,8 +1369,7 @@ impl WorktreeManager {
 /// Builds the full argument list for a git command scoped to a worker's worktree (#166):
 /// `--git-dir`/`--work-tree` pinned explicitly, ahead of any auto-discovery from a `.git` file,
 /// then [`WORKTREE_GIT_CONFIG`]'s `-c` overrides and `ignore`, from
-/// [`WorktreeManager::user_ignore`], as `core.excludesFile`, then `args` as the caller gave them.
-/// `ignore` is passed when it is empty too, so git never takes the repository's own setting for it.
+/// [`WorktreeManager::ignore_file`], as `core.excludesFile`, then `args` as the caller gave them.
 fn worktree_argv(work_tree: &Path, git_dir: &Path, ignore: &OsStr, args: &[&str]) -> Vec<OsString> {
     let mut full_args = Vec::with_capacity(4 + WORKTREE_GIT_CONFIG.len() * 2 + args.len());
     full_args.push(OsString::from(format!("--git-dir={}", git_dir.display())));

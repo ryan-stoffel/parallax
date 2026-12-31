@@ -12,6 +12,9 @@ use crate::backend::process::{Environment, Launcher};
 use crate::paths::DataDir;
 use crate::worktree::{CreatedWorktree, NULL_DEVICE, RunFolder, WorktreeManager};
 
+/// What else says where the configuration of whoever runs the tests is.
+const SCRUBBED: [&str; 2] = ["XDG_CONFIG_HOME", "APPDATA"];
+
 /// Runs git with none of the configuration of whoever runs the tests, and returns its output.
 fn git(folder: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -66,16 +69,12 @@ impl User {
         git(&repo, &["commit", "-q", "-m", "init"]);
 
         let mut environment = Environment::inherited();
-        for name in ["XDG_CONFIG_HOME", "APPDATA"]
-            .iter()
-            .chain(&super::CONFIG_FILES)
-        {
+        for name in SCRUBBED.iter().chain(&super::CONFIG_FILES) {
             environment.remove(name);
         }
         environment.set("HOME", home.path());
         prepare(home.path(), &mut environment);
-        // Inside the repository, whose configuration must not count for that.
-        let data = repo.join(".git").join("data");
+        let data = home.path().join("data");
         let launcher = Launcher::new(DataDir::new(&data).unwrap(), environment);
         let worktrees = WorktreeManager::new(launcher, &data);
         let thread = worktrees
@@ -134,10 +133,15 @@ impl User {
         );
     }
 
-    /// Makes git's last answer too old to use.
+    /// The ignore file plxd passes in the thread's worktree.
+    async fn ignore_file(&self) -> PathBuf {
+        let found = self.worktrees.ignore_file(&self.thread.git_dir).await;
+        found.unwrap().into()
+    }
+
+    /// Makes git's last answers too old to use.
     fn wait(&self) {
-        let mut kept = self.worktrees.user_ignore.lock().unwrap();
-        if let Some((asked, _)) = kept.as_mut() {
+        for (asked, _) in self.worktrees.ignore_files.lock().unwrap().values_mut() {
             *asked = Instant::now().checked_sub(KEPT).unwrap();
         }
     }
@@ -248,38 +252,110 @@ async fn a_file_the_user_ignores_everywhere_is_not_the_threads_work() {
     }
 }
 
-/// The repository can set `core.excludesFile` too, in its own configuration or in that of one
-/// plxd's folder is in, here the same. It never stands in for the user's. Nothing else of the
-/// user's configuration comes along with theirs: the filter here would stop the commit.
+/// Git's own order decides which ignore file counts, so a commit takes what `git status` shows the
+/// user: a repository's setting wins over theirs, also when it's empty, and a worktree's own over
+/// both. Nothing else of the user's configuration comes along: the filter here would stop the
+/// commit.
 #[tokio::test]
-async fn only_the_users_own_setting_counts_and_nothing_else_of_their_configuration() {
-    let filter = "[filter \"stop\"]\n\tclean = false\n\trequired = true\n";
-    for (setting, committed) in [
+async fn a_repositorys_own_setting_wins_as_it_does_for_the_user() {
+    let config = "[core]\n\texcludesFile = ~/mine\n\
+                  [filter \"stop\"]\n\tclean = false\n\trequired = true\n\
+                  [includeIf \"gitdir:worktrees/\"]\n\tpath = more\n";
+    for (case, repository, worktree, more, committed) in [
+        ("the user's", None, None, "", vec!["other", "theirs"]),
         (
-            "[core]\n\texcludesFile = ~/mine\n",
-            vec![".gitattributes", "README.md", "theirs"],
+            "the repository's",
+            Some("~/theirs"),
+            None,
+            "",
+            vec![".env", "other"],
         ),
-        // Set to nothing, which turns it off.
         (
-            "[core]\n\texcludesFile =\n",
-            vec![".env", ".gitattributes", "README.md", "theirs"],
+            "an empty one in the repository",
+            Some(""),
+            None,
+            "",
+            vec![".env", "other", "theirs"],
+        ),
+        (
+            "the worktree's own",
+            None,
+            Some("~/theirs"),
+            "",
+            vec![".env", "other"],
+        ),
+        (
+            "the worktree's own over the repository's",
+            Some("~/theirs"),
+            Some("~/other"),
+            "",
+            vec![".env", "theirs"],
+        ),
+        (
+            "one the user has for some repositories",
+            None,
+            None,
+            "[core]\n\texcludesFile = ~/other\n",
+            vec![".env", "theirs"],
         ),
     ] {
-        let config = format!("{setting}{filter}");
         let user = User::new(&[
-            (".gitconfig", &config),
+            (".gitconfig", config),
+            ("more", more),
             ("mine", ".env\n"),
-            ("planted", "theirs\n"),
+            ("theirs", "theirs\n"),
+            ("other", "other\n"),
         ])
         .await;
-        let planted = slashes(&user.home.path().join("planted"));
-        git(&user.repo, &["config", "core.excludesFile", &planted]);
+        let path = &user.thread.path;
+        if let Some(file) = repository {
+            git(&user.repo, &["config", "core.excludesFile", file]);
+        }
+        if let Some(file) = worktree {
+            git(&user.repo, &["config", "extensions.worktreeConfig", "true"]);
+            git(path, &["config", "--worktree", "core.excludesFile", file]);
+        }
         user.wait();
-        user.write(".gitattributes", "theirs filter=stop\n");
-        user.write(".env", "TOKEN=1\n");
-        user.write("theirs", "work\n");
-        assert_eq!(user.turn().await, committed, "{setting}");
+        for name in [".env", "other", "theirs"] {
+            user.write(name, "text\n");
+        }
+        // As the user, in their own terminal.
+        let mut shown = Command::new("git");
+        shown.args(["ls-files", "--others", "--exclude-standard"]);
+        shown.current_dir(path).env("HOME", user.home.path());
+        for name in SCRUBBED.iter().chain(&super::CONFIG_FILES) {
+            shown.env_remove(name);
+        }
+        let shown = shown.output().unwrap();
+        let shown = String::from_utf8(shown.stdout).unwrap();
+        assert_eq!(shown.lines().collect::<Vec<_>>(), committed, "{case}");
+
+        let moving = user.worktrees.packed_as(user.folder(), &user.repo).await;
+        let moving = user.files(&moving.unwrap().tip);
+        user.write(".gitattributes", "* filter=stop\n");
+        for files in [moving, user.turn().await] {
+            let new = files.iter().map(String::as_str);
+            let new = new.filter(|name| !["README.md", ".gitattributes"].contains(name));
+            assert_eq!(new.collect::<Vec<_>>(), committed, "{case}");
+        }
     }
+}
+
+/// The answer kept for one worktree is never used for another, which can have its own setting.
+#[tokio::test]
+async fn each_worktree_has_its_own_answer() {
+    let user = User::new(&[(".gitconfig", "[core]\n\texcludesFile = ~/mine\n")]).await;
+    let other = user
+        .worktrees
+        .create_named(&user.repo, RunId::generate(), None, None)
+        .await
+        .unwrap();
+    git(&user.repo, &["config", "extensions.worktreeConfig", "true"]);
+    let own = ["config", "--worktree", "core.excludesFile", "~/theirs"];
+    git(&other.path, &own);
+    assert_eq!(user.ignore_file().await, user.home.path().join("mine"));
+    let found = user.worktrees.ignore_file(&other.git_dir).await.unwrap();
+    assert_eq!(PathBuf::from(found), user.home.path().join("theirs"));
 }
 
 /// The path stays one argument, whatever is in it.
@@ -295,8 +371,7 @@ async fn an_ignore_file_can_have_any_name() {
     write(&file, ".env\n");
     user.ignore_with(file.to_str().unwrap());
     user.wait();
-    let found = user.worktrees.user_ignore().await.unwrap();
-    assert_eq!(PathBuf::from(found), file);
+    assert_eq!(user.ignore_file().await, file);
     user.write(".env", "TOKEN=1\n");
     user.write("work.txt", "work\n");
     assert_eq!(user.turn().await, ["README.md", "work.txt"]);
@@ -307,12 +382,11 @@ async fn an_ignore_file_can_have_any_name() {
 #[tokio::test]
 async fn a_change_to_the_users_configuration_is_noticed() {
     let user = User::new(&[("mine", ".env\n")]).await;
-    let before = user.worktrees.user_ignore().await.unwrap();
+    let before = user.ignore_file().await;
     user.ignore_with("~/mine");
-    assert_eq!(user.worktrees.user_ignore().await.unwrap(), before);
+    assert_eq!(user.ignore_file().await, before);
     user.wait();
-    let mine = user.worktrees.user_ignore().await.unwrap();
-    assert_eq!(PathBuf::from(mine), user.home.path().join("mine"));
+    assert_eq!(user.ignore_file().await, user.home.path().join("mine"));
     user.write(".env", "TOKEN=1\n");
     user.write("work.txt", "work\n");
     assert_eq!(user.turn().await, ["README.md", "work.txt"]);
@@ -395,6 +469,5 @@ async fn an_unset_home_has_no_ignore_file() {
         environment.remove("HOME");
     })
     .await;
-    let found = user.worktrees.user_ignore().await.unwrap();
-    assert_eq!(found, "");
+    assert_eq!(user.ignore_file().await, PathBuf::new());
 }

@@ -1,13 +1,16 @@
-//! The user's own ignore file, for git in a thread's worktree (PLX-2060).
+//! The user's ignore file, for git in a thread's worktree (PLX-2060).
 //!
 //! A call there reads none of the user's configuration (#166), so without this it would take a file
 //! that only their global ignore file covers, such as a `.env`, for the thread's work.
-//! [`WorktreeManager::user_ignore`] asks git where that file is, as the user and outside every
-//! repository, and [`super::worktree_argv`] passes the answer on each call. It asks for
-//! nothing else of the user's configuration.
+//! [`WorktreeManager::ignore_file`] asks git, as the user, which file it uses in that worktree, and
+//! [`super::worktree_argv`] passes the answer on each call. So git's own order decides, as in the
+//! user's terminal: the worktree's own configuration, the repository's, the user's, the computer's,
+//! then git's default place. It asks for nothing else, and `git config --get` runs nothing any of
+//! those configure.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -16,8 +19,8 @@ use super::{
 };
 use crate::backend::process::{Environment, ProcessSpec};
 
-/// How long git's answer is kept: a turn's many calls ask once, and a change to the user's
-/// configuration counts without a restart.
+/// How long git's answer is kept: a turn's many calls ask once, and a change to the configuration
+/// counts without a restart.
 const KEPT: Duration = Duration::from_secs(10);
 
 /// Where the user's own environment says their configuration is, which every other call scrubs.
@@ -27,36 +30,36 @@ const CONFIG_FILES: [&str; 3] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
-/// Git's last answer, and when it came.
-pub(super) type UserIgnore = Arc<StdMutex<Option<(Instant, OsString)>>>;
+/// Git's last answer for each worktree, by its git folder, and when it came.
+pub(super) type IgnoreFiles = Arc<StdMutex<HashMap<PathBuf, (Instant, OsString)>>>;
 
 impl WorktreeManager {
-    /// `core.excludesFile` as the user's global and system configuration have it, or git's default
-    /// place for the file, which may not exist. Empty, which git takes as no file, when the user
-    /// set it to nothing.
+    /// The `core.excludesFile` git uses for the user in the worktree whose pinned git folder is
+    /// `git_dir`, or git's default place for the file, which may not exist. Empty, which git takes
+    /// as no file, when it is set to nothing.
     ///
     /// An error fails the call it is for: going on without the file could commit what it covers,
     /// or delete it.
-    pub(super) async fn user_ignore(&self) -> Result<OsString, WorktreeError> {
-        let kept = self
-            .user_ignore
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+    pub(super) async fn ignore_file(&self, git_dir: &Path) -> Result<OsString, WorktreeError> {
+        let files = || {
+            self.ignore_files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let kept = files().get(git_dir).cloned();
         if let Some((asked, path)) = kept
             && asked.elapsed() < KEPT
         {
             return Ok(path);
         }
-        let path = self.ask_user_ignore().await?;
-        *self
-            .user_ignore
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), path.clone()));
+        let path = self.ask_ignore_file(git_dir).await?;
+        let mut files = files();
+        files.retain(|_, (asked, _)| asked.elapsed() < KEPT);
+        files.insert(git_dir.to_owned(), (Instant::now(), path.clone()));
         Ok(path)
     }
 
-    async fn ask_user_ignore(&self) -> Result<OsString, WorktreeError> {
+    async fn ask_ignore_file(&self, git_dir: &Path) -> Result<OsString, WorktreeError> {
         let cwd = self.git_safe_home.as_path();
         create_dir_all(cwd).await?;
         let args = ["config", "--type=path", "-z", "--get", "core.excludesFile"];
@@ -71,9 +74,8 @@ impl WorktreeManager {
             .filter(|name| !CONFIG_FILES.contains(name))
             .map(OsString::from)
             .collect();
-        // A folder that is never there, so git reads no repository's configuration, not even that
-        // of one the data folder is in.
-        spec.inject.set("GIT_DIR", cwd.join("no-repository"));
+        // Pinned, as every call in the worktree is, so git never looks for a repository itself.
+        spec.inject.set("GIT_DIR", git_dir);
         let (stdout, exit) = self.exec(&spec, cwd, &args, DEFAULT_TIMEOUT).await?;
         // 1: it isn't set, and there is no default.
         if !matches!(exit.info.code, Some(0 | 1)) {
