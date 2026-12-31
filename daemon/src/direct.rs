@@ -16,7 +16,7 @@
 //!
 //! All of that is one round, which the host starts with its offer and which ends when each side
 //! has sent its return. The session is then on the WebSocket as before, and the host starts
-//! another round later: at once after one that lasted, else less and less often.
+//! another round later: at once after the first and after one that lasted, else less and less often.
 
 mod paths;
 mod transport;
@@ -39,11 +39,10 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, Sleep, sleep, sleep_until};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Error, Message, protocol::Role as WsRole};
-use tokio_util::task::AbortOnDropHandle;
 
 use crate::server::remote::tls::Handshake;
 use paths::Way;
-use transport::{Direct, Lab, Offer, Relayed};
+use transport::{Direct, Lab, Offer, Relayed, Running};
 
 /// A TURN credential, good for `ttl` from now. It has no `Debug`, so it can't be logged.
 pub(crate) struct Credential {
@@ -156,8 +155,9 @@ impl Progress {
         self.state().stage
     }
 
+    /// The first reason stays.
     fn relayed_failed(&self, reason: &'static str) {
-        self.state().relayed = Some(reason);
+        self.state().relayed.get_or_insert(reason);
     }
 
     /// Packets now go `way`. `why` is the reason there's no direct path, once that's known.
@@ -230,7 +230,7 @@ enum Address {
 struct Setup {
     local: Option<oneshot::Receiver<Offer>>,
     remote: Option<oneshot::Sender<Offer>>,
-    opening: BoxFuture<'static, Result<(Quic, AbortOnDropHandle<()>), &'static str>>,
+    opening: BoxFuture<'static, Result<(Quic, Running), &'static str>>,
 }
 
 impl Setup {
@@ -269,13 +269,13 @@ impl Setup {
             send.send(offer).map_err(|_| "cancelled")?;
             current.mark("wait_offer");
             let peer = receive.await.map_err(|_| "cancelled")?;
-            let (io, paths) = attempt
+            let (io, running) = attempt
                 .connect(peer, relayed)
                 .await
                 .map_err(|_| "unreachable")?;
             let config = Some(crate::remote::websocket_config());
             let quic = WebSocketStream::from_raw_socket(io, ws, config).await;
-            Ok((quic, paths))
+            Ok((quic, running))
         });
         let setup = Self {
             local: Some(local),
@@ -288,19 +288,18 @@ impl Setup {
 
 enum Path {
     Opening(Setup),
-    /// With the task that runs its paths, which ends with it.
-    Direct(
-        Box<Quic>,
-        #[expect(dead_code, reason = "held for its drop")] AbortOnDropHandle<()>,
-    ),
+    Direct(Box<Quic>, Running),
     Returning,
     Relay,
 }
 
-/// How long the host waits to start another round: this after one that lasted [`LASTED`], else a
-/// time that doubles from the first to the second of [`RETRY`].
+/// How long the host waits to start another round: this after its first one and after one that
+/// lasted [`LASTED`], then a time that doubles from the first to the second of [`RETRY`]. A first
+/// failure says little about a network: on one, 1 in 60 new sockets never heard from Cloudflare's
+/// TURN server, and a second nearly always did. A route that keeps ending sooner than that stalls
+/// the session each time.
 const RESUME: Duration = Duration::from_secs(1);
-const LASTED: Duration = Duration::from_secs(60);
+const LASTED: Duration = Duration::from_mins(5);
 const RETRY: [Duration; 2] = [Duration::from_secs(30), Duration::from_hours(1)];
 /// The least time between two rounds' starts on the client, which the host's waits are well over.
 const SPACING: Duration = Duration::from_secs(5);
@@ -310,13 +309,11 @@ const SPACING: Duration = Duration::from_secs(5);
 const WINDOW: usize = 1024 * 1024;
 const COUNT: usize = 256;
 
-/// How long a full window waits for an acknowledgement before the messages go over the relay: long
-/// enough to send them at 2 Mbit/s, though never past what the desktop's health check allows.
-fn patience(bytes: usize) -> Duration {
-    let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
-    let sending = Duration::from_secs(1) * bytes / (256 * 1024);
-    (Duration::from_millis(500) + sending).min(Duration::from_secs(5))
-}
+/// How long a full window may send nothing more, with no acknowledgement either, before its messages
+/// go over the relay, and how often that's looked at. A slow route takes as long as it needs. It's
+/// over what the paths take to move, and QUIC itself gives up on a dead route after 5 s.
+const STALLED: Duration = Duration::from_secs(3);
+const LOOK: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 struct Flight {
@@ -380,6 +377,8 @@ struct Link<S> {
     /// The soonest a client starts another round.
     after: Instant,
     deadline: Pin<Box<Sleep>>,
+    /// What QUIC had sent when a full window last sent more, and when that was.
+    sent: (u64, Instant),
     switched: bool,
     controls: VecDeque<Message>,
     flight: Flight,
@@ -428,10 +427,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             path: Path::Relay,
             address: None,
             next: None,
-            retry: RETRY[0],
+            retry: RESUME,
             since: None,
             after: Instant::now(),
             deadline: Box::pin(sleep(Duration::ZERO)),
+            sent: (0, Instant::now()),
             switched: false,
             controls: VecDeque::new(),
             flight: Flight::default(),
@@ -475,14 +475,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
                 .since
                 .take()
                 .is_some_and(|since| since.elapsed() >= LASTED);
-            let wait = if lasted {
-                self.retry = RETRY[0];
-                RESUME
-            } else {
-                let wait = self.retry;
-                self.retry = (wait * 2).min(RETRY[1]);
-                wait
-            };
+            if lasted {
+                self.retry = RESUME;
+            }
+            let wait = self.retry;
+            self.retry = (wait * 2).clamp(RETRY[0], RETRY[1]);
             self.next = Some(Box::pin(sleep(wait)));
         }
     }
@@ -587,8 +584,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
                 let Some(Address::Wanted(wanted)) = self.address.take() else {
                     return Err(invalid());
                 };
-                // Its paths may have closed already.
-                let _ = wanted.send(address);
+                // Without one that packets may go to, the session has only the direct path.
+                if transport::candidate(address).is_ok() {
+                    // Its paths may have closed already.
+                    let _ = wanted.send(address);
+                }
             }
             Control::Switch if !self.switched && !matches!(self.path, Path::Relay) => {
                 if matches!(&self.path, Path::Opening(setup) if setup.remote.is_some()) {
@@ -623,8 +623,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
                 self.queue(&Control::Offer(offer));
             }
             match opened {
-                Poll::Ready(Ok((direct, paths))) => {
-                    self.path = Path::Direct(Box::new(direct), paths);
+                Poll::Ready(Ok((direct, running))) => {
+                    self.path = Path::Direct(Box::new(direct), running);
                     self.queue(&Control::Switch);
                     if self.switched {
                         self.connected();
@@ -651,8 +651,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             Path::Opening(_) => true,
             Path::Direct(..) => !self.switched || self.flight.full(),
         };
-        if waiting && self.deadline.as_mut().poll(cx).is_ready() {
-            self.fallback("timeout");
+        while waiting && self.deadline.as_mut().poll(cx).is_ready() {
+            if let Path::Direct(_, running) = &self.path
+                && self.switched
+            {
+                let now = Instant::now();
+                let sent = running.sent();
+                if sent != self.sent.0 {
+                    self.sent = (sent, now);
+                }
+                if now - self.sent.1 < STALLED {
+                    self.deadline = Box::pin(sleep(LOOK));
+                    continue;
+                }
+            }
+            return self.fallback("timeout");
         }
     }
 
@@ -830,7 +843,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Sink<Message> for Link<S> {
 
     fn start_send(self: Pin<&mut Self>, item: Message) -> Result<(), Error> {
         let this = self.get_mut();
-        if let Path::Direct(direct, _) = &mut this.path
+        if let Path::Direct(direct, running) = &mut this.path
             && (item.is_text() || item.is_ping())
         {
             if item.is_ping() {
@@ -840,7 +853,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Sink<Message> for Link<S> {
                 this.flight.bytes += item.len();
                 this.flight.pending.push_back(item.clone());
                 if this.flight.full() {
-                    this.deadline = Box::pin(sleep(patience(this.flight.bytes)));
+                    this.sent = (running.sent(), Instant::now());
+                    this.deadline = Box::pin(sleep(LOOK));
                 }
             }
             if direct.start_send_unpin(item).is_err() {
@@ -891,6 +905,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{DuplexStream, duplex};
     use tokio::time::timeout;
+    use tokio_util::task::AbortOnDropHandle;
 
     type Peer = Link<DuplexStream>;
 
@@ -1166,6 +1181,42 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_relayed_address_is_used_only_if_packets_may_go_there() {
+        let (mut client, _host, _) = pair().await;
+        for (address, used) in [
+            ("1.1.1.1:9230", true),
+            ("1.1.1.1:443", false),
+            ("192.168.1.1:9230", false),
+        ] {
+            let (tell, mut told) = oneshot::channel();
+            client.address = Some(Address::Wanted(tell));
+            let relayed = Control::Relayed(address.parse().unwrap());
+            let control = serde_json::to_vec(&relayed).unwrap();
+            client.control(&control).unwrap();
+            assert_eq!(told.try_recv().is_ok(), used, "{address}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_tries_again_soon_after_its_first_try_fails() {
+        let server = turn_server().await;
+        let ask = credentials(Duration::from_hours(1));
+        let (mut a, mut b, handshake) = pair_on(&server, false, ask).await;
+        let address = server.address;
+        drop(server);
+        handshake.finish();
+        let mut carried = a.progress.carried.subscribe();
+        // Nothing answers until the host has given up on the first try.
+        let server = async {
+            let failed = carried.wait_for(|now| now.why == Some(Why::Blocked));
+            drop(failed.await.unwrap());
+            TurnServer::start(address).await
+        };
+        let moved = async { tokio::join!(server, switched(&mut a), switched(&mut b)) };
+        timeout(Duration::from_secs(10), moved).await.unwrap();
     }
 
     /// A session in use, with no direct path: every request gets its own answer while the session

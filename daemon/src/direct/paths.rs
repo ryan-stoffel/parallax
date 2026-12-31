@@ -129,6 +129,8 @@ struct Path {
     due: Instant,
     /// The last address to answer a check, and when.
     proven: Option<(SocketAddrV4, Instant)>,
+    /// Another that answered while that one still did, to turn to when it stops.
+    other: Option<SocketAddrV4>,
 }
 
 impl Path {
@@ -139,6 +141,7 @@ impl Path {
             left: BURST,
             due: now,
             proven: None,
+            other: None,
         }
     }
 
@@ -269,6 +272,16 @@ impl State {
             };
             path.sent.remove(ping);
             let moved = path.proven() != Some(from);
+            // The direct path's address stays while it answers, unless this is the one the peer
+            // offered. The relayed path's never changes, as the peer's packets reach it one way.
+            let stays = match way {
+                Way::Direct => path.answers(now) && path.target != Some(from),
+                Way::Relayed => path.proven.is_some(),
+            };
+            if moved && stays {
+                path.other = Some(from);
+                return;
+            }
             path.proven = Some((from, now));
             if way == Way::Relayed && moved {
                 self.relayed_answered(from, now);
@@ -283,8 +296,10 @@ impl State {
         }
         self.replies.1 += 1;
         // Ours first: its answer then reaches us before the peer's first packet on this path. The
-        // peer's NAT may give it another port here than its STUN server saw.
-        if self.path(way).proven() != Some(from) {
+        // peer's NAT may give it another port here than its STUN server saw, where only this looks
+        // for a direct path that stopped answering.
+        let quiet = way == Way::Direct && !self.direct.answers(now);
+        if quiet || self.path(way).proven() != Some(from) {
             self.ping(udp, way, from, now);
         }
         let pong = self.keys.check(PONG, &id);
@@ -309,6 +324,11 @@ impl State {
     /// Sends the checks and TURN requests that are due. When to come back.
     fn tick(&mut self, udp: &UdpSocket, now: Instant, progress: &Progress) -> Instant {
         let using = self.way(now);
+        if !self.direct.answers(now)
+            && let Some(other) = self.direct.other.take()
+        {
+            self.ping(udp, Way::Direct, other, now);
+        }
         let mut next = now + IDLE_EVERY;
         for way in [Way::Direct, Way::Relayed] {
             let path = self.path(way);
@@ -381,6 +401,9 @@ impl State {
         if let TurnPollRet::WaitUntil(until) = turn.client.poll(at) {
             next = next.min(now + until.saturating_duration_since(at));
         } else {
+            if turn.ready.is_some() {
+                progress.relayed_failed("turn_timeout");
+            }
             self.turn = None;
             self.relayed.proven = None;
         }
@@ -408,9 +431,10 @@ impl fmt::Debug for Socket {
 
 /// How each end gets its relayed path.
 pub(super) enum Join {
-    /// The host allocates on `server`, and gives `ready` the address once the client may use it.
+    /// The host allocates on the TURN server that goes with `stun`, and gives `ready` the address
+    /// once the client may use it.
     Allocate {
-        server: SocketAddr,
+        stun: SocketAddr,
         ask: Ask,
         ready: oneshot::Sender<SocketAddrV4>,
     },
@@ -530,14 +554,14 @@ impl Socket {
     /// Starts this end's relayed path. The host asks for a credential only if the direct path
     /// doesn't answer first.
     async fn join(&self, join: Join, progress: &Progress) {
-        let (server, ask, ready) = match join {
+        let (stun, ask, ready) = match join {
             Join::Told(told) => {
                 if let Ok(address) = told.await {
                     self.state().relayed.aim(address, Instant::now());
                 }
                 return;
             }
-            Join::Allocate { server, ask, ready } => (server, ask, ready),
+            Join::Allocate { stun, ask, ready } => (stun, ask, ready),
         };
         sleep(HEAD_START).await;
         if self.state().direct.proven.is_some() {
@@ -546,6 +570,9 @@ impl Socket {
         let credential = match ask().await {
             Ok(credential) => credential,
             Err(reason) => return progress.relayed_failed(reason),
+        };
+        let Ok(server) = super::transport::turn_server(stun).await else {
+            return progress.relayed_failed("dns");
         };
         let Ok(local) = self.udp.local_addr() else {
             return;
@@ -705,5 +732,49 @@ impl AsyncUdpSocket for Socket {
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
         self.udp.local_addr()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    async fn socket() -> (UdpSocket, SocketAddrV4) {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let SocketAddr::V4(address) = socket.local_addr().unwrap() else {
+            unreachable!()
+        };
+        (socket, address)
+    }
+
+    /// Neither end's own checks may find a path again whose peer has another port than it offered.
+    #[tokio::test]
+    async fn a_check_on_a_quiet_direct_path_is_answered_with_one() {
+        let (udp, _) = socket().await;
+        let (peer, from) = socket().await;
+        let start = Instant::now();
+        let mut offered = from;
+        offered.set_port(from.port() ^ 1);
+        let mut state = State {
+            keys: Keys::new(true, &[1; 16], &[2; 16]),
+            peer: offered,
+            direct: Path::new(Some(offered), start),
+            relayed: Path::new(None, start),
+            turn: None,
+            replies: (start, 0),
+        };
+        state.direct.proven = Some((from, start));
+        udp.writable().await.unwrap();
+        let check = Keys::new(false, &[1; 16], &[2; 16]).check(PING, &[3; ID]);
+        let mut buf = [0; 100];
+        for (after, answers) in [(LIVE_EVERY, &[PONG][..]), (LIVE_FOR, &[PING, PONG])] {
+            state.check(&udp, &check, Way::Direct, from, start + after);
+            for answer in answers {
+                assert_eq!(peer.recv(&mut buf).await.unwrap(), CHECK);
+                assert_eq!(buf[0], *answer);
+            }
+        }
     }
 }

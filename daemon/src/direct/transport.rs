@@ -29,12 +29,27 @@ const NAME: &str = "direct.parallax.invalid";
 const ALPN: &[u8] = b"plxd-direct-v2";
 const MIN_MAPPED_PORT: u16 = 1024;
 
-/// Cloudflare's TURN server, which answers STUN too. Its second port gets through networks that
-/// only let UDP out to 443.
-const SERVER: &str = "turn.cloudflare.com";
+/// Cloudflare's servers: the first tells each session its address, and only a session with a
+/// credential goes to the second. Their second port gets through networks that only let UDP out to
+/// 443.
+const STUN: &str = "stun.cloudflare.com";
+const TURN: &str = "turn.cloudflare.com";
 const PORTS: [u16; 2] = [3478, 443];
 
 pub(super) type Direct = tokio::io::Join<quinn::RecvStream, quinn::SendStream>;
+
+/// What an open session needs for as long as it lasts. Its paths end with it.
+pub(super) struct Running {
+    connection: quinn::Connection,
+    _paths: AbortOnDropHandle<()>,
+}
+
+impl Running {
+    /// Grows while QUIC still sends the session's bytes, new or again.
+    pub(super) fn sent(&self) -> u64 {
+        self.connection.stats().frame_tx.stream
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -178,6 +193,22 @@ async fn binding(
     Err(io::ErrorKind::TimedOut.into())
 }
 
+async fn resolve(name: &str, port: u16) -> io::Result<SocketAddr> {
+    tokio::net::lookup_host((name, port))
+        .await?
+        .find(|s| matches!(s.ip(), std::net::IpAddr::V4(ip) if public(ip)))
+        .ok_or_else(|| io::ErrorKind::AddrNotAvailable.into())
+}
+
+/// The TURN server for a session whose address came from `stun`, on the port that got through. A
+/// test's own, on this computer, is both.
+pub(super) async fn turn_server(stun: SocketAddr) -> io::Result<SocketAddr> {
+    if stun.ip().is_loopback() {
+        return Ok(stun);
+    }
+    resolve(TURN, stun.port()).await
+}
+
 /// A socket, its address from outside, and the server that said so.
 async fn discover(
     lab: Option<Lab>,
@@ -193,10 +224,7 @@ async fn discover(
         return Ok((socket, address, lab.server));
     }
     progress.mark("dns");
-    let server = tokio::net::lookup_host((SERVER, PORTS[0]))
-        .await?
-        .find(|s| matches!(s.ip(), std::net::IpAddr::V4(ip) if public(ip)))
-        .ok_or(io::ErrorKind::AddrNotAvailable)?;
+    let server = resolve(STUN, PORTS[0]).await?;
     progress.mark("socket");
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
     let mut failed = io::ErrorKind::TimedOut.into();
@@ -282,22 +310,29 @@ fn endpoint(socket: Arc<paths::Socket>) -> io::Result<Endpoint> {
     Endpoint::new_with_abstract_socket(config, None, socket, runtime)
 }
 
+/// Even a chain signed by the advertised key must not replace the exact leaf, `expected`.
+fn identified(connection: &quinn::Connection, expected: CertificateDer<'static>) -> io::Result<()> {
+    let identity = connection
+        .peer_identity()
+        .and_then(|id| id.downcast::<Vec<CertificateDer<'static>>>().ok())
+        .ok_or(io::ErrorKind::PermissionDenied)?;
+    if identity.as_slice() != [expected] {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
 impl Attempt {
-    /// Opens the session to `peer` over whichever path answers first. The handle runs both paths
-    /// for as long as the session uses them.
+    /// Opens the session to `peer` over whichever path answers first.
     pub(super) async fn connect(
         self,
         peer: Offer,
         relayed: Relayed,
-    ) -> io::Result<(Direct, AbortOnDropHandle<()>)> {
+    ) -> io::Result<(Direct, Running)> {
         timeout(Duration::from_secs(12), self.open(peer, relayed)).await?
     }
 
-    async fn open(
-        self,
-        peer: Offer,
-        relayed: Relayed,
-    ) -> io::Result<(Direct, AbortOnDropHandle<()>)> {
+    async fn open(self, peer: Offer, relayed: Relayed) -> io::Result<(Direct, Running)> {
         let progress = self.progress;
         progress.mark("offer");
         let address = candidate(peer.address)?;
@@ -318,7 +353,7 @@ impl Attempt {
         };
         let join = match relayed {
             Relayed::Host(ask, ready) => Join::Allocate {
-                server: self.server,
+                stun: self.server,
                 ask,
                 ready,
             },
@@ -330,7 +365,7 @@ impl Attempt {
             connected,
             driver,
         } = paths::start(self.socket, keys, address, why, join, Arc::clone(&progress));
-        let driver = AbortOnDropHandle::new(tokio::spawn(driver));
+        let paths = AbortOnDropHandle::new(tokio::spawn(driver));
         way.wait_for(Option::is_some)
             .await
             .map_err(io::Error::other)?;
@@ -379,15 +414,8 @@ impl Attempt {
                 .await?
         };
 
-        // Even a chain signed by the advertised key must not replace the exact leaf.
         progress.mark("quic_identity");
-        let identity = connection
-            .peer_identity()
-            .and_then(|id| id.downcast::<Vec<CertificateDer<'static>>>().ok())
-            .ok_or(io::ErrorKind::PermissionDenied)?;
-        if identity.as_slice() != [expected] {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
+        identified(&connection, expected)?;
         progress.mark("quic_confirmation");
         let (send, recv) = if host {
             connection.accept_bi().await?
@@ -401,8 +429,12 @@ impl Attempt {
         if direct.read_u8().await? != 1 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let _ = connected.send(connection);
-        Ok((direct, driver))
+        let _ = connected.send(connection.clone());
+        let running = Running {
+            connection,
+            _paths: paths,
+        };
+        Ok((direct, running))
     }
 }
 
@@ -413,8 +445,10 @@ mod tests {
     use crate::direct::{Carried, Credential, Link, Path, Role, Route, WsRole};
     use futures_util::{SinkExt as _, StreamExt as _};
     use std::cell::Cell;
+    use std::collections::VecDeque;
     use std::ops::Range;
     use tokio::sync::watch;
+    use tokio::time::{Instant, sleep, sleep_until};
     use tokio_tungstenite::{WebSocketStream, tungstenite::Message as Frame};
 
     const LOW: Range<u16> = 9_000..paths::MIN_PROBE_PORT;
@@ -505,7 +539,7 @@ mod tests {
         })
     }
 
-    type Opened = (Direct, AbortOnDropHandle<()>);
+    type Opened = (Direct, Running);
 
     /// Connects both ends, with the relayed address passed from the host to the client.
     async fn exchange(
@@ -630,24 +664,36 @@ mod tests {
         }
     }
 
+    const FAST: u32 = u32::MAX;
+
     /// Each device sends to the other NAT's public socket. Forwards from the sender's public
-    /// socket, but drops inbound packets until the recipient sent one out, and all of them while
-    /// `cut`.
-    async fn forward(outside: &[UdpSocket; 2], inside: [SocketAddr; 2], cut: &Cell<bool>) {
+    /// socket, but drops inbound packets until the recipient sent one out. Passes `rate` bytes a
+    /// second, with a queue of 150 ms, and nothing at 0.
+    async fn forward(outside: &[UdpSocket; 2], inside: [SocketAddr; 2], rate: &Cell<u32>) {
         let mut open = [false; 2];
         let mut buffers = [vec![0; 65536], vec![0; 65536]];
         let [a, b] = &mut buffers;
+        let mut queue = VecDeque::<(Instant, usize, Vec<u8>)>::new();
+        let mut free = Instant::now();
         loop {
+            let next = queue.front().map_or(free, |(at, ..)| *at);
             let (to, (n, source)) = tokio::select! {
                 result = outside[0].recv_from(a) => (0, result.unwrap()),
                 result = outside[1].recv_from(b) => (1, result.unwrap()),
+                () = sleep_until(next), if !queue.is_empty() => {
+                    let (_, to, packet) = queue.pop_front().unwrap();
+                    outside[1 - to].send_to(&packet, inside[to]).await.unwrap();
+                    continue;
+                }
             };
             let from = 1 - to;
             assert_eq!(source, inside[from]);
             open[from] = true;
-            if open[to] && !cut.get() {
+            let now = Instant::now();
+            if open[to] && rate.get() > 0 && free < now + Duration::from_millis(150) {
                 let bytes = if to == 0 { &a[..n] } else { &b[..n] };
-                outside[from].send_to(bytes, inside[to]).await.unwrap();
+                free = free.max(now) + Duration::from_secs(n as u64) / rate.get();
+                queue.push_back((free, to, bytes.to_vec()));
             }
         }
     }
@@ -686,15 +732,110 @@ mod tests {
     async fn punches_two_nat_filters_then_recovers_a_heartbeat_when_the_path_is_lost() {
         let silent = bound(HIGH).await.local_addr().unwrap();
         let (outside, inside, [host, client]) = behind_nats(silent, [HIGH, HIGH]).await;
-        let cut = Cell::new(false);
+        let rate = Cell::new(FAST);
         tokio::select! {
-            () = forward(&outside, inside, &cut) => unreachable!(),
+            () = forward(&outside, inside, &rate) => unreachable!(),
             () = async {
                 let ends = exchange((host.0, host.1), (client.0, client.1), unavailable());
                 let (a, b) = ends.await.unwrap();
-                cut.set(true);
+                rate.set(0);
                 timeout(Duration::from_secs(10), heartbeat(a, b)).await.unwrap();
             } => {}
+        }
+    }
+
+    /// It takes longer than a full window may go without sending.
+    #[tokio::test]
+    async fn a_large_message_gets_the_time_a_slow_route_needs() {
+        let silent = bound(HIGH).await.local_addr().unwrap();
+        let (outside, inside, [host, client]) = behind_nats(silent, [HIGH, HIGH]).await;
+        let rate = Cell::new(FAST);
+        let session = async {
+            let ends = exchange((host.0, host.1), (client.0, client.1), unavailable());
+            let (a, b) = ends.await.unwrap();
+            let (mut host, mut client) = linked(a, b).await;
+            rate.set(200_000);
+            let large = Frame::text("x".repeat(1024 * 1024));
+            // Waits for the first to be acknowledged.
+            let next = Frame::text("next");
+            let sending = async {
+                client.send(large.clone()).await.unwrap();
+                client.send(next.clone()).await.unwrap();
+            };
+            let reading = async {
+                let message = host.next().await.unwrap().unwrap();
+                assert!(message == large, "another message");
+                assert_eq!(host.next().await.unwrap().unwrap(), next);
+            };
+            tokio::join!(sending, reading);
+            assert!(matches!(client.path, Path::Direct(..)));
+            assert!(matches!(host.path, Path::Direct(..)));
+        };
+        tokio::select! {
+            () = forward(&outside, inside, &rate) => unreachable!(),
+            done = timeout(Duration::from_secs(20), session) => done.unwrap(),
+        }
+    }
+
+    /// The client's packets leave from either of two public addresses, or both, as when its network
+    /// changes. The host stays with the first while that answers, follows to the second when it
+    /// doesn't, and goes back to the first, the one it was offered.
+    #[tokio::test]
+    async fn the_direct_path_follows_a_peer_whose_address_changes() {
+        let silent = bound(HIGH).await.local_addr().unwrap();
+        let (outside, inside, [host, client]) = behind_nats(silent, [HIGH, HIGH]).await;
+        let [host_outside, first] = &outside;
+        let second = bound(HIGH).await;
+        let open = Cell::new([true, false]);
+        let by_second = Cell::new(0);
+        let network = async {
+            let mut buffers = [[0; 2048]; 3];
+            let [a, b, c] = &mut buffers;
+            loop {
+                let (way, bytes) = tokio::select! {
+                    n = host_outside.recv(a) => {
+                        let bytes = &a[..n.unwrap()];
+                        for (way, address) in [first, &second].into_iter().enumerate() {
+                            if open.get()[way] {
+                                address.send_to(bytes, inside[0]).await.unwrap();
+                            }
+                        }
+                        continue;
+                    }
+                    n = first.recv(b) => (0, &b[..n.unwrap()]),
+                    n = second.recv(c) => (1, &c[..n.unwrap()]),
+                };
+                // QUIC's, not a check.
+                if way == 1 && bytes[0] & 0x40 != 0 {
+                    by_second.set(by_second.get() + 1);
+                }
+                if open.get()[way] {
+                    host_outside.send_to(bytes, inside[1]).await.unwrap();
+                }
+            }
+        };
+        let session = async {
+            let ends = exchange((host.0, host.1), (client.0, client.1), unavailable());
+            let (mut a, mut b) = ends.await.unwrap();
+            open.set([true, true]);
+            sleep(Duration::from_secs(3)).await;
+            echo(&mut a.0, &mut b.0).await;
+            assert_eq!(by_second.get(), 0);
+
+            open.set([false, true]);
+            // QUIC would give up after 5 s, and this with it.
+            echo(&mut a.0, &mut b.0).await;
+            assert!(by_second.get() > 0);
+
+            open.set([true, true]);
+            sleep(Duration::from_secs(2)).await;
+            by_second.set(0);
+            echo(&mut a.0, &mut b.0).await;
+            assert_eq!(by_second.get(), 0);
+        };
+        tokio::select! {
+            () = network => unreachable!(),
+            () = session => {}
         }
     }
 
@@ -706,7 +847,7 @@ mod tests {
         let server = TurnServer::start((Ipv4Addr::LOCALHOST, 0).into()).await;
         let (outside, inside, ends) = behind_nats(server.address, [HIGH, HIGH]).await;
         let [mut host, mut client] = ends;
-        let cut = Cell::new(true);
+        let rate = Cell::new(0);
         let session = async {
             for end in [&host, &client] {
                 end.0.progress.switched(true);
@@ -725,7 +866,7 @@ mod tests {
             echo(&mut a.0, &mut b.0).await;
             assert!(server.relayed() > before);
 
-            cut.set(false);
+            rate.set(FAST);
             for carried in [&mut host.2, &mut client.2] {
                 assert_eq!(becomes(carried, Route::Direct).await.why, None);
             }
@@ -736,7 +877,7 @@ mod tests {
                 "only the idle path's checks"
             );
 
-            cut.set(true);
+            rate.set(0);
             echo(&mut a.0, &mut b.0).await;
             for carried in [&mut host.2, &mut client.2] {
                 becomes(carried, Route::Udp).await;
@@ -744,7 +885,7 @@ mod tests {
         };
         let session = timeout(Duration::from_secs(40), session);
         tokio::select! {
-            () = forward(&outside, inside, &cut) => unreachable!(),
+            () = forward(&outside, inside, &rate) => unreachable!(),
             done = session => done.unwrap(),
         }
     }
@@ -768,13 +909,17 @@ mod tests {
         timeout(Duration::from_secs(5), direct).await.unwrap();
     }
 
-    async fn heartbeat(a: Opened, b: Opened) {
+    /// The host's and the client's end of a session that switched to QUIC.
+    async fn linked(
+        a: Opened,
+        b: Opened,
+    ) -> (Link<tokio::io::DuplexStream>, Link<tokio::io::DuplexStream>) {
         let (left, right) = tokio::io::duplex(4096);
-        let link = async |relay, (direct, paths): Opened, side, role| {
+        let link = async |relay, (direct, running): Opened, side, role| {
             let relay = WebSocketStream::from_raw_socket(relay, side, None).await;
             let mut link = Link::new(relay, role, None);
             let ws = WebSocketStream::from_raw_socket(direct, side, None).await;
-            link.path = Path::Direct(Box::new(ws), paths);
+            link.path = Path::Direct(Box::new(ws), running);
             link.switched = true;
             link
         };
@@ -784,8 +929,12 @@ mod tests {
             on_direct: Arc::default(),
         };
         let client = Role::Client(watch::Sender::default());
-        let mut host = link(left, a, WsRole::Server, host).await;
-        let mut client = link(right, b, WsRole::Client, client).await;
+        let host = link(left, a, WsRole::Server, host).await;
+        (host, link(right, b, WsRole::Client, client).await)
+    }
+
+    async fn heartbeat(a: Opened, b: Opened) {
+        let (mut host, mut client) = linked(a, b).await;
         let request = Frame::text("host/health");
         client.send(request.clone()).await.unwrap();
         assert_eq!(client.flight.sent, 1);

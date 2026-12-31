@@ -49,6 +49,8 @@ impl Relay {
     /// The requests the control socket has yet to send.
     pub(super) fn turn_requests(&self) -> Vec<String> {
         let mut turns = self.turns();
+        // Those whose session ended before its answer came.
+        turns.retain(|_, (_, answer)| !answer.is_closed());
         let unsent = turns.iter_mut().filter(|(_, (sent, _))| !sent);
         unsent
             .map(|(stream, (sent, _))| {

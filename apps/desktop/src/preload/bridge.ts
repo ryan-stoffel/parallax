@@ -858,14 +858,14 @@ export function iconFor(hostName: string): DeviceIcon {
   return "laptop";
 }
 
+/** `udp` is through Cloudflare's UDP servers, `direct` from computer to computer. */
+export type Carried = "udp" | "direct";
+
 /**
  * A computer Parallax Connect reaches: one on the signed-in account (0091), by host id
  * `account:<relay id>`, or one on the tailnet with `plxd dial <ip>` (0056), by `tailnet:<node id>`.
  * Its name and icon are its plxd's, else what its host name suggests.
  */
-/** `udp` is through Cloudflare's UDP servers, `direct` from computer to computer. */
-export type Carried = "udp" | "direct";
-
 export type DeviceHost = {
   id: string;
   name: string;
