@@ -24,6 +24,7 @@ import {
   type TerminalOutputParams,
 } from "../protocol/generated/protocol";
 import type {
+  Carried,
   ConnectionError,
   ConnectionState,
   DeviceStreamMessage,
@@ -195,6 +196,8 @@ export type ConnectionOptions = {
   account?: string;
   /** Hears the route `plxd dial` says it connected over, before the handshake (0091). */
   onRoute?: (route: string) => void;
+  /** Hears each time the messages of a `relay:` route start going another way, nothing for the relay (0118). */
+  onCarried?: (carried: Carried | undefined) => void;
   /** The app's version, sent in `initialize`. */
   clientVersion: string;
   onState: (state: ConnectionState) => void;
@@ -654,6 +657,7 @@ export class Connection {
 
     let stderr = ""; // This run's, capped, so an earlier run's line is never reported.
     let routeHeard = false;
+    let carried: string | undefined;
     child.stdin.on("error", ignore); // EPIPE once attach exits; "close" reports that.
     child.stderr.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString("utf8")).slice(-4000);
@@ -666,6 +670,14 @@ export class Connection {
         routeHeard = true;
         if (this.options.device === undefined) this.log.route = routeKind(route);
         this.options.onRoute?.(route);
+      }
+      // `plxd dial: carried over <way>[ (<why not direct>)]`, each time that changes.
+      const ways = stderr.matchAll(/^plxd dial: carried over (relay|udp|direct)\b.*\n/gm);
+      const way = [...ways].at(-1)?.[1] as Carried | "relay" | undefined;
+      if (way && way !== carried && child === this.child) {
+        carried = way;
+        this.log.route = way;
+        this.options.onCarried?.(way === "relay" ? undefined : way);
       }
     });
     child.stdout.on("data", (chunk: Buffer) => {

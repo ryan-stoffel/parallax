@@ -30,6 +30,7 @@ import {
   iconFor,
   olderVersion,
   type AccountAccess,
+  type Carried,
   type ConnectionError,
   type ConnectionState,
   type ConnectNotice,
@@ -147,6 +148,7 @@ export function computerStatus(c: {
   access?: AccountAccess;
   /** The known route of a paired or account computer. */
   route?: string;
+  carried?: Carried;
   /** An SSH host's destination. */
   destination?: string;
   fix?: "install" | "update";
@@ -179,7 +181,7 @@ export function computerStatus(c: {
         ? c.route && routeKind(c.route)
         : c.kind === "tailnet"
           ? "Tailscale"
-          : c.route && reachOf(c.route);
+          : c.route && reachOf(c.route, c.carried);
   const label = c.state ? statusLabel(c.state) : t("Connecting…");
   const text =
     how && (connected || c.kind === "ssh" || c.kind === "lan") ? `${label} · ${how}` : label;
@@ -778,6 +780,7 @@ function DeviceCard({
     state,
     ...(access && { access }),
     ...(device.route !== undefined && { route: device.route }),
+    ...(device.carried && { carried: device.carried }),
     tailnetOnly,
   });
 

@@ -1,6 +1,6 @@
 import { t } from "i18next";
 
-import type { DeviceIcon, KeyStanding, Outage } from "../preload/bridge";
+import type { Carried, DeviceIcon, KeyStanding, Outage } from "../preload/bridge";
 import type {
   AccessState,
   RelayHost,
@@ -274,6 +274,8 @@ export const BENCH_MS = 5 * 60_000;
 export class Routes {
   /** The route the current attempt went over, from `plxd dial`'s stderr. */
   route?: string;
+  /** The faster way that attempt's messages go now, also from there. */
+  carried?: Carried;
   private connected = false;
   /** The route a re-check found answering, until the connection it moved to comes up. */
   private probed?: string;
@@ -356,6 +358,7 @@ export class Routes {
     }
     this.connected = false;
     this.route = undefined;
+    this.carried = undefined;
     this.stop();
   }
 

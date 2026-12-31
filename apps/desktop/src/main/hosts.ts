@@ -1017,7 +1017,7 @@ function addConnection(
   command: () => string[] | undefined,
   options: Pick<
     ConnectionOptions,
-    "destination" | "device" | "lan" | "account" | "onRoute" | "env" | "rest"
+    "destination" | "device" | "lan" | "account" | "onRoute" | "onCarried" | "env" | "rest"
   > = {},
 ) {
   const { destination } = options;
@@ -1607,6 +1607,7 @@ function deviceHosts(): DeviceHost[] {
         addedRoutes: a.addedRoutes ?? [],
         ...((a.routeOrder?.length || a.hiddenRoutes?.length) && { routesChanged: true }),
         route: accountRoutes.get(accountId(a.hostId))?.route,
+        carried: accountRoutes.get(accountId(a.hostId))?.carried,
         ...(allowedAlone.has(a.hostId) && { addedWithAllow: true }),
         ...(access && { access }),
       };
@@ -2112,6 +2113,10 @@ function addAccountConnection(saved: SavedAccount): void {
       onRoute: (route) => {
         if (route !== routes.route) localhostMoved(id);
         routes.route = route;
+        broadcast("parallax:devices", deviceHosts());
+      },
+      onCarried: (carried) => {
+        routes.carried = carried;
         broadcast("parallax:devices", deviceHosts());
       },
     },

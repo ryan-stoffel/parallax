@@ -863,6 +863,9 @@ export function iconFor(hostName: string): DeviceIcon {
  * `account:<relay id>`, or one on the tailnet with `plxd dial <ip>` (0056), by `tailnet:<node id>`.
  * Its name and icon are its plxd's, else what its host name suggests.
  */
+/** `udp` is through Cloudflare's UDP servers, `direct` from computer to computer. */
+export type Carried = "udp" | "direct";
+
 export type DeviceHost = {
   id: string;
   name: string;
@@ -887,6 +890,8 @@ export type DeviceHost = {
   routesChanged?: true;
   /** The route its connection last went over. */
   route?: string;
+  /** The faster way its messages go now, when they left the relay of a `relay:` route (0118). */
+  carried?: Carried;
   /** Added with Allow alone, so agent work doesn't trust it (PLX-1402). */
   addedWithAllow?: true;
 };
