@@ -7,6 +7,7 @@ use parallax_protocol::ImageMediaType;
 use serde_json::{Value, json};
 
 use super::pixels::pixels;
+use super::text::Marks;
 use crate::images;
 
 /// The most files one message carries, and the most bytes they add up to.
@@ -51,7 +52,7 @@ pub(super) fn limits() -> Value {
 
 /// `name` as plxd keeps it, or `None` when its extension isn't one plxd takes. Only the part after
 /// the last `/` or `\` counts, and of that only letters, digits, spaces, and `-_.()`: no path, no
-/// line break, and nothing invisible.
+/// line break, and nothing invisible. A letter keeps the marks a message's would ([`Marks`]).
 pub(super) fn safe_name(name: &str) -> Option<String> {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let (stem, ext) = name.rsplit_once('.')?;
@@ -59,8 +60,10 @@ pub(super) fn safe_name(name: &str) -> Option<String> {
     if !takes(&ext) {
         return None;
     }
+    let mut marks = Marks::default();
     let stem: String = stem
         .chars()
+        .filter(|c| marks.keep(*c))
         .map(|c| {
             // Hangul's fillers are letters that show nothing.
             let blank = matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}');
@@ -191,6 +194,8 @@ mod tests {
         ] {
             assert_eq!(safe_name(given).as_deref(), kept, "{given:?}");
         }
+        let marked = format!("Notes{}.txt", "\u{364}".repeat(24));
+        assert_eq!(safe_name(&marked).unwrap(), "Notes\u{364}.txt");
         let long = safe_name(&format!("{}.txt", "é".repeat(400))).unwrap();
         assert!(long.len() <= 104, "{}", long.len());
     }
