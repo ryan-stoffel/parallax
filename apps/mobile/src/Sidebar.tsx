@@ -196,11 +196,24 @@ function OrchestratorRow({ entry }: { entry: ProjectEntry }) {
   const providers = [...new Set([own, ...children.map((child) => child.run)].flatMap((run) => run?.backend ?? []))].slice(0, 3);
   const pile = open ? [] : PILE[Math.min(children.length, 4)]!;
   // On white a fill shows sooner than on black.
-  const [rest, lit] = dark ? [0.14, 0.2] : [0.05, 0.1];
-  const face = (on: boolean) => mix(c.background, c.foreground, on ? lit : rest);
+  const [plain, lit] = dark ? [0.14, 0.2] : [0.05, 0.1];
+  const face = (on: boolean) => mix(c.background, c.foreground, on ? lit : plain);
   const toggle = () => setOpen(!open);
-  const press = () =>
-    orchestratorRun ? show({ name: "Thread", params: { hostId, runId: orchestratorRun } }) : ask(entry);
+  const taps = {
+    disabled: !orchestratorRun && !startable,
+    onPressIn: () => setPressed(true),
+    onPressOut: () => setPressed(false),
+    onPress: () =>
+      orchestratorRun ? show({ name: "Thread", params: { hostId, runId: orchestratorRun } }) : ask(entry),
+  };
+  // The parts of the card's button beside the count, whose own button can't sit inside it. A screen
+  // reader has the card's label already.
+  const rest = {
+    ...taps,
+    accessible: false,
+    accessibilityElementsHidden: true,
+    importantForAccessibility: "no-hide-descendants",
+  } as const;
   return (
     <View style={styles.stack}>
       <View style={{ paddingBottom: pile.at(-1) ?? 0 }}>
@@ -223,10 +236,7 @@ function OrchestratorRow({ entry }: { entry: ProjectEntry }) {
                 : t("{{name}}, on {{computer}}", { name: orchestrator.name, computer: computer.machine.name })
             }
             accessibilityState={{ selected }}
-            disabled={!orchestratorRun && !startable}
-            onPressIn={() => setPressed(true)}
-            onPressOut={() => setPressed(false)}
-            onPress={press}
+            {...taps}
             style={styles.face}
           >
             <View style={styles.line}>
@@ -247,18 +257,7 @@ function OrchestratorRow({ entry }: { entry: ProjectEntry }) {
             </T>
           </Pressable>
           <View style={[styles.line, styles.foot]}>
-            {/* The rest of the card's button, which the count's own can't sit inside. */}
-            <Pressable
-              accessible={false}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              hitSlop={{ top: 5, bottom: 11, left: 13 }}
-              disabled={!orchestratorRun && !startable}
-              onPressIn={() => setPressed(true)}
-              onPressOut={() => setPressed(false)}
-              onPress={press}
-              style={[styles.line, { flex: 1 }]}
-            >
+            <Pressable {...rest} hitSlop={{ top: 5, bottom: 11, left: 13 }} style={[styles.line, { flex: 1, minWidth: 15 }]}>
               <DeviceIcon name={computer.machine.name} size={15} color={c.mutedForeground} />
               <T muted numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
                 {computer.machine.name}
@@ -271,21 +270,33 @@ function OrchestratorRow({ entry }: { entry: ProjectEntry }) {
                 accessibilityState={{ expanded: open }}
                 hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
                 onPress={toggle}
-                style={({ pressed: down }) => [styles.line, { gap: 3 }, down && { opacity: 0.6 }]}
+                style={({ pressed: down }) => [styles.line, { gap: 3, flexShrink: 1 }, down && { opacity: 0.6 }]}
               >
-                <T muted style={styles.small}>
+                <T muted numberOfLines={1} style={{ ...styles.small, flexShrink: 1 }}>
                   {agentsLine(children)}
                 </T>
                 <Icon icon={open ? ChevronDown : ChevronRight} size={14} color={c.faintForeground} />
               </Pressable>
             )}
-            {providers.map((kind) => (
-              <ProviderLogo key={kind} kind={kind} size={15} color={c.mutedForeground} />
-            ))}
+            {providers.length > 0 && (
+              <Pressable {...rest} hitSlop={{ top: 5, bottom: 11, right: 13 }} style={styles.line}>
+                {providers.map((kind) => (
+                  <ProviderLogo key={kind} kind={kind} size={15} color={c.mutedForeground} />
+                ))}
+              </Pressable>
+            )}
           </View>
         </Card>
         {/* The count above says the same to a screen reader. */}
-        {pile.length > 0 && <Pressable accessible={false} onPress={toggle} style={[styles.pile, { height: pile.at(-1) }]} />}
+        {pile.length > 0 && (
+          <Pressable
+            accessible={false}
+            importantForAccessibility="no"
+            hitSlop={{ bottom: 10 }}
+            onPress={toggle}
+            style={[styles.pile, { height: pile.at(-1) }]}
+          />
+        )}
       </View>
       {open &&
         children.map(({ run, title, attention: status }) => {
@@ -376,8 +387,8 @@ const mirrored = { transform: [{ scaleX: -1 }] };
 /**
  * A row a swipe slides open on an action, as iOS Mail's are: a short swipe shows the action to
  * tap, and a full one, past a haptic tick, does it when let go. The action is at the row's end,
- * for a swipe left, or with `start`, at its start, for a swipe right. The sidebar open, the
- * drawer's own swipe only takes the main view's strip (App.tsx), so the two never compete.
+ * for a swipe left, or with `start`, at its start, for a swipe right. The sidebar open, its own
+ * swipe is off (App.tsx), so the two never compete.
  *
  * Both rest at offset 0: a swipe right's scroll view is mirrored, and its contents mirrored back,
  * as a horizontal FlatList's `inverted` is. A resting offset past 0, set with `contentOffset`,

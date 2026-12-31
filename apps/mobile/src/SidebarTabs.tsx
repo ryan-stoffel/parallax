@@ -1,7 +1,8 @@
 // The sidebar, as T3 Code's home: a page for each tab over a glass tab bar. Threads (Sidebar.tsx) is
 // the thread list. Pull requests, Projects, Usage, and Settings are the first pages of their sheets
 // (App.tsx), shown here in place. What one opens rises as its sheet, so closing that returns here.
-// On a phone it's a drawer that stays mounted, and in a wide window a column beside the main view.
+// On a phone it's a screen of its own that stays mounted, and in a wide window a column beside the main
+// view.
 import { NavigationContext, useNavigation } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { t } from "i18next";
@@ -84,7 +85,7 @@ function TabPage({
         {action ?? right?.()}
       </View>
       {/* The tab bar, not the page, keeps clear of the home indicator. */}
-      <SafeAreaInsetsContext value={{ ...insets, top: 0, bottom: 0 }}>
+      <SafeAreaInsetsContext value={{ ...insets, top: 0, bottom: 0, right: 0 }}>
         <View style={{ flex: 1 }}>{children(navigation)}</View>
       </SafeAreaInsetsContext>
     </NavigationContext>
@@ -95,9 +96,10 @@ export function Sidebar() {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const openIn = useOpenIn();
+  const { wide } = useContext(SidebarControl);
   const [tab, setTab] = useState<Tab>("Threads");
   return (
-    <View style={{ flex: 1, backgroundColor: c.background }}>
+    <View style={{ flex: 1, backgroundColor: c.background, paddingRight: wide ? 0 : insets.right }}>
       {/* The threads stay mounted, so their place, filters, and drawers keep. */}
       <View style={{ flex: 1, display: tab === "Threads" ? "flex" : "none" }}>
         <ThreadList />

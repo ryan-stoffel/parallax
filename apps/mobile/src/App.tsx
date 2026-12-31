@@ -1,7 +1,7 @@
 // The app: sign in, then onboarding until a computer is found, then the shell Claude's app has.
 // The main view is always one thread, or a new thread's page, with no back stack of threads. A
-// swipe right anywhere on it, or its header's sidebar button, slides the sidebar (SidebarTabs.tsx)
-// in from the left, pushing the main view along; a wide window keeps the sidebar beside it. Search,
+// swipe right anywhere on it, or its header's sidebar button, goes to the sidebar (SidebarTabs.tsx),
+// a screen of its own on a phone, and a wide window keeps the sidebar beside it. Search,
 // Settings, the pull requests, and the Projects rise as sheets up to just below the notch that drag
 // away. Settings, the pull requests, and the Projects each hold their own stack, so what they open
 // changes the sheet's content in place, with a back chevron.
@@ -21,11 +21,10 @@ import * as Haptics from "expo-haptics";
 import i18next, { t } from "i18next";
 import { ChevronLeft, Info, X } from "lucide-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
-import { AppState, Linking, StatusBar, StyleSheet, useColorScheme, useWindowDimensions } from "react-native";
-import { Drawer, useDrawerProgress } from "react-native-drawer-layout";
+import { AppState, BackHandler, Linking, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
+import { Drawer } from "react-native-drawer-layout";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { newGuestMessages } from "../../desktop/src/renderer/guestLinks";
 import { AccountProvider, SignIn, useAccount } from "./Account";
@@ -313,15 +312,15 @@ const linking: LinkingOptions<Screens> = {
 };
 
 /**
- * The sidebar around the main stack. A swipe right anywhere on the main view opens it, and a
- * swipe left or a tap on the main view closes it, while the main view is at its root; a screen
- * pushed over it swipes back instead. A new main view closes it. In a wide window it's a column
- * that stays.
+ * The sidebar around the main stack. It fills the screen: a swipe right anywhere on the main view, or
+ * Android's back, goes to it while the main view is at its root, where a screen pushed over it goes
+ * back instead. Choosing what the main view shows leaves it. In a wide window it's a column that stays.
  */
 function Shell({ children }: { children: React.ReactNode }) {
   const c = useColors();
   const scheme = useColorScheme();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const opened = useRef(false);
   const [depth, setDepth] = useState(0);
@@ -356,9 +355,27 @@ function Shell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const backs = !wide && !open && depth === 0;
+  useEffect(() => {
+    if (!backs) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      toggle(true);
+      return true;
+    });
+    return () => sub.remove();
+  }, [backs]);
+
   return (
     <SidebarControl
-      value={{ open: () => toggle(true), close: () => toggle(false), shown: open || wide, wide, width: drawerWidth, runId }}
+      value={{
+        open: () => toggle(true),
+        close: () => toggle(false),
+        shown: open || wide,
+        wide,
+        // A folded iPhone Duo's clock is down its right edge.
+        width: drawerWidth - (wide ? 0 : insets.right),
+        runId,
+      }}
     >
       <StatusBar barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
       <Drawer
@@ -367,53 +384,22 @@ function Shell({ children }: { children: React.ReactNode }) {
         onClose={() => toggle(false)}
         drawerType={wide ? "permanent" : "slide"}
         drawerStyle={{ width: drawerWidth, backgroundColor: c.background }}
-        // The dim is the main view's own (`Rounded`), so it rounds with it; the overlay only closes.
         overlayStyle={{ backgroundColor: "transparent" }}
         style={{ backgroundColor: c.background }}
         overlayAccessibilityLabel={t("Close sidebar")}
-        swipeEnabled={depth === 0}
+        // Open, a swipe is its rows', to archive.
+        swipeEnabled={depth === 0 && !open}
         swipeEdgeWidth={width}
-        // Closed, only a swipe right opens it, so a swipe left still scrolls what's under it. Open,
-        // only the main view's strip closes it, so a thread's row can still swipe to archive.
-        configureGestureHandler={(pan) =>
-          open
-            ? pan.activeOffsetX(-5).failOffsetX(5).hitSlop({ right: 0, width: width - drawerWidth })
-            : pan.activeOffsetX(5).failOffsetX(-5)
-        }
+        // Only a swipe right opens it, so a swipe left still scrolls what's under it.
+        configureGestureHandler={(pan) => pan.activeOffsetX(5).failOffsetX(-5)}
         renderDrawerContent={() => <Sidebar />}
       >
         {/* One tree in both, so folding an iPhone Duo keeps the main view as it was. */}
-        <Rounded wide={wide} dim={scheme === "dark" ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 12, 40, 0.18)"}>
+        <View style={[{ flex: 1 }, wide && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border }]}>
           {children}
-        </Rounded>
+        </View>
       </Drawer>
     </SidebarControl>
-  );
-}
-
-/** The main view's corners, slid aside. */
-const ROUND = 48;
-
-/**
- * The main view, whose corners round as the sidebar slides it aside, as the screen's own are, and
- * which dims as it goes. Beside a `wide` window's sidebar it does neither, and a line parts them.
- */
-function Rounded({ wide, dim, children }: { wide: boolean; dim: string; children: React.ReactNode }) {
-  const c = useColors();
-  const progress = useDrawerProgress();
-  const round = useAnimatedStyle(() => ({ borderRadius: wide ? 0 : interpolate(progress.value, [0, 1], [0, ROUND]) }), [wide]);
-  const shade = useAnimatedStyle(() => ({ opacity: wide ? 0 : progress.value }), [wide]);
-  return (
-    <Animated.View
-      style={[
-        { flex: 1, overflow: "hidden", borderCurve: "continuous" },
-        wide && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border },
-        round,
-      ]}
-    >
-      {children}
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { backgroundColor: dim, borderColor: c.border }, shade]} />
-    </Animated.View>
   );
 }
 
@@ -655,8 +641,3 @@ export default function App() {
     </GestureHandlerRootView>
   );
 }
-
-const styles = StyleSheet.create({
-  // A hairline marks the main view's edge, since on dark it and the sidebar are both black.
-  shade: { borderWidth: StyleSheet.hairlineWidth, borderRadius: ROUND, borderCurve: "continuous" },
-});

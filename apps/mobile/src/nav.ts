@@ -87,7 +87,7 @@ export type Main =
   | { name: "StartThread"; params?: Screens["StartThread"] };
 
 /**
- * The sidebar (App.tsx): how to open and close it, whether it's on screen, its width, and whether
+ * The sidebar (App.tsx): how to open and close it, whether it's on screen, its rows' width, and whether
  * the window is `wide` enough that it always sits beside the main view. `runId` is the main view's
  * thread, when it shows one.
  */
@@ -105,11 +105,11 @@ const WIDE = 700;
 
 /**
  * The sidebar's place in a window `width` points wide: a column on an iPad and an unfolded iPhone
- * Duo, else a drawer over most of the screen. It goes by the window alone, since an iPad's can be
- * narrow and an iPhone Duo changes its own as it folds.
+ * Duo, else a screen of its own. It goes by the window alone, since an iPad's can be narrow and an
+ * iPhone Duo changes its own as it folds.
  */
 export const sidebarLayout = (width: number) =>
-  width >= WIDE ? { wide: true, width: 340 } : { wide: false, width: Math.min(Math.round(width * 0.85), 360) };
+  width >= WIDE ? { wide: true, width: 340 } : { wide: false, width };
 
 /**
  * Makes `route` the main view, with no back stack of threads, as Claude's app has none. The
