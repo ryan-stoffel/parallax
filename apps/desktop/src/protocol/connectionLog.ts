@@ -18,9 +18,9 @@
 // computer the desktop reaches with `plxd dial`.
 //
 // `client_attempt` is such a try that failed, with the `stage` it stopped at and the `reason`, when
-// they're known. A computer that's off fails every few seconds, so a try that stopped where the last
-// one did gets no line. One that failed once `plxd dial` had connected always does, since plxd's own
-// log (`daemon/src/attempt.rs`) says that one went well:
+// they're known. A computer that's off fails every few seconds, so a try gets no line when one since
+// the last connection stopped at the same place. One that failed once `plxd dial` had connected
+// always does, since plxd's own log (`daemon/src/attempt.rs`) says that one went well:
 //
 //   2026-11-04T19:26:00.123Z client_attempt host="mini" trace=0123456789abcdef stage=stream reason=offline exit=4
 //
@@ -100,8 +100,8 @@ export class ConnectionLog {
   private attempts = 0;
   private override?: DisconnectReason;
   private startId?: string;
-  /** Where the last failed try stopped, since the connection was last up. */
-  private stopped?: string;
+  /** Where failed tries stopped, since the connection was last up. */
+  private readonly stopped = new Set<string>();
 
   constructor(
     private readonly write: (line: string) => void,
@@ -134,7 +134,7 @@ export class ConnectionLog {
     };
     const { downSince, lastReason, startId: lastStartId } = this;
     this.startId = startId;
-    this.stopped = undefined;
+    this.stopped.clear();
     this.connectedAt = at;
     this.downSince = undefined;
     this.lastReason = undefined;
@@ -154,8 +154,8 @@ export class ConnectionLog {
   /** The try under way failed at `stop`, when that's known. `dialed` is once it had a route. */
   failed(stop: ConnectStop | undefined, dialed: boolean, fields: LogFields = {}): void {
     const where = `${stop?.stage}: ${stop?.reason}`;
-    if (where === this.stopped && !dialed) return;
-    this.stopped = where;
+    if (this.stopped.has(where) && !dialed) return;
+    this.stopped.add(where);
     const { host, trace } = this;
     this.write(logLine(this.now(), "client_attempt", { host, trace, ...stop, ...fields }));
   }

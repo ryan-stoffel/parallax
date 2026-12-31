@@ -69,7 +69,6 @@ test("a failed try gets a line when it stopped somewhere new, and always once it
     "client_attempt host=mini trace=a3 stage=stream reason=offline exit=4",
     "client_attempt host=mini trace=a5 stage=session reason=timeout exit=4",
     "client_attempt host=mini trace=a6 stage=session reason=timeout exit=4",
-    "client_attempt host=mini trace=a7 stage=stream reason=offline exit=4",
     "client_attempt host=mini trace=a8 stage=stream reason=offline exit=4",
   ]);
 });

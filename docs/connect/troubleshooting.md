@@ -342,5 +342,5 @@ grep 'relay link' ~/.parallax/logs/plxd.log
 | `could not listen for remote clients` in `plxd.log` | The listener couldn't bind port 7341. |
 | `client_disconnect host=<name> route=<route> reason=<reason>` in the app's log | A connection that was up went. `reason` is `transport_closed`, `liveness_timeout`, `better_route`, `route_removed`, `new_device_key`, `app_closed`, `protocol_error`, `not_found`, `incompatible_protocol`, `ssh_setup`, or `refused`. |
 | `client_connect host=<name> route=<route>` in the app's log | A connection came up. `down_ms` and `last_reason` say how long the last one was down and why. |
-| `client_attempt host=<name> trace=<id> stage=<part> reason=<reason>` in the app's log | A try that failed. One that stopped where the last one did gets no line. See [A failed try](#a-failed-try). |
+| `client_attempt host=<name> trace=<id> stage=<part> reason=<reason>` in the app's log | A try that failed. One that stopped where another did since the last connection gets no line. See [A failed try](#a-failed-try). |
 | `trace=<id>` in any of these | The try the line belongs to. |
