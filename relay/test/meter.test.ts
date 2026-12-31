@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
 import { DAILY_GB, MAX_HELD, MAX_LIVE, MONTHLY_GB, REUSE, STALE, TAIL, turnMeter, UNCOUNTED } from "../src/meter";
-import { MAX_ROWS, TURN_TTL } from "../src/turn";
+import { MAX_ROWS, TURN_TTL, turnCredential } from "../src/turn";
 import { testEnv } from "./helpers";
 import { cloudflare, metering, TURN_SECRETS } from "./turn-cloudflare";
 
@@ -347,6 +347,34 @@ describe("without the schedule", () => {
   });
 });
 
+describe("a call to Cloudflare", () => {
+  it.each(["answered", "refused"])("leaves nothing that keeps the meter loaded, once it's %s", async (how) => {
+    const meter = fresh();
+    await meter.check();
+    await meter.issue("a", "stream", []);
+    await tooLate(meter);
+    if (how === "refused") world.status = { usage: 500, issue: 500, revoke: 500 };
+    // Each of the three calls.
+    expect(await meter.issue("a", "stream", [])).toEqual(how === "answered" ? given : { error: "failed" });
+    await meter.check();
+    const asked = performance.now();
+    await meter.unload();
+    expect(performance.now() - asked).toBeLessThan(1_000);
+  }, 10_000);
+
+  it("ends at its time limit while its body is read too", async () => {
+    // Headers at once, and a body that never comes.
+    vi.stubGlobal("fetch", async (_: string, { signal }: RequestInit) => {
+      const start = (body: ReadableStreamDefaultController) =>
+        signal!.addEventListener("abort", () => body.error(signal!.reason));
+      return new Response(new ReadableStream({ start }), { status: 201 });
+    });
+    const logged = vi.spyOn(console, "log");
+    expect(await turnCredential({ ...testEnv, ...TURN_SECRETS }, "a")).toBeNull();
+    expect(logged).toHaveBeenCalledWith(JSON.stringify({ event: "turn_failed", error: "TimeoutError" }));
+  });
+});
+
 describe("a computer whose session is over", () => {
   const user = (n: number, ttl = TURN_TTL) => ({ username: `user-${n}`, credential: `secret-${n}`, ttl });
 
@@ -433,14 +461,13 @@ describe("a computer whose session is over", () => {
     await check;
   });
 
-  it("gets it after the meter was unloaded, which nothing holds up for more than 5 s", async () => {
+  it("gets it after the meter was unloaded", async () => {
     const meter = fresh();
     await meter.check();
     await meter.issue("a", "one", []);
-    // The time limits of its calls to Cloudflare run on after the answers.
     await meter.unload();
     expect(await meter.issue("a", "two", [])).toEqual(user(1));
-  }, 10_000);
+  });
 
   it("is what a password is stored for, and no log line has one", async () => {
     const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error")];

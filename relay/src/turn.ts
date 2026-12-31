@@ -28,13 +28,24 @@ export const turnReady = (env: Env) =>
  */
 export const turnOn = (env: Env, user: string) => turnReady(env) && listed(env.TURN_USERS, user);
 
+/**
+ * A call's `signal`, which ends it after `ms`, also while its body is read. With `using`, the timer
+ * goes once the caller is done, since a pending one, as `AbortSignal.timeout` leaves, keeps the meter
+ * loaded, and Cloudflare bills for that (PLX-2041).
+ */
+function timeLimit(ms: number) {
+  const call = new AbortController();
+  const timer = setTimeout(() => call.abort(new DOMException("no answer in time", "TimeoutError")), ms);
+  return { signal: call.signal, [Symbol.dispose]: () => clearTimeout(timer) };
+}
+
 /** A call to the TURN key's API, for its credentials. */
-const keyApi = (env: Env, path: string, timeout: number, body?: object) =>
+const keyApi = (env: Env, path: string, signal: AbortSignal, body?: object) =>
   fetch(`${env.TURN_API ?? "https://rtc.live.cloudflare.com"}/v1/turn/keys/${env.TURN_KEY_ID}/credentials/${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "content-type": "application/json" },
     body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(timeout),
+    signal,
   });
 
 /** An error's name alone: its message can hold the request's URL, which has the key's id. */
@@ -45,8 +56,9 @@ const named = (error: unknown) => (error instanceof Error ? error.name : typeof 
  * in Cloudflare's analytics, so it must be opaque. A failure logs Cloudflare's status alone.
  */
 export async function turnCredential(env: Env, account: string): Promise<TurnCredential | null> {
+  using limit = timeLimit(TIMEOUT.issue);
   try {
-    const response = await keyApi(env, "generate-ice-servers", TIMEOUT.issue, {
+    const response = await keyApi(env, "generate-ice-servers", limit.signal, {
       ttl: TURN_TTL,
       customIdentifier: account,
     });
@@ -69,8 +81,9 @@ export async function turnCredential(env: Env, account: string): Promise<TurnCre
 /** Has Cloudflare refuse a credential before its time. False when it didn't say it will. What the
  *  credential already carries goes on for a while (meter.ts). */
 export async function revokeTurn(env: Env, username: string): Promise<boolean> {
+  using limit = timeLimit(TIMEOUT.revoke);
   try {
-    const response = await keyApi(env, `${encodeURIComponent(username)}/revoke`, TIMEOUT.revoke);
+    const response = await keyApi(env, `${encodeURIComponent(username)}/revoke`, limit.signal);
     await response.body?.cancel();
     if (response.ok) return true;
     logEvent("turn_revoke_failed", { status: response.status });
@@ -111,11 +124,12 @@ export async function turnUsage(env: Env, from: string, today: string): Promise<
   const query =
     `{ viewer { accounts(filter: { accountTag: ${JSON.stringify(env.TURN_ACCOUNT_ID)} }) ` +
     `{ days: ${rows(from, "datetimeHour")} today: ${rows(today, "customIdentifier")} } } }`;
+  using limit = timeLimit(TIMEOUT.usage);
   const response = await fetch(`${env.TURN_API ?? "https://api.cloudflare.com"}/client/v4/graphql`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.TURN_USAGE_TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({ query }),
-    signal: AbortSignal.timeout(TIMEOUT.usage),
+    signal: limit.signal,
   });
   if (!response.ok) {
     await response.body?.cancel();
