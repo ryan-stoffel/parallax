@@ -29,7 +29,7 @@ On each computer you want to use this way:
 
 ## Open it in a browser
 
-1. On the computer, choose **Show link** beside **Browser link**. It shows a link and a QR code. They hold the computer's id and no secret.
+1. On the computer, choose **Show link** beside **Open in a browser from anywhere**. It shows a link and a QR code. They hold the computer's id and no secret.
 2. Open the link in the browser and choose **Sign in**. You sign in on your account's page and come back.
 3. The page shows a 6-digit code. A device that already uses the computer shows one too.
 4. If all six digits match, choose **Allow** on that device, and **All six digits match** in the browser.

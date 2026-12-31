@@ -26,7 +26,7 @@ Two more switches build on it:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Open in a browser** | Off | Serves the app to a paired web browser on your network. See [In a browser on your network](/docs/phone-and-browser/local-browser) |
+| **Open in a browser on this network** | Off | Serves the app to a paired web browser on your network. See [In a browser on your network](/docs/phone-and-browser/local-browser) |
 | **Agents can work here** | Off | Lets agents on your other computers run commands on this one, as you. See [Across computers](/docs/computers/across-computers#let-agents-work-on-another-computer) |
 
 ## Tailscale
@@ -46,7 +46,7 @@ This card on **Sharing & access** shows whether the computer is connected to Par
 | **Webhooks** | On | Lets a [schedule's webhook](/docs/automation) arrive through Parallax Connect |
 | **Show setup code** | | Shows the 6-digit code another device uses to add this computer |
 | **Parallax on the web** | Off | Lets the hosted browser client use this computer. See [Parallax on the web](/docs/phone-and-browser/web) |
-| **Browser link** | | Shows a link and QR code for the hosted browser client |
+| **Open in a browser from anywhere** | | Shows a link and QR code for the hosted browser client |
 
 The two settings that default to on do nothing until the computer is connected to the relay. Signing in connects it.
 

@@ -526,8 +526,8 @@ const SSH_SETTING: Record<string, string> = {
  * do, and copies a report with no secret in it. It runs only when asked, since each run counts
  * against the relay's streams a minute. Under it, the setup code another computer adds this one with,
  * and Parallax on the web (0108): this computer's `hostedClient` switch, with what the hosted
- * client's publisher could read, and Browser link, which shows the link and QR code a browser
- * takes this computer from, while that switch and Connect are both on.
+ * client's publisher could read, and Open in a browser from anywhere, which shows the link and QR
+ * code a browser takes this computer from, while that switch and Connect are both on.
  */
 export function ConnectCard({
   access,
@@ -773,11 +773,14 @@ export function ConnectCard({
           <AccessRow
             title={t("Open in a browser from anywhere")}
             description={
-              access.hosted
-                ? t(
-                    "Shows a link and a QR code that open this computer in a browser. They hold no secret: you allow the browser here before it gets in.",
-                  )
-                : t("Turn on Parallax on the web first.")
+              !access.hosted
+                ? t("Turn on Parallax on the web first.")
+                : relay
+                  ? t(
+                      "Shows a link and a QR code that open this computer in a browser. They hold no secret: you allow the browser here before it gets in.",
+                    )
+                  : // Its button is disabled until Connect is on, so the row says why.
+                    t("Needs Parallax Connect")
             }
           >
             <button
@@ -1330,8 +1333,14 @@ export function PairDialog({ onDone }: { onDone: () => void }) {
             {t("Add a computer on this network")}
           </h2>
           <p className="mt-1.5 text-body text-muted-foreground">
+            {/* Each name is as the other computer's Sharing & access shows it. */}
             {t(
-              "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.",
+              "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.",
+              {
+                setting: t("Network access"),
+                page: t("Sharing & access"),
+                button: t("Pair a device"),
+              },
             )}
           </p>
         </div>

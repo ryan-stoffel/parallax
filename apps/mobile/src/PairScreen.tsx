@@ -1,5 +1,6 @@
 // Pairing on the LAN (0065), for a computer not on the account: pick a computer showing a code on
-// this network, or type its address, then the code from its Settings > Connections > Pair a device.
+// this network, or type its address, then the code from Pair a device in its Settings > Sharing &
+// access.
 import { t } from "i18next";
 import { useEffect, useState } from "react";
 import {
@@ -10,6 +11,7 @@ import {
   View,
 } from "react-native";
 
+import { pairSteps } from "../../desktop/src/renderer/settings/pairSteps";
 import { discover } from "../modules/pinned-tls";
 import { pair, type Saved } from "./host";
 import { PHONE } from "./phone";
@@ -63,9 +65,7 @@ export function Pairing({
         {t("Pair with your computer")}
       </T>
       <T muted>
-        {t(
-          "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.",
-        )}
+        {pairSteps()}
       </T>
 
       <View style={styles.section}>

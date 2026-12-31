@@ -47,14 +47,14 @@ A computer is skipped if it's offline, doesn't have the repository, can't run th
 | **Publish agent activity** | Sends a thread's id and state to Parallax's relay, for notifications on your phone. Previews are encrypted. |
 | **Webhooks** | Lets webhooks reach your scheduled prompts through Parallax Connect |
 | **Parallax on the web** | Lets you use this computer in a browser at Parallax's site, and share a thread with a guest. See the warning below. |
-| **Browser link** | Shows a link and QR code for that. They hold no secret, and you still approve the browser here. |
-| **Open in a browser** | Lets a browser on your network use Parallax, once it's paired. Needs **Network access**. |
+| **Open in a browser from anywhere** | Shows a link and QR code for that. They hold no secret, and you still approve the browser here. |
+| **Open in a browser on this network** | Lets a browser on your network use Parallax, once it's paired. Needs **Network access**. |
 | **Agents can work here** | Lets agents on your other computers run commands on this one, as you. Needs Parallax Connect, and turns on pairing. |
 | **Tailscale** | Gives your own Tailscale devices full access without pairing |
 | **Devices with access** | Everything that's paired, with **Make read-only** and **Revoke**. **Pair a device** shows a code. |
 | **SSH** | Not a setting. It says how to add this computer from another one over SSH, and what to turn on first. |
 
 > [!WARNING]
-> **Parallax on the web** loads its code from Parallax's site each time. The app warns that whoever publishes that site could read every thread a browser opens. **Open in a browser** loads the code from your own computer instead. See [Parallax on the web](/docs/phone-and-browser/web).
+> **Parallax on the web** loads its code from Parallax's site each time. The app warns that whoever publishes that site could read every thread a browser opens. **Open in a browser on this network** loads the code from your own computer instead. See [Parallax on the web](/docs/phone-and-browser/web).
 
 A device that's made read-only can read threads but change nothing. How to approve and remove devices is in [Devices and approval](/docs/computers/devices), and using a phone or browser in [Phone and browser](/docs/phone-and-browser).

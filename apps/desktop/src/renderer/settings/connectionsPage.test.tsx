@@ -16,9 +16,12 @@ import type {
   RemoteSession,
   RemoteSessionsResult,
 } from "../../protocol/generated/protocol";
+import { ConnectRows } from "../Account";
 import { Boot } from "../hosted/Boot";
 import { Notifications } from "../notifications";
+import { browserSwitchOff } from "../webBridge";
 import { ConnectionSettings } from "./ConnectionSettings";
+import { pairSteps } from "./pairSteps";
 import { searchSettings } from "./search";
 import { SharingSettings } from "./SharingSettings";
 
@@ -933,6 +936,74 @@ test("the browser client's first screen names the page, switch, row and button a
   let shared = row.parentElement!;
   while (!shared.contains(button)) shared = shared.parentElement!;
   expect(shared.querySelector('[role="switch"]')).toBeNull();
+});
+
+test("with Parallax Connect off, the link's row says it needs it beside its disabled button (PLX-2055)", async () => {
+  relay = false;
+  hostedClient = true;
+  await show(SharingSettings);
+  const card = document.querySelector('section[aria-label="Parallax Connect"]')!;
+  const button = [...card.querySelectorAll("button")].find((b) => b.textContent === "Show link")!;
+  expect(button.disabled).toBe(true);
+  const row = button.parentElement!.parentElement!;
+  expect(row.textContent).toContain("Open in a browser from anywhere");
+  expect(row.textContent).toContain("Needs Parallax Connect");
+  expect(row.textContent).not.toContain("Shows a link and a QR code");
+});
+
+/** Every name the page shows: a button's text, and text with no element inside it. */
+const namesShown = () =>
+  new Set(
+    [...document.querySelectorAll("*")]
+      .filter((element) => !element.children.length || element.tagName === "BUTTON")
+      .map((element) => element.textContent),
+  );
+/** The names Sharing & access shows with pairing on, as sentences elsewhere give them. */
+async function sharingNames() {
+  remote = true;
+  await show(SharingSettings);
+  const names = namesShown();
+  act(() => unmount());
+  return names;
+}
+
+test("a sentence that sends people to a setting names it as its page shows it (PLX-2055)", async () => {
+  // The account dialog's empty list, a paired browser's refusal, and Add computer's pairing steps.
+  await show(ConnectRows);
+  expect(document.body.textContent).toContain("Add one from Settings › Computers.");
+  act(() => unmount());
+  expect(browserSwitchOff()).toContain("Open in a browser on this network is off");
+  await show(ConnectionSettings);
+  expect(namesShown()).toContain("Computers");
+  await click(button("Add computer"));
+  await click(
+    [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("On this network"),
+    )!,
+  );
+  expect(document.querySelector("dialog[open]")!.textContent).toContain(
+    "turn on Network access in Settings › Sharing & access and choose Pair a device.",
+  );
+  act(() => unmount());
+
+  // The page itself: a name changed here and not there fails this test.
+  const names = await sharingNames();
+  for (const name of [
+    "Sharing & access",
+    "Network access",
+    "Open in a browser on this network",
+    "Pair a device",
+  ])
+    expect(names).toContain(name);
+});
+
+test("the phone's pairing steps name the page, switch and button as this page shows them (PLX-2055)", async () => {
+  expect(pairSteps()).toContain(
+    "open Settings › Sharing & access, turn on Network access and choose Pair a device.",
+  );
+  const names = await sharingNames();
+  for (const name of ["Sharing & access", "Network access", "Pair a device"])
+    expect(names).toContain(name);
 });
 
 test("Parallax on the web says what its publisher could read, and Browser link shows a link with no secret (0108)", async () => {
