@@ -16,6 +16,7 @@ import type {
   RemoteSession,
   RemoteSessionsResult,
 } from "../../protocol/generated/protocol";
+import { Boot } from "../hosted/Boot";
 import { Notifications } from "../notifications";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { searchSettings } from "./search";
@@ -892,6 +893,46 @@ test("Reset routes in a card's menu undoes removed routes and the order, once th
   // The footnote says where to undo it.
   await click(cardOf("account:b")!.querySelector('[aria-label="2 routes to build-box"]')!);
   expect(cardOf("account:b")!.textContent).toContain("Reset routes, in this computer's menu");
+});
+
+test("the browser client's first screen names the page, switch, row and button as this page shows them (PLX-1999)", async () => {
+  const names = {
+    page: "Sharing & access",
+    setting: "Parallax on the web",
+    row: "Open in a browser from anywhere",
+    button: "Show link",
+  };
+  // The first screen's steps, which insert the four names.
+  const first = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(first);
+  act(() => root.render(<Boot screen={{ kind: "link" }} act={() => {}} />));
+  const steps = first.textContent;
+  act(() => root.unmount());
+  first.remove();
+  for (const name of Object.values(names)) expect(steps).toContain(name);
+
+  // The page itself: a name changed here and not there fails this test.
+  relay = true;
+  hostedClient = true;
+  await show(SharingSettings);
+  const texts = (selector: string) =>
+    [...document.querySelectorAll(selector)].map((element) => element.textContent);
+  expect(texts("h1, h2")).toContain(names.page);
+  const card = document.querySelector('section[aria-label="Parallax Connect"]')!;
+  expect(card.querySelector(`[role="switch"][aria-label="${names.setting}"]`)).not.toBeNull();
+  const leaf = (text: string) =>
+    [...card.querySelectorAll("*")].find(
+      (element) => element.children.length === 0 && element.textContent === text,
+    )!;
+  expect(leaf(names.setting)).toBeDefined();
+  const button = [...card.querySelectorAll("button")].find((b) => b.textContent === names.button)!;
+  expect(button.disabled).toBe(false);
+  // The button's own row is the one the screen names.
+  const row = leaf(names.row);
+  expect(row).toBeDefined();
+  let shared = row.parentElement!;
+  while (!shared.contains(button)) shared = shared.parentElement!;
+  expect(shared.querySelector('[role="switch"]')).toBeNull();
 });
 
 test("Parallax on the web says what its publisher could read, and Browser link shows a link with no secret (0108)", async () => {

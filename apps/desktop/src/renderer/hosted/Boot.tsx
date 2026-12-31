@@ -49,11 +49,22 @@ function Step({ screen, act }: { screen: Screen; act: (action: Action) => void }
       return (
         <>
           <h1 className={heading}>{t("Open a link from a device you use")}</h1>
-          <p className={body}>
-            {t(
-              "On a computer or phone where you use Parallax, open Settings, then Connections, then Open in a browser. Open its link here, or scan its QR code.",
-            )}
-          </p>
+          {/* Each name is as Sharing & access shows it. connectionsPage.test.tsx fails when one differs. */}
+          <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-left text-body text-muted-foreground">
+            <li>{t("Open Parallax on one of your computers.")}</li>
+            <li>
+              {t("In Settings › {{page}}, turn on {{setting}}.", {
+                page: t("Sharing & access"),
+                setting: t("Parallax on the web"),
+              })}
+            </li>
+            <li>
+              {t(
+                "Choose {{button}} beside {{row}}, then open its link in this browser or scan its QR code with this device.",
+                { button: t("Show link"), row: t("Open in a browser from anywhere") },
+              )}
+            </li>
+          </ol>
         </>
       );
     case "signIn":
