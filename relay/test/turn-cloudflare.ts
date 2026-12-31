@@ -19,13 +19,14 @@ type Row = { dimensions: Record<string, string>; sum: { egressBytes: number; ing
  * Stands in for Cloudflare: its TURN key's API, which names credentials `user-1`, `user-2`, and so
  * on, and its analytics, which answer `used` for the days a query asks for. `status` is each API's
  * answer, or 0 for none before the request's own timeout. `usage` replaces the whole body of the
- * analytics' one.
+ * analytics' one, and the next of those waits for `slow`.
  */
 export function cloudflare() {
   const world = {
     used: [] as Used[],
     status: { issue: 201, revoke: 204, usage: 200 },
     usage: undefined as unknown,
+    slow: undefined as Promise<void> | undefined,
     issued: [] as { username: string; account: string }[],
     revoked: [] as string[],
     /** How many revocations wait for an answer, now and at most. */
@@ -56,7 +57,11 @@ export function cloudflare() {
           today: rows(query, "today", "customIdentifier", ({ account }) => account ?? ""),
         },
       ];
-      return Response.json(world.usage ?? { data: { viewer: { accounts } }, errors: null }, { status: world.status.usage });
+      const answer = Response.json(world.usage ?? { data: { viewer: { accounts } }, errors: null }, { status: world.status.usage });
+      const { slow } = world;
+      world.slow = undefined;
+      await slow;
+      return answer;
     }
     const [, revoked] = /credentials\/([^/]+)\/revoke$/.exec(url) ?? [];
     if (revoked) {

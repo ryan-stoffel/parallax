@@ -21,7 +21,8 @@ const DAYS = 31;
 export const STALE = 150_000;
 
 /** How long packets may still pass once a credential ended or was revoked, which Cloudflare doesn't
- *  document. Measured, it took up to 115 s after an end and 286 s after a revoke (0118). */
+ *  document. Measured, it took up to 115 s after an end and 286 s after a revoke (0118). A credential
+ *  counts for this long after its own end, also one that was revoked. */
 export const TAIL = 6 * MINUTE;
 
 /**
@@ -38,6 +39,10 @@ export const UNCOUNTED = 15 * GB;
 /** How many credentials that work an account may have, for all its hosts together. */
 export const MAX_LIVE = 6;
 
+/** How many that still count, working or not, which is an account's fair share. Enough for [`MAX_LIVE`]
+ *  sessions that stay on the route, since the credential that one had before still counts for a while. */
+export const MAX_HELD = 2 * MAX_LIVE;
+
 /** How many credentials to revoke at once. A Worker's seventh open request waits for one of the others,
  *  and its time to answer runs meanwhile. */
 const REVOKES = 6;
@@ -47,8 +52,9 @@ const REVOKES = 6;
 type Reading = { at: number; days: Record<string, number>; over: string[] };
 
 /** A credential that Cloudflare takes until `ends`, for the session on host `host`'s stream
- *  `stream`. Revoking it moves `ends` to that time. */
-type Held = { username: string; account: string; host: string; stream: string; ends: number };
+ *  `stream`. Revoking it moves `ends` to that time. It holds its part of the month `until` [`TAIL`]
+ *  after its own end, which nothing moves, since a revoke that Cloudflare confirms may stop nothing. */
+type Held = { username: string; account: string; host: string; stream: string; ends: number; until: number };
 
 /** The UTC day of a time, as `2026-12-31`. */
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -79,7 +85,7 @@ export class TurnMeter extends DurableObject<Env> {
    * A credential for the session on `stream` of `account`'s host `host`, whose other open streams are
    * `others`. Or why there is none: `unavailable` without a recent reading, `daily_limit` once the
    * account used its day, `monthly_limit` when the month has no room for one more, and `rate_limited`
-   * when the account has [`MAX_LIVE`]. Answers within the 6 s that plxd waits.
+   * when the account has [`MAX_LIVE`] or [`MAX_HELD`]. Answers within the 6 s that plxd waits.
    */
   async issue(account: string, host: string, stream: string, others: string[]): Promise<TurnCredential | { error: string }> {
     // A session asks again only once it left its last route, and a closed one is on none.
@@ -91,7 +97,7 @@ export class TurnMeter extends DurableObject<Env> {
       const credential = await turnCredential(this.env, account);
       if (!credential) return { error: "failed" };
       const ends = Date.now() + credential.ttl * 1000;
-      this.save([...this.held(), { username: credential.username, account, host, stream, ends }]);
+      this.save([...this.held(), { username: credential.username, account, host, stream, ends, until: ends + TAIL }]);
       await this.watch();
       return credential;
     } finally {
@@ -104,8 +110,9 @@ export class TurnMeter extends DurableObject<Env> {
     if (!reading) return "unavailable";
     if (this.over(reading).includes(account)) return "daily_limit";
     if (this.held().length + this.asking.length >= this.room(reading)) return "monthly_limit";
-    const holders = [...this.working().map((credential) => credential.account), ...this.asking];
-    return holders.filter((holder) => holder === account).length >= MAX_LIVE ? "rate_limited" : null;
+    const asking = this.asking.filter((other) => other === account).length;
+    const own = (credentials: Held[]) => credentials.filter((held) => held.account === account).length + asking;
+    return own(this.working()) >= MAX_LIVE || own(this.held()) >= MAX_HELD ? "rate_limited" : null;
   }
 
   /** Has [`check`] run without the Worker's schedule: when the last reading gets too old, or in a
@@ -135,7 +142,7 @@ export class TurnMeter extends DurableObject<Env> {
     const within = working.filter(({ account }) => !over.includes(account));
     const revoked = await this.revoke([...past, ...within.slice(0, Math.max(0, within.length - room))]);
     const left = this.working();
-    // Without those whose [`TAIL`] is over.
+    // Without those that no longer count.
     this.save(this.held());
     if (left.length) await this.watch();
     logEvent("turn_usage", {
@@ -161,11 +168,13 @@ export class TurnMeter extends DurableObject<Env> {
     const since = saved && day(saved.at) === day(at) ? day(at - DAY) : oldest;
     try {
       const usage = await turnUsage(this.env, since, day(at));
+      // Not `saved`, since a reading that started later may have ended first.
+      const last = this.ctx.storage.kv.get<Reading>("reading");
       const days: Reading["days"] = {};
       // A day's figure never goes down, so one that Cloudflare lost makes no room.
-      for (const [date, bytes] of [...Object.entries(saved?.days ?? {}), ...usage.days])
+      for (const [date, bytes] of [...Object.entries(last?.days ?? {}), ...usage.days])
         if (date >= oldest) days[date] = Math.max(days[date] ?? 0, bytes);
-      const before = saved && day(saved.at) === day(at) ? saved.over : [];
+      const before = last && day(last.at) === day(at) ? last.over : [];
       const past = [...usage.accounts].filter(([, bytes]) => bytes >= this.daily()).map(([account]) => account);
       this.ctx.storage.kv.put("reading", { at, days, over: [...new Set([...before, ...past])] } satisfies Reading);
     } catch (error) {
@@ -214,9 +223,9 @@ export class TurnMeter extends DurableObject<Env> {
     return this.daily() ? Math.max(0, Math.floor((this.monthly() - this.used(reading)) / UNCOUNTED)) : 0;
   }
 
-  /** The credentials that may still carry packets, the first given first. */
+  /** The credentials that still count, the first given first. */
   private held(): Held[] {
-    return (this.ctx.storage.kv.get<Held[]>("held") ?? []).filter(({ ends }) => ends + TAIL > Date.now());
+    return (this.ctx.storage.kv.get<Held[]>("held") ?? []).filter(({ until }) => until > Date.now());
   }
 
   /** Those of them that Cloudflare still takes. */

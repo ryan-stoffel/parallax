@@ -132,7 +132,7 @@ Once a minute the Worker reads what Cloudflare counted, and stops the route at e
 | `TURN_MONTHLY_GB` | 900 | All accounts together, in any 31 days in a row. Cloudflare gives 1,000 GB a month free |
 | `TURN_DAILY_GB` | 0.5 | One account's computers together, in a UTC day |
 
-To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each credential holds 15 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have the route at once: 60 credentials by default, which is about 40 lasting sessions, and none under 15. A raised `TURN_DAILY_GB` counts for an account already past it from the next day. A value that isn't a number above 0 turns the route off. Raising it past 1,000 can cost money.
+To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each credential holds 15 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have the route at once: 60 credentials by default, which is about 40 lasting sessions, and none under 15. One account gets at most 12 of them, a fair share per account. Keep `TURN_DAILY_GB` at 1 or less, since above that the count can pass `TURN_MONTHLY_GB` (0118). A raised one counts for an account already past it from the next day. A value that isn't a number above 0 turns the route off. Raising `TURN_MONTHLY_GB` past 1,000 can cost money.
 
 To see where it stands, run this and wait up to a minute. Production keeps no logs, so it shows only lines from now on. It needs `wrangler login`, since the deploy token above can't do it:
 
@@ -157,7 +157,7 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    - Client IP Address Filtering: leave it empty, since the relay's address changes.
    - TTL: leave it empty. A token that ends closes the route until it's replaced.
 
-   Its value shows only once. It can read all of the account's analytics and change nothing.
+   Its value shows only once. Keep it in your password manager, since step 7 clears it here and the [checks on real use](#checks-on-real-use) need it again. It can read all of the account's analytics and change nothing.
 4. In Clerk's production instance, open Users and copy your user id, which starts with `user_`.
 5. Do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines. Its last line also sets the account id for the next steps. Then run these four lines one at a time, and paste each value. They show nothing.
 
@@ -184,7 +184,7 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    ```
 
    The last line should print `401`. Later deploys keep the secrets.
-8. Check that it counts. Run the `wrangler tail` command under [Limits](#limits). Within a minute it should show `"route":"open"`. After the first deploy with a schedule, Cloudflare can take 15 minutes to start it, and until then nobody gets the route. Then use the route: open a thread on another computer, and wait until the app shows "Fast route through Parallax Connect". Within about 2 minutes `month_gb` has to go above 0 and keep rising. **If it stays at 0, the count doesn't work, and nothing would stop the route at its limits.** Turn it off as below.
+8. Check that it counts. Run the `wrangler tail` command under [Limits](#limits). Within a minute it should show `"route":"open"`. After the first deploy with a schedule, Cloudflare can take 15 minutes to start it, and until then nobody gets the route. Note its `month_gb`, which already counts what staging's tests used. Then use the route, while nothing on staging does: open a thread on another computer, and wait until the app shows "Fast route through Parallax Connect". Within about 2 minutes `month_gb` has to rise above the figure you noted, and keep rising while you use the thread. **If it doesn't rise, the count doesn't work, and nothing would stop the route at its limits.** Turn it off as below.
 9. In the Cloudflare dashboard, open Manage Account > Billing > Billable Usage, select Create budget alert, and set it to $1, or a little over what the account's usage costs in a normal month. It only sends an email, and it doesn't depend on this code.
 
 To turn the route off for everyone, run `corepack pnpm exec wrangler secret delete TURN_USERS --env=""`. Like a deploy, that drops every connection, and the sessions come back without the route. Two other ways:
@@ -199,10 +199,17 @@ To turn the route off for everyone, run `corepack pnpm exec wrangler secret dele
 Do these before `TURN_USERS` lists anyone else in production. They need the analytics token, so nobody has done them yet:
 
 1. **How far behind the count runs.** On staging, send 100 MB between two computers on the route at a known time, and follow `corepack pnpm exec wrangler tail --env staging --search turn_usage`. `month_gb` should show it in under 30 s plus the minute between readings.
-2. **Which direction Cloudflare charges for.** After a day of real use, compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. If only one is there, a later change can count that one alone. The two values are set as in steps 5 and 6 above.
+2. **Which direction Cloudflare charges for.** After a day of real use, compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. If only one is there, a later change can count that one alone. In a new shell, first do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines, which sets the account id. Then run this line alone, and paste the analytics token from your password manager:
+
+   ```sh
+   read -rs "TURN_USAGE?Analytics token: "
+   ```
+
+   Then, with the day in both places:
 
    ```sh
    printf 'header = "Authorization: Bearer %s"' "$TURN_USAGE" | curl -s -K - https://api.cloudflare.com/client/v4/graphql --json '{"query":"{ viewer { accounts(filter: { accountTag: \"'$CLOUDFLARE_ACCOUNT_ID'\" }) { callsTurnUsageAdaptiveGroups(limit: 1, filter: { date_geq: \"<YYYY-MM-DD>\", date_leq: \"<YYYY-MM-DD>\" }) { sum { egressBytes ingressBytes } } } } }"}'
+   unset TURN_USAGE
    ```
 
 How soon a revoked credential stops was measured on 2026-12-31: 20 to 286 s in 28 tries, and 10 to 115 s after a credential's own end (0118). `TAIL` in `src/meter.ts` allows 6 minutes for either.

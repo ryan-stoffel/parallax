@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
-import { DAILY_GB, MAX_LIVE, MONTHLY_GB, STALE, TAIL, turnMeter, UNCOUNTED } from "../src/meter";
+import { DAILY_GB, MAX_HELD, MAX_LIVE, MONTHLY_GB, STALE, TAIL, turnMeter, UNCOUNTED } from "../src/meter";
 import { MAX_ROWS, TURN_TTL } from "../src/turn";
 import { testEnv } from "./helpers";
 import { cloudflare, metering, TURN_SECRETS } from "./turn-cloudflare";
@@ -94,6 +94,21 @@ describe("the monthly limit", () => {
     }
   });
 
+  it("doesn't open when an older reading ends after a newer one", async () => {
+    const meter = fresh();
+    await meter.check();
+    let answer!: () => void;
+    world.slow = new Promise((resolve) => (answer = resolve));
+    const older = meter.check();
+    await expect.poll(() => world.queries).toHaveLength(2);
+    world.used = [{ hour: "2099-01-05T12:00:00Z", account: "a", into: MONTHLY_GB * GB }];
+    await meter.check();
+    answer();
+    await older;
+    expect(await meter.issue("a")).toEqual({ error: "daily_limit" });
+    expect(await meter.issue("b")).toEqual({ error: "monthly_limit" });
+  });
+
   it("holds back enough for each credential, at the 100 Mbit/s each way that Cloudflare lets through", () => {
     const oneWay = 100e6 / 8;
     // Both ways, until its bytes are counted, a reading is too old, it's revoked, and packets stop.
@@ -158,10 +173,34 @@ describe("an account's daily limit", () => {
     expect(await meter.issue("a", "stream 1", streams.slice(2))).toEqual(given);
     await expect.poll(() => world.revoked).toEqual(["user-1", "user-2"]);
     expect(await meter.issue("a", "one more", streams.slice(1))).toEqual(given);
-    // Each works for an hour, whatever became of its session.
+    // Each works until its own end, whatever became of its session.
     now += TURN_TTL * 1000;
     await meter.check();
     expect(await meter.live()).toEqual([]);
+  });
+
+  it("gives an account only its share of those that count, also once they're revoked", async () => {
+    const meter = fresh();
+    await meter.check();
+    for (let n = 1; n < MAX_HELD; n++) expect(await meter.issue("a", "stream", [])).toEqual(given);
+    const answers = await Promise.all(["stream", "another"].map((stream) => meter.issue("a", stream, [])));
+    expect(answers).toEqual([given, { error: "rate_limited" }]);
+    expect(await meter.issue("b")).toEqual(given);
+    now += TURN_TTL * 1000 + TAIL;
+    await meter.check();
+    expect(await meter.issue("a", "stream", [])).toEqual(given);
+  });
+
+  it("leaves room for as many sessions as may work to stay on the route", async () => {
+    const meter = fresh();
+    const streams = Array.from({ length: MAX_LIVE }, (_, n) => `stream ${n}`);
+    // plxd leaves the route a minute before a credential ends, and asks for the next one.
+    for (let round = 0; round < 6; round++) {
+      await meter.check();
+      for (const stream of streams)
+        expect(await meter.issue("a", stream, streams.filter((other) => other !== stream)), `round ${round}`).toEqual(given);
+      now += TURN_TTL * 1000 - MINUTE;
+    }
   });
 });
 
@@ -276,16 +315,19 @@ describe("a credential that was replaced", () => {
     expect(await meter.issue("a", "stream", [])).toEqual({ error: "rate_limited" });
   });
 
-  it("holds its part of the month until its last packets have passed", async () => {
+  it("holds its part of the month until its own end and its last packets, though it was revoked", async () => {
     const meter = fresh();
     world.used = [{ hour: "2099-01-05T11:00:00Z", into: MONTHLY_GB * GB - 2 * UNCOUNTED }];
     await meter.check();
     for (let n = 0; n < 2; n++) expect(await meter.issue("a", "stream", [])).toEqual(given);
     expect(await meter.issue("a", "stream", [])).toEqual({ error: "monthly_limit" });
     expect(world.revoked).toEqual(["user-1", "user-2"]);
-    now += TAIL;
-    await meter.check();
-    expect(await meter.issue("a", "stream", [])).toEqual(given);
+    const last = now + TURN_TTL * 1000 + TAIL;
+    for (const [time, answer] of [[last - 1, { error: "monthly_limit" }], [last, given]] as const) {
+      now = time;
+      await meter.check();
+      expect(await meter.issue("a", "stream", [])).toEqual(answer);
+    }
   });
 
   it("doesn't keep plxd waiting past its 6 s when Cloudflare is silent", async () => {
