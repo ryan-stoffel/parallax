@@ -70,7 +70,7 @@ import { GlassButton } from "./Glass";
 import { ProviderLogo } from "./logos";
 import { setStarted } from "./started";
 import { OrchestratorGlyph, RepoIcon, useSharedIcons } from "./RepoIcon";
-import { ago, SidebarControl, useNav, useShow } from "./nav";
+import { ago, SidebarControl, useMainState, useNav, useShow } from "./nav";
 import {
   agentsLine,
   canOrchestrate,
@@ -656,6 +656,7 @@ export function ThreadList() {
   const c = useColors();
   const nav = useNav();
   const show = useShow();
+  const mainState = useMainState();
   const { close } = useContext(SidebarControl);
   const insets = useSafeAreaInsets();
   const { computers } = useFleet();
@@ -794,7 +795,7 @@ export function ThreadList() {
   // thread's page already open is gone back to as it was, with what's typed in it.
   const fresh = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (nav.getState()?.routes[0]?.name === "StartThread") close();
+    if (mainState()?.routes[0]?.name === "StartThread") close();
     else show({ name: "StartThread", params: getPrefs().lastStart });
   };
 

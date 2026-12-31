@@ -1,5 +1,5 @@
 // The app's screens and what each opens with, for typed navigation, and the sidebar's controls.
-import { useNavigation, type NavigatorScreenParams } from "@react-navigation/native";
+import { NavigationContainerRefContext, useNavigation, type NavigatorScreenParams } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { t } from "i18next";
 import { createContext, useContext } from "react";
@@ -112,14 +112,24 @@ export const sidebarLayout = (width: number) =>
   width >= WIDE ? { wide: true, width: 340 } : { wide: false, width };
 
 /**
+ * The main stack's state, now. The sidebar is outside that stack, where `useNav().getState()` doesn't
+ * have it until something first navigates.
+ */
+export function useMainState() {
+  const root = useContext(NavigationContainerRefContext);
+  return () => root?.getRootState();
+}
+
+/**
  * Makes `route` the main view, with no back stack of threads, as Claude's app has none. The
  * sidebar closes when the main view changes; showing the one already there just closes it.
  */
 export function useShow() {
   const nav = useNav();
+  const mainState = useMainState();
   const { close } = useContext(SidebarControl);
   return (route: Main) => {
-    const state = nav.getState();
+    const state = mainState();
     const now = state?.routes[0];
     // The same screen of the same thread or page, whatever else its params carry (`instant`).
     const key = (params?: object) => {
