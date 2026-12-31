@@ -1074,8 +1074,8 @@ export class HostRelay extends DurableObject<Env> {
       since_last_ms: last ? now - last : null,
     });
     // `check` says this relay answers plxd's connection check, which an older one ignores, and
-    // `turn` that it hands out TURN credentials.
-    server!.send(JSON.stringify({ t: "ready", check: true, ...(turnOn(this.env) ? { turn: true } : {}) }));
+    // `turn` that it hands out TURN credentials to this account.
+    server!.send(JSON.stringify({ t: "ready", check: true, ...(turnOn(this.env, owner.user) ? { turn: true } : {}) }));
     for (const { id, mark } of again)
       this.ctx.waitUntil(
         logged(
@@ -1248,11 +1248,11 @@ export class HostRelay extends DurableObject<Env> {
       logEvent("turn_refused", { ...this.context(), error });
       return { error };
     };
-    if (!turnOn(this.env)) return { error: "unavailable" };
     const owner = await this.owner();
+    if (!owner || !turnOn(this.env, owner.user)) return { error: "unavailable" };
     const streams = await this.streams();
     const open = Object.hasOwn(streams, stream) ? streams[stream] : undefined;
-    if (!owner || !open || open.pending || open.mark) return refused("not_found");
+    if (!open || open.pending || open.mark) return refused("not_found");
     if (!this.limits.allow("turns", LIMITS.turns)) return refused("rate_limited");
     const id = this.env.USERS.idFromName(owner.user);
     if (!(await this.env.USERS.get(id).takeTurn())) return refused("daily_limit");

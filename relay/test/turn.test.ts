@@ -22,8 +22,11 @@ function cloudflare(status = 201) {
 
 const next = async (control: Socket) => JSON.parse((await control.next()) as string);
 
-/** A connected host with a client's stream, on a relay with the TURN key's secrets, or `secrets`. */
-async function online(secrets: Record<string, string> = { TURN_KEY_ID: "key", TURN_KEY_API_TOKEN: "token" }) {
+const KEY = { TURN_KEY_ID: "key", TURN_KEY_API_TOKEN: "token" };
+
+/** A connected host with a client's stream, on a relay with the TURN key's secrets that lists the
+ *  host's account, but for `secrets`. */
+async function online(secrets: Record<string, string | undefined> = {}) {
   const user = `turn_${crypto.randomUUID()}`;
   const host = await newHost();
   const token = await session(user);
@@ -31,7 +34,7 @@ async function online(secrets: Record<string, string> = { TURN_KEY_ID: "key", TU
   const relay = testEnv.HOSTS.get(testEnv.HOSTS.idFromName(host.id));
   const owner = await runInDurableObject(relay, async (instance: HostRelay, state) => {
     const held = instance as unknown as { env: object };
-    held.env = { ...held.env, ...secrets };
+    held.env = { ...held.env, ...KEY, TURN_USERS: `user_other, ${user}`, ...secrets };
     return (await state.storage.get<{ user: string }>("owner"))!.user;
   });
   const account = testEnv.USERS.get(testEnv.USERS.idFromName(owner));
@@ -60,11 +63,18 @@ it("gives plxd a short-lived credential for its own client's stream", async () =
   expect(customIdentifier).not.toContain(user);
 });
 
-it.each([{}, { TURN_KEY_ID: "key" }, { TURN_KEY_API_TOKEN: "token" }])(
-  "has no UDP relay to offer with the secrets %o",
+it.each([
+  { TURN_KEY_ID: undefined },
+  { TURN_KEY_API_TOKEN: undefined },
+  { TURN_USERS: undefined },
+  { TURN_USERS: "" },
+  { TURN_USERS: " , " },
+  { TURN_USERS: "user_other" },
+])(
+  "has no UDP relay to offer an account with %o",
   async (secrets) => {
     const api = cloudflare();
-    const { ready, stream, ask } = await online(secrets as Record<string, string>);
+    const { ready, stream, ask } = await online(secrets);
     expect(ready).toEqual({ t: "ready", check: true });
     expect(await ask()).toEqual({ t: "turn", stream, error: "unavailable" });
     expect(api).not.toHaveBeenCalled();

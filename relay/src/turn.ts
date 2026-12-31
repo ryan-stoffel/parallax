@@ -1,3 +1,4 @@
+import { listed } from "./clerk";
 import type { Env } from "./index";
 import { logEvent } from "./log";
 
@@ -18,8 +19,12 @@ const TIMEOUT = 5_000;
 /** What plxd signs in to Cloudflare's TURN server with, for `ttl` seconds. */
 export type TurnCredential = { username: string; credential: string; ttl: number };
 
-/** Whether this relay hands out TURN credentials: only with both of the TURN key's secrets set. */
-export const turnOn = (env: Env) => !!env.TURN_KEY_ID && !!env.TURN_KEY_API_TOKEN;
+/**
+ * Whether this relay gives the account `user`'s hosts TURN credentials: only with both of the TURN
+ * key's secrets set, and only to an account `TURN_USERS` lists. A missing or empty list is nobody.
+ */
+export const turnOn = (env: Env, user: string) =>
+  !!env.TURN_KEY_ID && !!env.TURN_KEY_API_TOKEN && listed(env.TURN_USERS, user);
 
 /**
  * A new credential from Cloudflare, or null when it gives none. `account` groups the account's use
