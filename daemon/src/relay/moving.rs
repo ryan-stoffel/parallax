@@ -12,6 +12,7 @@
 use parallax_protocol::ErrorKind;
 use parallax_protocol::jsonrpc::ErrorObject;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 use tracing::info;
 
 use super::{SIGN_IN_REFUSED, cant_reach, http, register_message, signer};
@@ -38,9 +39,7 @@ pub(crate) async fn run(daemon: &Daemon, token: &str, from: &str) -> Result<(), 
     if access::accounts(daemon).await.first() == Some(&account) {
         return Ok(());
     }
-    access::trust_account(daemon, account.clone())
-        .await
-        .map_err(invalid)?;
+    access::trust_account(daemon, account.clone()).await?;
 
     let key = signer(daemon)
         .await
@@ -61,9 +60,7 @@ pub(crate) async fn run(daemon: &Daemon, token: &str, from: &str) -> Result<(), 
     match http(&daemon.relay.url, "POST", &path, Some(token), Some(&body)).await {
         Ok((200, _)) => {
             let (issuer, user) = &account;
-            access::record_account(daemon, user, issuer)
-                .await
-                .map_err(invalid)?;
+            access::record_account(daemon, &CancellationToken::new(), user, issuer).await?;
             info!(%host_id, "moved to the production account");
             Ok(())
         }

@@ -1791,14 +1791,18 @@ async fn on_unless_chosen(daemon: &Daemon) {
 /// the SHA-256 of a Clerk session token that stays on another computer, which posts it with
 /// [`register`] (PLX-1146). Records `user`, the token's Clerk user that the caller names, as this
 /// host's account (0091), on the instance `issuer`, which a caller from before PLX-1465 doesn't
-/// name: its user is the development instance's. Turns `relay` on unless its user chose.
+/// name: its user is the development instance's. A `cancel` before that starts skips it and the
+/// rest. Turns `relay` on unless its user chose.
 pub(crate) async fn sign(
     daemon: &Daemon,
+    cancel: &CancellationToken,
     token_hash: &str,
     user: Option<&str>,
     issuer: Option<&str>,
-) -> Result<RelaySignResult, String> {
-    let key = signer(daemon).await.map_err(|e| e.to_string())?;
+) -> Result<RelaySignResult, ErrorObject> {
+    let key = signer(daemon)
+        .await
+        .map_err(|e| ErrorObject::invalid_params(e.to_string()))?;
     let host_id = key.thumbprint();
     let (x, y) = key.coordinates();
     let signature = key.sign(register_message(&host_id, token_hash).as_bytes());
@@ -1808,7 +1812,9 @@ pub(crate) async fn sign(
             .legacy_issuer()
             .unwrap_or(daemon.clerk.issuer());
         let issuer = crate::server::remote::access::issuer_for(daemon, issuer, legacy);
-        crate::server::remote::access::record_account(daemon, user, &issuer).await?;
+        crate::server::remote::access::record_account(daemon, cancel, user, &issuer).await?;
+    } else if cancel.is_cancelled() {
+        return Err(ErrorObject::request_cancelled());
     }
     on_unless_chosen(daemon).await;
     Ok(RelaySignResult {
@@ -1846,16 +1852,11 @@ pub(crate) async fn register(
             .await
             .map_err(ErrorObject::invalid_params)?;
     }
-    let signed = match signed {
-        Some(signed) => signed,
-        None => sign(
-            daemon,
-            &remote::base64url(&remote::sha256(token.as_bytes())),
-            None,
-            None,
-        )
-        .await
-        .map_err(ErrorObject::invalid_params)?,
+    let signed = if let Some(signed) = signed {
+        signed
+    } else {
+        let token_hash = remote::base64url(&remote::sha256(token.as_bytes()));
+        sign(daemon, &CancellationToken::new(), &token_hash, None, None).await?
     };
     let RelaySignResult {
         host_id,
@@ -1887,9 +1888,9 @@ pub(crate) async fn register(
                             named.as_deref(),
                             daemon.clerk.issuer(),
                         );
-                        crate::server::remote::access::record_account(daemon, &user, &issuer)
-                            .await
-                            .map_err(ErrorObject::invalid_params)?;
+                        let go = CancellationToken::new();
+                        crate::server::remote::access::record_account(daemon, &go, &user, &issuer)
+                            .await?;
                         crate::server::remote::access::signed_in(daemon).await?;
                     }
                     daemon.relay.changed.notify_one();
@@ -4426,7 +4427,7 @@ mod tests {
         let daemon = Daemon::for_tests(dir.path(), 100, Duration::from_secs(90));
         let stop = CancellationToken::new();
         let issuer = daemon.clerk.issuer().to_owned();
-        access::record_account(&daemon, "user", &issuer)
+        access::record_account(&daemon, &stop, "user", &issuer)
             .await
             .unwrap();
         let computer = DpopKey::generate();

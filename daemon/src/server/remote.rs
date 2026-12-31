@@ -2142,14 +2142,18 @@ impl StoredSession {
     }
 }
 
-/// Closes every browser's connections, as `remoteWeb` turns off. Their sessions stay, for when it
+/// Every browser's session, whose connections close as `remoteWeb` turns off. They stay, for when it
 /// turns on again.
-pub(crate) async fn close_browsers(daemon: &Daemon) {
-    for session in stored_sessions(daemon).await {
-        if session.browser {
-            daemon.remote.revoke(&session.id);
-        }
-    }
+pub(crate) fn browsers(db: &Store) -> Result<Vec<String>, ErrorObject> {
+    let sessions = read_sessions(db)?.into_iter();
+    Ok(sessions.filter(|s| s.browser).map(|s| s.id).collect())
+}
+
+/// Every hosted client's session, whose connections close as `hostedClient` turns off (0108). They
+/// stay, for when it turns on again.
+pub(crate) fn hosted_clients(db: &Store) -> Result<Vec<String>, ErrorObject> {
+    let sessions = read_sessions(db)?.into_iter();
+    Ok(sessions.filter(|s| s.hosted).map(|s| s.id).collect())
 }
 
 /// What a hosted client hears while `hostedClient` is off (0108).
@@ -2170,16 +2174,10 @@ pub(crate) async fn hosted_on(daemon: &Daemon) -> bool {
         })
 }
 
-/// Ends every hosted and guest stream, every guest link, and every hosted client's connections, as
-/// `hostedClient` turns off (0108). The hosted client's sessions stay, for when it turns on again.
-pub(crate) async fn close_hosted(daemon: &Daemon) {
+/// Ends every hosted and guest stream and every guest link, as `hostedClient` turns off (0108).
+pub(crate) fn close_hosted(daemon: &Daemon) {
     guest::end_all(daemon, "the hosted client turned off");
     daemon.relay.cut_marked();
-    for session in stored_sessions(daemon).await {
-        if session.hosted {
-            daemon.remote.revoke(&session.id);
-        }
-    }
 }
 
 /// Whether a stream the relay marked `mark` serves `method` on `route` (0108). A hosted client's
@@ -2226,50 +2224,54 @@ pub(crate) async fn sessions(
         .await
 }
 
-/// Revokes the session `id` and closes its connections. Answers with the sessions left. A session
-/// whose key was approved or joined also removes that key (0091), so the device can't sign straight
-/// back in. Another computer's agents' session refuses that computer here instead, until `agentWork`
-/// turns off (0101): its host key can't be replaced, so it stays out of what hosts copy. A device
-/// that only paired isn't removed, and can pair again, but it may be signed in to this computer's
-/// account too, so new devices need approval here from then on (0116).
+/// Revokes the session `id`, with all that goes with it in one write, and closes its connections.
+/// Answers with the sessions left. A session whose key was approved or joined also removes that key
+/// (0091), so the device can't sign straight back in. Another computer's agents' session refuses
+/// that computer here instead, until `agentWork` turns off (0101): its host key can't be replaced, so
+/// it stays out of what hosts copy. A device that only paired isn't removed, and can pair again, but
+/// it may be signed in to this computer's account too, so new devices need approval here from then on
+/// (0116).
 pub(crate) async fn revoke(
     daemon: &Daemon,
     cancel: &CancellationToken,
     id: String,
 ) -> Result<Vec<RemoteSession>, ErrorObject> {
     let gone = id.clone();
-    let on_account = access::account(daemon).await.is_some();
-    let (sessions, approved, paired) = daemon
+    let issuers = access::checked_issuers(daemon);
+    let (left, changed, removed) = daemon
         .store
         .run(cancel, move |db| {
             let mut sessions = read_sessions(db)?;
-            let found = sessions.iter().find(|s| s.id == gone);
-            let thumbprint = found.map(|s| s.thumbprint.clone());
-            let peer = found.is_some_and(|s| s.peer);
-            let app = found.is_some_and(|s| !s.peer && !s.browser && !s.hosted);
-            sessions.retain(|s| s.id != gone);
-            write_sessions(db, &sessions)?;
-            if peer && let Some(key) = &thumbprint {
-                access::refuse_peer(db, key)?;
+            let found = sessions.iter().position(|s| s.id == gone);
+            let (mut changed, mut removed) = (None, None);
+            if let Some(session) = found.map(|at| sessions.remove(at)) {
+                write_sessions(db, &sessions)?;
+                let app = !session.peer && !session.browser && !session.hosted;
+                let key = session.thumbprint;
+                if session.peer {
+                    access::refuse_peer(db, &key)?;
+                }
+                if access::read_lists(db)?.lets_in(&key) {
+                    changed = Some(access::remove_key(db, key.clone())?);
+                    removed = Some(key);
+                } else if app && !access::read_accounts(db, &issuers)?.is_empty() {
+                    changed = Some(access::switch_approval(db, true)?);
+                }
             }
-            let lists = access::read_lists(db)?;
-            let approved = thumbprint.filter(|key| lists.lets_in(key));
-            let paired = app && approved.is_none();
-            Ok((listed(sessions, &lists), approved, paired))
+            let left = listed(read_sessions(db)?, &access::read_lists(db)?);
+            Ok((left, changed, removed))
         })
         .await?;
     daemon.remote.revoke(&id);
     info!(session = %id, "revoked a remote session");
-    // The rest is part of a change that's made by now, so a cancel no longer skips it.
-    let cancel = &CancellationToken::new();
-    if let Some(thumbprint) = approved {
-        access::remove(daemon, cancel, thumbprint).await?;
-        return self::sessions(daemon, cancel).await;
+    if let Some(changed) = changed {
+        changed.carry_out(daemon);
     }
-    if paired && on_account {
-        access::set_require_approval(daemon, cancel, true).await?;
+    if let Some(thumbprint) = removed {
+        info!(%thumbprint, "removed a device");
+        daemon.relay.reports.tell_removed(thumbprint);
     }
-    Ok(sessions)
+    Ok(left)
 }
 
 /// A new pairing code, advertised over mDNS by this host's name while it waits. Refused while
@@ -2419,6 +2421,7 @@ mod tests {
     use std::time::Duration;
 
     use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
+    use parallax_protocol::jsonrpc::{INTERNAL_ERROR, REQUEST_CANCELLED};
     use serde_json::{Value, json};
     use tokio::io::{
         AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream,
@@ -2867,18 +2870,26 @@ mod tests {
         Account,
     }
 
-    /// The key of [`store_session`]'s device.
+    /// The key of [`store_session`]'s device or computer, and another.
     const DEVICE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const OTHER: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
     /// Puts `daemon` on an account that [`DEVICE`] joined by itself (0116), whose session,
     /// "session", has `made` on top, with the switches on that a browser's or a computer's needs.
+    /// With `peer`, [`DEVICE`] is a computer the user approved.
     async fn store_session(daemon: &Daemon, made: Value) {
         let account = (daemon.clerk.issuer().to_owned(), "user_a".to_owned());
         let go = CancellationToken::new();
         let stored = daemon.store.run(&go, move |db| {
+            let device = json!({ DEVICE: { "name": "laptop", "at": "" } });
+            let (joined, hosts) = if made["peer"] == true {
+                (json!({}), json!([DEVICE]))
+            } else {
+                (device, json!([]))
+            };
             let lists = json!({
-                "approvedClients": [], "removedClients": [], "approvedHosts": [],
-                "joinedClients": { DEVICE: { "name": "laptop", "at": "" } },
+                "approvedClients": [], "removedClients": [], "approvedHosts": hosts,
+                "joinedClients": joined, "reasons": [],
             });
             db.set_account_access(&lists.to_string()).unwrap();
             let mut session = json!({
@@ -2899,73 +2910,138 @@ mod tests {
         stored.await.unwrap();
     }
 
-    /// Makes the request `method` of a daemon with [`store_session`]'s session, and lets it go as a
-    /// closing connection does, as soon as it saved something. Whether the session's connections
-    /// are closed once that daemon stopped, which waits for its work, and the lists it kept.
-    async fn let_go_once_saved(
-        made: Value,
-        method: &str,
-        params: Value,
-    ) -> (bool, super::access::Lists) {
-        let dir = tempfile::tempdir().unwrap();
-        let mut daemon = Daemon::for_tests(dir.path(), 10, PATIENCE);
-        let relay = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let url = format!("http://{}", relay.local_addr().unwrap());
-        Arc::get_mut(&mut daemon).unwrap().relay.url = url;
-        // The relay takes whatever this computer registers.
-        tokio::spawn(async move {
-            let (mut io, _) = relay.accept().await.unwrap();
-            let _ = io.read(&mut [0; 4096]).await;
-            let taken = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
-            io.write_all(taken).await.unwrap();
-            let _ = io.read_to_end(&mut Vec::new()).await;
-        });
-        store_session(&daemon, made).await;
-        let go = CancellationToken::new();
-        let watch = daemon.remote.watch("session", &go);
-        let db = rusqlite::Connection::open(dir.path().join("plxd.sqlite3")).unwrap();
-        let settings = || {
-            let all = "SELECT json_group_array(key || value) FROM host_settings";
-            let all = db.query_row(all, [], |row| row.get::<_, String>(0));
-            all.unwrap()
-        };
-        let before = settings();
-        let cancel = CancellationToken::new();
-        let context = crate::methods::Context {
-            daemon: Arc::clone(&daemon),
-            cancel: cancel.clone(),
-            stopped_reading: CancellationToken::new(),
-            command_id: None,
-            replies: tokio::sync::mpsc::channel(1).0,
-            over_connect: false,
-            read_only: false,
-            over_relay: false,
-            over_remote: false,
-            guest: None,
-            ports: Arc::default(),
-        };
-        let request = parallax_protocol::jsonrpc::Request {
-            id: 1.into(),
-            method: method.to_owned(),
-            params: Some(params),
-        };
-        let mut request = crate::methods::dispatch(context, request);
-        let saved = async {
-            while settings() == before {
-                let polled = poll_fn(|cx| Poll::Ready(request.as_mut().poll(cx)));
-                if let Poll::Ready(reply) = polled.await {
-                    panic!("{method} answered before it was let go: {reply:?}");
-                }
-                // Whatever that sent the store runs before this does.
-                daemon.store.run(&go, |_| Ok(())).await.unwrap();
+    /// A daemon with [`store_session`]'s session, and what it keeps.
+    struct Kept {
+        daemon: Arc<Daemon>,
+        watch: Arc<super::SessionWatch>,
+        db: rusqlite::Connection,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Kept {
+        async fn new(made: Value) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let mut daemon = Daemon::for_tests(dir.path(), 10, PATIENCE);
+            let relay = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let url = format!("http://{}", relay.local_addr().unwrap());
+            Arc::get_mut(&mut daemon).unwrap().relay.url = url;
+            // The relay takes whatever this computer registers.
+            tokio::spawn(async move {
+                let (mut io, _) = relay.accept().await.unwrap();
+                let _ = io.read(&mut [0; 4096]).await;
+                let taken = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+                io.write_all(taken).await.unwrap();
+                let _ = io.read_to_end(&mut Vec::new()).await;
+            });
+            store_session(&daemon, made).await;
+            Self {
+                watch: daemon.remote.watch("session", &CancellationToken::new()),
+                db: rusqlite::Connection::open(dir.path().join("plxd.sqlite3")).unwrap(),
+                daemon,
+                _dir: dir,
             }
-        };
-        time::timeout(PATIENCE, saved).await.unwrap();
-        cancel.cancel();
-        drop(request);
-        daemon.agents.shutdown().await;
-        let lists = daemon.reader.run(&go, |db| super::access::read_lists(db));
-        (watch.closing.is_cancelled(), lists.await.unwrap())
+        }
+
+        /// Everything in `host_settings`, the sessions and the lists among it.
+        fn settings(&self) -> String {
+            let all = "SELECT group_concat(key || '=' || value, char(10)) FROM host_settings";
+            self.db.query_row(all, [], |row| row.get(0)).unwrap()
+        }
+
+        /// Whether the session's connections are closed.
+        fn closed(&self) -> bool {
+            self.watch.closing.is_cancelled()
+        }
+
+        async fn lists(&self) -> super::access::Lists {
+            let go = CancellationToken::new();
+            let lists = self
+                .daemon
+                .reader
+                .run(&go, |db| super::access::read_lists(db));
+            lists.await.unwrap()
+        }
+
+        /// The request `method`, as a connection makes it.
+        fn ask(&self, cancel: &CancellationToken, method: &str, params: Value) -> Asked {
+            let context = crate::methods::Context {
+                daemon: Arc::clone(&self.daemon),
+                cancel: cancel.clone(),
+                stopped_reading: CancellationToken::new(),
+                command_id: None,
+                replies: tokio::sync::mpsc::channel(1).0,
+                over_connect: false,
+                read_only: false,
+                over_relay: false,
+                over_remote: false,
+                guest: None,
+                ports: Arc::default(),
+            };
+            let request = parallax_protocol::jsonrpc::Request {
+                id: 1.into(),
+                method: method.to_owned(),
+                params: Some(params),
+            };
+            Asked(crate::methods::dispatch(context, request))
+        }
+
+        /// Makes the request `method`, and lets it go as a closing connection does, as soon as it
+        /// saved something. Returns once the daemon stopped, which waits for its work.
+        async fn let_go_once_saved(&self, method: &str, params: Value) {
+            let before = self.settings();
+            let cancel = CancellationToken::new();
+            let mut asked = self.ask(&cancel, method, params);
+            let saved = async {
+                while self.settings() == before {
+                    asked.start().await;
+                    // Whatever that sent the store runs before this does.
+                    let go = CancellationToken::new();
+                    self.daemon.store.run(&go, |_| Ok(())).await.unwrap();
+                }
+            };
+            time::timeout(PATIENCE, saved).await.unwrap();
+            cancel.cancel();
+            drop(asked);
+            self.daemon.agents.shutdown().await;
+        }
+    }
+
+    /// A request [`Kept::ask`] made.
+    struct Asked(futures_util::future::BoxFuture<'static, crate::methods::Reply>);
+
+    impl Asked {
+        /// Lets it run as far as it gets without waiting.
+        async fn start(&mut self) {
+            let polled = poll_fn(|cx| Poll::Ready(self.0.as_mut().poll(cx))).await;
+            assert!(polled.is_pending(), "it answered already: {polled:?}");
+        }
+
+        async fn answer(self) -> Result<Value, super::ErrorObject> {
+            match time::timeout(PATIENCE, self.0).await.unwrap() {
+                crate::methods::Reply::Response(response) => response.into_result(),
+                other => panic!("not a response: {other:?}"),
+            }
+        }
+    }
+
+    /// Requests that each take from a session of [`store_session`]'s, made so, what it's let in by.
+    fn changes_of_access() -> Vec<(Value, &'static str, Value)> {
+        let issuer = crate::clerk::Config::from_env().issuer;
+        let account = json!({ "tokenHash": "", "userId": "user_b", "issuer": issuer });
+        let device = || json!({});
+        let removed = json!({ "removedClients": [DEVICE] });
+        vec![
+            (device(), "access/remove", json!({ "thumbprint": DEVICE })),
+            (device(), "access/setReadOnly", json!({ "id": "session" })),
+            (device(), "access/merge", removed),
+            (device(), "remote/revoke", json!({ "id": "session" })),
+            (device(), "relay/sign", account),
+            (
+                json!({ "peer": true }),
+                "access/forgetHost",
+                json!({ "hostId": DEVICE }),
+            ),
+        ]
     }
 
     /// Whatever becomes of the connection that asked.
@@ -2974,23 +3050,39 @@ mod tests {
         let issuer = crate::clerk::Config::from_env().issuer;
         let token = json!({ "iss": issuer, "sub": "user_b" }).to_string();
         let token = format!("e30.{}.", crate::remote::base64url(token.as_bytes()));
-        let account = json!({ "tokenHash": "", "userId": "user_b", "issuer": issuer });
+        let mut changes = changes_of_access();
+        changes.push((json!({}), "relay/register", json!({ "token": token })));
         let mut undone = Vec::new();
-        for (method, params) in [
-            ("access/remove", json!({ "thumbprint": DEVICE })),
-            ("access/setReadOnly", json!({ "id": "session" })),
-            ("relay/sign", account),
-            ("relay/register", json!({ "token": token })),
-            ("access/merge", json!({ "removedClients": [DEVICE] })),
-            // It removes the session first, then its key.
-            ("remote/revoke", json!({ "id": "session" })),
-        ] {
-            let (closed, lists) = let_go_once_saved(json!({}), method, params).await;
-            if !closed || lists.trusts_client(DEVICE) {
+        for (made, method, params) in changes {
+            let kept = Kept::new(made).await;
+            kept.let_go_once_saved(method, params).await;
+            let lists = kept.lists().await;
+            if !kept.closed() || lists.trusts_client(DEVICE) || lists.trusts_host(DEVICE) {
                 undone.push(method);
             }
         }
         assert!(undone.is_empty(), "{undone:?}");
+    }
+
+    #[tokio::test]
+    async fn a_change_of_access_cancelled_before_it_starts_is_skipped() {
+        let mut changes = changes_of_access();
+        // With no account to record, it may still turn the relay on.
+        changes.push((json!({}), "relay/sign", json!({ "tokenHash": "" })));
+        for (made, method, params) in changes {
+            let kept = Kept::new(made).await;
+            let unchosen = "DELETE FROM host_settings WHERE key = 'relay'";
+            kept.db.execute(unchosen, []).unwrap();
+            let before = kept.settings();
+            let cancel = CancellationToken::new();
+            let mut asked = kept.ask(&cancel, method, params);
+            asked.start().await;
+            cancel.cancel();
+            let refused = asked.answer().await.unwrap_err();
+            assert_eq!(refused.code, REQUEST_CANCELLED, "{method}: {refused}");
+            assert_eq!(kept.settings(), before, "{method}");
+            assert!(!kept.closed(), "{method}");
+        }
     }
 
     /// Whatever becomes of the connection that asked.
@@ -3002,15 +3094,98 @@ mod tests {
             ("hosted", "hostedClient"),
             ("peer", "agentWork"),
         ] {
-            // `requireApproval` is written after the others.
+            let kept = Kept::new(json!({ made: true })).await;
             let params = json!({ setting: false, "requireApproval": true });
-            let made = json!({ made: true });
-            let (closed, lists) = let_go_once_saved(made, "host/settings/set", params).await;
-            if !closed || !lists.requires_approval() {
+            kept.let_go_once_saved("host/settings/set", params).await;
+            if !kept.closed() || !kept.lists().await.requires_approval() {
                 undone.push(setting);
             }
         }
         assert!(undone.is_empty(), "{undone:?}");
+    }
+
+    /// The whole change is one write: when any of it can't be read or kept, the client hears so,
+    /// nothing changed, and it can try again.
+    #[tokio::test]
+    async fn a_change_of_access_is_saved_whole_or_not_at_all() {
+        let full = |key: &str| {
+            let broken = format!(
+                "CREATE TRIGGER full BEFORE INSERT ON host_settings WHEN NEW.key = '{key}'
+                 BEGIN SELECT RAISE(ABORT, 'full'); END"
+            );
+            (broken, "DROP TRIGGER full".to_owned())
+        };
+        let unreadable = |key: &str| {
+            let set = |value: &str| {
+                format!("UPDATE host_settings SET value = {value} WHERE key = '{key}'")
+            };
+            (set("'-' || value"), set("substr(value, 2)"))
+        };
+        let (sessions, lists) = ("remote_sessions", "account_access");
+        let any = || {
+            let reads = [unreadable(sessions), unreadable(lists)];
+            [reads, [full(sessions), full(lists)]].concat()
+        };
+        let (revoke, set) = ("remote/revoke", "host/settings/set");
+        let id = || json!({ "id": "session" });
+        let made = |kind: &str| json!({ kind: true });
+        let only_paired = json!({ "thumbprint": OTHER });
+        let removed = format!(r#""removedClients":["{DEVICE}"]"#);
+        let refused = format!(r#""refusedPeers":["{DEVICE}"]"#);
+        let required = r#""switchedOn":true"#;
+        let web = json!({ "remoteWeb": false });
+        let web_and_approval = json!({ "remoteWeb": false, "requireApproval": true });
+        let hosted = json!({ "hostedClient": false });
+        let work = json!({ "agentWork": false });
+        // Each with what it keeps in the end, and what it can't do without.
+        for (made, method, params, saved, breaks) in [
+            (json!({}), revoke, id(), &*removed, any()),
+            (only_paired, revoke, id(), required, any()),
+            (made("peer"), revoke, id(), &*refused, any()),
+            (made("peer"), set, work, "agent_work=false", any()),
+            (
+                made("browser"),
+                set,
+                web,
+                "remote_web=false",
+                vec![unreadable(sessions)],
+            ),
+            (
+                made("browser"),
+                set,
+                web_and_approval,
+                required,
+                vec![full("remote_web"), full(lists)],
+            ),
+            (
+                made("hosted"),
+                set,
+                hosted,
+                "hosted_client=false",
+                vec![unreadable(sessions)],
+            ),
+        ] {
+            let case = format!("{made} {method} {params}");
+            let kept = Kept::new(made).await;
+            let go = CancellationToken::new();
+            for (broken, mended) in breaks {
+                kept.db.execute_batch(&broken).unwrap();
+                let before = kept.settings();
+                let refused = kept.ask(&go, method, params.clone()).answer().await;
+                let refused = refused.expect_err(&format!("{case} with {broken}"));
+                assert_eq!(refused.code, INTERNAL_ERROR, "{case}: {refused}");
+                assert_eq!(kept.settings(), before, "{case} with {broken}");
+                assert!(!kept.closed(), "{case} with {broken}");
+                kept.db.execute_batch(&mended).unwrap();
+            }
+            kept.ask(&go, method, params).answer().await.unwrap();
+            assert!(kept.closed(), "{case}");
+            assert!(
+                kept.settings().contains(saved),
+                "{case}: {}",
+                kept.settings()
+            );
+        }
     }
 
     /// A device that joined by itself (0116) may use every route, and losing its access ends its
@@ -3045,8 +3220,7 @@ mod tests {
                             super::access::set_read_only(&daemon, &cancel, session).await
                         }
                         Loss::Account => {
-                            let moved = super::access::record_account(&daemon, "user_b", &issuer);
-                            moved.await.map_err(super::ErrorObject::internal_error)
+                            super::access::record_account(&daemon, &cancel, "user_b", &issuer).await
                         }
                     }
                     .unwrap();

@@ -190,7 +190,7 @@ impl Lists {
     /// Whether this computer vouches for the one with relay id `id`: it joined, or it was approved.
     /// Allow alone isn't proof of the computer's identity (0091), and a stale list can carry both
     /// marks, in which case the restriction still wins.
-    fn trusts_host(&self, id: &str) -> bool {
+    pub(super) fn trusts_host(&self, id: &str) -> bool {
         self.joined_hosts.contains_key(id)
             || (self.approved_hosts.contains(id) && !self.allowed_hosts.contains(id))
     }
@@ -949,22 +949,31 @@ pub(crate) type Account = (String, String);
 /// instance plxd checks tokens of count (PLX-1049). One recorded before plxd kept the instance is
 /// on the development instance, the only one then.
 pub(crate) async fn accounts(daemon: &Daemon) -> Vec<Account> {
-    let checked: Vec<String> = [Some(daemon.clerk.issuer()), daemon.clerk.legacy_issuer()]
-        .into_iter()
-        .flatten()
-        .map(str::to_owned)
-        .collect();
+    let checked = checked_issuers(daemon);
     daemon
         .reader
         .run(&CancellationToken::new(), move |db| {
-            db.relay_accounts(crate::clerk::DEVELOPMENT_ISSUER)
-                .map_err(|e| store_error(&e))
+            read_accounts(db, &checked)
         })
         .await
         .unwrap_or_default()
+}
+
+/// The issuers of the instances plxd checks tokens of.
+pub(super) fn checked_issuers(daemon: &Daemon) -> Vec<String> {
+    [Some(daemon.clerk.issuer()), daemon.clerk.legacy_issuer()]
         .into_iter()
-        .filter(|(issuer, _)| checked.contains(issuer))
+        .flatten()
+        .map(str::to_owned)
         .collect()
+}
+
+/// [`accounts`], on the instances `checked`.
+pub(super) fn read_accounts(db: &Store, checked: &[String]) -> Result<Vec<Account>, ErrorObject> {
+    let accounts = db.relay_accounts(crate::clerk::DEVELOPMENT_ISSUER);
+    let mut accounts = accounts.map_err(|e| store_error(&e))?;
+    accounts.retain(|(issuer, _)| checked.contains(issuer));
+    Ok(accounts)
 }
 
 /// The Clerk user id this host registered under, the first of [`accounts`], if any.
@@ -981,12 +990,13 @@ pub(crate) async fn account(daemon: &Daemon) -> Option<String> {
 /// hand stays. Called where nothing drops it, as [`write`] is.
 async fn change_accounts(
     daemon: &Daemon,
+    cancel: &CancellationToken,
     change: impl FnOnce(&mut Vec<Account>) -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
+) -> Result<(), ErrorObject> {
     let home = daemon.clerk.issuer().to_owned();
     let left = daemon
         .store
-        .run(&CancellationToken::new(), move |db| {
+        .run(cancel, move |db| {
             let mut accounts = db
                 .relay_accounts(crate::clerk::DEVELOPMENT_ISSUER)
                 .map_err(|e| store_error(&e))?;
@@ -1001,8 +1011,7 @@ async fn change_accounts(
                 .map_err(|e| store_error(&e))?;
             Ok(left)
         })
-        .await
-        .map_err(|e| e.message)?;
+        .await?;
     if let Some((sessions, hosts)) = left {
         for session in sessions {
             info!(%session, "ended the session of a device or computer on the last account");
@@ -1055,12 +1064,15 @@ fn keep_lists(db: &Store, lists: &Lists) -> Result<(), ErrorObject> {
 /// the first becomes the first, and the first stays trusted (PLX-1465). Any other replaces both.
 pub(crate) async fn record_account(
     daemon: &Daemon,
+    cancel: &CancellationToken,
     user: &str,
     issuer: &str,
-) -> Result<(), String> {
-    refuse_going_back(daemon, issuer).await?;
+) -> Result<(), ErrorObject> {
+    refuse_going_back(daemon, issuer)
+        .await
+        .map_err(ErrorObject::invalid_params)?;
     let account = (issuer.to_owned(), user.to_owned());
-    change_accounts(daemon, move |accounts| {
+    change_accounts(daemon, cancel, move |accounts| {
         if accounts.get(1) == Some(&account) {
             accounts.swap(0, 1);
         } else if accounts.first() != Some(&account) {
@@ -1094,8 +1106,8 @@ pub(crate) async fn refuse_going_back(daemon: &Daemon, issuer: &str) -> Result<(
 
 /// Trusts `account` beside the one this host registered under, which stays first, for the move
 /// to production (PLX-1465): its devices' sign-ins count here from now on.
-pub(crate) async fn trust_account(daemon: &Daemon, account: Account) -> Result<(), String> {
-    change_accounts(daemon, move |accounts| {
+pub(crate) async fn trust_account(daemon: &Daemon, account: Account) -> Result<(), ErrorObject> {
+    change_accounts(daemon, &CancellationToken::new(), move |accounts| {
         let Some(first) = accounts.first().cloned() else {
             return Err("This computer isn't on an account yet.".to_owned());
         };
@@ -1149,23 +1161,29 @@ pub(crate) async fn lost_approval(daemon: &Daemon, host: &str, mut changes: watc
     }
 }
 
-/// [`write`], for what the user does here: removing something or making it read-only turns
-/// `requireApproval` on (0116), since the person holding that device may still be signed in, and
-/// could come back under a new key.
+/// [`write`], for what the user does here ([`by_user`]).
 async fn update(
     daemon: &Daemon,
     cancel: &CancellationToken,
     change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject> + Send + 'static,
 ) -> Result<Lists, ErrorObject> {
-    let change = move |lists: &mut Lists| {
+    write(daemon, cancel, by_user(change)).await
+}
+
+/// `change`, as the user's own: removing something or making it read-only turns `requireApproval`
+/// on (0116), since the person holding that device may still be signed in, and could come back
+/// under a new key.
+fn by_user(
+    change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject>,
+) -> impl FnOnce(&mut Lists) -> Result<(), ErrorObject> {
+    move |lists| {
         let before = lists.limited();
         change(lists)?;
         for limit in lists.limited().difference(&before) {
             lists.require_for(limit.clone());
         }
         Ok(())
-    };
-    write(daemon, cancel, change).await
+    }
 }
 
 /// Changes the stored lists with `change`, ends the sessions of every removed key and of each
@@ -1193,61 +1211,98 @@ async fn write_on(
     account: Option<Account>,
     change: impl FnOnce(&mut Lists, bool) -> Result<(), ErrorObject> + Send + 'static,
 ) -> Result<Lists, ErrorObject> {
-    let (lists, ended, limited, gone, opened) = daemon
+    let changed = daemon
         .store
         .run(cancel, move |db| {
-            let mut lists = read_lists(db)?;
-            let closed = !lists.takes_proofs();
-            let read_only_before = lists.read_only_clients.clone();
-            let removed_before = lists.removed_hosts();
             let accounts = db
                 .relay_accounts(crate::clerk::DEVELOPMENT_ISSUER)
                 .map_err(|e| store_error(&e))?;
-            change(&mut lists, account.is_some_and(|a| accounts.contains(&a)))?;
-            lists.drop_limited();
-            let mut gone = lists.removed_hosts();
-            gone.retain(|id, removals| removed_before.get(id) != Some(removals));
-            keep_lists(db, &lists)?;
-            // A removed device's session works only until its host learns of the removal.
-            let mut sessions = read_sessions(db)?;
-            let (ended, kept) = sessions.drain(..).partition::<Vec<_>, _>(|s| {
-                lists.removed_clients.contains(&s.thumbprint)
-                    || (s.peer && !lists.knows_host(&s.thumbprint))
-            });
-            if !ended.is_empty() {
-                write_sessions(db, &kept)?;
-            }
-            let limited = kept
-                .into_iter()
-                .filter(|s| {
-                    lists.read_only_clients.contains(&s.thumbprint)
-                        && !read_only_before.contains(&s.thumbprint)
-                })
-                .map(|s| s.id)
-                .collect::<Vec<_>>();
-            let opened = closed && lists.takes_proofs();
-            Ok((lists, ended, limited, gone, opened))
+            let on_account = account.is_some_and(|a| accounts.contains(&a));
+            change_lists(db, |lists| change(lists, on_account))
         })
         .await?;
-    for session in ended {
-        info!(session = %session.id, "ended a removed device's session");
-        daemon.remote.revoke(&session.id);
+    changed.carry_out(daemon);
+    Ok(changed.lists)
+}
+
+/// [`write`]'s part in the store, for a job that saves more with it. Once that job is saved, its
+/// caller has the rest to do ([`Changed::carry_out`]).
+fn change_lists(
+    db: &Store,
+    change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject>,
+) -> Result<Changed, ErrorObject> {
+    let mut lists = read_lists(db)?;
+    let closed = !lists.takes_proofs();
+    let read_only_before = lists.read_only_clients.clone();
+    let removed_before = lists.removed_hosts();
+    change(&mut lists)?;
+    lists.drop_limited();
+    let mut gone = lists.removed_hosts();
+    gone.retain(|id, removals| removed_before.get(id) != Some(removals));
+    keep_lists(db, &lists)?;
+    // A removed device's session works only until its host learns of the removal.
+    let mut sessions = read_sessions(db)?;
+    let (ended, kept) = sessions.drain(..).partition::<Vec<_>, _>(|s| {
+        lists.removed_clients.contains(&s.thumbprint)
+            || (s.peer && !lists.knows_host(&s.thumbprint))
+    });
+    if !ended.is_empty() {
+        write_sessions(db, &kept)?;
     }
-    for session in limited {
-        info!(%session, "closed a session whose device became read-only");
-        daemon.remote.revoke(&session);
+    let limited = kept
+        .into_iter()
+        .filter(|s| {
+            lists.read_only_clients.contains(&s.thumbprint)
+                && !read_only_before.contains(&s.thumbprint)
+        })
+        .map(|s| s.id)
+        .collect();
+    Ok(Changed {
+        opened: closed && lists.takes_proofs(),
+        lists,
+        ended: ended.into_iter().map(|s| s.id).collect(),
+        limited,
+        gone: gone.into_keys().collect(),
+    })
+}
+
+/// What [`change_lists`] did.
+#[must_use = "its sessions end once it's carried out"]
+pub(crate) struct Changed {
+    lists: Lists,
+    /// The sessions of removed keys and of computers no longer approved.
+    ended: Vec<String>,
+    /// The sessions of keys that just became read-only.
+    limited: Vec<String>,
+    /// The computers it removed.
+    gone: Vec<String>,
+    /// Proofs count here again.
+    opened: bool,
+}
+
+impl Changed {
+    /// Does what follows from the change, now that it's saved.
+    pub(crate) fn carry_out(&self, daemon: &Daemon) {
+        for session in &self.ended {
+            info!(%session, "ended a removed device's session");
+            daemon.remote.revoke(session);
+        }
+        for session in &self.limited {
+            info!(%session, "closed a session whose device became read-only");
+            daemon.remote.revoke(session);
+        }
+        for host_id in &self.gone {
+            info!(%host_id, "a computer was removed");
+            forget_connection(daemon, host_id);
+        }
+        if self.opened {
+            daemon.relay.reports.ask_everyone();
+        }
+        let access = &daemon.remote.access;
+        access.drop_removed(&self.lists.removed_clients);
+        access.approve_listed(&self.lists.approved_clients);
+        access.changed();
     }
-    for host_id in gone.into_keys() {
-        info!(%host_id, "a computer was removed");
-        forget_connection(daemon, &host_id);
-    }
-    if opened {
-        daemon.relay.reports.ask_everyone();
-    }
-    daemon.remote.access.drop_removed(&lists.removed_clients);
-    daemon.remote.access.approve_listed(&lists.approved_clients);
-    daemon.remote.access.changed();
-    Ok(lists)
 }
 
 /// Adds `thumbprint` to the approved clients, unless it was removed.
@@ -1393,18 +1448,12 @@ pub(crate) async fn merge(
     Ok(())
 }
 
-/// `requireApproval` in `host/settings` (0116).
-pub(crate) async fn set_require_approval(
-    daemon: &Daemon,
-    cancel: &CancellationToken,
-    on: bool,
-) -> Result<(), ErrorObject> {
-    write(daemon, cancel, move |lists| {
+/// `requireApproval` in `host/settings` (0116), in the caller's store job, as [`change_lists`] is.
+pub(crate) fn switch_approval(db: &Store, on: bool) -> Result<Changed, ErrorObject> {
+    change_lists(db, |lists| {
         lists.switch_approval(on);
         Ok(())
     })
-    .await?;
-    Ok(())
 }
 
 /// `requireApproval` as `host/settings` shows it: absent while the user is signed out here, when
@@ -1467,16 +1516,22 @@ pub(crate) async fn remove(
     info!(%thumbprint, "removed a device");
     let known = lists(daemon).await?.removed_clients.contains(&thumbprint);
     let key = thumbprint.clone();
-    update(daemon, cancel, move |lists| {
-        lists.removed_clients.insert(key);
-        lists.merge(Lists::default());
-        Ok(())
-    })
-    .await?;
+    let removed = daemon.store.run(cancel, move |db| remove_key(db, key));
+    removed.await?.carry_out(daemon);
     if !known {
         daemon.relay.reports.tell_removed(thumbprint);
     }
     Ok(())
+}
+
+/// [`remove`]'s change, in the caller's store job, as [`change_lists`] is.
+pub(super) fn remove_key(db: &Store, key: String) -> Result<Changed, ErrorObject> {
+    let remove = |lists: &mut Lists| {
+        lists.removed_clients.insert(key);
+        lists.merge(Lists::default());
+        Ok(())
+    };
+    change_lists(db, by_user(remove))
 }
 
 /// Who signed `statement` for the account of `user`, what it says is limited, and the report that
@@ -2299,30 +2354,17 @@ pub(super) fn refuse_peer(db: &Store, thumbprint: &str) -> Result<(), ErrorObjec
     keep_lists(db, &lists)
 }
 
-/// Ends every session other computers' agents have here, and forgets which were refused, as
-/// `agentWork` turns off (0101).
-pub(crate) async fn close_peers(daemon: &Daemon) {
-    let closed = daemon
-        .store
-        .run(&CancellationToken::new(), |db| {
-            let mut sessions = read_sessions(db)?;
-            let (closed, kept) = sessions.drain(..).partition::<Vec<_>, _>(|s| s.peer);
-            write_sessions(db, &kept)?;
-            let mut lists = read_lists(db)?;
-            lists.refused_peers.clear();
-            keep_lists(db, &lists)?;
-            Ok(closed)
-        })
-        .await;
-    match closed {
-        Ok(closed) => {
-            for session in closed {
-                info!(session = %session.id, "ended a computer's agents' session");
-                daemon.remote.revoke(&session.id);
-            }
-        }
-        Err(error) => warn!(error = %error.message, "could not end computers' sessions"),
-    }
+/// Drops every session other computers' agents have here, and forgets which were refused, in the
+/// write that turns `agentWork` off (0101). Which those were, for the caller to close once it's
+/// saved.
+pub(crate) fn end_peers(db: &Store) -> Result<Vec<String>, ErrorObject> {
+    let mut sessions = read_sessions(db)?;
+    let (ended, kept) = sessions.drain(..).partition::<Vec<_>, _>(|s| s.peer);
+    write_sessions(db, &kept)?;
+    let mut lists = read_lists(db)?;
+    lists.refused_peers.clear();
+    keep_lists(db, &lists)?;
+    Ok(ended.into_iter().map(|s| s.id).collect())
 }
 
 /// `POST /api/auth/approval`: the next step of a new device's request, from the key it is for. A
@@ -2644,7 +2686,8 @@ mod tests {
 
     async fn change(daemon: &Daemon, account: &Account) {
         let account = account.clone();
-        let changed = change_accounts(daemon, move |accounts| {
+        let stop = CancellationToken::new();
+        let changed = change_accounts(daemon, &stop, move |accounts| {
             *accounts = vec![account];
             Ok(())
         });

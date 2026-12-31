@@ -81,13 +81,12 @@ pub(crate) async fn relay_sign(
     context: &Context,
     params: RelaySignParams,
 ) -> Result<RelaySignResult, ErrorObject> {
+    let cancel = context.cancel.clone();
     context
         .detached(|daemon| async move {
             let user = params.user_id.as_deref().filter(|user| !user.is_empty());
             let issuer = params.issuer.as_deref();
-            crate::relay::sign(&daemon, &params.token_hash, user, issuer)
-                .await
-                .map_err(ErrorObject::invalid_params)
+            crate::relay::sign(&daemon, &cancel, &params.token_hash, user, issuer).await
         })
         .await
 }

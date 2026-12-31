@@ -30,6 +30,7 @@ use crate::agents::store_error;
 use crate::images;
 use crate::logging::untrusted;
 use crate::server::Daemon;
+use crate::server::remote::{access, browsers, close_hosted, hosted_clients};
 use crate::worktree::{DEFAULT_BRANCH_PREFIX, valid_branch_prefix};
 
 const SYSTEM_VERSION: &str = "/System/Library/CoreServices/SystemVersion.plist";
@@ -882,8 +883,9 @@ pub(crate) async fn set_settings(
         .await
 }
 
-/// [`set_settings`]' work. A change to `connect` wakes the tailnet listener, one to `remote` the
-/// remote listener, and one to `remote` or `relay` the relay connection.
+/// [`set_settings`]' work. The settings, the sessions they end, and `requireApproval` are one write, so
+/// all of it is saved or, with an error, none. A change to `connect` wakes the tailnet listener, one
+/// to `remote` the remote listener, and one to `remote` or `relay` the relay connection.
 #[expect(
     clippy::too_many_lines,
     reason = "one branch per setting, read in order"
@@ -948,9 +950,11 @@ async fn save_settings(
     }
     let stored_prefix = branch_prefix.clone();
     let live = Arc::clone(&daemon);
-    let mut settings = daemon
+    let (settings, ended, approval) = daemon
         .store
         .run(&cancel, move |db| {
+            // The sessions a setting that turns off closes.
+            let mut ended = Vec::new();
             if let Some(on) = auto_resume {
                 db.set_auto_resume(on).map_err(|e| store_error(&e))?;
                 info!(auto_resume = on, "changed the host's auto-resume setting");
@@ -1020,10 +1024,16 @@ async fn save_settings(
             }
             if let Some(on) = remote_web {
                 db.set_remote_web(on).map_err(|e| store_error(&e))?;
+                if !on {
+                    ended.extend(browsers(db)?);
+                }
                 info!(remote_web = on, "changed the host's web client setting");
             }
             if let Some(on) = hosted_client {
                 db.set_hosted_client(on).map_err(|e| store_error(&e))?;
+                if !on {
+                    ended.extend(hosted_clients(db)?);
+                }
                 info!(
                     hosted_client = on,
                     "changed the host's hosted client setting"
@@ -1048,11 +1058,17 @@ async fn save_settings(
             }
             if let Some(on) = agent_work {
                 db.set_agent_work(on).map_err(|e| store_error(&e))?;
+                if !on {
+                    ended.extend(access::end_peers(db)?);
+                }
                 info!(
                     agent_work = on,
                     "changed whether agents on other computers work here"
                 );
             }
+            let approval = require_approval
+                .map(|on| access::switch_approval(db, on))
+                .transpose()?;
             if let Some(name) = device_name {
                 db.set_device_name(name.as_deref())
                     .map_err(|e| store_error(&e))?;
@@ -1082,7 +1098,7 @@ async fn save_settings(
                     }
                 });
             }
-            read_settings(db)
+            Ok((read_settings(db)?, ended, approval))
         })
         .await?;
     if connect.is_some() {
@@ -1091,25 +1107,19 @@ async fn save_settings(
     if remote.is_some() {
         daemon.remote.changed.notify_one();
     }
-    if remote_web == Some(false) {
-        crate::server::remote::close_browsers(&daemon).await;
-    }
-    if agent_work == Some(false) {
-        crate::server::remote::access::close_peers(&daemon).await;
+    for session in ended {
+        info!(%session, "closed a session whose setting turned off");
+        daemon.remote.revoke(&session);
     }
     if hosted_client == Some(false) {
-        crate::server::remote::close_hosted(&daemon).await;
+        close_hosted(&daemon);
     }
-    if let Some(on) = require_approval {
-        // The rest is saved by now, so a cancel no longer skips this.
-        let cancel = CancellationToken::new();
-        crate::server::remote::access::set_require_approval(&daemon, &cancel, on).await?;
+    if let Some(approval) = approval {
+        approval.carry_out(&daemon);
         info!(
-            require_approval = on,
+            require_approval,
             "changed whether a new device needs approval"
         );
-        // Left out while the user is signed out here, as `read_settings` has it.
-        settings.require_approval = settings.require_approval.and(Some(on));
     }
     if let Some(prefix) = &branch_prefix {
         daemon.agents.set_branch_prefix(prefix);
@@ -1192,7 +1202,7 @@ fn read_settings(db: &parallax_store::Store) -> Result<HostSettings, ErrorObject
         relay_push: Some(db.relay_push().map_err(|e| store_error(&e))?),
         relay_webhooks: Some(db.relay_webhooks().map_err(|e| store_error(&e))?),
         agent_work: Some(db.agent_work().map_err(|e| store_error(&e))?),
-        require_approval: crate::server::remote::access::approval_setting(db)?,
+        require_approval: access::approval_setting(db)?,
         device_name: db.device_name().map_err(|e| store_error(&e))?,
         device_icon: db.device_icon().map_err(|e| store_error(&e))?,
     })
