@@ -1813,6 +1813,8 @@ pub(crate) async fn sign(
             .unwrap_or(daemon.clerk.issuer());
         let issuer = crate::server::remote::access::issuer_for(daemon, issuer, legacy);
         crate::server::remote::access::record_account(daemon, cancel, user, &issuer).await?;
+    } else if cancel.is_cancelled() {
+        return Err(ErrorObject::request_cancelled());
     }
     on_unless_chosen(daemon).await;
     Ok(RelaySignResult {

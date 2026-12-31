@@ -3066,8 +3066,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_change_of_access_cancelled_before_it_starts_is_skipped() {
-        for (made, method, params) in changes_of_access() {
+        let mut changes = changes_of_access();
+        // With no account to record, it may still turn the relay on.
+        changes.push((json!({}), "relay/sign", json!({ "tokenHash": "" })));
+        for (made, method, params) in changes {
             let kept = Kept::new(made).await;
+            let unchosen = "DELETE FROM host_settings WHERE key = 'relay'";
+            kept.db.execute(unchosen, []).unwrap();
             let before = kept.settings();
             let cancel = CancellationToken::new();
             let mut asked = kept.ask(&cancel, method, params);
@@ -3150,7 +3155,7 @@ mod tests {
                 set,
                 web_and_approval,
                 required,
-                vec![full(lists)],
+                vec![full("remote_web"), full(lists)],
             ),
             (
                 made("hosted"),

@@ -651,11 +651,13 @@ async fn a_computer_is_trusted_once_it_shows_its_own_proof() {
     assert!(state.joined_hosts.is_empty(), "{:?}", state.joined_hosts);
 
     // One added with Allow alone is trusted on its proof like a new one. Its count stays, so its
-    // removal on a computer this one hasn't heard from still wins.
+    // removal on a computer this one hasn't heard from still wins. The new one may join as well, if its
+    // proof is only looked at now.
     require_approval(&mut client, false).await;
     hub.say(hello(&allowed, Some(own(&allowed))));
-    let state = until(&mut client, |state| !state.joined_hosts.is_empty()).await;
-    assert_eq!(state.joined_hosts, [allowed.thumbprint()]);
+    let joined = |state: &AccessState| state.joined_hosts.contains(&allowed.thumbprint());
+    let state = until(&mut client, joined).await;
+    assert!(joined(&state), "{:?}", state.joined_hosts);
     assert_eq!(state.host_removals.get(&allowed.thumbprint()), None);
 
     hub.say(hello(&gone, Some(own(&gone))));
@@ -785,11 +787,16 @@ async fn an_approved_device_vouches_for_its_computer_where_approval_is_required(
 }
 
 /// The computer a device runs on could approve that device's next key for every other computer, so
-/// it's trusted no longer than the device.
+/// it's trusted no longer than the device. Limiting the device requires approval, so its computer
+/// doesn't come back by itself with a new key. With the old key it doesn't even once the user turns
+/// that off.
+///
+/// Each round tries one key. Nothing says when a computer was turned down, and one with a new key may
+/// join if its proof is only looked at once approval is off.
 #[tokio::test]
 async fn a_limited_devices_computer_is_no_longer_trusted() {
     let issuer = clerk().await;
-    for remove in [true, false] {
+    for (remove, turned_off) in [(true, false), (true, true), (false, false), (false, true)] {
         let hub = Hub::start().await;
         let (dir, laptop) = (temp_dir(), temp_dir());
         let (server, mut client, routes, host_id) = host_on(&hub, dir.path(), &issuer).await;
@@ -809,8 +816,8 @@ async fn a_limited_devices_computer_is_no_longer_trusted() {
         }
         let state = client.call::<AccessMerge>(lists).await.unwrap();
         assert!(state.joined_hosts.is_empty(), "{:?}", state.joined_hosts);
+        assert_eq!(state.require_approval, Some(true));
 
-        // Nor does it come back by itself, with the old key or a new one, whatever is turned off.
         let fresh = temp_dir();
         let next = proof(
             &issuer,
@@ -818,13 +825,16 @@ async fn a_limited_devices_computer_is_no_longer_trusted() {
             Some(&thumbprint(fresh.path())),
             Some(&computer.thumbprint()),
         );
-        hub.say(hello(&computer, Some(next.clone())));
         let back = join(&issuer, &routes, &host_id, &next, fresh.path()).await;
         assert!(asked(&back), "{back:?}");
-        require_approval(&mut client, false).await;
-        hub.say(hello(&computer, Some(shown)));
+        if turned_off {
+            require_approval(&mut client, false).await;
+        }
+        let again = if turned_off { shown } else { next };
+        hub.say(hello(&computer, Some(again)));
         sleep(Duration::from_millis(200)).await;
-        assert!(access(&mut client).await.joined_hosts.is_empty());
+        let state = access(&mut client).await;
+        assert!(state.joined_hosts.is_empty(), "{:?}", state.joined_hosts);
         server.stop().await;
     }
 }
