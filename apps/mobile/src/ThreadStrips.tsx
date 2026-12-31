@@ -25,10 +25,10 @@ import {
   UserRoundPlus,
   X,
 } from "lucide-react-native";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsFocused } from "@react-navigation/native";
 import { Trans } from "react-i18next";
-import { LayoutAnimation, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { FlatList, LayoutAnimation, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 
 import type {
   AgentBackgroundTask,
@@ -64,7 +64,7 @@ import { showAlert, showPrompt } from "./dialogStore";
 import { DiffView } from "./Diff";
 import { editRows } from "./diffLogic";
 import { FileCard } from "./FileCard";
-import { piecesOf } from "./guestText";
+import { type GuestRow, guestRows } from "./guestText";
 import { QuestionCard } from "./QuestionCard";
 import { font } from "./theme";
 import { Button, Dot, Icon, KindIcon, T, useColors, WorkingMark } from "./ui";
@@ -290,8 +290,8 @@ interface Tab {
   compact: ReactNode;
   /** What a tap opens above the row. */
   panel?: ReactNode;
-  /** Whether the panel says when there's more of it below, for what's read before it's answered. */
-  saysMore?: boolean;
+  /** Whether the panel scrolls itself, as a long list does. */
+  scrolls?: boolean;
   /** What a tap does instead, such as opening the parent thread. */
   onPress?: () => void;
 }
@@ -313,10 +313,11 @@ function Tabs({ tabs }: { tabs: readonly Tab[] }) {
   };
   return (
     <View style={[styles.tabs, { borderColor: c.border, backgroundColor: c.surface }]}>
-      {shown && (
-        <Panel key={shown.key} saysMore={shown.saysMore}>
+      {shown?.scrolls && shown.panel}
+      {shown && !shown.scrolls && (
+        <ScrollView style={[styles.panel, { borderBottomColor: c.border }]} contentContainerStyle={{ padding: 14, gap: 8 }}>
           {shown.panel}
-        </Panel>
+        </ScrollView>
       )}
       <View style={styles.tabRow}>
         {tabs.map((tab, i) => (
@@ -337,53 +338,6 @@ function Tabs({ tabs }: { tabs: readonly Tab[] }) {
         ))}
       </View>
     </View>
-  );
-}
-
-/**
- * A tab's details, which scroll when they're long. With `saysMore`, a row under them says when
- * there's more below, and a tap on it scrolls on. They show from the top again once some are gone,
- * so the message after one that was answered is read from its start.
- */
-function Panel({ saysMore, children }: { saysMore?: boolean; children: ReactNode }) {
-  const c = useColors();
-  const view = useRef<ScrollView>(null);
-  const size = useRef({ top: 0, height: 0, full: 0 });
-  const [more, setMore] = useState(false);
-  const measured = (part: Partial<typeof size.current>) => {
-    const { top, height, full } = Object.assign(size.current, part);
-    setMore(!!saysMore && top + height < full - 1);
-  };
-  return (
-    <>
-      <ScrollView
-        ref={view}
-        style={[styles.panel, { borderBottomColor: c.border }]}
-        contentContainerStyle={{ padding: 14, gap: 8 }}
-        scrollEventThrottle={100}
-        onLayout={(e) => measured({ height: e.nativeEvent.layout.height })}
-        onContentSizeChange={(_, full) => {
-          if (!saysMore || full >= size.current.full) return measured({ full });
-          view.current?.scrollTo({ y: 0, animated: false });
-          measured({ full, top: 0 });
-        }}
-        onScroll={(e) => measured({ top: e.nativeEvent.contentOffset.y })}
-      >
-        {children}
-      </ScrollView>
-      {more && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => view.current?.scrollTo({ y: size.current.top + size.current.height * 0.9 })}
-          style={({ pressed }) => [styles.more, { borderBottomColor: c.border }, pressed && { backgroundColor: c.hover }]}
-        >
-          <T muted style={{ fontSize: 13, lineHeight: 17 }}>
-            {t("Show more")}
-          </T>
-          <Icon icon={ChevronDown} size={12} color={c.mutedForeground} />
-        </Pressable>
-      )}
-    </>
   );
 }
 
@@ -535,11 +489,29 @@ function QueueList({
 
 /**
  * The messages the thread's guest suggested (0108), each whole with its files, and Send at its end,
- * so it's read before Send makes it the user's own turn. Dismiss drops it.
+ * so it's read before Send makes it the user's own turn. Dismiss drops it. A row under them says
+ * when there's more below, and a tap on it scrolls on. Once one is answered they show from the top
+ * again, so the next is read from its start. Only the pieces near what's on screen are drawn.
  */
 function GuestList({ hostId, link, connected }: { hostId: string; link: GuestLink; connected: boolean }) {
+  const c = useColors();
   const [busy, setBusy] = useState(false);
   const off = busy || !connected;
+  const { suggestions = [] } = link;
+  const rows = useMemo(() => guestRows(suggestions), [suggestions]);
+  const list = useRef<FlatList<GuestRow>>(null);
+  const size = useRef({ top: 0, height: 0, full: 0 });
+  const [more, setMore] = useState(false);
+  const measured = (part: Partial<typeof size.current>) => {
+    const { top, height, full } = Object.assign(size.current, part);
+    setMore(top + height < full - 1);
+  };
+  const listed = useRef(suggestions);
+  useEffect(() => {
+    if (listed.current.some((old) => !suggestions.some((s) => s.id === old.id)))
+      list.current?.scrollToOffset({ offset: 0, animated: false });
+    listed.current = suggestions;
+  }, [suggestions]);
   async function answer(method: "guest/send" | "guest/dismiss", { id, files }: GuestSuggestion) {
     setBusy(true);
     const done = await window.parallax.request(hostId, method, {
@@ -553,29 +525,53 @@ function GuestList({ hostId, link, connected }: { hostId: string; link: GuestLin
   }
   return (
     <>
-      {(link.suggestions ?? []).map((s) => (
-        <View key={s.id} style={[styles.line, { alignItems: "flex-end" }]}>
-          <View style={{ flex: 1, gap: 8 }}>
-            {!!s.text && (
-              <View>
-                {piecesOf(s.text).map((piece, i) => (
-                  <T key={i} style={text}>
-                    {piece}
-                  </T>
+      <FlatList
+        ref={list}
+        data={rows}
+        extraData={off}
+        keyExtractor={(row) => row.key}
+        windowSize={7}
+        style={[styles.panel, { borderBottomColor: c.border }]}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 14 }}
+        scrollEventThrottle={100}
+        onLayout={(e) => measured({ height: e.nativeEvent.layout.height })}
+        onContentSizeChange={(_, full) => measured({ full })}
+        onScroll={(e) => measured({ top: e.nativeEvent.contentOffset.y })}
+        renderItem={({ item: { s, text: piece, first, last } }) => (
+          <View style={[styles.guest, first && { paddingTop: 14 }]}>
+            <View style={{ flex: 1, gap: 8 }}>
+              {!!piece && <T style={styles.piece}>{piece}</T>}
+              {last &&
+                s.files?.map(({ name, size }, file) => (
+                  <FileCard
+                    key={file}
+                    source={{ hostId, path: `${s.id}/${file}`, name, guest: { link: link.id, suggestion: s.id, file, size } }}
+                  />
                 ))}
-              </View>
+            </View>
+            {last ? (
+              <>
+                <Action icon={ArrowUp} label={t("Send")} disabled={off} onPress={() => void answer("guest/send", s)} />
+                <Action icon={X} label={t("Dismiss")} disabled={off} onPress={() => void answer("guest/dismiss", s)} />
+              </>
+            ) : (
+              <View style={{ width: 2 * 26 + 8 }} />
             )}
-            {s.files?.map(({ name, size }, file) => (
-              <FileCard
-                key={file}
-                source={{ hostId, path: `${s.id}/${file}`, name, guest: { link: link.id, suggestion: s.id, file, size } }}
-              />
-            ))}
           </View>
-          <Action icon={ArrowUp} label={t("Send")} disabled={off} onPress={() => void answer("guest/send", s)} />
-          <Action icon={X} label={t("Dismiss")} disabled={off} onPress={() => void answer("guest/dismiss", s)} />
-        </View>
-      ))}
+        )}
+      />
+      {more && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => list.current?.scrollToOffset({ offset: size.current.top + size.current.height * 0.9 })}
+          style={({ pressed }) => [styles.more, { borderBottomColor: c.border }, pressed && { backgroundColor: c.hover }]}
+        >
+          <T muted style={{ fontSize: 13, lineHeight: 17 }}>
+            {t("Show more")}
+          </T>
+          <Icon icon={ChevronDown} size={12} color={c.mutedForeground} />
+        </Pressable>
+      )}
     </>
   );
 }
@@ -694,7 +690,7 @@ export function ThreadStrips({
       full: from,
       compact: from,
       panel: <GuestList hostId={hostId} link={guestLink} connected={connected} />,
-      saysMore: true,
+      scrolls: true,
     });
   }
 
@@ -994,6 +990,9 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   panel: { maxHeight: 260, borderBottomWidth: StyleSheet.hairlineWidth },
+  guest: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
+  // Room for the marks over a piece's first line and under its last, which are cut at its edges.
+  piece: { ...text, paddingVertical: 6, marginVertical: -6 },
   more: {
     flexDirection: "row",
     alignItems: "center",
