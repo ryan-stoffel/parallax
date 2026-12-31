@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::thread::Binding;
 use super::{Reply, parse, pretty};
+use crate::paths::{GUEST_UPLOAD, UPLOADS_DIR};
 
 /// The tools this module serves.
 pub const TOOLS: &[&str] = &["present_files"];
@@ -229,8 +230,14 @@ fn relative(folder: &Path, asked: &str) -> Result<Option<String>, String> {
 
 /// A file saved outside `folder`, copied into its top level under its own name, replacing an
 /// earlier copy, so the app can read it. Its name. Never writes through a symlink or over a folder.
+/// A guest's PDF (0108) isn't copied: the chat shows it by its name alone.
 fn copy_in(folder: &Path, source: &Path) -> Result<String, String> {
     let shown = source.display();
+    if is_guests_pdf(source) {
+        return Err(format!(
+            "{shown} came from a guest, and the chat already shows it by its name"
+        ));
+    }
     let meta = std::fs::metadata(source).map_err(|_| format!("{shown} doesn't exist"))?;
     if !meta.is_file() {
         return Err(format!("{shown} is not a file"));
@@ -254,9 +261,40 @@ fn copy_in(folder: &Path, source: &Path) -> Result<String, String> {
     Ok(name.to_owned())
 }
 
+/// Whether `source` is a PDF in a guest's folder of the uploads.
+fn is_guests_pdf(source: &Path) -> bool {
+    let source = source
+        .canonicalize()
+        .unwrap_or_else(|_| source.to_path_buf());
+    let named = |at: usize| {
+        let folder = source.ancestors().nth(at).and_then(Path::file_name);
+        folder.unwrap_or_default().to_string_lossy().into_owned()
+    };
+    let pdf = source
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+    pdf && named(1).starts_with(GUEST_UPLOAD) && named(2) == UPLOADS_DIR
+}
+
 #[cfg(test)]
 mod tests {
-    use super::relative;
+    use super::{copy_in, relative};
+
+    #[test]
+    fn a_guests_pdf_is_not_copied_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("work");
+        std::fs::create_dir(&folder).unwrap();
+        let copied = |from: &str| {
+            let source = dir.path().join("uploads").join(from);
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            std::fs::write(&source, b"%PDF-").unwrap();
+            copy_in(&folder, &source)
+        };
+        assert!(copied("guest-1/a.pdf").unwrap_err().contains("guest"));
+        assert_eq!(copied("guest-1/b.png").as_deref(), Ok("b.png"));
+        assert_eq!(copied("1/c.pdf").as_deref(), Ok("c.pdf"));
+    }
 
     #[test]
     fn paths_resolve_inside_the_folder_only() {

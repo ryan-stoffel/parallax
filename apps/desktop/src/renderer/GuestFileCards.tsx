@@ -75,6 +75,12 @@ function Pages({ file, onClose }: { file: File; onClose: () => void }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState<{ index: number; src: string }>();
   const [failed, setFailed] = useState(false);
+  // Only a PDF that takes a while says it's loading, so a quick one doesn't flash.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 300);
+    return () => clearTimeout(timer);
+  }, []);
   const wanted = useRef(0);
   const drawing = useRef(false);
   // One page at a time, so turning fast doesn't draw each page passed.
@@ -113,7 +119,7 @@ function Pages({ file, onClose }: { file: File; onClose: () => void }) {
   }, [file]);
   if (failed)
     return <Text file={file} onClose={onClose} instead={t("Parallax couldn't open this PDF.")} />;
-  if (!pdf || !page) return null;
+  if (!pdf || !page) return slow && <Text file={file} onClose={onClose} instead={t("Loading…")} />;
   return (
     <Lightbox
       images={[{ src: page.src, name: file.name }]}

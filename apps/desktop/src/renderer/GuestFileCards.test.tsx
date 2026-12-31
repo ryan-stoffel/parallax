@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
+import { FileCard } from "./FileCard";
 import { GuestFileCards } from "./GuestFileCards";
 import PlainText from "./PlainText";
 
@@ -23,7 +24,8 @@ const opened = vi.fn(async (_bytes: unknown, _maxImageSize?: number) => ({
 }));
 const dropped = vi.fn();
 const drawn = vi.fn(async (_pdf: unknown, n: number) => ({ toDataURL: () => `data:page-${n}` }));
-vi.mock("./documents", () => ({
+vi.mock("./documents", async (original) => ({
+  ...(await original<typeof import("./documents")>()),
   openPdf: (bytes: unknown, maxImageSize?: number) => opened(bytes, maxImageSize),
   drawPdfPage: (pdf: unknown, n: number) => drawn(pdf, n),
 }));
@@ -77,13 +79,59 @@ test("turning fast draws one page at a time, skips those passed, and drops each 
   expect(dropped.mock.calls).toEqual([[1], [2], [pages]]);
 });
 
+test("a PDF that takes a while says it's loading, and can be closed before it opens", async () => {
+  drawn.mockClear();
+  let ready = () => {};
+  const answer = opened.getMockImplementation()!;
+  opened.mockImplementationOnce(async (bytes) => {
+    await new Promise<void>((resolve) => (ready = resolve));
+    return answer(bytes);
+  });
+  await render(<GuestFileCards names={["a.pdf"]} files={[new File(["%PDF-"], "a.pdf")]} />);
+  const click = (label: string) =>
+    act(async () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click());
+  await click("Open a.pdf");
+  expect(document.querySelector("dialog")).toBeNull();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
+  expect(document.querySelector("dialog")?.textContent).toContain("Loading…");
+  await click("Close");
+  expect(document.querySelector("dialog")).toBeNull();
+  await act(async () => ready());
+  expect(drawn).not.toHaveBeenCalled();
+});
+
+test("a guest's sent PDF shows by its name alone, and the owner's by its first page", async () => {
+  drawn.mockClear();
+  const request = vi.fn(async () => ({ result: { data: btoa("%PDF-"), size: 5 } }));
+  Object.assign(window, {
+    parallax: { request, connectionState: async () => ({ status: "connected", capabilities: {} }) },
+  });
+  const cards = (
+    <>
+      <FileCard hostId="host" file="/data/uploads/guest-01a0/theirs.pdf" />
+      <FileCard hostId="host" file={String.raw`C:\data\uploads\guest-01a1\theirs.PDF`} />
+      <FileCard hostId="host" file="/data/uploads/01a2/mine.pdf" />
+    </>
+  );
+  await render(cards);
+  await until(() => expect(document.querySelectorAll("img")).toHaveLength(1));
+  expect(request.mock.calls).toEqual([
+    ["host", "host/readUpload", { path: "/data/uploads/01a2/mine.pdf" }],
+  ]);
+  expect(document.body.textContent).toContain("theirs.pdf");
+});
+
 test("a text file marks each character that shows nothing, and none its text needs", async () => {
   const marks = () => document.querySelectorAll(".cm-specialChar").length;
   const one = "\u{e0061} \u{fe01} \u{e0110} \u2060 \u200b \u3164 \u115f a\u200d a\ufe0f \u202e";
   await render(<PlainText text={one} label="notes.txt" />);
   expect(marks()).toBe(10);
   act(() => root?.unmount());
-  const needed = "é ❤\ufe0f 👩🏽\u200d💻 🏳\ufe0f\u200d🌈 1\ufe0f\u20e3 می\u200cخواهم क्\u200dष";
+  const tag = (c: string) => String.fromCodePoint(0xe0000 + c.charCodeAt(0));
+  const flags = ["gbeng", "gbsct", "gbwls"]
+    .map((name) => `\u{1f3f4}${Array.from(name, tag).join("")}\u{e007f}`)
+    .join(" ");
+  const needed = `é ❤\ufe0f 👩🏽\u200d💻 🏳\ufe0f\u200d🌈 1\ufe0f\u20e3 ${flags} می\u200cخواهم क्\u200dष`;
   await render(<PlainText text={needed} label="notes.txt" />);
   expect(marks()).toBe(0);
 });

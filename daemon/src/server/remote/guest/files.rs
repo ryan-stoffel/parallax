@@ -136,9 +136,20 @@ pub(super) fn check(files: &[(String, Vec<u8>)]) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `text` has characters that don't show: Unicode's tags, or variation selectors in a row.
-/// One alone picks how the character before it looks.
+/// The flags of England, Scotland, and Wales: a black flag, and their letters as tags.
+const FLAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+/// Whether `text` has characters that don't show: Unicode's tags outside [`FLAGS`], or variation
+/// selectors in a row. One alone picks how the character before it looks.
 fn hides(text: &str) -> bool {
+    // A space for each, so what's on either side of one doesn't join up.
+    let text = FLAGS
+        .iter()
+        .fold(text.to_owned(), |text, flag| text.replace(flag, " "));
     let mut after_selector = false;
     text.chars().any(|c| {
         let selector = matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}');
@@ -151,7 +162,7 @@ fn hides(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::pixels::tests::png;
-    use super::{check, safe_name};
+    use super::{FLAGS, check, safe_name};
 
     #[test]
     fn a_name_keeps_no_path_no_line_break_and_no_device() {
@@ -203,6 +214,7 @@ mod tests {
         // An emoji's selector and joiner, a kanji's variant, and a Persian word's non-joiner.
         let text = "é 👍🏽 ❤\u{fe0f} 👩\u{200d}💻 葛\u{e0100} می\u{200c}خواهم";
         assert_eq!(why("a.txt", text.as_bytes()), "");
+        assert_eq!(why("a.txt", FLAGS.concat().as_bytes()), "");
         for bytes in [&b"MZ\0\0"[..], b"\xff\xfeh\0i\0", b"caf\xe9"] {
             assert!(why("a.txt", bytes).contains("Save it as UTF-8"));
         }
@@ -210,7 +222,12 @@ mod tests {
 
     #[test]
     fn a_text_file_shows_everything_it_holds() {
-        for text in ["a\u{e0061}b", "a\u{fe01}\u{e0110}b"] {
+        let [england, scotland, _] = FLAGS;
+        // Another place's flag, one without its end, and one inside another.
+        let texas = england.replace("\u{e0062}\u{e0065}", "\u{e0075}\u{e0073}");
+        let open = england.trim_end_matches('\u{e007f}');
+        let within = england.replace('\u{e0065}', &format!("{scotland}\u{e0065}"));
+        for text in ["a\u{e0061}b", "a\u{fe01}\u{e0110}b", &texas, open, &within] {
             assert!(why("a.txt", text.as_bytes()).contains("don't show"));
         }
     }

@@ -1009,6 +1009,8 @@ async fn a_guests_files_wait_off_the_disk_until_the_owner_who_saw_them_sends_the
         .next()
         .unwrap()
         .unwrap();
+    // The app tells a guest's file by its folder.
+    assert!(folder.file_name().to_string_lossy().starts_with("guest-"));
     let file = std::fs::read(folder.path().join("notes.txt")).unwrap();
     assert_eq!(file, b"Read this");
     let (heard, _) = socket.call("guest/suggestions", mine).await;

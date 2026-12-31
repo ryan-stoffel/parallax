@@ -2,6 +2,7 @@ import { t } from "i18next";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { isGuestFile } from "./attachments";
 import { drawPdfPage, openPdf } from "./documents";
 import { readUpload } from "./uploads";
 
@@ -49,10 +50,10 @@ async function firstPage(bytes: Promise<ArrayBuffer | Uint8Array>, width: number
 
 /**
  * A file that isn't an image, as a card (PLX-779): a PDF's first page, an image, or a text file's
- * first lines (0090), or else its name, with its type in a badge. `file` is one attached in the composer, or the path on `hostId` of one sent,
- * which `host/readUpload` reads. With `onRemove`, hovering shows a remove button. With
- * `progress`, the share of it sent so far shows as a bar along its bottom (PLX-835), red once
- * `failed`.
+ * first lines (0090), or else its name, with its type in a badge. `file` is one attached in the
+ * composer, or the path on `hostId` of one sent, which `host/readUpload` reads. A PDF a guest sent
+ * shows by its name alone. With `onRemove`, hovering shows a remove button. With `progress`, the
+ * share of it sent so far shows as a bar along its bottom (PLX-835), red once `failed`.
  */
 export function FileCard({
   file,
@@ -77,7 +78,8 @@ export function FileCard({
   const type = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase() ?? "FILE";
   const [preview, setPreview] = useState<Preview>();
   useEffect(() => {
-    const shows = type === "PDF" || imageTypes.has(type) || textTypes.has(type);
+    const pdf = type === "PDF" && !(typeof file === "string" && isGuestFile(file));
+    const shows = pdf || imageTypes.has(type) || textTypes.has(type);
     if (!shows || (typeof file === "string" && !hostId)) return;
     let live = true;
     let drawing: Promise<Preview | undefined>;

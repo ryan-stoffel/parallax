@@ -17,6 +17,9 @@ export const encodedImage = (image: PromptImage, n: number): Encoded => ({
 /** Whether `path` is one `encodedImage` named, which the transcript shows as the image itself. */
 export const isImagePath = (path: string) => /[/\\]image-\d+\.(?:png|jpg|gif|webp)$/.test(path);
 
+/** Whether `path` is a file a guest sent (0108), which plxd saves in a folder named for it. */
+export const isGuestFile = (path: string) => /[/\\]guest-[^/\\]+[/\\][^/\\]+$/.test(path);
+
 /**
  * `text` as the agent gets it: the paths of the files sent with it listed after it. A list it
  * already ends in, such as one Stop put back, takes them, so the message keeps one.

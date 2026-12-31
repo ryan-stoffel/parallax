@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use super::agent::plain_message;
 use super::{Context, Cursor, Session, read_only};
+use crate::paths::GUEST_UPLOAD;
 use crate::server::Daemon;
 use crate::server::remote::guest::{self, Claimed, Link, refusal};
 use crate::store::store_error;
@@ -322,9 +323,9 @@ async fn deliver(daemon: Arc<Daemon>, thread: RunId, claimed: Claimed) -> Result
     sent.map(|_| ())
 }
 
-/// Writes each of `files` as `<uploads>/<new id>/<its name>`, as `host/upload` does. The paths, and
-/// the folders made for them. The names are plxd's own (`safe_name`), so none leaves its folder. If
-/// one can't be written, none stays.
+/// Writes each of `files` as `<uploads>/guest-<new id>/<its name>`, which `host/readUpload` serves as
+/// it does the owner's own. The paths, and the folders made for them. The names are plxd's own
+/// (`safe_name`), so none leaves its folder. If one can't be written, none stays.
 fn save(
     uploads: &std::path::Path,
     names: &[String],
@@ -332,7 +333,7 @@ fn save(
 ) -> Result<(Vec<String>, Vec<PathBuf>), ErrorObject> {
     let (mut paths, mut folders) = (Vec::new(), Vec::new());
     for (name, bytes) in names.iter().zip(files) {
-        let folder = uploads.join(Uuid::now_v7().to_string());
+        let folder = uploads.join(format!("{GUEST_UPLOAD}{}", Uuid::now_v7()));
         folders.push(folder.clone());
         let path = folder.join(name);
         if let Err(error) = fs::create_dir_all(&folder).and_then(|()| fs::write(&path, bytes)) {
