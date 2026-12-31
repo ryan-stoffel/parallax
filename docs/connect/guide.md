@@ -193,6 +193,7 @@ Tailscale is optional. A computer with Tailscale reports its address as one more
 
 - `plx connect status` prints the account, host id, relay state, and routes, then opens a real stream through the relay back to the computer. Each run spends one of its 30 new streams a minute. `--json` prints the same as one object.
 - Check connection in Settings > Sharing & access does the same, and also checks your sign-in. Copy diagnostics copies a report with no token or user id in it, for a bug report.
+- `plx connect status` also lists the last try this computer made at each of your others, with its id. `plx connect trace <id>` shows that try's stages and where it stopped. Run it on the other computer to see its end. See [A failed try](troubleshooting.md#a-failed-try).
 - `npx plx-cli doctor` checks Parallax on this computer. It can fix some problems and hand the rest to Claude Code or Codex. In the app, it's Diagnose a problem in the command menu.
 
 Older copies of plx, including plx-cli 0.7.0 on npm, print no connection check. Older apps have no Check connection.
@@ -205,6 +206,7 @@ Older copies of plx, including plx-cli 0.7.0 on npm, print no connection check. 
 | `plx connect add <ssh destination>` | The same on another computer over SSH |
 | `plx connect approve` | Approves a waiting device, or shows a new code to type |
 | `plx connect status [--json]` | Shows this computer's state and checks a real stream through the relay |
+| `plx connect trace <id>` | Shows one try at connecting to another computer, from this computer's logs |
 | `plx connect unlink` | Turns the relay off here and keeps the registration |
 | `plx connect remove` | Signs in again and removes this computer from your account |
 | `plx doctor` | Checks Parallax on this computer |

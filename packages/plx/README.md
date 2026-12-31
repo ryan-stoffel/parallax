@@ -19,7 +19,8 @@ Every download is checked against the SHA-256 its GitHub release reports, and pl
 | `plx connect` | Signs in, installs plxd here, registers it with the relay, and turns on `relay` and `remote`. With a browser here, a second Allow has your account vouch for this computer. Devices signed in to your account then connect to it by themselves ([0116](../../docs/decisions/0116-same-account-devices.md)), and plx is done. With no browser, plx also shows a setup code. Your devices connect without it. Typing it in the desktop app on another of your computers lets agents on your other computers work here too. plx says when a device joined, and exits. Where Require approval for new devices is on, your other device and plx show the same 6-digit code instead. Allow it there if they match. With the command from that device's Add computer, which names it with `--device`, that's all. Otherwise you also press Enter here. |
 | `plx connect add <ssh destination>` | The same on another computer over SSH, with the sign-in here. |
 | `plx connect approve` | Approves a device waiting to sign in, once its code matches, or shows a new code to type on a device. |
-| `plx connect status [--json]` | Prints the account, host id, relay state, and routes, then opens a real stream through the relay back to this computer and says whether sign-in, the relay, the listener, or the stream failed, and what to do. It exits 0 either way. plx holds no token, so a Clerk sign-in is checked only in Settings. See [Scripts](#scripts) for `--json`. |
+| `plx connect status [--json]` | Prints the account, host id, relay state, and routes, then opens a real stream through the relay back to this computer and says whether sign-in, the relay, the listener, or the stream failed, and what to do. It exits 0 either way. plx holds no token, so a Clerk sign-in is checked only in Settings. It also lists the last try this computer made at each of your others: when, its id, and how it went. See [Scripts](#scripts) for `--json`. |
+| `plx connect trace <id>` | Prints what this computer's logs have on one try at connecting: each route's stages in order, where it stopped and why, and the lines that name it in the app's log and `plxd.log`. The id is the same on the other computer, where it prints that end. It only reads files, so it works while plxd is stopped. It exits 1 when no log names the id. |
 | `plx connect unlink` | Turns the relay off here and keeps the registration, so the host id and webhook URLs stay. Signed-in devices keep their sessions until removed in Settings. |
 | `plx connect remove` | Signs in again and removes this computer from your account. |
 | `plx doctor` | Checks Parallax on this computer and hands what's left to your coding agent. See [Doctor](#doctor). |
@@ -89,6 +90,16 @@ Each `plx connect status` that gets as far as the stream spends one of this comp
 | `check.fix` | string or null | What to do about it, for people. |
 | `check.roundTripMs` | number or null | How long the stream took, when it passed. |
 | `check.diagnostics` | string or null | The result as text for a bug report. It holds no token, ticket, session, or user id. |
+| `attempts` | object array | The last try this computer made at each other one, the newest first. |
+| `attempts[].computer` | string | The other computer's host id, or its certificate's fingerprint if it was paired on the network. |
+| `attempts[].name` | string or null | The name the app shows for it. |
+| `attempts[].trace` | string | The try's id, for `plx connect trace`. |
+| `attempts[].at` | string | When it started, in ISO 8601. |
+| `attempts[].does` | string | `connect`, or `signIn` for signing in there, which comes before a first connection or after a refused one. |
+| `attempts[].ok` | boolean | Whether it got through. |
+| `attempts[].stage`, `attempts[].reason` | string or null | Where it stopped and why, as [troubleshooting](../../docs/connect/troubleshooting.md#a-failed-try) lists them. Null when it got through. |
+| `attempts[].over` | string or null | The route that won: `relay`, `lan`, `tailnet`, or `local`. |
+| `attempts[].ms` | number | How long it took. |
 
 ## Doctor
 

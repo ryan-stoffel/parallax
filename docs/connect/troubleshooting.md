@@ -95,8 +95,52 @@ The relay's streams end at `plxd`'s listener on this computer, TCP port 7341.
 | `Network access`: `on, not listening: <reason>` | See the reason under [Listener](#listener-listener). |
 | `Routes`: `none` | The listener isn't up. Fix that first. |
 | `<device> is waiting for approval. Run plx connect approve.` | Run `npx plx-cli connect approve`, compare the codes, then press Enter, or `n` to deny. |
+| `Last try at each computer from here:` | Each line is one of your other computers: when this one last tried to connect to it, the try's id, and how it went. See [A failed try](#a-failed-try). |
 
 Text and `--json` both exit 0 when `plxd` answered, connected or not. When `plxd` doesn't answer, it exits 1.
+
+## A failed try
+
+Each try at connecting to another computer has an id of 16 characters, such as `5c2fb50bc68232a3`. The app, `plxd` on both computers, and Parallax Relay log it. It's random and says nothing about you or your computers. To see how a try went:
+
+```sh
+npx plx-cli connect trace 5c2fb50bc68232a3
+```
+
+It prints each route the try took with its stages in order, where it stopped, and the lines about it in the app's log and in `plxd.log`. `npx plx-cli connect status` lists the ids of the last tries, and the app's log has the older ones. Run the same command on the other computer to see its end. If it finds nothing there, the try never reached that computer, or its `plxd` is too old to log the id.
+
+A try stops at one of these parts, in this order:
+
+| Part | In `plx` | What it is |
+| --- | --- | --- |
+| `signIn` | `sign-in` | Your account's sign-in, which the relay checks |
+| `relay` | `the relay` | This computer's connection to the relay |
+| `stream` | `the stream` | The relay's connection to the other computer |
+| `listener` | `the listener` | The other computer's `plxd`, answering on any route |
+| `key` | `the computer's key` | Its proof that it's the computer you added |
+| `access` | `access` | Whether it lets this computer in |
+| `session` | `the session` | What the app does once it's in |
+
+If several routes failed, it names the part the relay route stopped at. `trace` shows the others.
+
+| Reason | In `plx` | What to do |
+| --- | --- | --- |
+| `signedOut` | `the app isn't signed in` | Sign in from Profile in the sidebar. |
+| `refused` | `the relay didn't take the sign-in` | Sign in again from Profile in the sidebar. |
+| `clock` | `this computer's clock is off` | Set this computer's clock to the right time. |
+| `rateLimited` | `too many requests` | Wait a minute. |
+| `dailyLimit` | `the other computer used today's data through the relay` | The relay takes connections to it again at midnight UTC. Computers on the same network still connect directly. |
+| `busy` | `the other computer has too many connections open` | Close a connection to that computer. It can have 16 open through the relay. |
+| `unreachable` | `nothing answered` | At the relay, check this computer's network, proxy, and firewall for `relay.parallax.codes`. At the listener, check that the other computer is on and on this network. |
+| `timeout` | `it took too long` | The same. |
+| `offline` | `the other computer isn't connected to the relay` | Wake that computer, and run `npx plx-cli connect status` on it. |
+| `noAnswer` | `the other computer didn't join` | Run `npx plx-cli connect status` on that computer. |
+| `notFound` | `the account has no such computer` | Check that both computers use the same account. If they do, run `npx plx-cli connect` on the other one. |
+| `wrongKey` | `another key answered` | Something else answered at that address, or that computer has a new key. If you didn't reset it, don't add it again until this is explained. |
+| `notApproved` | `the other computer hasn't let this one in` | Choose Ask again, then allow this computer on another device. |
+| `removed` | `the other computer removed this one` | Choose Start over with a new key. |
+| `incompatible` | `the other computer's plxd speaks another version` | Update Parallax on whichever computer is older. |
+| `failed` | `it failed` | Read the lines `trace` prints from the app's log and `plxd.log`. |
 
 ## Setting up with `plx connect`
 
@@ -276,7 +320,9 @@ Remove computer names, addresses, and host ids before you share a log. An instal
 | Where | What it holds |
 | --- | --- |
 | `~/.parallax/logs/plxd.log` (`%USERPROFILE%\.parallax\logs\plxd.log` on Windows) | `plxd`, on each computer: the relay link, and each client that connected and disconnected |
+| `~/.parallax/logs/connect/<computer>.log`, then `.1` | Each try at connecting from this computer to that one, one JSON line each |
 | `~/.parallax/desktop/logs/connection.log`, then `.1` and `.2` | The desktop app: each connection it made and lost |
+| `~/.parallax/desktop/logs/attempts.log`, then `.1` and `.2` | The desktop app: each try that failed |
 | Settings > About > Connection log on the phone | The phone, with the same lines as the desktop's, to read or copy |
 
 To find disconnects on a computer:
@@ -298,3 +344,5 @@ grep 'relay link' ~/.parallax/logs/plxd.log
 | `could not listen for remote clients` in `plxd.log` | The listener couldn't bind port 7341. |
 | `client_disconnect host=<name> route=<route> reason=<reason>` in the app's log | A connection that was up went. `reason` is `transport_closed`, `liveness_timeout`, `better_route`, `route_removed`, `new_device_key`, `app_closed`, `protocol_error`, `not_found`, `incompatible_protocol`, `ssh_setup`, or `refused`. |
 | `client_connect host=<name> route=<route>` in the app's log | A connection came up. `down_ms` and `last_reason` say how long the last one was down and why. |
+| `client_attempt host=<name> trace=<id> stage=<part> reason=<reason>` in `attempts.log` | A try that failed. See [A failed try](#a-failed-try). |
+| `trace=<id>` in any of these | The try the line belongs to. |
