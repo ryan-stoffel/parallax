@@ -3,7 +3,7 @@ import dgram from "node:dgram";
 import { once } from "node:events";
 import { test } from "node:test";
 
-import { openStun, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
+import { openStun, paired, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
 
 /** Openers that log each connection's calls. `left` answers for a route's sessions. */
 function fakes(left = {}) {
@@ -47,6 +47,19 @@ test("a session that leaves its route fails the run, which keeps its samples and
   await assert.rejects(timeRoutes(openers, samples, { ...SAMPLING, pauseMs: 0 }), /connection 1 of udp, block \d: the session went to udp, relay/);
   assert.ok(samples.length >= 90);
   assert.equal(open(), 0);
+});
+
+test("a paired difference compares two routes' blocks within each round, not across the window", () => {
+  const block = (route, block, ...times) => times.map((ms) => ({ route, connection: 0, block, ms }));
+  // The network slows down threefold in the second round, and the last has no `udp` block.
+  const samples = [
+    ...block("stun", 0, 40, 41, 400), ...block("udp", 0, 43, 42, 44),
+    ...block("udp", 1, 121, 123), ...block("stun", 1, 120, 122),
+    ...block("stun", 2, 50, 50), ...block("udp", 2, 49, 48),
+    ...block("stun", 3, 40),
+  ];
+  assert.deepEqual(paired(samples, "udp", "stun"), { rounds: 3, medianMs: 1, p25Ms: -1.5, p75Ms: 2, faster: 1 });
+  assert.equal(paired(samples, "udp", "relay"), undefined);
 });
 
 test("a STUN call is two answered requests, and a lost one is sent again and counted", async () => {

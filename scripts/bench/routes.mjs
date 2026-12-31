@@ -47,6 +47,29 @@ export async function timeRoutes(open, samples, { connections, blocks, calls, pa
   }
 }
 
+/**
+ * How much longer `route` took than `other`, in ms: the difference between the two blocks' medians
+ * in each round of three blocks, so what the network does during the window counts on both sides.
+ * Answers the median round, the middle half's ends, and the rounds in which `route` was faster.
+ */
+export function paired(samples, route, other) {
+  const median = (values) => {
+    const sorted = values.toSorted((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  };
+  const rounds = Map.groupBy(samples, ({ connection, block }) => `${connection} ${block}`);
+  const differences = [];
+  for (const round of rounds.values()) {
+    const of = (name) => round.filter((sample) => sample.route === name).map((sample) => sample.ms);
+    if (of(route).length && of(other).length) differences.push(median(of(route)) - median(of(other)));
+  }
+  if (!differences.length) return undefined;
+  const sorted = differences.toSorted((a, b) => a - b);
+  const rank = (p) => sorted[Math.ceil(p * sorted.length) - 1];
+  return { rounds: sorted.length, medianMs: median(sorted), p25Ms: rank(0.25), p75Ms: rank(0.75), faster: sorted.filter((ms) => ms < 0).length };
+}
+
 /** How long an answer has before its request is sent again, which counts as lost. */
 const RESEND_MS = 500;
 

@@ -79,7 +79,7 @@ import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { openStun, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
+import { openStun, paired, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
 import { count, slowestGap, summary } from "./timing-summary.mjs";
 import { attach } from "../../packages/plx/src/plxd.mjs";
 import { pickAsset, pickRelease, withSha256 } from "../../packages/plx/src/releases.mjs";
@@ -780,6 +780,8 @@ async function checkSignedIn(release, signal) {
             const values = samples.filter((sample) => sample.route === name).map((sample) => sample.ms);
             if (values.length) result[name] = exactRoundTrips(values);
           }
+          result.udpOverStun = paired(samples, "udp", "stun");
+          result.udpOverRelay = paired(samples, "udp", "relay");
         }
         return ROUTES.map((name) => `${name} ${result[name].n}`).join(", ") + " calls";
       });
@@ -1024,6 +1026,12 @@ function report(release, signedIn) {
     const { n, medianMs, p95Ms, maxMs, over100Ms } = metrics.routes[name];
     return `- ${title}: median ${medianMs.toFixed(3)} ms, p95 ${p95Ms.toFixed(3)} ms, max ${maxMs.toFixed(3)} ms, ${over100Ms} of ${n} over 100 ms`;
   });
+  for (const [name, title] of [["udpOverStun", "plain STUN"], ["udpOverRelay", "today's relay"]]) {
+    const difference = metrics.routes?.[name];
+    if (!difference) continue;
+    const { rounds, medianMs, p25Ms, p75Ms, faster } = difference;
+    routeLines.push(`- UDP relay minus ${title}, by round of blocks: median ${medianMs.toFixed(3)} ms, middle half ${p25Ms.toFixed(3)} to ${p75Ms.toFixed(3)} ms, faster in ${faster} of ${rounds}`);
+  }
   const { wifiBefore, wifiAfter, stunLost } = metrics.routes ?? {};
   if (routeLines.length) routeLines.push(`- STUN requests lost: ${stunLost}. Wi-Fi signal and noise: ${wifiBefore ?? "unknown"} before, ${wifiAfter ?? "unknown"} after`);
 
