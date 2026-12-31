@@ -74,8 +74,8 @@ test("a try the app gave up on after plxd connected is no success, and a name ca
   });
   const why = "stopped at the session: the app and the other computer are on different versions";
   const [, , studio, mini] = attemptLines(lastAttempts(dir));
-  assert.ok(mini?.endsWith(why), mini);
-  assert.ok(studio?.endsWith("connected over relay in 80 ms"), studio);
+  assert.ok(mini?.endsWith(why), mini ?? "no line for mini");
+  assert.ok(studio?.endsWith("connected over relay in 80 ms"), studio ?? "no line for studio");
   const { out } = await traced(FIRST, dir);
   assert.equal(out.split("\n")[0], `Connection to mini at 2026-12-31T07:32:01.123Z: ${why}`);
   rmSync(dir, { recursive: true });
