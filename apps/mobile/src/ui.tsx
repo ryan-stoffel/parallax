@@ -348,6 +348,9 @@ export function Button({
   );
 }
 
+/** The chat's column, its transcript over its message box: centered and no wider than reads well. */
+export const chatColumn = { width: "100%", maxWidth: 760, alignSelf: "center" } as const;
+
 /** Text in the desktop's type, the system's font, and color. */
 export function T({
   style,

@@ -32,7 +32,7 @@ import { getPrefs, setPrefs } from "./prefs";
 import { RepoIcon, useSharedIcons } from "./RepoIcon";
 import { homeless } from "./Sidebar";
 import { setStarted } from "./started";
-import { Button, DeviceIcon, Icon, Section, T, useColors } from "./ui";
+import { chatColumn, Button, DeviceIcon, Icon, Section, T, useColors } from "./ui";
 
 /** The default computer first, then the rest by name. */
 export const ordered = (computers: Computer[], defaultId?: string) =>
@@ -370,15 +370,17 @@ export function StartThreadScreen({ route, navigation }: NativeStackScreenProps<
           <Icon icon={ChevronDown} size={15} color={c.mutedForeground} />
         </Pressable>
       </Pressable>
-      <Composer
-        computer={computer}
-        draft={draft}
-        onDraft={setDraft}
-        onStart={start}
-        repo={repo?.id}
-        placeholder={repo ? t("Ask anything in {{repo}}", { repo: repo.name }) : t("Ask anything")}
-        bottom={Math.max(insets.bottom, 8)}
-      />
+      <View style={chatColumn}>
+        <Composer
+          computer={computer}
+          draft={draft}
+          onDraft={setDraft}
+          onStart={start}
+          repo={repo?.id}
+          placeholder={repo ? t("Ask anything in {{repo}}", { repo: repo.name }) : t("Ask anything")}
+          bottom={Math.max(insets.bottom, 8)}
+        />
+      </View>
     </KeyboardAvoidingView>
   );
 }

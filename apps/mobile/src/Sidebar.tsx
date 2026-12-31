@@ -1,13 +1,11 @@
-// The sidebar, as Claude's app has one: a swipe right on the main view opens it over most of the
-// screen. Its top wears the nightly sky, with the Parallax mark (a new thread where the last one
-// started), Projects, the filter, and search. Below are every computer's threads, as the desktop's
-// sidebar lists a host's: orchestrators, pinned, then the rest grouped by day or by repository, each
-// with its status (Working, Monitoring, Waiting, Needs you, Done, Failed), and pinned under the
-// list, as the desktop's, drawers for those working, snoozed, and archived. The filter narrows it to
-// one computer or repository. A swipe left on a thread shows Archive, and a full one archives it; on
-// an archived thread a swipe right does the same for Unarchive. A long press pins, snoozes, renames,
-// changes the Project of, or archives it. Its bottom has the profile picture (Settings), pull
-// requests, and New thread. The drawer keeps it mounted, so the sky never flickers in.
+// The sidebar's Threads tab, laid out as T3 Code's: the Parallax mark (a new thread where the last
+// one started), New thread, and Search, then chips that narrow the list to one computer or
+// repository and choose its groups. Below are every computer's threads, as the desktop's sidebar
+// lists a host's: orchestrators, pinned, then the rest grouped by day or by repository, each with its
+// status (Working, Monitoring, Waiting, Needs you, Done, Failed), and at the bottom, over the tab bar
+// (SidebarTabs.tsx), drawers for those working, snoozed, and archived. A swipe left on a thread shows
+// Archive, and a full one archives it; on an archived thread a swipe right does the same for
+// Unarchive. A long press pins, snoozes, renames, changes the Project of, or archives it.
 import * as Haptics from "expo-haptics";
 import { t } from "i18next";
 import type { LucideIcon } from "lucide-react-native";
@@ -20,7 +18,6 @@ import {
   ChevronDown,
   Folder,
   FolderGit2,
-  GitPullRequest,
   ListFilter,
   Pencil,
   Pin,
@@ -28,7 +25,7 @@ import {
   Search,
   SquarePen,
 } from "lucide-react-native";
-import { useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -63,7 +60,6 @@ import {
   waitingOf,
 } from "../../desktop/src/renderer/threads";
 import { uuidv7 } from "../../desktop/src/renderer/uuidv7";
-import { Avatar } from "./Account";
 import { Choices, type Choice } from "./Choices";
 import { showAlert, showMenu, showPrompt } from "./dialogStore";
 import { useFleet, type Computer } from "./fleet";
@@ -71,7 +67,7 @@ import { GlassButton } from "./Glass";
 import { ProviderLogo } from "./logos";
 import { setStarted } from "./started";
 import { OrchestratorGlyph, RepoIcon, useSharedIcons } from "./RepoIcon";
-import { ago, useNav, useShow } from "./nav";
+import { ago, SidebarControl, useNav, useShow } from "./nav";
 import {
   agentsLine,
   canOrchestrate,
@@ -81,10 +77,8 @@ import {
 } from "./orchestratorLogic";
 import { getPrefs } from "./prefs";
 import { threadProject } from "./Projects";
-import { AttentionBadge, Button, DeviceIcon, Empty, Icon, SkyBanner, T, useColors, Wordmark } from "./ui";
-
-/** How much of the screen's width the sidebar takes. */
-export const sidebarWidth = (screen: number) => Math.round(screen * 0.78);
+import { GlassChip } from "./PullRequestParts";
+import { AttentionBadge, Button, DeviceIcon, Empty, Icon, T, useColors, Wordmark } from "./ui";
 
 /** `path` with the home folder as `~`. */
 export const homeless = (path: string) =>
@@ -336,7 +330,7 @@ function Swipe({
   onPress: () => void;
   children: ReactNode;
 }) {
-  const width = sidebarWidth(useWindowDimensions().width);
+  const { width } = useContext(SidebarControl);
   const view = useRef<ScrollView>(null);
   const dragging = useRef(false);
   const armed = useRef(false);
@@ -392,11 +386,14 @@ function Swipe({
 
 /**
  * A thread's row, as the desktop's: its title and status, then quietly its repository and branch,
- * its lines changed, its computer's icon, and its provider's mark.
+ * its lines changed, its computer's icon, and its provider's mark. A `compact` one, for a thread put
+ * away, is a line: its repository's icon, title, and status. Beside the main view, the thread shown
+ * there is marked.
  */
-function ThreadRow({ entry, shared }: { entry: Entry; shared: ReadonlyMap<string, ChosenIcon> }) {
+function ThreadRow({ entry, shared, compact }: { entry: Entry; shared: ReadonlyMap<string, ChosenIcon>; compact?: boolean }) {
   const c = useColors();
   const show = useShow();
+  const { wide, runId } = useContext(SidebarControl);
   const { computers } = useFleet();
   const { thread, run, computer, title, repo, attention } = entry;
   const diff = run?.diff;
@@ -438,7 +435,7 @@ function ThreadRow({ entry, shared }: { entry: Entry; shared: ReadonlyMap<string
     <View style={[styles.line, { gap: 4 }]}>
       <Icon icon={AlarmClock} size={13} color={c.warning} />
       <T medium style={{ ...styles.small, color: c.warning }}>
-        {t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) })}
+        {compact ? resumeTime(thread.snoozedUntil!) : t("Wakes {{time}}", { time: resumeTime(thread.snoozedUntil!) })}
       </T>
     </View>
   ) : run?.status === "waiting" && attention === "settled" && !thread.archived ? (
@@ -471,37 +468,46 @@ function ThreadRow({ entry, shared }: { entry: Entry; shared: ReadonlyMap<string
         onAccessibilityAction={() => void view.archive(thread.id, !thread.archived)}
         onPress={() => show({ name: "Thread", params: { hostId: computer.machine.id, runId: thread.id } })}
         onLongPress={actions}
-        style={({ pressed }) => [styles.row, pressed && { backgroundColor: c.hover }]}
+        accessibilityState={{ selected: wide && runId === thread.id }}
+        style={({ pressed }) => [
+          styles.row,
+          compact && styles.compact,
+          wide && runId === thread.id && { backgroundColor: c.selected },
+          pressed && { backgroundColor: c.hover },
+        ]}
       >
-        <View style={styles.line}>
+        <View style={[styles.line, compact && { gap: 10 }]}>
+          {compact && <RepoIcon repo={entry.source} shared={shared} size={18} />}
           {thread.pinned && <Icon icon={Pin} size={12} color={c.faintForeground} />}
-          <T numberOfLines={1} style={{ flex: 1, fontWeight: unseen || attention === "needsYou" ? "600" : "400" }}>
+          <T numberOfLines={1} style={{ flex: 1, fontWeight: unseen || attention === "needsYou" ? "600" : "400", ...(compact && { color: c.mutedForeground }) }}>
             {title}
           </T>
           {status}
         </View>
-        <View style={styles.line}>
-          <RepoIcon repo={entry.source} shared={shared} size={14} />
-          <T faint numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
-            {[repo ?? t("No repo"), run?.branch].filter(Boolean).join(" · ")}
-          </T>
-          {!!diff?.files && (
-            <T style={styles.small}>
-              <T style={{ ...styles.small, color: c.added }}>+{diff.insertions}</T>{" "}
-              <T style={{ ...styles.small, color: c.danger }}>−{diff.deletions}</T>
+        {!compact && (
+          <View style={styles.line}>
+            <RepoIcon repo={entry.source} shared={shared} size={14} />
+            <T faint numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
+              {[repo ?? t("No repo"), run?.branch].filter(Boolean).join(" · ")}
             </T>
-          )}
-          <DeviceIcon name={computer.machine.name} size={13} color={c.faintForeground} />
-          {/* ponytail: the run's instance id picks the mark, which is its kind for the built-in
-              instances; an added instance shows the bot until `providers/list` is read here. */}
-          {run && <ProviderLogo kind={run.backend} size={13} color={c.faintForeground} />}
-        </View>
+            {!!diff?.files && (
+              <T style={styles.small}>
+                <T style={{ ...styles.small, color: c.added }}>+{diff.insertions}</T>{" "}
+                <T style={{ ...styles.small, color: c.danger }}>−{diff.deletions}</T>
+              </T>
+            )}
+            <DeviceIcon name={computer.machine.name} size={13} color={c.faintForeground} />
+            {/* ponytail: the run's instance id picks the mark, which is its kind for the built-in
+                instances; an added instance shows the bot until `providers/list` is read here. */}
+            {run && <ProviderLogo kind={run.backend} size={13} color={c.faintForeground} />}
+          </View>
+        )}
       </Pressable>
     </Swipe>
   );
 }
 
-/** A drawer's heading, as the desktop's: its name and count, a rule, and a chevron. */
+/** A drawer's heading, as T3's: its name, then its count and a chevron on the right. */
 function DrawerHeader({ title, count, open, onPress }: { title: string; count: number; open: boolean; onPress: () => void }) {
   const c = useColors();
   return (
@@ -512,10 +518,12 @@ function DrawerHeader({ title, count, open, onPress }: { title: string; count: n
       onPress={onPress}
       style={({ pressed }) => [styles.drawer, pressed && { opacity: 0.6 }]}
     >
-      <T muted medium style={{ fontSize: 13 }}>
-        {title} <T faint style={{ fontSize: 13 }}>({count})</T>
+      <T muted medium style={{ flex: 1, fontSize: 13 }}>
+        {title}
       </T>
-      <View style={[styles.rule, { backgroundColor: c.border }]} />
+      <T muted style={{ fontSize: 13, fontVariant: ["tabular-nums"] }}>
+        {count}
+      </T>
       <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
         <Icon icon={ChevronDown} size={14} color={c.faintForeground} />
       </View>
@@ -525,7 +533,8 @@ function DrawerHeader({ title, count, open, onPress }: { title: string; count: n
 
 /**
  * A drawer pinned under the list, as the desktop's Working, Snoozed, and Archived are, shown while
- * it holds any threads. Open, its rows scroll under a cap, so the list above keeps its room.
+ * it holds any threads. Open, its rows scroll under a cap, so the list above keeps its room, and
+ * several open share what a short window has.
  */
 function Drawer({
   title,
@@ -533,56 +542,48 @@ function Drawer({
   open,
   onToggle,
   shared,
+  compact,
 }: {
   title: string;
   entries: Entry[];
   open: boolean;
   onToggle: () => void;
   shared: ReadonlyMap<string, ChosenIcon>;
+  compact?: boolean;
 }) {
   const { height } = useWindowDimensions();
   if (!entries.length) return null;
   return (
-    <View>
+    <View style={{ flexShrink: open ? 1 : 0, minHeight: DRAWER }}>
       <DrawerHeader title={title} count={entries.length} open={open} onPress={onToggle} />
       {open && (
         <FlatList
-          style={{ maxHeight: Math.round(height * 0.28) }}
+          // At most a third of the screen, and less on a short one, so the list above keeps a few rows.
+          style={{ flexGrow: 0, flexShrink: 1, maxHeight: Math.round(Math.max(120, Math.min(height * 0.36, height - 500))) }}
           data={entries}
           keyExtractor={(e) => `${e.computer.machine.id}:${e.thread.id}`}
-          renderItem={({ item }) => <ThreadRow entry={item} shared={shared} />}
+          renderItem={({ item }) => <ThreadRow entry={item} shared={shared} compact={compact} />}
         />
       )}
     </View>
   );
 }
 
-type Scope = "all" | `computer:${string}` | `repo:${string}`;
 type GroupBy = "day" | "repo";
 
-/** The sky's bar below the status bar, and its fade into the list. */
-const BAR = 56;
-const FADE = 28;
+/** A drawer's heading's height. */
+const DRAWER = 40;
 
-/**
- * The sidebar's sky and page, across the whole screen behind the sidebar and the main view: one
- * sky, so the main view's rounded corners show its sky where they meet it, not an edge.
- */
-export function SidebarSky() {
-  const insets = useSafeAreaInsets();
-  const bar = insets.top + BAR;
-  return <SkyBanner bar={bar} solid={bar} fade={FADE} />;
-}
-
-export function Sidebar() {
+export function ThreadList() {
   const c = useColors();
   const nav = useNav();
   const show = useShow();
   const insets = useSafeAreaInsets();
   const { computers } = useFleet();
-  const [scope, setScope] = useState<Scope>("all");
+  const [hostId, setHostId] = useState<string>();
+  const [repoId, setRepoId] = useState<string>();
   const [groupBy, setGroupBy] = useState<GroupBy>("day");
-  const [filter, setFilter] = useState(false);
+  const [picking, setPicking] = useState<"computer" | "repo" | "group">();
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set(["Snoozed", "Archived"]));
   const [refreshing, setRefreshing] = useState(false);
   const many = computers.length > 1;
@@ -590,11 +591,8 @@ export function Sidebar() {
 
   const all = entriesOf(computers);
   const now = Date.now();
-  const inScope = (e: Entry) =>
-    scope === "all" ||
-    scope === `computer:${e.computer.machine.id}` ||
-    scope === `repo:${e.repoId}`;
-  const shown = all.filter(inScope).sort((a, b) => when(b.thread).localeCompare(when(a.thread)));
+  const onHost = all.filter((e) => !hostId || e.computer.machine.id === hostId);
+  const shown = onHost.filter((e) => !repoId || e.repoId === repoId).sort((a, b) => when(b.thread).localeCompare(when(a.thread)));
 
   // As the desktop's: pinned threads stay put, and the rest sit in Working while their agent works.
   const archived = shown.filter((e) => e.thread.archived);
@@ -605,7 +603,7 @@ export function Sidebar() {
   const working = pool.filter((e) => !e.thread.pinned && busy(e.attention));
   const listed = pool.filter((e) => !e.thread.pinned && !busy(e.attention));
 
-  const orchestrators = orchestratorsOf(computers.filter((m) => scope === "all" || scope === `computer:${m.machine.id}`)).sort(
+  const orchestrators = orchestratorsOf(computers.filter((m) => !hostId || hostId === m.machine.id)).sort(
     (a, b) => b.at.localeCompare(a.at),
   );
 
@@ -614,7 +612,7 @@ export function Sidebar() {
   for (const e of listed) {
     const key =
       groupBy === "repo"
-        ? `${e.repo ?? t("No repo")}${many ? ` · ${e.computer.machine.name}` : ""}`
+        ? `${e.repo ?? t("No repo")}${many && !hostId ? ` · ${e.computer.machine.name}` : ""}`
         : dayOf(when(e.thread), now);
     groups.set(key, [...(groups.get(key) ?? []), e]);
     if (groupBy === "repo") groupRepos.set(key, e.source);
@@ -623,7 +621,7 @@ export function Sidebar() {
   const threadRows = (list: Entry[]): Row[] => list.map((entry) => ({ kind: "thread", entry }));
   // `title` keys a section, and `label` shows it: a day's title is its English name (`dayOf`).
   const sections = [
-    ...(orchestrators.length && !scope.startsWith("repo:")
+    ...(orchestrators.length && !repoId
       ? [
           {
             title: "Orchestrators",
@@ -643,39 +641,66 @@ export function Sidebar() {
     })),
   ].map((s) => ({ ...s, count: s.data.length, data: folded.has(s.title) ? [] : s.data }));
 
-  // The filter's choices: everything, a computer, or a repository, each with who needs you there.
-  const needs = (list: Entry[]) => list.filter((e) => e.attention === "needsYou" && !e.thread.archived).length;
+  // The chips' choices, each with who needs you there. The repositories are the chosen computer's.
+  const needs = (list: Entry[]) => {
+    const n = list.filter((e) => e.attention === "needsYou" && !e.thread.archived).length;
+    return n ? t("{{count}} need you", { count: n, defaultValue_one: "{{count}} needs you" }) : undefined;
+  };
   const repos = new Map<string, { label: string; entries: Entry[] }>();
-  for (const e of all.filter((x) => x.repo))
+  for (const e of onHost.filter((x) => x.repo))
     repos.set(e.repoId, {
-      label: `${e.repo}${many ? ` · ${e.computer.machine.name}` : ""}`,
+      label: `${e.repo}${many && !hostId ? ` · ${e.computer.machine.name}` : ""}`,
       entries: [...(repos.get(e.repoId)?.entries ?? []), e],
     });
-  const counted = (n: number) =>
-    n ? t("{{count}} need you", { count: n, defaultValue_one: "{{count}} needs you" }) : undefined;
-  const scopes: Choice<Scope>[] = [
-    { value: "all", label: t("All threads"), icon: ListFilter, right: counted(needs(all)) },
-    ...(many
-      ? computers.map(
-          (m): Choice<Scope> => ({
-            value: `computer:${m.machine.id}`,
-            label: m.machine.name,
-            section: m === computers[0] ? t("Computers") : undefined,
-            right: counted(needs(all.filter((e) => e.computer === m))),
-          }),
-        )
-      : []),
-    ...[...repos].map(
-      ([id, r], i): Choice<Scope> => ({
-        value: `repo:${id}`,
-        label: r.label,
-        icon: FolderGit2,
-        section: i === 0 ? t("Repositories") : undefined,
-        right: counted(needs(r.entries)),
-      }),
-    ),
-  ];
-  const scopeLabel = scopes.find((s) => s.value === scope)?.label;
+  // "" is any computer, or any repository.
+  const pickers: Record<"computer" | "repo" | "group", { title: string; value: string; options: Choice<string>[]; choose: (v: string) => void }> = {
+    computer: {
+      title: t("Computer"),
+      value: hostId ?? "",
+      options: [
+        { value: "", label: t("All computers"), right: needs(all) },
+        ...computers.map((m) => ({
+          value: m.machine.id,
+          label: m.machine.name,
+          right: needs(all.filter((e) => e.computer === m)),
+        })),
+      ],
+      choose: (v) => {
+        setHostId(v || undefined);
+        if (v && !repoId?.startsWith(`${v}/`)) setRepoId(undefined);
+      },
+    },
+    repo: {
+      title: t("Repository"),
+      value: repoId ?? "",
+      options: [
+        { value: "", label: t("All repositories"), right: needs(onHost) },
+        ...[...repos].map(([id, r]) => ({ value: id, label: r.label, icon: FolderGit2, right: needs(r.entries) })),
+      ],
+      choose: (v) => setRepoId(v || undefined),
+    },
+    group: {
+      title: t("Group"),
+      value: groupBy,
+      options: [
+        { value: "day", label: t("By day"), description: t("Today, yesterday, this week, and older.") },
+        { value: "repo", label: t("By repository"), description: t("Under each repository, newest first.") },
+      ],
+      choose: (v) => setGroupBy(v as GroupBy),
+    },
+  };
+  // The one last open stays while its sheet slides down.
+  const lastPicker = useRef<"computer" | "repo" | "group">("computer");
+  if (picking) lastPicker.current = picking;
+  const picker = pickers[lastPicker.current];
+  const chip = (key: "computer" | "repo" | "group", active: boolean) => (
+    <GlassChip
+      label={pickers[key].options.find((o) => o.value === pickers[key].value)?.label ?? ""}
+      accessibilityLabel={`${pickers[key].title}, ${pickers[key].options.find((o) => o.value === pickers[key].value)?.label ?? ""}`}
+      active={active}
+      onPress={() => setPicking(key)}
+    />
+  );
 
   const offline = computers.filter((m) => !m.shownConnected);
   const capped = computers.flatMap((m) => m.cap ?? []);
@@ -691,45 +716,35 @@ export function Sidebar() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     show({ name: "StartThread", params: getPrefs().lastStart });
   };
-  const bar = insets.top + BAR;
 
   return (
-    // Clear, over `SidebarSky`: one sky across the screen, with no seam where the main view meets it.
     <View style={{ flex: 1 }}>
-      <View style={{ height: bar + FADE }}>
-        <View style={[styles.top, { marginTop: insets.top }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("New thread where you last started one")}
-            hitSlop={8}
-            onPress={fresh}
-            style={({ pressed }) => pressed && { opacity: 0.6 }}
-          >
-            <Wordmark size={19} color="#ffffff" />
-          </Pressable>
-          <View style={[styles.line, { gap: 10 }]}>
-            <GlassButton label={t("Projects")} size={40} dark onPress={() => nav.navigate("Projects")}>
-              <Icon icon={Lucide.LayoutGrid} size={18} color="#ffffff" />
-            </GlassButton>
-            <View>
-              <GlassButton
-                label={scope === "all" ? t("Filter threads") : t("Filter threads, showing {{scope}}", { scope: scopeLabel })}
-                size={40}
-                dark
-                onPress={() => setFilter(true)}
-              >
-                <Icon icon={ListFilter} size={18} color="#ffffff" />
-              </GlassButton>
-              {scope !== "all" && (
-                <View pointerEvents="none" style={[styles.filterDot, { backgroundColor: c.accent }]} />
-              )}
-            </View>
-            <GlassButton label={t("Search threads")} size={40} dark onPress={() => nav.navigate("Search")}>
-              <Icon icon={Search} size={18} color="#ffffff" />
-            </GlassButton>
-          </View>
+      <View style={[styles.top, { marginTop: insets.top }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("New thread where you last started one")}
+          hitSlop={8}
+          onPress={fresh}
+          style={({ pressed }) => pressed && { opacity: 0.6 }}
+        >
+          <Wordmark size={21} />
+        </Pressable>
+        <View style={[styles.line, { gap: 10 }]}>
+          <GlassButton label={t("New thread")} onPress={() => nav.navigate("NewThread")}>
+            <Icon icon={SquarePen} size={19} color={c.foreground} />
+          </GlassButton>
+          <GlassButton label={t("Search threads")} onPress={() => nav.navigate("Search")}>
+            <Icon icon={Search} size={19} color={c.foreground} />
+          </GlassButton>
         </View>
       </View>
+      {all.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chips}>
+          {many && chip("computer", !!hostId)}
+          {(repos.size > 1 || !!repoId) && chip("repo", !!repoId)}
+          {chip("group", false)}
+        </ScrollView>
+      )}
       <SectionList
         style={{ flex: 1 }}
         contentInsetAdjustmentBehavior="never"
@@ -749,23 +764,8 @@ export function Sidebar() {
           />
         }
         ListHeaderComponent={
-          scope !== "all" || offline.length > 0 || capped.length > 0 ? (
+          offline.length > 0 || capped.length > 0 ? (
             <View style={styles.header}>
-              {scope !== "all" && (
-                <View style={styles.line}>
-                  <T muted numberOfLines={1} style={{ fontSize: 13, flexShrink: 1 }}>
-                    {t("Showing {{scope}}", { scope: scopeLabel })}
-                  </T>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t("Show all threads")}
-                    hitSlop={10}
-                    onPress={() => setScope("all")}
-                  >
-                    <Icon icon={Lucide.CircleX} size={15} color={c.faintForeground} />
-                  </Pressable>
-                </View>
-              )}
               {offline.length > 0 && (
                 <View style={styles.line}>
                   <Icon icon={Lucide.WifiOff} size={13} color={c.faintForeground} />
@@ -849,100 +849,45 @@ export function Sidebar() {
         }
         contentContainerStyle={{ paddingBottom: 16 }}
       />
-      {(
-        [
-          [msg("Working"), working],
-          [msg("Snoozed"), snoozedList],
-          [msg("Archived"), archived],
-        ] as const
-      ).map(([title, entries]) => (
-        <Drawer
-          key={title}
-          title={t(title)}
-          entries={entries}
-          open={!folded.has(title)}
-          onToggle={() => toggle(title)}
-          shared={shared}
-        />
-      ))}
-      <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("Settings")}
-          hitSlop={6}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            nav.navigate("Settings");
-          }}
-          style={({ pressed }) => pressed && { opacity: 0.7, transform: [{ scale: 0.94 }] }}
-        >
-          <Avatar size={40} />
-        </Pressable>
-        <GlassButton label={t("Pull requests")} size={40} onPress={() => nav.navigate("PullRequests")}>
-          <Icon icon={GitPullRequest} size={18} color={c.foreground} />
-        </GlassButton>
-        <View style={{ flex: 1 }} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("New thread")}
-          onPress={() => {
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            nav.navigate("NewThread");
-          }}
-          style={({ pressed }) => [
-            styles.newThread,
-            { backgroundColor: c.accent, shadowColor: c.accent },
-            pressed && { opacity: 0.85, transform: [{ scale: 0.96 }] },
-          ]}
-        >
-          <Icon icon={SquarePen} size={17} color="#ffffff" />
-          <T style={{ color: "#ffffff", fontSize: 16, fontWeight: "600" }}>{t("New thread")}</T>
-        </Pressable>
+      <View style={styles.drawers}>
+        {(
+          [
+            [msg("Working"), working, false],
+            [msg("Snoozed"), snoozedList, true],
+            [msg("Archived"), archived, true],
+          ] as const
+        ).map(([title, entries, compact]) => (
+          <Drawer
+            key={title}
+            title={t(title)}
+            entries={entries}
+            open={!folded.has(title)}
+            onToggle={() => toggle(title)}
+            shared={shared}
+            compact={compact}
+          />
+        ))}
       </View>
       <Choices
-        title={t("Filter threads")}
-        open={filter}
-        value={[scope, `group:${groupBy}`]}
-        options={[
-          ...scopes,
-          {
-            value: "group:day",
-            label: t("By day"),
-            description: t("Today, yesterday, this week, and older."),
-            section: t("Group"),
-          },
-          { value: "group:repo", label: t("By repository"), description: t("Under each repository, newest first.") },
-        ]}
-        onChoose={(v) => (v.startsWith("group:") ? setGroupBy(v.slice(6) as GroupBy) : setScope(v as Scope))}
-        onClose={() => setFilter(false)}
+        title={picker.title}
+        open={!!picking}
+        value={picker.value}
+        options={picker.options}
+        onChoose={picker.choose}
+        onClose={() => setPicking(undefined)}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  top: {
-    height: BAR,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingLeft: 14,
-    paddingRight: 12,
-  },
-  filterDot: {
-    position: "absolute",
-    top: 1,
-    right: 1,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: "#ffffff",
-  },
+  top: { height: 60, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 14, paddingRight: 16 },
+  // Room under the chips for their glass's shadow, which the scroll view would clip.
+  chips: { gap: 8, paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10 },
   header: { gap: 8, paddingHorizontal: 20, paddingBottom: 2 },
   section: { fontSize: 13, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
-  drawer: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 20, paddingVertical: 8 },
-  rule: { flex: 1, height: StyleSheet.hairlineWidth },
+  drawers: { flexShrink: 1, paddingTop: 6 },
+  drawer: { flexDirection: "row", alignItems: "center", gap: 8, height: DRAWER, marginHorizontal: 20 },
   orchestratorIcon: { width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", marginRight: 4 },
   orchestrator: { flexDirection: "row", alignItems: "center" },
   fold: { width: 32, height: 44, marginRight: 8, alignItems: "center", justifyContent: "center" },
@@ -951,19 +896,8 @@ const styles = StyleSheet.create({
   swipe: { marginVertical: 2, borderRadius: 12, borderCurve: "continuous", justifyContent: "center" },
   swipeButton: { width: SWIPE + 8, flex: 1, alignItems: "center", justifyContent: "center", gap: 3 },
   row: { marginHorizontal: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, gap: 3 },
+  compact: { paddingVertical: 11 },
   line: { flexDirection: "row", alignItems: "center", gap: 6 },
   small: { fontSize: 13, lineHeight: 18 },
   empty: { alignItems: "center", gap: 12, paddingTop: 80, paddingHorizontal: 32 },
-  bottom: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 10 },
-  newThread: {
-    height: 44,
-    borderRadius: 22,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 18,
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-  },
 });

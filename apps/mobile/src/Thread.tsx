@@ -69,6 +69,7 @@ import { ThreadStrips } from "./ThreadStrips";
 import { opens, RunImage, titleOf, toolLook, TraceSheet } from "./TraceSheet";
 import { unansweredOf } from "./unanswered";
 import {
+  chatColumn,
   AttentionBadge,
   duration,
   Icon,
@@ -916,50 +917,52 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
             scope={{ hostId, runId, root: run?.worktreePath }}
           />
         )}
-        <ThreadStrips
-          hostId={hostId}
-          runId={runId}
-          items={transcript.items}
-          subagents={transcript.subagents}
-          background={background}
-          watching={watching}
-          queue={queue}
-          held={held}
-          inbox={
-            orchestrator && "inbox" in (computer?.view.capabilities ?? {})
-              ? {
-                  orchestrator: orchestrator.id,
-                  open: () => navigation.navigate("OrchestratorInbox", { hostId, orchestrator: orchestrator.id }),
-                }
-              : undefined
-          }
-          running={isRunning(transcript.run?.status)}
-          stalled={stalled}
-          guests={"guestLinks" in (computer?.view.capabilities ?? {})}
-          original={
-            original && {
-              name: state?.titles[original.id] ?? t("Thread"),
-              open: () => navigation.reset({ index: 0, routes: [{ name: "Thread", params: { hostId, runId: original.id } }] }),
+        <View style={chatColumn}>
+          <ThreadStrips
+            hostId={hostId}
+            runId={runId}
+            items={transcript.items}
+            subagents={transcript.subagents}
+            background={background}
+            watching={watching}
+            queue={queue}
+            held={held}
+            inbox={
+              orchestrator && "inbox" in (computer?.view.capabilities ?? {})
+                ? {
+                    orchestrator: orchestrator.id,
+                    open: () => navigation.navigate("OrchestratorInbox", { hostId, orchestrator: orchestrator.id }),
+                  }
+                : undefined
             }
-          }
-          connected={connected}
-          parent={
-            parent && {
-              name: parent.name,
-              open: () => navigation.reset({ index: 0, routes: [{ name: "Thread", params: { hostId, runId: parent.runId } }] }),
+            running={isRunning(transcript.run?.status)}
+            stalled={stalled}
+            guests={"guestLinks" in (computer?.view.capabilities ?? {})}
+            original={
+              original && {
+                name: state?.titles[original.id] ?? t("Thread"),
+                open: () => navigation.reset({ index: 0, routes: [{ name: "Thread", params: { hostId, runId: original.id } }] }),
+              }
             }
-          }
-        />
-        <Composer
-          computer={computer}
-          runId={runId}
-          run={run}
-          working={working}
-          draft={draft}
-          onDraft={changeDraft}
-          onStop={() => void cancel()}
-          bottom={Math.max(insets.bottom, 8)}
-        />
+            connected={connected}
+            parent={
+              parent && {
+                name: parent.name,
+                open: () => navigation.reset({ index: 0, routes: [{ name: "Thread", params: { hostId, runId: parent.runId } }] }),
+              }
+            }
+          />
+          <Composer
+            computer={computer}
+            runId={runId}
+            run={run}
+            working={working}
+            draft={draft}
+            onDraft={changeDraft}
+            onStop={() => void cancel()}
+            bottom={Math.max(insets.bottom, 8)}
+          />
+        </View>
         {computer && run && (
           <ForkSheet
             computer={computer}
@@ -988,7 +991,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  transcript: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 12 },
+  transcript: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 18, paddingVertical: 12, ...chatColumn },
   line: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 },
   traceIcon: { width: 16, alignItems: "center" },
   trace: { fontSize: 14, lineHeight: 20 },

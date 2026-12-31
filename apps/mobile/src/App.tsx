@@ -1,9 +1,10 @@
 // The app: sign in, then onboarding until a computer is found, then the shell Claude's app has.
 // The main view is always one thread, or a new thread's page, with no back stack of threads. A
-// swipe right anywhere on it, or its header's sidebar button, slides the sidebar (Sidebar.tsx) in
-// from the left, pushing the main view along. Search, Settings, the pull requests, and the Projects
-// rise as sheets up to just below the notch that drag away. Settings, the pull requests, and the
-// Projects each hold their own stack, so what they open changes the sheet's content in place, with
+// swipe right anywhere on it, or its header's sidebar button, slides the sidebar (SidebarTabs.tsx)
+// in from the left, pushing the main view along; a wide window keeps the sidebar beside it. Search,
+// Settings, the pull requests, and the Projects rise as sheets up to just below the notch that drag
+// away. Settings, the pull requests, and the Projects each hold their own stack, so what they open
+// changes the sheet's content in place, with
 // a back chevron.
 // The connections, thread lists, and transcripts are the desktop renderer's (fleet.tsx).
 import {
@@ -35,7 +36,7 @@ import { Dialogs } from "./Dialogs";
 import { useFleet, FleetProvider, type Computer } from "./fleet";
 import { GlassButton, SidebarIcon } from "./Glass";
 import { loadSetup, saveSetup, type Setup } from "./machines";
-import { SidebarControl, type ProjectScreens, type PullRequestScreens, type Screens, type SettingsScreens } from "./nav";
+import { SidebarControl, sidebarLayout, type ProjectScreens, type PullRequestScreens, type Screens, type SettingsScreens } from "./nav";
 import { NewThreadScreen, StartThreadScreen } from "./NewThread";
 import { NewOrchestratorScreen } from "./NewOrchestrator";
 import { Loading, Onboarding } from "./Onboarding";
@@ -65,7 +66,7 @@ import { AboutScreen, AddComputerScreen, ComputerScreen, ConnectionLogScreen, ph
 import { ComputerRoutesScreen } from "./SettingsRoutes";
 import { ComputerSettingsScreen } from "./SettingsComputer";
 import { ProviderScreen } from "./SettingsProviders";
-import { Sidebar, SidebarSky, sidebarWidth } from "./Sidebar";
+import { Sidebar } from "./SidebarTabs";
 import { ThreadChangesScreen } from "./ThreadChanges";
 import { ThreadDetailsScreen } from "./ThreadDetails";
 import { dark, light, type Colors } from "./theme";
@@ -79,10 +80,14 @@ const PullRequestStack = createNativeStackNavigator<PullRequestScreens>();
 const ProjectStack = createNativeStackNavigator<ProjectScreens>();
 const nav = createNavigationContainerRef<Screens>();
 
-/** The main view's header button that opens the sidebar: a sidebar's mark in a glass circle. */
+/**
+ * The main view's header button that opens the sidebar: a sidebar's mark in a glass circle. A wide
+ * window needs none.
+ */
 function SidebarButton() {
   const c = useColors();
-  const { open } = useContext(SidebarControl);
+  const { open, wide } = useContext(SidebarControl);
+  if (wide) return null;
   return (
     <GlassButton label={t("Open sidebar")} onPress={open}>
       <SidebarIcon color={c.foreground} />
@@ -311,7 +316,8 @@ const linking: LinkingOptions<Screens> = {
 /**
  * The sidebar around the main stack. A swipe right anywhere on the main view opens it, and a
  * swipe left or a tap on the main view closes it, while the main view is at its root; a screen
- * pushed over it swipes back instead. A new main view closes it.
+ * pushed over it swipes back instead. A new main view closes it. In a wide window it's a column
+ * that stays.
  */
 function Shell({ children }: { children: React.ReactNode }) {
   const c = useColors();
@@ -320,8 +326,9 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const opened = useRef(false);
   const [depth, setDepth] = useState(0);
+  const [runId, setRunId] = useState<string>();
   const root = useRef<string>(undefined);
-  const drawerWidth = sidebarWidth(width);
+  const { wide, width: drawerWidth } = sidebarLayout(width);
 
   const toggle = (next: boolean) => {
     if (next && !opened.current) {
@@ -337,7 +344,9 @@ function Shell({ children }: { children: React.ReactNode }) {
     const sub = Linking.addEventListener("url", ({ url }) => url === THREADS && toggle(true));
     // The stack's root changing is a new main view, which closes the sidebar.
     const unsubscribe = nav.addListener("state", ({ data }) => {
-      const key = data.state?.routes[0]?.key;
+      const main = data.state?.routes[0];
+      const key = main?.key;
+      setRunId((main?.params as { runId?: string } | undefined)?.runId);
       if (opened.current && key !== root.current) toggle(false);
       root.current = key;
       setDepth(data.state?.index ?? 0);
@@ -349,19 +358,19 @@ function Shell({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <SidebarControl value={{ open: () => toggle(true), close: () => toggle(false) }}>
-      <StatusBar barStyle={open ? "light-content" : "default"} animated />
-      <View style={{ flex: 1, backgroundColor: c.background }}>
-      <SidebarSky />
+    <SidebarControl
+      value={{ open: () => toggle(true), close: () => toggle(false), shown: open || wide, wide, width: drawerWidth, runId }}
+    >
+      <StatusBar barStyle="default" />
       <Drawer
         open={open}
         onOpen={() => toggle(true)}
         onClose={() => toggle(false)}
-        drawerType="slide"
-        drawerStyle={{ width: drawerWidth, backgroundColor: "transparent" }}
+        drawerType={wide ? "permanent" : "slide"}
+        drawerStyle={{ width: drawerWidth, backgroundColor: c.background }}
         // The dim is the main view's own (`Rounded`), so it rounds with it; the overlay only closes.
         overlayStyle={{ backgroundColor: "transparent" }}
-        style={{ backgroundColor: "transparent" }}
+        style={{ backgroundColor: c.background }}
         overlayAccessibilityLabel={t("Close sidebar")}
         swipeEnabled={depth === 0}
         swipeEdgeWidth={width}
@@ -374,25 +383,37 @@ function Shell({ children }: { children: React.ReactNode }) {
         }
         renderDrawerContent={() => <Sidebar />}
       >
-        <Rounded dim={scheme === "dark" ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 12, 40, 0.18)"}>{children}</Rounded>
+        {/* One tree in both, so folding an iPhone Duo keeps the main view as it was. */}
+        <Rounded wide={wide} dim={scheme === "dark" ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 12, 40, 0.18)"}>
+          {children}
+        </Rounded>
       </Drawer>
-      </View>
     </SidebarControl>
   );
 }
 
+/** The main view's corners, slid aside. */
+const ROUND = 48;
+
 /**
  * The main view, whose corners round as the sidebar slides it aside, as the screen's own are, and
- * which dims as it goes.
+ * which dims as it goes. Beside a `wide` window's sidebar it does neither, and a line parts them.
  */
-function Rounded({ dim, children }: { dim: string; children: React.ReactNode }) {
+function Rounded({ wide, dim, children }: { wide: boolean; dim: string; children: React.ReactNode }) {
+  const c = useColors();
   const progress = useDrawerProgress();
-  const round = useAnimatedStyle(() => ({ borderRadius: interpolate(progress.value, [0, 1], [0, 48]) }));
-  const shade = useAnimatedStyle(() => ({ opacity: progress.value }));
+  const round = useAnimatedStyle(() => ({ borderRadius: wide ? 0 : interpolate(progress.value, [0, 1], [0, ROUND]) }), [wide]);
+  const shade = useAnimatedStyle(() => ({ opacity: wide ? 0 : progress.value }), [wide]);
   return (
-    <Animated.View style={[{ flex: 1, overflow: "hidden", borderCurve: "continuous" }, round]}>
+    <Animated.View
+      style={[
+        { flex: 1, overflow: "hidden", borderCurve: "continuous" },
+        wide && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border },
+        round,
+      ]}
+    >
       {children}
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: dim }, shade]} />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { backgroundColor: dim, borderColor: c.border }, shade]} />
     </Animated.View>
   );
 }
@@ -635,3 +656,8 @@ export default function App() {
     </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  // A hairline marks the main view's edge, since on dark it and the sidebar are both black.
+  shade: { borderWidth: StyleSheet.hairlineWidth, borderRadius: ROUND, borderCurve: "continuous" },
+});

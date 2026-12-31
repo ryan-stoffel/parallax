@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
 import { clearNotice, dialogState, finish, subscribe, type Dialog, type DialogButton, type MenuItem, type Notice } from "./dialogStore";
+import { cardColumn } from "./Sheet";
 import { Button, Icon, Input, T, useColors } from "./ui";
 
 const NOTICE_MS = 5000;
@@ -190,7 +191,7 @@ function MenuSheet({ dialog }: { dialog: Extract<Dialog, { kind: "menu" }> }) {
   return (
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
       <Scrim opacity={0.25} onPress={close} />
-      <View style={{ flex: 1, justifyContent: "flex-end" }} pointerEvents="box-none">
+      <View style={[{ flex: 1, justifyContent: "flex-end" }, cardColumn]} pointerEvents="box-none">
         <Animated.View
           entering={FadeInDown.springify().damping(24).stiffness(260)}
           exiting={SlideOutDown.duration(200)}

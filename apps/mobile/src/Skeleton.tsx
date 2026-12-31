@@ -13,7 +13,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
-import { useColors } from "./ui";
+import { chatColumn, useColors } from "./ui";
 
 /** A rounded bar `width` wide. */
 function Bar({ width, height = 12, color }: { width: DimensionValue; height?: number; color: string }) {
@@ -57,7 +57,7 @@ export function TranscriptSkeleton() {
 }
 
 const styles = StyleSheet.create({
-  column: { flex: 1, paddingHorizontal: 18, paddingTop: 26, gap: 24 },
+  column: { ...chatColumn, flex: 1, paddingHorizontal: 18, paddingTop: 26, gap: 24 },
   bubble: { alignSelf: "flex-end", height: 62, borderRadius: 18 },
   trace: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: -6 },
   dot: { width: 14, height: 14, borderRadius: 7 },
