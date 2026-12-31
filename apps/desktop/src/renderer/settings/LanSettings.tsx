@@ -532,6 +532,8 @@ export function ConnectCard({
   onShowCode?: () => void;
 }) {
   const { relay, status, relayHosts } = access;
+  // Signed out, nothing gets in by itself, whatever the switch was (0116).
+  const approval = signedOut ? undefined : access.approval;
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<RelayCheckResult | string>();
   const [copied, copy] = useCopy();
@@ -553,8 +555,12 @@ export function ConnectCard({
           <ParallaxMark className="mt-0.5 size-7 shrink-0" />
           <div className="min-w-0 flex-1">
             <h2 className="text-reading font-semibold">Parallax Connect</h2>
-            <p className="mt-0.5 text-meta text-muted-foreground">
-              {access.approval === false
+            {/* Where there's no switch, this is what a search for it finds. */}
+            <p
+              data-setting={approval === undefined ? "require-approval" : undefined}
+              className="mt-0.5 text-meta text-muted-foreground"
+            >
+              {approval === false
                 ? t("Devices and computers signed in to your account reach this one by themselves.")
                 : t("New devices need approval before they can access this computer.")}
               {signedOut && !relay && <> {signInSteps()}</>}
@@ -646,7 +652,7 @@ export function ConnectCard({
         </div>
       )}
       <div className="border-t border-border/40">
-        {access.approval !== undefined && (
+        {approval !== undefined && (
           <AccessRow
             title={t("Require approval for new devices")}
             anchor="require-approval"
@@ -656,7 +662,7 @@ export function ConnectCard({
           >
             <Switch
               label={t("Require approval for new devices")}
-              checked={access.approval}
+              checked={approval}
               disabled={!access.connectedNow}
               onChange={(next) => void access.toggleApproval(next)}
             />

@@ -1227,7 +1227,7 @@ async fn finish_pairing(
     {
         return refusal;
     }
-    let token = match new_session(daemon, &proven, &finish.client_label, Made::Paired).await {
+    let token = match new_session(daemon, &proven, &finish.client_label, Made::Paired, None).await {
         Ok(token) => token,
         Err(refusal) => return refusal,
     };
@@ -1257,12 +1257,14 @@ pub(crate) enum Made {
 
 /// Keeps a new session bound to the key of `proven`, named `label`, and answers with its token.
 /// A key the account removed gets none: checked in the same write that keeps the session, so a
-/// removal can't land between the check and the session (0091).
+/// removal can't land between the check and the session (0091). An account sign-in names its `account`:
+/// this host must still be on it then, and still let the key in.
 async fn new_session(
     daemon: &Daemon,
     proven: &remote::Proven,
     label: &str,
     made: Made,
+    account: Option<access::Account>,
 ) -> Result<String, (u16, serde_json::Value)> {
     let token = remote::random_token(32);
     let session = StoredSession {
@@ -1279,24 +1281,30 @@ async fn new_session(
     let stored = daemon
         .store
         .run(&CancellationToken::new(), move |db| {
-            if access::read_lists(db)?
-                .removed_clients
-                .contains(&session.thumbprint)
-            {
-                return Ok(false);
+            let lists = access::read_lists(db)?;
+            if lists.removed_clients.contains(&session.thumbprint) {
+                return Ok(Some(access::removed(remote::DEVICE_REMOVED)));
+            }
+            if let Some(account) = account {
+                let accounts = db
+                    .relay_accounts(crate::clerk::DEVELOPMENT_ISSUER)
+                    .map_err(|e| store_error(&e))?;
+                if !accounts.contains(&account) || !lists.lets_in(&session.thumbprint) {
+                    return Ok(Some(refused("this computer changed accounts")));
+                }
             }
             let mut sessions = read_sessions(db)?;
             sessions.push(session);
             write_sessions(db, &sessions)?;
-            Ok(true)
+            Ok(None)
         })
         .await;
     match stored {
-        Ok(true) => {
+        Ok(None) => {
             info!(%name, "paired a remote client");
             Ok(token)
         }
-        Ok(false) => Err(access::removed(remote::DEVICE_REMOVED)),
+        Ok(Some(refusal)) => Err(refusal),
         Err(error) => {
             warn!(error = %error.message, "could not keep a remote session");
             Err((500, json!({ "error": "server_error" })))
@@ -1332,7 +1340,7 @@ async fn pair_browser(daemon: &Daemon, request: &Request) -> (u16, serde_json::V
     if let Err(why) = daemon.remote.use_code(&remote::normalize_code(&pair.code)) {
         return refused(why);
     }
-    let token = match new_session(daemon, &proven, &pair.client_label, Made::Browser).await {
+    let token = match new_session(daemon, &proven, &pair.client_label, Made::Browser, None).await {
         Ok(token) => token,
         Err(refusal) => return refusal,
     };

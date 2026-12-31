@@ -544,8 +544,8 @@ export function useFinishSignInNotice() {
 }
 
 /**
- * Tells of each device that got into one of the user's computers by itself (0116), with Remove, the
- * newest first. It stays until closed, as someone else's would be the one sign that they have the
+ * Tells of each device that got into one of the user's computers by itself (0116), with Remove, one
+ * at a time in the order the app has them. It stays until closed, as someone else's would be the one sign that they have the
  * user's account.
  */
 export function useJoinedNotices() {
@@ -580,10 +580,10 @@ export function useJoinedNotices() {
       });
     };
     return window.parallax.onDeviceJoined((devices) => {
-      const newest = devices.at(-1);
-      if (newest?.id === shown) return;
-      shown = newest?.id;
-      if (newest) show(newest);
+      const [first] = devices;
+      if (first?.id === shown) return;
+      shown = first?.id;
+      if (first) show(first);
       else dismiss("joined");
     });
   }, []);

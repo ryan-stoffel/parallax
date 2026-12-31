@@ -17,6 +17,7 @@ import {
   removalsOf,
   stillListed,
   type Removals,
+  withinReach,
 } from "../preload/hostRemovals";
 import { inOrder, isRelay, routeList, routesAhead, type RouteChoices } from "../preload/routeList";
 import { isDeviceIcon } from "./connect";
@@ -660,7 +661,9 @@ export function trustedLists<T extends { relayId: string; state: Lists }>(
       if (each === own || !allowed.has(each.relayId)) for (const id of marks(each)) allowed.add(id);
     if (allowed.size !== marked) continue;
     const said = sources.map((each) =>
-      each === own ? (ours ?? {}) : exceptOwn(each.state.hostRemovals, each.relayId),
+      each === own
+        ? (ours ?? {})
+        : withinReach(exceptOwn(each.state.hostRemovals, each.relayId), ours),
     );
     const removals = joinRemovals([gone, ...said]);
     const removed = sources.filter((each) => each !== own && isRemoved(removals, each.relayId));

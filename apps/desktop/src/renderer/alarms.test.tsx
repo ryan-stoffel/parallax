@@ -242,8 +242,8 @@ test("a device that joined by itself is told of until the user closes it or remo
         .click(),
     );
 
-  // One notice for all of them, the newest shown, and the next once that one is closed.
-  await act(async () => tell([phone, pad]));
+  // One notice for all of them, the first shown, and the next once that one is closed.
+  await act(async () => tell([pad, phone]));
   expect(text()).toContain("iPad joined mini");
   expect(text()).not.toContain("iPhone");
   expect(closeJoined).not.toHaveBeenCalled();

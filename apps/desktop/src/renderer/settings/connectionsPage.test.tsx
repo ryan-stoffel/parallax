@@ -972,6 +972,15 @@ test("Require approval is one switch, off lets devices in by themselves, and rev
   expect(toggle().getAttribute("aria-checked")).toBe("true");
   unmount();
 
+  // Signed out, nothing joins by itself, so there's nothing to switch.
+  requireApproval = false;
+  profile = null;
+  await show(SharingSettings);
+  expect(toggle()).toBeNull();
+  expect(document.body.textContent).toContain("New devices need approval");
+  unmount();
+  profile = signedIn;
+
   // An older plxd asks for every device, with nothing to switch.
   requireApproval = undefined;
   await show(SharingSettings);

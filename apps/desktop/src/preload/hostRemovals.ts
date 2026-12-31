@@ -29,6 +29,22 @@ export function joinRemovals(all: (Removals | undefined)[]): Record<string, numb
   return Object.fromEntries([...joined].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
+/** How far past the count it knows another's is taken, as plxd's `MAX_LEAP`. */
+const MAX_LEAP = 100;
+
+/**
+ * `theirs`, with each count only so far past the one in `ours`. No user is ever that far ahead, and
+ * a computer at the highest count could never be set up again.
+ */
+export function withinReach(theirs: Removals | undefined, ours: Removals | undefined): Removals {
+  const near = (id: string) => {
+    const [count, most] = [removalsOf(theirs, id), removalsOf(ours, id) + MAX_LEAP];
+    // Whether it's removed is whether it's odd.
+    return count > most ? most - ((most + count) % 2) : count;
+  };
+  return Object.fromEntries(Object.keys(theirs ?? {}).map((id) => [id, near(id)]));
+}
+
 /** `removals` without what they say of computer `id`: its own word doesn't bring it back. */
 export function exceptOwn(removals: Removals | undefined, id: string): Removals {
   const { [id]: _, ...rest } = removals ?? {};

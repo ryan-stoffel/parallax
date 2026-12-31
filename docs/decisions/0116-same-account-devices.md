@@ -92,7 +92,7 @@ A `plxd` that gets a good proof naming the key that signed the report adds that 
 
 It can't be otherwise. To the user's other computers, a server like this and one a relay made up look the same, and trusting its lists would let the relay add a key of its own everywhere.
 
-Two things settle it. When the desktop app also reaches the server as one of the user's own SSH hosts, the server signs a random challenge there with H, and the app trusts that match with no step for the user, since the relay never touches that connection. Otherwise the user types the setup code the server shows, once, and only when they want agents to work across the two.
+Two things settle it. When the desktop app also reaches the server as one of the user's own SSH hosts, the server signs a random challenge there with H, and the app trusts that match with no step for the user, since the relay never touches that connection. **It never asks, also with Require approval on.** Adding an SSH host is the user's word that the server is theirs. Otherwise the user types the setup code the server shows, once, and only when they want agents to work across the two.
 
 There's room for a third: the command from Add computer could carry a one-time code, which the app would then type for the user. That needs a `plx-cli` that knows the option to be published first, so it isn't in this change.
 
@@ -108,6 +108,7 @@ With it on:
 
 - A new device or computer waits for the user with 0091's codes. What's already in stays in.
 - An approved device can still vouch for its own computer, as above. A computer can't bring a new device in.
+- The desktop app still trusts the user's own SSH hosts without asking, as above.
 - The user's own switch isn't copied to the other computers. A device that gets in at a computer with it off can run anything there, and what that computer is trusted with elsewhere comes with it. **Someone who wants the protection should turn it on everywhere.** Remove does that by itself.
 
 Turning it off covers everything removed until then. A later removal turns it on again. An app that copies lists between computers says when none of them requires approval, so an old removal doesn't turn it on at a new computer.
@@ -116,20 +117,23 @@ Turning it off covers everything removed until then. A later removal turns it on
 
 These close the ways around it:
 
-- **A computer that was off during a removal.** Nothing joins by itself until every other computer the relay lists as online has answered, on this connection to the relay. **Silence never counts as "nothing was removed".** When one doesn't answer in time, the sign-in goes on with a code, and both screens name the computer that was silent. A `plxd` from before this decision never answers, so that's also how the user learns which one to update.
-- **A computer that isn't trusted yet.** What it says it removed is not kept, since it may be made up, or the thief's own. It does turn `requireApproval` on, once for each thing removed. So a new server on an account with a removed device asks from the start. The worst a false one can do is bring the codes back.
-- **A computer that left the account.** When the relay says that one this computer knows was removed, and no other computer told it so, that counts as a removal too.
+- **A computer that was off during a removal.** Nothing joins by itself until every other computer the relay lists as online has answered, on this connection to the relay. **Silence never counts as "nothing was removed".** When one doesn't answer in time, the sign-in goes on with a code, and both screens name the computer that was silent. A `plxd` from before this decision never answers, so that's also how the user learns which one to update. An answer counts once what it says is saved, and then for as long as this connection to the relay lasts. A later removal is sent to each computer as it happens, so one the relay loses goes unnoticed until this computer connects again or an app copies it.
+- **A computer that isn't trusted yet.** What it says it removed is not kept, since it may be made up, or the thief's own. It does turn `requireApproval` on, once for each thing removed. After 200 of those, only what was let in here still counts, so nobody can keep turning it on with made-up ones. So a new server on an account with a removed device asks from the start. The worst a false one can do is bring the codes back.
+- **A computer that left the account.** When the relay says that one this computer knows was removed, and no other computer told it so, that counts as a removal too. The relay also says it of a computer that moved from the development instance to production, so moving one may turn `requireApproval` on for the others.
+- **Removing a computer for good by its count.** A computer takes another's count of removals (0115) only up to 100 past its own, in `plxd` and in the apps. So whatever count a computer names, one that was removed can be set up again.
 - **The computer of a removed device.** A computer that joined with a proof naming a device is forgotten once that device is removed or made read-only. Otherwise its lists could approve the device's next key.
-- **Another account.** When a computer is signed in to another account, everything that joined by itself on the last one is forgotten and its sessions end. Devices the user approved by hand stay, as before.
-- **An update.** A computer that already has something removed, or a device that was made read-only, starts with `requireApproval` on. A browser doesn't count, as it starts read-only and never joins by itself. Computers and apps tell each other which keys are browsers'.
+- **Another account.** When a computer is signed in to another account, everything that joined by itself on the last one is forgotten and its sessions end. What was still waiting to join then doesn't get in, as the account is checked again in the write that lets it in. Devices the user approved by hand stay, as before.
+- **An update.** A computer that already has something removed, or a device that was made read-only, starts with `requireApproval` on. A browser doesn't count, as it starts read-only and never joins by itself. Computers and apps tell each other which keys are browsers'. A key the user made read-only counts as one, whatever another computer calls it.
 
 A device removed by mistake comes back as before: Start over with a new key in its own Settings (PLX-1400), then an Allow or a typed setup code. A computer comes back when it's set up again (0115). A removed browser has no way to start over yet (PLX-2000).
 
 ### The user sees who joined
 
-`access/get` lists what joined, and the desktop app shows a notice of whatever is new, with Remove. It stays until the user closes it or removes the device, also through a restart of the app, and an app that isn't in front sends a system notification. On a computer the app sees for the first time, such as a new server, it tells of what joined within the last day. Remove takes the device's key off every computer the app reaches, takes the computer it runs on off the account, and turns `requireApproval` on. The name in the notice is what the device calls itself.
+`access/get` lists what joined, and the desktop app shows a notice of whatever is new, with Remove. It stays until the user closes it or removes the device, also through a restart of the app. A window that isn't in front sends a system notification. With every window closed, as macOS allows, nothing is sent, and the notice is there when one opens. On a computer the app sees for the first time, such as a new server, it tells of what joined within the last day. Remove takes the device's key off every computer the app reaches, takes the computer it runs on off the account, and turns `requireApproval` on. The name in the notice is what the device calls itself.
 
 A server that nothing has proved yet counts too, but it could be made up, and name one of the user's own devices to have it removed. So the app tells only of devices there that its own computer doesn't know.
+
+**What another computer says only ever adds a notice.** One goes away by itself only when the user's own computer has that device's own key removed and no computer lists it anymore. That the computer it runs on was removed isn't enough. At most 20 are open on one computer's word. First come those the user's own computer reports, then those from computers the user added, then from ones that joined by themselves, and last from ones nothing has proved, with the newest first in each. When the user's computer changes accounts, the open ones go.
 
 A device's proof can name any computer, so one could claim to be the app of a computer the user knows, and go unnoticed or have Remove take that computer instead. `plxd` therefore says a device runs on a computer only once that computer's own report, signed with its key, shows a proof that names the device.
 
@@ -144,6 +148,7 @@ The phone doesn't show the notice yet (PLX-2003).
 | **Someone who takes over `parallax.codes` at Cloudflare** | All of the above, forge access tokens, and show a false sign-in page to someone who signs in meanwhile, which gives them that person's sign-in | Forge a proof |
 | **Someone with the user's sign-in**, by password, open browser, or a link the user was talked into | **Sign in on their own device and get full access to every computer with `requireApproval` off.** The user's desktop app shows it with Remove. Also bring the codes back, with a computer of their own that stays silent | Get in with a new key after Remove, without an Allow, other than as below |
 | **Someone with a stolen laptop** | Everything the laptop could, until it's removed, and on a computer that's offline until it hears of it | Get in with a new key after Remove, without an Allow, other than as below |
+| **Someone who holds one of the user's own SSH hosts** | Be trusted as a computer the user added, with nothing asked, also with `requireApproval` on: its lists of devices and removals count on the others, and agents work across the two where `agentWork` is on | Get that by a sign-in alone. The user added the host in the desktop app |
 | **A program on one of the user's computers** | What its user can, which includes the app's own key | Get a key of its own signed without a click on Allow in the browser |
 | **Clerk itself, or someone who takes it over** | Get in as any user | |
 

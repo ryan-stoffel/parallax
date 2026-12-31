@@ -85,6 +85,10 @@ pub(crate) const MAX_REQUESTS: usize = 5;
 /// computers, so it's far more than a user removes, and no computer can fill the store.
 const MAX_TOLD: usize = 200;
 
+/// How far past this computer's count of a computer's removals (0115) another's word takes it. No
+/// user is ever that far ahead, and at the highest count nothing could be set up again.
+const MAX_LEAP: u32 = 100;
+
 /// How long past [`crate::server::Config::join_settle`] something that would join waits for the
 /// account's other computers to answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(3);
@@ -131,6 +135,10 @@ pub(super) struct Lists {
     /// read-only (0108), so they're no reason to require approval.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     browsers: BTreeSet<String>,
+    /// The read-only keys the user made so, here or on a computer trusted here. That counts for more
+    /// than what another computer says is a browser's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    made_read_only: BTreeSet<String>,
     /// The user turned `requireApproval` on here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     switched_on: bool,
@@ -197,8 +205,22 @@ impl Lists {
     /// holding it may still be signed in.
     pub(super) fn requires_approval(&self) -> bool {
         let counts =
-            |limit: &Limit| !matches!(limit, Limit::ReadOnly(key) if self.browsers.contains(key));
+            |limit: &Limit| !matches!(limit, Limit::ReadOnly(key) if self.is_browsers(key));
         self.switched_on || self.reasons.iter().flatten().any(counts)
+    }
+
+    /// Whether the read-only key `key` started so, as a browser's.
+    fn is_browsers(&self, key: &str) -> bool {
+        self.browsers.contains(key) && !self.made_read_only.contains(key)
+    }
+
+    /// Makes `key` read-only for the user, which requires approval even if another computer said
+    /// before that it's a browser's.
+    fn make_read_only(&mut self, key: String) {
+        self.read_only_clients.insert(key.clone());
+        if self.made_read_only.insert(key.clone()) {
+            self.require_for(Limit::ReadOnly(key));
+        }
     }
 
     /// Whether a device or a computer may join by its proof here at all (0116).
@@ -238,11 +260,33 @@ impl Lists {
             if past || knew && !harmless {
                 continue;
             }
-            if !limited.contains(&limit) && self.heeded.len() < MAX_TOLD {
+            if !limited.contains(&limit) {
+                // Past that many, only what's about something let in here counts, or one computer
+                // could say so many that some always look new.
+                if self.heeded.len() >= MAX_TOLD && !self.is_about_ours(&limit) {
+                    continue;
+                }
                 self.heeded.insert(limit.clone());
             }
             self.require_for(limit);
         }
+    }
+
+    /// Whether `limit` is on a device or a computer that's let in here.
+    fn is_about_ours(&self, limit: &Limit) -> bool {
+        match limit {
+            Limit::Removed(key) | Limit::ReadOnly(key) => {
+                self.approved_clients.contains(key) || self.joined_clients.contains_key(key)
+            }
+            Limit::Host(id, _) => self.knows_host(id),
+        }
+    }
+
+    /// The computer `id` as removed once more than it is here.
+    fn removed_once_more(&self, id: &str) -> Limit {
+        let removals = self.removals(id);
+        let more = if remote::is_removed(removals) { 2 } else { 1 };
+        Limit::Host(id.to_owned(), removals.saturating_add(more))
     }
 
     /// `requireApproval`, as the user switches it. Off, nothing limited so far is a reason for it
@@ -362,9 +406,17 @@ impl Lists {
     /// Merges `other`, from a computer trusted here or an app. What it limits is a reason to require
     /// approval here if it's news, unless it's `harmless`: that isn't required where it comes from.
     fn take(&mut self, mut other: Self, harmless: bool) {
+        for (id, removals) in &mut other.host_removals {
+            let most = self.removals(id).saturating_add(MAX_LEAP);
+            if *removals > most {
+                // Whether it's removed is in the lowest bit.
+                *removals = most - (most ^ *removals) % 2;
+            }
+        }
         let (known, told) = (self.limited(), other.limited());
         self.trim(&mut other);
         self.browsers.append(&mut other.browsers);
+        self.made_read_only.append(&mut other.made_read_only);
         self.merge(other);
         if harmless {
             let limited = self.limited();
@@ -380,7 +432,13 @@ impl Lists {
     /// may have removed something there, so approval is required from now on.
     fn heed(&mut self, other: &Self) {
         let mut told = other.limited();
-        told.retain(|limit| !matches!(limit, Limit::ReadOnly(key) if other.browsers.contains(key)));
+        told.retain(|limit| !matches!(limit, Limit::ReadOnly(key) if other.is_browsers(key)));
+        // Whatever count it names, a computer it removed is one thing until that changes here.
+        let told = told.into_iter().map(|limit| match limit {
+            Limit::Host(id, n) if n > self.removals(&id) => self.removed_once_more(&id),
+            limit => limit,
+        });
+        let told = told.collect();
         let known = self.limited();
         self.require_for_news(told, &known);
     }
@@ -411,6 +469,7 @@ impl Lists {
             .retain(|key| ours.contains(key) || known(key) || more());
         let read_only = &other.read_only_clients;
         other.browsers.retain(|key| read_only.contains(key));
+        other.made_read_only.retain(|key| read_only.contains(key));
         let mut more = room(self.host_removals.len());
         other
             .host_removals
@@ -862,8 +921,13 @@ pub(super) fn read_lists(db: &Store) -> Result<Lists, ErrorObject> {
     // A plxd from before 0116 let browsers in without noting them. Another computer, where one was let
     // in, may still say of its key that it's a browser's.
     if lists.reasons.is_none() {
-        let hosted = read_sessions(db)?.into_iter().filter(|s| s.hosted);
-        lists.browsers.extend(hosted.map(|s| s.thumbprint));
+        for session in read_sessions(db)? {
+            if session.hosted {
+                lists.browsers.insert(session.thumbprint);
+            } else if !session.browser && lists.read_only_clients.contains(&session.thumbprint) {
+                lists.made_read_only.insert(session.thumbprint);
+            }
+        }
         lists.reasons = Some(lists.limited());
     }
     Ok(lists)
@@ -1113,6 +1177,17 @@ async fn write(
     cancel: &CancellationToken,
     change: impl FnOnce(&mut Lists) -> Result<(), ErrorObject> + Send + 'static,
 ) -> Result<Lists, ErrorObject> {
+    write_on(daemon, cancel, None, |lists, _| change(lists)).await
+}
+
+/// [`write`], telling `change` whether this host is on `account` as it writes. Someone may sign it in
+/// to another while something that joins by a proof for `account` waits.
+async fn write_on(
+    daemon: &Daemon,
+    cancel: &CancellationToken,
+    account: Option<Account>,
+    change: impl FnOnce(&mut Lists, bool) -> Result<(), ErrorObject> + Send + 'static,
+) -> Result<Lists, ErrorObject> {
     let (lists, ended, limited, gone, opened) = daemon
         .store
         .run(cancel, move |db| {
@@ -1120,7 +1195,10 @@ async fn write(
             let closed = !lists.takes_proofs();
             let read_only_before = lists.read_only_clients.clone();
             let removed_before = lists.removed_hosts();
-            change(&mut lists)?;
+            let accounts = db
+                .relay_accounts(crate::clerk::DEVELOPMENT_ISSUER)
+                .map_err(|e| store_error(&e))?;
+            change(&mut lists, account.is_some_and(|a| accounts.contains(&a)))?;
             lists.drop_limited();
             let mut gone = lists.removed_hosts();
             gone.retain(|id, removals| removed_before.get(id) != Some(removals));
@@ -1205,6 +1283,8 @@ pub(crate) async fn state(
         .host_id();
     let (pending, setup_approved) = access.view(&host_id);
     let unanswered = lock(&access.unanswered).values().cloned().collect();
+    let browsers = lists.browsers.iter().filter(|key| lists.is_browsers(key));
+    let browsers = browsers.cloned().collect();
     Ok(AccessState {
         version,
         require_approval: Some(lists.requires_approval()),
@@ -1217,7 +1297,7 @@ pub(crate) async fn state(
         approved_hosts: lists.approved_hosts.into_iter().collect(),
         allowed_hosts: lists.allowed_hosts.into_iter().collect(),
         read_only_clients: lists.read_only_clients.into_iter().collect(),
-        browser_clients: lists.browsers.into_iter().collect(),
+        browser_clients: browsers,
         host_removals: lists.host_removals,
         unanswered,
         pending,
@@ -1262,9 +1342,13 @@ pub(crate) async fn merge(
         &params.browser_clients,
     ];
     // A bad one mustn't keep the lists out: it may be signed by a key Clerk has retired.
+    let mut account = None;
     let vouched = match params.proof {
         Some(proof) => match check_proof(daemon, &proof).await {
-            Ok(_) => proof.device.zip(proof.computer),
+            Ok(on) => {
+                account = Some(on);
+                proof.device.zip(proof.computer)
+            }
             Err(why) => {
                 debug!(why, "ignored a device's word for its computer");
                 None
@@ -1289,9 +1373,10 @@ pub(crate) async fn merge(
         ..Lists::default()
     };
     let harmless = params.require_approval == Some(false);
-    write(daemon, cancel, move |lists| {
+    write_on(daemon, cancel, account, move |lists, on_account| {
         lists.take(other, harmless);
         if let Some((device, computer)) = vouched
+            && on_account
             && lists.approved_clients.contains(&device)
             && lists.may_join(&computer, Some(&device))
         {
@@ -1336,11 +1421,11 @@ pub(crate) async fn approve(
     let read_only = read_only.unwrap_or(hosted);
     let key = thumbprint.clone();
     let change = move |lists: &mut Lists| {
-        if read_only {
-            lists.read_only_clients.insert(key.clone());
-        }
         if read_only && hosted {
+            lists.read_only_clients.insert(key.clone());
             lists.browsers.insert(key.clone());
+        } else if read_only {
+            lists.make_read_only(key.clone());
         }
         approve_key(lists, key)
     };
@@ -1410,12 +1495,16 @@ fn open_statement(
     let now = jiff::Timestamp::now().as_millisecond();
     let (signer, mut report) = remote::open_report(statement, user, now)?;
     let browsers: BTreeSet<_> = std::mem::take(&mut report.browsers).into_iter().collect();
-    let mut read_only: BTreeSet<_> = browsers.clone();
+    let made: BTreeSet<_> = std::mem::take(&mut report.made_read_only)
+        .into_iter()
+        .collect();
+    let mut read_only: BTreeSet<_> = browsers.union(&made).cloned().collect();
     read_only.extend(std::mem::take(&mut report.read_only));
     let told = Lists {
         removed_clients: std::mem::take(&mut report.removed).into_iter().collect(),
         read_only_clients: read_only,
         browsers,
+        made_read_only: made,
         host_removals: std::mem::take(&mut report.hosts),
         ..Lists::default()
     };
@@ -1476,6 +1565,8 @@ pub(crate) async fn receive_statement(daemon: &Arc<Daemon>, statement: &str) {
             Ok(lists) => lists,
             Err(error) => {
                 warn!(error = %error.message, "could not keep a removal");
+                // What its sender said before no longer counts for everything it removed.
+                daemon.relay.reports.lost();
                 return;
             }
         };
@@ -1565,10 +1656,13 @@ async fn decide(daemon: Weak<Daemon>, id: String, shown: Arc<Notify>) {
 /// had its say. False if that can't be told yet, because one is silent or Clerk's keys are out of
 /// reach.
 async fn let_in(daemon: &Daemon, id: &str, proof: &AccountProof) -> bool {
-    if let Err(why) = check_proof(daemon, proof).await {
-        debug!(%id, why, "a computer's proof doesn't count");
-        return why != clerk::KEYS_OUT_OF_REACH;
-    }
+    let account = match check_proof(daemon, proof).await {
+        Ok(account) => Some(account),
+        Err(why) => {
+            debug!(%id, why, "a computer's proof doesn't count");
+            return why != clerk::KEYS_OUT_OF_REACH;
+        }
+    };
     let reports = &daemon.relay.reports;
     reports.proven(id);
     let device = proof.device.clone();
@@ -1581,10 +1675,11 @@ async fn let_in(daemon: &Daemon, id: &str, proof: &AccountProof) -> bool {
     if everyone_answered(daemon, Some(id)).await.is_err() {
         return false;
     }
-    // Checked again in this write, since a removal may have come while it waited.
+    // Checked again in this write, since a removal or another account may have come while it waited.
     let host = id.to_owned();
-    let taken = write(daemon, &CancellationToken::new(), move |lists| {
-        if lists.joins(&host, device.as_deref()) {
+    let stop = CancellationToken::new();
+    let taken = write_on(daemon, &stop, account, move |lists, on_account| {
+        if on_account && lists.joins(&host, device.as_deref()) {
             lists.joined_hosts.insert(host, device);
         }
         Ok(())
@@ -1626,6 +1721,7 @@ async fn everyone_answered(daemon: &Daemon, but: Option<&str>) -> Result<(), Vec
     let mut silent = BTreeMap::new();
     let mut fresh = Duration::ZERO;
     loop {
+        let mut pause = Duration::from_millis(100);
         if daemon.relay.is_settled(settle) {
             let listed = daemon.relay_peers.listed(daemon, fresh);
             if let Ok(Ok(listed)) = tokio::time::timeout_at(until, listed).await {
@@ -1645,6 +1741,9 @@ async fn everyone_answered(daemon: &Daemon, but: Option<&str>) -> Result<(), Vec
                     return Ok(());
                 }
                 reports.ask(silent.keys().cloned());
+            } else {
+                // The relay takes only so many requests a minute.
+                pause = Duration::from_secs(1);
             }
         }
         if Instant::now() >= until {
@@ -1652,7 +1751,7 @@ async fn everyone_answered(daemon: &Daemon, but: Option<&str>) -> Result<(), Vec
             access.now_unanswered(silent);
             return Err(names);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep_until(until.min(Instant::now() + pause)).await;
     }
 }
 
@@ -1662,7 +1761,7 @@ async fn heed_leavers(daemon: &Daemon, left: Vec<String>) {
     let change = move |lists: &mut Lists| {
         let known = lists.limited();
         let missed = left.iter().filter(|id| lists.knows_host(id));
-        let told = missed.map(|id| Limit::Host(id.clone(), lists.removals(id).saturating_add(1)));
+        let told = missed.map(|id| lists.removed_once_more(id));
         let told = told.collect();
         lists.require_for_news(told, &known);
     };
@@ -1696,7 +1795,10 @@ pub(crate) async fn report(daemon: &Daemon, ask: Option<Ask>, answers: Vec<Strin
         return Vec::new();
     };
     let keys = lists.read_only_clients.iter().cloned();
-    let (browsers, read_only) = keys.partition(|key| lists.browsers.contains(key));
+    let (made_read_only, others): (Vec<_>, Vec<_>) =
+        keys.partition(|key| lists.made_read_only.contains(key));
+    let others = others.into_iter();
+    let (browsers, read_only) = others.partition(|key| lists.browsers.contains(key));
     let report = Report {
         at: jiff::Timestamp::now().as_millisecond(),
         proof: proof_for(&lists, &accounts).cloned(),
@@ -1706,6 +1808,7 @@ pub(crate) async fn report(daemon: &Daemon, ask: Option<Ask>, answers: Vec<Strin
         hosts: lists.removed_hosts(),
         removed: lists.removed_clients.into_iter().collect(),
         read_only,
+        made_read_only,
         browsers,
         ..Report::default()
     };
@@ -1818,7 +1921,7 @@ pub(crate) async fn set_read_only(
     info!(%thumbprint, "made a device read-only");
     let key = thumbprint.clone();
     update(daemon, cancel, move |lists| {
-        lists.read_only_clients.insert(key);
+        lists.make_read_only(key);
         Ok(())
     })
     .await?;
@@ -1885,15 +1988,16 @@ fn limited(why: &str) -> (u16, serde_json::Value) {
 }
 
 /// A new session for `proven`'s key, named `label`, as pairing answers with it. A `hosted` one
-/// works only while `hostedClient` is on (0108).
+/// works only while `hostedClient` is on (0108). `account` is as [`new_session`] takes it.
 async fn session(
     daemon: &Daemon,
     proven: &Proven,
     label: &str,
     hosted: bool,
+    account: Option<Account>,
 ) -> (u16, serde_json::Value) {
     let made = if hosted { Made::Hosted } else { Made::Paired };
-    let token = match new_session(daemon, proven, label, made).await {
+    let token = match new_session(daemon, proven, label, made, account).await {
         Ok(token) => token,
         Err(refusal) => return refusal,
     };
@@ -1974,6 +2078,10 @@ pub(super) async fn sign_in(
     {
         info!(%name, why, ?silent, "a new device couldn't join by itself");
         unanswered = silent;
+        // It may have waited, and this computer changed accounts meanwhile.
+        if let Err(why) = clerk::check_sign_in(&verified, &self::accounts(daemon).await, now) {
+            return refused(why);
+        }
     }
     let Ok(lists) = lists(daemon).await else {
         return (500, json!({ "error": "server_error" }));
@@ -1984,7 +2092,8 @@ pub(super) async fn sign_in(
     if lists.lets_in(&proven.thumbprint) {
         info!(%name, hosted, "an approved device signed in");
         daemon.remote.access.drop_settled(&proven.thumbprint);
-        return session(daemon, &proven, &body.client_label, hosted).await;
+        let account = Some((verified.issuer, verified.user_id));
+        return session(daemon, &proven, &body.client_label, hosted, account).await;
     }
     match daemon
         .remote
@@ -2032,7 +2141,7 @@ async fn join(
     if proof.device.as_ref() != Some(key) {
         return Err(no("a proof for another key"));
     }
-    check_proof(daemon, proof).await.map_err(no)?;
+    let account = Some(check_proof(daemon, proof).await.map_err(no)?);
     everyone_answered(daemon, None)
         .await
         .map_err(|silent| ("not every other computer answered", silent))?;
@@ -2042,9 +2151,11 @@ async fn join(
         at: jiff::Timestamp::now().to_string(),
         computer: proof.computer.clone(),
     };
-    // Checked again in this write, since a removal may have come while it waited.
-    let lists = write(daemon, &CancellationToken::new(), move |lists| {
-        if lists.takes_proofs()
+    // Checked again in this write, since a removal or another account may have come while it waited.
+    let stop = CancellationToken::new();
+    let lists = write_on(daemon, &stop, account, move |lists, on_account| {
+        if on_account
+            && lists.takes_proofs()
             && !lists.removed_clients.contains(&key)
             && !lists.approved_clients.contains(&key)
         {
@@ -2056,7 +2167,7 @@ async fn join(
     .map_err(|_| no("the lists couldn't be kept"))?;
     if !lists.lets_in(&proven.thumbprint) {
         return Err(no(
-            "something was removed, or its user signed out, as it joined",
+            "something was removed, or its user signed out or changed accounts, as it joined",
         ));
     }
     info!(%name, thumbprint = %proven.thumbprint, "a device on the account joined by itself");
@@ -2268,7 +2379,7 @@ pub(super) async fn approval(
         };
         let host_value = match step {
             Step::Approved(name, hosted) => {
-                return session(daemon, &proven, &name, hosted || hosted_stream).await;
+                return session(daemon, &proven, &name, hosted || hosted_stream, None).await;
             }
             Step::Waiting(host_value) => host_value,
         };
@@ -2340,8 +2451,22 @@ mod tests {
                 "hosted": hosted,
             }]);
             db.set_remote_sessions(Some(&session.to_string())).unwrap();
-            assert_eq!(read_lists(&db).unwrap().requires_approval(), !hosted);
+            let mut lists = read_lists(&db).unwrap();
+            assert_eq!(lists.requires_approval(), !hosted);
+            // It knows which it is, whatever another computer says.
+            lists.take(read_only(true), false);
+            assert_eq!(lists.requires_approval(), !hosted);
         }
+    }
+
+    /// Lists in which the key [`KEY`] is read-only, as a browser's or without saying.
+    fn read_only(browser: bool) -> Lists {
+        let mut lists = Lists::default();
+        lists.read_only_clients.insert(KEY.to_owned());
+        if browser {
+            lists.browsers.insert(KEY.to_owned());
+        }
+        lists
     }
 
     /// Lists in which the key `key` was removed.
@@ -2381,27 +2506,218 @@ mod tests {
         assert!(!lists.requires_approval(), "it said so before");
         lists.heed(&hosts(&[], &[(KEY, 1)]));
         assert!(lists.requires_approval());
+
+        // A computer is one thing, whatever the count, until it's set up again.
+        lists.switch_approval(false);
+        lists.heed(&hosts(&[], &[(KEY, 7)]));
+        assert!(!lists.requires_approval());
+        lists.take(hosts(&[KEY], &[(KEY, 2)]), true);
+        lists.heed(&hosts(&[], &[(KEY, 3)]));
+        assert!(lists.requires_approval());
+    }
+
+    #[test]
+    fn past_the_most_a_stranger_is_heeded_only_on_what_was_let_in_here() {
+        let mut many = Lists::default();
+        for n in 0..=MAX_TOLD {
+            many.removed_clients.insert(format!("{n:043}"));
+        }
+        let mut lists = Lists::default();
+        lists.approved_clients.insert(KEY.to_owned());
+        lists.heed(&many);
+        for _ in 0..2 {
+            assert!(lists.requires_approval());
+            lists.switch_approval(false);
+            lists.heed(&many);
+            assert!(!lists.requires_approval(), "it said so before");
+            lists.heed(&removed(KEY));
+        }
+        assert_eq!(lists.heeded.len(), MAX_TOLD + 1);
     }
 
     #[test]
     fn a_browsers_key_requires_approval_only_until_a_computer_says_whose_it_is() {
-        let marked = |browser: bool| {
-            let mut lists = Lists::default();
-            lists.read_only_clients.insert(KEY.to_owned());
-            if browser {
-                lists.browsers.insert(KEY.to_owned());
-            }
-            lists
-        };
         let mut lists = Lists::default();
-        lists.take(marked(false), false);
+        lists.take(read_only(false), false);
         assert!(lists.requires_approval());
-        lists.take(marked(true), false);
+        lists.take(read_only(true), false);
         assert!(!lists.requires_approval());
         assert!(lists.read_only_clients.contains(KEY));
         // Removing it is another matter.
         lists.take(removed(KEY), false);
         assert!(lists.requires_approval());
+    }
+
+    #[test]
+    fn a_key_the_user_made_read_only_is_no_browsers_whatever_a_computer_says() {
+        let elsewhere = || {
+            let mut lists = read_only(false);
+            lists.made_read_only.insert(KEY.to_owned());
+            lists
+        };
+        for here in [true, false] {
+            for harmless in [true, false] {
+                for browser_first in [true, false] {
+                    let mut lists = Lists::default();
+                    if browser_first {
+                        lists.take(read_only(true), harmless);
+                        assert!(!lists.requires_approval());
+                    }
+                    if here {
+                        lists.make_read_only(KEY.to_owned());
+                    } else {
+                        lists.take(elsewhere(), false);
+                    }
+                    lists.take(read_only(true), harmless);
+                    assert!(lists.requires_approval());
+                    // Turned off, it takes something new.
+                    lists.switch_approval(false);
+                    lists.make_read_only(KEY.to_owned());
+                    lists.take(elsewhere(), false);
+                    assert!(!lists.requires_approval());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_computer_can_be_set_up_again_however_often_another_says_it_was_removed() {
+        for told in [u32::MAX, u32::MAX - 1, 4] {
+            let mut lists = hosts(&[KEY], &[]);
+            lists.take(hosts(&[], &[(KEY, told)]), false);
+            let ours = lists.removals(KEY);
+            assert_eq!(remote::is_removed(ours), remote::is_removed(told));
+            assert!(ours <= MAX_LEAP, "{ours}");
+            lists.remove_host(KEY);
+            let next = lists.removals(KEY) + 1;
+            lists.take(hosts(&[KEY], &[(KEY, next)]), false);
+            assert!(lists.trusts_host(KEY));
+        }
+    }
+
+    /// A daemon on `account`, whose instance of Clerk is out of reach.
+    async fn daemon_on(dir: &std::path::Path, account: &Account) -> Arc<Daemon> {
+        let mut daemon = Daemon::for_tests(dir, 10, Duration::from_secs(90));
+        let config = clerk::Config {
+            issuer: account.0.clone(),
+            ..clerk::Config::from_env()
+        };
+        Arc::get_mut(&mut daemon).unwrap().clerk = clerk::Clerk::new(config, None);
+        change(&daemon, account).await;
+        daemon
+    }
+
+    async fn change(daemon: &Daemon, account: &Account) {
+        let account = account.clone();
+        let changed = change_accounts(daemon, move |accounts| {
+            *accounts = vec![account];
+            Ok(())
+        });
+        changed.await.unwrap();
+    }
+
+    fn account(user: &str) -> Account {
+        ("http://127.0.0.1:9".to_owned(), user.to_owned())
+    }
+
+    /// It asks for the keys again only after a minute, so it doesn't give up on the proof.
+    #[tokio::test]
+    async fn a_computers_proof_waits_while_clerks_keys_are_out_of_reach() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = daemon_on(dir.path(), &account("user_1")).await;
+        let header = remote::base64url(br#"{"alg":"RS256","kid":"k1"}"#);
+        let proof = |computer: &str| AccountProof {
+            id_token: format!("{header}.{}.", remote::base64url(b"{}")),
+            device: None,
+            computer: Some(computer.to_owned()),
+        };
+        assert_eq!(
+            check_proof(&daemon, &proof(KEY)).await,
+            Err(clerk::KEYS_OUT_OF_REACH)
+        );
+        assert!(!let_in(&daemon, KEY, &proof(KEY)).await);
+        assert!(let_in(&daemon, KEY, &proof("no key")).await, "it's no good");
+    }
+
+    /// Something that waited for the others may have been checked for the account before.
+    #[tokio::test]
+    async fn a_sign_in_gets_a_session_only_on_the_account_its_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let [old, new] = [account("user_1"), account("user_2")];
+        let daemon = daemon_on(dir.path(), &old).await;
+        let stop = CancellationToken::new();
+        let proven = Proven {
+            thumbprint: KEY.to_owned(),
+            jti: String::new(),
+        };
+        let session = async |account: &Account| {
+            let account = Some(account.clone());
+            let made = new_session(&daemon, &proven, "phone", Made::Paired, account).await;
+            made.map(drop).map_err(|(status, _)| status)
+        };
+        let join = async || {
+            let device = Joined {
+                name: String::new(),
+                at: String::new(),
+                computer: None,
+            };
+            let joined = write(&daemon, &stop, |lists| {
+                lists.joined_clients.insert(KEY.to_owned(), device);
+                Ok(())
+            });
+            joined.await.unwrap();
+        };
+        join().await;
+        assert_eq!(session(&old).await, Ok(()));
+        change(&daemon, &new).await;
+        assert_eq!(session(&old).await, Err(401));
+        assert_eq!(session(&new).await, Err(401), "it didn't join on this one");
+        join().await;
+        assert_eq!(session(&old).await, Err(401));
+        assert_eq!(session(&new).await, Ok(()));
+    }
+
+    /// Whoever answered did so with everything it removed, so one of them lost here undoes that.
+    #[tokio::test]
+    async fn a_removal_that_cant_be_kept_leaves_nobody_having_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let on = account("user_1");
+        let daemon = daemon_on(dir.path(), &on).await;
+        let mac = remote::DpopKey::generate();
+        let trusted = hosts(&[&mac.thumbprint()], &[]);
+        let stop = CancellationToken::new();
+        let trusting = write(&daemon, &stop, move |lists| {
+            lists.take(trusted, false);
+            Ok(())
+        });
+        trusting.await.unwrap();
+        let reports = &daemon.relay.reports;
+        reports.start();
+        let answer = Report {
+            at: jiff::Timestamp::now().as_millisecond(),
+            part: 1,
+            of: 1,
+            answers: vec![reports.link()],
+            ..Report::default()
+        };
+        receive_statement(&daemon, &remote::signed_report(&mac, &on.1, &answer)).await;
+        assert!(reports.answered(&mac.thumbprint()));
+
+        // As on a full disk.
+        let db = rusqlite::Connection::open(dir.path().join("plxd.sqlite3")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON host_settings
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+        let gone = remote::signed_removal(&mac, &on.1, &[KEY.to_owned()]);
+        receive_statement(&daemon, &gone).await;
+        assert!(lists(&daemon).await.unwrap().removed_clients.is_empty());
+        assert!(!reports.answered(&mac.thumbprint()));
+
+        db.execute_batch("DROP TRIGGER full;").unwrap();
+        receive_statement(&daemon, &gone).await;
+        assert!(lists(&daemon).await.unwrap().removed_clients.contains(KEY));
     }
 
     #[test]
@@ -2426,7 +2742,7 @@ mod tests {
             lists.reasons.as_ref().unwrap().len(),
             lists.heeded.len(),
         ] {
-            assert!(listed <= MAX_TOLD + 1, "{listed}");
+            assert!(listed <= MAX_TOLD + 3, "{listed}");
         }
         assert!(!lists.lets_in(&last) && !lists.knows_host(&last));
         // The user's own removal always counts.

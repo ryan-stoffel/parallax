@@ -722,9 +722,12 @@ pub struct Report {
     /// The keys it removed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
-    /// The devices' keys that are read-only there.
+    /// The keys that are read-only there, though it doesn't know whether they're browsers'.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub read_only: Vec<String>,
+    /// The keys the user made read-only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub made_read_only: Vec<String>,
     /// The browsers' keys that are (0108).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub browsers: Vec<String>,
@@ -762,6 +765,7 @@ impl Report {
     pub fn into_parts(mut self) -> Vec<Self> {
         let removed = std::mem::take(&mut self.removed);
         let read_only = std::mem::take(&mut self.read_only);
+        let made_read_only = std::mem::take(&mut self.made_read_only);
         let browsers = std::mem::take(&mut self.browsers);
         let hosts = std::mem::take(&mut self.hosts);
         let next = Self {
@@ -787,6 +791,9 @@ impl Report {
         for key in read_only {
             add(&mut |part| part.read_only.push(key.clone()));
         }
+        for key in made_read_only {
+            add(&mut |part| part.made_read_only.push(key.clone()));
+        }
         for key in browsers {
             add(&mut |part| part.browsers.push(key.clone()));
         }
@@ -804,7 +811,12 @@ impl Report {
 
     /// Whether everything in it is what it says, as far as this computer can tell.
     fn is_well_formed(&self) -> bool {
-        let keys = [&self.removed, &self.read_only, &self.browsers];
+        let keys = [
+            &self.removed,
+            &self.read_only,
+            &self.made_read_only,
+            &self.browsers,
+        ];
         let to = self.ask.iter().flat_map(|ask| ask.to.iter().flatten());
         let mut ids = self.ask.iter().map(|ask| &ask.id).chain(&self.answers);
         keys.into_iter()

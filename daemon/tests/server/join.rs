@@ -66,11 +66,16 @@ async fn host(dir: &Path, issuer: &str) -> (InProcess, Client, [String; 1], Stri
 }
 
 /// A host on [`USER`]'s account at `hub`, which joins devices and computers as soon as every other
-/// computer there answered.
+/// computer there answered. It hears what the hub says from now on.
 async fn host_on(hub: &Hub, dir: &Path, issuer: &str) -> (InProcess, Client, [String; 1], String) {
     let mut config = config(dir, issuer, &hub.url, free_port());
     config.join_settle = Duration::ZERO;
     let (server, client, route, host_id) = host_at(config).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !hub.account.lock().unwrap().online.contains_key(&host_id) {
+        assert!(Instant::now() < deadline, "it never reached its relay");
+        sleep(Duration::from_millis(10)).await;
+    }
     (server, client, [route], host_id)
 }
 
@@ -147,6 +152,9 @@ struct OnAccount {
     removed: Vec<String>,
     /// How many statements each connected computer sent.
     sent: BTreeMap<String, usize>,
+    /// How often the list was asked for, and whether the relay fails to give it.
+    asked: usize,
+    fails: bool,
 }
 
 impl Hub {
@@ -173,17 +181,20 @@ impl Hub {
         let head = String::from_utf8_lossy(&head[..read]).into_owned();
         let path = head.split(' ').nth(1).unwrap_or_default();
         let Some(id) = path.strip_prefix("/v1/hosts/") else {
-            let list = {
-                let account = self.account.lock().unwrap();
+            let (list, status) = {
+                let mut account = self.account.lock().unwrap();
+                account.asked += 1;
                 let online = account.online.iter();
                 let hosts =
                     online.map(|(id, name)| json!({ "hostId": id, "name": name, "online": true }));
-                json!({ "hosts": hosts.collect::<Vec<_>>(), "removed": account.removed })
-                    .to_string()
+                let list =
+                    json!({ "hosts": hosts.collect::<Vec<_>>(), "removed": account.removed });
+                let status = if account.fails { "500 Down" } else { "200 OK" };
+                (list.to_string(), status)
             };
             let _ = tcp.read(&mut [0; 4096]).await;
             let answer = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{list}",
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{list}",
                 list.len()
             );
             let _ = tcp.write_all(answer.as_bytes()).await;
@@ -194,6 +205,7 @@ impl Hub {
             return;
         };
         let mut others = self.all.subscribe();
+        // From here on it misses nothing the hub says.
         self.lists(&id, "a computer");
         let ready = Message::text(r#"{"t":"ready"}"#);
         let mut open = socket.send(ready).await.is_ok();
@@ -951,6 +963,11 @@ async fn only_a_limit_the_user_chose_turns_require_approval_on_elsewhere() {
     let key = DpopKey::generate().thumbprint();
     let keys = vec![key.clone()];
     let device = Report {
+        made_read_only: keys.clone(),
+        approval: true,
+        ..empty()
+    };
+    let unknown = Report {
         read_only: keys.clone(),
         approval: true,
         ..empty()
@@ -964,7 +981,13 @@ async fn only_a_limit_the_user_chose_turns_require_approval_on_elsewhere() {
         approval: true,
         ..empty()
     };
-    for (said, on) in [(browser, false), (off, false), (device, true)] {
+    let cases = [
+        (browser, false),
+        (off, false),
+        (unknown, true),
+        (device, true),
+    ];
+    for (said, on) in cases {
         let hub = Hub::start().await;
         let dir = temp_dir();
         let (server, mut client, _, _) = host_on(&hub, dir.path(), &issuer).await;
@@ -1232,6 +1255,56 @@ async fn a_removal_that_comes_while_a_device_waits_keeps_it_out() {
     server.stop().await;
 }
 
+/// The wait for the others may be long enough for this computer to change accounts.
+#[tokio::test]
+async fn what_waits_to_join_as_the_computer_changes_accounts_stays_out() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    let (dir, phone) = (temp_dir(), temp_dir());
+    let (server, mut client, routes, host_id) = host_on(&hub, dir.path(), &issuer).await;
+    let [silent, mac] = [(); 2].map(|()| DpopKey::generate());
+    hub.lists(&silent.thumbprint(), "Mac");
+    let own = proof(&issuer, USER, None, Some(&mac.thumbprint()));
+    hub.say(hello(&mac, Some(own)));
+    let changes = async {
+        sleep(Duration::from_secs(1)).await;
+        let signed = client.call::<RelaySign>(RelaySignParams {
+            token_hash: "hash".to_owned(),
+            user_id: Some("user_2".to_owned()),
+            issuer: Some(issuer.clone()),
+        });
+        signed.await.unwrap();
+        hub.drops(&silent.thumbprint());
+    };
+    let waiting = join_as_itself(&issuer, &routes, &host_id, phone.path());
+    let (back, ()) = tokio::join!(waiting, changes);
+    assert!(matches!(back, Err(remote::Error::Refused)), "{back:?}");
+    sleep(Duration::from_millis(500)).await;
+    let state = access(&mut client).await;
+    assert!(state.joined_clients.is_empty() && state.joined_hosts.is_empty());
+    assert!(state.pending.is_none(), "nor does it ask");
+    server.stop().await;
+}
+
+/// The relay takes only so many requests a minute, for everything the user does.
+#[tokio::test]
+async fn a_list_the_relay_doesnt_give_is_asked_for_about_once_a_second() {
+    let issuer = clerk().await;
+    let hub = Hub::start().await;
+    let (dir, phone) = (temp_dir(), temp_dir());
+    let (server, _client, routes, host_id) = host_on(&hub, dir.path(), &issuer).await;
+    let before = {
+        let mut account = hub.account.lock().unwrap();
+        account.fails = true;
+        account.asked
+    };
+    let back = join_as_itself(&issuer, &routes, &host_id, phone.path()).await;
+    assert!(asked(&back), "{back:?}");
+    let times = hub.account.lock().unwrap().asked - before;
+    assert!((2..=5).contains(&times), "{times}");
+    server.stop().await;
+}
+
 /// A computer removed at the relay is offline, so it can't say what it removed. The relay's list of
 /// those that left is enough to ask the user.
 #[tokio::test]
@@ -1352,6 +1425,9 @@ async fn a_computer_that_changes_accounts_keeps_only_what_the_user_approved() {
     assert!(matches!(again, Err(remote::Error::Refused)));
     assert_eq!(ask(port, &mac).await.0, 403);
     assert!(open_account(&routes, &host_id, tablet.path()).await.is_ok());
+    let sessions = client.call::<RemoteSessions>(RemoteSessionsParams {}).await;
+    let sessions = sessions.unwrap().sessions;
+    assert_eq!(sessions.len(), 1, "only the approved one's: {sessions:?}");
     server.stop().await;
 }
 
@@ -1397,6 +1473,19 @@ async fn once_signed_out_a_computer_takes_no_proof_until_someone_signs_in_there(
     )
     .await;
     assert!(let_in(&back), "{back:?}");
+    // Nor does a device the user approved.
+    let approved = DpopKey::generate().thumbprint();
+    let vouches = client.call::<AccessMerge>(AccessMergeParams {
+        approved_clients: vec![approved.clone()],
+        proof: Some(proof(
+            &issuer,
+            USER,
+            Some(&approved),
+            Some(&mac.thumbprint()),
+        )),
+        ..AccessMergeParams::default()
+    });
+    vouches.await.unwrap();
     sleep(Duration::from_millis(300)).await;
     let state = access(&mut client).await;
     assert!(state.joined_hosts.is_empty());

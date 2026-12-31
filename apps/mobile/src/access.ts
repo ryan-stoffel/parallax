@@ -18,6 +18,7 @@ import {
   removalsOf,
   stillListed,
   type Removals,
+  withinReach,
 } from "../../desktop/src/preload/hostRemovals";
 import { base64url, fromBase64url } from "./pairing";
 import { WrongHost } from "./routes";
@@ -225,7 +226,7 @@ export function trustedFor<T extends Known>(
     if (marked.size !== before) continue;
     // What a computer says of itself counts only on it, as `target`.
     const said = sources.map(({ id, lists }) =>
-      id === target.id ? lists.hostRemovals : exceptOwn(lists.hostRemovals, id),
+      withinReach(id === target.id ? lists.hostRemovals : exceptOwn(lists.hostRemovals, id), removals),
     );
     const joined = joinRemovals([removals, removed, ...said]);
     const left = sources.filter((each) => each !== target && !each.paired && isRemoved(joined, each.id));

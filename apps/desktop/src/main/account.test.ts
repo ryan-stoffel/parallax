@@ -147,6 +147,8 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
       }
       const old = form.get("refresh_token")!;
       if (!clerk.refresh.delete(old)) return oauthError("invalid_grant");
+      // As Clerk does: its userinfo refuses the tokens from before a refresh.
+      clerk.access.clear();
       return issue();
     }
     case "/oauth/userinfo": {
@@ -525,8 +527,9 @@ test.each([
   expect(account.canFinish()).toBe(false);
   expect(await account.freshToken()).toMatch(/^at/);
 
-  // Finish signing in does that step alone.
+  // Finish signing in does that step alone, also after a computer was given a fresh token.
   clerk.devices = {};
+  await account.freshToken();
   const finishing = call("parallax:finishSignIn");
   await vi.waitFor(() => expect(electron.opened).toHaveLength(2));
   await signInInBrowser(electron.opened[1]!);

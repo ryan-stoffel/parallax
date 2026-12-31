@@ -55,7 +55,7 @@ You need a code only when:
 | **Allow** | Compare the code on both screens. If all six digits match, choose **Allow** | Both computers finished signing in |
 | **Setup code** | Type the code the other computer shows | Always works. A server signed in with a link needs it for the two things below |
 
-A server that you let in with no code, or with **Allow** alone, can't work with your agents on other computers, and doesn't use [direct connections](/docs/computers/routes#direct-connections-over-the-internet). Nothing yet shows your other computers that the server is yours. Typing the code does, because only someone looking at the server could know it. In **Settings > Computers**, choose **Enter code** under **Agents can work on** for that server. If the desktop app also has it as an SSH host, the app takes care of this by itself.
+A server that you let in with no code, or with **Allow** alone, can't work with your agents on other computers, and doesn't use [direct connections](/docs/computers/routes#direct-connections-over-the-internet). Nothing yet shows your other computers that the server is yours. Typing the code does, because only someone looking at the server could know it. In **Settings > Computers**, choose **Enter code** under **Agents can work on** for that server. If the desktop app also has it as an SSH host, the app takes care of this by itself. It doesn't ask first, even with **Require approval for new devices** on, so add only servers you trust as SSH hosts.
 
 ### In a terminal
 

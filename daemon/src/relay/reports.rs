@@ -44,8 +44,8 @@ const ANSWER: Duration = Duration::from_secs(3);
 const MAX_ASKS: usize = 32;
 const MAX_STRANGERS_ASKS: usize = 16;
 
-/// How many computers' answers are kept. An account has at most 10 computers, but a relay could
-/// make up any number.
+/// How many computers' answers are kept. An account has at most 10 computers, but any number could be
+/// made up. Those the relay lists that were asked by name always have room.
 const MAX_ANSWERS: usize = 64;
 
 #[derive(Debug, Default)]
@@ -71,6 +71,8 @@ struct State {
     /// When everyone was asked on this connection, and when each computer was since.
     all_asked: Option<Instant>,
     asked: HashMap<String, Instant>,
+    /// The computers the relay lists that hadn't answered when something last waited on them.
+    awaited: BTreeSet<String>,
     /// The others' questions, by id, with who asked and whether this computer trusts it.
     asks: BTreeMap<String, (String, bool)>,
     /// The computers that answered on this connection.
@@ -146,13 +148,15 @@ impl Reports {
         self.change(|state| state.ask_all = true);
     }
 
-    /// Asks the computers `ids`, but none that answered or was asked a moment ago.
+    /// Asks the computers `ids`, which the relay lists, but none that answered or was asked a moment
+    /// ago.
     pub(crate) fn ask(&self, ids: impl IntoIterator<Item = String>) {
         let now = Instant::now();
         self.change(|state| {
-            let ids = ids.into_iter().filter(|id| state.is_silent(id, now));
-            let ids: Vec<String> = ids.collect();
-            state.to_ask.extend(ids);
+            state.awaited = ids.into_iter().collect();
+            let silent = state.awaited.iter().filter(|id| state.is_silent(id, now));
+            let silent: Vec<String> = silent.cloned().collect();
+            state.to_ask.extend(silent);
         });
     }
 
@@ -273,9 +277,8 @@ impl State {
                 self.asks.insert(ask.id.clone(), (from.to_owned(), trusted));
             }
         }
-        if !report.answers.contains(&self.link)
-            || self.parts.len().max(self.answered.len()) >= MAX_ANSWERS
-        {
+        let full = self.parts.len().max(self.answered.len()) >= MAX_ANSWERS;
+        if !report.answers.contains(&self.link) || full && !self.awaited.contains(from) {
             return;
         }
         let (at, parts) = self.parts.entry(from.to_owned()).or_default();
@@ -497,6 +500,25 @@ mod tests {
         assert!(!reports.answered("other"));
         assert!(!hear(part(&link, 8, 1)));
         assert!(!hear(part(&link, 8, 2)), "an answer to the last connection");
+    }
+
+    #[test]
+    fn a_computer_the_relay_lists_is_heard_however_many_others_answer() {
+        let reports = Reports::default();
+        reports.start();
+        let answer = Report {
+            part: 1,
+            of: 1,
+            answers: vec![reports.link()],
+            ..Report::default()
+        };
+        for n in 0..=MAX_ANSWERS {
+            reports.heard(&n.to_string(), false, OWN, &answer);
+        }
+        assert!(!reports.answered(&MAX_ANSWERS.to_string()));
+        reports.ask(["other".to_owned()]);
+        reports.heard("other", false, OWN, &answer);
+        assert!(reports.answered("other"));
     }
 
     #[tokio::test(start_paused = true)]

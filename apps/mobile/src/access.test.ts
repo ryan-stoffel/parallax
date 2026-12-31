@@ -184,6 +184,11 @@ test("a removed computer stays out of what the phone copies, until it's set up a
   const knows = { id: "a", lists: lists(["a", "b"], { lost: 1, third: 1 }) };
   expect(unionFor(old, [knows, old, third(2)]).hostRemovals).toEqual({ lost: 1, third: 1 });
   expect(unionFor(old, [a, old, third(3)]).hostRemovals).toEqual({ lost: 1, third: 3 });
+  // One far past any the user could reach leaves room to set the computer up again.
+  for (const count of [0xffffffff, 0xfffffffe]) {
+    const high = { id: "a", lists: lists(["a", "b"], { lost: count }) };
+    expect(unionFor(old, [high, old]).hostRemovals).toEqual({ lost: count % 2 ? 99 : 100 });
+  }
   // Counts that aren't a map are no lists at all.
   expect(asLists({ ...a.lists, hostRemovals: 3 })).toBeUndefined();
 });

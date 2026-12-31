@@ -28,10 +28,10 @@ export type Settings = {
    */
   joinedRelay?: { hostId: string; user: string; signedOut?: true };
   /**
-   * The devices that joined by themselves (0116) this app told of, or found at its first look, by
-   * key or relay id, and the hosts it has looked at, so each is news once.
+   * The devices that joined by themselves (0116) and the user closed what told of them, by key or
+   * relay id, and those each host had at this app's first look, by its relay id, so each is news once.
    */
-  joined?: { hosts: string[]; told: string[] };
+  joined?: { hosts: Record<string, string[]>; told: string[] };
   /** The ssh destination Open in uses for a host, by host id, when the user set one (PLX-1343). */
   sshDestinations?: Record<string, string>;
 };
@@ -148,7 +148,8 @@ export function readSettings(file: string): Settings {
   // Only what this app already told of, so one that isn't right starts over.
   const { hosts: looked, told } = (joined ?? {}) as Record<string, unknown>;
   const names = (list: unknown) => Array.isArray(list) && list.every((s) => typeof s === "string");
-  const kept = names(looked) && names(told) ? joined : undefined;
+  const byHost = typeof looked === "object" && looked !== null && !Array.isArray(looked);
+  const kept = byHost && Object.values(looked).every(names) && names(told) ? joined : undefined;
   return { ...raw, hosts, joined: kept } as Settings;
 }
 

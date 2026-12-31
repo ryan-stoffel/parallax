@@ -577,7 +577,8 @@ export function startAccount(): Account {
   /** `window.parallax.finishSignIn`: the second step alone, for a sign-in that doesn't have it. */
   ipcMain.handle("parallax:finishSignIn", async () => {
     page?.close();
-    const bearer = await accessToken();
+    // A new token: Clerk's userinfo refuses one from before the last refresh, as `freshToken` makes.
+    const bearer = (await refresh())?.token;
     if (!session || !bearer)
       return unreachable
         ? t("Parallax can't reach Clerk, its sign-in service. Try again once it's back.")

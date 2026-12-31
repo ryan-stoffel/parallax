@@ -16,7 +16,7 @@ import {
 } from "./AccountPrompts";
 import { statusLabel, useShownConnection } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
-import { useProfile } from "./profile";
+import { finishSignIn, useProfile } from "./profile";
 import { primaryButton, quietButton } from "./settings/parts";
 import { IconButton, Segmented } from "./ui";
 
@@ -381,6 +381,8 @@ export function ComputerRow({
     // `onConnected` is new each render; only the connection coming up counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [up]);
+  // Its buttons say what it waits for.
+  const unfinished = device.enabled && access?.step === "finishSignIn";
   const status = !device.enabled
     ? t("Off")
     : (accessLabel(device) ?? (state ? statusLabel(state) : t("Connecting…")));
@@ -394,7 +396,21 @@ export function ComputerRow({
           {t("Connected")}
         </span>
       ) : (
-        <span className="text-body text-muted-foreground">{status}</span>
+        !unfinished && <span className="text-body text-muted-foreground">{status}</span>
+      )}
+      {unfinished && (
+        <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+          <button
+            type="button"
+            className={quietButton}
+            onClick={() => void window.parallax.askAgain(device.id)}
+          >
+            {t("Use a code instead")}
+          </button>
+          <button type="button" className={quietButton} onClick={() => void finishSignIn()}>
+            {t("Finish signing in")}
+          </button>
+        </span>
       )}
       {device.enabled && access?.step === "needsCode" && (
         <button type="button" className={quietButton} onClick={onEnterCode}>

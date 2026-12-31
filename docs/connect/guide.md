@@ -25,7 +25,7 @@ Every route is TLS from your device to `plxd`, pinned to that computer's key. Th
 
 **In a terminal.** Run `npx plx-cli connect` on the new computer. Or, in the desktop app or on the phone, go to Settings > Connections > Add computer and copy the command for its system, which needs nothing installed. With a browser on that computer, sign in there and you're done.
 
-**A server with no browser.** Over SSH, plx signs in with a link you open on another device. Your devices connect to the server by themselves, and you can use everything on it. The one thing left is agents that work across the server and your other computers, since nothing yet shows those computers that the server is yours. If the desktop app also has it as an SSH host, the app takes care of that. Otherwise, in the desktop app, type the 6-digit code the terminal shows, for that server in Settings > Connections. A code lasts 10 minutes and works once. `plx connect approve` shows a new one.
+**A server with no browser.** Over SSH, plx signs in with a link you open on another device. Your devices connect to the server by themselves, and you can use everything on it. The one thing left is agents that work across the server and your other computers, since nothing yet shows those computers that the server is yours. If the desktop app also has it as an SSH host, the app takes care of that. It doesn't ask first, even with Require approval for new devices on, so add only servers you trust as SSH hosts. Otherwise, in the desktop app, type the 6-digit code the terminal shows, for that server in Settings > Connections. A code lasts 10 minutes and works once. `plx connect approve` shows a new one.
 
 **Over SSH from this computer.** `plx connect add <ssh destination>` runs the same setup on another computer, with the sign-in here. `--user <user>` and `--port <port>` set the SSH user and port. It uses SSH only that once.
 
@@ -172,7 +172,7 @@ Read-only limits that key only. It doesn't limit Tailscale on port 7340, `plxd a
 
 **A device.** Choose Revoke beside it in Settings > Connections. Your computer signs a removal and the relay passes it to your other online computers, which end that device's sessions right away. A computer that's offline catches up when it's back and another of your computers is online, or when one of your devices reaches it. Until then the session there still works. A removed key can't come back, and your computers [ask you](#require-approval-for-new-devices) before letting in a new one. That device can choose Start over with a new key, and you have to allow it again.
 
-Removing a device doesn't sign it out of your account. If someone has it, turn on your computers while you're at it, so each hears of the removal.
+Removing a device doesn't sign it out of your account. Until a computer hears of the removal, whoever has the device may get into it, even with a new key, and can do anything there. Turn on your other computers while one that knows of the removal is on.
 
 **Stop using the relay but stay registered.** `plx connect unlink` turns the relay off on that computer and keeps its id and webhook URLs. Devices already signed in keep their sessions until you remove them. Run `plx connect` to turn it back on. With the relay off, the computer gets no webhooks or phone notifications. The relay holds webhooks for up to 24 hours.
 

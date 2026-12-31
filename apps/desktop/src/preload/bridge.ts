@@ -527,7 +527,8 @@ export interface ParallaxBridge {
   answerAccess(id: string, allow: boolean, readOnly?: boolean): Promise<string | undefined>;
   /**
    * The devices and computers that got into the user's computers by themselves, with the account
-   * (0116), until the user closes what tells of them (`closeJoined`) or removes them. Calls `listener`
+   * (0116), until the user closes what tells of them (`closeJoined`) or removes them. Those that this
+   * computer or one the user added says joined come first, then the newest. Calls `listener`
    * now and on every change. Returns the unsubscribe function.
    */
   onDeviceJoined(listener: (devices: JoinedDevice[]) => void): () => void;

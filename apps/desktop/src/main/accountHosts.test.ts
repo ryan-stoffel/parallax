@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
+import { addedBack, isRemoved, removalsOf } from "../preload/hostRemovals";
 import type { RouteChoices } from "../preload/routeList";
 import {
   BENCH_MS,
@@ -649,6 +650,15 @@ test("a removed computer gives no lists, and its own word doesn't bring it back"
   // A count that makes no sense isn't one.
   const odd = { relayId: "studio", state: lists({ hostRemovals: { own: 2 ** 40, lost: -1 } }) };
   expect(trustedLists([own, odd], own, both).removals).toEqual({ lost: 1 });
+  // One far past any the user could reach leaves room to set the computer up again.
+  for (const count of [0xffffffff, 0xfffffffe, 5]) {
+    const high = { relayId: "studio", state: lists({ hostRemovals: { lost: count } }) };
+    const { removals } = trustedLists([own, high], own, both);
+    expect(removals["lost"]).toBeLessThanOrEqual(101);
+    expect(isRemoved(removals, "lost")).toBe(count % 2 === 1);
+    expect(isRemoved(addedBack(removals, "lost"), "lost")).toBe(false);
+    expect(removalsOf(addedBack(removals, "lost"), "lost")).toBeGreaterThan(1);
+  }
 });
 
 test("a key read-only anywhere is read-only everywhere, and a host without the mark gets it", () => {
