@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { act, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import { t } from "i18next";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 import type {
@@ -17,12 +16,12 @@ import type {
   RemoteSession,
   RemoteSessionsResult,
 } from "../../protocol/generated/protocol";
-import { pairSteps } from "../../../../mobile/src/pairSteps";
 import { ConnectRows } from "../Account";
 import { Boot } from "../hosted/Boot";
 import { Notifications } from "../notifications";
 import { browserSwitchOff } from "../webBridge";
 import { ConnectionSettings } from "./ConnectionSettings";
+import { pairSteps } from "./pairSteps";
 import { searchSettings } from "./search";
 import { SharingSettings } from "./SharingSettings";
 
@@ -999,7 +998,7 @@ test("a sentence that sends people to a setting names it as its page shows it (P
 });
 
 test("the phone's pairing steps name the page, switch and button as this page shows them (PLX-2055)", async () => {
-  expect(pairSteps(t)).toContain(
+  expect(pairSteps()).toContain(
     "open Settings › Sharing & access, turn on Network access and choose Pair a device.",
   );
   const names = await sharingNames();

@@ -11,9 +11,9 @@ import {
   View,
 } from "react-native";
 
+import { pairSteps } from "../../desktop/src/renderer/settings/pairSteps";
 import { discover } from "../modules/pinned-tls";
 import { pair, type Saved } from "./host";
-import { pairSteps } from "./pairSteps";
 import { PHONE } from "./phone";
 import { font } from "./theme";
 import { Button, Input, Mark, T, useColors } from "./ui";
@@ -65,7 +65,7 @@ export function Pairing({
         {t("Pair with your computer")}
       </T>
       <T muted>
-        {pairSteps(t)}
+        {pairSteps()}
       </T>
 
       <View style={styles.section}>
