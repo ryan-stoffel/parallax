@@ -10,7 +10,8 @@
 // closes a silent connection), `noCheck` (it has no `relay/check`, as an older plxd), `store` (whether
 // it opened its database), and
 // `requireApproval` and `proven` (0116), which an older plxd leaves out, with `joinsInMs` (how long
-// after the first code a device lets itself in, 0 for before plx gets that code).
+// after the first code a device lets itself in, 0 for before plx gets that code) or `joinsOnline` (one
+// does as soon as the computer can be reached).
 
 import { appendFileSync } from "node:fs";
 
@@ -35,6 +36,7 @@ const state = {
   proven: undefined,
   /** @type {number | undefined} */
   joinsInMs: undefined,
+  joinsOnline: false,
   ...JSON.parse(process.env["FAKE_PLXD"] ?? "{}"),
 };
 let version = 1;
@@ -48,6 +50,11 @@ const changed = () => {
   version++;
   for (const wake of waiters) wake();
   waiters = [];
+};
+
+const join = () => {
+  joined.push({ thumbprint: "new", name: "iPhone", joinedAt: "2026-12-27T00:00:00Z" });
+  changed();
 };
 
 const access = () => ({
@@ -77,6 +84,7 @@ const methods = {
   "host/settings/set": (params) => {
     if (params.relay !== undefined) state.relay = params.relay;
     if (params.remote !== undefined) state.remote = params.remote;
+    if (state.joinsOnline && state.relay && state.remote) join();
     return { autoResume: true, relay: state.relay, remote: state.remote };
   },
   "host/settings/get": () => ({ autoResume: true, relay: state.relay, remote: state.remote }),
@@ -114,10 +122,6 @@ const methods = {
     setupApproved = undefined;
     changed();
     if (state.joinsInMs !== undefined && codes === 1) {
-      const join = () => {
-        joined.push({ thumbprint: "new", name: "iPhone", joinedAt: "2026-12-27T00:00:00Z" });
-        changed();
-      };
       if (state.joinsInMs) setTimeout(join, state.joinsInMs);
       else join();
     }

@@ -159,6 +159,7 @@ export const realDeps = (noBrowser) => {
     releaseOf: (version) => fetchRelease(`v${version}`),
     details: readDetails,
     install: connect.install,
+    keep: connect.keep,
     plxd: (runner, os) => attach(runner.attach(os)),
     prompt,
     routes: () => connect.localRoutes(),

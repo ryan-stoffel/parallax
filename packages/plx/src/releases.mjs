@@ -46,14 +46,20 @@ export const appName = (channel) => (channel === "nightly" ? "Parallax (Nightly)
 /**
  * The newest 30 releases, newest first, from GitHub's API. With `latestStable`, then the newest
  * stable when it's older than those: 30 is about two weeks of nightlies, and a stable is promoted
- * less often.
+ * less often. When GitHub can't say what the newest stable is, the list has none, which leaves the
+ * default on nightly, or with `needed`, that's an error, unless there's one among the newest 30.
  * @param {boolean} [latestStable]
+ * @param {boolean} [needed] Only a stable will do.
  */
-export async function fetchReleases(latestStable = false) {
+export async function fetchReleases(latestStable = false, needed = false) {
   const releases = /** @type {Release[]} */ (await getJson(`${RELEASES_URL}?per_page=30`, "the release list"));
   if (!latestStable) return releases;
-  // A failure, or GitHub's 404 when there's no stable, means no stable: the default is nightly then.
-  const latest = /** @type {Release | undefined} */ (await getJson(`${RELEASES_URL}/latest`, "the latest release").catch(() => undefined));
+  const latest = /** @type {Release | undefined} */ (
+    await getJson(`${RELEASES_URL}/latest`, "the latest release").catch((error) => {
+      // GitHub's 404 says there's no stable.
+      if (needed && error.status !== 404 && !releases.some((r) => !r.draft && !r.prerelease)) throw error;
+    })
+  );
   if (latest && !releases.some((r) => r.tag_name === latest.tag_name)) releases.push(latest);
   return releases;
 }
@@ -91,7 +97,8 @@ async function getJson(url, what) {
     headers: { accept: "application/vnd.github+json", "user-agent": "plx-cli" },
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error(`GitHub answered ${response.status} ${response.statusText} for ${what}.`);
+  if (!response.ok)
+    throw Object.assign(new Error(`GitHub answered ${response.status} ${response.statusText} for ${what}.`), { status: response.status });
   return response.json();
 }
 

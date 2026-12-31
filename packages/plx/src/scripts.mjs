@@ -17,6 +17,9 @@ export const REMOTE_PORT = 7341;
 /** @typedef {import("./releases.mjs").Installer} Installer */
 /** @typedef {import("./releases.mjs").Os} Os */
 
+/** How a script's line starts when plxd runs now, but nothing starts it again after a restart. */
+export const NO_SERVICE = "warning: plxd's login service didn't install";
+
 /** `value` as one word for a POSIX shell. @param {string} value */
 export const shQuote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -146,33 +149,40 @@ echo "Linked ~/.local/bin/plxd to it"
 if [ -e /etc/NIXOS ] && [ -z "\${NIX_LD:-}" ] && [ ! -e /run/current-system/sw/share/nix-ld/lib/ld.so ]; then
   echo "warning: agent CLIs such as Claude Code ship generic Linux binaries, which NixOS runs only with nix-ld. Add programs.nix-ld.enable = true; to configuration.nix, then run sudo nixos-rebuild switch."
 fi
-if ! loginctl enable-linger "$(id -un)" >/dev/null 2>&1; then
-  echo "warning: loginctl enable-linger failed, so plxd runs only while you're logged in."
-fi
+${LINGER}
 ${posixTail(tailnet)}`;
 }
 
+/** Linux: turns on lingering, so plxd's user service runs with nobody logged in. */
+const LINGER = `if ! loginctl enable-linger "$(id -un)" >/dev/null 2>&1; then
+  echo "warning: loginctl enable-linger failed, so plxd runs only while you're logged in."
+fi`;
+
 /**
- * What every POSIX script ends with, once `$plxd` is in place: with `tailnet`, Tailscale Connect
- * on, then plxd's
- * login service installed from `$plxd` and started, replacing any service or `serve` running
+ * Installs plxd's login service from `$plxd` and starts it, replacing any service or `serve` running
  * another plxd. On a Mac nobody is logged in to, there's no GUI session for launchd to start the
  * LaunchAgent in, but its file is written, so it starts at the next login. Any other failure is
  * printed with a warning. Without the service running, plxd starts now with `attach`, and the
- * install fails when that does too. Then plx-cli from npm when npm is there.
- * @param {boolean} tailnet
+ * script fails when that does too.
  */
-const posixTail = (tailnet) => `${tailnet ? `echo "Turning on Parallax Connect"\n"$plxd" connect on\n` : ""}echo "Installing plxd's login service"
+const POSIX_SERVICE = `echo "Installing plxd's login service"
 if ! out=$("$plxd" service install --replace </dev/null 2>&1); then
   if [ "$(uname -s)" = Darwin ] && ! launchctl print "gui/$(id -u)" >/dev/null 2>&1 &&
     "$plxd" service status </dev/null 2>/dev/null | grep -qx 'installed: true'; then
     echo "Nobody is logged in to this Mac, so plxd's login service starts at the next login. Starting plxd now."
   else
     printf '%s\\n' "$out"
-    echo "warning: plxd's login service didn't install, so plxd won't start at login. Starting it now."
+    echo "${NO_SERVICE}, so plxd won't start at login. Starting it now."
   fi
   "$plxd" attach </dev/null >/dev/null
-fi
+fi`;
+
+/**
+ * What every POSIX install script ends with, once `$plxd` is in place: with `tailnet`, Tailscale
+ * Connect on, then plxd's login service, then plx-cli from npm when npm is there.
+ * @param {boolean} tailnet
+ */
+const posixTail = (tailnet) => `${tailnet ? `echo "Turning on Parallax Connect"\n"$plxd" connect on\n` : ""}${POSIX_SERVICE}
 npm=$(command -v npm 2>/dev/null || true)
 if [ -z "$npm" ]; then
   case \${SHELL:-} in
@@ -196,14 +206,7 @@ fi
  * renamed, so the old one moves aside to plxd.exe.old. Then it allows that plxd through Windows
  * Firewall on TCP 7340, warning when that needs an administrator, or without `tailnet` on the remote
  * listener's 7341, saying so only in the output plx shows on failure, since the relay needs no rule.
- * It installs plxd's logon task
- * (0023) with `service install --replace`. A plxd from before PLX-576 has no `service`, so then
- * plxd is started with `attach`, which runs `serve` outside the SSH session's job. It waits for
- * `attach` alone with `WaitForExit`: `Start-Process -Wait` also waits for its descendants, so the
- * `serve` it leaves running would hang it. Reading `Handle` first keeps `ExitCode`, which is
- * otherwise lost when the process exits before PowerShell opens it. Windows PowerShell can turn a
- * native command's stderr into errors, which `Stop` would throw, so `service install` runs under
- * `Continue`.
+ * Then it installs plxd's logon task ({@link windowsService}).
  * @param {Installer} installer
  * @param {Channel} channel
  * @param {boolean} [headless]
@@ -226,7 +229,6 @@ $app = Get-ChildItem -Directory (Join-Path $env:LOCALAPPDATA 'Programs') |
 if (-not $app) { throw "Couldn't find $name.exe and plxd.exe under $env:LOCALAPPDATA\\Programs." }
 "Installed $name in $($app.FullName)"
 Copy-Item -Force -LiteralPath (Join-Path $app.FullName 'resources\\plxd.exe') -Destination "$plxd.new"`;
-  const again = headless ? "" : " Opening Parallax starts it again.";
   return `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -264,7 +266,28 @@ try {
 ${tailnet ? `  "warning: Windows Firewall refused the rule for plxd ($($_.Exception.Message)). Allow $plxd on TCP ${port} as an administrator."` : `  # Only a LAN route needs it. Without it, this computer's still reached through the relay.
   "Windows Firewall refused the rule for plxd, so other devices reach it through the relay."`}
 }
-${tailnet ? `"Turning on Parallax Connect"\n& $plxd connect on\nif ($LASTEXITCODE -ne 0) { throw 'plxd connect on failed.' }\n` : ""}"Installing plxd's logon task"
+${tailnet ? `"Turning on Parallax Connect"\n& $plxd connect on\nif ($LASTEXITCODE -ne 0) { throw 'plxd connect on failed.' }\n` : ""}${windowsService(headless ? "" : " Opening Parallax starts it again.")}
+$npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
+if (-not $npm) {
+  "npm isn't installed, so plx-cli wasn't installed here."
+} else {
+  & $npm.Source install -g plx-cli | Out-Null
+  if ($LASTEXITCODE -eq 0) { 'Installed plx-cli' } else { "warning: npm couldn't install plx-cli here." }
+}
+`;
+}
+
+/**
+ * Installs plxd's logon task (0023) from `$plxd` with `service install --replace`. When that fails,
+ * plxd is started with `attach`, which runs `serve` outside the SSH session's job. It waits for
+ * `attach` alone with `WaitForExit`: `Start-Process -Wait` also waits for its descendants, so the
+ * `serve` it leaves running would hang it. Reading `Handle` first keeps `ExitCode`, which is
+ * otherwise lost when the process exits before PowerShell opens it. Windows PowerShell can turn a
+ * native command's stderr into errors, which `Stop` would throw, so `service install` runs under
+ * `Continue`.
+ * @param {string} [again] What else starts plxd, for the warning.
+ */
+const windowsService = (again = "") => `"Installing plxd's logon task"
 $ErrorActionPreference = 'Continue'
 & $plxd service install --replace *> $null
 $service = $LASTEXITCODE
@@ -278,15 +301,37 @@ if ($service -ne 0) {
   $attach.WaitForExit()
   Remove-Item -Force $in.FullName, $out.FullName
   if ($attach.ExitCode -ne 0) { throw "plxd attach exited with $($attach.ExitCode)." }
-  "warning: Windows has no plxd login service yet, so plxd runs until you sign out.${again}"
-}
-$npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
-if (-not $npm) {
-  "npm isn't installed, so plx-cli wasn't installed here."
+  "${NO_SERVICE}, so plxd runs until you sign out.${again}"
+}`;
+
+/**
+ * The script for `os` that installs the login service for the plxd already in `~/.parallax-plxd`,
+ * which it leaves alone, for `plx connect` when it keeps that one. A service that runs it already
+ * isn't restarted, since that ends its agents' runs. The service serves only the default data folder,
+ * so with `PLXD_DATA_DIR` its state says nothing, and `service install` decides.
+ * @param {Os} os
+ */
+export function serviceScript(os) {
+  if (os === "windows")
+    return `$plxd = Join-Path $env:USERPROFILE '.parallax-plxd\\plxd.exe'
+$ErrorActionPreference = 'Continue'
+$status = & $plxd service status 2>$null
+$ErrorActionPreference = 'Stop'
+if (-not $env:PLXD_DATA_DIR -and $status -contains "program: $plxd" -and $status -contains 'running: true') {
+  "plxd's logon task runs it already"
 } else {
-  & $npm.Source install -g plx-cli | Out-Null
-  if ($LASTEXITCODE -eq 0) { 'Installed plx-cli' } else { "warning: npm couldn't install plx-cli here." }
+${windowsService()}
 }
+`;
+  return `set -eu
+plxd="$HOME/.parallax-plxd/plxd"
+${os === "linux" ? `${LINGER}\n` : ""}status=$("$plxd" service status </dev/null 2>/dev/null || true)
+program=$(printf '%s\\n' "$status" | sed -n 's/^program: //p')
+if [ -z "\${PLXD_DATA_DIR:-}" ] && [ "$program" -ef "$plxd" ] && printf '%s\\n' "$status" | grep -qx 'running: true'; then
+  echo "plxd's login service runs it already"
+else
+${POSIX_SERVICE}
+fi
 `;
 }
 

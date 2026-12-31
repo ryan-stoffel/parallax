@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { lineReader, main } from "../src/cli.mjs";
+import { lineReader, main, realDeps } from "../src/cli.mjs";
 
 /**
  * Runs `argv` with deps that only record what `connect` would reach, and resolves to the exit
@@ -65,6 +65,19 @@ test("connect gets no channel unless --channel names one, and replaces an unknow
     console.log = log;
   }
   assert.deepEqual(channels, [undefined, "stable", "stable", "nightly"]);
+});
+
+test("the release of a version is the one tagged with a v before it", async () => {
+  const real = globalThis.fetch;
+  /** @type {string[]} */
+  const urls = [];
+  globalThis.fetch = async (url) => (urls.push(String(url)), Response.json({}));
+  try {
+    await realDeps(true).releaseOf("2612.13116.14406-nightly");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(urls, ["https://api.github.com/repos/ryan-stoffel/parallax/releases/tags/v2612.13116.14406-nightly"]);
 });
 
 test("bad command lines get a usage error and exit 2", async () => {

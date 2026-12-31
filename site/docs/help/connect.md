@@ -167,7 +167,8 @@ Each failure is on a line that starts with ✗.
 | No … release that works with Parallax Connect has a … build ready. Try again later. | Try again later. Nothing was changed |
 | plxd … is there, but its release has no … build ready. … | The same |
 | The release has no SHA-256 for …, so plx won't install it. | The download can't be checked. Try again when there's a newer release |
-| The install failed on … | Read the lines above it |
+| The install failed on …, or plxd didn't start on … | Read the lines above it |
+| … is online until it restarts or you sign out there, … | The computer works for now, but `plxd` won't start by itself. [Set up its login service](/docs/computers/keep-running#set-it-up) on that computer, which says why it can't |
 | plxd can't open its database. …, or the project store is unavailable | The installed `plxd` may be older than the one that saved the threads. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |
 | Couldn't start plxd: … | Run the [doctor](/docs/help/doctor) |
 | plxd stopped answering: … | The same |

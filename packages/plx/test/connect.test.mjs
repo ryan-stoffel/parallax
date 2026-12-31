@@ -2,7 +2,7 @@
 // `plx connect` and its subcommands against a fake plxd, with the relay behind it faked too.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -38,7 +38,8 @@ function fakes(state = {}, answers = []) {
     signIn: async () => (signIns++, "good-token"),
     // Never runs this computer's real shell: Windows PowerShell can stall on its first start.
     details: async (_runner, os) => ({ os, arch: "arm64", label: "Test", version: "1" }),
-    install: async (_runner, target, name, _release, channel) => void installed.push(`${name} ${target.os} ${channel}`),
+    install: async (_runner, target, name, _release, channel) => (installed.push(`${name} ${target.os} ${channel}`), true),
+    keep: async () => assert.fail("nothing is kept"),
     plxd: async () => attach(spawn(process.execPath, [FAKE], { stdio: ["pipe", "pipe", "inherit"], env })),
     prompt: async (question) => (asked.push(question), answers.shift() ?? ""),
     routes: async () => ["192.168.1.20", "relay:tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE"],
@@ -86,9 +87,10 @@ test("connect signs in, installs, registers, turns relay and remote on, and ends
   assert.equal(code, 0, out);
   assert.equal(fake.signIns(), 1);
   assert.match(fake.installed[0] ?? "", /^this computer \w+ nightly$/);
-  assert.deepEqual(fake.calls().slice(0, 4), [
+  assert.deepEqual(fake.calls().slice(0, 5), [
     "host/health {}",
     'relay/register {"token":"good-token"}',
+    "access/get {}",
     'host/settings/set {"relay":true,"remote":true}',
     "remote/sessions {}",
   ]);
@@ -114,16 +116,17 @@ test("with a browser, the account vouches for the computer, and connect ends wit
 });
 
 test("without its account's word, connect shows a code and ends when a device lets itself in", async () => {
-  /** @type {[import("../src/connect.mjs").Deps["prove"], number][]} */
+  /** @type {[import("../src/connect.mjs").Deps["prove"], { joinsInMs?: number, joinsOnline?: boolean }][]} */
   const cases = [
-    [undefined, 30],
-    [async () => Promise.reject(new Error("The user denied access")), 30],
-    // Before connect gets the code.
-    [undefined, 0],
+    [undefined, { joinsInMs: 30 }],
+    [async () => Promise.reject(new Error("The user denied access")), { joinsInMs: 30 }],
+    // Before connect gets the code, and as soon as the computer can be reached.
+    [undefined, { joinsInMs: 0 }],
+    [undefined, { joinsOnline: true }],
   ];
-  for (const [prove, joinsInMs] of cases) {
+  for (const [prove, joins] of cases) {
     // plxd goes away if connect misses the device, so that fails here instead of waiting for good.
-    const fake = fakes({ requireApproval: false, proven: false, pairAfterCodes: 99, joinsInMs, idleMs: 3000 });
+    const fake = fakes({ requireApproval: false, proven: false, pairAfterCodes: 99, ...joins, idleMs: 3000 });
     if (prove) fake.deps.prove = prove;
     const { code, out } = await printed(() => connect.connect(options, fake.deps));
     assert.equal(code, 0, out);
@@ -274,7 +277,7 @@ const STABLE = releaseOf("v2611.13022.10249");
 const HERE = "/home/ryan/.parallax-plxd/plxd";
 
 /**
- * Fakes for a computer with `plxd`, whose installs record each release's tag.
+ * Fakes for a computer with `plxd`, whose installs record each release's tag, or `kept`.
  * @param {import("../src/detect.mjs").Found} [plxd]
  * @param {object} [state]
  */
@@ -285,7 +288,8 @@ function computer(plxd, state) {
   fake.deps.release = findIn([NIGHTLY, STABLE]);
   fake.deps.releaseOf = async (version) => releaseOf(`v${version}`);
   fake.deps.details = async (_runner, os) => ({ os, arch: "arm64", label: "Test", version: "1", plxd });
-  fake.deps.install = async (_runner, _target, _name, release) => void tags.push(release.tag_name);
+  fake.deps.install = async (_runner, _target, _name, release) => (tags.push(release.tag_name), true);
+  fake.deps.keep = async () => (tags.push("kept"), true);
   return { ...fake, tags };
 }
 
@@ -299,7 +303,7 @@ test("connect never puts an older plxd over the one there, and stays on its chan
     ["a stable", { path: HERE, version: "2611.12802.12555" }, {}, [STABLE.tag_name], /stays on the stable channel/],
     ["nightly over stable", { path: HERE, version: "2611.13022.10249" }, { channel: "nightly" }, [NIGHTLY.tag_name]],
     ["stable over the nightly it's promoted from", { path: HERE, version: "2611.13022.10249-nightly" }, { channel: "stable" }, [STABLE.tag_name]],
-    ["stable over a newer nightly", { path: HERE, version: older }, { channel: "stable" }, [], /✓ Kept plxd 2612\.12806\.12350-nightly\..*--allow-older/],
+    ["stable over a newer nightly", { path: HERE, version: older }, { channel: "stable" }, ["kept"], /✓ Kept plxd 2612\.12806\.12350-nightly\..* run again with --allow-older --channel stable\.$/m],
     ["stable over a newer nightly app", { path: app, version: older }, { channel: "stable" }, [`v${older}`], /✓ Kept plxd 2612\.12806\.12350-nightly\./],
     ["going back on purpose", { path: HERE, version: older }, { channel: "stable", allowOlder: true }, [STABLE.tag_name], /! Parallax 2611\.13022\.10249 is older than the plxd there, 2612\.12806\.12350-nightly\./],
     ["an unknown one, on purpose", { path: HERE }, { allowOlder: true }, [STABLE.tag_name], /! Parallax 2611\.13022\.10249 may be older/],
@@ -336,7 +340,7 @@ test("connect and add install the newest release that has the computer's build a
       ["no build", there, findIn([noBuild, NIGHTLY, STABLE]), [NIGHTLY.tag_name], waiting],
       ["both, the SHA-256 in its own file", there, findIn([both, NIGHTLY, STABLE]), [tag], /✓ Parallax 2612\.13120\.12557-nightly works/],
       ["a stable promoted just now, and a first install", undefined, findIn([newStable, NIGHTLY], [newStable, NIGHTLY, STABLE]), [STABLE.tag_name], /\n  2612\.13120\.12557 is newer, but/],
-      ["only one older than the plxd there", older, findIn([neither, NIGHTLY]), [], /✓ Kept plxd 2612\.13118\.10000-nightly\. The nightly release 2612\.13116\.14406-nightly is older/],
+      ["only one older than the plxd there", older, findIn([neither, NIGHTLY]), ["kept"], /✓ Kept plxd 2612\.13118\.10000-nightly\. The nightly release 2612\.13116\.14406-nightly is older.* --allow-older --channel nightly\.$/m],
     ];
     for (const [what, plxd, release, tags, says] of cases) {
       const fake = computer(plxd);
@@ -389,21 +393,76 @@ test("an Intel Mac is told there's no build for it, without reading every releas
 
 test("connect changes nothing, and doesn't sign in, when the plxd there doesn't say its release", async () => {
   const fake = computer({ path: HERE });
-  const { code, out } = await printed(() => connect.connect({ channel: "nightly" }, fake.deps));
-  assert.equal(code, 1, out);
-  assert.match(out, /✗ Can't tell which release \/home\/ryan\/\.parallax-plxd\/plxd is from, so nothing was changed\..*--allow-older/);
+  // Without --channel, the nightly, which opens what any older one saved.
+  for (const [channel, named] of /** @type {const} */ ([[undefined, "nightly"], ["nightly", "nightly"], ["stable", "stable"]])) {
+    const { code, out } = await printed(() => connect.connect({ channel }, fake.deps));
+    assert.equal(code, 1, out);
+    assert.match(out, /✗ Can't tell which release \/home\/ryan\/\.parallax-plxd\/plxd is from, so nothing was changed\./);
+    assert.ok(out.endsWith(`run again with --allow-older --channel ${named}.`), out);
+  }
   assert.equal(fake.signIns(), 0);
   assert.deepEqual(fake.tags, []);
   fake.done();
 });
 
-test("connect stops before registering when plxd can't open its database", async () => {
-  const fake = computer({ path: HERE, version: "2611.13022.10249" }, { store: "unavailable" });
-  const { code, out } = await printed(() => connect.connect({}, fake.deps));
-  assert.equal(code, 1, out);
-  assert.match(out, /✗ plxd can't open its database\. .*connect --channel nightly brings everything back/);
-  assert.deepEqual(fake.calls(), ["host/health {}"]);
-  fake.done();
+/** The computer each of {@link SETUPS} sets up, as `add` is given it, and the command that does it again. */
+const AGAIN = {
+  connect: { options: {}, where: "this computer", again: "npx plx-cli connect" },
+  add: { options: { user: "ryan", port: "2222" }, where: "box.local", again: "npx plx-cli connect add --user ryan --port 2222 box.local" },
+};
+
+test("connect and add stop before registering when plxd can't open its database, naming the computer", async () => {
+  for (const { name, run } of SETUPS) {
+    const { options, where, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
+    const plxd = { path: HERE, version: "2611.13022.10249" };
+    const fake = computer(plxd, { store: "unavailable" });
+    const { code, out } = await printed(() => run(options, fake.deps, plxd));
+    assert.equal(code, 1, out);
+    assert.ok(
+      out.endsWith(`✗ plxd can't open its database. If a newer plxd ran on ${where}, ${again} --channel nightly brings everything back. Otherwise, run npx plx-cli doctor on ${where}.`),
+      out,
+    );
+    assert.deepEqual(fake.calls(), ["host/health {}"]);
+    fake.done();
+  }
+});
+
+test("connect and add say ready only when plxd's login service took, for an installed plxd and a kept one", async () => {
+  for (const { name, run } of SETUPS) {
+    const { options, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
+    for (const plxd of [undefined, { path: HERE, version: "2612.13118.10000-nightly" }]) {
+      const fake = computer(plxd);
+      if (plxd) fake.deps.keep = async () => false;
+      else fake.deps.install = async () => false;
+      const { code, out } = await printed(() => run(options, fake.deps, plxd));
+      assert.equal(code, 0, out);
+      assert.doesNotMatch(out, /is ready/);
+      assert.ok(out.includes(`✓ studio is online until it restarts or you sign out there, since plxd's login service didn't install. After that, ${again} brings it back.\n`), out);
+      fake.done();
+    }
+  }
+});
+
+test("keep sets up the login service without a download, and says whether it took", async () => {
+  /** @type {string[]} */
+  const scripts = [];
+  let result = { code: 0, stdout: "" };
+  const runner = /** @type {import("../src/run.mjs").Runner} */ (
+    /** @type {unknown} */ ({ script: async (/** @type {string} */ shell, /** @type {string} */ script) => (scripts.push(`${shell} ${script}`), result) })
+  );
+  const target = (/** @type {"linux" | "windows"} */ os) => ({ os, arch: /** @type {const} */ ("x64"), label: os, version: "1" });
+  /** @type {boolean | undefined} */
+  let took;
+  const run = (/** @type {"linux" | "windows"} */ os) => printed(async () => ((took = await connect.keep(runner, target(os), "box")), 0));
+  assert.match((await run("linux")).out, /✓ plxd starts at login$/);
+  assert.equal(took, true);
+  result = { code: 0, stdout: "Installing\r\nwarning: plxd's login service didn't install, so plxd runs until you sign out.\r\n" };
+  assert.match((await run("windows")).out, /\n {2}warning: plxd's login service didn't install, so plxd runs until you sign out\.\n✓ Started plxd$/);
+  assert.equal(took, false);
+  assert.deepEqual(scripts.map((script) => script.split(" ")[0]), ["sh", "powershell"]);
+  for (const script of scripts) assert.doesNotMatch(script, /https?:/);
+  result = { code: 4, stdout: "" };
+  await printed(async () => (await assert.rejects(connect.keep(runner, target("linux"), "box")), 0));
 });
 
 test("a stable behind the release list's page is still found, and a failed lookup leaves the default on nightly", async () => {
@@ -423,6 +482,35 @@ test("a stable behind the release list's page is still found, and a failed looku
       assert.equal(urls.length, 3, String(status));
     }
     globalThis.fetch = async (url) => Response.json(String(url).endsWith("/latest") ? STABLE : [nightly]);
+    assert.equal((await connect.findRelease("stable", linux)).tag_name, STABLE.tag_name);
+  } finally {
+    globalThis.fetch = real;
+    console.log = log;
+  }
+});
+
+test("where only a stable will do, a failed lookup is GitHub's error, and only its 404 says there's none", async () => {
+  const linux = { os: /** @type {const} */ ("linux"), arch: /** @type {const} */ ("x64"), label: "box", version: "1" };
+  const real = globalThis.fetch;
+  const log = console.log;
+  /** @type {string[]} */
+  let lines = [];
+  console.log = (line) => void lines.push(line);
+  try {
+    /** @type {[number, RegExp][]} */
+    const cases = [
+      [403, /^✗ GitHub answered 403 rate limited for the latest release\.$/],
+      [500, /^✗ GitHub answered 500 rate limited for the latest release\.$/],
+      [404, /^✗ Parallax has no stable release yet\. Run again with --channel nightly\.$/],
+    ];
+    for (const [status, says] of cases) {
+      lines = [];
+      globalThis.fetch = async (url) => (String(url).endsWith("/latest") ? new Response("{}", { status, statusText: "rate limited" }) : Response.json([NIGHTLY]));
+      await assert.rejects(connect.findRelease("stable", linux));
+      assert.match(lines.at(-1) ?? "", says);
+    }
+    // One among the newest 30 is enough.
+    globalThis.fetch = async (url) => (String(url).endsWith("/latest") ? new Response("{}", { status: 403 }) : Response.json([NIGHTLY, STABLE]));
     assert.equal((await connect.findRelease("stable", linux)).tag_name, STABLE.tag_name);
   } finally {
     globalThis.fetch = real;
@@ -778,7 +866,7 @@ test("add signs in here, then installs and links over ssh", { skip: process.plat
     assert.match(out, /✓ Added to Parallax from MacBook Air\./);
     const ssh = readFileSync(path.join(home, "ssh.log"), "utf8");
     assert.match(ssh, /-p 2222 -- ryan@box\.local "\$HOME\/\.parallax-plxd\/plxd" attach/);
-    // add waits for the shared connection to end, so nothing writes here once it's done.
+    // The shared connection has ended when add is done, so nothing writes here after it.
     assert.match(ssh, /-O exit .*ryan@box\.local\n$/);
     assert.equal(fake.calls()[1], 'relay/register {"token":"good-token"}');
   } finally {
@@ -792,10 +880,70 @@ test("add signs in here, then installs and links over ssh", { skip: process.plat
 });
 
 test("a command that ends without reading its script gives its exit code", { skip: process.platform === "win32" }, async () => {
+  const listening = process.listenerCount("SIGINT");
   const runner = sshRunner("box.local", {});
   // More than a pipe holds, so the write is still going when ssh ends.
   const { code } = await withSsh("exit 255", () => runner.script("sh", "#".repeat(1_000_000), true).finally(runner.close));
   assert.equal(code, 255);
+  // Closed, it leaves a signal to whoever else listens.
+  assert.equal(process.listenerCount("SIGINT"), listening);
+});
+
+test("a signal that ends plx closes add's shared connection first", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+  const module = (/** @type {string} */ file) => JSON.stringify(new URL(`../src/${file}`, import.meta.url).href);
+  const plxd = `${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)}`;
+  /** @type {[string, NodeJS.Signals, number][]} */
+  const cases = [
+    ["Signing in", "SIGINT", 130],
+    ["Signing in", "SIGTERM", 143],
+    ["Signing in", "SIGHUP", 129],
+    ["Waiting for a device", "SIGINT", 130],
+    ["Waiting for a device", "SIGTERM", 143],
+  ];
+  const ssh = `echo "$*" >> "$SSH_LOG"
+case " $* " in *" -O "*) exit 0 ;; esac
+for last; do :; done
+case $last in uname*) echo 'Linux x86_64' ;; "sh -s") ${details()} ;; *) exec ${plxd} ;; esac`;
+  await withSsh(ssh, () =>
+    Promise.all(
+      cases.map(async ([at, signal, exit]) => {
+        const dir = mkdtempSync(path.join(tmpdir(), "plx-signal-"));
+        const log = path.join(dir, "ssh.log");
+        const script = `import { add } from ${module("connect.mjs")};
+import { readDetails } from ${module("install.mjs")};
+import { attach } from ${module("plxd.mjs")};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const deps = {
+  terminal: true,
+  release: async () => ({ tag_name: "v2612.13116.14406-nightly", prerelease: true, assets: [] }),
+  signIn: () => ${at === "Signing in" ? "sleep(60_000)" : `"good-token"`},
+  details: readDetails,
+  install: async () => true,
+  plxd: (runner, os) => attach(runner.attach(os)),
+  sleep,
+};
+process.exitCode = await add("box.local", {}, deps);`;
+        const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+          stdio: ["ignore", "pipe", "inherit"],
+          env: { ...process.env, SSH_LOG: log, FAKE_PLXD: JSON.stringify({ pairAfterCodes: 99 }), FAKE_PLXD_LOG: "" },
+        });
+        let out = "";
+        child.stdout.on("data", (chunk) => {
+          if (!out.includes(at) && (out += chunk).includes(at)) child.kill(signal);
+          else out += chunk;
+        });
+        const code = await new Promise((resolve) => child.once("close", resolve));
+        const calls = readFileSync(log, "utf8").trim().split("\n");
+        rmSync(dir, { recursive: true, force: true });
+        assert.equal(code, exit, `${at}, ${signal}: ${out}`);
+        assert.doesNotMatch(out, /✗/);
+        assert.match(calls.at(-1) ?? "", /^-O exit .* -- box\.local$/);
+        const folder = /ControlPath=(\S+)\/%C/.exec(calls[0] ?? "")?.[1] ?? "";
+        assert.match(folder, /^\/tmp\/plxc-/);
+        assert.equal(existsSync(folder), false);
+      }),
+    ),
+  );
 });
 
 test("add says what to run there, with the channel it was given, when ssh can't connect", { skip: process.platform === "win32" }, async () => {

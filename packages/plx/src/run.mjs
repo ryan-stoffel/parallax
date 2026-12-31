@@ -2,7 +2,7 @@
 // Running a script, or `plxd attach`, on the target: over the system ssh for `add` and
 // `connect add`, or here for `setup` and `connect`.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,7 +22,7 @@ import { POWERSHELL_ARGS } from "./scripts.mjs";
  * @property {(os: import("./releases.mjs").Os) => import("node:child_process").ChildProcess} attach
  *   Starts `plxd attach` from `~/.parallax-plxd` there, where the install put it (0072), with
  *   stdin and stdout piped for plxd's JSON-RPC.
- * @property {() => Promise<void>} close Ends what the runner keeps open, settling once it has.
+ * @property {() => void} close Ends what the runner keeps open.
  */
 
 /** Where the install puts plxd on this computer (0072). */
@@ -60,10 +60,14 @@ export function sshArgs(destination, options, command) {
 /** The remote command that reads a script of `shell` from stdin. @param {Shell} shell */
 const remoteReader = (shell) => (shell === "sh" ? ["sh -s"] : [`powershell ${POWERSHELL_ARGS.join(" ")}`]);
 
+/** What ends plx from outside: Ctrl-C, `kill`, and a closed terminal. */
+const END_SIGNALS = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
+
 /**
  * A runner for `destination` over ssh. Windows' OpenSSH client has no ControlMaster, so there
  * each call connects on its own. The control socket's folder is under /tmp, since the path of a
- * Unix socket is limited to about 104 bytes and macOS' tmpdir is long.
+ * Unix socket is limited to about 104 bytes and macOS' tmpdir is long. The shared connection runs on
+ * its own, so a signal that ends plx, such as Ctrl-C's, closes it first.
  * @param {string} destination
  * @param {{ port?: string }} options
  * @returns {Runner}
@@ -72,20 +76,23 @@ export function sshRunner(destination, options) {
   const controlDir = process.platform === "win32" ? undefined : mkdtempSync(path.join("/tmp", "plxc-"));
   const ssh = process.platform === "win32" ? "ssh.exe" : "ssh";
   const args = (/** @type {string[]} */ command) => sshArgs(destination, { ...options, controlDir }, command);
+  // Synchronous, so nothing else runs, or prints, between a signal and the exit.
+  const close = () => {
+    if (!controlDir) return;
+    for (const signal of END_SIGNALS) process.off(signal, end);
+    spawnSync(ssh, ["-O", "exit", ...args([])], { stdio: "ignore", timeout: 5000 });
+    rmSync(controlDir, { recursive: true, force: true });
+  };
+  const end = (/** @type {typeof END_SIGNALS[number]} */ signal) => {
+    close();
+    process.exit(128 + os.constants.signals[signal]);
+  };
+  if (controlDir) for (const signal of END_SIGNALS) process.on(signal, end);
   return {
     command: (command) => exec(ssh, args([command]), { capture: true }),
     script: (shell, script, capture) => exec(ssh, args(remoteReader(shell)), { input: script, capture }),
     attach: (os) => spawn(ssh, args([remoteAttach(os)]), { stdio: "pipe" }),
-    close() {
-      if (!controlDir) return Promise.resolve();
-      return new Promise((resolve) => {
-        const done = () => {
-          rmSync(controlDir, { recursive: true, force: true });
-          resolve();
-        };
-        spawn(ssh, ["-O", "exit", ...args([])], { stdio: "ignore" }).once("error", done).once("close", done);
-      });
-    },
+    close,
   };
 }
 
@@ -98,7 +105,7 @@ export function localRunner() {
         ? exec("sh", ["-s"], { input: script, capture })
         : exec("powershell.exe", POWERSHELL_ARGS, { input: script, capture }),
     attach: () => spawn(localPlxd(), ["attach"], { stdio: "pipe" }),
-    close: () => Promise.resolve(),
+    close: () => {},
   };
 }
 
