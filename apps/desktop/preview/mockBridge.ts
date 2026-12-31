@@ -13,6 +13,7 @@ import {
   type DeviceHost,
   type DeviceIcon,
   type HostResponse,
+  type JoinedDevice,
   type LanHost,
   type ParallaxBridge,
   type Profile,
@@ -2096,6 +2097,8 @@ let accessRequests: AccessPrompt[] = accountsShown
     ? [{ id: "req-web", name: "Chrome on Windows", code: "204817", host: "macbook", hosted: true }]
     : [];
 const accessListeners = new Set<(requests: AccessPrompt[]) => void>();
+let tellJoined: (devices: JoinedDevice[]) => void = () => {};
+const joinedPhone = { id: "s-phone", name: "Ryan's iPhone", host: "Mac mini" };
 const setupApprovedListeners = new Set<(name: string) => void>();
 
 function deviceHosts(): DeviceHost[] {
@@ -2842,12 +2845,17 @@ export const mockBridge: ParallaxBridge = {
     return () => accessListeners.delete(listener);
   },
   onDeviceJoined: (listener) => {
-    if (location.hash.includes("joined"))
-      setTimeout(() => listener([{ id: "s-phone", name: "Ryan's iPhone", host: "Mac mini" }]), 500);
+    tellJoined = listener;
+    if (location.hash.includes("joined")) setTimeout(() => listener([joinedPhone]), 500);
     return () => {};
   },
-  closeJoined: () => delay(undefined),
-  removeJoined: () => delay(undefined),
+  closeJoined: async () => tellJoined([]),
+  // Another computer that let it in is offline.
+  removeJoined: async () => {
+    await delay(undefined, 400);
+    tellJoined([{ ...joinedPhone, still: ["MacBook Pro"] }]);
+    return undefined;
+  },
   finishSignIn: async () => {
     await delay(undefined, 1500);
     for (const listener of profileListeners) listener(profile);

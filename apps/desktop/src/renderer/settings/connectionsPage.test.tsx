@@ -555,6 +555,7 @@ const pass = async (ms: number) => {
 test("after a sign-in, the page reads the settings until Parallax Connect is on, then stops", async () => {
   vi.useFakeTimers();
   profile = null;
+  requireApproval = false;
   await show(SharingSettings);
   await signInSlowly(2000);
   // The read at the sign-in and the one 1.5 s later are both too early.
@@ -995,7 +996,7 @@ test("Require approval is one switch, off lets devices in by themselves, and rev
   expect(document.body.textContent).toContain("New devices need approval");
 });
 
-test("Require approval goes once plxd heard of the sign-out in the app (0116)", async () => {
+test("Require approval goes once plxd heard of the sign-out in the app, and is back once it heard of the next sign-in (0116)", async () => {
   vi.useFakeTimers();
   try {
     relay = true;
@@ -1004,14 +1005,27 @@ test("Require approval goes once plxd heard of the sign-out in the app (0116)", 
     const toggle = () =>
       document.querySelector('[role="switch"][aria-label="Require approval for new devices"]');
     expect(toggle()).not.toBeNull();
-    await act(async () => {
-      for (const listener of profileListeners) listener(null);
-    });
+    const tell = (next: Profile | null) =>
+      act(async () => {
+        for (const listener of profileListeners) listener(next);
+      });
+    await tell(null);
     expect(toggle()).not.toBeNull();
     requireApproval = undefined;
-    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await pass(2000);
     expect(toggle()).toBeNull();
     expect(document.body.textContent).toContain("New devices need approval");
+
+    await tell(signedIn);
+    await pass(5000);
+    expect(toggle()).toBeNull();
+    requireApproval = false;
+    await pass(2000);
+    expect(toggle()).not.toBeNull();
+    expect(document.body.textContent).toContain("reach this one by themselves");
+    const reads = settingsReads();
+    await pass(10_000);
+    expect(settingsReads()).toBe(reads);
   } finally {
     vi.useRealTimers();
   }

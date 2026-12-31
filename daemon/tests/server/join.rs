@@ -1492,6 +1492,11 @@ async fn once_signed_out_a_computer_takes_no_proof_until_someone_signs_in_there(
     let signed_out = client.call::<AccessSignOut>(AccessSignOutParams {}).await;
     assert_eq!(signed_out.unwrap().proven, Some(false));
     assert_eq!(setting(&mut client).await, None);
+    let set = client.call::<HostSettingsSet>(HostSettingsSetParams {
+        require_approval: Some(false),
+        ..HostSettingsSetParams::default()
+    });
+    assert_eq!(set.await.unwrap().require_approval, None);
     let mac = DpopKey::generate();
     let shown = proof(&issuer, USER, None, Some(&mac.thumbprint()));
     hub.say(hello(&mac, Some(shown.clone())));

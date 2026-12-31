@@ -60,6 +60,11 @@ type Shown = Notice & { id: number };
 
 /** How long a notice that isn't sticky stays. */
 export const NOTICE_MS = 8000;
+/**
+ * How long a notice with an `onClose` takes no click after it shows or changes: a second click on
+ * the one before it would close it unread.
+ */
+const UNREAD_MS = 500;
 /** The most notices on screen; a newer one pushes out the oldest, but none with an `onClose`. */
 const MAX_SHOWN = 4;
 
@@ -273,6 +278,11 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
     return () => window.clearTimeout(timer);
     // A notice that replaces this one gets its own time.
   }, [sticky, held, notice]);
+  const changed = useRef(0);
+  useEffect(() => {
+    changed.current = performance.now();
+  }, [notice]);
+  const unread = () => !!notice.onClose && performance.now() - changed.current < UNREAD_MS;
   return (
     <div
       ref={leaveOnRemoval}
@@ -303,7 +313,11 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
         )}
       </div>
       {body && (
-        <p className="mt-1 line-clamp-3 text-body break-words text-muted-foreground">{body}</p>
+        <p
+          className={`mt-1 text-body break-words text-muted-foreground ${notice.onClose ? "" : "line-clamp-3"}`}
+        >
+          {body}
+        </p>
       )}
       {progress && (
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-hover">
@@ -323,6 +337,7 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
                 type="button"
                 className={link}
                 onClick={() => {
+                  if (unread()) return;
                   onClose();
                   action.run();
                 }}
@@ -337,6 +352,7 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
         type="button"
         aria-label={t("Close")}
         onClick={() => {
+          if (unread()) return;
           onClose();
           notice.onClose?.();
         }}

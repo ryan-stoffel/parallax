@@ -537,7 +537,7 @@ export interface ParallaxBridge {
   /**
    * Removes a device `onDeviceJoined` told of from every computer this app reaches, and the
    * computer it runs on from the account. New devices need approval from then on. Resolves to an
-   * error for people, or undefined.
+   * error for people, or undefined. One that a computer still lets in stays, with `still`.
    */
   removeJoined(id: string): Promise<string | undefined>;
   /**
@@ -935,6 +935,11 @@ export type JoinedDevice = {
   name: string;
   /** The computer it got into, by name. */
   host: string;
+  /**
+   * The user removed it (`removeJoined`), and these computers, by name, haven't said that they heard
+   * of it, so it can still use them. It goes by itself once each has.
+   */
+  still?: string[];
 };
 
 /** What else `revokeDevice` cuts off, for a lost computer (0115). */

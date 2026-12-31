@@ -1095,7 +1095,8 @@ pub(crate) async fn set_settings(
             require_approval = on,
             "changed whether a new device needs approval"
         );
-        settings.require_approval = Some(on);
+        // Left out while the user is signed out here, as `read_settings` has it.
+        settings.require_approval = settings.require_approval.and(Some(on));
     }
     if let Some(prefix) = &branch_prefix {
         context.daemon.agents.set_branch_prefix(prefix);

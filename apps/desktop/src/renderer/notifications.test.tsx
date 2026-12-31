@@ -144,6 +144,7 @@ test("a notice that waits to be closed is shown whatever Settings says, and none
     },
   );
   setBehaviorPrefs({ inAppNotifications: false });
+  vi.useFakeTimers();
   const [onClose, run] = [vi.fn(), vi.fn()];
   render(<Notifications />);
   act(() =>
@@ -164,6 +165,10 @@ test("a notice that waits to be closed is shown whatever Settings says, and none
   expect(run).not.toHaveBeenCalled();
   expect(onClose).not.toHaveBeenCalled();
   const closes = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Close"]');
+  // One just after it shows may have been a second one on the notice before it.
+  act(() => closes[3]!.click());
+  expect(onClose).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(500);
   act(() => closes[3]!.click());
   expect(titles()).toEqual(["d", "c", "b"]);
   expect(onClose).toHaveBeenCalledOnce();

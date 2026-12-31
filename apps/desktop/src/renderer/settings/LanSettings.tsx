@@ -254,16 +254,18 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     code && sessions.length <= code.before && status?.pairing !== false ? code : undefined;
   // The relay or a paired device can disconnect without the local plxd connection changing.
   const polling = watchSessions && (on || relay || !!showing);
+  // plxd learns of a sign-in or sign-out in the app only after it, and of `plx connect` without the
+  // app.
+  const settled = profile !== null && approval !== undefined;
   useEffect(() => {
     if (!connectedNow || !polling) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void readSessions();
-      // plxd learns of a sign-out in the app only after it, and of `plx connect` without the app.
-      if (profile === null) void readApproval();
+      if (!settled) void readApproval();
     }, 2000);
     return () => clearInterval(timer);
-  }, [connectedNow, polling, profile]);
+  }, [connectedNow, polling, settled]);
 
   return {
     /** Whether `agentWork` can be set here: a connected plxd that has it, and has answered. */
