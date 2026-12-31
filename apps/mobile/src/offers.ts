@@ -22,21 +22,25 @@ export interface Offer {
   permissions: AgentPermission[];
   /** Whether it can run an orchestrator. */
   orchestrator: boolean;
-  /** Its account's name in the `@` menu, where it isn't `name`. */
+  /** Its account's name in the `@` menu. Unset on the built-in ones shown until the list loads. */
   label?: string;
   /** Set on one threads can't run on now, as signed out. */
   stopped?: boolean;
 }
 
-/** `offers` as the catalog `@` names models from (0110), by the desktop's rules (`catalogOf`). */
-export function mentionCatalog(hostId: string, offers: Offer[]): Catalog {
+/**
+ * `offers` as the catalog `@` names models from (0110), by the desktop's rules (`catalogOf`). Empty
+ * until the computer's list loads, since it may not have the built-in ones.
+ */
+export function mentionCatalog(hostId: string, shown: Offer[]): Catalog {
+  const offers = shown.filter((o) => o.label !== undefined);
   const running = offers.filter((o) => !o.stopped);
   const anyRuns = running.some((o) => o.models.length > 0);
   return {
     hostId,
     instances: offers.map((o) => ({
       id: o.id,
-      name: o.label ?? o.name,
+      name: o.label!,
       own: o.name,
       kind: o.kind,
       enabled: true,

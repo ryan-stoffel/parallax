@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 
 import { begin } from "./fakeReact";
 import type { Computer } from "./fleet";
-import { useOffers } from "./offers";
+import { mentionCatalog, useOffers } from "./offers";
 
 vi.mock("react", async (actual) => ({
   ...(await actual<object>()),
@@ -38,7 +38,8 @@ test("a computer's provider list asked during a short drop is asked again once i
     return useOffers(computer(connectedNow));
   };
 
-  render(false);
+  // The built-in providers show meanwhile, but `@` names no model the computer may not have.
+  expect(mentionCatalog("a", render(false)).models).toEqual([]);
   await Promise.resolve();
   down = false;
   render(true);
