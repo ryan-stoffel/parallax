@@ -526,8 +526,8 @@ const SSH_SETTING: Record<string, string> = {
  * do, and copies a report with no secret in it. It runs only when asked, since each run counts
  * against the relay's streams a minute. Under it, the setup code another computer adds this one with,
  * and Parallax on the web (0108): this computer's `hostedClient` switch, with what the hosted
- * client's publisher could read, and Browser link, which shows the link and QR code a browser
- * takes this computer from, while that switch and Connect are both on.
+ * client's publisher could read, and Open in a browser from anywhere, which shows the link and QR
+ * code a browser takes this computer from, while that switch and Connect are both on.
  */
 export function ConnectCard({
   access,
