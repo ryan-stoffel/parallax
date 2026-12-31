@@ -14,8 +14,9 @@
 // Other options: [--parallax-tag <exact-release-tag>] [--gap-ms 2200] [--plxd <path>] [--parallax-only] [--client-daemon]
 // --plxd times a plxd built here instead of a release's. --parallax-only skips T3, for comparing
 // two Parallax builds on one network. --serve <file> times nothing: it keeps T3 linked for up to an
-// hour, or until Ctrl+C, and writes its address and session token to <file>, mode 0600 and deleted at
-// the end, for relay-probe.mjs --routes --t3 <file> (PLX-1994).
+// hour, or until Ctrl+C, and writes how to reach it to <file>, mode 0600 and deleted at the end, for
+// relay-probe.mjs --routes --t3 <file> (PLX-1994). Once the sign-in is approved it stays signed in
+// even when something fails, so a second try needs no second approval.
 // Sampling gap defaults to 2200 ms on both sides to respect the relay's 30 opens/minute, and can't
 // go under 2000 ms. Other options: [--connects 30] [--trips 50] [--version latest]. For the tail,
 // `--connects 60 --trips 200` keeps the same rate and took 7 minutes on the Parallax side on staging.
@@ -182,9 +183,13 @@ async function connectVerdict() {
   }
 }
 
-/** Starts `t3 serve` in the empty folder `work`. Its output holds a pairing token, so it goes nowhere. */
-function serve(work, port) {
+/** Starts `t3 serve` in the empty folder `work` and waits until it answers. Its output holds a pairing token, so it goes nowhere. */
+async function serve(work, port) {
   server = spawn(t3, ["serve", "--port", String(port), "--no-browser", work], { env, stdio: "ignore" });
+  const ready = () => fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`).then(({ ok }) => ok, () => false);
+  for (const deadline = Date.now() + 60_000; !(await ready()); await sleep(250)) {
+    if (Date.now() > deadline) throw new Error("T3 didn't start in 60 s");
+  }
 }
 
 async function stopServer() {
@@ -208,12 +213,8 @@ async function sessionToken() {
  * makes one call.
  */
 async function prepare(work, port) {
-  serve(work, port);
+  await serve(work, port);
   const base = `http://127.0.0.1:${port}`;
-  const ready = () => fetch(`${base}/.well-known/t3/environment`).then(({ ok }) => ok, () => false);
-  for (const deadline = Date.now() + 60_000; !(await ready()); await sleep(250)) {
-    if (Date.now() > deadline) throw new Error("T3 didn't start in 60 s");
-  }
   const local = openSocket(base, await within(30_000, "the ticket", ticket(base, await sessionToken())));
   await within(30_000, "the socket", local.opened);
   const installed = new Promise((resolve, reject) =>
@@ -278,6 +279,7 @@ async function measure(base, token) {
 let server;
 let t3;
 let linked = false;
+let approved = false;
 let cleaning;
 /** Unlinks while the server still runs, so its tunnel stops, then stops the server and removes what this made. Runs once. */
 function cleanUp() {
@@ -328,23 +330,25 @@ if (options["parallax-only"]) {
   await prepare(work, port);
   linked = true;
   await attached(t3, ["connect", "link", "--headless"]);
+  approved = true;
 
-  serve(work, port);
-  console.log("Waiting for T3's tunnel...");
-  const host = await tunnelHost(port, home).catch(async (error) => {
-    throw new Error(`${error.message}. ${await connectVerdict()}`);
-  });
-  const base = `https://${host}`;
-  secrets.add(host);
-  const token = await sessionToken();
+  await serve(work, port);
   if (options.serve) {
-    replacePrivately(options.serve, JSON.stringify({ version, base, token }));
+    const token = await within(60_000, "T3's session token", sessionToken());
+    replacePrivately(options.serve, JSON.stringify({ version, home, port, token }));
     console.log(`T3 ${version} is linked for up to an hour. Ctrl+C unlinks it.`);
     const stopped = new Promise((_, reject) => server.once("exit", () => cleaning || reject(new Error("T3 stopped"))));
     await Promise.race([sleep(HOLD_MS), stopped]);
     await cleanUp();
     process.exit(0);
   }
+
+  console.log("Waiting for T3's tunnel...");
+  const host = await tunnelHost(port, home).catch(async (error) => {
+    throw new Error(`${error.message}. ${await connectVerdict()}`);
+  });
+  const base = `https://${host}`;
+  const token = await sessionToken();
 
   console.log(`Timing T3 ${version} through its tunnel: ${options.connects} connects, ${options.trips} round trips...`);
   const results = {
@@ -368,6 +372,10 @@ if (options["parallax-only"]) {
 } catch (error) {
   failed = true;
   console.error(clean(error?.message ?? error));
+  if (options.serve && approved) {
+    console.error(`T3 stays signed in for 30 minutes, in ${home}. Ctrl+C unlinks it.`);
+    await sleep(30 * 60_000);
+  }
 } finally {
   await cleanUp();
 }

@@ -84,6 +84,7 @@ import { parseArgs } from "node:util";
 
 import { openStun, paired, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
 import { openSocket, probe, ticket } from "./t3-socket.mjs";
+import { tunnelHost } from "./t3-tunnel.mjs";
 import { count, slowestGap, summary } from "./timing-summary.mjs";
 import { attach } from "../../packages/plx/src/plxd.mjs";
 import { pickAsset, pickRelease, withSha256 } from "../../packages/plx/src/releases.mjs";
@@ -555,7 +556,7 @@ const MOVE_MS = 30_000;
 
 /**
  * `--routes`: opens each of the ways a call can go, for [`timeRoutes`]. `dial` starts a dial with
- * more environment, and `t3` is what `t3-compare.mjs --serve` wrote.
+ * more environment, and `t3` has T3's `base` address and session token.
  */
 async function openers(dial, token, onLost, t3) {
   const [stunAddress] = await resolve4("turn.cloudflare.com");
@@ -782,7 +783,12 @@ async function checkSignedIn(release, signal) {
         // As the app does once the codes match. plxd takes only a host approved here off the WebSocket.
         await client.call("access/merge", { approvedHosts: [hostId] });
         const t3 = options.t3 && JSON.parse(readFileSync(options.t3, "utf8"));
-        if (t3) for (const secret of [t3.token, new URL(t3.base).hostname]) secrets.add(secret);
+        if (t3) {
+          secrets.add(t3.token);
+          const host = await tunnelHost(t3.port, t3.home);
+          secrets.add(host);
+          t3.base = `https://${host}`;
+        }
         const names = t3 ? [...ROUTES, "t3"] : ROUTES;
         const samples = [];
         const result = (metrics.routes = { stunLost: 0, wifiBefore: wifi(), ...(t3 && { t3Version: t3.version }) });
