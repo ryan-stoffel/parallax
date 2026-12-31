@@ -19,16 +19,17 @@ use parallax_protocol::jsonrpc::Message;
 use parallax_protocol::methods::{
     AccessGet, AccessMerge, AccessRemove, AccessSetupCode, AgentEvents, AgentList,
     HostAnnounceUpdate, HostSettingsGet, HostSettingsSet, OrchestratorCreate, PeerComputers,
-    RelayCheck, RelayHosts, RelayId, RelayRegister, RelayRemove, RelaySign, RemoteRevoke,
-    RemoteSessions, ScheduleList, ScheduleSave, ThreadStart,
+    RelayCheck, RelayHosts, RelayHostsChanged, RelayId, RelayRegister, RelayRemove, RelaySign,
+    RemoteRevoke, RemoteSessions, ScheduleList, ScheduleSave, ThreadStart,
 };
 use parallax_protocol::{
     AccessGetParams, AccessMergeParams, AccessRemoveParams, AccessSetupCodeParams, AccountChoice,
     AgentEventsParams, AgentListParams, AgentOutputItem, ErrorKind, HostAnnounceUpdateParams,
     HostSettingsGetParams, HostSettingsSetParams, ParallaxEvent, PeerComputersParams,
-    RelayCheckParams, RelayCheckPart, RelayHostsParams, RelayIdParams, RelayRegisterParams,
-    RelayRemoveParams, RelaySignParams, RelayStatus, RemoteRevokeParams, RemoteSessionsParams,
-    RunId, Schedule, ScheduleListParams, ScheduleSaveParams, SignatureEncoding, WebhookSignature,
+    RelayCheckParams, RelayCheckPart, RelayHostsChangedParams, RelayHostsParams, RelayHostsResult,
+    RelayIdParams, RelayRegisterParams, RelayRemoveParams, RelaySignParams, RelayStatus,
+    RemoteRevokeParams, RemoteSessionsParams, RunId, Schedule, ScheduleListParams,
+    ScheduleSaveParams, SignatureEncoding, WebhookSignature,
 };
 use plxd::backend::fake::Step;
 use plxd::{relay, remote};
@@ -504,6 +505,67 @@ async fn another_computer_registers_with_its_signature_alone() {
         host_id: signed.host_id,
     });
     removed.await.unwrap();
+}
+
+/// Reads the account's list on `app` as an open app does (PLX-2016), again only when plxd says it
+/// may have changed, until `shows` holds for it, and returns the `version` that came with it.
+async fn follow(app: &mut Client, token: &str, shows: impl Fn(&RelayHostsResult) -> bool) -> u64 {
+    let followed = async {
+        loop {
+            let params = RelayHostsParams {
+                token: token.to_owned(),
+            };
+            let list = app.call::<RelayHosts>(params).await.unwrap();
+            let after = list.version.expect("nothing tells this app of a change");
+            if shows(&list) {
+                return after;
+            }
+            let params = RelayHostsChangedParams { after };
+            app.call::<RelayHostsChanged>(params).await.unwrap();
+        }
+    };
+    let followed = tokio::time::timeout(PATIENCE, followed).await;
+    followed.expect("no word that the list changed")
+}
+
+#[tokio::test]
+async fn an_app_hears_through_the_relay_when_its_accounts_computers_change() {
+    let (Ok(url), Ok(token)) = (
+        std::env::var("PLXD_TEST_RELAY_URL"),
+        std::env::var("PLXD_TEST_RELAY_CHECK_TOKEN"),
+    ) else {
+        return;
+    };
+    let issuer = crate::account::clerk().await;
+    let (here_dir, there_dir) = (temp_dir(), temp_dir());
+    let (here, mut client, _, _) = computer(here_dir.path(), &issuer, &url, &token).await;
+    let mut app = Client::ready(&here.socket).await;
+    follow(&mut app, &token, |_| true).await;
+
+    let (_there, mut there, _, there_id) = computer(there_dir.path(), &issuer, &url, &token).await;
+    let online = |list: &RelayHostsResult| {
+        let there = list.hosts.iter().find(|host| host.host_id == there_id);
+        there.map(|host| host.online)
+    };
+    follow(&mut app, &token, |list| online(list) == Some(true)).await;
+    set_relay(&mut there, false).await;
+    follow(&mut app, &token, |list| online(list) == Some(false)).await;
+    set_relay(&mut there, true).await;
+    follow(&mut app, &token, |list| online(list) == Some(true)).await;
+    let removed = client.call::<RelayRemove>(RelayRemoveParams {
+        token: token.clone(),
+        host_id: there_id.clone(),
+    });
+    removed.await.unwrap();
+    let after = follow(&mut app, &token, |list| online(list).is_none()).await;
+
+    // Off the relay itself, it hears nothing more, so its app is told to look and then to keep looking.
+    set_relay(&mut client, false).await;
+    relay_status(&mut client, |status| !status.connected).await;
+    let changed = app.call::<RelayHostsChanged>(RelayHostsChangedParams { after });
+    changed.await.unwrap();
+    let list = app.call::<RelayHosts>(RelayHostsParams { token }).await;
+    assert_eq!(list.unwrap().version, None);
 }
 
 /// A computer on the account of `token`, connected to the relay at `url`, whose plxd takes tokens

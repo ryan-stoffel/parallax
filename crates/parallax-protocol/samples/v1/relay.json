@@ -92,8 +92,20 @@
         { "hostId": "tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE", "name": "Ryan's Mac Mini", "online": true, "thisComputer": true },
         { "hostId": "alfEbFC1hWlmHpbBo55sMKZ0PQ_RqGqTzdoMYJy-m6o", "name": "Ryan's Mac Mini", "online": false, "thisComputer": false }
       ],
-      "removed": ["Q2s9vX1k7d0b8Lr4mT6pWc3eYh5uNz2aFgJ_iK-oPqR"]
+      "removed": ["Q2s9vX1k7d0b8Lr4mT6pWc3eYh5uNz2aFgJ_iK-oPqR"],
+      "version": 7
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 43,
+    "method": "relay/hostsChanged",
+    "params": { "after": 7 }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 43,
+    "result": {}
   },
   {
     "jsonrpc": "2.0",

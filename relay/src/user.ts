@@ -30,11 +30,13 @@ export class UserAccount extends DurableObject<Env> {
   outbox: { device: string; notification: Notification }[] = [];
 
   /** Whether one more signed-in request fits in this minute. With `known`, also whether Clerk deleted
-   *  this user, whose last access token works for up to a day after that (PLX-1612). An argument, not
-   *  a method of its own, so a newer Worker can ask an object still on older code during a deploy. */
-  allow(known = false): boolean | "deleted" {
+   *  this user, whose last access token works for up to a day after that (PLX-1612). With `listed`, an
+   *  allowed request gets the account's hosts with it (PLX-2016). Arguments, not methods of their own,
+   *  so a newer Worker can ask an object still on older code during a deploy. */
+  allow(known = false, listed = false): boolean | "deleted" | { hosts: string[]; removed: string[] } {
     if (!this.limits.allow("requests", USER_LIMITS.requests)) return false;
-    return known && this.deleted() ? "deleted" : true;
+    if (known && this.deleted()) return "deleted";
+    return listed ? { hosts: this.hosts(), removed: this.removed() } : true;
   }
 
   /** Whether the tombstone is here. */

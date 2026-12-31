@@ -374,6 +374,10 @@ const SIGN_IN_REFUSED: &str = "The relay didn't accept this sign-in.";
 /// The header a plxd's proof of itself comes in on another plxd's routes (0101).
 const PEER_HEADER: &str = "x-parallax-peer";
 
+/// The header with this host's id on a `GET /v1/hosts` for its app: the relay then says on the control
+/// socket when that list changes (PLX-2016).
+const WATCH_HEADER: &str = "x-parallax-watch";
+
 /// What plxd signs, with the time in milliseconds, to use `route` as itself: `hosts`, or
 /// `connect/<target host id>`.
 fn peer_message(host_id: &str, route: &str, at: i64) -> String {
@@ -484,6 +488,7 @@ pub(crate) async fn peer_hosts(daemon: &Daemon) -> Result<RelayHostsResult, Peer
     Ok(RelayHostsResult {
         hosts: listed_hosts(&body, Some(&own)),
         removed: removed_hosts(&body),
+        version: None,
     })
 }
 
@@ -573,8 +578,8 @@ async fn http(
     Ok((status, body))
 }
 
-/// One JSON request, with `credential` as a whole header line when given: its status, JSON body,
-/// and `Cache-Control` `max-age`.
+/// One JSON request, with `credential` as whole header lines when given: its status, JSON body, and
+/// `Cache-Control` `max-age`.
 async fn request(
     url: &str,
     roots: Roots,
@@ -1435,6 +1440,9 @@ pub(crate) struct Relay {
     /// refused a proof for its time. Proofs are signed by the relay's clock from then on.
     clock_offset: AtomicI64,
     status: Mutex<Status>,
+    /// Counts what may have changed the account's list since an app read it: the relay's word that it
+    /// did, and each loss of the link that word comes on (PLX-2016).
+    pub(crate) hosts_version: watch::Sender<u64>,
     /// What this computer has to tell the account's others, and what they answered.
     pub(crate) reports: Reports,
     /// When the relay was last heard from, in milliseconds since the epoch by this computer's
@@ -1565,6 +1573,7 @@ impl Relay {
             guests_changed: Notify::new(),
             clock_offset: AtomicI64::new(0),
             status: Mutex::default(),
+            hosts_version: watch::channel(0).0,
             reports: Reports::default(),
             heard_at: AtomicI64::new(0),
             streams: Mutex::default(),
@@ -1643,7 +1652,15 @@ impl Relay {
         if status.connected.is_some() {
             self.heard_at.store(now_ms(), Ordering::Relaxed);
         }
-        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
+        let before = std::mem::replace(&mut *lock(&self.status), status);
+        if before.connected.is_some() {
+            self.hosts_changed();
+        }
+    }
+
+    /// The account's list may have changed: answers each `relay/hostsChanged` that waits.
+    fn hosts_changed(&self) {
+        self.hosts_version.send_modify(|version| *version += 1);
     }
 
     fn get(&self) -> Status {
@@ -1841,8 +1858,18 @@ pub(crate) async fn register(
 /// people.
 pub(crate) async fn hosts(daemon: &Daemon, token: &str) -> Result<RelayHostsResult, ErrorObject> {
     let own = signer(daemon).await.ok().map(|key| key.thumbprint());
-    let answered = http(&daemon.relay.url, "GET", "/v1/hosts", Some(token), None).await;
-    let body = match answered {
+    let relay = &daemon.relay;
+    // Before the link is looked at and the list is read, so a change meanwhile counts as one since.
+    let version = *relay.hosts_version.borrow();
+    let watch = relay
+        .get()
+        .connected
+        .map(|host_id| format!("{WATCH_HEADER}: {host_id}\r\n"))
+        .unwrap_or_default();
+    let headers = format!("Authorization: Bearer {token}\r\n{watch}");
+    let path = "/v1/hosts";
+    let answered = request(&relay.url, Roots::WithOs, "GET", path, Some(&headers), None).await;
+    let body = match answered.map(|(status, body, _)| (status, body)) {
         Ok((200, body)) => body,
         Ok((401, _)) => return Err(ErrorObject::invalid_params(SIGN_IN_REFUSED)),
         Ok((503, body)) if body["error"] == "clerk_unreachable" => {
@@ -1877,6 +1904,7 @@ pub(crate) async fn hosts(daemon: &Daemon, token: &str) -> Result<RelayHostsResu
     Ok(RelayHostsResult {
         hosts: listed_hosts(&body, own.as_deref()),
         removed: removed_hosts(&body),
+        version: (body["watching"] == true).then_some(version),
     })
 }
 
@@ -2679,6 +2707,8 @@ async fn serve(
                             daemon.relay.check_answered(message);
                         } else if message["t"] == "turn" {
                             daemon.relay.turn_answered(message);
+                        } else if message["t"] == "hosts" {
+                            daemon.relay.hosts_changed();
                         } else if open && !serving(daemon).await {
                             debug!(stream = %message["stream"], "ignored a stream while remote is off");
                         } else if open {
@@ -3267,6 +3297,22 @@ mod tests {
         let quiet = i64::try_from((3 * PING).as_millis()).unwrap();
         relay.heard_at.store(now_ms() - quiet, Ordering::Relaxed);
         assert!(!settled());
+    }
+
+    /// An app that waits for word of a change (PLX-2016) would otherwise wait on a link that's gone.
+    #[test]
+    fn losing_the_link_counts_as_a_change_of_the_list() {
+        let relay = Relay::new(String::new());
+        let version = || *relay.hosts_version.borrow();
+        relay.set(Status {
+            connected: Some("here".to_owned()),
+            ..Status::default()
+        });
+        assert_eq!(version(), 0);
+        relay.set(Status::default());
+        assert_eq!(version(), 1);
+        relay.set(Status::default());
+        assert_eq!(version(), 1, "it was gone already");
     }
 
     #[test]

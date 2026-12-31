@@ -84,9 +84,11 @@ export async function register(host: Host, token: string, signer: Host = host) {
   });
 }
 
-/** An accepted WebSocket with its messages in order. */
+/** An accepted WebSocket with its messages in order. `told` counts word that the account's list
+ *  changed (PLX-2016), which any test with two hosts sends and `next` leaves out. */
 export type Socket = {
   ws: WebSocket;
+  told: number;
   next(): Promise<string | ArrayBuffer>;
   closed: Promise<number>;
 };
@@ -107,7 +109,9 @@ export async function socket(
   ws.accept();
   const queue: (string | ArrayBuffer)[] = [];
   const waiters: ((m: string | ArrayBuffer) => void)[] = [];
+  const told = JSON.stringify({ t: "hosts" });
   ws.addEventListener("message", (event) => {
+    if (event.data === told) return void made.told++;
     const waiter = waiters.shift();
     if (waiter) waiter(event.data);
     else queue.push(event.data);
@@ -115,8 +119,9 @@ export async function socket(
   const closed = new Promise<number>((resolve) =>
     ws.addEventListener("close", (event) => resolve(event.code)),
   );
-  return {
+  const made: Socket = {
     ws,
+    told: 0,
     closed,
     next: () =>
       queue.length
@@ -126,6 +131,7 @@ export async function socket(
             closed.then((code) => Promise.reject(new Error(`closed ${code}`))),
           ]),
   };
+  return made;
 }
 
 export function opened(value: Socket | Response): Socket {

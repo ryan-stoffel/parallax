@@ -94,16 +94,17 @@ use crate::{
     PullRequest, QuestionAnswerParams, QuestionAskParams, QuestionEscalateParams,
     QuestionListParams, QuestionListResult, QuestionResult, QueueCancelParams, QueueEditParams,
     QueueListParams, QueueReorderParams, QueueResult, QueueSteerParams, RelayCheckParams,
-    RelayCheckResult, RelayHostsParams, RelayHostsResult, RelayIdParams, RelayIdResult,
-    RelayMoveParams, RelayMoveResult, RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams,
-    RelayRemoveParams, RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult,
-    RemoteRevokeParams, RemoteSessionsParams, RemoteSessionsResult, RepoAddParams, RepoAddResult,
-    RepoCloneParams, RepoCloneProgressParams, RepoCloneProgressResult, RepoFetchBaseParams,
-    RepoFetchBaseResult, RepoFilesParams, RepoFilesResult, RepoGitStatusParams, RepoGrepParams,
-    RepoGrepResult, RepoHasCommitsParams, RepoHasCommitsResult, RepoLogoParams, RepoLogoResult,
-    RepoMatchParams, RepoMatchResult, RepoRefsParams, RepoRefsResult, RepoRemoteParams,
-    RepoRemoteResult, RepoSaveScriptsParams, RepoScriptsParams, RepoScriptsResult,
-    RepoUpdateParams, RepoUpdateResult, ReviewCommitsParams, ReviewCommitsResult, ReviewDiffParams,
+    RelayCheckResult, RelayHostsChangedParams, RelayHostsChangedResult, RelayHostsParams,
+    RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult,
+    RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams,
+    RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult, RemoteRevokeParams,
+    RemoteSessionsParams, RemoteSessionsResult, RepoAddParams, RepoAddResult, RepoCloneParams,
+    RepoCloneProgressParams, RepoCloneProgressResult, RepoFetchBaseParams, RepoFetchBaseResult,
+    RepoFilesParams, RepoFilesResult, RepoGitStatusParams, RepoGrepParams, RepoGrepResult,
+    RepoHasCommitsParams, RepoHasCommitsResult, RepoLogoParams, RepoLogoResult, RepoMatchParams,
+    RepoMatchResult, RepoRefsParams, RepoRefsResult, RepoRemoteParams, RepoRemoteResult,
+    RepoSaveScriptsParams, RepoScriptsParams, RepoScriptsResult, RepoUpdateParams,
+    RepoUpdateResult, ReviewCommitsParams, ReviewCommitsResult, ReviewDiffParams,
     ScheduleDeleteResult, ScheduleIdParams, ScheduleListParams, ScheduleListResult,
     ScheduleSaveParams, ScheduledTask, SecretAnswerParams, SecretAnswerResult, SecretDeleteParams,
     SecretListParams, SecretListResult, SecretRequestParams, SecretRequestResult, SecretSaveParams,
@@ -717,6 +718,10 @@ method_table! {
         RelayMove = "relay/move": RelayMoveParams => RelayMoveResult;
         /// `relay/hosts`: the hosts the signed-in user has on Parallax Relay (PLX-652, 0068).
         RelayHosts = "relay/hosts": RelayHostsParams => RelayHostsResult;
+        /// `relay/hostsChanged`: waits until the list `relay/hosts` answered with a `version` may
+        /// have changed (PLX-2016). An older plxd, which sends no `version`, answers it as an
+        /// unknown method.
+        RelayHostsChanged = "relay/hostsChanged": RelayHostsChangedParams => RelayHostsChangedResult;
         /// `relay/check`: opens a real stream through the relay back to this host's listener, and
         /// says which part failed and what to do about it (PLX-1356). An older plxd answers it as
         /// an unknown method.

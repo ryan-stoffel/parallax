@@ -18,7 +18,10 @@ import {
   MAX_MINTED,
   MAX_STREAMS,
   MINTED_HEADER,
+  NEAR_CAP,
   PROOF_HEADER,
+  WATCH,
+  WATCH_HEADER,
 } from "../src/host";
 import worker, { type Env, network } from "../src/index";
 import { logged } from "../src/log";
@@ -2132,6 +2135,201 @@ describe("a device's removal", () => {
       expect(JSON.parse((await peer.control.next()) as string).statement).toBe(String(sent));
     send("over");
     expect(await silent(peer.control)).toBe(true);
+  });
+});
+
+describe("a list that changed (PLX-2016)", () => {
+  type List = { hosts: { hostId: string; online: boolean }[]; removed: string[]; watching?: true };
+
+  /** The list as plxd `watcher` reads it for its app. */
+  const read = async (token: string, watcher: string) =>
+    (await (await call("/v1/hosts", { token, headers: { [WATCH_HEADER]: watcher } })).json()) as List;
+
+  /** A moment in which word that shouldn't come would. */
+  const moment = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+  /** Two online hosts of one account, whose first reads the list for its app. */
+  async function pair() {
+    const user = `user_${crypto.randomUUID()}`;
+    const reader = await online(user);
+    const other = await online(user);
+    await expect.poll(() => reader.control.told).toBe(1);
+    expect((await read(reader.token, reader.host.id)).watching).toBe(true);
+    reader.control.told = 0;
+    return { user, reader, other };
+  }
+
+  it("tells the plxd that read it when a host goes and comes back, once until it reads again", async () => {
+    const { reader, other } = await pair();
+    const listed = async () => {
+      const { hosts } = await read(reader.token, reader.host.id);
+      return hosts.find((host) => host.hostId === other.host.id)!.online;
+    };
+
+    other.control.ws.close();
+    await expect.poll(() => reader.control.told).toBe(1);
+    // Its app hasn't read the list since, so this return and another drop are no news.
+    const { control } = await connectHost(other.host);
+    control.ws.close();
+    await moment();
+    expect(reader.control.told).toBe(1);
+
+    expect(await listed()).toBe(false);
+    const back = await connectHost(other.host);
+    await expect.poll(() => reader.control.told).toBe(2);
+    expect(await listed()).toBe(true);
+
+    // The one that went never read the list, so it's told nothing.
+    reader.control.ws.close();
+    await moment();
+    expect(back.control.told).toBe(0);
+  });
+
+  it("tells it of a drop after the host's object was evicted, and not once its app is long gone", async () => {
+    const { reader, other } = await pair();
+    const object = hosts.get(hosts.idFromName(other.host.id));
+    await evictDurableObject(object);
+    other.control.ws.close();
+    await expect.poll(() => reader.control.told).toBe(1);
+
+    await read(reader.token, reader.host.id);
+    await runInDurableObject(object, async (_: HostRelay, state) => {
+      const watchers = (await state.storage.get<Record<string, number>>("watchers"))!;
+      expect(watchers[reader.host.id]! - Date.now()).toBeGreaterThan(WATCH / 2);
+      await state.storage.put("watchers", { [reader.host.id]: Date.now() - 1 });
+    });
+    await connectHost(other.host);
+    await moment();
+    expect(reader.control.told).toBe(1);
+  });
+
+  it("remembers it for an hour from a read, saved again only once half of that is gone", async () => {
+    const { reader, other } = await pair();
+    const object = hosts.get(hosts.idFromName(other.host.id));
+    /** How long it's remembered after a read, when `left` remained before. */
+    const after = async (left: number) => {
+      await runInDurableObject(object, (_: HostRelay, state) => state.storage.put("watchers", { [reader.host.id]: Date.now() + left }));
+      await read(reader.token, reader.host.id);
+      return runInDurableObject(object, async (_: HostRelay, state) => {
+        const watchers = (await state.storage.get<Record<string, number>>("watchers"))!;
+        return watchers[reader.host.id]! - Date.now();
+      });
+    };
+    const minute = 60_000;
+    expect(await after(WATCH / 2 - minute)).toBeGreaterThan(WATCH - minute);
+    expect(await after(WATCH / 2 + minute)).toBeLessThanOrEqual(WATCH / 2 + minute);
+  });
+
+  it("tells the account's other hosts of a new one and of one removed, and no one else", async () => {
+    const { reader, other } = await pair();
+    const stranger = await online();
+    other.control.told = 0;
+
+    const added = await newHost();
+    expect((await register(added, reader.token)).status).toBe(200);
+    await expect.poll(() => [reader.control.told, other.control.told]).toEqual([1, 1]);
+    // The same user registering it again changes nothing.
+    expect((await register(added, reader.token)).status).toBe(200);
+    await moment();
+    expect(reader.control.told).toBe(1);
+
+    expect((await call(`/v1/hosts/${added.id}`, { method: "DELETE", token: reader.token })).status).toBe(200);
+    await expect.poll(() => [reader.control.told, other.control.told]).toEqual([2, 2]);
+    expect(stranger.control.told).toBe(0);
+  });
+
+  it("tells them of one removed when the first call to the account's object, and the first to theirs, fails", async () => {
+    const { reader, other } = await pair();
+    const added = await newHost();
+    expect((await register(added, reader.token)).status).toBe(200);
+    await expect.poll(() => [reader.control.told, other.control.told]).toEqual([1, 1]);
+
+    const lost = () => {
+      throw new Error("Network connection lost.");
+    };
+    const { left } = UserAccount.prototype;
+    const spies = [
+      vi.spyOn(UserAccount.prototype, "left").mockImplementationOnce(function (this: UserAccount, id) {
+        left.call(this, id);
+        vi.spyOn(UserAccount.prototype, "hosts").mockImplementationOnce(lost);
+      }),
+      vi.spyOn(HostRelay.prototype, "tellHosts").mockImplementationOnce(lost),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+    ];
+    try {
+      expect((await call(`/v1/hosts/${added.id}`, { method: "DELETE", token: reader.token })).status).toBe(200);
+      await expect.poll(() => [reader.control.told, other.control.told]).toEqual([2, 2]);
+    } finally {
+      for (const spy of [...spies, vi.mocked(UserAccount.prototype.hosts)]) spy.mockRestore();
+    }
+  });
+
+  it("tells the old account's other hosts when one registers under another account", async () => {
+    const { reader } = await pair();
+    const stranger = await online();
+    // Never online, so its going is no drop, which would tell them too.
+    const moving = await newHost();
+    expect((await register(moving, reader.token)).status).toBe(200);
+    await expect.poll(() => reader.control.told).toBe(1);
+    expect((await register(moving, stranger.token)).status).toBe(200);
+    await expect.poll(() => [reader.control.told, stranger.control.told]).toEqual([2, 1]);
+  });
+
+  it("tells every host of the account, itself too, when one nears its daily limit", async () => {
+    const { reader, other } = await pair();
+    other.control.told = 0;
+    const object = hosts.get(hosts.idFromName(other.host.id));
+    const carry = (bytes: number) =>
+      runInDurableObject(object, (relay: HostRelay) => (relay as unknown as { count(bytes: number): Promise<boolean> }).count(bytes));
+    await carry(MAX_DAILY_BYTES * NEAR_CAP - 1);
+    await moment();
+    expect(reader.control.told).toBe(0);
+    await carry(1);
+    await expect.poll(() => other.control.told).toBe(1);
+    await carry(1);
+    await moment();
+    expect(other.control.told).toBe(1);
+    expect(reader.control.told).toBeGreaterThan(0);
+  });
+
+  it("tells no host that isn't on the account, whoever it says it is", async () => {
+    const { reader, other } = await pair();
+    const stranger = await online();
+    // Another account's host, named by this user, and this one's, named by another user.
+    expect((await read(reader.token, stranger.host.id)).watching).toBeUndefined();
+    expect(await read(stranger.token, reader.host.id)).toMatchObject({
+      hosts: [{ hostId: stranger.host.id }],
+      removed: [],
+    });
+    expect((await (await call("/v1/hosts", { token: reader.token })).json()) as List).not.toHaveProperty("watching");
+
+    // One removed from the account since it read the list hears nothing more.
+    const { reader: gone, other: stays } = await pair();
+    await call(`/v1/hosts/${gone.host.id}`, { method: "DELETE", token: gone.token });
+    expect((await register(gone.host, stranger.token)).status).toBe(200);
+    const { control } = await connectHost(gone.host);
+    stays.control.ws.close();
+    other.control.ws.close();
+    await expect.poll(() => reader.control.told).toBe(1);
+    await moment();
+    expect([control.told, stranger.control.told]).toEqual([0, 1]);
+  });
+
+  it("costs one request to the account's object and one to each host's", async () => {
+    const { reader } = await pair();
+    const allow = vi.spyOn(UserAccount.prototype, "allow");
+    const listed = vi.spyOn(UserAccount.prototype, "hosts");
+    const removed = vi.spyOn(UserAccount.prototype, "removed");
+    try {
+      await read(reader.token, reader.host.id);
+      expect(allow).toHaveBeenCalledTimes(1);
+      // An object still on older code during a deploy ignores what it's asked and answers `true`.
+      allow.mockReturnValueOnce(true);
+      expect((await read(reader.token, reader.host.id)).hosts).toHaveLength(2);
+      expect([listed.mock.calls.length, removed.mock.calls.length]).toEqual([2, 2]);
+    } finally {
+      for (const spy of [allow, listed, removed]) spy.mockRestore();
+    }
   });
 });
 

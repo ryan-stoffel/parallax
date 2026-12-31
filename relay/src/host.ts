@@ -18,6 +18,7 @@ import { turnMeter } from "./meter";
 import { MAX_SEALED, type Notification } from "./push";
 import { JOIN_TIMEOUT, streamObject } from "./stream";
 import { type TurnCredential, turnReady } from "./turn";
+import { MAX_HOSTS } from "./user";
 
 /** The user a host is registered to, and its key. */
 type Owner = { user: string; hostId: string; jwk: HostJwk; name: string };
@@ -38,6 +39,10 @@ type Guests = Record<string, { pass: string; expires: number }>;
 
 /** Guests' bytes this UTC day, in all and by link, from their streams' reports. */
 type GuestTraffic = { day: string; bytes: number; links: Record<string, number> };
+
+/** The account's other plxds whose app read this host in their list, by host id, and until when, in ms
+ *  since the epoch, each hears of its changes (PLX-2016). */
+type Watchers = Record<string, number>;
 
 /** A guest link's id as plxd makes it: 16 random bytes in base64url. */
 export const LINK_ID = /^[A-Za-z0-9_-]{22}$/;
@@ -119,6 +124,11 @@ function mintedId(env: Env, id: unknown) {
 /** How many bytes a host's streams may carry in a UTC day, both ways together. */
 export const MAX_DAILY_BYTES = 2 * 1024 ** 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** The share of that at which the apps start to warn, as `NEAR_CAP` in apps/desktop/src/protocol/relayCap.ts. */
+export const NEAR_CAP = 0.8;
+/** How long after its app read the list a plxd hears that it changed (PLX-2016). An open app reads it
+ *  every few minutes, which renews this once half is gone. */
+export const WATCH = 60 * 60_000;
 /** The largest removal statement the relay passes on, as plxd caps it. */
 export const MAX_REMOVAL = 8192;
 /** How many webhook URLs plxd may list. */
@@ -182,6 +192,10 @@ const DROPPED_HEADERS = new Set([
 ]);
 const DROPPED_PREFIXES = ["cf-", "x-forwarded-", "proxy-"];
 
+/** The header plxd names itself in on `GET /v1/hosts` for its app, to hear on its control socket when
+ *  that list changes (PLX-2016). It counts only for a host on the account that asks. */
+export const WATCH_HEADER = "x-parallax-watch";
+
 /** What plxd signs, with the time in milliseconds, to open its control socket. */
 export const hostMessage = (hostId: string, at: number) => `parallax-relay-host\n${hostId}\n${at}`;
 
@@ -243,6 +257,11 @@ export class HostRelay extends DurableObject<Env> {
   /** How many times this host was removed, so what was under way then can tell (PLX-1612). In
    *  memory, since an eviction ends that work too. */
   private removals = 0;
+  /** The [`Watchers`] told of a change whose app hasn't read the list since, so isn't told again. In
+   *  memory: once this object sleeps, after about 10 quiet seconds, the next change tells them again.
+   *  Saving it would cost more than those messages: a row written costs as much as six, and each read
+   *  after a change would write one. */
+  private told = new Set<string>();
   /** The last change of this host's registration to start: see [`inTurn`]. */
   private changes: Promise<unknown> = Promise.resolve();
 
@@ -275,8 +294,10 @@ export class HostRelay extends DurableObject<Env> {
   private async count(bytes: number): Promise<boolean> {
     const traffic = await this.today();
     if (bytes > 0) {
+      const warned = traffic.bytes >= MAX_DAILY_BYTES * NEAR_CAP;
       traffic.bytes += bytes;
       await this.ctx.storage.put("traffic", traffic);
+      if (!warned && traffic.bytes >= MAX_DAILY_BYTES * NEAR_CAP) this.listChanged(true);
     }
     return traffic.bytes <= MAX_DAILY_BYTES;
   }
@@ -599,7 +620,92 @@ export class HostRelay extends DurableObject<Env> {
 
   /** Whether `ws` is plxd's current control socket, as [`host`] picks it. */
   private current(ws: WebSocket) {
-    return this.proof !== undefined && this.ctx.getTags(ws).includes(proofTag(this.proof)) && ws.readyState === WebSocket.OPEN;
+    return this.latest(ws) && ws.readyState === WebSocket.OPEN;
+  }
+
+  /** Whether `ws` was opened with the last proof this object took, so none replaced it. */
+  private latest(ws: WebSocket) {
+    return this.proof !== undefined && this.ctx.getTags(ws).includes(proofTag(this.proof));
+  }
+
+  /**
+   * Tells the plxds whose app read this host in its list that the list changed (PLX-2016): this host
+   * came, went, or with `cap` neared its daily limit, which its own app warns of too. It says no more
+   * than that, and the app reads the list again as it always did.
+   */
+  private listChanged(cap = false) {
+    this.ctx.waitUntil(
+      logged(
+        "host.listChanged",
+        () => this.context(),
+        async () => {
+          const owner = await this.owner();
+          if (!owner) return;
+          if (cap) await this.tellHosts(owner.user);
+          const watchers = (await this.ctx.storage.get<Watchers>("watchers")) ?? {};
+          const untold = Object.keys(watchers).filter((id) => watchers[id]! > Date.now() && !this.told.has(id));
+          for (const id of untold) this.told.add(id);
+          await this.tellEach(owner.user, untold);
+        },
+      ),
+    );
+  }
+
+  /** Tells `user`'s plxds but `hostId`'s that the list changed: `hostId` joined their account or left it,
+   *  and nobody watches a host that's new. */
+  private accountChanged(user: string, hostId: string) {
+    this.ctx.waitUntil(
+      logged(
+        "host.accountChanged",
+        () => this.context(),
+        async () => {
+          const ids = await this.twice("host.accountChanged", () =>
+            this.env.USERS.get(this.env.USERS.idFromName(user)).hosts(),
+          );
+          await this.tellEach(user, ids.filter((id) => id !== hostId));
+        },
+      ),
+    );
+  }
+
+  private async tellEach(user: string, ids: string[]) {
+    await Promise.all(
+      ids.map((id) =>
+        this.twice("host.tellHosts", () => this.env.HOSTS.get(this.env.HOSTS.idFromName(id)).tellHosts(user)).catch((error) => {
+          this.told.delete(id);
+          logError("host.tellHosts", this.context(), error);
+        }),
+      ),
+    );
+  }
+
+  /** What `call` answers, with a second try when it fails, which is logged as `event`. */
+  private async twice<T>(event: string, call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      logError(event, this.context(), error);
+      return call();
+    }
+  }
+
+  /** Word from another of `user`'s hosts that their list changed, for plxd here, if this host is theirs and
+   *  online. One that's offline misses nothing: its app reads the list once plxd's link is back. */
+  async tellHosts(user: string) {
+    const owner = await this.owner();
+    if (owner?.user === user) this.host()?.send(JSON.stringify({ t: "hosts" }));
+  }
+
+  /** Notes that plxd `id`'s app reads this host in its list now, so it hears of the next change. Saved
+   *  only once half of [`WATCH`] is gone, and for no more hosts than an account has. */
+  private async watched(id: string) {
+    this.told.delete(id);
+    const now = Date.now();
+    const watchers = (await this.ctx.storage.get<Watchers>("watchers")) ?? {};
+    if ((watchers[id] ?? 0) > now + WATCH / 2) return;
+    const others = Object.entries(watchers).filter(([other, until]) => other !== id && until > now);
+    others.sort(([, a], [, b]) => b - a);
+    await this.ctx.storage.put<Watchers>("watchers", Object.fromEntries([[id, now + WATCH], ...others.slice(0, MAX_HOSTS - 2)]));
   }
 
   /** What a log line says about this object and, when there is one, the socket `ws`. */
@@ -638,16 +744,14 @@ export class HostRelay extends DurableObject<Env> {
    * The end of a registration under `user`, in its turn: puts this host on the account's list, with a
    * second try when the call fails. An account deleted or filled meanwhile refuses it, and the host
    * is forgotten again. Only those two answers do that: an account's object still on code from before
-   * PLX-1612 answers nothing during a deploy, and the registration stays.
+   * PLX-1612 answers nothing during a deploy, and the registration stays. `fresh` when the host wasn't
+   * `user`'s before, which the account's other computers hear of.
    */
-  private async join(user: string, hostId: string): Promise<Refusal | null> {
-    const tell = () => this.env.USERS.get(this.env.USERS.idFromName(user)).joined(hostId);
-    const answer = await tell().catch((error) => {
-      logError("host.join", this.context(), error);
-      return tell();
-    });
+  private async join(user: string, hostId: string, fresh: boolean): Promise<Refusal | null> {
+    const answer = await this.twice("host.join", () => this.env.USERS.get(this.env.USERS.idFromName(user)).joined(hostId));
     const refusal = notJoined(answer);
     if (refusal) await (await this.forget(user))?.closed;
+    else if (fresh) this.accountChanged(user, hostId);
     return refusal;
   }
 
@@ -680,10 +784,11 @@ export class HostRelay extends DurableObject<Env> {
         this.tickets.clear();
         // The host no longer counts against its old user's slots, and has left their account.
         await this.env.USERS.get(this.env.USERS.idFromName(before.user)).left(hostId);
+        this.accountChanged(before.user, hostId);
       }
       const clean = typeof name === "string" ? name.replace(/\p{Cc}/gu, "").trim().slice(0, 64) : "";
       await this.ctx.storage.put<Owner>("owner", { user, hostId, jwk, name: clean });
-      return (await this.join(user, hostId)) ?? { hostId, name: clean, listed: true };
+      return (await this.join(user, hostId, before?.user !== user)) ?? { hostId, name: clean, listed: true };
     });
   }
 
@@ -700,7 +805,7 @@ export class HostRelay extends DurableObject<Env> {
       this.tickets.clear();
       const kept = owner?.name ?? name.replace(/\p{Cc}/gu, "").trim().slice(0, 64);
       await this.ctx.storage.put<Owner>("owner", { user, hostId, jwk, name: kept });
-      return (await this.join(user, hostId)) ?? { hostId, name: kept, listed: true };
+      return (await this.join(user, hostId, owner?.user !== user)) ?? { hostId, name: kept, listed: true };
     });
   }
 
@@ -727,6 +832,7 @@ export class HostRelay extends DurableObject<Env> {
     const gone = await this.inTurn(async () => {
       const gone = await this.forget(user);
       await this.env.USERS.get(this.env.USERS.idFromName(user)).left(hostId);
+      this.accountChanged(user, hostId);
       return gone;
     });
     await gone?.closed;
@@ -762,10 +868,12 @@ export class HostRelay extends DurableObject<Env> {
    * warn from: past `limit`, [`admit`] answers `daily_limit` until `resetsAt`, in ms since the epoch.
    * Its `bytes` are what streams reported, so they can be short by under [`REPORT_BYTES`] per open
    * stream, for at most [`REPORT_AFTER`]. Asking each stream's object would wake it on every list.
+   * `watcher` is the plxd that asks for its app, one of `user`'s, which then hears when this changes.
    */
-  async status(user: string) {
+  async status(user: string, watcher?: string) {
     const owner = await this.owner();
     if (owner?.user !== user) return null;
+    if (watcher && watcher !== owner.hostId) await this.watched(watcher);
     const { day, bytes } = await this.today();
     const usage = { bytes, limit: MAX_DAILY_BYTES, resetsAt: Date.parse(day) + DAY_MS };
     return { hostId: owner.hostId, name: owner.name, online: this.heard(), usage };
@@ -1086,6 +1194,9 @@ export class HostRelay extends DurableObject<Env> {
         ),
       );
     for (const arrived of this.arrivals) arrived();
+    // Even when the list never had it offline: it may have been read as offline just now, or while
+    // plxd slept, and one that woke pings before it reconnects.
+    this.listChanged();
     this.ctx.waitUntil(
       logged(
         "host.deliverHeld",
@@ -1280,6 +1391,7 @@ export class HostRelay extends DurableObject<Env> {
    *  guest links go with the socket that sent them (0108), unless a newer one replaced it. */
   private async finishClose(ws: WebSocket) {
     this.hostLeft = Date.now();
+    if (this.latest(ws)) this.listChanged();
     try {
       ws.close(1000, "closed");
     } catch {

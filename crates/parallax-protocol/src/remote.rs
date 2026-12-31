@@ -157,7 +157,27 @@ pub struct RelayHostsResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub removed: Option<Vec<String>>,
+    /// For `relay/hostsChanged`, when the relay tells this host as the list changes (PLX-2016).
+    /// Absent when nothing does, so the caller has to ask again to know: while this host isn't
+    /// connected to the relay or isn't on the account, and from an older relay or plxd.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<u64>,
 }
+
+/// Params of `relay/hostsChanged` (PLX-2016).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayHostsChangedParams {
+    /// The `version` that came with the list the caller has. The answer waits until the list may
+    /// have changed since, the request is cancelled, or the connection closes.
+    pub after: u64,
+}
+
+/// Result of `relay/hostsChanged`. It says nothing of what changed: `relay/hosts` does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayHostsChangedResult {}
 
 /// A host the signed-in user has on Parallax Relay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
