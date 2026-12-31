@@ -1096,7 +1096,7 @@
   "Children": "Gyermekek",
   "Children at once": "Egyszerre futó gyermekek",
   "Choose .zip…": ".zip kiválasztása…",
-  "Choose {{button}} beside {{row}}, then open its link in this browser or scan its QR code with this device.": "Válassza a(z) „{{button}}” gombot a(z) „{{row}}” mellett, majd nyissa meg a linket ebben a böngészőben, vagy olvassa be a QR-kódját ezzel az eszközzel.",
+  "Choose {{button}} beside {{row}}, then open its link in this browser or scan its QR code with this device.": "Válassza a „{{button}}” gombot a „{{row}}” mellett, majd nyissa meg a linket ebben a böngészőben, vagy olvassa be a QR-kódját ezzel az eszközzel.",
   "Choose {{file}}.": "Válassza ki ezt: {{file}}.",
   "Choose a {{types}} file": "Válasszon {{types}} fájlt",
   "Choose a {{types}} file.": "Válasszon {{types}} fájlt.",

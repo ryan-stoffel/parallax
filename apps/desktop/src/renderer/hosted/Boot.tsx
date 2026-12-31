@@ -49,7 +49,7 @@ function Step({ screen, act }: { screen: Screen; act: (action: Action) => void }
       return (
         <>
           <h1 className={heading}>{t("Open a link from a device you use")}</h1>
-          {/* Each name is the settings page's own string (`LanSettings`), so the two can't differ. */}
+          {/* Each name is as Sharing & access shows it. connectionsPage.test.tsx fails when one differs. */}
           <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-left text-body text-muted-foreground">
             <li>{t("Open Parallax on one of your computers.")}</li>
             <li>
