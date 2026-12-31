@@ -773,11 +773,14 @@ export function ConnectCard({
           <AccessRow
             title={t("Open in a browser from anywhere")}
             description={
-              access.hosted
-                ? t(
-                    "Shows a link and a QR code that open this computer in a browser. They hold no secret: you allow the browser here before it gets in.",
-                  )
-                : t("Turn on Parallax on the web first.")
+              !access.hosted
+                ? t("Turn on Parallax on the web first.")
+                : relay
+                  ? t(
+                      "Shows a link and a QR code that open this computer in a browser. They hold no secret: you allow the browser here before it gets in.",
+                    )
+                  : // Its button is disabled until Connect is on, so the row says why.
+                    t("Needs Parallax Connect")
             }
           >
             <button

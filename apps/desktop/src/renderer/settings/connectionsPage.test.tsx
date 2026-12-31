@@ -935,6 +935,19 @@ test("the browser client's first screen names the page, switch, row and button a
   expect(shared.querySelector('[role="switch"]')).toBeNull();
 });
 
+test("with Parallax Connect off, the link's row says it needs it beside its disabled button (PLX-2055)", async () => {
+  relay = false;
+  hostedClient = true;
+  await show(SharingSettings);
+  const card = document.querySelector('section[aria-label="Parallax Connect"]')!;
+  const button = [...card.querySelectorAll("button")].find((b) => b.textContent === "Show link")!;
+  expect(button.disabled).toBe(true);
+  const row = button.parentElement!.parentElement!;
+  expect(row.textContent).toContain("Open in a browser from anywhere");
+  expect(row.textContent).toContain("Needs Parallax Connect");
+  expect(row.textContent).not.toContain("Shows a link and a QR code");
+});
+
 test("Parallax on the web says what its publisher could read, and Browser link shows a link with no secret (0108)", async () => {
   const connectCard = () => document.querySelector('section[aria-label="Parallax Connect"]')!;
   const toggle = () =>

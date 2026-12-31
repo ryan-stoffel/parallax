@@ -891,7 +891,7 @@ function ConnectRows() {
   if (!devices.length)
     return (
       <p className="text-body text-muted-foreground">
-        {t("No computers yet. Add one from Settings › Connections.")}
+        {t("No computers yet. Add one from Settings › {{page}}.", { page: t("Computers") })}
       </p>
     );
   return (

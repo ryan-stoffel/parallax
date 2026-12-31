@@ -179,7 +179,10 @@ async function ticket({ token, key }: Session): Promise<{ ticket: string } | { e
   if (answer.error === "invalid_token") return { error: "revoked" };
   if (answer.error === "access_denied")
     return {
-      error: say(msg("Open in a browser is off on this computer. Turn it on there to continue.")),
+      // The switch's own name, as Sharing & access shows it.
+      error: say(msg("{{setting}} is off on this computer. Turn it on there to continue."), {
+        setting: say(msg("Open in a browser on this network")),
+      }),
     };
   if (response.status === 401)
     return {
