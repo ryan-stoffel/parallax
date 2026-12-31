@@ -190,7 +190,7 @@ Ryan sets it up once in production, in the same deploy as the code, because each
 To turn the route off for everyone, run `corepack pnpm exec wrangler secret delete TURN_USERS --env=""`. Like a deploy, that drops every connection, and the sessions come back without the route. Two other ways:
 
 - `corepack pnpm exec wrangler deploy --env="" --var TURN_MONTHLY_GB:0`, on the commit that is deployed, also revokes the credentials in use. The next deploy without it turns the route on again.
-- Deleting the TURN key in the dashboard needs none of this code. Its credentials stop working [soon after, though not at once](https://developers.cloudflare.com/realtime/turn/generate-credentials/#replace-a-hexadecimal-turn-key).
+- Deleting the TURN key in the dashboard needs none of this code. Its credentials stop working [soon after, though not at once](https://developers.cloudflare.com/realtime/turn/generate-credentials/#replace-a-hexadecimal-turn-key). When another key replaces it, a session can still get a credential of the old one for up to 7 minutes, and uses the WebSocket meanwhile.
 
 **When a deploy of the relay goes wrong**, for any reason, `wrangler rollback` can't go back past the first deploy that has `TurnMeter`, since [Cloudflare refuses that](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) once a Durable Object class was added. Don't deploy an older commit either. Deploy a fix that keeps `wrangler.toml`'s `v3` migration, the `TURN_METER` binding, and the `TurnMeter` class: revert the change that broke it on top of the current commit.
 

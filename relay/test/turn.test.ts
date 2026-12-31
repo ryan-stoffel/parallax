@@ -52,7 +52,7 @@ async function online(secrets: Record<string, string | undefined> = {}) {
     await connect();
     return ((await next(control)) as { stream: string }).stream;
   };
-  return { user, ready, stream, ask, relay, owner, account, reconnect };
+  return { user, ready, stream, ask, relay, owner, account, control, reconnect };
 }
 
 it("gives plxd a short-lived credential for its own client's stream", async () => {
@@ -144,6 +144,31 @@ it("gives the credential of a session that is over to the computer's next one, a
   expect(await ask(after)).toMatchObject({ stream: after, ...ISSUED });
   expect(world.issued).toHaveLength(2);
   expect(world.revoked).toEqual([]);
+});
+
+it("doesn't take a session that opened while it waited for one that is over", async () => {
+  const { stream, relay, control } = await online();
+  let opened = false;
+  await runInDurableObject(relay, (instance: HostRelay) => {
+    const held = instance as unknown as { env: typeof testEnv };
+    const { USERS } = held.env;
+    let asked = 0;
+    // The first request hears about its account only once the other session has its credential.
+    const deleted = async (id: DurableObjectId) => {
+      if (++asked === 1) while (!opened) await scheduler.wait(10);
+      return USERS.get(id).deleted();
+    };
+    const users = { idFromName: (name: string) => USERS.idFromName(name), get: (id: DurableObjectId) => ({ deleted: () => deleted(id) }) };
+    held.env = { ...held.env, USERS: users as unknown as typeof USERS };
+  });
+  control.ws.send(JSON.stringify({ t: "turn", stream }));
+  await runInDurableObject(relay, async (_: HostRelay, state) => {
+    await state.storage.put("streams", { ...(await state.storage.get<object>("streams")), other: {} });
+  });
+  control.ws.send(JSON.stringify({ t: "turn", stream: "other" }));
+  expect(await next(control)).toMatchObject({ stream: "other", username: "user-1" });
+  opened = true;
+  expect(await next(control)).toMatchObject({ stream, username: "user-2" });
 });
 
 it("limits a host's requests each minute", async () => {

@@ -1257,7 +1257,9 @@ export class HostRelay extends DurableObject<Env> {
     if (!this.limits.allow("turns", LIMITS.turns)) return refused("rate_limited");
     const account = this.env.USERS.idFromName(owner.user);
     if (await this.env.USERS.get(account).deleted()) return refused("unavailable");
-    const others = Object.keys(streams).filter((id) => id !== stream);
+    // Read again after the wait: the meter takes a session that isn't here for one that is over, and
+    // gives its credential to this one.
+    const others = Object.keys(await this.streams()).filter((id) => id !== stream);
     const answer = await turnMeter(this.env).issue(account.toString(), owner.hostId, stream, others);
     return "error" in answer ? refused(answer.error) : answer;
   }

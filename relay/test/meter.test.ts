@@ -408,6 +408,20 @@ describe("a computer whose session is over", () => {
     }
   });
 
+  it("gets the newest of several, and those with too little left are revoked", async () => {
+    const meter = fresh();
+    await meter.check();
+    // At 8 minutes they have 7, 11 and 13 left.
+    for (const [stream, wait] of [["one", 4], ["two", 2], ["three", 2]] as const) {
+      await meter.issue("a", stream);
+      now += wait * MINUTE;
+      await meter.check();
+    }
+    expect(await meter.issue("a", "next", [])).toEqual(user(3, 13 * 60));
+    await expect.poll(() => world.revoked).toEqual(["user-1"]);
+    expect(await meter.live()).toEqual(["two", "next"]);
+  });
+
   it("never gets another computer's or another account's", async () => {
     const meter = fresh();
     await meter.check();
