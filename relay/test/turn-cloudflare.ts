@@ -86,15 +86,16 @@ export function cloudflare() {
   return world;
 }
 
-/** The meter `stub`, emptied and on a relay with the UDP relay's secrets and `vars`. */
-export function metering(stub: DurableObjectStub<TurnMeter>, vars: Record<string, string> = {}) {
+/** The meter `stub`, emptied and on a relay with the UDP relay's secrets and `vars`. It sends no email
+ *  unless `vars` has the binding. */
+export function metering(stub: DurableObjectStub<TurnMeter>, vars: Record<string, unknown> = {}) {
   /** Gives the meter these vars, as a deploy does. */
-  const deploy = (changed: Record<string, string | undefined>) =>
+  const deploy = (changed: Record<string, unknown>) =>
     runInDurableObject(stub, (instance: TurnMeter) => {
       const held = instance as unknown as { env: object };
       held.env = { ...held.env, ...changed };
     });
-  const start = () => deploy({ ...TURN_SECRETS, ...vars });
+  const start = () => deploy({ ...TURN_SECRETS, TURN_NOTICES: undefined, ...vars });
   const ready = start().then(() => runInDurableObject(stub, (_: TurnMeter, state) => state.storage.deleteAll()));
   return {
     deploy,

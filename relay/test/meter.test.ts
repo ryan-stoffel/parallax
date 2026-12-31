@@ -26,7 +26,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const fresh = (vars?: Record<string, string>) =>
+const fresh = (vars?: Record<string, unknown>) =>
   metering(testEnv.TURN_METER.get(testEnv.TURN_METER.idFromName(crypto.randomUUID())), vars);
 const given = { username: expect.any(String), credential: expect.any(String), ttl: TURN_TTL };
 
@@ -619,7 +619,7 @@ it("says every minute what was used and whether the route is open, with no id or
   world.usage = { errors: [{ message: `no access to ${account}` }] };
   now += STALE + 1;
   await meter.check();
-  const said = lines.map((line) => JSON.parse(line)).filter(({ event }) => event === "turn_usage");
+  const said = lines.filter((line) => line.startsWith('{"event":"turn_usage"')).map((line) => JSON.parse(line));
   expect(said).toMatchObject([
     { route: "open", month_gb: 0, month_limit_gb: MONTHLY_GB, credentials: 0, places_used: 0, places: 60 },
     { route: "open", credentials: 2, places_used: 2, places: 60 },
@@ -629,6 +629,252 @@ it("says every minute what was used and whether the route is open, with no id or
   expect(lines.join("\n")).toContain("Cloudflare refused: no access to [cut]");
   for (const secret of [account, "user-1", "secret-1", "usage-token", "cloudflare-account"])
     expect(lines.join("\n")).not.toContain(secret);
+});
+
+describe("how full the route was", () => {
+  /** What the next check prints, a row for each day: its date, most places, refusals, and GB. */
+  const days = async (meter: ReturnType<typeof fresh>) => {
+    const log = vi.spyOn(console, "log");
+    await meter.check();
+    const table = log.mock.calls.map(([line]) => String(line)).find((line) => line.startsWith("turn_usage by day"))!;
+    log.mockRestore();
+    const [head, ...rows] = table.split("\n").slice(1);
+    expect(head).toBe(" UTC day     most places      refused           GB");
+    return rows.map((row) => row.trim().split(/ +/));
+  };
+
+  it("is each day's most places, refusals for lack of one, and GB both ways", async () => {
+    const meter = fresh();
+    at("2099-01-04T12:00:00Z");
+    world.used = [{ hour: "2099-01-04T11:00:00Z", into: MONTHLY_GB * GB - 3 * UNCOUNTED }];
+    expect(await days(meter)).toEqual([["2099-01-04", "0", "0", "855.00"]]);
+    at("2099-01-05T12:00:00Z");
+    world.used.push({ hour: "2099-01-05T11:00:00Z", account: "past its day", into: 0.5 * GB, out: 0.25 * GB });
+    await meter.check();
+    for (const account of ["a", "b"]) expect(await meter.issue(account)).toEqual(given);
+    for (const account of ["c", "d", "e"]) expect(await meter.issue(account)).toEqual({ error: "monthly_limit" });
+    expect(await meter.issue("past its day")).toEqual({ error: "daily_limit" });
+    expect(await days(meter)).toEqual([["2099-01-05", "2", "3", "0.75"], ["2099-01-04", "0", "0", "855.00"]]);
+    // Once the places are free again, the day keeps its most.
+    now += TURN_TTL * 1000 + TAIL;
+    await meter.check();
+    await meter.issue("a");
+    expect((await days(meter))[0]).toEqual(["2099-01-05", "2", "3", "0.75"]);
+  });
+
+  it("is kept for 31 days", async () => {
+    const meter = fresh();
+    for (let day = 0; day < 31; day++, now += DAY) await meter.check();
+    now -= DAY;
+    expect(await days(meter)).toHaveLength(31);
+    expect(await meter.stored()).toContain('"2099-01-05":{"most"');
+    now += DAY;
+    const kept = await days(meter);
+    expect(kept).toHaveLength(31);
+    expect(kept.at(-1)![0]).toBe("2099-01-06");
+    expect(await meter.stored()).not.toContain('"2099-01-05":{"most"');
+  });
+
+  it("outlives a restart, without a write for each refusal of a route that is always full", async () => {
+    const meter = fresh();
+    world.used = [{ hour: "2099-01-05T11:00:00Z", into: MONTHLY_GB * GB - UNCOUNTED }];
+    await meter.check();
+    await meter.issue("a");
+    await meter.check();
+    const refuse = async (times: number) => {
+      for (let n = 0; n < times; n++) expect(await meter.issue("b")).toEqual({ error: "monthly_limit" });
+    };
+    await refuse(1);
+    await meter.unload();
+    await refuse(100);
+    // The 101st isn't saved yet.
+    expect(await meter.stored()).toContain('{"most":1,"refused":100}');
+    await refuse(98);
+    expect(await meter.stored()).toContain('{"most":1,"refused":100}');
+    await refuse(1);
+    expect(await meter.stored()).toContain('{"most":1,"refused":200}');
+    await refuse(1);
+    // The next check saves the rest.
+    expect((await days(meter))[0]!.slice(1, 3)).toEqual(["1", "201"]);
+    await meter.unload();
+    expect((await days(meter))[0]!.slice(1, 3)).toEqual(["1", "201"]);
+  });
+
+  describe("reaches the relay's owner by email", () => {
+    type Email = { from: string; to: string; subject: string; text: string };
+    /** A meter with room for `places`, and what it tried to send. Each try ends as `answer` does. */
+    const mailing = (places = 60, vars: Record<string, string> = {}) => {
+      world.making = 0;
+      world.used = [{ hour: "2099-01-05T00:00:00Z", into: MONTHLY_GB * GB - places * UNCOUNTED }];
+      const mail = { tries: [] as Email[], answer: async () => {} };
+      const send = async (email: Email) => {
+        mail.tries.push(email);
+        await mail.answer();
+        return { messageId: "1" };
+      };
+      return { mail, meter: fresh({ TURN_NOTICES: { send }, ...vars }) };
+    };
+    const take = async (meter: ReturnType<typeof fresh>, places: number) => {
+      for (let n = 0; n < places; n++) expect(await meter.issue(`account ${crypto.randomUUID()}`)).toEqual(given);
+    };
+    const fails = () => Promise.reject(new Error("no email today"));
+    const never = () => new Promise<void>(() => {});
+
+    it("once a day, from 45 of 60 places", async () => {
+      const { mail, meter } = mailing();
+      await meter.check();
+      await take(meter, 44);
+      await meter.check();
+      expect(mail.tries).toEqual([]);
+      await take(meter, 1);
+      await meter.check();
+      expect(mail.tries).toHaveLength(1);
+      const [{ to, subject, text }] = mail.tries as [Email];
+      expect(to).toBe("support@parallax.codes");
+      expect(subject).toBe("Parallax Relay: the fast route had 45 places taken, of 60");
+      expect(text).toContain("The last 31 days used 0 GB of 900.");
+      expect(text).toContain(" 2099-01-05           45            0         0.00");
+      expect(text).not.toContain("account ");
+      // Not on the next check, nor after a restart, nor for more places.
+      now += MINUTE;
+      await meter.check();
+      await meter.unload();
+      await take(meter, 5);
+      await meter.check();
+      expect(mail.tries).toHaveLength(1);
+      // The next day counts from what is taken then.
+      at("2099-01-06T12:00:00Z");
+      await meter.check();
+      expect(mail.tries).toHaveLength(1);
+      await take(meter, 45);
+      await meter.check();
+      expect(mail.tries).toHaveLength(2);
+    });
+
+    it("sooner when the month leaves fewer places, and not when none was taken", async () => {
+      const { mail, meter } = mailing(4);
+      await meter.check();
+      await take(meter, 2);
+      await meter.check();
+      expect(mail.tries).toEqual([]);
+      await take(meter, 1);
+      await meter.check();
+      expect(mail.tries).toHaveLength(1);
+      // The month is used up, and nobody has a place.
+      at("2099-01-06T12:00:00Z");
+      world.used.push({ hour: "2099-01-05T12:00:00Z", into: 4 * UNCOUNTED });
+      await meter.check();
+      expect(await meter.issue("a")).toEqual({ error: "monthly_limit" });
+      await meter.check();
+      expect(mail.tries).toHaveLength(1);
+    });
+
+    it("that says so when it's staging's", async () => {
+      const { mail, meter } = mailing(1, { REQUIRE_ALLOWED_USERS: "1" });
+      await meter.check();
+      await take(meter, 1);
+      await meter.check();
+      expect(mail.tries[0]!.subject).toBe("Parallax Relay (staging): the fast route had 1 places taken, of 1");
+    });
+
+    it("through production's binding, which allows only that address", async () => {
+      const errors = vi.spyOn(console, "error");
+      const meter = fresh({ TURN_NOTICES: testEnv.TURN_NOTICES, TURN_MONTHLY_GB: "15" });
+      await meter.check();
+      await take(meter, 1);
+      await meter.check();
+      await expect.poll(meter.stored).toContain('"notice",{"day":"2099-01-05","left":0}');
+      expect(errors).not.toHaveBeenCalled();
+    });
+
+    it("at most three tries a day when it fails, also across a restart", async () => {
+      const { mail, meter } = mailing(2);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      mail.answer = fails;
+      const checks = async (times: number) => {
+        for (let n = 0; n < times; n++, now += MINUTE) await meter.check();
+      };
+      await checks(1);
+      await take(meter, 2);
+      await checks(2);
+      expect(mail.tries).toHaveLength(2);
+      await meter.unload();
+      await checks(5);
+      expect(mail.tries).toHaveLength(3);
+      expect(String(errors.mock.calls)).toContain('"where":"turn_notice"');
+      expect(await meter.live()).toHaveLength(2);
+      // The next day has its own three, and stops at the first that works.
+      at("2099-01-06T12:00:00Z");
+      await checks(1);
+      await take(meter, 2);
+      await checks(1);
+      mail.answer = async () => {};
+      await checks(5);
+      expect(mail.tries).toHaveLength(5);
+    });
+
+    it.each([["fails", fails], ["is sent", async () => {}]])("once for a new day when the last day's %s after midnight", async (_, ending) => {
+      const { mail, meter } = mailing(2);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      at("2099-01-05T23:58:00Z");
+      await meter.check();
+      await take(meter, 2);
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      mail.answer = () => answered.then(ending);
+      await meter.check();
+      // None goes out while that one is on its way.
+      for (const time of ["2099-01-05T23:59:00Z", "2099-01-06T00:00:10Z"]) {
+        at(time);
+        await meter.check();
+      }
+      expect(mail.tries).toHaveLength(1);
+      mail.answer = async () => {};
+      answer();
+      await expect.poll(async () => (await meter.check(), mail.tries)).toHaveLength(2);
+      for (let n = 0; n < 3; n++, now += MINUTE) await meter.check();
+      expect(mail.tries).toHaveLength(2);
+    });
+
+    it("without holding up the meter's alarm when it gets no answer", async () => {
+      const { mail, meter } = mailing(2);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mail.answer = never;
+      await meter.check();
+      await take(meter, 2);
+      // No schedule runs. The first alarm sends the email, and the next can't read Cloudflare's count.
+      now = (await meter.due())!;
+      await meter.alarm();
+      expect(mail.tries).toHaveLength(1);
+      expect(await meter.stored()).toContain('"notice",{"day":"2099-01-05","left":2}');
+      expect(world.revoked).toEqual([]);
+      world.status.usage = 500;
+      now = (await meter.due())!;
+      await meter.alarm();
+      expect(world.revoked).toEqual(["user-1", "user-2"]);
+    });
+
+    it("again once a try got no answer for 30 s, with no timer left", async () => {
+      const { mail, meter } = mailing(1);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      mail.answer = never;
+      await meter.check();
+      await take(meter, 1);
+      // The 30 s take 0.3 here.
+      const real = setTimeout;
+      vi.stubGlobal("setTimeout", (run: () => void, ms: number) => real(run, ms === 30_000 ? 300 : ms));
+      await meter.check();
+      await meter.check();
+      expect(mail.tries).toHaveLength(1);
+      await expect.poll(() => String(errors.mock.calls)).toContain("no answer in time");
+      const asked = performance.now();
+      await meter.unload();
+      expect(performance.now() - asked).toBeLessThan(1_000);
+      mail.answer = async () => {};
+      await meter.check();
+      expect(mail.tries).toHaveLength(2);
+    });
+  });
 });
 
 it("reads on the Worker's schedule, only with every one of its secrets", async () => {

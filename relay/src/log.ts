@@ -1,5 +1,6 @@
 /**
  * The relay's log lines, one JSON object each, so Workers Logs can query them by field (PLX-1349).
+ * Only the meter's table of days is text (meter.ts).
  * Ids are cut to 8 characters, and no line holds a user id, token, or payload.
  *
  * `trace` is the random id a client gave one try at connecting (PLX-1996), so its lines here can be
