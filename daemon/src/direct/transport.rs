@@ -3,9 +3,11 @@
 //! Neither a forged STUN reply nor an address on its own authenticates a connection, and a TURN
 //! server only passes on packets it can't read.
 
+use std::future::poll_fn;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use data_encoding::BASE64URL_NOPAD;
@@ -16,10 +18,10 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
 use stun_types::attribute::XorMappedAddress;
 use stun_types::message::{BINDING, Message, MessageClass, MessageWrite, MessageWriteVec};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::net::UdpSocket;
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_util::task::AbortOnDropHandle;
 
 use super::paths::{self, Join, Keys, Paths};
@@ -147,6 +149,19 @@ async fn binding(
     waits: [u64; 2],
     progress: &Progress,
 ) -> io::Result<SocketAddrV4> {
+    let read = |cx: &mut Context<'_>, buf: &mut ReadBuf<'_>| socket.poll_recv_from(cx, buf);
+    question(socket, read, server, waits, progress).await
+}
+
+/// Asks `server` for `socket`'s address from outside, once for each of `waits`. `read` is how the
+/// socket reads, which a test can make fail.
+async fn question(
+    socket: &UdpSocket,
+    mut read: impl FnMut(&mut Context<'_>, &mut ReadBuf<'_>) -> Poll<io::Result<SocketAddr>>,
+    server: SocketAddr,
+    waits: [u64; 2],
+    progress: &Progress,
+) -> io::Result<SocketAddrV4> {
     progress.mark("stun");
     let request = Message::builder_request(BINDING, MessageWriteVec::new()).finish();
     let id = Message::from_bytes(&request)
@@ -154,14 +169,20 @@ async fn binding(
         .transaction_id();
     let mut buf = [0; 1500];
     for wait in waits {
-        socket.send_to(&request, server).await?;
+        // Windows reports here, or at a read, that something refused an earlier packet. The socket
+        // still works, so that's no more than a question without an answer.
+        let _ = socket.send_to(&request, server).await;
         let response = async {
             loop {
-                let (n, source) = socket.recv_from(&mut buf).await?;
+                let mut packet = ReadBuf::new(&mut buf);
+                let Ok(source) = poll_fn(|cx| read(cx, &mut packet)).await else {
+                    sleep(Duration::from_millis(50)).await;
+                    continue;
+                };
                 if source != server {
                     continue;
                 }
-                let Ok(msg) = Message::from_bytes(&buf[..n]) else {
+                let Ok(msg) = Message::from_bytes(packet.filled()) else {
                     continue;
                 };
                 if msg.transaction_id() != id
@@ -448,7 +469,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::ops::Range;
     use tokio::sync::watch;
-    use tokio::time::{Instant, sleep, sleep_until};
+    use tokio::time::{Instant, sleep_until};
     use tokio_tungstenite::{WebSocketStream, tungstenite::Message as Frame};
 
     const LOW: Range<u16> = 9_000..paths::MIN_PROBE_PORT;
@@ -599,6 +620,31 @@ mod tests {
         );
         assert_eq!(progress.stage(), Some("probe"));
         assert_eq!(carried.borrow().why, Some(Why::SameNetwork));
+    }
+
+    /// Windows fails a read when something refused an earlier packet, once for each.
+    #[tokio::test]
+    async fn a_refused_question_is_one_without_an_answer() {
+        let server = TurnServer::start((Ipv4Addr::LOCALHOST, 0).into()).await;
+        let nobody = bound(HIGH).await;
+        for (server, refused, stage) in [
+            (server.address, 1, "mapping"),
+            (nobody.local_addr().unwrap(), 2, "stun_timeout"),
+        ] {
+            let socket = bound(HIGH).await;
+            let progress = Progress::new(watch::Sender::default());
+            let mut left = refused;
+            let read = |cx: &mut Context<'_>, buf: &mut ReadBuf<'_>| {
+                if left > 0 {
+                    left -= 1;
+                    return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
+                }
+                socket.poll_recv_from(cx, buf)
+            };
+            let found = question(&socket, read, server, [200, 200], &progress).await;
+            assert_eq!(progress.stage(), Some(stage));
+            assert_eq!(found.is_ok(), stage == "mapping");
+        }
     }
 
     #[tokio::test]
