@@ -479,8 +479,9 @@ mod tests {
     use crate::direct::{Carried, Credential, Link, Path, Role, Route, WsRole};
     use futures_util::{SinkExt as _, StreamExt as _};
     use std::cell::Cell;
-    use std::collections::VecDeque;
+    use std::collections::{BTreeSet, VecDeque};
     use std::ops::Range;
+    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
     use tokio::sync::watch;
     use tokio::time::{Instant, sleep_until};
@@ -518,12 +519,18 @@ mod tests {
         }
     }
 
-    async fn bound(ports: Range<u16>) -> UdpSocket {
-        let addrs: Vec<_> = ports
-            .rev()
-            .map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
-            .collect();
-        UdpSocket::bind(addrs.as_slice()).await.unwrap()
+    /// A socket on the highest free port in `ports` that no test had yet. After a port's socket
+    /// closed, packets may still come for it, such as QUIC's last ones or checks of a peer that's
+    /// gone, and another test would take them for its own.
+    async fn bound(mut ports: Range<u16>) -> UdpSocket {
+        static HAD: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+        loop {
+            let port = ports.next_back().unwrap();
+            let new = HAD.lock().unwrap().insert(port);
+            if new && let Ok(socket) = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).await {
+                return socket;
+            }
+        }
     }
 
     fn v4(address: SocketAddr) -> SocketAddrV4 {
