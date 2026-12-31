@@ -345,7 +345,11 @@ test("while a message goes on below, the list says so, and a click scrolls on", 
   box.scrollTop = 500;
   await show([long, { ...long, id: "t2" }]);
   expect(box.scrollTop).toBe(500);
-  await show([{ ...long, id: "t2" }]);
+  // Also when another came in the same update.
+  await show([
+    { ...long, id: "t2" },
+    { ...long, id: "t3" },
+  ]);
   expect(box.scrollTop).toBe(0);
   vi.unstubAllGlobals();
 });

@@ -1,6 +1,6 @@
 import { t } from "i18next";
 import { ArrowUp, ChevronDown, X } from "lucide-react";
-import { Children, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import type { GuestLink, GuestSuggestion } from "../protocol/generated/protocol";
 import { guestFiles } from "./guestFiles";
@@ -59,7 +59,10 @@ export function GuestSuggestions({
           {suggestions.length}
         </span>
       </div>
-      <Scroller className={suggestions.some((s) => s.files) ? "max-h-72" : "max-h-48"}>
+      <Scroller
+        ids={suggestions.map((s) => s.id)}
+        className={suggestions.some((s) => s.files) ? "max-h-72" : "max-h-48"}
+      >
         {suggestions.map((s) => (
           <Suggestion
             key={s.id}
@@ -100,20 +103,28 @@ export function GuestSuggestions({
 }
 
 /**
- * The messages, as tall as `className` lets them be. While there's more below, a row under them says
- * so, and a click on it scrolls on. Once one is answered they show from the top again, so the next
- * is read from its start.
+ * The messages `ids`, as tall as `className` lets them be. While there's more below, a row under
+ * them says so, and a click on it scrolls on. Once one is answered they show from the top again, so
+ * the next is read from its start. With the keyboard, the box comes first, for the arrow and Page
+ * keys to scroll, then Show more, then each message's Send and Dismiss.
  */
-function Scroller({ className, children }: { className: string; children: ReactNode }) {
+function Scroller({
+  ids,
+  className,
+  children,
+}: {
+  ids: string[];
+  className: string;
+  children: ReactNode;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState(false);
-  const count = Children.count(children);
-  const last = useRef(count);
+  const shown = useRef(ids);
   useEffect(() => {
-    if (count < last.current) box.current!.scrollTop = 0;
-    last.current = count;
-  }, [count]);
+    if (shown.current.some((id) => !ids.includes(id))) box.current!.scrollTop = 0;
+    shown.current = ids;
+  }, [ids]);
   useEffect(() => {
     const seen = new IntersectionObserver((entries) => setMore(!entries.at(-1)!.isIntersecting), {
       root: box.current,
@@ -126,22 +137,29 @@ function Scroller({ className, children }: { className: string; children: ReactN
     current?.scrollBy({ top: current.clientHeight * 0.9, behavior: "smooth" });
   };
   return (
-    <>
-      <div ref={box} className={`${className} overflow-y-auto`}>
+    <div className={`relative ${more ? "pb-8" : ""}`}>
+      <div
+        ref={box}
+        role="group"
+        aria-label={t("From your guest")}
+        tabIndex={0}
+        className={`${className} overflow-y-auto -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring`}
+      >
+        {/* Placed under the box, whose text scrolls without it. */}
+        {more && (
+          <button
+            type="button"
+            onClick={scrollOn}
+            className="absolute inset-x-0 bottom-0 flex h-8 items-center justify-center gap-1 border-t border-border text-meta text-muted-foreground hover:bg-hover hover:text-foreground"
+          >
+            {t("Show more")}
+            <ChevronDown aria-hidden className="size-3" />
+          </button>
+        )}
         <ol>{children}</ol>
         <div ref={end} className="h-px" />
       </div>
-      {more && (
-        <button
-          type="button"
-          onClick={scrollOn}
-          className="flex w-full items-center justify-center gap-1 border-t border-border py-1.5 text-meta text-muted-foreground hover:bg-hover hover:text-foreground"
-        >
-          {t("Show more")}
-          <ChevronDown aria-hidden className="size-3" />
-        </button>
-      )}
-    </>
+    </div>
   );
 }
 
@@ -165,7 +183,8 @@ function Suggestion({
   const unseen = !!suggestion.files && !files;
   const send = unseen ? t("Send, once its files load") : t("Send");
   return (
-    <li className="flex items-end gap-1 border-t border-border px-2.5 py-1.5">
+    // Clipped, so nothing in a message is drawn over what's beside it.
+    <li className="flex items-end gap-1 overflow-clip border-t border-border px-2.5 py-1.5">
       <div className="min-w-0 flex-1 py-0.5 pl-1.5">
         {suggestion.text && (
           // Each line reads in its own direction, so right-to-left text keeps its order.
