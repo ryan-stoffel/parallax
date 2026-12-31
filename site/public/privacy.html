@@ -32,7 +32,7 @@
       <div class="masthead">
         <div>
           <h1>Privacy policy</h1>
-          <p class="meta">Effective December 30, 2026</p>
+          <p class="meta">Effective December 31, 2026</p>
           <p class="lead">
             Parallax runs coding agents on your own computers and lets you reach them from the desktop app, your phone,
             and a web browser. Your threads, prompts, code, and files stay on your computers. This page says what the
@@ -156,7 +156,8 @@
         server (<code>turn.cloudflare.com</code>) instead of the relay. Cloudflare sees both computers' public IP
         addresses, when data passes, and how much. It can't read the data. The relay asks Cloudflare for a password
         for each such connection, which works for an hour, and gives Cloudflare an id for your account that doesn't
-        contain your name, email address, or Clerk id.
+        contain your name, email address, or Clerk id. Cloudflare counts how much data passes under that id, and the
+        relay reads that count to cap cost.
       </p>
       <p>
         To turn both off, create an empty file named <code>disable-direct</code> in the
@@ -176,8 +177,15 @@
             <td>Your account</td>
             <td>
               Your account's id from Clerk. The ids of the computers you added, up to 10. The ids of computers you
-              removed, up to 100, so your other devices stop using them. How many of the one-hour passwords above your
-              computers got on the last day they got any, counted to cap cost.
+              removed, up to 100, so your other devices stop using them.
+            </td>
+          </tr>
+          <tr>
+            <td>One-hour passwords</td>
+            <td>
+              For each password from Cloudflare described above, its name, the same id for your account, which computer
+              and connection it is for, and when it ends, for about an hour. Whether your account used the most this
+              route allows in a day, until the next day. Both are kept to cap cost.
             </td>
           </tr>
           <tr>

@@ -2,7 +2,7 @@
 
 - Status: accepted; amends [0091](0091-connect-over-relay.md) (how a direct Connect session is set up, and what it does when no direct path works)
 - Date: 2026-12-30
-- Issue: PLX-1994
+- Issue: PLX-1994, and PLX-2008 for the limits
 
 ## Context
 
@@ -21,7 +21,7 @@ Cloudflare runs a TURN server, which passes UDP packets between two ends that ca
 - **What waits for less than 3 s stays on UDP**, however slow that is. Reads of 128 KiB that follow one another do at 1 Mbit/s, where each takes 1.1 s, and so does a long run of reads at 1.6 Mbit/s, since the host sends them 512 KiB at a time. Three rules that caught those were tried. Each also gave up good routes: 2.5 Mbit/s with a second of packets in the router, or 25 Mbit/s with round trips of 400 ms.
 - **The host tries UDP again** 1 s after a session's first try fails, and 1 s after a route that had lasted five minutes ends. Otherwise it waits 30 s, doubling up to an hour, since a route that keeps dying stalls the session each time.
 - **The relay hands out the credentials.** `plxd` asks over its control socket, which proved the host's key, and names the session's stream. The relay asks Cloudflare for a credential that lasts an hour, and gives it only for a stream that is open, belongs to that host, and is neither a guest's nor the hosted browser client's. The session leaves the route a minute before the credential ends and takes a new one.
-- **Only listed accounts get it.** The Worker's `TURN_USERS` secret holds Clerk user ids. Missing or empty, nobody gets a credential, and `plxd` isn't told the route exists. The route must not be opened to everyone before PLX-2008, which adds a monthly stop for all accounts together and a daily limit for each. Until then production's list holds only Ryan's account, and not the relay probe's test account.
+- **Only listed accounts get it.** The Worker's `TURN_USERS` secret holds Clerk user ids. Missing or empty, nobody gets a credential, and `plxd` isn't told the route exists. Production's list holds only Ryan's account, and not the relay probe's test account. Adding more is a decision of its own, after the checks under "Not known yet" below.
 - **A session goes to `turn.cloudflare.com` only once it has a credential.** Its address question stays with `stun.cloudflare.com`, so an account without the route sends the TURN server nothing. The question goes to UDP port 3478, then to 443 if that gets no answer, and the sign-in later goes to the port that answered, from the same socket. The TURN server also answers STUN, but not from every socket: on one network 15 of 900 new sockets on port 3478 and 54 of 600 on 443 never heard from it, however long they asked, while a second socket nearly always did. `stun.cloudflare.com` answered all 400 tried there.
 - `disable-direct` and `PLXD_DISABLE_DIRECT` turn both UDP routes off. Phones, browsers, guests, and sessions through a proxy don't use them, as before.
 - **`plxd dial` says how the session goes** in a `carried over relay`, `udp`, or `direct` line, each with the reason there's no direct path once that's known. The app shows the route as "Direct" or "Fast route through Parallax Connect".
@@ -32,9 +32,30 @@ On this route Cloudflare's TURN server sees both computers' public addresses, wh
 
 ### What it costs
 
-Cloudflare charges $0.05 per GB that its TURN server sends to the end that signed in, after 1,000 GB a month free for the whole Cloudflare account. That end is the host. So what goes from the host to the app, which is most of a thread's traffic, is free, and only what the app sends to the host counts.
+Cloudflare charges $0.05 per GB that its TURN server sends to the end that signed in, after 1,000 GB a month free for the whole Cloudflare account. That end is the host. So what goes from the host to the app, which is most of a thread's traffic, is free, and only what the app sends to the host counts. Cloudflare's SFU shares the 1,000 GB, and nothing of ours uses it.
 
-The relay limits credentials to 300 a day per account and 20 a minute per host. That bounds how many sessions run, not how much each sends, which is why the list stays short until PLX-2008.
+Cloudflare has no limit to set on this. Its spending limits cover Workers and Durable Objects, and a [budget alert](https://developers.cloudflare.com/billing/manage/budget-alerts/) is only an email. So the relay stops the route itself.
+
+### How it stops before it costs anything
+
+- **One Durable Object, `TurnMeter`, gives out every credential.** Once a minute the Worker's schedule has it read [Cloudflare's own count](https://developers.cloudflare.com/realtime/turn/analytics/) of what crossed the TURN server, by day and by account. Nothing a client or `plxd` says is part of it. A request for a credential reads only what was saved.
+- **All accounts together: 900 GB in any 31 days in a row** (`TURN_MONTHLY_GB`). Cloudflare's billing month starts on [the account's own day](https://developers.cloudflare.com/billing/understand/how-billing-works/#billing-cycles), so a count that started again on the 1st could let nearly two months' worth into one bill. Any billing month fits in 31 days.
+- **Each account: 0.5 GB a UTC day** (`TURN_DAILY_GB`), for all its computers together. Ryan's heavy use is about 0.14 GB a day.
+- **Both limits count both directions**, though Cloudflare says it charges for one. That stays until a day of real use shows it on the bill.
+- **Each credential that works holds back 6 GB of the 900**, which is what it could carry before the relay stops it: 100 Mbit/s each way, [past which Cloudflare drops a TURN client's packets](https://developers.cloudflare.com/realtime/turn/), for 240 s. The 240 s are the [30 s until use shows in the analytics](https://developers.cloudflare.com/realtime/turn/faq/), 180 s until a third reading in a row fails, and 30 s allowed for ending the credential. So at most 150 sessions have the route at once, 75 when half the month is used, and none past 894 GB. The 100 GB up to Cloudflare's 1,000 is for what these numbers leave out, such as a count that is [sampled](https://developers.cloudflare.com/analytics/faq/graphql-api-inconsistent-results/).
+- **An account has six that work at most**, for all its computers together. When a computer asks for one, its credentials for sessions that are over end first.
+- **At a limit, the relay gives out no more and [revokes](https://developers.cloudflare.com/realtime/turn/generate-credentials/#revoke-credentials) the ones in use.** Those sessions go back to the WebSocket as they do when the route dies, after about 5 s and with no error shown. `plxd` asks again by itself, after 30 s and then less often, down to once an hour, so the route comes back the next day, or once enough of the 31 days has passed.
+- **No count, no route.** With no good reading for 150 s, the relay gives out nothing and ends every credential. A missing token, an error, a page that may lack rows, or a figure it can't read isn't a good reading. A day's figure never goes down, and a limit that isn't a number above 0 is a limit of 0.
+- **The relay's owner sees it** in a `turn_usage` log line every minute ([relay/README.md](../../relay/README.md#udp-relay)).
+- **The schedule costs under $0.20 a month** at Cloudflare's list prices, however many people use the route. A session costs the relay no more requests than before this.
+
+**Not known yet**, since no TURN use has been counted this way:
+
+- How soon a revoked credential stops one in use. Cloudflare documents the call and not the time. If it did nothing, a credential would still end after its hour, at most 45 GB one way or $2.25 later.
+- Whether real use shows in the analytics within the 30 s that Cloudflare gives.
+- Which direction is on the bill.
+
+[relay/README.md](../../relay/README.md#udp-relay) has the steps to check each.
 
 ## Measurements
 
@@ -79,12 +100,15 @@ Both computers need a `plxd` with this change for either UDP route. With an olde
 - **A TURN server of our own.** It would be one place in the world and one more server to run, and the packets would cross more of the open internet.
 - **Both ends signing in to TURN.** Each packet would cross two allocations, the client would need a credential too, and what goes to the app would be charged.
 - **TURN over TCP or TLS**, for networks that block UDP. It would run QUIC's resending on top of TCP's, and those networks have the WebSocket.
-- **Giving it to every account at once.** One account could send without a limit that Cloudflare or the relay would stop.
+- **Giving it to every account at once.** The limits above allow 150 sessions on it at a time, and the first of "Not known yet" decides how sure they are.
+- **Counting the bytes ourselves.** They never pass through the relay, and what `plxd` reports is only its own word.
+- **Reading Cloudflare's count for each request.** It adds a call to every session, and Cloudflare allows [300 of them in 5 minutes](https://developers.cloudflare.com/analytics/graphql-api/limits/).
+- **Shorter credentials instead of revoking them.** Each renewal takes the session off the route and back.
 
 ## Consequences
 
 - On a network that blocks UDP on both 3478 and 443, a session stays on the WebSocket. The client also needs UDP out to any port, since Cloudflare picks the port the host is reached at.
 - When the direct path dies and the UDP relay is up, the session moves to it 2.5 s after the last answer. QUIC then sends again on its own schedule, so a call in flight waited 1.6 to 4.8 s in all in 35 runs on a test network with 5 to 60 ms each way.
 - A UDP route that dies with no other stalls the session for about 5 s. The router's slowest answer above took 1.3 s, so a much shorter wait would give up on routes that work.
-- The relay's daily limit of 2 GiB doesn't count what goes over either UDP route today. PLX-2008 gives the UDP relay a daily limit of its own. The part of a day that localhost sites may use (0117) does count the UDP relay, and leaves out only the direct path.
+- The relay's daily limit of 2 GiB doesn't count what goes over either UDP route. The UDP relay has its own, above. The part of a day that localhost sites may use (0117) does count the UDP relay, and leaves out only the direct path.
 - Changing the list deploys the Worker, which drops every connection to the relay, so it takes effect at once, on running sessions too.

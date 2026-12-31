@@ -1,0 +1,101 @@
+import { runInDurableObject } from "cloudflare:test";
+import { vi } from "vitest";
+
+import type { TurnMeter } from "../src/meter";
+
+export const TURN_SECRETS = {
+  TURN_KEY_ID: "key",
+  TURN_KEY_API_TOKEN: "token",
+  TURN_ACCOUNT_ID: "cloudflare-account",
+  TURN_USAGE_TOKEN: "usage-token",
+};
+
+/** One row of Cloudflare's TURN analytics, `out` to the end that signed in and `into` from it. */
+export type Used = { hour: string; account?: string; out?: number; into?: number };
+
+type Row = { dimensions: Record<string, string>; sum: { egressBytes: number; ingressBytes: number } };
+
+/**
+ * Stands in for Cloudflare: its TURN key's API, which names credentials `user-1`, `user-2`, and so
+ * on, and its analytics, which answer `used` for the days a query asks for. `status` is each API's
+ * answer, and `usage` replaces the whole body of the analytics' one.
+ */
+export function cloudflare() {
+  const world = {
+    used: [] as Used[],
+    status: { issue: 201, revoke: 204, usage: 200 },
+    usage: undefined as unknown,
+    issued: [] as { username: string; account: string }[],
+    revoked: [] as string[],
+    /** How many revocations wait for an answer, now and at most. */
+    revoking: { now: 0, most: 0 },
+    queries: [] as string[],
+    requests: [] as { url: string; init: RequestInit }[],
+  };
+  const rows = (query: string, name: "days" | "today", dimension: string, value: (used: Used) => string): Row[] => {
+    const [, from = "", to = ""] = new RegExp(`${name}: .*?date_geq: "(.*?)", date_leq: "(.*?)"`).exec(query)!;
+    return world.used
+      .filter(({ hour }) => hour.slice(0, 10) >= from && hour.slice(0, 10) <= to)
+      .map((used) => ({
+        dimensions: { [dimension]: value(used) },
+        sum: { egressBytes: used.out ?? 0, ingressBytes: used.into ?? 0 },
+      }));
+  };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    world.requests.push({ url, init });
+    if (url.endsWith("/graphql")) {
+      const { query } = JSON.parse(init.body as string) as { query: string };
+      world.queries.push(query);
+      const accounts = [
+        {
+          days: rows(query, "days", "datetimeHour", ({ hour }) => hour),
+          today: rows(query, "today", "customIdentifier", ({ account }) => account ?? ""),
+        },
+      ];
+      return Response.json(world.usage ?? { data: { viewer: { accounts } }, errors: null }, { status: world.status.usage });
+    }
+    const [, revoked] = /credentials\/([^/]+)\/revoke$/.exec(url) ?? [];
+    if (revoked) {
+      world.revoking.most = Math.max(world.revoking.most, ++world.revoking.now);
+      await Promise.resolve();
+      world.revoking.now--;
+      if (world.status.revoke === 204) world.revoked.push(revoked);
+      return new Response(null, { status: world.status.revoke });
+    }
+    if (world.status.issue !== 201) return Response.json({}, { status: world.status.issue });
+    const n = world.issued.length + 1;
+    const username = `user-${n}`;
+    world.issued.push({ username, account: JSON.parse(init.body as string).customIdentifier });
+    const issued = { urls: ["turn:turn.example"], username, credential: `secret-${n}` };
+    return Response.json({ iceServers: [{ urls: ["stun:stun.example"] }, issued] }, { status: 201 });
+  });
+  return world;
+}
+
+/** The meter `stub`, emptied and on a relay with the UDP relay's secrets and `vars`. */
+export function metering(stub: DurableObjectStub<TurnMeter>, vars: Record<string, string> = {}) {
+  const ready = runInDurableObject(stub, (instance: TurnMeter, state) => {
+    const held = instance as unknown as { env: object };
+    held.env = { ...held.env, ...TURN_SECRETS, ...vars };
+    return state.storage.deleteAll();
+  });
+  return {
+    /** What the Worker's schedule asks for every minute. */
+    check: async () => {
+      await ready;
+      await stub.check();
+    },
+    /** A credential for `account`, for `stream` of its one host, which has the streams `others`. */
+    issue: async (account: string, stream: string = crypto.randomUUID(), others?: string[]) => {
+      await ready;
+      return stub.issue(account, `host of ${account}`, stream, others ?? [...(await live(stub))]);
+    },
+    live: () => live(stub),
+  };
+}
+
+/** The streams that hold a credential. */
+const live = (stub: DurableObjectStub<TurnMeter>) =>
+  runInDurableObject(stub, (_: TurnMeter, state) =>
+    (state.storage.kv.get<{ stream: string }[]>("live") ?? []).map(({ stream }) => stream),
+  );

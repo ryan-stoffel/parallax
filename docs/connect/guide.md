@@ -140,9 +140,13 @@ Files Git ignores, such as `.env`, stay behind, and the window lists the new fil
 | New streams per computer | 30 a minute |
 | Traffic through the relay per computer | 2 GiB a day, resetting at 00:00 UTC |
 | Of that, for localhost sites | 1 GiB a day |
+| Traffic over the fast route, for all of an account's computers together | 0.5 GB a day, resetting at 00:00 UTC |
+| Connections on the fast route, for all of an account's computers together | 6 |
 | Waiting device requests per computer | 1 at a time, 5 an hour |
 
-The apps warn at 80% of the daily traffic limit. LAN and Tailscale traffic doesn't count toward it.
+The apps warn at 80% of the daily traffic limit. LAN and Tailscale traffic doesn't count toward it, and neither does what goes over a [direct connection or the fast route](README.md#direct-connections-over-the-internet).
+
+The fast route is on for a few accounts so far. It also has a monthly limit for all accounts together. Past any of its limits, connections use the relay instead, with no error, and the fast route comes back by itself once there's room.
 
 ## Read-only devices
 

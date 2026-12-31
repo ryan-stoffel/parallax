@@ -3,7 +3,6 @@ import { DurableObject } from "cloudflare:workers";
 import { Limiter } from "./crypto";
 import type { Env } from "./index";
 import { logEvent } from "./log";
-import { MAX_DAILY_TURN } from "./turn";
 import { FCM, type Notification, sendApns, sendFcm } from "./push";
 
 /** Per-user limits, each per minute. */
@@ -56,7 +55,6 @@ export class UserAccount extends DurableObject<Env> {
     this.ctx.storage.kv.put("deleted", true);
     this.ctx.storage.kv.delete("removed");
     this.ctx.storage.kv.delete("devices");
-    this.ctx.storage.kv.delete("turn");
     this.outbox = [];
     await this.ctx.storage.setAlarm(Date.now() + TOMBSTONE_LIFETIME);
     // Every host is tried, whichever fails. One another account has taken isn't `user`'s, and stays.
@@ -74,18 +72,6 @@ export class UserAccount extends DurableObject<Env> {
     const left = this.hosts().length;
     if (left) logEvent("account_deletion_unfinished", { hosts: left });
     else await this.ctx.storage.deleteAll();
-  }
-
-  /** Whether one more TURN credential fits in this UTC day, for all this user's hosts together
-   *  (0118). Counted before it's asked for, so one Cloudflare refuses counts too. */
-  takeTurn(): boolean {
-    if (this.deleted()) return false;
-    const day = new Date().toISOString().slice(0, 10);
-    const saved = this.ctx.storage.kv.get<{ day: string; count: number }>("turn");
-    const count = saved?.day === day ? saved.count : 0;
-    if (count >= MAX_DAILY_TURN) return false;
-    this.ctx.storage.kv.put("turn", { day, count: count + 1 });
-    return true;
   }
 
   /** The hosts this user owns, by id. A host that moves to another user, or is removed, leaves

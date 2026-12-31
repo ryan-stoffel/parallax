@@ -2,43 +2,49 @@ import { listed } from "./clerk";
 import type { Env } from "./index";
 import { logEvent } from "./log";
 
-/** How long a credential works, in seconds. plxd leaves the relayed path a minute before that, and
- *  asks for another. */
+/** How long a credential works, in seconds, unless it's revoked. plxd leaves the relayed path a
+ *  minute before that, and asks for another. */
 export const TURN_TTL = 60 * 60;
-
-/**
- * How many credentials an account's hosts may have in a UTC day, all together (0118). A session on
- * the UDP relay takes one an hour, so this carries 12 sessions around the clock. Past it, sessions
- * stay on their WebSocket until 00:00 UTC.
- */
-export const MAX_DAILY_TURN = 300;
 
 /** How long Cloudflare has to answer. plxd waits a little longer than this. */
 const TIMEOUT = 5_000;
 
+/** The most rows a usage query asks for, which is the most Cloudflare answers with. */
+export const MAX_ROWS = 10_000;
+
 /** What plxd signs in to Cloudflare's TURN server with, for `ttl` seconds. */
 export type TurnCredential = { username: string; credential: string; ttl: number };
 
+/** Whether this relay can give out TURN credentials and count what they carry: only with the TURN
+ *  key's two secrets and the two that read its usage. */
+export const turnReady = (env: Env) =>
+  !!env.TURN_KEY_ID && !!env.TURN_KEY_API_TOKEN && !!env.TURN_ACCOUNT_ID && !!env.TURN_USAGE_TOKEN;
+
 /**
- * Whether this relay gives the account `user`'s hosts TURN credentials: only with both of the TURN
- * key's secrets set, and only to an account `TURN_USERS` lists. A missing or empty list is nobody.
+ * Whether this relay gives the account `user`'s hosts TURN credentials: only when it's ready to,
+ * and only to an account `TURN_USERS` lists. A missing or empty list is nobody.
  */
-export const turnOn = (env: Env, user: string) =>
-  !!env.TURN_KEY_ID && !!env.TURN_KEY_API_TOKEN && listed(env.TURN_USERS, user);
+export const turnOn = (env: Env, user: string) => turnReady(env) && listed(env.TURN_USERS, user);
+
+/** A call to the TURN key's API, for its credentials. */
+const keyApi = (env: Env, path: string, body?: object) =>
+  fetch(`${env.TURN_API ?? "https://rtc.live.cloudflare.com"}/v1/turn/keys/${env.TURN_KEY_ID}/credentials/${path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "content-type": "application/json" },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(TIMEOUT),
+  });
+
+/** An error's name alone: its message can hold the request's URL, which has the key's id. */
+const named = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 
 /**
  * A new credential from Cloudflare, or null when it gives none. `account` groups the account's use
  * in Cloudflare's analytics, so it must be opaque. A failure logs Cloudflare's status alone.
  */
 export async function turnCredential(env: Env, account: string): Promise<TurnCredential | null> {
-  const api = env.TURN_API ?? "https://rtc.live.cloudflare.com";
   try {
-    const response = await fetch(`${api}/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ ttl: TURN_TTL, customIdentifier: account }),
-      signal: AbortSignal.timeout(TIMEOUT),
-    });
+    const response = await keyApi(env, "generate-ice-servers", { ttl: TURN_TTL, customIdentifier: account });
     if (!response.ok) {
       await response.body?.cancel();
       logEvent("turn_failed", { status: response.status });
@@ -50,8 +56,74 @@ export async function turnCredential(env: Env, account: string): Promise<TurnCre
       return { username, credential, ttl: TURN_TTL };
     logEvent("turn_failed", { status: response.status, body: "unknown" });
   } catch (error) {
-    // Its message can name the request's URL, which holds the key's id.
-    logEvent("turn_failed", { error: error instanceof Error ? error.name : typeof error });
+    logEvent("turn_failed", { error: named(error) });
   }
   return null;
+}
+
+/** Ends a credential before its time. False when Cloudflare didn't say it has. */
+export async function revokeTurn(env: Env, username: string): Promise<boolean> {
+  try {
+    const response = await keyApi(env, `${encodeURIComponent(username)}/revoke`);
+    await response.body?.cancel();
+    if (response.ok) return true;
+    logEvent("turn_revoke_failed", { status: response.status });
+  } catch (error) {
+    logEvent("turn_revoke_failed", { error: named(error) });
+  }
+  return false;
+}
+
+/** Bytes by name, both ways together. */
+type Totals = Map<string, number>;
+
+/** Adds up a usage query's rows by one of their dimensions, whose values `name` reads. Throws on any
+ *  row it can't read, and on a full page, which may lack some. */
+function totals(rows: unknown, dimension: string, name: (value: string) => string | undefined): Totals {
+  if (!Array.isArray(rows) || rows.length >= MAX_ROWS) throw new Error("not all of the rows");
+  const found: Totals = new Map();
+  for (const row of rows) {
+    const value: unknown = row?.dimensions?.[dimension];
+    const key = typeof value === "string" ? name(value) : undefined;
+    const { egressBytes: out, ingressBytes: into } = row?.sum ?? {};
+    if (key === undefined || typeof out !== "number" || typeof into !== "number" || out < 0 || into < 0)
+      throw new Error("an unknown row");
+    found.set(key, (found.get(key) ?? 0) + out + into);
+  }
+  return found;
+}
+
+/**
+ * What crossed Cloudflare's TURN server, from its analytics: by UTC day from `from` to `today`, and
+ * today by account. The days count every TURN key in the Cloudflare account, as the free amount does.
+ * Throws when Cloudflare's answer is anything but whole.
+ */
+export async function turnUsage(env: Env, from: string, today: string): Promise<{ days: Totals; accounts: Totals }> {
+  const rows = (start: string, dimension: string) =>
+    `callsTurnUsageAdaptiveGroups(limit: ${MAX_ROWS}, filter: { date_geq: "${start}", date_leq: "${today}" }) ` +
+    `{ dimensions { ${dimension} } sum { egressBytes ingressBytes } }`;
+  const query =
+    `{ viewer { accounts(filter: { accountTag: ${JSON.stringify(env.TURN_ACCOUNT_ID)} }) ` +
+    `{ days: ${rows(from, "datetimeHour")} today: ${rows(today, "customIdentifier")} } } }`;
+  const response = await fetch(`${env.TURN_API ?? "https://api.cloudflare.com"}/client/v4/graphql`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.TURN_USAGE_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ query }),
+    signal: AbortSignal.timeout(TIMEOUT),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Cloudflare answered ${response.status}`);
+  }
+  // A query it refuses is a 200 with `errors`.
+  const { data, errors } = (await response.json()) as {
+    data?: { viewer?: { accounts?: { days?: unknown; today?: unknown }[] } };
+    errors?: { message?: unknown }[] | null;
+  };
+  if (errors?.length) throw new Error(`Cloudflare refused: ${errors[0]?.message}`);
+  const usage = data?.viewer?.accounts?.[0];
+  return {
+    days: totals(usage?.days, "datetimeHour", (hour) => /^\d{4}-\d\d-\d\d(?=T)/.exec(hour)?.[0]),
+    accounts: totals(usage?.today, "customIdentifier", (account) => account),
+  };
 }
