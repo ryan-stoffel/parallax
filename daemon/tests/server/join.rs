@@ -1048,14 +1048,15 @@ async fn a_report_changed_or_kept_on_the_way_counts_for_nothing() {
     let dir = temp_dir();
     let (server, mut client, _, _) = host_on(&hub, dir.path(), &issuer).await;
     let [server_key, other] = [(); 2].map(|()| DpopKey::generate());
-    let own = |key: &DpopKey| proof(&issuer, USER, None, Some(&key.thumbprint()));
+    // Signed once, since another one a second later isn't the same.
+    let own = proof(&issuer, USER, None, Some(&server_key.thumbprint()));
     let at = now_ms();
     let report = |at, proof| Report {
         at,
         proof,
         ..empty()
     };
-    let good = remote::signed_report(&server_key, USER, &report(at, Some(own(&server_key))));
+    let good = remote::signed_report(&server_key, USER, &report(at, Some(own.clone())));
     let changed = |from: &str, to: &str| {
         assert!(good.contains(from), "{from} isn't in {good}");
         good.replace(from, to)
@@ -1069,18 +1070,17 @@ async fn a_report_changed_or_kept_on_the_way_counts_for_nothing() {
     let swapped = proof(&issuer, USER, Some(&device), Some(&server_key.thumbprint()));
     let unproven = remote::signed_report(&server_key, USER, &report(at, None));
     let mut beside: serde_json::Value = serde_json::from_str(&unproven).unwrap();
-    beside["proof"] = json!(own(&server_key));
+    beside["proof"] = json!(own);
     let others: serde_json::Value = serde_json::from_str(&hello(&other, None)).unwrap();
     let mut relabeled: serde_json::Value = serde_json::from_str(&good).unwrap();
     (relabeled["x"], relabeled["y"]) = (others["x"].clone(), others["y"].clone());
-    let signed_at =
-        |at| remote::signed_report(&server_key, USER, &report(at, Some(own(&server_key))));
+    let signed_at = |at| remote::signed_report(&server_key, USER, &report(at, Some(own.clone())));
     for bad in [
-        changed(&text(&own(&server_key)), &text(&swapped)),
+        changed(&text(&own), &text(&swapped)),
         changed(&at.to_string(), &(at + 1).to_string()),
         relabeled.to_string(),
         beside.to_string(),
-        remote::signed_report(&server_key, "user_2", &report(at, Some(own(&server_key)))),
+        remote::signed_report(&server_key, "user_2", &report(at, Some(own.clone()))),
         signed_at(at - 11 * 60_000),
         signed_at(at + 11 * 60_000),
         signed_at(0),
