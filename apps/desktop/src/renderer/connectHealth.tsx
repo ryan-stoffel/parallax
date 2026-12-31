@@ -1,13 +1,7 @@
 import { t } from "i18next";
 import { useEffect, useState } from "react";
 
-import type {
-  Carried,
-  ConnectNotice,
-  DeviceHost,
-  LocalNetwork,
-  Profile,
-} from "../preload/bridge";
+import type { Carried, ConnectNotice, DeviceHost, LocalNetwork, Profile } from "../preload/bridge";
 import { isRelay } from "../preload/routeList";
 import { CONNECT_NOTICE_TEXT } from "./alarms";
 import { useConnectedNow } from "./ConnectionStatus";
@@ -215,7 +209,10 @@ export function hereTroubles(h: HereFacts): Trouble[] {
   return found;
 }
 
-/** How a connection travels, in the three plain names every screen uses. */
+/**
+ * How a connection travels, in the plain names every screen uses. `carried` is the faster way a
+ * relay route's messages go now (0118), which only a computer's card names.
+ */
 export function routeWords(route: string | undefined, carried?: Carried): string | undefined {
   if (route === undefined) return undefined;
   // Its messages left the relay for a faster way (0118).

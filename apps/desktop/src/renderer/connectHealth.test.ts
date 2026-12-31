@@ -66,5 +66,8 @@ test("a route is one of three plain names", () => {
   expect(routeWords("192.168.1.20:7821")).toBe("Same network");
   expect(routeWords("203.0.113.9:7821")).toBe("Direct");
   expect(routeWords("relay:abc")).toBe("Through Parallax Connect");
+  // Its messages left the relay for a faster way (0118).
+  expect(routeWords("relay:abc", "udp")).toBe("Fast route through Parallax Connect");
+  expect(routeWords("relay:abc", "direct")).toBe("Direct");
   expect(routeWords(undefined)).toBeUndefined();
 });

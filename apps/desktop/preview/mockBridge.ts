@@ -2117,6 +2117,10 @@ const family: DeviceHost[] = [
   familyDevice("mac-mini", "desktop", {
     routes: ["192.168.1.31:7821", "relay:mini"],
     route: "relay:mini",
+    // `carried=udp` or `carried=direct`: its messages left the relay for a faster way (0118).
+    ...(/carried=(udp|direct)/.test(location.hash) && {
+      carried: /carried=udp/.test(location.hash) ? "udp" : "direct",
+    }),
   }),
   familyDevice("build-box", "server", {
     routes: ["relay:build"],
