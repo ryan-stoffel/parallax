@@ -804,10 +804,16 @@ mod tests {
         }
     }
 
-    /// Sends a large message and another behind it over a route that passes `rate` bytes a second,
-    /// from the client or, with `down`, from the host, then an answer. Each has to arrive once. Says
-    /// how long the two took, and how long the host then waits for its next round if this one ended.
-    async fn large_message(rate: u32, down: bool) -> (Duration, Option<Duration>) {
+    /// Sends a message of `kib` KiB and another behind it over a route that passes `rate` bytes a
+    /// second, but for a `pause` soon after the start, from the client or, with `down`, from the
+    /// host. Then an answer. Each has to arrive once. Says how long the two took, and how long the
+    /// host then waits for its next round if this one ended.
+    async fn large_message(
+        rate: u32,
+        kib: usize,
+        down: bool,
+        pause: Duration,
+    ) -> (Duration, Option<Duration>) {
         let silent = bound(HIGH).await.local_addr().unwrap();
         let (outside, inside, [host, client]) = behind_nats(silent, [HIGH, HIGH]).await;
         let speed = Cell::new(FAST);
@@ -821,12 +827,12 @@ mod tests {
                 (&mut client, &mut host)
             };
             speed.set(rate);
-            let large = Frame::text("x".repeat(3 * 512 * 1024));
+            let large = Frame::text("x".repeat(kib * 1024));
             let [next, answer] = ["next", "answer"].map(Frame::text);
             let started = Instant::now();
             let sending = async {
                 from.send(large.clone()).await.unwrap();
-                // Waits until there's room in the window.
+                // Waits for room in the window, if the first one filled it.
                 from.send(next.clone()).await.unwrap();
                 assert_eq!(from.next().await.unwrap().unwrap(), answer);
             };
@@ -838,7 +844,15 @@ mod tests {
                 to.send(answer.clone()).await.unwrap();
                 took
             };
-            let ((), took) = tokio::join!(sending, reading);
+            let pausing = async {
+                if !pause.is_zero() {
+                    sleep(Duration::from_millis(400)).await;
+                    speed.set(0);
+                    sleep(pause).await;
+                    speed.set(rate);
+                }
+            };
+            let ((), took, ()) = tokio::join!(sending, reading, pausing);
             let on_relay = [&host.path, &client.path].map(|path| matches!(path, Path::Relay));
             assert_eq!(on_relay, [host.next.is_some(); 2]);
             (took, host.next.map(|next| next.deadline() - Instant::now()))
@@ -849,22 +863,38 @@ mod tests {
         }
     }
 
-    /// At 1.6, 1 and 0.2 Mbit/s, where 1.5 MiB would take 8 s to a minute.
+    /// At 1.6, 1 and 0.2 Mbit/s, where they would take 7 s to a minute.
     #[tokio::test]
     async fn a_slow_route_gives_a_large_message_back_soon_and_rests_for_half_an_hour() {
-        let slow = [(200_000, false), (125_000, true), (25_000, false)];
-        for (rate, down) in slow {
-            let (took, rest) = large_message(rate, down).await;
-            assert!(took < Duration::from_secs(6), "{rate}: {took:?}");
-            assert!(rest.unwrap() > Duration::from_mins(29), "{rate}: {rest:?}");
+        let slow = [
+            (25_000, 200, true),
+            (25_000, 400, false),
+            (25_000, 1536, false),
+            (125_000, 900, true),
+            (200_000, 1536, false),
+        ];
+        for (rate, kib, down) in slow {
+            let (took, rest) = large_message(rate, kib, down, Duration::ZERO).await;
+            assert!(took < Duration::from_secs(6), "{rate}, {kib}: {took:?}");
+            let rest = rest.expect("the route is given up");
+            assert!(rest > Duration::from_mins(29), "{rate}, {kib}: {rest:?}");
         }
     }
 
     /// At 2.5 Mbit/s it takes longer than one look at how the route does.
     #[tokio::test]
     async fn a_large_message_gets_the_time_a_route_just_over_the_limit_needs() {
-        let (took, rest) = large_message(312_500, false).await;
+        let (took, rest) = large_message(312_500, 1536, false, Duration::ZERO).await;
         assert!(took > Duration::from_secs(4), "{took:?}");
+        assert_eq!(rest, None);
+    }
+
+    /// At 5 Mbit/s, as when Wi-Fi stalls.
+    #[tokio::test]
+    async fn a_pause_does_not_make_a_route_slow() {
+        let pause = Duration::from_millis(2500);
+        let (took, rest) = large_message(625_000, 900, true, pause).await;
+        assert!(took > pause, "{took:?}");
         assert_eq!(rest, None);
     }
 

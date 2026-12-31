@@ -311,50 +311,60 @@ const SPACING: Duration = Duration::from_secs(5);
 // this much. Acknowledgements are sent well before the window fills.
 const WINDOW: usize = 1024 * 1024;
 const COUNT: usize = 256;
+/// How much has to wait before the route's speed is looked at. A host stops once its client hasn't
+/// read half a window, so it seldom fills one. An acknowledgement goes after each half of this, so
+/// that messages the peer has read never add up to it.
+const LARGE: usize = 128 * 1024;
 
-/// What a full window's route has to take in each [`SPAN`], about 2 Mbit/s, or all that waits if
-/// that's less. Else its messages go over the relay, since some networks slow UDP and not TCP.
-/// [`LOOK`] is how often that's looked at.
+/// What the route has to take in each [`SPAN`] while that much waits, about 2 Mbit/s. Else its
+/// messages go over the relay, since some networks slow UDP and not TCP.
 const LEAST: u64 = 750_000;
-const SPAN: Duration = Duration::from_secs(3);
+/// How often that's looked at. A span is 3 s of looks that each found a new answer from the peer.
 const LOOK: Duration = Duration::from_millis(500);
+const SPAN: u32 = 6;
+/// The looks without one don't count, so a pause doesn't make a route slow. After this many, 5 s
+/// in all, the messages go over the relay too. QUIC gives up by itself after 5 s in a row.
+const SILENT: u32 = 10;
 /// How long a session leaves UDP alone after a slow route: where the whole network is slow, each
 /// round would hold a large message for another [`SPAN`].
 const SLOW: Duration = Duration::from_mins(30);
 
-/// How the route does while the window is full.
+/// How the route does while much waits.
 struct Pace {
-    since: Instant,
-    /// What it had taken by then.
+    /// What it had taken by the start of this span.
     taken: u64,
-    /// The peer's acknowledgements by the last look.
+    /// The peer's answers by the last look, and the looks that found a new one, or none.
     answers: u64,
-    /// The looks that found no new one. A route that fell silent was lost, or had nothing to carry,
-    /// so it says nothing about how fast the next one is.
+    answered: u32,
     silent: u32,
 }
 
 impl Pace {
     fn new((taken, answers): (u64, u64)) -> Self {
         Self {
-            since: Instant::now(),
             taken,
             answers,
+            answered: 0,
             silent: 0,
         }
     }
 
-    /// Looks again, with `waiting` bytes in the window. Fails when a span took too little.
-    fn look(&mut self, traffic: (u64, u64), waiting: u64) -> Result<(), &'static str> {
+    /// Looks again. Fails when a span took too little.
+    fn look(&mut self, traffic: (u64, u64)) -> Result<(), &'static str> {
         let (taken, answers) = traffic;
-        self.silent += u32::from(answers == self.answers);
-        self.answers = answers;
-        if self.since.elapsed() < SPAN {
-            return Ok(());
+        if answers == self.answers {
+            self.silent += 1;
+        } else {
+            self.answered += 1;
         }
-        if taken.saturating_sub(self.taken) < LEAST.min(waiting) {
-            // A slow route's first answer can take longer than a look.
-            return Err(if self.silent <= 1 { "slow" } else { "timeout" });
+        self.answers = answers;
+        let reason = match (self.answered, self.silent) {
+            (SPAN.., _) => "slow",
+            (_, SILENT..) => "timeout",
+            _ => return Ok(()),
+        };
+        if taken.saturating_sub(self.taken) < LEAST {
+            return Err(reason);
         }
         *self = Self::new(traffic);
         Ok(())
@@ -382,6 +392,11 @@ impl Flight {
 
     fn full(&self) -> bool {
         self.bytes >= WINDOW || self.pending.len() >= COUNT
+    }
+
+    /// Whether so much waits that the route has to be fast enough for it.
+    fn large(&self) -> bool {
+        self.bytes >= LARGE || self.pending.len() >= COUNT
     }
 }
 
@@ -423,7 +438,7 @@ struct Link<S> {
     /// The soonest a client starts another round.
     after: Instant,
     deadline: Pin<Box<Sleep>>,
-    /// Since the window filled, until a look finds room in it.
+    /// While much waits.
     pace: Option<Pace>,
     /// This round's route was too slow.
     slow: bool,
@@ -715,13 +730,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         };
         while waiting && self.deadline.as_mut().poll(cx).is_ready() {
             let looked = match (&self.path, &mut self.pace) {
-                (Path::Direct(..), Some(_)) if self.switched && !self.flight.full() => {
-                    self.pace = None;
-                    return;
-                }
-                (Path::Direct(_, running), Some(pace)) if self.switched => {
-                    pace.look(running.traffic(), self.flight.bytes as u64)
-                }
+                (Path::Direct(_, running), Some(pace)) => pace.look(running.traffic()),
                 _ => Err("timeout"),
             };
             if let Err(reason) = looked {
@@ -822,7 +831,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             if frame.is_text() {
                 self.received += 1;
                 self.received_bytes += frame.len();
-                if self.received_bytes >= WINDOW / 2
+                if self.received_bytes >= LARGE / 2
                     || self.received.is_multiple_of((COUNT / 2) as u64)
                 {
                     self.received_bytes = 0;
@@ -847,6 +856,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             Some(Ok(Message::Binary(data))) => {
                 let count = u64::from_be_bytes(data.as_ref().try_into().map_err(|_| invalid())?);
                 self.flight.acknowledge(count)?;
+                if !self.flight.large() {
+                    self.pace = None;
+                }
                 self.wake.sender.wake();
             }
             Some(Ok(frame @ (Message::Text(_) | Message::Ping(_) | Message::Pong(_)))) => {
@@ -914,7 +926,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Sink<Message> for Link<S> {
                 this.flight.sent += 1;
                 this.flight.bytes += item.len();
                 this.flight.pending.push_back(item.clone());
-                if this.flight.full() && this.pace.is_none() {
+                if this.flight.large() && this.pace.is_none() {
                     this.pace = Some(Pace::new(running.traffic()));
                     this.deadline = Box::pin(sleep(LOOK));
                 }
@@ -1057,6 +1069,46 @@ mod tests {
         (a, b)
     }
 
+    /// The end that opens the route first sends on it before it hears from the other, whose reader
+    /// is busy for longer than a look.
+    #[tokio::test]
+    async fn a_large_message_sent_before_the_peer_switches_stays_on_the_route() {
+        timeout(Duration::from_secs(20), async {
+            let (mut a, mut b, handshake) = pair().await;
+            handshake.finish();
+            let first = poll_fn(|cx| {
+                for (i, peer) in [&mut a, &mut b].into_iter().enumerate() {
+                    assert!(peer.poll_next_unpin(cx).is_pending());
+                    if matches!(peer.path, Path::Direct(..)) {
+                        assert!(!peer.switched);
+                        return Poll::Ready(i);
+                    }
+                }
+                Poll::Pending
+            })
+            .await;
+            let (from, to) = if first == 0 {
+                (&mut a, &mut b)
+            } else {
+                (&mut b, &mut a)
+            };
+            let message = Message::text("x".repeat(300 * 1024));
+            from.send(message.clone()).await.unwrap();
+            let busy = timeout(Duration::from_secs(1), from.next()).await;
+            assert!(busy.is_err(), "{busy:?}");
+            let frame = tokio::select! {
+                item = from.next() => panic!("{item:?}"),
+                frame = to.next() => frame.unwrap().unwrap(),
+            };
+            assert!(frame == message, "another message");
+            for peer in [from, to] {
+                assert!(matches!(peer.path, Path::Direct(..)));
+            }
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn direct_acknowledges_a_saturated_stream_and_rejects_invalid_counts() {
         timeout(Duration::from_secs(12), async {
@@ -1127,7 +1179,7 @@ mod tests {
 
     #[tokio::test]
     async fn two_full_writers_can_return_without_either_reader_and_never_repeat_a_request() {
-        timeout(Duration::from_secs(10), async {
+        timeout(Duration::from_secs(15), async {
             let (mut a, mut b) = active().await;
             for peer in [&mut a, &mut b] {
                 for i in 0..COUNT {
@@ -1330,6 +1382,31 @@ mod tests {
         assert_eq!(routes, [Route::Relay, Route::Udp, Route::Relay]);
         assert_eq!(why, Some(Why::SameNetwork));
         assert!(server.relayed() > 100);
+    }
+
+    /// A credential that ends while much waits says nothing about the route's speed.
+    #[tokio::test]
+    async fn a_session_with_much_waiting_is_soon_back_on_the_udp_relay_with_a_new_credential() {
+        let server = turn_server().await;
+        // Good for two seconds, as above.
+        let ask = credentials(Duration::from_secs(62));
+        let (mut a, mut b, handshake) = pair_on(&server, false, ask).await;
+        handshake.finish();
+        let large = Message::text("x".repeat(300 * 1024));
+        timeout(Duration::from_secs(20), async {
+            tokio::join!(switched(&mut a), switched(&mut b));
+            while !matches!(b.path, Path::Relay) {
+                b.send(large.clone()).await.unwrap();
+                let frame = tokio::select! {
+                    item = b.next() => panic!("{item:?}"),
+                    frame = a.next() => frame.unwrap().unwrap(),
+                };
+                assert!(frame == large, "another message");
+            }
+            tokio::join!(switched(&mut a), switched(&mut b));
+        })
+        .await
+        .unwrap();
     }
 
     /// A session busy both ways, with no direct path, whose TURN server then goes silent. Every
