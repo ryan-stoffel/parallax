@@ -47,7 +47,7 @@ A computer is skipped if it's offline, doesn't have the repository, can't run th
 | **Publish agent activity** | Sends a thread's id and state to Parallax's relay, for notifications on your phone. Previews are encrypted. |
 | **Webhooks** | Lets webhooks reach your scheduled prompts through Parallax Connect |
 | **Parallax on the web** | Lets you use this computer in a browser at Parallax's site, and share a thread with a guest. See the warning below. |
-| **Browser link** | Shows a link and QR code for that. They hold no secret, and you still approve the browser here. |
+| **Open in a browser from anywhere** | Shows a link and QR code for that. They hold no secret, and you still approve the browser here. |
 | **Open in a browser** | Lets a browser on your network use Parallax, once it's paired. Needs **Network access**. |
 | **Agents can work here** | Lets agents on your other computers run commands on this one, as you. Needs Parallax Connect, and turns on pairing. |
 | **Tailscale** | Gives your own Tailscale devices full access without pairing |
