@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::folder::RunFolder;
+use super::ignore::rule;
+use super::review::{list_paths, z_tokens};
 use super::{
     DEFAULT_TIMEOUT, GitOutput, NO_DIFF_DRIVERS, NO_TRANSPORT, WorktreeError, WorktreeManager,
-    collect_capped, timed_out,
+    collect_capped, git_failed, owned_args, timed_out,
 };
 
 /// `-c` overrides for a capture's writes: fsynced objects and refs, and no filesystem monitor,
@@ -293,19 +295,59 @@ impl WorktreeManager {
         diff
     }
 
-    /// Restores `folder`'s files to checkpoint `reference`, as T3 Code does: the checkpoint's
-    /// files back, and files it doesn't have removed, except those git ignores. A tracked one of
-    /// those, which a commit from before git knew to ignore it can have (PLX-2060), stays on disk
-    /// too. The index is left at the checkpoint, so the next commit holds exactly its files.
+    /// Why restoring checkpoint `reference` in `folder` would lose a file git ignores, if it would:
+    /// the checkpoint has another version of it, or a file or folder where it is, and git keeps no
+    /// copy of it.
     ///
     /// # Errors
     ///
-    /// [`WorktreeError::GitFailed`], [`WorktreeError::Timeout`], or [`WorktreeError::Spawn`].
+    /// As [`Self::capture_checkpoint`].
+    pub async fn restore_refused(
+        &self,
+        folder: RunFolder<'_>,
+        reference: &str,
+    ) -> Result<Option<String>, WorktreeError> {
+        let temp = &self.temp_index(folder).await?.0;
+        let commit = format!("{reference}^{{commit}}");
+        let read = owned_args(&["read-tree", "--reset", "-i", &commit]);
+        self.git_with_index(folder, temp, &read).await?;
+        let written = ["diff", "--name-only", "-z", "--no-renames"];
+        let written = owned_args(&[&written[..], NO_DIFF_DRIVERS].concat());
+        let written = self.git_with_index(folder, temp, &written).await?;
+        let lost = self.ignored_in_the_way(folder, z_tokens(&written)).await?;
+        Ok((!lost.is_empty()).then(|| {
+            format!(
+                "Files Git ignores are in the way of the checkpoint's files: {}. Move them, then \
+                 try again.",
+                list_paths(&lost)
+            )
+        }))
+    }
+
+    /// Restores the files of `folder`, a thread's own worktree, to checkpoint `reference`, as T3
+    /// Code does: the checkpoint's files back, and files it doesn't have removed. The index is
+    /// left at the checkpoint, so the next commit holds exactly its files.
+    ///
+    /// Every file git ignored before this stays on disk, also one the checkpoint's own rules don't
+    /// cover, or that a commit from before git knew to ignore it has (PLX-2060). What no rule
+    /// covers any more is left out of the thread's later work ([`Self::leave_out`]).
+    ///
+    /// # Errors
+    ///
+    /// [`WorktreeError::GitFailed`], also with [`Self::restore_refused`]'s reason and for a
+    /// checkout, [`WorktreeError::Timeout`], [`WorktreeError::Spawn`], or [`WorktreeError::Io`].
     pub async fn restore_checkpoint(
         &self,
         folder: RunFolder<'_>,
         reference: &str,
     ) -> Result<(), WorktreeError> {
+        let refused = |why| Err(git_failed(folder.path(), &["restore", reference], why));
+        let RunFolder::Worktree { path, git_dir } = folder else {
+            return refused("only a thread's own worktree is restored".to_owned());
+        };
+        if let Some(why) = self.restore_refused(folder, reference).await? {
+            return refused(why);
+        }
         let commit = self
             .folder_git_ok(
                 folder,
@@ -313,11 +355,14 @@ impl WorktreeManager {
             )
             .await?;
         let commit = commit.trim();
-        // What the checkpoint lacks is untracked from here on, so `clean` decides what goes. A file
-        // the index knows is unchanged keeps that, and isn't written again. `-i` as in
-        // `uncommitted_lines`.
+        // What the checkpoint lacks is untracked from here on. A file the index knows is unchanged
+        // keeps that, and isn't written again. `-i` as in `uncommitted_lines`.
         self.folder_git_ok(folder, &["read-tree", "--reset", "-i", commit])
             .await?;
+        // Before any `.gitignore` changes, so a restore that is cut short and tried again still
+        // knows them.
+        let ignored = self.ignored_paths(folder).await?;
+        self.leave_out(git_dir, &ignored).await?;
         let files = self
             .folder_git_ok(folder, &["ls-files", "--cached", "-z"])
             .await?;
@@ -337,9 +382,20 @@ impl WorktreeManager {
             )
             .await?;
         }
-        self.folder_git_ok(folder, &["clean", "-fd", "--", "."])
-            .await
-            .map(drop)
+        // A `!` rule the checkpoint has wins over what is left out, but not over `clean`'s own.
+        let paths: Vec<String> = ignored.iter().cloned().collect();
+        let left = self.ignored(path, Some(git_dir), &paths).await?;
+        let kept = paths.iter().filter(|path| !left.contains(*path));
+        let kept: Vec<String> = kept
+            .map(|path| format!("--exclude={}", rule(path)))
+            .collect();
+        let mut clean = vec!["clean", "-fd"];
+        clean.extend(kept.iter().map(String::as_str));
+        clean.extend(["--", "."]);
+        self.folder_git_ok(folder, &clean).await?;
+        let covered = self.covered(path, git_dir, &ignored).await?;
+        let uncovered = ignored.difference(&covered).cloned().collect();
+        self.leave_out(git_dir, &uncovered).await
     }
 
     /// The refs under `prefix` in `folder`'s repository.

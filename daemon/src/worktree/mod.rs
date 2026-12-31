@@ -361,6 +361,19 @@ pub enum WorktreeError {
     /// The repository lacks these commits, which a bundle needs to apply (0057).
     #[error("the repository is missing commits the bundle needs: {}", .0.join(", "))]
     MissingCommits(Vec<String>),
+    /// The user's git ignore file is there, but plxd can't read it, so it can't tell which files
+    /// to leave out.
+    #[error(
+        "could not read your git ignore file {}: {source}; make it readable, or change core.excludesFile",
+        .path.display()
+    )]
+    IgnoreFile {
+        /// The ignore file.
+        path: PathBuf,
+        /// The underlying error.
+        #[source]
+        source: io::Error,
+    },
     /// A filesystem operation other than running git failed.
     #[error("could not use {}: {source}", .path.display())]
     Io {
@@ -466,6 +479,8 @@ pub struct WorktreeManager {
     orchestrator_root: PathBuf,
     git_safe_home: PathBuf,
     ignore_files: ignore::IgnoreFiles,
+    /// Held while the files [`Self::leave_out`] leaves out are read or written.
+    left_out: Arc<AsyncMutex<()>>,
     max_git_line_bytes: usize,
     merge_timeout: Duration,
     move_limits: MoveLimits,
@@ -489,6 +504,7 @@ impl WorktreeManager {
             orchestrator_root: data_dir_root.join(ORCHESTRATORS_DIR),
             git_safe_home: data_dir_root.join(GIT_SAFE_HOME_DIR),
             ignore_files: ignore::IgnoreFiles::default(),
+            left_out: Arc::default(),
             max_git_line_bytes: DEFAULT_MAX_GIT_LINE_BYTES,
             merge_timeout: review::MERGE_TIMEOUT,
             move_limits: MoveLimits::default(),
@@ -1333,7 +1349,7 @@ impl WorktreeManager {
         args: &[&str],
     ) -> Result<ProcessSpec, WorktreeError> {
         create_dir_all(&self.git_safe_home).await?;
-        let ignore = self.ignore_file(git_dir).await?;
+        let ignore = self.ignore_file(work_tree, git_dir).await?;
 
         let mut spec = ProcessSpec::new("git", work_tree);
         spec.args = worktree_argv(work_tree, git_dir, &ignore, args);

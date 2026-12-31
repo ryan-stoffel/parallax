@@ -33,7 +33,8 @@ fn slashes(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
-/// A user with a home folder of their own, and a thread's worktree of their repository.
+/// A user with a home folder of their own, and a thread's worktree of their repository. The
+/// computer's own git configuration isn't read, unless the environment asks for it.
 struct User {
     home: TempDir,
     repo: PathBuf,
@@ -73,6 +74,7 @@ impl User {
             environment.remove(name);
         }
         environment.set("HOME", home.path());
+        environment.set("GIT_CONFIG_NOSYSTEM", "1");
         prepare(home.path(), &mut environment);
         let data = home.path().join("data");
         let launcher = Launcher::new(DataDir::new(&data).unwrap(), environment);
@@ -100,6 +102,25 @@ impl User {
         write(&self.thread.path.join(name), text);
     }
 
+    /// Every file in the worktree, but git's own.
+    fn on_disk(&self) -> Vec<String> {
+        fn walk(folder: &Path, inside: &str, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let entry = entry.unwrap();
+                let name = format!("{inside}{}", entry.file_name().into_string().unwrap());
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&entry.path(), &format!("{name}/"), found);
+                } else if name != ".git" {
+                    found.push(name);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&self.thread.path, "", &mut found);
+        found.sort();
+        found
+    }
+
     fn read(&self, name: &str) -> Option<String> {
         std::fs::read_to_string(self.thread.path.join(name)).ok()
     }
@@ -112,6 +133,18 @@ impl User {
             .await
             .unwrap();
         self.files("HEAD")
+    }
+
+    /// Ends a turn whose commit fails, and returns why.
+    async fn failed_turn(&self) -> String {
+        let (path, git_dir) = (&self.thread.path, &self.thread.git_dir);
+        let head = git(path, &["rev-parse", "HEAD"]);
+        let commit = self
+            .worktrees
+            .commit_all(path, git_dir, &self.repo, "turn")
+            .await;
+        assert_eq!(git(path, &["rev-parse", "HEAD"]), head);
+        commit.unwrap_err().to_string()
     }
 
     fn files(&self, commit: &str) -> Vec<String> {
@@ -135,7 +168,8 @@ impl User {
 
     /// The ignore file plxd passes in the thread's worktree.
     async fn ignore_file(&self) -> PathBuf {
-        let found = self.worktrees.ignore_file(&self.thread.git_dir).await;
+        let (path, git_dir) = (&self.thread.path, &self.thread.git_dir);
+        let found = self.worktrees.ignore_file(path, git_dir).await;
         found.unwrap().into()
     }
 
@@ -187,6 +221,7 @@ async fn a_file_the_user_ignores_everywhere_is_not_the_threads_work() {
                 let mine = slashes(&home.join("mine"));
                 write(&file, &format!("[core]\n\texcludesFile = \"{mine}\"\n"));
                 environment.set("GIT_CONFIG_SYSTEM", file);
+                environment.remove("GIT_CONFIG_NOSYSTEM");
             },
         ),
         ("the default place", vec![ignore], nothing),
@@ -326,6 +361,7 @@ async fn a_repositorys_own_setting_wins_as_it_does_for_the_user() {
         for name in SCRUBBED.iter().chain(&super::CONFIG_FILES) {
             shown.env_remove(name);
         }
+        shown.env("GIT_CONFIG_NOSYSTEM", "1");
         let shown = shown.output().unwrap();
         let shown = String::from_utf8(shown.stdout).unwrap();
         assert_eq!(shown.lines().collect::<Vec<_>>(), committed, "{case}");
@@ -354,7 +390,8 @@ async fn each_worktree_has_its_own_answer() {
     let own = ["config", "--worktree", "core.excludesFile", "~/theirs"];
     git(&other.path, &own);
     assert_eq!(user.ignore_file().await, user.home.path().join("mine"));
-    let found = user.worktrees.ignore_file(&other.git_dir).await.unwrap();
+    let found = user.worktrees.ignore_file(&other.path, &other.git_dir);
+    let found = found.await.unwrap();
     assert_eq!(PathBuf::from(found), user.home.path().join("theirs"));
 }
 
@@ -394,18 +431,36 @@ async fn a_change_to_the_users_configuration_is_noticed() {
     write(&user.home.path().join(".gitconfig"), "[core\n");
     user.wait();
     user.write("work.txt", "more\n");
-    let head = git(&user.thread.path, &["rev-parse", "HEAD"]);
-    let (path, git_dir) = (&user.thread.path, &user.thread.git_dir);
-    let commit = user.worktrees.commit_all(path, git_dir, &user.repo, "turn");
-    let error = commit.await.unwrap_err().to_string();
+    let error = user.failed_turn().await;
     assert!(error.contains(".gitconfig"), "{error}");
-    assert_eq!(git(path, &["rev-parse", "HEAD"]), head);
+}
+
+/// Git only warns about an ignore file it can't read, and takes the files it covers.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_ignore_file_that_cant_be_read_stops_the_commit() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let user = User::new(&[("mine", ".env\n")]).await;
+    user.ignore_with("~/mine");
+    user.wait();
+    let mine = user.home.path().join("mine");
+    std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&mine).is_ok() {
+        return; // As root, everything can be read.
+    }
+    user.write(".env", "TOKEN=1\n");
+    let error = user.failed_turn().await;
+    assert!(
+        error.contains("could not read your git ignore file"),
+        "{error}"
+    );
+    assert!(error.contains(mine.to_str().unwrap()), "{error}");
 }
 
 /// A thread from before plxd knew the ignore file has files it covers in its commits and
 /// checkpoints. They stay tracked, so edits to them are still committed. Going back to before one
 /// was there takes it off the branch and leaves it on disk, as it leaves one that was never
-/// committed. Going back to a checkpoint that has it puts it back.
+/// committed. Going back to a checkpoint that has another version is refused while it's there.
 #[tokio::test]
 async fn a_file_committed_before_stays_tracked_and_a_restore_never_deletes_it() {
     let user = User::new(&[("mine", ".env\n")]).await;
@@ -432,32 +487,303 @@ async fn a_file_committed_before_stays_tracked_and_a_restore_never_deletes_it() 
     assert_eq!(user.read("made/work.txt"), None);
     assert_eq!(user.turn().await, ["README.md"]);
 
+    let error = git.restore_checkpoint(folder, &at(1)).await.unwrap_err();
+    assert!(error.to_string().contains("files: .env. Move"), "{error}");
+    assert_eq!(user.read(".env").as_deref(), Some("second\n"));
+    assert_eq!(user.turn().await, ["README.md"]);
+    std::fs::remove_file(user.thread.path.join(".env")).unwrap();
     git.restore_checkpoint(folder, &at(1)).await.unwrap();
     assert_eq!(user.read(".env").as_deref(), Some("first\n"));
     assert_eq!(user.read("made/.env").as_deref(), Some("never committed\n"));
     assert_eq!(user.turn().await, all);
 }
 
-/// Git merges over an ignored file without a word, so a merge that would is refused.
-#[tokio::test]
-async fn a_merge_never_writes_over_a_file_the_user_ignores() {
-    let user = User::new(&[(".config/git/ignore", ".env\n")]).await;
-    write(&user.repo.join(".env"), "theirs\n");
-    git(&user.repo, &["add", "--force", ".env"]);
-    git(&user.repo, &["commit", "-q", "-m", "their .env"]);
-    let tip = git(&user.repo, &["rev-parse", "HEAD"]);
-    user.write(".env", "mine\n");
-    user.write("work.txt", "work\n");
-    user.turn().await;
+/// A revert to try: its name, the checkpoint's files, what the turn writes, what it deletes, what is
+/// left on disk besides the checkpoint's files, and what a later turn adds.
+type Revert = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static [(&'static str, &'static str)],
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+);
+/// Reverts of a turn that added, changed, or deleted a `.gitignore`.
+const REVERTS: [Revert; 4] = [
+    (
+        "added at the top, with others in folders it covers",
+        &[],
+        &[
+            (".gitignore", "web/\n.env\n*.log\n"),
+            (".env", "TOKEN=1\n"),
+            ("logs/a.log", "log\n"),
+            ("web/.gitignore", "inner\n"),
+            ("web/a.js", "text\n"),
+            ("web/inner", "text\n"),
+            ("web/deep/.gitignore", "inner\n"),
+            ("web/deep/inner", "text\n"),
+        ],
+        &[],
+        &[
+            ".env",
+            "logs/a.log",
+            "web/.gitignore",
+            "web/a.js",
+            "web/deep/.gitignore",
+            "web/deep/inner",
+            "web/inner",
+        ],
+        &["logs/readme.txt"],
+    ),
+    (
+        "added in a folder",
+        &[],
+        &[
+            ("web/.gitignore", "node_modules/\n.env\n"),
+            ("web/a.js", "text\n"),
+            ("web/node_modules/x.js", "text\n"),
+            ("web/.env", "TOKEN=1\n"),
+        ],
+        &[],
+        &["web/.env", "web/node_modules/x.js"],
+        &["web/a.js"],
+    ),
+    (
+        "changed",
+        &[(".gitignore", "*.log\n")],
+        &[
+            (".gitignore", "*.log\n.env\nbuild/\n"),
+            (".env", "TOKEN=1\n"),
+            ("a.log", "log\n"),
+            ("build/out", "text\n"),
+        ],
+        &[],
+        &[".env", "a.log", "build/out"],
+        &["builder"],
+    ),
+    (
+        "deleted",
+        &[(".gitignore", ".env\n")],
+        &[(".env", "TOKEN=1\n")],
+        &[".gitignore"],
+        &[".env"],
+        &["b.txt"],
+    ),
+];
 
-    let (path, git_dir) = (&user.thread.path, &user.thread.git_dir);
-    let merge = async || user.worktrees.start_merge(path, git_dir, &tip).await;
-    let error = merge().await.unwrap_err().to_string();
-    assert!(error.contains(".env; move them"), "{error}");
-    assert_eq!(user.read(".env").as_deref(), Some("mine\n"));
-    std::fs::remove_file(path.join(".env")).unwrap();
-    merge().await.unwrap();
-    assert_eq!(user.read(".env").as_deref(), Some("theirs\n"));
+/// Going back to before a turn that added, changed, or deleted a `.gitignore` leaves every file on
+/// disk that git ignored before it, and no commit after it takes one.
+#[tokio::test]
+async fn going_back_past_a_gitignore_neither_commits_nor_deletes_what_it_covered() {
+    let sorted = |names: &[&[&str]]| {
+        let mut names: Vec<String> = names.concat().into_iter().map(str::to_owned).collect();
+        names.sort();
+        names
+    };
+    for (case, before, turn, deleted, kept, later) in REVERTS {
+        let user = User::new(&[]).await;
+        let (folder, git) = (user.folder(), &user.worktrees);
+        for (name, text) in before {
+            user.write(name, text);
+        }
+        let start = user.turn().await;
+        let start: Vec<&str> = start.iter().map(String::as_str).collect();
+        let reference = "refs/parallax/checkpoints/t/1";
+        git.capture_checkpoint(folder, reference).await.unwrap();
+        for (name, text) in turn.iter().chain(&[("work.txt", "work\n")]) {
+            user.write(name, text);
+        }
+        for name in deleted {
+            std::fs::remove_file(user.thread.path.join(name)).unwrap();
+        }
+        user.turn().await;
+
+        // Again, as when the first one was cut short.
+        for _ in 0..2 {
+            git.restore_checkpoint(folder, reference).await.unwrap();
+            assert_eq!(user.on_disk(), sorted(&[&start, kept]), "{case}");
+        }
+        assert_eq!(user.turn().await, start, "{case}");
+        for name in later {
+            user.write(name, "later\n");
+        }
+        let files = sorted(&[&start, later]);
+        git.capture_checkpoint(folder, reference).await.unwrap();
+        assert_eq!(user.files(reference), files, "{case}");
+        assert_eq!(user.turn().await, files, "{case}");
+    }
+}
+
+/// What a revert left out is those files and no others, whatever is in their names, and a file a
+/// rule still covers follows that rule.
+#[tokio::test]
+async fn a_revert_leaves_out_only_what_no_rule_covers_any_more() {
+    let mut odd = vec!["odd [1]!", "odd#"];
+    if cfg!(unix) {
+        odd.extend(["odd*", "odd?\\", "odd\nline"]);
+    }
+    let user = User::new(&[]).await;
+    let (folder, git) = (user.folder(), &user.worktrees);
+    user.write(".gitignore", "*.log\n!keep.log\n");
+    user.turn().await;
+    let reference = "refs/parallax/checkpoints/t/1";
+    git.capture_checkpoint(folder, reference).await.unwrap();
+    user.write(".gitignore", "*.log\nodd*\n");
+    for name in odd.iter().chain(&["a.log", "keep.log"]) {
+        user.write(name, "text\n");
+    }
+    user.turn().await;
+    git.restore_checkpoint(folder, reference).await.unwrap();
+    for name in odd.iter().chain(&["a.log", "keep.log"]) {
+        assert!(user.read(name).is_some(), "{name}");
+    }
+    user.write("odd 1!", "later\n");
+    user.write("oddities", "later\n");
+    // The checkpoint's own rules ask for `keep.log`.
+    let mut files = vec![".gitignore", "README.md", "keep.log", "odd 1!", "oddities"];
+    assert_eq!(user.turn().await, files);
+    user.write(".gitignore", "");
+    files.insert(2, "a.log");
+    assert_eq!(user.turn().await, files);
+}
+
+/// A restore never writes over a file git ignores, nor over a folder that holds one.
+#[tokio::test]
+async fn a_restore_that_would_lose_an_ignored_file_is_refused() {
+    for (case, tracked, ignored, lost) in [
+        ("a file over a folder", "out", "out/a.log", "out/a.log"),
+        (
+            "a file over an ignored folder",
+            "build",
+            "build/x",
+            "build/",
+        ),
+        ("a folder over a file", "build/x", "build", "build"),
+        ("another version", "a.txt", "a.txt", "a.txt"),
+    ] {
+        let user = User::new(&[]).await;
+        let (folder, git) = (user.folder(), &user.worktrees);
+        user.write(tracked, "tracked\n");
+        user.turn().await;
+        let reference = "refs/parallax/checkpoints/t/1";
+        git.capture_checkpoint(folder, reference).await.unwrap();
+        let top = |name: &str| user.thread.path.join(name.split('/').next().unwrap());
+        let remove = |path: PathBuf| {
+            if path.is_dir() {
+                std::fs::remove_dir_all(path).unwrap();
+            } else {
+                std::fs::remove_file(path).unwrap();
+            }
+        };
+        remove(top(tracked));
+        user.write(".gitignore", "*.log\nbuild\na.txt\n");
+        user.turn().await;
+        user.write(ignored, "mine\n");
+        let disk = user.on_disk();
+
+        let restored = git.restore_checkpoint(folder, reference).await;
+        assert_eq!(user.read(ignored).as_deref(), Some("mine\n"), "{case}");
+        let error = restored.unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("files: {lost}. Move")),
+            "{case}: {error}"
+        );
+        assert_eq!(user.on_disk(), disk, "{case}");
+        assert_eq!(user.turn().await, [".gitignore", "README.md"], "{case}");
+
+        remove(top(ignored));
+        git.restore_checkpoint(folder, reference).await.unwrap();
+        assert_eq!(user.on_disk(), ["README.md", tracked], "{case}");
+    }
+}
+
+/// Git merges over an ignored file without a word, so a merge that would lose one is refused, and
+/// one that wouldn't isn't.
+#[tokio::test]
+async fn a_merge_never_loses_a_file_the_user_ignores() {
+    /// A case: its name, what the tip writes, the ignored file in the worktree, and what the merge
+    /// would lose.
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+    );
+    let cases: [Case; 6] = [
+        ("one the tip adds", "b.log", "b.log", Some("b.log")),
+        (
+            "a file over a folder",
+            "out",
+            "out/a.log",
+            Some("out/a.log"),
+        ),
+        ("a folder over a file", "x.log/keep", "x.log", Some("x.log")),
+        (
+            "one the tip adds to a folder the thread renamed",
+            "old/x.log",
+            "new/x.log",
+            Some("new/x.log"),
+        ),
+        (
+            "one the thread took off its branch, changed at the tip",
+            ".env",
+            ".env",
+            Some(".env"),
+        ),
+        (
+            "one the thread took off its branch, the same at the tip",
+            "tip.txt",
+            ".env",
+            None,
+        ),
+    ];
+    for (case, theirs, ignored, lost) in cases {
+        let user = User::new(&[(".config/git/ignore", ".env\n*.log\n")]).await;
+        let (path, git_dir) = (&user.thread.path, &user.thread.git_dir);
+        let commit = |folder: &Path| {
+            git(folder, &["add", "--force", "-A"]);
+            git(folder, &["commit", "-q", "-m", case]);
+            git(folder, &["rev-parse", "HEAD"])
+        };
+        let taken_off = ignored == ".env";
+        if taken_off {
+            write(&user.repo.join(ignored), "base\n");
+        }
+        for name in ["a", "b", "c"] {
+            write(&user.repo.join("old").join(name), &format!("{name}\n"));
+        }
+        let base = commit(&user.repo);
+        git(path, &["merge", "-q", "--ff-only", &base]);
+        write(&user.repo.join(theirs), "theirs\n");
+        let tip = commit(&user.repo);
+
+        if taken_off {
+            git(path, &["rm", "-q", "--cached", ignored]);
+        }
+        git(path, &["mv", "old", "new"]);
+        user.turn().await;
+        user.write(ignored, "mine\n");
+        let disk = user.on_disk();
+        let merge = async || user.worktrees.start_merge(path, git_dir, &tip).await;
+        if let Some(lost) = lost {
+            let merged = merge().await;
+            assert_eq!(user.read(ignored).as_deref(), Some("mine\n"), "{case}");
+            let error = merged.unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("merge: {lost}; move")),
+                "{case}: {error}"
+            );
+            assert_eq!(user.on_disk(), disk, "{case}");
+            std::fs::remove_file(path.join(ignored)).unwrap();
+        }
+        merge().await.unwrap();
+        // One in progress is fine to start again.
+        merge().await.unwrap();
+        if lost.is_none() {
+            assert_eq!(user.read(ignored).as_deref(), Some("mine\n"), "{case}");
+            assert!(!user.turn().await.contains(&ignored.to_owned()), "{case}");
+        }
+    }
 }
 
 /// Without a home folder there is no default place, which is no failure. On Windows git finds one

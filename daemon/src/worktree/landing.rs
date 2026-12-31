@@ -15,7 +15,7 @@ use parallax_protocol::ScopeId;
 use tracing::warn;
 
 use super::review::{list_paths, z_tokens};
-use super::{WorktreeError, WorktreeManager, describe_failure, git_failed};
+use super::{RunFolder, WorktreeError, WorktreeManager, describe_failure, git_failed};
 
 /// How long fetching the base branch may take.
 const FETCH_TIMEOUT: Duration = Duration::from_mins(2);
@@ -251,7 +251,7 @@ impl WorktreeManager {
     ///
     /// A git failure, or git refusing to start the merge, as when the child's uncommitted
     /// changes touch the files it would change, or a merge of anything but `tip` in progress. Also
-    /// when a file git ignores is where `tip` has one: git would write over it without a word.
+    /// when a file git ignores would be lost ([`WorktreeManager::ignored_in_the_way`]).
     pub async fn start_merge(
         &self,
         worktree_path: &Path,
@@ -259,27 +259,32 @@ impl WorktreeManager {
         tip: &str,
     ) -> Result<(), WorktreeError> {
         let args = ["merge", "--no-ff", "--no-commit", tip];
-        let new = [
-            "diff-tree",
-            "-r",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            "--diff-filter=A",
-            "HEAD",
-            tip,
-        ];
-        let new = self
-            .run_worktree_git_ok(worktree_path, git_dir, &new)
+        // What the merge writes comes from its result, not from `tip`: the child can have renamed a
+        // folder `tip` adds to, or deleted a file `tip` still has.
+        let result = ["merge-tree", "--write-tree", "--no-messages", "-z"];
+        let result = [&result[..], &["HEAD", tip]].concat();
+        let tree = self
+            .run_worktree_git(worktree_path, git_dir, &result)
             .await?;
-        let mut there: Vec<String> = z_tokens(&new).map(str::to_owned).collect();
-        there.retain(|name| worktree_path.join(name).symlink_metadata().is_ok());
-        let ignored = self.ignored(worktree_path, Some(git_dir), &there).await?;
-        there.retain(|name| ignored.contains(name));
-        if !there.is_empty() {
+        // 1: it conflicts, and the result has the conflicts in its files.
+        if !matches!(tree.exit.info.code, Some(0 | 1)) {
+            return Err(tree.failure(worktree_path, &result));
+        }
+        let tree = z_tokens(&tree.stdout).next().unwrap_or_default();
+        let written = ["diff-tree", "-r", "--name-only", "-z", "--no-renames"];
+        let written = [&written[..], &["--diff-filter=d", "HEAD", tree]].concat();
+        let written = self
+            .run_worktree_git_ok(worktree_path, git_dir, &written)
+            .await?;
+        let folder = RunFolder::Worktree {
+            path: worktree_path,
+            git_dir,
+        };
+        let lost = self.ignored_in_the_way(folder, z_tokens(&written)).await?;
+        if !lost.is_empty() {
             let detail = format!(
-                "files git ignores are in the way of files it adds: {}; move them, then try again",
-                list_paths(&there)
+                "files git ignores are in the way of the merge: {}; move them, then try again",
+                list_paths(&lost)
             );
             return Err(git_failed(worktree_path, &args, detail));
         }

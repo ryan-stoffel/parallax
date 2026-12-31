@@ -465,18 +465,21 @@ impl WorktreeManager {
         git_dir: Option<&Path>,
         paths: &[String],
     ) -> Result<HashSet<String>, WorktreeError> {
+        self.check_ignore(work_tree, git_dir, &[], paths).await
+    }
+
+    /// [`Self::ignored`], with `config`'s `-c` overrides.
+    pub(super) async fn check_ignore(
+        &self,
+        work_tree: &Path,
+        git_dir: Option<&Path>,
+        config: &[&str],
+        paths: &[String],
+    ) -> Result<HashSet<String>, WorktreeError> {
         if paths.is_empty() {
             return Ok(HashSet::new());
         }
-        let args = [
-            NO_TRANSPORT[0],
-            NO_TRANSPORT[1],
-            NO_TRANSPORT[2],
-            NO_TRANSPORT[3],
-            "check-ignore",
-            "-z",
-            "--stdin",
-        ];
+        let args = [&NO_TRANSPORT, config, &["check-ignore", "-z", "--stdin"]].concat();
         let mut spec = match git_dir {
             Some(git_dir) => self.worktree_spec(work_tree, git_dir, &args).await?,
             None => self.git_spec(work_tree, &args),
