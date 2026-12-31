@@ -328,6 +328,23 @@ describe("without the schedule", () => {
     expect(await meter.due()).toBeNull();
     expect(world.queries).toEqual([]);
   });
+
+  it.each([200, 500])("drops a password within 10 minutes, with readings that answer %i", async (usage) => {
+    const meter = fresh();
+    await meter.check();
+    // So that an alarm comes just before the password may go, which is the longest it can stay.
+    now += 31_000;
+    await meter.issue("a");
+    const issued = now;
+    world.status = { ...world.status, usage, revoke: 500 };
+    while ((await meter.stored()).includes("secret-1")) {
+      const due = await meter.due();
+      expect(due).not.toBeNull();
+      now = due!;
+      await meter.alarm();
+    }
+    expect(now - issued).toBeLessThan(10 * MINUTE);
+  });
 });
 
 describe("a computer whose session is over", () => {
