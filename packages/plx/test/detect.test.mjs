@@ -1,7 +1,8 @@
 // @ts-check
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -71,8 +72,8 @@ test("macOS' and Linux's details list each plxd with what it says, the running o
     put("Applications/Parallax (Nightly).app/Contents/Resources/plxd", "echo 'plxd 2612.13116.14406-nightly'");
     put(".local/bin/plxd", "echo broken >&2; exit 1");
     put(".local/share/parallax/app/plxd", "echo 'plxd 2612.12806.12350-nightly'");
-    // No process has this pid, so `ps`, stubbed, names what runs.
-    put("bin/ps", `echo "$HOME/a mount/plxd"`);
+    // No process has this pid, so `ps`, stubbed, names what runs and whose it is.
+    put("bin/ps", `case "$*" in *uid=*) echo "  $(id -u)" ;; *) echo "$HOME/a mount/plxd" ;; esac`);
     put("a mount/plxd", "echo 'plxd 2612.13116.14406'");
     mkdirSync(path.join(home, ".parallax"));
     writeFileSync(path.join(home, ".parallax", "plxd.lock"), "99999999");
@@ -88,6 +89,68 @@ test("macOS' and Linux's details list each plxd with what it says, the running o
       `plxd=${home}/Applications/Parallax (Nightly).app/Contents/Resources/plxd|plxd 2612.13116.14406-nightly`,
     ]);
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("macOS' and Linux's details count only this user's plxd", { skip: process.platform === "win32" }, () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "plx-details-")));
+  const running = path.join(home, "a mount", "plxd");
+  const put = (/** @type {string} */ file, /** @type {string} */ body) => writeFileSync(path.join(home, file), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  /** The running plxd's line, if it has one, and whether it was started. */
+  const listed = (/** @type {number} */ pid, /** @type {string} */ owner) => {
+    // What `ps` says for the owner, and for anything else, the running plxd's path.
+    put("bin/ps", `case "$*" in *uid=*) ${owner} ;; *) echo "${running}" ;; esac`);
+    writeFileSync(path.join(home, ".parallax", "plxd.lock"), String(pid));
+    rmSync(path.join(home, "started"), { force: true });
+    const { status, stdout, stderr } = spawnSync("/bin/sh", ["-s"], { input: POSIX_DETAILS, encoding: "utf8", env: { HOME: home, PATH: `${home}/bin:/usr/bin:/bin:/usr/sbin:/sbin` } });
+    assert.equal(status, 0, stderr);
+    return { line: stdout.split("\n").find((line) => line.startsWith(`plxd=${running}|`)), started: existsSync(path.join(home, "started")) };
+  };
+  const busybox = `echo "ps: bad -o argument 'uid'" >&2; exit 1`;
+  try {
+    for (const dir of ["bin", "a mount", ".parallax"]) mkdirSync(path.join(home, dir));
+    put("a mount/plxd", `touch "${home}/started"; echo 'plxd 2612.13116.14406'`);
+    // No process has this pid, so only `ps` can tell.
+    const none = 99999999;
+    const mine = { line: `plxd=${running}|plxd 2612.13116.14406`, started: true };
+    const other = { line: undefined, started: false };
+    assert.deepEqual(listed(none, `echo "  $(id -u)"`), mine);
+    /** @type {[string, string][]} */
+    const cases = [
+      ["another user's", `echo "  $(($(id -u) + 1))"`],
+      ["one whose id ends the same", `echo "  1$(id -u)"`],
+      ["BusyBox's ps", busybox],
+      ["a ps that lists every process", `echo "  PID USER COMMAND"; echo "    1 $(id -u) init"`],
+      ["a ps that says nothing", ":"],
+    ];
+    for (const [name, owner] of cases) assert.deepEqual(listed(none, owner), other, name);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("Linux's /proc tells whose plxd runs, where ps can't", { skip: process.platform !== "linux" }, async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "plx-details-")));
+  const file = path.join(home, "plxd");
+  for (const dir of ["bin", ".parallax"]) mkdirSync(path.join(home, dir));
+  // BusyBox's ps.
+  writeFileSync(path.join(home, "bin", "ps"), `#!/bin/sh\ncase "$*" in *uid=*) exit 1 ;; *) echo "${file}" ;; esac\n`, { mode: 0o755 });
+  // A shell under plxd's name, which waits for its input.
+  copyFileSync(realpathSync("/bin/sh"), file);
+  const child = spawn(file, { stdio: ["pipe", "ignore", "ignore"] });
+  try {
+    await once(child, "spawn");
+    const listed = (/** @type {number | undefined} */ pid) => {
+      writeFileSync(path.join(home, ".parallax", "plxd.lock"), String(pid));
+      const { stdout } = spawnSync("/bin/sh", ["-s"], { input: POSIX_DETAILS, encoding: "utf8", env: { HOME: home, PATH: `${home}/bin:/usr/bin:/bin` } });
+      return stdout.split("\n").some((line) => line.startsWith(`plxd=${file}|`));
+    };
+    assert.ok(listed(child.pid));
+    // The first process is root's.
+    if (process.getuid?.() !== 0) assert.ok(!listed(1));
+  } finally {
+    child.kill();
     rmSync(home, { recursive: true, force: true });
   }
 });

@@ -32,7 +32,9 @@ export const UNAME_COMMAND = "uname -sm 2>&1";
 /**
  * Prints `key=value` lines for {@link parseDetails} on macOS and Linux. Run with `sh -s`. A `plxd`
  * line for each plxd that may have opened this user's database: the one plx and the apps install
- * (0072), the one running, and those the apps bring along. Each says its own version.
+ * (0072), the one running, and those the apps bring along. Each says its own version. plx counts only
+ * this user's plxd: `/proc` tells whose process `plxd.lock` names, or `ps` on macOS, which has none.
+ * BusyBox's `ps` has no `uid`.
  */
 export const POSIX_DETAILS = `echo "arch=$(uname -m)"
 echo "name=$(hostname 2>/dev/null || uname -n)"
@@ -48,7 +50,10 @@ pid=$(cat "\${PLXD_DATA_DIR:-$HOME/.parallax}/plxd.lock" 2>/dev/null)
 running=
 case $pid in
   "" | *[!0-9]*) ;;
-  *) running=$(readlink "/proc/$pid/exe" 2>/dev/null || ps -p "$pid" -o comm= 2>/dev/null) ;;
+  *)
+    if [ -O "/proc/$pid" ] || ps -p "$pid" -o uid= 2>/dev/null | grep -qx " *$(id -u)"; then
+      running=$(readlink "/proc/$pid/exe" 2>/dev/null || ps -p "$pid" -o comm= 2>/dev/null)
+    fi ;;
 esac
 for plxd in "$HOME/.parallax-plxd/plxd" "\${running% (deleted)}" "$HOME/.local/bin/plxd" \\
   "\${XDG_DATA_HOME:-$HOME/.local/share}/parallax/app/plxd" \\
