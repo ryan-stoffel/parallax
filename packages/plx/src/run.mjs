@@ -127,6 +127,8 @@ function exec(file, args, { input, capture }) {
       resolve({ code: 255, stdout });
     });
     child.once("close", (code) => resolve({ code: code ?? 1, stdout }));
+    // It can end before it reads `input`, as ssh does when the connection drops. Its exit code says so.
+    child.stdin?.on("error", () => {});
     if (input !== undefined) child.stdin?.end(input);
   });
 }

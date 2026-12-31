@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import * as connect from "../src/connect.mjs";
 import { attach } from "../src/plxd.mjs";
+import { sshRunner } from "../src/run.mjs";
 
 const FAKE = fileURLToPath(new URL("../fixtures/fake-plxd.mjs", import.meta.url));
 
@@ -781,6 +782,13 @@ test("add signs in here, then installs and links over ssh", { skip: process.plat
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     fake.done();
   }
+});
+
+test("a command that ends without reading its script gives its exit code", { skip: process.platform === "win32" }, async () => {
+  const runner = sshRunner("box.local", {});
+  // More than a pipe holds, so the write is still going when ssh ends.
+  const { code } = await withSsh("exit 255", () => runner.script("sh", "#".repeat(1_000_000), true).finally(runner.close));
+  assert.equal(code, 255);
 });
 
 test("add says what to run there, with the channel it was given, when ssh can't connect", { skip: process.platform === "win32" }, async () => {

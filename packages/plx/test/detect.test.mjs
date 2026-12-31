@@ -1,7 +1,7 @@
 // @ts-check
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -86,7 +86,8 @@ test("macOS' and Linux's details list each plxd with what it says, the running o
 });
 
 test("Windows' details list each plxd with what it says", { skip: process.platform !== "win32", timeout: 180_000 }, () => {
-  const home = mkdtempSync(path.join(tmpdir(), "plx-details-"));
+  // The temp folder can be a short name, `RUNNER~1`, which PowerShell lists by its full one.
+  const home = realpathSync.native(mkdtempSync(path.join(tmpdir(), "plx-details-")));
   const installed = path.join(home, ".parallax-plxd");
   const app = path.join(home, "Local", "Programs", "Parallax (Nightly)", "resources");
   try {
