@@ -55,6 +55,11 @@ test("the newest plxd counts, an unknown one before any, and Parallax (Dev)'s no
     assert.deepEqual(plxd("plxd=/a/plxd|plxd 2612.13116.14406-nightly", `plxd=/odd|dir/plxd|${said}`), { path: "/odd|dir/plxd" }, said);
 });
 
+test("control characters in a plxd's path and version are dropped", () => {
+  const { plxd } = parseDetails("linux", "arch=x86_64\nname=box\nplxd=/home/\x1b[2J\x9b1mryan\x07/\x7fplxd|plxd 2612.\x1b13116.14406\n");
+  assert.deepEqual(plxd, { path: "/home/[2J1mryan/plxd", version: "2612.13116.14406" });
+});
+
 test("macOS' and Linux's details list each plxd with what it says, the running one included", { skip: process.platform === "win32" }, () => {
   const home = mkdtempSync(path.join(tmpdir(), "plx-details-"));
   const put = (/** @type {string} */ file, /** @type {string} */ body) => {
@@ -65,6 +70,7 @@ test("macOS' and Linux's details list each plxd with what it says, the running o
     put(".parallax-plxd/plxd", `[ "$1" = --version ] && echo "plxd 2611.13022.10249"`);
     put("Applications/Parallax (Nightly).app/Contents/Resources/plxd", "echo 'plxd 2612.13116.14406-nightly'");
     put(".local/bin/plxd", "echo broken >&2; exit 1");
+    put(".local/share/parallax/app/plxd", "echo 'plxd 2612.12806.12350-nightly'");
     // No process has this pid, so `ps`, stubbed, names what runs.
     put("bin/ps", `echo "$HOME/a mount/plxd"`);
     put("a mount/plxd", "echo 'plxd 2612.13116.14406'");
@@ -78,6 +84,7 @@ test("macOS' and Linux's details list each plxd with what it says, the running o
       `plxd=${home}/.parallax-plxd/plxd|plxd 2611.13022.10249`,
       `plxd=${home}/a mount/plxd|plxd 2612.13116.14406`,
       `plxd=${home}/.local/bin/plxd|`,
+      `plxd=${home}/.local/share/parallax/app/plxd|plxd 2612.12806.12350-nightly`,
       `plxd=${home}/Applications/Parallax (Nightly).app/Contents/Resources/plxd|plxd 2612.13116.14406-nightly`,
     ]);
   } finally {
@@ -85,21 +92,32 @@ test("macOS' and Linux's details list each plxd with what it says, the running o
   }
 });
 
-test("Windows' details list each plxd with what it says", { skip: process.platform !== "win32", timeout: 180_000 }, () => {
+test("Windows' details list each plxd with what it says, the running one included", { skip: process.platform !== "win32", timeout: 180_000 }, () => {
   // The temp folder can be a short name, `RUNNER~1`, which PowerShell lists by its full one.
   const home = realpathSync.native(mkdtempSync(path.join(tmpdir(), "plx-details-")));
   const installed = path.join(home, ".parallax-plxd");
   const app = path.join(home, "Local", "Programs", "Parallax (Nightly)", "resources");
+  const elsewhere = path.join(home, "elsewhere");
   try {
-    for (const dir of [installed, app]) mkdirSync(dir, { recursive: true });
-    const build = (/** @type {string} */ dir, /** @type {string} */ said) =>
-      `Add-Type -OutputType ConsoleApplication -OutputAssembly '${path.join(dir, "plxd.exe")}' -TypeDefinition 'class P { static void Main() { System.Console.WriteLine("${said}"); } }'`;
-    const input = [build(installed, "plxd 2611.13022.10249"), build(app, "plxd 2612.13116.14406-nightly"), WINDOWS_DETAILS].join("\n");
+    for (const dir of [installed, app, elsewhere]) mkdirSync(dir, { recursive: true });
+    // Each has its own class, since one PowerShell can't load two of a name.
+    const build = (/** @type {string} */ dir, /** @type {string} */ name, /** @type {string} */ said) =>
+      `Add-Type -OutputType ConsoleApplication -OutputAssembly '${path.join(dir, "plxd.exe")}' -TypeDefinition 'class ${name} { static void Main(string[] args) { if (args[0] == "serve") System.Threading.Thread.Sleep(60000); System.Console.WriteLine("${said}"); } }'`;
+    const input = [
+      build(installed, "Installed", "plxd 2611.13022.10249"),
+      build(app, "App", "plxd 2612.13116.14406-nightly"),
+      build(elsewhere, "Running", "plxd 2612.13120.12557-nightly"),
+      `$serve = Start-Process -FilePath '${path.join(elsewhere, "plxd.exe")}' -ArgumentList serve -WindowStyle Hidden -PassThru`,
+      WINDOWS_DETAILS,
+      "Stop-Process -Id $serve.Id -Force",
+      "$serve.WaitForExit()",
+    ].join("\n");
     const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: path.join(home, "Local") };
     const { status, stdout, stderr } = spawnSync("powershell.exe", POWERSHELL_ARGS, { input, encoding: "utf8", env });
     assert.equal(status, 0, stderr);
-    assert.deepEqual(parseDetails("windows", stdout).plxd, { path: path.join(app, "plxd.exe"), version: "2612.13116.14406-nightly" }, stdout);
+    assert.deepEqual(parseDetails("windows", stdout).plxd, { path: path.join(elsewhere, "plxd.exe"), version: "2612.13120.12557-nightly" }, stdout);
     assert.match(stdout, /^plxd=.*\\\.parallax-plxd\\plxd\.exe\|plxd 2611\.13022\.10249\r?$/m);
+    assert.match(stdout, /^plxd=.*\\Parallax \(Nightly\)\\resources\\plxd\.exe\|plxd 2612\.13116\.14406-nightly\r?$/m);
   } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

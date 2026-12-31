@@ -66,7 +66,8 @@ done
  * Prints `key=value` lines for {@link parseDetails} on Windows. Run with PowerShell. The version
  * comes from the registry, not CIM, which refuses a user who isn't an administrator over ssh
  * (PLX-1178). Windows 11 still names itself Windows 10 there, so its build number decides. A `plxd`
- * line for the plxd plx and the apps install, and each app's own, as {@link POSIX_DETAILS} prints.
+ * line for each plxd, as {@link POSIX_DETAILS} prints. For the one running, that's every running
+ * `plxd.exe` whose path this user can read, since the pid in `plxd.lock` can't be while it's held (0023).
  */
 export const WINDOWS_DETAILS = `$ProgressPreference = 'SilentlyContinue'
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
@@ -79,7 +80,8 @@ if ($os) {
 }
 $plxds = @(Join-Path $env:USERPROFILE '.parallax-plxd\\plxd.exe')
 $plxds += @(Get-ChildItem -Path "$env:LOCALAPPDATA\\Programs\\*\\resources\\plxd.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-foreach ($plxd in $plxds) {
+$plxds += @(Get-Process -Name plxd -ErrorAction SilentlyContinue | ForEach-Object { $_.Path } | Where-Object { $_ })
+foreach ($plxd in $plxds | Select-Object -Unique) {
   if (Test-Path -LiteralPath $plxd) {
     $said = try { & $plxd --version 2>$null } catch { '' }
     "plxd=$plxd|$said"
@@ -144,15 +146,16 @@ export function parseDetails(os, output) {
 /**
  * The newest plxd in the details' `plxd=<path>|<what --version printed>` lines. One that names no
  * release wins over the rest, since it may be the newest. Parallax (Dev)'s isn't counted: it keeps
- * its own data (0103).
+ * its own data (0103). What the computer says is printed, so control characters are dropped.
  * @param {string} output
  * @returns {Found | undefined}
  */
 function newestPlxd(output) {
   /** @type {{ path: string, version: string } | undefined} */
   let newest;
-  for (const [, path = "", said = ""] of output.matchAll(/^plxd=(.*)\|(.*?)\r?$/gm)) {
-    const version = said.trim().replace(/^plxd /, "");
+  for (const [, found = "", said = ""] of output.matchAll(/^plxd=(.*)\|(.*?)\r?$/gm)) {
+    const path = found.replace(/\p{Cc}/gu, "");
+    const version = said.replace(/\p{Cc}/gu, "").trim().replace(/^plxd /, "");
     if (version.endsWith("-dev")) continue;
     if (!isReleaseVersion(version)) return { path };
     if (!newest || compareVersions(version, newest.version) > 0) newest = { path, version };
