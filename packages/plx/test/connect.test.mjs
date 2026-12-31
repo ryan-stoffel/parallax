@@ -484,7 +484,6 @@ test("status --json prints the documented fields, and a failure leaves stdout em
       roundTripMs: null,
       diagnostics: "Result: failed",
     },
-    attempts: [],
   });
 
   const off = fakes({});
@@ -504,7 +503,6 @@ test("status --json prints the documented fields, and a failure leaves stdout em
       roundTripMs: null,
       diagnostics: "Result: failed",
     },
-    attempts: [],
   });
 
   fake.deps.plxd = () => Promise.reject(new Error("Couldn't start plxd: not found"));

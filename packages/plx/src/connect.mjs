@@ -528,14 +528,13 @@ async function readStatus(plxd, deps) {
     /** @type {string | null} */
     waitingDevice: access.pending?.name ?? null,
     check: await readCheck(plxd),
-    attempts: deps.attempts().map(({ routes: _, ...attempt }) => attempt),
   };
 }
 
 /**
  * `plx connect status`: the account, host id, relay state, routes, whether a real stream through
- * the relay reaches this computer, and how the last try at each other computer went. With `json`, stdout gets only that object, and a failure
- * goes to stderr.
+ * the relay reaches this computer, and how the last try at each other computer went. With `json`,
+ * stdout gets only `readStatus`'s object, and a failure goes to stderr.
  * @param {Deps} deps
  * @param {boolean} [json]
  */

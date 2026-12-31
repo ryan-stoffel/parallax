@@ -90,16 +90,6 @@ Each `plx connect status` that gets as far as the stream spends one of this comp
 | `check.fix` | string or null | What to do about it, for people. |
 | `check.roundTripMs` | number or null | How long the stream took, when it passed. |
 | `check.diagnostics` | string or null | The result as text for a bug report. It holds no token, ticket, session, or user id. |
-| `attempts` | object array | The last try this computer made at each other one, the newest first. |
-| `attempts[].computer` | string | The other computer's host id, or its certificate's fingerprint if it was paired on the network. |
-| `attempts[].name` | string or null | The name the app shows for it. |
-| `attempts[].trace` | string | The try's id, for `plx connect trace`. |
-| `attempts[].at` | string | When it started, in ISO 8601. |
-| `attempts[].does` | string | `connect`, or `signIn` for signing in there, which comes before a first connection or after a refused one. |
-| `attempts[].ok` | boolean | Whether it got through. |
-| `attempts[].stage`, `attempts[].reason` | string or null | Where it stopped and why, as [troubleshooting](../../docs/connect/troubleshooting.md#a-failed-try) lists them. Null when it got through. |
-| `attempts[].over` | string or null | The route that won: `relay`, `lan`, `tailnet`, or `local`. |
-| `attempts[].ms` | number | How long it took. |
 
 ## Doctor
 

@@ -42,9 +42,10 @@ async function traced(id, dir) {
   }
 }
 
-test("the last try at each computer is its log's last whole line, in the older part when that's all there is", () => {
+test("the last try at each computer is the one that started last, in the older part when that's all there is", () => {
   const dir = dataDir({
-    "logs/connect/mini-id.log": [line(FIRST, 1, offline), line(SECOND, 5, { ok: true, over: "relay" }), '{"at":"2026-'],
+    // The first was still trying a route when the second got through, so it's written after it.
+    "logs/connect/mini-id.log": [line(SECOND, 5, { ok: true, over: "relay" }), line(FIRST, 1, offline), '{"at":"2026-'],
     "logs/connect/studio-id.log.1": [line(FIRST, 9, { name: "stu\u001b[2Jdio\u202e", ...offline, reason: "someday" })],
     "logs/connect/notes.txt": ["not a log"],
   });
@@ -61,10 +62,29 @@ test("the last try at each computer is its log's last whole line, in the older p
   rmSync(dir, { recursive: true });
 });
 
+test("a try the app gave up on after plxd connected is no success, and a name can't make it one's stop", async () => {
+  const through = { ok: true, over: "relay" };
+  const dir = dataDir({
+    "logs/connect/mini-id.log": [line(FIRST, 1, through)],
+    "logs/connect/studio-id.log": [line(SECOND, 2, { ...through, name: "studio" })],
+    "desktop/logs/connection.log": [
+      `t client_attempt host=mini trace=${FIRST} stage=session reason=incompatible`,
+      `t client_attempt host="\\" trace=${SECOND} stage=session reason=timeout" exit=4`,
+    ],
+  });
+  const why = "stopped at the session: the app and the other computer are on different versions";
+  const [, , studio, mini] = attemptLines(lastAttempts(dir));
+  assert.ok(mini?.endsWith(why), mini);
+  assert.ok(studio?.endsWith("connected over relay in 80 ms"), studio);
+  const { out } = await traced(FIRST, dir);
+  assert.equal(out.split("\n")[0], `Connection to mini at 2026-12-31T07:32:01.123Z: ${why}`);
+  rmSync(dir, { recursive: true });
+});
+
 test("trace shows a try's stages by route, then the app's and plxd's lines for it, and no other's", async () => {
   const dir = dataDir({
     "logs/connect/mini-id.log": [line(SECOND, 1, offline), line(FIRST, 2, { ...offline, routes })],
-    "desktop/logs/attempts.log": [`t client_attempt host=mini trace=${FIRST} stage=stream`, `t client_attempt host=mini trace=${SECOND}`],
+    "desktop/logs/connection.log": [`t client_attempt host=mini trace=${FIRST} stage=stream`, `t client_attempt host=mini trace=${SECOND}`],
     "logs/plxd.log": [...Array(300).keys()].map((n) => `t WARN remote{id=${n} trace=${FIRST}}: refused`),
   });
   const { code, out } = await traced(FIRST, dir);

@@ -4,8 +4,8 @@
 // reads files, so it works while plxd is stopped.
 //
 // plxd appends a JSON line for each try to `logs/connect/<computer>.log` (`daemon/src/attempt.rs`),
-// the app logs failed ones in `desktop/logs/attempts.log` and the rest in `connection.log` beside
-// it, and a plxd that's connected to names the other computer's try in `logs/plxd.log`.
+// the app names them in `desktop/logs/connection.log`, and a plxd that's connected to names the other
+// computer's try in `logs/plxd.log`.
 
 import { createReadStream, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -49,9 +49,8 @@ export const PART_NAMES = {
 };
 
 const REASONS = {
-  signedOut: "the app isn't signed in",
+  noToken: "the app gave no sign-in",
   refused: "the relay didn't take the sign-in",
-  clock: "this computer's clock is off",
   rateLimited: "too many requests",
   dailyLimit: "the other computer used today's data through the relay",
   busy: "the other computer has too many connections open",
@@ -63,7 +62,7 @@ const REASONS = {
   wrongKey: "another key answered",
   notApproved: "the other computer hasn't let this one in",
   removed: "the other computer removed this one",
-  incompatible: "the other computer's plxd speaks another version",
+  incompatible: "the app and the other computer are on different versions",
   failed: "it failed",
 };
 
@@ -142,23 +141,43 @@ function logs(dataDir) {
   return [...computers].map((computer) => ({ computer, files: [`${computer}.log.1`, `${computer}.log`].map((name) => path.join(dir, name)) }));
 }
 
+/** The app's log, the oldest part first. @param {string} dataDir */
+const appLog = (dataDir) => ["connection.log.2", "connection.log.1", "connection.log"].map((name) => path.join(dataDir, "desktop", "logs", name));
+
+/**
+ * Reads tries as the app saw them. plxd's part ends once it's through to the other computer, so a try
+ * the app then gave up on, such as for its version, is one that worked in plxd's log.
+ * @param {string} dataDir
+ * @returns {(attempt: Attempt) => Attempt}
+ */
+function asTheAppSaw(dataDir) {
+  /** @type {Map<string, { stage: string, reason: string }>} */
+  const stops = new Map();
+  for (const line of appLog(dataDir).flatMap(linesOf)) {
+    // Text in quotes can be another computer's name, so it's left out.
+    const said = line.replace(/"(?:[^"\\]|\\.)*"/g, "");
+    const [, id, stage, reason] = / client_attempt .*\btrace=(\w+) stage=(\w+) reason=(\w+)/.exec(said) ?? [];
+    if (id && stage && reason) stops.set(id, { stage, reason });
+  }
+  return (attempt) => {
+    const stop = attempt.ok ? stops.get(attempt.trace) : undefined;
+    return stop ? { ...attempt, ...stop, ok: false } : attempt;
+  };
+}
+
 /**
  * The last try at each computer, the newest first.
  * @param {string} dataDir
  * @returns {Attempt[]}
  */
 export function lastAttempts(dataDir) {
+  // By when each started, as a slow one is written after one that started later.
+  const newest = (/** @type {Attempt} */ a, /** @type {Attempt} */ b) => b.at.localeCompare(a.at);
   const last = logs(dataDir).flatMap(({ computer, files }) => {
-    for (const file of [...files].reverse()) {
-      const lines = linesOf(file);
-      for (let n = lines.length - 1; n >= 0; n--) {
-        const attempt = parse(computer, lines[n] ?? "");
-        if (attempt) return [attempt];
-      }
-    }
-    return [];
+    const tries = files.flatMap(linesOf).flatMap((line) => parse(computer, line) ?? []);
+    return tries.sort(newest).slice(0, 1);
   });
-  return last.sort((a, b) => b.at.localeCompare(a.at));
+  return last.sort(newest).map(asTheAppSaw(dataDir));
 }
 
 /** What the user calls the computer, or the start of its id. @param {Attempt} attempt */
@@ -220,10 +239,12 @@ async function linesNaming(file, id) {
 export async function trace(id, dataDir) {
   /** @type {string[]} */
   const out = [];
+  const seen = asTheAppSaw(dataDir);
   for (const { computer, files } of logs(dataDir))
     for (const line of files.flatMap(linesOf)) {
-      const attempt = line.includes(id) ? parse(computer, line) : undefined;
-      if (attempt?.trace !== id) continue;
+      const logged = line.includes(id) ? parse(computer, line) : undefined;
+      if (logged?.trace !== id) continue;
+      const attempt = seen(logged);
       out.push(`${attempt.does === "signIn" ? "Sign-in" : "Connection"} to ${nameOf(attempt)} at ${attempt.at}: ${outcome(attempt)}`);
       for (const route of attempt.routes) {
         out.push(`  Route: ${called(ROUTES, route.route)}`);
@@ -231,10 +252,8 @@ export async function trace(id, dataDir) {
         if (route.stage) out.push(`              ${stoppedAt(route)}`);
       }
     }
-  const app = path.join(dataDir, "desktop", "logs");
-  const rotated = (/** @type {string} */ name) => [`${name}.2`, `${name}.1`, name].map((each) => path.join(app, each));
   const others = [
-    { from: "The app", files: [...rotated("attempts.log"), ...rotated("connection.log")] },
+    { from: "The app", files: appLog(dataDir) },
     { from: "plxd", files: [path.join(dataDir, "logs", "plxd.log")] },
   ];
   for (const { from, files } of others) {
