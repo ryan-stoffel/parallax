@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.AHTFMWS3.js"></script>
+    <script type="module" src="/assets/docs.XOHF7LWF.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -125,7 +125,7 @@ plx connect <span class="t-k">--channel</span> nightly</code></pre></div>
 <p>Without <code>--channel</code>, a computer that already has <code>plxd</code> or the Parallax app stays on its channel. A new computer gets the newest stable release, or the newest nightly when there's no stable one, or that one is too old for the relay.</p>
 <p>On a new computer, give the channel your other computers run. The commands in this documentation use <code>nightly</code>.</p>
 <p>A release comes out before the builds for every system are ready. <code>plx connect</code> then takes the newest release that has the build for that computer.</p>
-<p><code>plx connect</code> never puts an older <code>plxd</code> over a newer one, whatever channel you give. It says it kept the newer one, sets that one up as a <a href="/docs/computers/keep-running">login service</a> if it wasn't, and connects the computer with it.</p>
+<p><code>plx connect</code> never puts an older <code>plxd</code> over a newer one, whatever channel you give. It says it kept the newer one, sets that one up as a <a href="/docs/computers/keep-running">login service</a> if it wasn't, and connects the computer with it. Setting up the login service restarts <code>plxd</code>, so while agents are working there, <code>plx</code> leaves that for later and tells you what to run. If only the Parallax app has the newer one, <code>plx</code> installs that version, which restarts <code>plxd</code> either way.</p>
 <p>The other <code>connect</code> commands, <code>approve</code>, <code>status</code>, <code>trace</code>, <code>unlink</code> and <code>remove</code>, install nothing.</p>
 <h3 id="go-back-to-an-older-release"><a class="self" href="#go-back-to-an-older-release">Go back to an older release</a></h3>
 <p>Add <code>--allow-older</code>:</p>
