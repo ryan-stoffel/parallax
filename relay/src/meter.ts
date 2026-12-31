@@ -43,6 +43,10 @@ export const MAX_LIVE = 6;
  *  sessions that stay on the route, since the credential that one had before still counts for a while. */
 export const MAX_HELD = 2 * MAX_LIVE;
 
+/** How much longer a credential must work for the next session to get it, once its own is over. plxd
+ *  leaves the route a minute before the end, and a route of under 5 minutes makes it wait for the next. */
+export const REUSE = 8 * MINUTE;
+
 /** How many credentials to revoke at once. A Worker's seventh open request waits for one of the others,
  *  and its time to answer runs meanwhile. */
 const REVOKES = 6;
@@ -53,8 +57,20 @@ type Reading = { at: number; days: Record<string, number>; over: string[] };
 
 /** A credential that Cloudflare takes until `ends`, for the session on host `host`'s stream
  *  `stream`. Revoking it moves `ends` to that time. It holds its part of the month `until` [`TAIL`]
- *  after its own end, which nothing moves, since a revoke that Cloudflare confirms may stop nothing. */
-type Held = { username: string; account: string; host: string; stream: string; ends: number; until: number };
+ *  after its own end, which nothing moves, since a revoke that Cloudflare confirms may stop nothing.
+ *  It has its `password` only while the computer's next session may get it, which is [`reusable`]. */
+type Held = {
+  username: string;
+  password?: string;
+  account: string;
+  host: string;
+  stream: string;
+  ends: number;
+  until: number;
+};
+
+const reusable = (held: Held): held is Held & { password: string } =>
+  held.password !== undefined && held.ends - Date.now() >= REUSE;
 
 /** The UTC day of a time, as `2026-12-31`. */
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -86,18 +102,33 @@ export class TurnMeter extends DurableObject<Env> {
    * `others`. Or why there is none: `unavailable` without a recent reading, `daily_limit` once the
    * account used its day, `monthly_limit` when the month has no room for one more, and `rate_limited`
    * when the account has [`MAX_LIVE`] or [`MAX_HELD`]. Answers within the 6 s that plxd waits.
+   *
+   * A session on a computer whose last one is over gets that one's credential while it can, so that
+   * connections that drop often don't use up the account's share (PLX-2036).
    */
   async issue(account: string, host: string, stream: string, others: string[]): Promise<TurnCredential | { error: string }> {
     // A session asks again only once it left its last route, and a closed one is on none.
-    await this.revoke(this.working().filter((held) => held.host === host && !others.includes(held.stream)));
+    const free = this.working().filter((held) => held.host === host && !others.includes(held.stream));
+    const again = free.filter(reusable).filter((held) => held.account === account);
+    const over = this.revoke(free.filter((held) => !again.some(({ username }) => username === held.username)));
+    const next = this.closed(account) ? undefined : again.at(-1);
+    if (next) {
+      // Nothing is awaited since `free`, so no other session gets it too.
+      this.save(this.held().map((held) => (held.username === next.username ? { ...held, stream } : held)));
+      this.ctx.waitUntil(over);
+      const ttl = Math.floor((next.ends - Date.now()) / 1000);
+      return { username: next.username, credential: next.password, ttl };
+    }
+    await over;
     const error = this.refusal(account);
     if (error) return { error };
     this.asking.push(account);
     try {
       const credential = await turnCredential(this.env, account);
       if (!credential) return { error: "failed" };
-      const ends = Date.now() + credential.ttl * 1000;
-      this.save([...this.held(), { username: credential.username, account, host, stream, ends, until: ends + TAIL }]);
+      const { username, credential: password, ttl } = credential;
+      const ends = Date.now() + ttl * 1000;
+      this.save([...this.held(), { username, password, account, host, stream, ends, until: ends + TAIL }]);
       await this.watch();
       return credential;
     } finally {
@@ -105,11 +136,18 @@ export class TurnMeter extends DurableObject<Env> {
     }
   }
 
-  private refusal(account: string): string | null {
+  /** Why the account gets no credential at all, not even one that already counts. */
+  private closed(account: string): string | null {
     const reading = this.recent();
     if (!reading) return "unavailable";
-    if (this.over(reading).includes(account)) return "daily_limit";
-    if (this.held().length + this.asking.length >= this.room(reading)) return "monthly_limit";
+    return this.over(reading).includes(account) ? "daily_limit" : null;
+  }
+
+  /** Why it gets no new one. */
+  private refusal(account: string): string | null {
+    const closed = this.closed(account);
+    if (closed) return closed;
+    if (this.held().length + this.asking.length >= this.room(this.recent()!)) return "monthly_limit";
     const asking = this.asking.filter((other) => other === account).length;
     const own = (credentials: Held[]) => credentials.filter((held) => held.account === account).length + asking;
     return own(this.working()) >= MAX_LIVE || own(this.held()) >= MAX_HELD ? "rate_limited" : null;
@@ -186,6 +224,9 @@ export class TurnMeter extends DurableObject<Env> {
    *  next check tries again if there's still no room for it. */
   private async revoke(credentials: Held[]): Promise<number> {
     if (!credentials.length) return 0;
+    // Before anything is awaited, so that no session gets one that is about to stop.
+    const stopping = new Set(credentials.map(({ username }) => username));
+    this.save(this.held().map((held) => (stopping.has(held.username) ? { ...held, password: undefined } : held)));
     const ended = new Set<string>();
     const end = async ({ username }: Held) => void ((await revokeTurn(this.env, username)) && ended.add(username));
     for (let at = 0; at < credentials.length; at += REVOKES)
@@ -233,7 +274,9 @@ export class TurnMeter extends DurableObject<Env> {
     return this.held().filter(({ ends }) => ends > Date.now());
   }
 
+  /** Without the passwords that no session may get any more. [`check`] saves too, so one is gone about
+   *  a minute after that. */
   private save(held: Held[]) {
-    this.ctx.storage.kv.put("held", held);
+    this.ctx.storage.kv.put("held", held.map((one) => (reusable(one) ? one : { ...one, password: undefined })));
   }
 }

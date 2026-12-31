@@ -1,4 +1,4 @@
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { vi } from "vitest";
 
 import type { TurnMeter } from "../src/meter";
@@ -94,20 +94,27 @@ export function metering(stub: DurableObjectStub<TurnMeter>, vars: Record<string
       const held = instance as unknown as { env: object };
       held.env = { ...held.env, ...changed };
     });
-  const ready = deploy({ ...TURN_SECRETS, ...vars }).then(() =>
-    runInDurableObject(stub, (_: TurnMeter, state) => state.storage.deleteAll()),
-  );
+  const start = () => deploy({ ...TURN_SECRETS, ...vars });
+  const ready = start().then(() => runInDurableObject(stub, (_: TurnMeter, state) => state.storage.deleteAll()));
   return {
     deploy,
+    /** Unloads the meter, as Cloudflare does with one that is idle for 10 s, and starts it again. Fails
+     *  while something keeps it in memory, such as a timer. */
+    unload: async () => {
+      await evictDurableObject(stub);
+      await start();
+    },
+    /** All it has in storage, as text. */
+    stored: () => runInDurableObject(stub, (_: TurnMeter, state) => JSON.stringify([...state.storage.kv.list()])),
     /** What the Worker's schedule asks for every minute. */
     check: async () => {
       await ready;
       await stub.check();
     },
-    /** A credential for `account`, for `stream` of its one host, which has the streams `others`. */
-    issue: async (account: string, stream: string = crypto.randomUUID(), others?: string[]) => {
+    /** A credential for `account`, for `stream` of its `host`, which has the streams `others`. */
+    issue: async (account: string, stream: string = crypto.randomUUID(), others?: string[], host = `host of ${account}`) => {
       await ready;
-      return stub.issue(account, `host of ${account}`, stream, others ?? [...(await live(stub))]);
+      return stub.issue(account, host, stream, others ?? [...(await live(stub))]);
     },
     live: () => live(stub),
     /** When the meter's own alarm is due, if it set one. */
