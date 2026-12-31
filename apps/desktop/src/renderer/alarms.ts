@@ -293,9 +293,7 @@ export function useConnectionAlarms(hosts: Host[]) {
         key: `connection/${hostId}`,
         tone: "error",
         title: t("Lost connection to {{name}}", { name }),
-        body: offline.has(hostId)
-          ? t("{{name}} is offline or asleep.", { name })
-          : t("Reconnecting…"),
+        body: offline.has(hostId) ? notReachable(name) : t("Reconnecting…"),
       }) as const;
     const stopDevices = window.parallax.onDevices((devices) => {
       for (const { id, offline: gone } of devices) {
@@ -401,6 +399,16 @@ export function useHostUpdateAlarms(hosts: Host[]) {
     [],
   );
 }
+
+/**
+ * Why a computer that isn't reachable might not be. From here, one that's asleep, offline, signed
+ * out, or has Parallax Connect off all look the same, so its card and its toast name them all.
+ */
+export const notReachable = (name: string) =>
+  t(
+    "{{name}} may be asleep or offline, or Parallax Connect is off there. It reconnects by itself.",
+    { name },
+  );
 
 /**
  * What each notice says, for people: what's wrong, and what still works (PLX-1351). Each is read

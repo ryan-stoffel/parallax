@@ -167,10 +167,10 @@ Settings > Computers and Settings > Parallax Connect list what stops this comput
 | `Sign in to connect your computers` | Sign in. Your browser asks you to choose Allow twice, once for your account and once for this computer. |
 | `Your sign-in expired` | Choose Sign in again. Your computers reconnect by themselves. |
 | `Your account is full` | An account holds 10 computers. Choose one to remove. |
-| `Parallax Connect is off on <computer>` | Choose Turn on. Until then you can use your other computers from here, but they can't reach this one, and their status reads `Connected one way`. |
+| `Parallax Connect is off on <computer>` | Choose Turn on. Until then you can use your other computers from here, and their status reads `You can use it from here`. They and your phone can't reach this one from other networks. Ones already signed in still can on the same network. |
 | `<computer> can't get to Parallax Connect` | Choose Try again, and check this computer's network. |
-| `macOS is keeping Parallax off your local network` with Fix now | Parallax's service isn't the one running yet, because agents are still working. It fixes itself once they finish. Fix now restarts the service and stops them. |
-| `macOS is keeping Parallax off your local network` with Open System Settings | Turn on Parallax under Privacy & Security > Local Network. Until then, computers in the same room connect through Parallax Connect, which is slower. |
+| `macOS is keeping Parallax off your local network` with Fix now | Parallax's background service isn't the one running. Fix now moves Parallax to it, which stops the agents running on this computer. The service keeps running after you quit Parallax. |
+| `macOS is keeping Parallax off your local network` with Open System Settings | In System Settings, go to Privacy & Security > Local Network and turn on `plxd`, which is Parallax's background service. Until then, computers in the same room connect through Parallax Connect, which is slower. |
 
 Parallax shows the local network rows only when a computer on this network and this network's router both refused at once. Anything less certain shows nothing.
 
@@ -192,8 +192,8 @@ If a new device still has to wait for an Allow after that, check Require approva
 | Message | What to do |
 | --- | --- |
 | `Needs its setup code` | Type the code from its terminal, or from Show setup code in its Settings > Connections. On that computer, `npx plx-cli connect approve` shows a new one. |
-| `Offline or asleep` | Wake that computer, or open Parallax on it. It reconnects by itself. Try again checks now. |
-| `Connected one way` | You can use that computer from here, but it can't reach this one. The fix is in the list above the computers. |
+| `Not reachable` | That computer may be asleep or offline, or Parallax Connect is off there. Wake it, or open Parallax on it and check that it's signed in with Parallax Connect on. It reconnects by itself. Try again checks now. |
+| `You can use it from here` | You can use that computer from here. It can reach this one only on the same network. The fix is in the list above the computers. |
 | `<computer> needs an update to work with this version of Parallax.` | Choose Update. |
 | `Allow it if it shows <code>` | Compare with that computer's screen. Allow only if they match. Another code, or none, means something else is answering. |
 | `Confirm it there · <code>` | Press Enter in that computer's terminal, or Allow in its Parallax. |

@@ -2161,7 +2161,10 @@ let accessRequests: AccessPrompt[] = accountsShown
     : familyShown && location.hash.includes("silent")
       ? // A device that would have joined by itself, had mac-mini answered.
         [{ id: "req-2", name: "iPad", code: "664371", host: "macbook", silent: ["mac-mini"] }]
-      : [];
+      : familyShown && location.hash.includes("allowask")
+        ? // With `approval`, this computer asks because Require approval is on.
+          [{ id: "req-3", name: "iPad", code: "664371", host: "macbook" }]
+        : [];
 const accessListeners = new Set<(requests: AccessPrompt[]) => void>();
 const setupApprovedListeners = new Set<(name: string) => void>();
 const localNetworkListeners = new Set<(state: LocalNetwork) => void>();
@@ -3214,12 +3217,13 @@ export const previewState = {
 };
 
 // `#family`: Require approval for new devices (PLX-1798), each computer's own. `approval` turns it
-// on for this computer alone, as an update does for one with a read-only device.
+// on for this computer alone, as an update does for one with a read-only device, and `mixed` for
+// another computer alone.
 if (familyShown) {
   const base = mockBridge.request.bind(mockBridge);
   const approval: Record<string, boolean> = {
     [LOCAL]: location.hash.includes("approval"),
-    "account:studio": false,
+    "account:studio": location.hash.includes("mixed"),
     "account:mac-mini": false,
   };
   if (approval[LOCAL])

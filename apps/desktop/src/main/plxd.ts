@@ -105,6 +105,34 @@ export function serviceStep(
 }
 
 /**
+ * Whether `keepServing` has a login service to keep, from `plxd service status`'s output
+ * (undefined where there's no service): one that's installed, or one to install because Connect is
+ * on or the user chose Fix now (`now`).
+ */
+export const keepsService = (
+  status: string | undefined,
+  connectOn: boolean,
+  now: boolean,
+): status is string =>
+  status !== undefined && (connectOn || now || /^installed: true$/m.test(status));
+
+/**
+ * Fix now (PLX-1974): waits for a `keep` that's under way (`busy`), runs one more that may end
+ * running agents, and says whether plxd is under its service after it (`serving`).
+ */
+export async function serviceNow(c: {
+  busy: () => boolean;
+  keep: () => Promise<void>;
+  serving: () => boolean;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<boolean> {
+  const sleep = c.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  while (c.busy()) await sleep(250);
+  await c.keep();
+  return c.serving();
+}
+
+/**
  * Whether the service in `plxd service status`'s output (`status`) runs `plxd`: its `program:`
  * line, or for a plxd from before PLX-576, which prints none, the service file it names (read with
  * `read`) holding that path.

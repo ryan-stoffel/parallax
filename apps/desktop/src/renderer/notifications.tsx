@@ -324,12 +324,13 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
         </p>
       )}
       {rows && (
-        <ul className="mt-1.5 flex max-h-40 flex-col gap-1 overflow-y-auto pr-1 text-body">
+        <ul className="mt-1.5 flex max-h-56 flex-col gap-1 overflow-y-auto pr-1 text-body">
           {rows.map((row, i) => (
             // By place: two can share a name.
             <li key={i} className="flex items-baseline justify-between gap-3">
               <span className="min-w-0">
-                <span className="block truncate">{row.text}</span>
+                {/* Whole, on as many lines as it takes: two long names cut short can read the same. */}
+                <span className="block break-words">{row.text}</span>
                 {row.detail && (
                   <span className="block break-words text-muted-foreground">{row.detail}</span>
                 )}

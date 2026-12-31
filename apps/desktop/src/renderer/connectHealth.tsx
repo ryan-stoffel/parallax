@@ -1,7 +1,13 @@
 import { t } from "i18next";
 import { useEffect, useState } from "react";
 
-import type { Carried, ConnectNotice, LocalNetwork, Profile } from "../preload/bridge";
+import type {
+  Carried,
+  ConnectNotice,
+  DeviceHost,
+  LocalNetwork,
+  Profile,
+} from "../preload/bridge";
 import { isRelay } from "../preload/routeList";
 import { CONNECT_NOTICE_TEXT } from "./alarms";
 import { useConnectedNow } from "./ConnectionStatus";
@@ -132,9 +138,10 @@ export function hereTroubles(h: HereFacts): Trouble[] {
       return {
         id: "connectOff",
         title: t("Parallax Connect is off on {{name}}", { name: h.name }),
-        body: t("Your other computers and your phone can't reach {{name}} until it's on.", {
-          name: h.name,
-        }),
+        body: t(
+          "Your other computers and your phone can't reach {{name}} from other networks until it's on. Ones already signed in still can on the same network.",
+          { name: h.name },
+        ),
         fix: "turnOn",
         action: t("Turn on"),
         cuts: "in",
@@ -151,7 +158,9 @@ export function hereTroubles(h: HereFacts): Trouble[] {
       return {
         id: "notOnline",
         title: t("{{name}} can't get to Parallax Connect", { name: h.name }),
-        body: t("Your other computers can't reach it right now. Parallax keeps trying."),
+        body: t(
+          "Your other computers can't reach it from other networks right now. Parallax keeps trying.",
+        ),
         fix: "retry",
         action: t("Try again"),
         cuts: "in",
@@ -174,7 +183,7 @@ export function hereTroubles(h: HereFacts): Trouble[] {
       id: "localNetwork",
       title: t("macOS is keeping Parallax off your local network"),
       body: t(
-        "Computers in the same room connect the long way round, which is slower. Parallax fixes this by itself once your running agents finish.",
+        "Computers in the same room connect the long way round, which is slower. Fix now moves Parallax to its background service.",
       ),
       fix: "startService",
       action: t("Fix now"),
@@ -185,7 +194,7 @@ export function hereTroubles(h: HereFacts): Trouble[] {
       id: "localNetwork",
       title: t("macOS is keeping Parallax off your local network"),
       body: t(
-        "Computers in the same room connect the long way round, which is slower. Turn on Parallax under Privacy & Security, Local Network.",
+        "Computers in the same room connect the long way round, which is slower. In System Settings, go to Privacy & Security, then Local Network, and turn on plxd, which is Parallax's background service.",
       ),
       fix: "networkSettings",
       action: t("Open System Settings"),
@@ -330,29 +339,37 @@ export async function turnOnConnect(): Promise<string | undefined> {
   return "error" in answer ? answer.error.message : undefined;
 }
 
-const OPEN_SETTINGS = "parallax:connect-settings";
-
-/** Calls `open` whenever something asks for Settings > Parallax Connect (`ApprovalHint`). */
-export function onConnectSettingsAsked(open: () => void) {
-  addEventListener(OPEN_SETTINGS, open);
-  return () => removeEventListener(OPEN_SETTINGS, open);
-}
-
 /**
- * Under a code or an Allow question: where to stop being asked. For someone who finds Require
- * approval on, such as after an update, and doesn't want codes.
+ * Under an Allow question: why it was asked, shown only once the computer that asked is known to
+ * have Require approval on. An older device, an older plxd, a sign-in that isn't finished and Use
+ * a code instead all ask with it off, and then this says nothing.
  */
-export function ApprovalHint() {
+export function ApprovalHint({ host }: { host: string }) {
+  const [local, setLocal] = useState<string>();
+  const [devices, setDevices] = useState<DeviceHost[]>([]);
+  const [on, setOn] = useState(false);
+  useEffect(() => window.parallax.onLocalName(setLocal), []);
+  useEffect(() => window.parallax.onDevices(setDevices), []);
+  const id =
+    host === local
+      ? localId
+      : devices.find((d) => d.id.startsWith("account:") && d.name === host)?.id;
+  useEffect(() => {
+    setOn(false);
+    if (!id) return;
+    let current = true;
+    void window.parallax.request(id, "host/settings/get", {}).then((answer) => {
+      if (current && "result" in answer)
+        setOn((answer.result as { requireApproval?: boolean }).requireApproval === true);
+    });
+    return () => {
+      current = false;
+    };
+  }, [id]);
+  if (!on) return null;
   return (
     <p className="mt-3 text-meta text-faint-foreground">
-      {t("Asked because Require approval for new devices is on.")}{" "}
-      <button
-        type="button"
-        className="underline hover:text-foreground"
-        onClick={() => dispatchEvent(new Event(OPEN_SETTINGS))}
-      >
-        {t("Change it in Settings")}
-      </button>
+      {t("Asked because Require approval for new devices is on.")}
     </p>
   );
 }

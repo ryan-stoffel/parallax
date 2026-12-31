@@ -133,9 +133,10 @@ function TroubleRow({
           <p className="text-body font-medium">{trouble.title}</p>
           <p className="text-meta text-muted-foreground">
             {asking
-              ? t("This restarts Parallax's service and stops the agents running on {{name}}.", {
-                  name,
-                })
+              ? t(
+                  "This stops the agents running on {{name}}. The background service keeps running after you quit Parallax.",
+                  { name },
+                )
               : trouble.body}
           </p>
         </div>

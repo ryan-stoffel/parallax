@@ -2,8 +2,9 @@ import { t } from "i18next";
 import { ChevronDown, ChevronLeft, ChevronRight, Network } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
-import type { AccountAccess } from "../../preload/bridge";
+import type { ConnectionState } from "../../preload/bridge";
 import { statusLabel, useShownConnections } from "../ConnectionStatus";
+import type { ComputerStatus } from "./ConnectSettings";
 import { IconButton } from "../ui";
 import { card } from "./connectionParts";
 import { StatusDot } from "./parts";
@@ -12,31 +13,12 @@ type Computer = {
   id: string;
   name: string;
   icon: ReactNode;
-  /** An account listing alone isn't a connection. A card can also be off or waiting for approval. */
+  /** What it says while this app holds no connection to watch: off here, or only on the account. */
   idle?: string;
   route?: string;
-  /** It can't reach this computer back, so its connection only works from here. */
-  oneWay?: boolean;
-  /** Parallax Connect lists it as offline, which it says while it isn't connected, as its card does. */
-  offline?: boolean;
+  /** Its card's status for a connection state, so the map and the card say the same (PLX-1995). */
+  status?: (state: ConnectionState | undefined) => Pick<ComputerStatus, "tone" | "text">;
 };
-
-export function waitingForAccess(access: AccountAccess): string {
-  switch (access.step) {
-    case "offline":
-      return t("Offline or asleep");
-    case "needsCode":
-      return access.offline ? t("Offline or asleep") : t("Needs its setup code");
-    case "signingIn":
-    case "pairing":
-      return t("Connecting…");
-    case "finishSignIn":
-      // The card's short status. Why is on the card.
-      return t("Not connected");
-    default:
-      return t("Needs approval");
-  }
-}
 
 const PAGE_SIZE = 4;
 
@@ -62,16 +44,10 @@ export function ConnectionMap({
   const nodes = visible.map((computer) => {
     const state = states[ids.indexOf(computer.id)];
     const connected = state?.status === "connected";
-    const oneWay = connected && !!computer.oneWay;
-    const label =
-      computer.idle ??
-      (oneWay
-        ? t("Connected one way")
-        : !connected && computer.offline
-          ? t("Offline or asleep")
-          : state
-            ? statusLabel(state)
-            : t("Connecting…"));
+    const status = computer.idle === undefined ? computer.status?.(state) : undefined;
+    // Connected, and something on this computer keeps it from coming back the same way.
+    const oneWay = connected && status?.tone === "warn";
+    const label = computer.idle ?? status?.text ?? (state ? statusLabel(state) : t("Connecting…"));
     return { ...computer, connected, oneWay, label };
   });
   return (
@@ -196,7 +172,7 @@ export function ConnectionMap({
                     <span className="block truncate text-body font-medium">{name}</span>
                     <span className="flex items-center gap-1.5 text-meta text-muted-foreground">
                       <StatusDot tone={oneWay ? "warn" : connected ? "on" : "off"} />
-                      <span className="truncate">
+                      <span className="truncate" title={label}>
                         {label}
                         {connected && route && <span className="@xl:sr-only"> · {route}</span>}
                       </span>

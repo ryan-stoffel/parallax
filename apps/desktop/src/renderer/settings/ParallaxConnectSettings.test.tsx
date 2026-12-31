@@ -123,7 +123,13 @@ test("a fresh sign-in turns Parallax Connect on with nothing to answer, and a la
 
 test("the switch turns Parallax Connect on in place, and the row says both directions work", async () => {
   await showPage();
-  expect(document.body.textContent).toContain("Off. Your other devices can't reach it.");
+  // Off cuts the way in from other networks only: a signed-in device still gets in on this one.
+  expect(document.body.textContent).toContain(
+    "Off. Your other devices can't reach it from other networks.",
+  );
+  expect(document.body.textContent).toContain(
+    "Ones already signed in still can on the same network.",
+  );
   expect(document.body.textContent).toContain("Parallax Connect is off on MacBook");
   await click("Turn on");
   for (let i = 0; i < 3; i++) await act(async () => {});
@@ -164,12 +170,58 @@ test("Require approval says how many computers have it on, why, and sets them al
   expect(document.body.textContent).toContain("On for 1 of 2 computers.");
   expect(document.body.textContent).toContain("On because MacBook has a read-only device.");
   expect(document.body.textContent).toContain("Show setup code");
+  // On for one and off for the other: the switch shows neither, and a click turns it on for both.
+  const approve = () => document.querySelector('[aria-label="Require approval for new devices"]')!;
+  expect(approve().getAttribute("aria-checked")).toBe("mixed");
+  await click("Require approval for new devices");
+  expect(approval).toEqual({ local: true, "account:studio": true });
+  expect(approve().getAttribute("aria-checked")).toBe("true");
+  expect(document.body.textContent).toContain(
+    "Your computers show a code and ask you before a new device can use them.",
+  );
   await click("Require approval for new devices");
   expect(approval).toEqual({ local: false, "account:studio": false });
+  expect(approve().getAttribute("aria-checked")).toBe("false");
   expect(document.body.textContent).toContain(
     "A device signed in to your account connects by itself.",
   );
   expect(document.body.textContent).not.toContain("Show setup code");
+  request.mockImplementation(usual);
+});
+
+test("Require approval names the computers it couldn't change or can't read", async () => {
+  settings.remote = true;
+  const usual = request.getMockImplementation()!;
+  const seen = vi.spyOn(notifications, "notify");
+  // studio answers, mini's plxd answers with an error, and build-box isn't connected.
+  const up = window.parallax.connectionState.bind(window.parallax);
+  window.parallax.connectionState = async (id) =>
+    id === "account:box"
+      ? ({ status: "failed", error: { message: "no answer" } } as never)
+      : up(id);
+  let refuse = false;
+  request.mockImplementation((async (host: string, method: string) =>
+    host === "account:mini" || (refuse && method === "host/settings/set" && host !== "local")
+      ? { error: { code: -1, message: "timed out" } }
+      : {
+          result:
+            method === "remote/sessions"
+              ? { sessions: [], listening: true, relay: { connected: true } }
+              : { ...settings, requireApproval: true },
+        }) as unknown as typeof usual);
+  devices = ["studio", "mini", "box"].map(
+    (name) => ({ id: `account:${name}`, name, enabled: true }) as DeviceHost,
+  );
+  await showPage();
+  // It says what it read, and of which computers it knows nothing.
+  expect(document.body.textContent).toContain("Not known for mini and box.");
+  refuse = true;
+  await click("Require approval for new devices");
+  expect(seen.mock.calls.at(-1)![0]).toMatchObject({
+    tone: "error",
+    title: "Couldn't change it on studio",
+  });
+  seen.mockRestore();
   request.mockImplementation(usual);
 });
 
@@ -227,6 +279,8 @@ test("a device that joins shows a notice, and its Remove asks before removing it
   // It says what the device can do, and what Remove does.
   expect(notice.body).toContain("full control of your computers");
   expect(notice.rows!.map((row) => row.text)).toEqual(["ryans-air"]);
+  // And which computer it signed in to.
+  expect(notice.rows![0]!.detail).toBe("Joined MacBook");
   expect(removed).not.toHaveBeenCalled();
   await act(async () => notice.rows![0]!.action!.run());
   expect(document.querySelector("dialog[open]")!.textContent).toContain(

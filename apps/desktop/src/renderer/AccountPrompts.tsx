@@ -468,7 +468,7 @@ export function AllowDialog({ request, onClose }: { request: AccessPrompt; onClo
         </p>
       )}
       {/* A silent computer is the reason then, and the line above says so. */}
-      {!request.hosted && !request.silent?.length && <ApprovalHint />}
+      {!request.hosted && !request.silent?.length && <ApprovalHint host={request.host} />}
       <div className="mt-4 flex justify-end gap-2">
         <button
           ref={deny}

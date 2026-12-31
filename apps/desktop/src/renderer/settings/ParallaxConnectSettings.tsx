@@ -141,6 +141,9 @@ function JoinedNotices() {
       if (device.still) return { text: has(device.name), detail: why(device.still) };
       return {
         text: device.name || t("A new device"),
+        // The computer it signed in to, which is where to look for it.
+        ...(device.host &&
+          device.host !== device.name && { detail: t("Joined {{host}}", { host: device.host }) }),
         action: {
           label: t("Remove"),
           run: () => {
@@ -279,13 +282,24 @@ const ROWS_SHOWN = 5;
 function useApproval(name: string, here: boolean | undefined, reload: () => void) {
   const [devices, setDevices] = useState<DeviceHost[]>([]);
   useEffect(() => window.parallax.onDevices(setDevices), []);
-  const ids = [localId, ...devices.filter((d) => d.id.startsWith("account:")).map((d) => d.id)];
+  const account = devices.filter((d) => d.id.startsWith("account:"));
+  const ids = [localId, ...account.map((d) => d.id)];
   const states = useRealConnections(ids);
   const connected = ids.filter((_, i) => states[i]?.status === "connected");
   const key = connected.join("\n");
-  // Each other connected computer's setting, for those whose plxd has it.
+  // Each other connected computer's setting, for those whose plxd has it, and the ones that
+  // answered with an error.
   const [others, setOthers] = useState<Record<string, boolean>>({});
+  const [unread, setUnread] = useState<string[]>([]);
   const values = { ...others, ...(here !== undefined && { [localId]: here }) };
+  const nameOf = (id: string) =>
+    id === localId ? name : (account.find((d) => d.id === id)?.name ?? "");
+  const list = (those: string[]) =>
+    new Intl.ListFormat(locale(), { type: "conjunction" }).format(those.map(nameOf));
+  // Computers on the account whose setting this app can't read now: not connected, or no answer.
+  const unknown = account
+    .map((d) => d.id)
+    .filter((id) => !connected.includes(id) || unread.includes(id));
   const [readOnly, setReadOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [read, setRead] = useState(0);
@@ -299,14 +313,15 @@ function useApproval(name: string, here: boolean | undefined, reload: () => void
         const value =
           "result" in answer
             ? (answer.result as { requireApproval?: boolean }).requireApproval
-            : undefined;
+            : ("error" as const);
         return [id, value] as const;
       }),
     ).then((answers) => {
       if (!current) return;
+      setUnread(answers.filter((each) => each[1] === "error").map((each) => each[0]));
       setOthers(
         Object.fromEntries(
-          answers.filter((each): each is [string, boolean] => each[1] !== undefined),
+          answers.filter((each): each is [string, boolean] => typeof each[1] === "boolean"),
         ),
       );
     });
@@ -324,7 +339,12 @@ function useApproval(name: string, here: boolean | undefined, reload: () => void
   return {
     total,
     on,
+    // On for some and off for others: the switch shows neither, and a click turns it on for all.
+    mixed: on > 0 && on < total,
     busy,
+    unknown: unknown.length
+      ? t("Not known for {{computers}}.", { computers: list(unknown) })
+      : undefined,
     summary:
       on === 0
         ? t("A device signed in to your account connects by itself.")
@@ -346,15 +366,14 @@ function useApproval(name: string, here: boolean | undefined, reload: () => void
           const answer = await window.parallax.request(id, "host/settings/set", {
             requireApproval: next,
           } as object);
-          if ("error" in answer) failed.push(answer.error.message);
+          if ("error" in answer) failed.push(id);
         }),
       );
       if (failed.length)
         notify({
           key: "connect-fix",
           tone: "error",
-          title: t("Couldn't change it on every computer"),
-          body: failed[0]!,
+          title: t("Couldn't change it on {{computers}}", { computers: list(failed) }),
         });
       hereChanged();
       reload();
@@ -424,7 +443,7 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
                 {linked
                   ? t("Connected. Your other devices can reach it.")
                   : !on
-                    ? t("Off. Your other devices can't reach it.")
+                    ? t("Off. Your other devices can't reach it from other networks.")
                     : trouble
                       ? t("On, but out of reach")
                       : t("Connecting…")}
@@ -446,14 +465,17 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
             anchor="require-approval"
             description={approval.summary}
             status={
-              approval.why && (
-                <span className="mt-1 block text-meta text-muted-foreground">{approval.why}</span>
+              (approval.why || approval.unknown) && (
+                <span className="mt-1 block text-meta text-muted-foreground">
+                  {[approval.why, approval.unknown].filter(Boolean).join(" ")}
+                </span>
               )
             }
           >
             <Switch
               label={t("Require approval for new devices")}
-              checked={approval.on > 0}
+              checked={approval.on > 0 && !approval.mixed}
+              mixed={approval.mixed}
               disabled={approval.busy}
               onChange={(next) => void approval.set(next)}
             />
@@ -462,7 +484,9 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
         {on && approval.on > 0 && (
           <AccessRow
             title={t("Setup code")}
-            description={t("Adding this computer from another one? Show this code there.")}
+            description={t(
+              "Adding this computer from another one? Type this code on the other computer.",
+            )}
           >
             <button
               type="button"

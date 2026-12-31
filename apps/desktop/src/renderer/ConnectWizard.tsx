@@ -14,7 +14,7 @@ import {
   useHoldCodePrompts,
   useSetupCode,
 } from "./AccountPrompts";
-import { ApprovalHint, routeWords } from "./connectHealth";
+import { routeWords } from "./connectHealth";
 import { statusLabel, useShownConnection } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
 import { finishSignIn, useProfile } from "./profile";
@@ -309,7 +309,6 @@ export function CodeStep({
         <span className="min-w-0 truncate">{t("Found {{name}}", { name: computer.name })}</span>
       </h3>
       <SetupCodeField id={computer.id} name={computer.name} form={form} />
-      <ApprovalHint />
       <div className="mt-4 flex justify-end gap-2">
         <button
           type="button"
@@ -375,17 +374,22 @@ export function ComputerRow({
   device,
   onEnterCode,
   onConnected,
+  onUp,
 }: {
   device: DeviceHost;
-  onEnterCode: () => void;
+  /** Opens its code form. Without it, as at first launch, the row has no Enter code. */
+  onEnterCode?: () => void;
   onConnected?: () => void;
+  /** Told whenever it connects or stops being connected. */
+  onUp?: (up: boolean) => void;
 }) {
   const state = useShownConnection(device.id);
   const { access } = device;
   const up = device.enabled && !access && state?.status === "connected";
   useEffect(() => {
     if (up) onConnected?.();
-    // `onConnected` is new each render; only the connection coming up counts.
+    onUp?.(up);
+    // The callbacks are new each render; only the connection changing counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [up]);
   // Its buttons say what it waits for.
@@ -421,7 +425,7 @@ export function ComputerRow({
           </button>
         </span>
       )}
-      {device.enabled && access?.step === "needsCode" && (
+      {device.enabled && access?.step === "needsCode" && onEnterCode && (
         <button type="button" className={quietButton} onClick={onEnterCode}>
           {t("Enter code")}
         </button>
@@ -444,7 +448,7 @@ export function ComputerRow({
 export function accessLabel({ access }: Pick<DeviceHost, "access">): string | undefined {
   switch (access?.step) {
     case "needsCode":
-      return access.offline ? t("Offline or asleep") : t("Needs its setup code");
+      return access.offline ? t("Not reachable") : t("Needs its setup code");
     case "pairing":
     case "signingIn":
       return t("Connecting…");
@@ -459,7 +463,7 @@ export function accessLabel({ access }: Pick<DeviceHost, "access">): string | un
     case "ask":
       return access.why;
     case "offline":
-      return t("Offline or asleep");
+      return t("Not reachable");
     case "finishSignIn":
       return t("Waiting for you to finish signing in");
     default:

@@ -81,8 +81,9 @@ test("a computer's card says how it's connected, and under that the one thing wr
     }),
   ).toEqual({
     tone: "off",
-    text: "Offline or asleep",
-    problem: "Wake mini, or open Parallax on it. It reconnects by itself.",
+    text: "Not reachable",
+    problem:
+      "mini may be asleep or offline, or Parallax Connect is off there. It reconnects by itself.",
     need: "retry",
   });
   expect(computerStatus({ kind: "account", state: up, offline: true }).tone).toBe("on");
@@ -105,11 +106,13 @@ test("a computer's card says how it's connected, and under that the one thing wr
   expect(
     computerStatus({ kind: "account", access: { step: "ask", why: "Denied on studio" } }),
   ).toMatchObject({ tone: "error", problem: "Denied on studio", need: "askAgain" });
-  // Offline or asleep look the same from here: it says how to bring it back, with Try again.
+  // Asleep, offline and Parallax Connect off there look the same from here: it names them all, with
+  // Try again.
   const asleep = {
     tone: "off",
-    text: "Offline or asleep",
-    problem: "Wake studio, or open Parallax on it. It reconnects by itself.",
+    text: "Not reachable",
+    problem:
+      "studio may be asleep or offline, or Parallax Connect is off there. It reconnects by itself.",
     need: "retry",
   };
   const studio = { kind: "account", name: "studio" } as const;
@@ -133,13 +136,18 @@ test("a computer's card says how it's connected, and under that the one thing wr
     problem: "studio needs an update to work with this version of Parallax.",
     need: "updateNow",
   });
-  // Only one direction works: this app reaches it, and it can't reach this computer back.
+  // This app reaches it, and it can't come back through Parallax Connect.
   const off = { title: "Parallax Connect is off on macbook", cuts: "in" } as const;
   expect(computerStatus({ ...studio, state: up, route: "relay:abc", here: off })).toEqual({
     tone: "warn",
-    text: "Connected one way · Through Parallax Connect",
-    problem: "You can use studio from here, but it can't reach this computer.",
+    text: "You can use it from here · Through Parallax Connect",
+    problem: "studio can reach this computer only on the same network.",
   });
+  // The connection map shows the same status without the route.
+  expect(
+    computerStatus({ ...studio, state: up, route: "relay:abc", here: off, brief: true }).text,
+  ).toBe("You can use it from here");
+  expect(computerStatus({ kind: "tailnet", state: up, brief: true }).text).toBe("Connected");
   // Nothing on the account works from here: the card names this computer's trouble.
   const signedOut = { title: "Sign in to connect your computers", cuts: "both" } as const;
   expect(computerStatus({ ...studio, state: down, here: signedOut })).toEqual({

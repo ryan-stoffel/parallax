@@ -150,6 +150,8 @@ import {
   plxdVersion,
   refreshCopy,
   replaceServe,
+  keepsService,
+  serviceNow,
   serviceRuns,
   serviceStep,
 } from "./plxd";
@@ -311,7 +313,7 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   // Connect on or off, so a `plxd connect on|off` run outside the app is followed too, and an
   // installed service is kept current either way.
   setInterval(() => {
-    void refreshConnect().then(keepServing);
+    void refreshConnect().then(() => keepServing());
     lookAtAddresses();
   }, DISCOVERY_MS);
   addresses = ownAddresses();
@@ -1076,7 +1078,7 @@ function addConnection(
       if (hostId === "local") {
         // A new local plxd, such as after `host/update` or a service uninstall, is checked again.
         if (serviceState === "done") serviceState = "check";
-        void refreshConnect().then(keepServing);
+        void refreshConnect().then(() => keepServing());
       } else if (hostId.startsWith("tailnet:") || hostId.startsWith("account:"))
         void readLook(hostId);
     },
@@ -1708,19 +1710,24 @@ let serviceRetryAt = 0;
 
 /** Whether plxd runs under its login service, as `keepServing` last found. Undefined until it has. */
 let underService: boolean | undefined;
-/** Set by `startServiceNow`: the next `keepServing` installs the service even with agents running. */
-let serviceNow = false;
 
 /**
  * `window.parallax.startServiceNow` (PLX-1974): moves plxd to its login service without waiting
- * for agents to finish, which ends their runs. The user chose that, with a warning.
+ * for agents to finish, which ends their runs, and installs that service where there was none.
+ * The user chose that, with a warning. It's one run of `keepServing`, after any that's under way,
+ * and nothing is left set for a later one: a check that runs by itself never ends agents.
  */
 async function startServiceNow(): Promise<string | undefined> {
-  serviceNow = true;
-  serviceRetryAt = 0;
-  if (serviceState === "done") serviceState = "check";
-  await keepServing();
-  return serviceState === "installed" ? undefined : "Parallax couldn't start its service.";
+  const started = await serviceNow({
+    busy: () => serviceState === "busy",
+    keep: () => {
+      serviceRetryAt = 0;
+      if (serviceState === "done") serviceState = "check";
+      return keepServing(true);
+    },
+    serving: () => serviceState === "installed" || underService === true,
+  });
+  return started ? undefined : t("Parallax couldn't start its service.");
 }
 
 /** Whether macOS lets plxd use the local network, as the last probe found (`noteLocalNetwork`). */
@@ -1836,13 +1843,15 @@ async function serviceStatus(plxd: string): Promise<string | undefined> {
  * While Connect is on, keeps this computer's plxd under its login service (0072), so other
  * computers reach it after the app quits and after a restart. With Connect off, only a service
  * that's already installed is kept: on the current copy, and repaired when it runs anything else,
- * such as a plxd that's gone. Runs at each local connect and every 15 s: refreshes the copy
+ * such as a plxd that's gone. `now` is the user's Fix now (`startServiceNow`): it installs the
+ * service whatever Connect says, and doesn't wait for agents. Runs at each local connect and
+ * every 15 s: refreshes the copy
  * (`refreshCopy`), then `serviceStep` decides, running the copy's `install --replace` only when
  * `host/health` just said no agents were running (one could start in the moment before `serve`
  * stops). The next check confirms the service runs the copy; the connection reconnects through it
  * by itself. A failed step is tried again later, backing off to once every 5 minutes.
  */
-async function keepServing(): Promise<void> {
+async function keepServing(now = false): Promise<void> {
   const plxd = bundledPlxd();
   if (!plxd || serviceState === "busy" || serviceState === "done") return;
   if (Date.now() < serviceRetryAt) return;
@@ -1852,7 +1861,9 @@ async function keepServing(): Promise<void> {
   try {
     const status = await serviceStatus(plxd);
     // No service here (Windows before PLX-576), or none to keep while Connect is off.
-    if (status === undefined || (!connectOn && !/^installed: true$/m.test(status))) {
+    if (!keepsService(status, !!connectOn, now)) {
+      // plxd is then the app's child, which is what a Local Network block is read against.
+      if (status !== undefined) underService = false;
       next = "done";
       return;
     }
@@ -1864,8 +1875,7 @@ async function keepServing(): Promise<void> {
       (await serviceRuns(status, copy.plxd, (file) => readFile(file, "utf8")));
     const health = await connections.get("local")?.request("host/health", {});
     const agents = health && "result" in health ? health.result.runningAgents : undefined;
-    const step = serviceStep(status, runsCopy, serviceNow ? 0 : agents, installed);
-    serviceNow = false;
+    const step = serviceStep(status, runsCopy, now ? 0 : agents, installed);
     underService = step === "done";
     if (step === "failed")
       throw new Error(`it still isn't running ${copy.plxd} ${copy.version}:\n${status}`);

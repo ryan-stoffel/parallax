@@ -176,6 +176,39 @@ test("a notice that waits to be closed is shown whatever Settings says, and none
   setBehaviorPrefs({ inAppNotifications: true });
 });
 
+test("a line's own action takes no click for half a second, and its text shows whole", () => {
+  vi.useFakeTimers();
+  const [first, second] = [vi.fn(), vi.fn()];
+  const long = "Someone's very long device name (the work one)";
+  render(<Notifications />);
+  act(() =>
+    notify({
+      tone: "info",
+      title: "New on your account",
+      sticky: true,
+      since: performance.now(),
+      rows: [
+        { text: `${long} 1`, detail: "Joined studio", action: { label: "Remove", run: first } },
+        { text: `${long} 2`, action: { label: "Remove", run: second } },
+      ],
+    }),
+  );
+  const lines = [...document.querySelectorAll('[aria-label="Notifications"] li')];
+  // Not cut: two long names that differ only at the end stay apart.
+  expect(lines.map((line) => line.querySelector(".truncate"))).toEqual([null, null]);
+  expect(lines[0]!.textContent).toContain(`${long} 1`);
+  expect(lines[0]!.textContent).toContain("Joined studio");
+  const remove = lines[1]!.querySelector("button")!;
+  // A click meant for what was there a moment ago removes nothing.
+  act(() => remove.click());
+  expect(second).not.toHaveBeenCalled();
+  expect(titles()).toEqual(["New on your account"]);
+  vi.advanceTimersByTime(500);
+  act(() => remove.click());
+  expect(second).toHaveBeenCalledOnce();
+  expect(first).not.toHaveBeenCalled();
+});
+
 // The end-to-end tests tell errors from the rest by this, and leave them up (PLX-1890).
 test("an error is an alert, and any other notice a status", () => {
   render(<Notifications />);

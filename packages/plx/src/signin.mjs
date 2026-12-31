@@ -330,7 +330,7 @@ async function startDeviceGrant(clerk, command) {
 async function finishDeviceGrant(device, { sleep = wait }) {
   const { tokenEndpoint, clientId, deviceCode, userCode, verificationUri, verificationUriComplete, expiresIn } = device;
   const ask = verificationUriComplete
-    ? `Open this link in a browser on any device and sign in. Choose Allow twice, once for your account and once for this computer, if it shows this code:\n\n  ${verificationUriComplete}\n\n  Code: ${userCode}\n`
+    ? `Open this link in a browser on any device, sign in, and allow this computer if it shows this code:\n\n  ${verificationUriComplete}\n\n  Code: ${userCode}\n`
     : `Open this link in a browser on any device, sign in, enter this code, and allow this computer:\n\n  ${verificationUri}\n\n  Code: ${userCode}\n`;
   console.log(ask);
   const expired = new Error("The code expired before it was approved. Run it again.");

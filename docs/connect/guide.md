@@ -21,7 +21,7 @@ Every route is TLS from your device to `plxd`, pinned to that computer's key. Th
 
 ## Add a computer
 
-**With the app.** On the new computer, install Parallax and sign in to the same account. In the window that opens, choose Continue, which lets your other devices reach this computer. Your computers and it then connect by themselves.
+**With the app.** On the new computer, install Parallax and sign in to the same account. Your computers and it then connect by themselves.
 
 **In a terminal.** Run `npx plx-cli connect` on the new computer. Or, in the desktop app or on the phone, go to Settings > Connections > Add computer and copy the command for its system, which needs nothing installed. With a browser on that computer, sign in there and you're done.
 

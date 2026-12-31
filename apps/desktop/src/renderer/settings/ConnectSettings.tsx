@@ -45,6 +45,7 @@ import type { RelayHost } from "../../protocol/generated/protocol";
 import { NewComputerDialog } from "../AccountPrompts";
 import { CONNECT_NOTICE_TEXT, relayCapOf, setUpAgain } from "../alarms";
 import { statusLabel, useConnectedNow, useShownConnection } from "../ConnectionStatus";
+import { notReachable } from "../alarms";
 import { hereTroubles, routeWords, useHere, type Trouble } from "../connectHealth";
 import { accessLabel, ConnectWizard } from "../ConnectWizard";
 import { DeviceIcon, deviceIconNames } from "../DeviceIcon";
@@ -54,7 +55,7 @@ import { notify } from "../notifications";
 import { hostIcon } from "../RunTargetMenu";
 import { ConfirmDialog, IconButton, Menu, menuItem } from "../ui";
 import { AgentWorkRow } from "./AgentsAcrossComputers";
-import { ConnectionMap, waitingForAccess } from "./ConnectionMap";
+import { ConnectionMap } from "./ConnectionMap";
 import { AccessRow, card, NoticeRow } from "./connectionParts";
 import { ConnectTroubles } from "./ConnectTroubles";
 import { PairDialog } from "./LanSettings";
@@ -109,6 +110,10 @@ const runningPlxd = (state?: ConnectionState) =>
     : state?.status === "failed"
       ? state.error.plxd
       : undefined;
+
+/** A computer the account lists and this app has no connection to yet, on its card and the map. */
+const accountOnlyStatus = (computer: RelayHost) =>
+  computer.online ? t("Not connected") : t("Not reachable");
 
 /** How a computer got on the list: the account, Tailscale, pairing on the network, or SSH. */
 type Kind = "account" | "tailnet" | "lan" | "ssh";
@@ -173,6 +178,8 @@ export function computerStatus(c: {
   name?: string;
   /** What's wrong on this computer's side (`hereTroubles`' first), which is true of every card. */
   here?: Pick<Trouble, "title" | "cuts">;
+  /** Without how it's reached, which is how the connection map shows the same status. */
+  brief?: boolean;
 }): ComputerStatus {
   if (c.enabled === false)
     return { tone: "off", text: t("Off, with no connection or threads here") };
@@ -183,11 +190,11 @@ export function computerStatus(c: {
   // Nothing on the account works from here: its cards say so, and the fix is this computer's.
   if (c.kind === "account" && !connected && c.here?.cuts === "both")
     return { tone: "off", text: t("Not connected"), problem: c.here.title };
-  // Off or asleep look the same from here, and both end the same way.
+  // Asleep, offline, signed out and Parallax Connect off there all look the same from here.
   const asleep: ComputerStatus = {
     tone: "off",
-    text: t("Offline or asleep"),
-    problem: t("Wake {{name}}, or open Parallax on it. It reconnects by itself.", { name }),
+    text: t("Not reachable"),
+    problem: notReachable(name),
     need: "retry",
   };
   if (c.access && !connected) {
@@ -216,8 +223,9 @@ export function computerStatus(c: {
   }
   // One that was connected and dropped: without this its card says Connecting… for as long as it's off.
   if (c.kind === "account" && !connected && c.offline) return asleep;
-  const how =
-    c.kind === "ssh"
+  const how = c.brief
+    ? undefined
+    : c.kind === "ssh"
       ? `SSH · ${c.destination}`
       : c.kind === "lan"
         ? routeWords(c.route)
@@ -244,18 +252,23 @@ export function computerStatus(c: {
   if (connected) {
     if (c.tailnetOnly)
       return { tone: "warn", text, problem: t("Only on Tailscale"), need: "reach" };
-    // One direction works. The card above the list holds the fix.
+    // It can't come back through Parallax Connect. The card above the list holds the fix.
     if (c.kind === "account" && c.here?.cuts === "in")
       return {
         tone: "warn",
-        text: how ? `${t("Connected one way")} · ${how}` : t("Connected one way"),
-        problem: t("You can use {{name}} from here, but it can't reach this computer.", { name }),
+        text: how ? `${t("You can use it from here")} · ${how}` : t("You can use it from here"),
+        problem: t("{{name}} can reach this computer only on the same network.", { name }),
       };
     return { tone: "on", text };
   }
   if (c.state?.status === "failed" && !c.state.updating) {
     if (c.canSignIn)
-      return { tone: "error", text, problem: t("Needs you to sign in"), need: "signIn" };
+      return {
+        tone: "error",
+        text,
+        problem: t("Needs you to sign in"),
+        need: "signIn",
+      };
     if (remote && c.state.error.reason === "incompatibleProtocol")
       return {
         tone: "error",
@@ -1192,8 +1205,9 @@ function AccountOnlyCard({
       name={name}
       icon={<DeviceIcon icon={iconFor(computer.name)} />}
       status={{
-        tone: computer.online ? "on" : "off",
-        text: computer.online ? t("Online") : t("Offline or asleep"),
+        tone: "off",
+        text: accountOnlyStatus(computer),
+        ...(!computer.online && { problem: notReachable(name) }),
       }}
       menu={{
         state: menu,
@@ -1389,9 +1403,21 @@ export function Computers({
       ...(d.route
         ? { route: routeWords(d.route)! }
         : d.id.startsWith("tailnet:") && { route: "Tailscale" }),
-      ...(!d.enabled ? { idle: t("Off") } : d.access ? { idle: waitingForAccess(d.access) } : {}),
-      ...(d.offline && { offline: true }),
-      ...(d.id.startsWith("account:") && trouble?.cuts === "in" && { oneWay: true }),
+      // The card's own status, so the two can't say different things.
+      ...(d.enabled
+        ? {
+            status: (state: ConnectionState | undefined) =>
+              computerStatus({
+                kind: d.id.startsWith("account:") ? "account" : "tailnet",
+                state,
+                ...(d.access && { access: d.access }),
+                ...(d.offline && { offline: true }),
+                name: d.name,
+                ...(trouble && { here: trouble }),
+                brief: true,
+              }),
+          }
+        : { idle: t("Off") }),
       card: (
         <DeviceCard
           key={d.id}
@@ -1423,7 +1449,7 @@ export function Computers({
       id: `relay:${c.hostId}`,
       name: c.name || t("Unnamed computer"),
       icon: <DeviceIcon icon={iconFor(c.name)} />,
-      idle: c.online ? t("Not connected") : t("Offline or asleep"),
+      idle: accountOnlyStatus(c),
       card: <AccountOnlyCard key={`relay:${c.hostId}`} computer={c} remove={removeAccountOnly} />,
     })),
   ].sort((a, b) => a.name.localeCompare(b.name));

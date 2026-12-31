@@ -732,7 +732,7 @@ export function ConnectCard({
           title={t("Setup code")}
           description={
             onShowCode
-              ? t("Adding this computer from another one? Show this code there.")
+              ? t("Adding this computer from another one? Type this code on the other computer.")
               : t("Sign in first, then show this code on the computer adding this one.")
           }
         >

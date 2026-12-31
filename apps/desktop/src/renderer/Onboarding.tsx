@@ -328,6 +328,9 @@ function YourComputers() {
     return () => clearInterval(timer);
   }, []);
   const computers = devices.filter((d) => d.id.startsWith("account:"));
+  // The ones this app is connected to now, which is all that "ready" can mean.
+  const [up, setUp] = useState<string[]>([]);
+  const ready = computers.filter((d) => up.includes(d.id)).length;
   const trouble = hereTroubles(here).find((each) => each.cuts !== "slow" && each.cuts !== "some");
   return (
     <div className="onboard-rise mt-5 w-full max-w-md text-left">
@@ -345,13 +348,23 @@ function YourComputers() {
           </span>
         </li>
         {computers.map((device) => (
-          <ComputerRow key={device.id} device={device} onEnterCode={() => {}} />
+          <ComputerRow
+            key={device.id}
+            device={device}
+            onUp={(is) =>
+              setUp((ids) => (is ? [...ids, device.id] : ids.filter((id) => id !== device.id)))
+            }
+          />
         ))}
       </ul>
       <p className="mt-3 text-center text-body text-muted-foreground">
-        {computers.length
-          ? t("Your other computers are ready. Pick one under Runs on when you start a thread.")
-          : t("Sign in to Parallax on your other computers and they show up here by themselves.")}
+        {!computers.length
+          ? t("Sign in to Parallax on your other computers and they show up here by themselves.")
+          : ready === computers.length
+            ? t("Your other computers are ready. Pick one under Runs on when you start a thread.")
+            : ready
+              ? t("The connected ones are ready. Pick one under Runs on when you start a thread.")
+              : t("They connect by themselves once they're on and signed in.")}
         {window.parallax.platform === "darwin" &&
           ` ${t("If macOS asks to let Parallax find devices on your local network, choose Allow, so computers in the same room connect directly.")}`}
       </p>

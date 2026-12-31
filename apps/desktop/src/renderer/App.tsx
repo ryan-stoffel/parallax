@@ -1,5 +1,4 @@
 import { t } from "i18next";
-import { onConnectSettingsAsked } from "./connectHealth";
 import {
   ChevronLeft,
   Cloud,
@@ -348,8 +347,6 @@ export function App() {
     setSettingsHost(hostId);
     setSettingsFocus(undefined);
   };
-  // Settings › Parallax Connect, from a code or Allow question (`ApprovalHint`).
-  useEffect(() => onConnectSettingsAsked(() => setSettings("parallaxConnect")), []);
   // Settings › Browser, from the browser's menus (Browser.tsx).
   const askedSettings = browserSettingsAsked.use();
   useEffect(() => {

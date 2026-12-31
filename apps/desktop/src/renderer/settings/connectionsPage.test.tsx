@@ -339,7 +339,12 @@ test("an account computer this app has no device for has a card, and its Remove 
   await show(ConnectionSettings);
   // It's listed once, and its menu's Remove frees its place on the account.
   const card = cardOf("relay:b")!;
-  expect(card.textContent).toMatch(/Online|Offline or asleep/);
+  // The same words as its place on the map, and nothing the app can't know.
+  expect(card.textContent).toContain("Not reachable");
+  const onMap = [...document.querySelectorAll("button[title]")].filter((b) =>
+    b.textContent?.includes("Not reachable"),
+  );
+  expect(onMap).toHaveLength(1);
   await click(card.querySelector('[role="menuitem"]')!);
   // It asks first, and Cancel keeps the computer.
   const dialog = card.querySelector("dialog")!;
