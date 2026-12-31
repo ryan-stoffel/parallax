@@ -990,6 +990,15 @@ fn opens_with_proof(request: &Request) -> bool {
         && request.query("wsTicket").is_none()
 }
 
+/// Puts the id of the client's try (PLX-1996) on this connection's log lines, when it sent one.
+/// Nothing else reads it. Once per connection, since each time makes the lines longer.
+fn name_attempt(request: &Request) {
+    let trace = request.header(crate::attempt::HEADER);
+    if let Some(trace) = trace.and_then(crate::attempt::id) {
+        tracing::Span::current().record("trace", tracing::field::display(trace));
+    }
+}
+
 fn refused(why: &str) -> (u16, serde_json::Value) {
     (
         401,
@@ -1041,6 +1050,9 @@ impl Serving {
                     () = closing.cancelled() => return debug!(%peer, "closed a remote connection as the listener closed"),
                 };
                 drop(check);
+                if let Ok(Ok(Some((_, request)))) = &read {
+                    name_attempt(request);
+                }
                 let (mut stream, mut request) = match read {
                     Ok(Ok(Some(read))) => read,
                     Ok(Ok(None)) => return debug!(%peer, "closed a remote connection without a request"),
@@ -1136,7 +1148,7 @@ impl Serving {
                     }
                 }
             }
-            .instrument(info_span!("remote", id)),
+            .instrument(info_span!("remote", id, trace = tracing::field::Empty)),
         );
     }
 }

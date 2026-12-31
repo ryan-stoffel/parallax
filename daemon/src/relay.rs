@@ -79,6 +79,7 @@ pub mod warm;
 
 use self::proxy::Proxy;
 use self::reports::{Reports, Turn};
+use crate::attempt::{Reason, Stage};
 use crate::event_log::{Entry, EventLog};
 use crate::remote::{self, DpopKey, Error};
 use crate::server::Daemon;
@@ -826,6 +827,8 @@ async fn upgrade_over(
                 return (None, error);
             };
             let status = response.status().as_u16();
+            let answer = response.body().as_deref().unwrap_or_default();
+            crate::attempt::relay_refused(status, &String::from_utf8_lossy(answer));
             let error = match status {
                 404 => Error::Refused,
                 401 => match relay_clock(&response) {
@@ -1100,6 +1103,7 @@ const FIRST_BYTES: Duration = Duration::from_millis(100);
 )]
 pub async fn open_stream(host_id: &str) -> Result<ClientStream, Error> {
     let Some((url, token)) = client() else {
+        crate::attempt::stopped(Stage::SignIn, Reason::SignedOut);
         return Err(Error::Protocol(
             "the relay route needs a sign-in (PLXD_RELAY_TOKEN)".to_owned(),
         ));
@@ -1121,7 +1125,7 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
     let failed = Arc::clone(&failure);
     let stopped = stop.clone();
     let (end, scope) = (client_slot(), crate::local_dial::current());
-    tokio::spawn(crate::local_dial::within(scope, async move {
+    let opening = crate::attempt::carried(async move {
         let opened = tokio::select! {
             // The caller dropped the stream, as a race does to a route that lost.
             () = stopped.cancelled() => return,
@@ -1144,7 +1148,8 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
                 *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
             }
         }
-    }));
+    });
+    tokio::spawn(crate::local_dial::within(scope, opening));
     ClientStream {
         inner: theirs,
         failure,
@@ -1164,7 +1169,8 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
 /// from before 0091 refuses the header with 401, 404, or 426, and reads nothing behind it. Then
 /// this asks it for a ticket and opens `/connect?ticket=`, as such a relay expects. The first
 /// request goes over `early`, the connection the race opened during the direct routes' head start
-/// ([`warm`]), when it has one.
+/// ([`warm`]), when it has one. Each carries the id of the try it's part of, which the relay only
+/// logs ([`crate::attempt`]).
 async fn open_client(
     url: &str,
     token: &str,
@@ -1174,7 +1180,9 @@ async fn open_client(
 ) -> Result<WebSocketStream<Stream>, Error> {
     let path = format!("/v1/hosts/{host_id}/connect");
     let authorization = format!("Bearer {token}");
-    let headers = [("authorization", authorization.as_str())];
+    let trace = crate::attempt::trace();
+    let mut headers = vec![("authorization", authorization.as_str())];
+    headers.extend(trace.as_deref().map(|id| (crate::attempt::HEADER, id)));
     let mut first = vec![0; MAX_STREAM_FRAME];
     let read = time::timeout(FIRST_BYTES, ours.read(&mut first))
         .await
@@ -1396,9 +1404,12 @@ fn masked_binary(payload: &[u8]) -> Vec<u8> {
 async fn joined(socket: &mut WebSocketStream<Stream>) -> Result<(), Error> {
     match socket.next().await {
         Some(Ok(Message::Text(text))) if text.as_str() == "ready" => Ok(()),
-        _ => Err(Error::Protocol(
-            "the host didn't join the relay's stream".to_owned(),
-        )),
+        _ => {
+            crate::attempt::stopped(Stage::Stream, Reason::NoAnswer);
+            Err(Error::Protocol(
+                "the host didn't join the relay's stream".to_owned(),
+            ))
+        }
     }
 }
 
@@ -1407,9 +1418,10 @@ async fn ticketed(url: &str, token: &str, host_id: &str) -> Result<WebSocketStre
     let path = format!("/v1/hosts/{host_id}/tickets");
     let (status, body) = http(url, "POST", &path, Some(token), None).await?;
     let Some(ticket) = body["ticket"].as_str().filter(|_| status == 200) else {
+        let error = body["error"].as_str().unwrap_or("no ticket");
+        crate::attempt::relay_refused(status, error);
         return Err(Error::Protocol(format!(
-            "the relay answered {status}: {}",
-            body["error"].as_str().unwrap_or("no ticket")
+            "the relay answered {status}: {error}"
         )));
     };
     let path = format!("/v1/hosts/{host_id}/connect?ticket={ticket}");

@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { same, sha256 } from "./crypto";
 import { type Env, json } from "./index";
-import { logError, logEvent, logged, scrub, short } from "./log";
+import { isTrace, logError, logEvent, logged, scrub, short, traceOf } from "./log";
 
 /** Each frame counts as at least this many bytes, since Cloudflare bills by message, not byte:
  *  a day's budget is at most 131,072 frames. */
@@ -130,14 +130,16 @@ export class StreamRelay extends DurableObject<Env> {
     return this.ctx.getTags(ws).includes("client") ? "client" : "host";
   }
 
-  /** What a log line says about this object and, when there is one, the end `ws`: which end, and
-   *  its host and stream from its second tag. */
+  /** What a log line says about this object and, when there is one, the end `ws`: which end, its
+   *  host and stream from its second tag, and a client's own id for its try from its third. */
   private context(ws?: WebSocket) {
+    const tags = ws ? this.ctx.getTags(ws) : [];
     return {
       object: "stream",
       id: tail(this.ctx.id.toString()),
       side: ws && this.sideOf(ws),
-      stream: ws && this.ctx.getTags(ws).find((tag) => tag.includes("/")),
+      stream: tags.find((tag) => tag.includes("/")),
+      trace: tags.find(isTrace),
     };
   }
 
@@ -265,13 +267,17 @@ export class StreamRelay extends DurableObject<Env> {
       }
     }
     const [theirs, ours] = Object.values(new WebSocketPair());
-    // The second tag names the stream in this socket's log lines, with no storage read to fail.
-    this.ctx.acceptWebSocket(ours!, [side, `${short(armed.hostId)}/${tail(armed.stream)}`]);
+    // The second tag names the stream in this socket's log lines, with no storage read to fail, and
+    // the third the client's try.
+    const trace = side === "client" ? traceOf(request) : undefined;
+    this.ctx.acceptWebSocket(ours!, [side, `${short(armed.hostId)}/${tail(armed.stream)}`, ...(trace ? [trace] : [])]);
     const other = this.side(side === "client" ? "host" : "client");
     if (other) {
       // Both ends are here: each learns it, plxd's side then dials its own listener.
       ours!.send("ready");
       other.send("ready");
+      const client = this.context(side === "client" ? ours! : other);
+      if (client.trace) logEvent("stream_ready", client);
       // Then plxd gets the client's early frames, counted as any frame is.
       for (const frame of held) ours!.send(frame);
       if (held.length)

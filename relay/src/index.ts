@@ -58,7 +58,7 @@ import {
   TIME_HEADER,
   WATCH_HEADER,
 } from "./host";
-import { logError, logged, scrub, short } from "./log";
+import { logError, logEvent, logged, scrub, short, TRACE_HEADER, traceOf } from "./log";
 import { TurnMeter, turnMeter } from "./meter";
 import { moveHost } from "./move";
 import { streamObject, StreamRelay } from "./stream";
@@ -155,6 +155,14 @@ export function network(address: string): string {
 
 export function json(status: number, body: unknown, headers?: Record<string, string>) {
   return Response.json(body, { status, headers });
+}
+
+/** How a client's connect went, for its log line. */
+async function outcome(response: Response): Promise<{ status: number; error?: unknown }> {
+  const { status } = response;
+  if (status === 101) return { status };
+  const body = await response.clone().json<{ error?: unknown }>().catch(() => undefined);
+  return { status, error: body?.error };
 }
 
 /** What a request past a per-minute limit gets. */
@@ -382,10 +390,12 @@ async function relayed(
     }
   }
   if ("error" in opened) return json(opened.status, { error: opened.error });
+  const trace = traceOf(request);
   const join = (stream: string) => {
     const object = streamObject(env, hostId, stream);
     if (!object) return json(404, { error: "not_found" });
-    return object.fetch("https://stream/client", { headers: { upgrade: "websocket", ...(timed ? { "x-parallax-timing": "1" } : {}) } });
+    const said = { ...(timed ? { "x-parallax-timing": "1" } : {}), ...(trace ? { [TRACE_HEADER]: trace } : {}) };
+    return object.fetch("https://stream/client", { headers: { upgrade: "websocket", ...said } });
   };
   const joinStart = performance.now();
   let response = await join(opened.stream);
@@ -491,7 +501,13 @@ const routes = {
       if (!HOST_ID.test(id)) return json(404, { error: "not_found" });
       const address = network(request.headers.get("cf-connecting-ip") ?? "");
       const limit = env.ANON.limit({ key: `${address}:${id}` });
-      if (kind !== "hooks") return relayed(env, request, id, action!, parts[4] ?? "", limit, ctx);
+      if (kind !== "hooks") {
+        const response = await relayed(env, request, id, action!, parts[4] ?? "", limit, ctx);
+        const trace = action === "connect" ? traceOf(request) : undefined;
+        // One past the anonymous limit gets no line, or anyone could write them without end.
+        if (trace && (await limit).success) logEvent("client_connect", { host: short(id), trace, ...(await outcome(response)) });
+        return response;
+      }
       if (!(await limit).success) return limited();
       // A webhook's body is read here, after the host's object admits it, and never streamed
       // to the object, which can't answer before reading a stream without breaking.

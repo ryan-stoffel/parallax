@@ -2754,6 +2754,41 @@ describe("logs", () => {
     expect(text).not.toContain(token);
   });
 
+  it("name a client's try by the id it sent, and only by one of the fixed shape", async () => {
+    const trace = "0123456789abcdef";
+    const forged = [`${trace}0`, trace.toUpperCase(), "user_someone", `${trace},x`];
+    const { host, token, control } = await online(`user_${crypto.randomUUID()}`);
+    const short = host.id.slice(0, 8);
+    const connect = (id: string, authorization = `Bearer ${token}`) =>
+      socket(`/v1/hosts/${host.id}/connect`, { authorization, "x-parallax-trace": id });
+    const logs = await lines(async (seen) => {
+      expect(((await connect(trace, "Bearer wrong")) as Response).status).toBe(401);
+      const client = opened(await connect(trace));
+      opened(await join(host, JSON.parse((await control.next()) as string)));
+      expect(await client.next()).toBe("ready");
+      client.ws.close(1000);
+      await vi.waitFor(() => expect(seen().filter((l) => l.event === "socket_closed")).toHaveLength(2));
+      // Dropped, and the stream opens as without one.
+      for (const id of forged) {
+        const other = opened(await connect(id));
+        opened(await join(host, JSON.parse((await control.next()) as string)));
+        expect(await other.next()).toBe("ready");
+        other.ws.close(1000);
+      }
+      await vi.waitFor(() => expect(seen().filter((l) => l.event === "socket_closed")).toHaveLength(2 + 2 * forged.length));
+    });
+    const stream = expect.stringMatching(`^${short}/.{8}$`);
+    expect(logs.filter((line) => line.trace)).toEqual([
+      { event: "client_connect", host: short, trace, status: 401, error: "unauthorized" },
+      { event: "client_connect", host: short, trace, status: 101 },
+      { event: "stream_ready", object: "stream", id: expect.any(String), side: "client", stream, trace },
+      expect.objectContaining({ event: "socket_closed", side: "client", stream, trace }),
+    ]);
+    const text = JSON.stringify(logs);
+    for (const id of forged) expect(text).not.toContain(id);
+    expect(logs.filter((line) => line.event === "client_connect")).toHaveLength(2);
+  });
+
   it("carry what a handler threw and throw it on, without tokens or JSON.parse's quoted input", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
