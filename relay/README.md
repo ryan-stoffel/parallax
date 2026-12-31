@@ -133,17 +133,33 @@ Once a minute the Worker reads what Cloudflare counted, and stops the route at e
 
 To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each credential holds 15 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have the route at once: 60 credentials by default, which is about 40 lasting sessions, and none under 15. One account gets at most 12 of them, a fair share per account. While all are taken, other sessions stay on the relay as before, and ask again by themselves. Keep `TURN_DAILY_GB` at 1 or less, since above that the count can pass `TURN_MONTHLY_GB` (0118). A raised one counts for an account already past it from the next day. A value that isn't a number above 0 turns the route off. Raising `TURN_MONTHLY_GB` past 1,000 can cost money.
 
-To see where it stands, run this and wait up to a minute. Production keeps no logs, so it shows only lines from now on. It needs `wrangler login`, since the deploy token above can't do it:
+To see where it stands and how full it got, run this at any time and wait up to a minute. It needs `wrangler login`, since the deploy token above can't do it:
 
 ```sh
 corepack pnpm exec wrangler tail --env="" --search turn_usage
 ```
+
+Each minute it prints a line for now:
 
 - `route` is `open`, or `closed` with `why`: `monthly_limit`, or `unread` when Cloudflare's count couldn't be read. A line with `"where":"turn_usage"` then says why in `message`.
 - `month_gb` is what was used in 31 days, and `month_limit_gb` its limit.
 - `accounts_past_day` is how many accounts are past `day_limit_gb` today.
 - `places_used` is how many of the `places` are taken, 60 when most of the month is left. A credential takes one until 6 minutes after its end, or after it was due to end when it's revoked. While `places_used` is at or above `places`, sessions are turned away and stay on the relay. It can be above, since `places` falls as the month fills up.
 - `credentials` is how many work now, and `revoked` how many this reading ended.
+
+Under it is a table of the last 31 days, the newest first. The meter keeps it, since production keeps no logs. It counts for all accounts together, and nothing in it is about one account:
+
+```
+ UTC day     most places      refused           GB
+ 2027-01-20           48            3        12.40
+ 2027-01-19           31            0         9.75
+```
+
+- `most places` is the most that were taken at once.
+- `refused` is how often a session asked for a place and there was none. The same session asks again, 8 times in its first hour, so fewer sessions than that were refused. When the relay is deployed, up to 99 of a day's refusals can be lost once it has over 100.
+- `GB` is what was used that day, both directions together.
+
+**The relay also emails `support@parallax.codes`, which reaches Ryan, before the route is regularly full.** It sends the same table on a day whose `most places` reaches three quarters of the places, 45 of 60, and at most once a day. Nothing breaks when the route is full. More places take a higher `TURN_MONTHLY_GB`. When the email can't be sent, a line with `"where":"turn_notice"` says why, and the relay tries again every minute.
 
 #### Set up
 
@@ -184,6 +200,13 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    The last line should print `401`. Later deploys keep the secrets.
 7. Run the `wrangler tail` command under [Limits](#limits). Within a minute it should show `"route":"open"`. After the first deploy with a schedule, Cloudflare can take 15 minutes to start it, and until then nobody gets the route. **From then on every account has it, so do the first [check on real use](#checks-on-real-use) now.**
 8. In the Cloudflare dashboard, open Manage Account > Billing > Billable Usage, select Create budget alert, and set it to $1, or a little over what the account's usage costs in a normal month. It only sends an email, and it doesn't depend on this code.
+9. Check that the relay's [email](#limits) can reach you. This sends one from the same address, and needs `wrangler login`:
+
+   ```sh
+   corepack pnpm exec wrangler email sending send --from relay@parallax.codes --to support@parallax.codes --subject "Parallax Relay test" --text "The relay can email you."
+   ```
+
+   If it says that the domain can't send, open Compute > Email Service > Email Sending in the Cloudflare dashboard, and see that `parallax.codes` is listed there.
 
 #### Turn it off
 
@@ -231,7 +254,7 @@ How soon a revoked credential stops was measured on 2026-12-31: 20 to 286 s in 2
 
 #### On staging
 
-On staging the same four secrets go in with `wrangler secret put <name> --env staging`, before the deploy. Delete them there once the test is done. Staging counts the whole Cloudflare account's use, production's included, and limits only its own sessions. `scripts/e2e.mjs` needs none: with `PLXD_TEST_TURN` set it plays Cloudflare's API itself.
+On staging the same four secrets go in with `wrangler secret put <name> --env staging`, before the deploy. Delete them there once the test is done. Staging counts the whole Cloudflare account's use, production's included, and limits only its own sessions. It sends the same email as production when its own places are nearly full. `scripts/e2e.mjs` needs none: with `PLXD_TEST_TURN` set it plays Cloudflare's API itself.
 
 ### Deleted accounts
 

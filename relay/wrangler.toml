@@ -60,6 +60,11 @@ class_name = "StreamRelay"
 name = "TURN_METER"
 class_name = "TurnMeter"
 
+# For its email when the UDP relay is nearly full (0118, PLX-2052), to an address that reaches Ryan.
+[[send_email]]
+name = "TURN_NOTICES"
+destination_address = "support@parallax.codes"
+
 # Anonymous requests per address and host, before they reach a host's object.
 [[ratelimits]]
 name = "ANON"
@@ -105,6 +110,11 @@ class_name = "StreamRelay"
 [[env.dev.durable_objects.bindings]]
 name = "TURN_METER"
 class_name = "TurnMeter"
+
+# `wrangler dev` writes the email to a file and sends nothing.
+[[env.dev.send_email]]
+name = "TURN_NOTICES"
+destination_address = "support@parallax.codes"
 
 [[env.dev.ratelimits]]
 name = "ANON"
@@ -161,6 +171,10 @@ class_name = "StreamRelay"
 [[env.staging.durable_objects.bindings]]
 name = "TURN_METER"
 class_name = "TurnMeter"
+
+[[env.staging.send_email]]
+name = "TURN_NOTICES"
+destination_address = "support@parallax.codes"
 
 # Its own namespace, so staging's counts and production's stay apart.
 [[env.staging.ratelimits]]

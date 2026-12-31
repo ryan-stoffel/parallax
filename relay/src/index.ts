@@ -73,6 +73,8 @@ export interface Env {
   USERS: DurableObjectNamespace<UserAccount>;
   /** One object, which counts what the UDP relay uses and gives out its credentials (0118). */
   TURN_METER: DurableObjectNamespace<TurnMeter>;
+  /** Emails the relay's owner when the UDP relay is nearly full (PLX-2052). */
+  TURN_NOTICES?: SendEmail;
   /** Anonymous requests (webhooks and the WebSockets that prove themselves) per address and
    *  host, before they reach a host's object. */
   ANON: RateLimit;

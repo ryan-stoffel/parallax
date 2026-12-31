@@ -47,6 +47,13 @@ export const MAX_HELD = 2 * MAX_LIVE;
  *  leaves the route a minute before the end, and a route of under 5 minutes makes it wait for the next. */
 export const REUSE = 8 * MINUTE;
 
+/** How much of the places a day has to take at once for the relay's owner to get an email. */
+const NEARLY_FULL = 3 / 4;
+
+/** A day's first refusals are saved one by one, up to this many. Then only each one that many further
+ *  is, so that a route that is always full costs nothing noticeable. The next check saves the rest. */
+const SAVED_REFUSALS = 100;
+
 /** How many credentials to revoke at once. A Worker's seventh open request waits for one of the others,
  *  and its time to answer runs meanwhile. */
 const REVOKES = 6;
@@ -69,11 +76,18 @@ type Held = {
   until: number;
 };
 
+/** What one UTC day saw (PLX-2052): the `most` places taken at once, and how many requests for a
+ *  credential were `refused` for lack of a place. Nothing in it says whose. */
+type Count = { most: number; refused: number };
+
 const reusable = (held: Held): held is Held & { password: string } =>
   held.password !== undefined && held.ends - Date.now() >= REUSE;
 
 /** The UTC day of a time, as `2026-12-31`. */
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/** The first of the [`DAYS`] that end with the one of a time. */
+const firstDay = (at: number) => day(at - (DAYS - 1) * DAY);
 
 /** A limit in bytes, `standard` GB when its var is unset. One that isn't a number above 0 is 0, which
  *  turns the route off. */
@@ -96,6 +110,9 @@ export const turnMeter = (env: Env) =>
 export class TurnMeter extends DurableObject<Env> {
   /** The accounts whose credential Cloudflare is making now, so that a burst counts too. */
   private asking: string[] = [];
+
+  /** Each UTC day of the last [`DAYS`], as counted so far. */
+  private counts = this.ctx.storage.kv.get<Record<string, Count>>("counts") ?? {};
 
   /**
    * A credential for the session on `stream` of `account`'s host `host`, whose other open streams are
@@ -122,6 +139,7 @@ export class TurnMeter extends DurableObject<Env> {
     }
     await over;
     const error = this.refusal(account);
+    if (error === "monthly_limit") this.count(1);
     if (error) return { error };
     this.asking.push(account);
     try {
@@ -169,8 +187,9 @@ export class TurnMeter extends DurableObject<Env> {
 
   /**
    * Reads Cloudflare's figures, then revokes the credentials there's no longer room for: those of an
-   * account past its day, then the soonest to end, and every one without a recent reading. Logs one
-   * `turn_usage` line, which is how the relay's owner sees a limit reached (README.md).
+   * account past its day, then the soonest to end, and every one without a recent reading. Logs a
+   * `turn_usage` line and a table of the last [`DAYS`], which is how the relay's owner sees a limit
+   * reached and how full the route gets (README.md).
    */
   async check() {
     await this.read();
@@ -185,6 +204,7 @@ export class TurnMeter extends DurableObject<Env> {
     // Without those that no longer count.
     this.save(this.held());
     if (left.length) await this.watch();
+    this.count();
     logEvent("turn_usage", {
       route: room ? "open" : "closed",
       ...(!room && { why: reading ? "monthly_limit" : "unread" }),
@@ -197,6 +217,61 @@ export class TurnMeter extends DurableObject<Env> {
       places: room,
       revoked,
     });
+    // Not JSON as the other lines are, since a person reads it, in `wrangler tail`.
+    console.log(`turn_usage by day\n${this.table()}`);
+    if (reading) await this.notice(room, this.used(reading));
+  }
+
+  /** Counts the places taken now, and `more` requests that were refused for lack of one. */
+  private count(more = 0) {
+    const at = Date.now();
+    const last = this.counts[day(at)];
+    const refused = (last?.refused ?? 0) + more;
+    this.counts[day(at)] = { most: Math.max(last?.most ?? 0, this.held().length), refused };
+    if (more && refused > SAVED_REFUSALS && refused % SAVED_REFUSALS) return;
+    this.counts = Object.fromEntries(Object.entries(this.counts).filter(([date]) => date >= firstDay(at)));
+    this.ctx.storage.kv.put("counts", this.counts);
+  }
+
+  /** The last [`DAYS`] as text, the newest first. A day on which nothing ran has no line. */
+  private table(): string {
+    const bytes = this.ctx.storage.kv.get<Reading>("reading")?.days ?? {};
+    const days = Object.entries(this.counts).sort().reverse();
+    return [
+      ["UTC day   ", "most places", "refused", "GB"],
+      ...days.map(([date, { most, refused }]) => [date, `${most}`, `${refused}`, ((bytes[date] ?? 0) / GB).toFixed(2)]),
+    ]
+      .map((row) => row.map((cell) => cell.padStart(11)).join("  "))
+      .join("\n");
+  }
+
+  /** Emails the relay's owner, once on a day whose most places reach [`NEARLY_FULL`] of the `room`
+   *  there is. */
+  private async notice(room: number, used: number) {
+    const today = day(Date.now());
+    const most = this.counts[today]?.most;
+    if (!this.env.TURN_NOTICES || !most || most < room * NEARLY_FULL) return;
+    if (this.ctx.storage.kv.get("noticed") === today) return;
+    // First, since the next check can come before this one's email is sent.
+    this.ctx.storage.kv.put("noticed", today);
+    try {
+      await this.env.TURN_NOTICES.send({
+        from: "relay@parallax.codes",
+        to: "support@parallax.codes",
+        subject: `Parallax Relay: the fast route had ${most} places taken, of ${room}`,
+        text: [
+          `Today ${most} of the fast route's places were taken at once. It has ${room} now. The last ${DAYS} days used ${(used / GB).toFixed(0)} GB of ${this.monthly() / GB}.`,
+          "Sessions that find no place stay on the relay as before, with no error.",
+          this.table(),
+          "What the numbers mean: https://github.com/ryan-stoffel/parallax/blob/develop/relay/README.md#limits",
+          "This comes at most once a day.",
+        ].join("\n\n"),
+      });
+    } catch (error) {
+      // The next check tries again.
+      this.ctx.storage.kv.delete("noticed");
+      logError("turn_notice", {}, error);
+    }
   }
 
   /** Saves Cloudflare's figures. When they can't be read, the last ones stay and grow old. */
@@ -204,7 +279,7 @@ export class TurnMeter extends DurableObject<Env> {
     if (!turnReady(this.env)) return;
     const at = Date.now();
     const saved = this.ctx.storage.kv.get<Reading>("reading");
-    const oldest = day(at - (DAYS - 1) * DAY);
+    const oldest = firstDay(at);
     // Every day on the first reading of each, for figures that came late. Then the last two.
     const since = saved && day(saved.at) === day(at) ? day(at - DAY) : oldest;
     try {

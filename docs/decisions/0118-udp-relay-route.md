@@ -2,7 +2,7 @@
 
 - Status: accepted; amends [0091](0091-connect-over-relay.md) (how a direct Connect session is set up, and what it does when no direct path works)
 - Date: 2026-12-30
-- Issue: PLX-1994, PLX-2008 for the limits, PLX-2036 for connections that drop, and PLX-2050 for giving it to every account
+- Issue: PLX-1994, PLX-2008 for the limits, PLX-2036 for connections that drop, PLX-2050 for giving it to every account, and PLX-2052 for showing how full it is
 - Changed on 2026-12-31 (PLX-2050): every account gets the route. Until then it was to be only for accounts on a list
 
 ## Context
@@ -53,7 +53,8 @@ Cloudflare has no limit to set on this. Its spending limits cover Workers and Du
 - **When every place is taken, a session stays where it started, on the WebSocket.** It asks for a credential only after 500 ms without a direct path, and carries its messages meanwhile, so the refusal costs it no time and shows no error. Two `plxd` processes on one Mac, with the relay under `wrangler dev`, connected in 29 and 37 ms at the median in two runs of 12 dials with the route full, and in 44 and 46 ms in two with it off. It asks again as after a limit, and gets a place that has come free. Each time it asks takes two requests to Durable Objects, so 100 sessions that are always open and always refused cost about 2 cents a month. A new session asks more often, 8 times in its first hour. So 10,000 users who each start ten sessions of an hour a day, all refused, cost about $7 a month.
 - **No count, no route.** With no good reading for 150 s, the relay gives out nothing and revokes every credential. A missing token, an error, a page that may lack rows, or a figure it can't read isn't a good reading. A day's figure never goes down, and a limit that isn't a number above 0 is a limit of 0.
 - **It doesn't depend on the schedule.** Cloudflare skipped or delayed Workers' schedules for hours on [October 23](https://www.cloudflarestatus.com/incidents/3ts1mfzs0khz) and [October 26](https://www.cloudflarestatus.com/incidents/97y1vy5nsjrn), 2026. While any credential works, the object also has an alarm of its own for when the last reading gets too old.
-- **The relay's owner sees it** in a `turn_usage` log line every minute ([relay/README.md](../../relay/README.md#udp-relay)).
+- **The relay's owner sees it** in a `turn_usage` log line every minute ([relay/README.md](../../relay/README.md#limits)).
+- **The meter keeps how full each of the last 31 days was**: the most places taken at once, how many requests found none, and the GB. Production keeps no logs, so a full route would otherwise show only while somebody watches, and a session that is refused shows no error. The numbers are for all accounts together and say nothing about one. They come out under the `turn_usage` line, which only somebody signed in to the Cloudflare account can read. When a day reaches three quarters of the places, the meter emails the relay's owner, at most once a day. It takes no request per session and no timer. It adds one stored row a minute, one for each of a day's first 100 refusals, and one for every 100 after those.
 - **The schedule costs under $0.25 a month** at Cloudflare's list prices, however many people use the route. The time limit on each call to Cloudflare ends with its answer. One that ran on kept the meter loaded 5 s longer after every reading, which is 29,000 of the [400,000 GB-s a month](https://developers.cloudflare.com/durable-objects/platform/pricing/) that Cloudflare includes for the whole account (PLX-2041). A session that is always on the route costs about 1 cent a month, for a credential every 15 minutes.
 - **Handing credentials on costs next to nothing.** A new credential writes four rows to the meter's storage, and one that is handed on writes one, so a session that is always on the route writes about 13,000 a month of the 50 million included. It needs no timer, so it doesn't keep the meter loaded.
 
@@ -140,6 +141,7 @@ Both computers need a `plxd` with this change for either UDP route. With an olde
 - **A list of the accounts that get it**, as this record first had. Somebody would have to add each new user, and each change drops every connection to the relay. The limits keep the cost down however many accounts there are, so a list would only choose who gets the places.
 - **Counting the bytes ourselves.** They never pass through the relay, and what `plxd` reports is only its own word.
 - **Reading Cloudflare's count for each request.** It adds a call to every session, and Cloudflare allows [300 of them in 5 minutes](https://developers.cloudflare.com/analytics/graphql-api/limits/).
+- **Another way to show how full it is** (PLX-2052). A page on the relay takes one more secret and is one more public address to protect. [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/) takes a token and an SQL query to read, and a [monitor](https://developers.cloudflare.com/notifications/monitors) made by hand in the dashboard to send an email.
 - **Short credentials alone, with nothing revoked.** Each would have to hold back its whole life both ways, 26 GB in place of 15.
 
 ## Consequences
@@ -148,5 +150,5 @@ Both computers need a `plxd` with this change for either UDP route. With an olde
 - When the direct path dies and the UDP relay is up, the session moves to it 2.5 s after the last answer. QUIC then sends again on its own schedule, so a call in flight waited 1.6 to 4.8 s in all in 35 runs on a test network with 5 to 60 ms each way.
 - A UDP route that dies with no other stalls the session for about 5 s. The router's slowest answer above took 1.3 s, so a much shorter wait would give up on routes that work.
 - The relay's daily limit of 2 GiB doesn't count what goes over either UDP route. The UDP relay has its own, above. The part of a day that localhost sites may use (0117) does count the UDP relay, and leaves out only the direct path.
-- With more than about 40 lasting sessions that have no direct path, the others stay on the WebSocket until a place comes free. `turn_usage` shows how many places are taken.
+- With more than about 40 lasting sessions that have no direct path, the others stay on the WebSocket until a place comes free. The relay's owner gets an email before that is regular.
 - Turning the route on or off deploys the Worker, which drops every connection to the relay, so it takes effect at once, on running sessions too.
