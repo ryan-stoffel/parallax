@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::agent::ModelRef;
+use crate::bundle::{BundleFile, BundleId};
 use crate::id::uuid_v7_id;
 use crate::peer::RemoteThreadRef;
 use crate::{
@@ -548,6 +549,36 @@ pub struct RepoFetchBaseResult {
     pub commit: String,
 }
 
+/// Params of `repo/hasCommits`, behind `threadMoveWork` (PLX-1992): which commits of a thread on
+/// another computer this repository has. When it lacks one of `pushed`, `origin` is fetched first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoHasCommitsParams {
+    /// The entry's id.
+    pub repo: RepoId,
+    /// `thread/inspectWork`'s `pushed`.
+    pub pushed: Vec<String>,
+    /// `thread/inspectWork`'s `commits`. At most 512 with `pushed`.
+    pub commits: Vec<String>,
+    /// `thread/inspectWork`'s `branch`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+}
+
+/// Result of `repo/hasCommits`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoHasCommitsResult {
+    /// Those of `pushed` and `commits` that one of the repository's refs leads to.
+    pub commits: Vec<String>,
+    /// The commit its own `branch` is at, unless a folder has it checked out. The thread would take
+    /// that branch, so its history has to have this commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch_tip: Option<String>,
+}
+
 /// Params of `thread/start`: starts a normal thread's agent in its own worktree, as `agent/start`
 /// starts a worker. With `approvals`, a Claude thread is full Claude Code in every mode, with no
 /// worker sandbox (0034); without it, it keeps the worker's sandbox (0013).
@@ -846,6 +877,138 @@ pub struct ThreadReceiveParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub base: Option<String>,
+    /// The thread's commits, staged state, and files, which its worktree starts with instead of at
+    /// `base` (PLX-1992). Behind `threadMoveWork`. The run id then also comes from the
+    /// conversation and `tip`, so a thread that changed since it was last received is a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub work: Option<ReceivedWork>,
+}
+
+/// A moving thread's work, for `thread/receive`: what `thread/packWork` made, written here with
+/// `bundle/begin` and `bundle/write`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceivedWork {
+    /// The written bundle. It is removed either way.
+    pub bundle: BundleId,
+    /// `thread/packWork`'s `tip`.
+    pub tip: String,
+    /// `thread/packWork`'s `branch`. The worktree gets it, unless a branch here has that name: then
+    /// the thread's short run id goes after it, and the one here stays as it is. Absent, or this
+    /// repository's default branch, means a new branch, named as usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+}
+
+/// Params of `thread/inspectWork`, behind `threadMoveWork` (PLX-1992): whether a thread's work can
+/// move to another computer as it is. Changes nothing. Fails with `gitRefused` or `bundleTooLarge`,
+/// whose message says what to do first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadInspectWorkParams {
+    /// The thread.
+    pub run_id: RunId,
+}
+
+/// Result of `thread/inspectWork`: what `repo/hasCommits` asks the other computer about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadInspectWorkResult {
+    /// The branch the thread keeps. Absent on the repository's default branch or no branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+    /// The newest commits of the thread's history that `origin` has.
+    pub pushed: Vec<String>,
+    /// Commits of its history, newest first and further apart the older they are.
+    pub commits: Vec<String>,
+    /// Whether some of its files are in Git LFS. They arrive as the pointers Git keeps.
+    pub pointers: bool,
+    /// One of its files that goes through another Git filter, if any does. Those arrive as Git
+    /// checks them out on the other computer, without what the filter leaves out of a commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filtered: Option<String>,
+    /// The files Git doesn't track yet, which go along: at most the first 200.
+    pub untracked: Vec<String>,
+    /// How many of those there are.
+    pub untracked_count: u64,
+    /// Whether its conversation has images. Their contents stay.
+    pub images: bool,
+    /// Whether its conversation is too long for `thread/export`, so its oldest part stays.
+    pub cut: bool,
+}
+
+/// Params of `thread/packWork`, behind `threadMoveWork` (PLX-1992): bundles a thread's commits,
+/// staged state, and files, ignored ones aside, for `bundle/read`. Changes nothing in the thread's
+/// folder. Fails as `thread/inspectWork` does, and with `gitRefused` when the other computer's
+/// branch has commits the thread doesn't.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPackWorkParams {
+    /// The thread.
+    pub run_id: RunId,
+    /// `repo/hasCommits`'s `commits`, left out of the bundle. Empty for a scratch repository.
+    pub have: Vec<String>,
+    /// `repo/hasCommits`'s `branchTip`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch_tip: Option<String>,
+}
+
+/// Result of `thread/packWork`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPackWorkResult {
+    /// The commit the bundle's ref is at. Its tree is the thread's files, its parent's tree is
+    /// what is staged, and that one's parent is the thread's own commit.
+    pub tip: String,
+    /// The branch the thread keeps, as in `thread/inspectWork`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+    /// The thread's newest turn, for `thread/finishMove`. Absent when it has only its prompt's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turn: Option<TurnId>,
+    /// The bundle, for `bundle/read` and `bundle/drop`.
+    pub bundle: BundleFile,
+}
+
+/// Params of `thread/finishMove`, behind `threadMoveWork` (PLX-1992): archives a thread another
+/// computer has received, if it's still what `thread/packWork` bundled. Fails with `gitRefused` and
+/// leaves it as it is when its commits, staged state, files, branch, or conversation changed since,
+/// or when it's running or has a message waiting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadFinishMoveParams {
+    /// The thread.
+    pub run_id: RunId,
+    /// `thread/packWork`'s `tip`.
+    pub tip: String,
+    /// `thread/packWork`'s `branch`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<String>,
+    /// `thread/packWork`'s `turn`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub turn: Option<TurnId>,
+}
+
+/// Params of `thread/undoMove`, behind `threadMoveWork` (PLX-1992): deletes a thread
+/// `thread/receive` made, with its worktree and branch, when `thread/finishMove` refused where it
+/// came from. Fails with `gitRefused`, whose message says where the copy is, once the thread has gone
+/// on here or its folder isn't as it arrived.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadUndoMoveParams {
+    /// The received thread.
+    pub run_id: RunId,
+    /// `thread/packWork`'s `tip`.
+    pub tip: String,
 }
 
 /// Params of `repo/refs`, behind the `repoRefs` capability. Fails with `repoNotFound` for an

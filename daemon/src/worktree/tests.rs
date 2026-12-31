@@ -403,6 +403,7 @@ async fn worktree_git_commands_ignore_a_rewritten_git_file() {
 }
 
 mod checkpoint;
+mod moving;
 mod review;
 
 /// The counts start from a copy of the folder's index, whose record of a file must not hide an

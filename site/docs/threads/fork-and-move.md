@@ -48,25 +48,30 @@ Before you start:
 
 - Both computers are connected, and run a version that can move threads.
 - The agent isn't working.
-- The thread's changes are committed.
-- The other computer has the same repository, with the same `origin`. A thread without a repository can move too.
+- The thread's repository has a remote named `origin` that the other computer can reach. A thread without a repository can move too.
 
 Then:
 
 1. In the sidebar, open the thread's menu and choose **Move to another computer…**.
 2. Choose **Move here** beside the computer.
+3. If that computer doesn't have the repository, choose **Clone and move**.
 
-Parallax pushes the thread's branch to `origin`, fetches it on the other computer, makes a worktree there, and copies the conversation. The thread here is archived, not deleted. On the other computer, a new session starts with your next message and gets the conversation as text.
+Parallax makes a worktree there with the thread's commits, staged and unstaged changes, deletions, and new files, and copies the conversation. Nothing is pushed to `origin`. The thread here is archived, not deleted, once the other computer has everything. On the other computer, a new session starts with your next message and gets the conversation as text.
+
+The window lists the new files that git doesn't track yet, so check there for one that shouldn't go. Files that git ignores, such as `.env`, stay on the first computer. Git LFS files arrive as pointers: run `git lfs pull` in the thread's folder there. If the repository uses another Git filter, such as nbstripout or git-crypt, commit the files it changes before you move the thread. They go through the other computer's own filters when they arrive.
 
 | Message | What to do |
 | --- | --- |
-| **It has uncommitted changes. Commit or discard them, then move it.** | Commit in **Thread details**, then try again |
-| **Its folder has no branch checked out to move.** | Check out a branch in the thread's folder |
+| The thread is still running, or has a background task | Wait for it to finish, or stop it |
+| The thread changed while it was moving | It's still here. Try again to move it with the change |
+| The thread's work is too large | A move carries up to 64 MiB of packed changes. Commit and push them, or add what doesn't belong to `.gitignore` |
+| The other computer has a copy of this thread that was changed there | Both copies are kept. The message says which folder the other one is in |
+| The branch on the other computer has commits this thread doesn't | Merge or rebase onto them here, or rename the branch |
+| The folder is in the middle of a merge or rebase, or has conflicts | Finish or abort it |
 | It has no origin to move through | Add a remote named `origin` that both computers can reach |
-| The other computer doesn't have this repository | Clone it there first |
-| The other computer couldn't fetch the branch | Check that it's online and that its git can read the remote |
+| **It has uncommitted changes. Commit or discard them, then move it.** | One of the computers has an older version, which moves only pushed commits. Update Parallax there, or commit in **Thread details** |
 
-**Try again** continues where the move stopped.
+A message can also name a file a move can't bring, such as one in another repository inside the folder, and says what to do about it. A move that's refused changes nothing on either computer.
 
 ## Claude Remote Control sessions
 

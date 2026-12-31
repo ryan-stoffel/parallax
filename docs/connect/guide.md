@@ -125,6 +125,12 @@ Updating the relay ends every stream, and apps reconnect by themselves.
 
 If the relay or Clerk, the sign-in service, is down, the app says so. Computers on the same network keep working.
 
+## Move a thread to another computer
+
+In the desktop app, open the thread's menu in the sidebar, choose **Move to another computer…**, then **Move here** beside a computer. The thread continues there in a new worktree, with its unpushed commits, staged and unstaged changes, and new files. Nothing is pushed to `origin`, and the thread here is archived once the other computer has it all. If that computer doesn't have the repository, Parallax offers to clone it.
+
+Files Git ignores, such as `.env`, stay behind, and the window lists the new files that go along. If the thread changes while it moves, it stays where it is, and **Try again** moves it as it is then. A thread has to stop working before it moves, and a move carries up to 64 MiB of packed changes. If either computer runs an older `plxd`, the thread's changes have to be committed, and its branch goes through `origin`.
+
 ## Limits
 
 | Limit | Value |

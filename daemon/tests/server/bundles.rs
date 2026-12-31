@@ -183,7 +183,7 @@ async fn refused(
     let client = &mut device.client;
     let id = client
         .call::<BundleBegin>(BundleBeginParams {
-            run: device.run,
+            run: Some(device.run),
             size: bytes.len() as u64,
             sha256,
         })
@@ -290,7 +290,7 @@ async fn a_bundle_over_the_cap_is_refused_and_not_kept() {
     let begin = device
         .client
         .call::<BundleBegin>(BundleBeginParams {
-            run: device.run,
+            run: Some(device.run),
             size: 2049,
             sha256: sha256(b""),
         })
@@ -341,7 +341,7 @@ async fn only_a_known_run_and_hex_object_ids_are_taken() {
         INVALID_PARAMS
     );
     let begin = BundleBeginParams {
-        run,
+        run: Some(run),
         size: 1,
         sha256: "-".repeat(64),
     };
@@ -353,7 +353,7 @@ async fn only_a_known_run_and_hex_object_ids_are_taken() {
     // A chunk goes only where the last one ended, inside the promised size.
     let id = client
         .call::<BundleBegin>(BundleBeginParams {
-            run,
+            run: Some(run),
             size: 4,
             sha256: sha256(b"abcd"),
         })

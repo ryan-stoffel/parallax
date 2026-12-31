@@ -75,7 +75,7 @@ use parallax_protocol::{
     AgentPermission, AgentRun, AgentSendParams, AgentStartParams, ApprovalId, CliKind, ErrorKind,
     GitStatus, ImageId, ImageMediaType, OrchestratorPermission, OrchestratorThreadId,
     ParallaxEvent, PrActParams, PrDiffParams, PrDiffResult, PrState, PrViewParams, PromptImage,
-    PullRequest, QueueResult, Role, RunId, ScopeId, TurnId,
+    PullRequest, QueueResult, Role, RunId, ScopeId, ThreadArchiveResult, TurnId,
 };
 use parallax_store::{RunFields, RunState, StoreError, ThreadFields, WorktreeFields};
 use tokio::sync::{mpsc, oneshot};
@@ -85,6 +85,7 @@ use tokio_util::task::TaskTracker;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use self::actor::WorkAction;
 use self::actor::{Actor, Command, Queued};
 pub(crate) use self::actor::{Delivery, GitAction, QueueOp, logged_events, session_account};
 pub(crate) use self::convert::NO_WRITE;
@@ -99,7 +100,10 @@ use crate::context::memory;
 use crate::dispatcher::{self, Lane};
 use crate::routing::{self, BackendRegistry, Defaults, Resolved, RoutingError};
 use crate::server::Daemon;
-use crate::worktree::{CreatedWorktree, PrError, WorktreeError, WorktreeManager, github_pr_urls};
+use crate::worktree::{
+    CreatedWorktree, MovedWork, PackedWork, PrError, Work, WorktreeError, WorktreeManager,
+    github_pr_urls,
+};
 
 /// How long a stopping plxd waits for its runs to record that they were interrupted.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(15);
@@ -714,11 +718,19 @@ async fn create_worktree(
 ) -> Result<(CreatedWorktree, PathBuf, PathBuf), ErrorObject> {
     let branch_slug = thread.and_then(|thread| thread.branch_slug.as_deref());
     let base = base.or(thread.and_then(|thread| thread.git_ref.as_deref()));
-    let created = agents
-        .worktrees
-        .create_named(repo_path, run_id, base, branch_slug)
-        .await
-        .map_err(|error| worktree_failed(&error))?;
+    let created = if let Some(work) = thread.and_then(|thread| thread.work.as_ref()) {
+        agents
+            .worktrees
+            .create_moved(repo_path, run_id, work)
+            .await
+            .map_err(|error| crate::methods::moving::failed(&error))?
+    } else {
+        agents
+            .worktrees
+            .create_named(repo_path, run_id, base, branch_slug)
+            .await
+            .map_err(|error| worktree_failed(&error))?
+    };
     let paths = async {
         let worktree = sandbox_path(&created.path, "the run's worktree")?;
         Ok::<_, ErrorObject>((worktree, git_common_dir(agents, repo_path).await?))
@@ -1055,6 +1067,8 @@ pub(crate) struct NewThread {
     pub fields: ThreadFields,
     /// Set for a fork (0050): no CLI starts, and its log begins with the parent's transcript.
     pub fork: Option<NewFork>,
+    /// Another computer's thread's work, which its worktree starts with (PLX-1992).
+    pub work: Option<MovedWork>,
 }
 
 /// What a fork (0050) adds to a new thread.
@@ -1087,23 +1101,18 @@ fn parent(thread: Option<&NewThread>, orchestrator: Option<OrchestratorThreadId>
         .or(orchestrator.map(Uuid::from))
 }
 
-/// A new fork's run, recorded with no CLI (0050): logs the parent's transcript up to the fork
-/// point as the fork's own, after its `agent.started`, in one job. Its first `agent/send` starts a
-/// CLI. The copy is its own job, after the one that records the run, since a long transcript
-/// shouldn't hold that one up: a crash between the two leaves the fork with none of it.
-async fn fork_created(
+/// Logs `transcript`, one list of items per event, as run `run_id`'s own at `at`, in one job: all
+/// of it or none.
+pub(crate) async fn copy_transcript(
     daemon: &Daemon,
     project: ScopeId,
     run_id: RunId,
-    fork: NewFork,
-    row: &parallax_store::Run,
-    worktree: Option<parallax_store::Worktree>,
-    thread: Option<parallax_store::Thread>,
-) -> Result<CreatedRun, ErrorObject> {
-    let at = row.created_at;
-    let copied = store(daemon, move |db| {
+    at: jiff::Timestamp,
+    transcript: Vec<Vec<AgentOutputItem>>,
+) -> Result<(), ErrorObject> {
+    store(daemon, move |db| {
         db.copying = true;
-        for items in fork.transcript {
+        for items in transcript {
             db.stage(
                 at,
                 Some(project),
@@ -1116,7 +1125,23 @@ async fn fork_created(
         }
         Ok(())
     })
-    .await;
+    .await
+}
+
+/// A new fork's run, recorded with no CLI (0050): logs the parent's transcript up to the fork
+/// point as the fork's own, after its `agent.started`. Its first `agent/send` starts a CLI. The
+/// copy is its own job, after the one that records the run, since a long transcript shouldn't hold
+/// that one up: a crash between the two leaves the fork with none of it.
+async fn fork_created(
+    daemon: &Daemon,
+    project: ScopeId,
+    run_id: RunId,
+    fork: NewFork,
+    row: &parallax_store::Run,
+    worktree: Option<parallax_store::Worktree>,
+    thread: Option<parallax_store::Thread>,
+) -> Result<CreatedRun, ErrorObject> {
+    let copied = copy_transcript(daemon, project, run_id, row.created_at, fork.transcript).await;
     if let Err(error) = copied {
         warn!(run = %run_id, error = %error.message, "could not copy a fork's transcript");
     }
@@ -2270,6 +2295,51 @@ pub(crate) async fn git(
     action: GitAction,
 ) -> Result<GitStatus, ErrorObject> {
     ask(&daemon, run_id, |reply| Command::Git { action, reply }).await
+}
+
+/// `thread/inspectWork` (PLX-1992), through the run's actor.
+pub(crate) async fn inspect_work(daemon: &Arc<Daemon>, id: RunId) -> Result<Work, ErrorObject> {
+    ask(daemon, id, |reply| {
+        Command::Work(WorkAction::Inspect(reply))
+    })
+    .await
+}
+
+/// `thread/packWork` (PLX-1992) into `file`, through the run's actor, with its params checked.
+/// Returns the thread's newest turn too.
+pub(crate) async fn pack_work(
+    daemon: &Arc<Daemon>,
+    id: RunId,
+    have: Vec<String>,
+    branch_tip: Option<String>,
+    file: PathBuf,
+) -> Result<(PackedWork, Option<TurnId>), ErrorObject> {
+    ask(daemon, id, |reply| {
+        Command::Work(WorkAction::Pack {
+            have,
+            branch_tip,
+            file,
+            reply,
+        })
+    })
+    .await
+}
+
+/// `thread/finishMove` (PLX-1992), through the run's actor.
+pub(crate) async fn finish_move(
+    daemon: &Arc<Daemon>,
+    id: RunId,
+    packed: PackedWork,
+    turn: Option<TurnId>,
+) -> Result<ThreadArchiveResult, ErrorObject> {
+    ask(daemon, id, |reply| {
+        Command::Work(WorkAction::Finish {
+            packed,
+            turn,
+            reply,
+        })
+    })
+    .await
 }
 
 /// Marks every run the store still has as `starting` or `running` as `interrupted`: plxd stopped

@@ -101,7 +101,7 @@ mod git;
 mod placed;
 mod revert;
 mod waiting;
-pub(crate) use git::GitAction;
+pub(crate) use git::{GitAction, WorkAction};
 
 /// How long transcript items wait to be sent together as one `agent.output` (0007).
 const COALESCE: Duration = Duration::from_millis(50);
@@ -237,6 +237,8 @@ pub(super) enum Command {
         action: GitAction,
         reply: oneshot::Sender<Result<GitStatus, ErrorObject>>,
     },
+    /// `thread/inspectWork` or `thread/packWork` (PLX-1992).
+    Work(WorkAction),
     /// `thread/delete` (#110) and `orchestrator/delete` (PLX-338): stops the run's CLI, waits for
     /// it to exit, and deletes the run. A push or Open PR in flight refuses it, unless `wait`.
     Delete {
@@ -333,6 +335,7 @@ impl Command {
             Self::Queue { reply, .. } => fail(reply, error),
             Self::OpenPr { reply, .. } => fail(reply, error),
             Self::Git { reply, .. } => fail(reply, error),
+            Self::Work(action) => action.refuse(error),
             Self::Delete { reply, .. }
             | Self::RenameBranch { reply, .. }
             | Self::StopTask { reply, .. } => fail(reply, error),
@@ -1065,6 +1068,7 @@ impl Actor {
             && self.slot_wait.is_none()
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per command")]
     async fn on_command(&mut self, command: Command) {
         if self.pending_revert.is_some() && !command.runs_while_reverting() {
             command.refuse(ErrorObject::parallax(ErrorKind::RevertRefused, "A checkpoint revert is pending. Retry that revert before starting a turn or changing this thread."));
@@ -1114,6 +1118,7 @@ impl Actor {
                 let _ = reply.send(self.set_pr_link(url, linked).await);
             }
             Command::Git { action, reply } => self.on_git(action, reply).await,
+            Command::Work(action) => self.on_work(action).await,
             Command::Revert {
                 command_id,
                 ordinal,

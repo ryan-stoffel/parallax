@@ -75,5 +75,177 @@
         "updatedAt": "2026-11-12T19:00:00Z"
       }
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "thread/inspectWork",
+    "params": { "runId": "01a0d5c2-2a3b-7c4d-8e5f-6a7b8c9d0e03" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "branch": "parallax/fix-the-flaky-attach-test",
+      "pushed": ["8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"],
+      "commits": [
+        "3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+        "8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"
+      ],
+      "pointers": false,
+      "filtered": "docs/timings.ipynb",
+      "untracked": ["scripts/attach.sh"],
+      "untrackedCount": 1,
+      "images": true,
+      "cut": false
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "repo/hasCommits",
+    "params": {
+      "repo": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e02",
+      "pushed": ["8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"],
+      "commits": [
+        "3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+        "8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"
+      ],
+      "branch": "parallax/fix-the-flaky-attach-test"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {
+      "commits": ["8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"],
+      "branchTip": "8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "thread/packWork",
+    "params": {
+      "runId": "01a0d5c2-2a3b-7c4d-8e5f-6a7b8c9d0e03",
+      "have": ["8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"],
+      "branchTip": "8f2e4c1a9b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": {
+      "tip": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3c4d",
+      "branch": "parallax/fix-the-flaky-attach-test",
+      "turn": "01a0d5c3-3b4c-7d5e-8f6a-7b8c9d0e1f04",
+      "bundle": {
+        "id": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e12",
+        "size": 1536,
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "method": "bundle/begin",
+    "params": {
+      "size": 1536,
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "result": { "id": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e13" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "thread/receive",
+    "params": {
+      "thread": {
+        "runId": "01a0d5c2-2a3b-7c4d-8e5f-6a7b8c9d0e03",
+        "prompt": "Fix the flaky attach test.",
+        "backend": "claude",
+        "approvals": true,
+        "transcript": []
+      },
+      "repo": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e02",
+      "work": {
+        "bundle": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e13",
+        "tip": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3c4d",
+        "branch": "parallax/fix-the-flaky-attach-test"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {
+      "code": -32000,
+      "message": "The other computer's branch parallax/fix-the-flaky-attach-test has commits this thread doesn't. Bring them here, or rename that branch there, then move the thread.",
+      "data": { "kind": "gitRefused" }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "method": "thread/finishMove",
+    "params": {
+      "runId": "01a0d5c2-2a3b-7c4d-8e5f-6a7b8c9d0e03",
+      "tip": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3c4d",
+      "branch": "parallax/fix-the-flaky-attach-test",
+      "turn": "01a0d5c3-3b4c-7d5e-8f6a-7b8c9d0e1f04"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "error": {
+      "code": -32000,
+      "message": "This thread changed while it was moving. Try again to move it as it is now.",
+      "data": { "kind": "gitRefused" }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "method": "thread/undoMove",
+    "params": {
+      "runId": "01a0d5c2-2a3b-7c4d-8e5f-6a7b8c9d0e09",
+      "tip": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3c4d"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "result": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 10,
+    "method": "thread/finishMove",
+    "params": {
+      "runId": "01a0d5c2-2a3b-7c4d-8e5f-6a7b8c9d0e03",
+      "tip": "6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3c4d5e",
+      "branch": "parallax/fix-the-flaky-attach-test",
+      "turn": "01a0d5c3-3b4c-7d5e-8f6a-7b8c9d0e1f04"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 10,
+    "result": {
+      "thread": {
+        "id": "01a0d5c2-2a3b-7c4d-8e5f-6a7b8c9d0e03",
+        "repo": "01a0d5c1-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+        "createdAt": "2026-11-12T18:00:00Z",
+        "lastPromptAt": "2026-11-12T18:30:00Z",
+        "archived": true,
+        "title": "Fix the flaky attach test"
+      }
+    }
   }
 ]

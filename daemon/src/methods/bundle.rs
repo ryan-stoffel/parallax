@@ -5,11 +5,12 @@
 //!
 //! A bundle is a file in the data folder's `tmp/bundles/`, which `serve` empties at startup. Only
 //! a run id and hex object ids come from the caller: the branch and repository are the run's own,
-//! and the one ref `bundle/apply` writes is `refs/parallax-sync/<run id>`.
+//! and the one ref `bundle/apply` writes is `refs/parallax-sync/<run id>`. A moving thread's work
+//! uses the same files (PLX-1992): see [`super::moving`].
 
 use std::collections::HashMap;
 use std::io::SeekFrom;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -54,7 +55,8 @@ struct Open {
 
 /// What `bundle/begin` promised about a bundle, and how much of it is written.
 struct Incoming {
-    run: RunId,
+    /// `None` for a moving thread's work (PLX-1992).
+    run: Option<RunId>,
     size: u64,
     sha256: String,
     written: u64,
@@ -90,7 +92,7 @@ impl Bundles {
     }
 
     /// A new bundle's id and its path, which doesn't exist yet.
-    async fn new_file(&self) -> Result<(BundleId, PathBuf), ErrorObject> {
+    pub(crate) async fn new_file(&self) -> Result<(BundleId, PathBuf), ErrorObject> {
         tokio::fs::create_dir_all(&self.dir)
             .await
             .map_err(|error| {
@@ -133,7 +135,7 @@ fn worktree_failed(error: &WorktreeError) -> ErrorObject {
 }
 
 /// `id` if it is a full object id, 40 hex digits for SHA-1 or 64 for SHA-256, in lowercase.
-fn object_id<'a>(name: &str, id: &'a str) -> Result<&'a str, ErrorObject> {
+pub(crate) fn object_id<'a>(name: &str, id: &'a str) -> Result<&'a str, ErrorObject> {
     let hex = id
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
@@ -195,6 +197,19 @@ pub(crate) async fn prepare(
             bundle: None,
         });
     }
+    Ok(BundlePrepareResult {
+        tip: made.tip,
+        bundle: Some(self::made(daemon, id, path).await?),
+    })
+}
+
+/// Lists bundle `id`, just made at `path`, for `bundle/read`. One that is too large is removed.
+pub(crate) async fn made(
+    daemon: &Arc<Daemon>,
+    id: BundleId,
+    path: PathBuf,
+) -> Result<BundleFile, ErrorObject> {
+    let bundles = &daemon.bundles;
     let size = tokio::fs::metadata(&path).await.map(|meta| meta.len());
     let read = match size {
         Ok(size) if size > bundles.max_bytes => Err(bundles.too_large(size)),
@@ -217,13 +232,10 @@ pub(crate) async fn prepare(
             incoming: None,
         },
     );
-    Ok(BundlePrepareResult {
-        tip: made.tip,
-        bundle: Some(BundleFile {
-            id,
-            size: bytes.len() as u64,
-            sha256: crate::sha256_hex(&bytes),
-        }),
+    Ok(BundleFile {
+        id,
+        size: bytes.len() as u64,
+        sha256: crate::sha256_hex(&bytes),
     })
 }
 
@@ -264,7 +276,7 @@ pub(crate) fn drop_bundle(daemon: &Daemon, params: &BundleDropParams) -> BundleO
     BundleOkResult {}
 }
 
-/// `bundle/begin`: opens an empty bundle file for run `run`'s repository.
+/// `bundle/begin`: opens an empty bundle file for run `run`'s repository, or for a moving thread.
 pub(crate) async fn begin(
     daemon: &Arc<Daemon>,
     params: BundleBeginParams,
@@ -279,7 +291,9 @@ pub(crate) async fn begin(
     if size > bundles.max_bytes {
         return Err(bundles.too_large(size));
     }
-    worktree(daemon, run).await?;
+    if let Some(run) = run {
+        worktree(daemon, run).await?;
+    }
     let (id, path) = bundles.new_file().await?;
     tokio::fs::File::create_new(&path)
         .await
@@ -368,20 +382,38 @@ pub(crate) async fn apply(
 ) -> Result<BundleOkResult, ErrorObject> {
     let BundleApplyParams { id, tip } = params;
     let tip = object_id("tip", &tip)?;
-    let Some(bundle) = daemon.bundles.table(Instant::now()).remove(&id) else {
-        return Err(gone(id));
-    };
-    let applied = apply_file(daemon, id, &bundle, tip).await;
-    let _ = tokio::fs::remove_file(&bundle.path).await;
+    let (path, run) = take(daemon, id).await?;
+    let applied = async {
+        let run = run.ok_or_else(|| {
+            ErrorObject::invalid_params(format!("bundle {id} is a moving thread's, not a run's"))
+        })?;
+        apply_file(daemon, run, &path, tip).await
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&path).await;
     applied.map(|()| BundleOkResult {})
 }
 
-async fn apply_file(
+/// Takes written bundle `id` out of the table once it is whole and what `bundle/begin` promised.
+/// The caller removes its file. One that isn't is removed here.
+pub(crate) async fn take(
     daemon: &Arc<Daemon>,
     id: BundleId,
-    bundle: &Open,
-    tip: &str,
-) -> Result<(), ErrorObject> {
+) -> Result<(PathBuf, Option<RunId>), ErrorObject> {
+    let Some(bundle) = daemon.bundles.table(Instant::now()).remove(&id) else {
+        return Err(gone(id));
+    };
+    match check_whole(id, &bundle).await {
+        Ok(run) => Ok((bundle.path, run)),
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&bundle.path).await;
+            Err(error)
+        }
+    }
+}
+
+/// The run a written bundle is for, once its size and SHA-256 are what `bundle/begin` gave.
+async fn check_whole(id: BundleId, bundle: &Open) -> Result<Option<RunId>, ErrorObject> {
     let Some(incoming) = &bundle.incoming else {
         return Err(ErrorObject::invalid_params(format!(
             "bundle {id} is one to read, not apply"
@@ -401,12 +433,21 @@ async fn apply_file(
             "Bundle {id} doesn't have the SHA-256 bundle/begin gave, so it changed on the way."
         )));
     }
-    let row = worktree(daemon, incoming.run).await?;
-    let target = format!("refs/parallax-sync/{}", incoming.run);
+    Ok(incoming.run)
+}
+
+async fn apply_file(
+    daemon: &Arc<Daemon>,
+    run: RunId,
+    path: &Path,
+    tip: &str,
+) -> Result<(), ErrorObject> {
+    let row = worktree(daemon, run).await?;
+    let target = format!("refs/parallax-sync/{run}");
     daemon
         .agents
         .worktrees()
-        .apply_bundle(row.repo_path.as_ref(), &bundle.path, &target, tip)
+        .apply_bundle(row.repo_path.as_ref(), path, &target, tip)
         .await
         .map_err(|error| match error {
             WorktreeError::MissingCommits(_) => {

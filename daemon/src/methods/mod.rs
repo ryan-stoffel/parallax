@@ -39,6 +39,7 @@ pub(crate) mod host;
 pub(crate) mod inbox;
 pub(crate) mod land;
 pub(crate) mod memory;
+pub(crate) mod moving;
 mod orchestration;
 pub(crate) mod orchestrator;
 mod outline;
@@ -415,6 +416,10 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         ThreadFork => |p| thread::fork(context, p),
         ThreadExport => |p| threads::export(daemon, p),
         ThreadReceive => |p| thread::receive(context, p),
+        ThreadInspectWork => |p| moving::inspect(daemon, p),
+        ThreadPackWork => |p| moving::pack(daemon, p),
+        ThreadFinishMove => |p| moving::finish(daemon, p),
+        ThreadUndoMove => |p| moving::undo(context, p),
         ThreadImportable => |p| crate::importer::importable(daemon, p),
         ThreadImport => |p| thread::import(context, p),
         ThreadImportChat => |p| thread::import_chat(context, p),
@@ -432,6 +437,7 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         RepoLogo => |p| crate::repo_logo::logo(daemon, p),
         RepoMatch => |p| crate::repo_clone::matching(daemon, p),
         RepoFetchBase => |p| crate::repo_clone::fetch_base(daemon, p),
+        RepoHasCommits => |p| moving::has_commits(daemon, p),
         RepoUpdate => |p| threads::update_repo(daemon, p),
         ProjectCreate => |p| crate::projects::create(daemon, p),
         ThreadSetProject => |p| crate::projects::set_project(daemon, p),

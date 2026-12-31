@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.J3BKIVZO.js"></script>
+    <script type="module" src="/assets/docs.LMC6PMFO.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -113,14 +113,14 @@
 <p>Your sidebar shows threads from every connected computer. This page covers three ways they work together: moving a thread, spreading new threads out, and letting agents use another computer.</p>
 <h2 id="move-a-thread-to-another-computer"><a class="self" href="#move-a-thread-to-another-computer">Move a thread to another computer</a></h2>
 <p>Moving takes a conversation from the computer it runs on to another one and carries on there.</p>
-<ol><li>Wait for the current turn to finish. A running thread can't move.</li><li>In the sidebar, open the thread's menu and choose <strong>Move to another computer…</strong>.</li><li>Pick a computer and choose <strong>Move here</strong>.</li><li>When it's done, choose <strong>Open thread</strong>.</li></ol>
+<ol><li>Wait for the current turn to finish. A running thread can't move.</li><li>In the sidebar, open the thread's menu and choose <strong>Move to another computer…</strong>.</li><li>Pick a computer and choose <strong>Move here</strong>.</li><li>If that computer doesn't have the repository, choose <strong>Clone and move</strong>.</li><li>When it's done, choose <strong>Open thread</strong>.</li></ol>
 <p>The copy on the first computer is archived, not deleted.</p>
 <h3 id="what-moves"><a class="self" href="#what-moves">What moves</a></h3>
-<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Part</th><th role="columnheader" scope="col">What happens</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">The conversation</td><td role="cell">Copied. A very long one can lose its oldest part</td></tr><tr role="row"><td role="cell">The code</td><td role="cell">The branch is pushed to <code>origin</code> and fetched on the other computer, in a new worktree</td></tr><tr role="row"><td role="cell">The agent's own session</td><td role="cell">Doesn't move. Your next message starts a new session that is given the conversation so far</td></tr></tbody></table>
+<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Part</th><th role="columnheader" scope="col">What happens</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">The conversation</td><td role="cell">Copied, without its pictures. The oldest part of a very long one stays on the first computer</td></tr><tr role="row"><td role="cell">The code</td><td role="cell">Copied into a new worktree: commits, staged and unstaged changes, deletions, and new files. The window lists new files git doesn't track yet</td></tr><tr role="row"><td role="cell">Files that git ignores, such as <code class="one">.env</code></td><td role="cell">Stay on the first computer</td></tr><tr role="row"><td role="cell">The agent's own session</td><td role="cell">Doesn't move. Your next message starts a new session that is given the conversation so far</td></tr></tbody></table>
 <h3 id="what-it-needs"><a class="self" href="#what-it-needs">What it needs</a></h3>
-<ul><li>Both computers connected to this app.</li><li>For a thread in a repository: no uncommitted changes, a branch checked out, a remote named <code>origin</code>, and a clone of the same repository on the other computer.</li><li>The provider installed and signed in on the other computer.</li></ul>
-<div class="callout note" role="note"><p class="kind">Note</p><p>Moving a thread in a repository pushes its branch to <code>origin</code>, where others with access can see it.</p></div>
-<p>If a step fails, the window says why. <strong>Try again</strong> continues from where it stopped, so nothing is copied twice. An orchestrator can't be moved this way.</p>
+<ul><li>Both computers connected to this app.</li><li>For a thread in a repository: a remote named <code>origin</code> that the other computer can reach.</li><li>The provider installed and signed in on the other computer.</li></ul>
+<div class="callout note" role="note"><p class="kind">Note</p><p>Moving a thread doesn't push anything, unless one of the computers has an older version of Parallax. Then its changes have to be committed, and its branch is pushed to <code>origin</code>.</p></div>
+<p>If a step fails, the window says why. <strong>Try again</strong> starts over and doesn't make a second copy of the thread. If you send a message or change a file while the thread moves, it stays on the first computer, and <strong>Try again</strong> moves it with the change. An orchestrator can't be moved this way.</p>
 <h2 id="let-parallax-pick-the-computer"><a class="self" href="#let-parallax-pick-the-computer">Let Parallax pick the computer</a></h2>
 <p>The <strong>Load Balancer</strong> starts each new thread on the computer with the most room. It appears in <strong>Settings &gt; Computers</strong> once you have two or more computers, and it's off until you turn on <strong>Balance new threads across my computers</strong>.</p>
 <p>It looks at each computer's free processor time, free memory, number of cores and running agents. You steer it with two settings for each computer:</p>

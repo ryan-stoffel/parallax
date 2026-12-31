@@ -182,7 +182,7 @@ pub enum AcceptError {
 }
 
 /// The paths for a message: the first ten, then how many more.
-fn list_paths<S: AsRef<str>>(paths: &[S]) -> String {
+pub(super) fn list_paths<S: AsRef<str>>(paths: &[S]) -> String {
     const SHOWN: usize = 10;
     let mut list = paths
         .iter()
@@ -197,7 +197,7 @@ fn list_paths<S: AsRef<str>>(paths: &[S]) -> String {
 }
 
 /// Operations in progress that make a merge unsafe, by the file or folder git keeps for each.
-const IN_PROGRESS: &[(&str, &str)] = &[
+pub(super) const IN_PROGRESS: &[(&str, &str)] = &[
     ("MERGE_HEAD", "a merge"),
     ("CHERRY_PICK_HEAD", "a cherry-pick"),
     ("REVERT_HEAD", "a revert"),

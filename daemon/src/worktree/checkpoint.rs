@@ -31,7 +31,7 @@ const DURABLE: &[&str] = &[
 ];
 
 /// The identity a checkpoint's commit is made as. It is never on a branch.
-const IDENTITY: &[&str] = &[
+pub(super) const IDENTITY: &[&str] = &[
     "-c",
     "user.name=Parallax",
     "-c",
@@ -77,24 +77,7 @@ impl WorktreeManager {
         folder: RunFolder<'_>,
         reference: &str,
     ) -> Result<(), WorktreeError> {
-        let index = self.own_index(folder).await?;
-        let temp = index.with_file_name(format!("parallax-checkpoint-index-{}", Uuid::now_v7()));
-        let captured = self.capture_with(folder, reference, &index, &temp).await;
-        // A killed git can leave its lock beside the temporary index.
-        for path in [temp.clone(), temp.with_extension("lock")] {
-            let _ = tokio::fs::remove_file(path).await;
-        }
-        captured
-    }
-
-    async fn capture_with(
-        &self,
-        folder: RunFolder<'_>,
-        reference: &str,
-        index: &Path,
-        temp: &Path,
-    ) -> Result<(), WorktreeError> {
-        copy_index(index, temp).await?;
+        let temp = &self.temp_index(folder).await?.0;
         let with_index = |args: &[&str]| -> Vec<String> {
             DURABLE
                 .iter()
@@ -118,6 +101,18 @@ impl WorktreeManager {
         let mut update: Vec<&str> = DURABLE.to_vec();
         update.extend(["update-ref", reference, commit.trim()]);
         self.folder_git_ok(folder, &update).await.map(drop)
+    }
+
+    /// A copy of `folder`'s index beside it, for [`Self::git_with_index`].
+    pub(super) async fn temp_index(
+        &self,
+        folder: RunFolder<'_>,
+    ) -> Result<TempIndex, WorktreeError> {
+        let index = self.own_index(folder).await?;
+        let name = format!("parallax-checkpoint-index-{}", Uuid::now_v7());
+        let temp = TempIndex(index.with_file_name(name));
+        copy_index(&index, &temp.0).await?;
+        Ok(temp)
     }
 
     /// Where `folder`'s own index is, for `copy_index`.
@@ -379,6 +374,18 @@ impl WorktreeManager {
         self.folder_git_ok(folder, &["update-ref", "-d", reference])
             .await
             .map(drop)
+    }
+}
+
+/// A temporary index file, removed when dropped.
+pub(super) struct TempIndex(pub(super) PathBuf);
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        // A killed git can leave its lock beside the temporary index.
+        for path in [self.0.clone(), self.0.with_extension("lock")] {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 

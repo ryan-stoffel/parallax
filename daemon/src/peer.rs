@@ -471,7 +471,7 @@ impl Plxd {
             .map_err(|error| format!("could not read the bundle: {error}"))?;
         let id = self
             .call::<BundleBegin>(BundleBeginParams {
-                run,
+                run: Some(run),
                 size: bytes.len() as u64,
                 sha256: crate::sha256_hex(&bytes),
             })

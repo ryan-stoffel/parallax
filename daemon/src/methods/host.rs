@@ -147,7 +147,10 @@ pub(crate) fn initialize(
 /// `Thread`, `thread/start`'s `parent` and `title`, and `thread/update`'s `title` and `settled`,
 /// which an older plxd would silently drop. `threadFork` (PLX-375, 0050): `thread/fork`.
 /// `threadMove` (PLX-1538): `thread/export` and `thread/receive`, to move a thread to another
-/// computer.
+/// computer. `threadMoveWork` (PLX-1992): `thread/inspectWork`, `thread/packWork`,
+/// `thread/finishMove`, `thread/undoMove`, `repo/hasCommits`, `bundle/begin` with no `run`, and
+/// `thread/receive`'s `work`, to move it with its unpushed commits and uncommitted changes. An older
+/// plxd would leave those behind.
 /// `claudeRemoteControl` (PLX-1140): `thread/remoteControl`, and a Claude Remote Control thread's
 /// follow-ups go to its session on `claude.ai`, which an older plxd would run here instead.
 /// `claudeRemoteControlMove` (PLX-1143): `thread/remoteControlOrigin`, where a Claude Remote
@@ -457,6 +460,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "threadImportRemote",
     "threadLineage",
     "threadMove",
+    "threadMoveWork",
     "threadNaming",
     "threadTitleInstructions",
     "threadTools",

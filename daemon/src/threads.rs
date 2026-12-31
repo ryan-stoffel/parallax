@@ -40,9 +40,9 @@ use jiff::Timestamp;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     AccountChoice, AgentOutputItem, AgentStatus, ErrorKind, ExportedThread, ForkedFrom,
-    MAX_THREAD_TITLE_BYTES, ParallaxEvent, Repo, RepoAddParams, RepoAddResult, RepoId,
-    RepoRefsParams, RepoRefsResult, RepoUpdateParams, RepoUpdateResult, RunId, ScopeId, Thread,
-    ThreadArchiveParams, ThreadArchiveResult, ThreadDeleteResult, ThreadExportParams,
+    MAX_THREAD_TITLE_BYTES, ParallaxEvent, ReceivedWork, Repo, RepoAddParams, RepoAddResult,
+    RepoId, RepoRefsParams, RepoRefsResult, RepoUpdateParams, RepoUpdateResult, RunId, ScopeId,
+    Thread, ThreadArchiveParams, ThreadArchiveResult, ThreadDeleteResult, ThreadExportParams,
     ThreadForkParams, ThreadListResult, ThreadReceiveParams, ThreadSearchParams,
     ThreadSearchResult, ThreadStartParams, ThreadStartResult, ThreadUpdateParams,
     ThreadUpdateResult, TurnId, WakeReason,
@@ -58,7 +58,7 @@ use crate::backend::check_argument;
 use crate::dispatcher::{self, Action, Command, Lane};
 use crate::repo;
 use crate::server::Daemon;
-use crate::worktree::valid_branch_slug;
+use crate::worktree::{MovedWork, valid_branch_slug};
 
 /// The folder under plxd's data folder that holds threads' scratch repositories.
 const SCRATCH_DIR: &str = "scratch";
@@ -649,6 +649,7 @@ pub(crate) async fn start(
                 title,
             },
             fork: None,
+            work: None,
         }),
     };
     let created = match agents::create(Arc::clone(&daemon), new).await {
@@ -851,6 +852,7 @@ pub(crate) async fn fork(
                 keep_permission: caller.is_some(),
                 transcript,
             }),
+            work: None,
         }),
         explore: false,
     };
@@ -883,7 +885,14 @@ pub(crate) async fn export(
     daemon: &Arc<Daemon>,
     params: ThreadExportParams,
 ) -> Result<ExportedThread, ErrorObject> {
-    let run_id = params.run_id;
+    Ok(exported(daemon, params.run_id).await?.0)
+}
+
+/// Thread `run_id` as `thread/export` returns it, and whether some of its events are left out.
+pub(crate) async fn exported(
+    daemon: &Arc<Daemon>,
+    run_id: RunId,
+) -> Result<(ExportedThread, bool), ErrorObject> {
     let parent = load_parent(daemon, run_id).await?;
     if matches!(parent.status, AgentStatus::Starting | AgentStatus::Running) {
         return Err(ErrorObject::invalid_params(format!(
@@ -913,9 +922,10 @@ pub(crate) async fn export(
             bytes <= MAX_EXPORT_BYTES
         })
         .count();
+    let cut = keep < transcript.len();
     transcript.drain(..transcript.len() - keep);
     let fields = parent.run.fields;
-    Ok(ExportedThread {
+    let thread = ExportedThread {
         run_id,
         title: parent.title,
         prompt: fields.prompt,
@@ -927,23 +937,86 @@ pub(crate) async fn export(
         fast: fields.fast,
         approvals: fields.approvals,
         transcript,
-    })
+    };
+    Ok((thread, cut))
 }
 
 /// `thread/receive` (PLX-1538): see [`ThreadReceiveParams`]. The thread is shaped as an import is:
-/// a fork with no parent here, so no CLI starts and its first follow-up is a handoff (0014).
+/// a fork with no parent here, so no CLI starts and its first follow-up is a handoff (0014). With
+/// its work (PLX-1992), it answers only once the worktree has the same commit, staged state, and
+/// files, so the app can archive the thread it came from.
 pub(crate) async fn receive(
     daemon: Arc<Daemon>,
     params: ThreadReceiveParams,
 ) -> Result<ThreadStartResult, ErrorObject> {
-    let ThreadReceiveParams { thread, repo, base } = params;
-    let run_id = received_id(thread.run_id)?;
-    let lane = daemon.dispatcher.lane(run_id).await;
-    if let Some(done) = crate::importer::imported(&daemon, run_id).await? {
-        return Ok(done);
+    let ThreadReceiveParams {
+        thread,
+        repo,
+        base,
+        work,
+    } = params;
+    if work.is_some() && base.is_some() {
+        return Err(ErrorObject::invalid_params(
+            "work and base don't go together",
+        ));
     }
+    let run_id = received_id(&thread, work.as_ref())?;
+    let work = match work {
+        Some(work) => Some(crate::methods::moving::received(&daemon, work).await?),
+        None => None,
+    };
+    let bundle = work.as_ref().map(|work| work.bundle.clone());
+    let received = receive_as(daemon, run_id, thread, repo, base, work).await;
+    if let Some(bundle) = bundle {
+        let _ = tokio::fs::remove_file(bundle).await;
+    }
+    received
+}
+
+/// Makes `thread` run `run_id` here, unless an earlier try did. Either way it answers only once the
+/// conversation is copied too: plxd can have died before that, and the app archives the thread it
+/// came from next.
+async fn receive_as(
+    daemon: Arc<Daemon>,
+    run_id: RunId,
+    thread: ExportedThread,
+    repo: Option<RepoId>,
+    base: Option<String>,
+    work: Option<MovedWork>,
+) -> Result<ThreadStartResult, ErrorObject> {
+    let lane = daemon.dispatcher.lane(run_id).await;
+    let mut thread = thread;
+    let transcript = std::mem::take(&mut thread.transcript);
+    let received = match crate::importer::imported(&daemon, run_id).await? {
+        Some(received) => received,
+        None => create_received(&daemon, &lane, run_id, thread, repo, base, work).await?,
+    };
+    if let Some(path) = &received.run.worktree_path {
+        daemon.agents.worktrees().keep_moved(Path::new(path)).await;
+    }
+    let copied = agents::logged_events(&daemon, run_id)
+        .await?
+        .iter()
+        .any(|event| matches!(event.event, ParallaxEvent::AgentOutput { .. }));
+    if !copied {
+        let (project, at) = (received.run.project, received.run.created_at);
+        agents::copy_transcript(&daemon, project, run_id, at, transcript).await?;
+    }
+    Ok(received)
+}
+
+/// [`receive_as`]'s run and worktree, with none of the conversation yet.
+async fn create_received(
+    daemon: &Arc<Daemon>,
+    lane: &Lane<'_>,
+    run_id: RunId,
+    thread: ExportedThread,
+    repo: Option<RepoId>,
+    base: Option<String>,
+    work: Option<MovedWork>,
+) -> Result<ThreadStartResult, ErrorObject> {
     let git_ref = git_ref(false, base, None)?;
-    let (scope, scratch) = workspace(&daemon, None, repo, false, run_id, false).await?;
+    let (scope, scratch) = workspace(daemon, None, repo, false, run_id, false).await?;
     let title = match thread.title.as_deref() {
         Some(title) => check_title(title)?,
         None => None,
@@ -981,16 +1054,18 @@ pub(crate) async fn receive(
                 parent_backend: thread.backend,
                 model_given: false,
                 keep_permission: false,
-                transcript: thread.transcript,
+                transcript: Vec::new(),
             }),
+            work,
         }),
         explore: false,
     };
-    let created = match agents::create_started(Arc::clone(&daemon), new, &lane).await {
+    let creating = Box::pin(agents::create_started(Arc::clone(daemon), new, lane));
+    let created = match creating.await {
         Ok(created) => created,
         Err(error) => {
             if let Some(dir) = scratch {
-                remove_unused_scratch(&daemon, run_id, &dir).await;
+                remove_unused_scratch(daemon, run_id, &dir).await;
             }
             return Err(error);
         }
@@ -1005,11 +1080,73 @@ pub(crate) async fn receive(
     })
 }
 
-/// The run id a thread moved from run `from` gets: a version 7 UUID with `from`'s time and a hash
-/// of it, so receiving it again finds the same thread.
-fn received_id(from: RunId) -> Result<RunId, ErrorObject> {
-    let from = Uuid::from(from);
-    let hash = <sha2::Sha256 as sha2::Digest>::digest(format!("parallax move {from}"));
+/// `thread/undoMove`: see [`ThreadUndoMoveParams`]. A worktree that isn't as it arrived stays, with
+/// its thread. Another goes even when the host keeps deleted threads' (PLX-1524): the thread it came
+/// from has all of it.
+///
+/// [`ThreadUndoMoveParams`]: parallax_protocol::ThreadUndoMoveParams
+pub(crate) async fn undo_move(
+    daemon: &Arc<Daemon>,
+    run_id: RunId,
+    tip: &str,
+) -> Result<ThreadDeleteResult, ErrorObject> {
+    let (worktree, keeps, began) = store(daemon, move |db| {
+        let id = Uuid::from(run_id);
+        let error = |error| store_error(&error);
+        let run = db
+            .get_run(id)
+            .map_err(error)?
+            .ok_or_else(|| thread_not_found(run_id))?;
+        let began = run.state.session_id.is_some() || db.latest_turn(id).map_err(error)?.is_some();
+        let keeps = !db.deleted_thread_worktrees().map_err(error)?;
+        Ok((db.get_worktree(id).map_err(error)?, keeps, began))
+    })
+    .await?;
+    let worktrees = daemon.agents.worktrees();
+    let as_moved = match &worktree {
+        _ if began => false,
+        Some(worktree) => worktrees
+            .is_as_moved(Path::new(&worktree.path), tip)
+            .await
+            .unwrap_or_else(|error| {
+                warn!(run = %run_id, %error, "could not check a moved thread's worktree");
+                false
+            }),
+        None => true,
+    };
+    if !as_moved {
+        let place = worktree.map_or(String::new(), |worktree| format!(" in {}", worktree.path));
+        return Err(ErrorObject::parallax(
+            ErrorKind::GitRefused,
+            format!(
+                "The other computer has a copy of this thread that went on or was changed there, \
+                 so it stays{place}."
+            ),
+        ));
+    }
+    let deleted = delete(daemon, run_id, None).await?;
+    if let Some(worktree) = worktree.filter(|_| keeps) {
+        let (repo, path) = (Path::new(&worktree.repo_path), Path::new(&worktree.path));
+        let removed = worktrees.remove(repo, path, &worktree.branch).await;
+        if let Err(error) = removed {
+            warn!(run = %run_id, %error, "could not remove an undone move's worktree");
+        }
+    }
+    Ok(deleted)
+}
+
+/// The run id a moved `thread` gets: a version 7 UUID with its old id's time and a hash of that id,
+/// so receiving it again finds the same thread. With `work`, the hash is also of the conversation
+/// and the work, so a thread that went on where it was isn't taken for the one received before.
+fn received_id(thread: &ExportedThread, work: Option<&ReceivedWork>) -> Result<RunId, ErrorObject> {
+    let from = Uuid::from(thread.run_id);
+    let mut seed = format!("parallax move {from}");
+    if let Some(work) = work {
+        let thread = serde_json::to_string(thread)
+            .map_err(|error| ErrorObject::internal_error(error.to_string()))?;
+        seed = format!("{seed} {} {thread}", work.tip);
+    }
+    let hash = <sha2::Sha256 as sha2::Digest>::digest(seed);
     let (seconds, nanos) = from.get_timestamp().map_or((0, 0), |time| time.to_unix());
     let millis = seconds * 1000 + u64::from(nanos / 1_000_000);
     let bytes: [u8; 10] = hash[..10]
