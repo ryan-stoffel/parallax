@@ -16,6 +16,7 @@ import {
   typedTrigger,
 } from "../../desktop/src/renderer/mentionMenu";
 import { accountFor, modelsFor, nameModel, typingModel } from "../../desktop/src/renderer/modelMentions";
+import { isRemoteControl } from "../../desktop/src/renderer/remoteControl";
 import type { ThreadsState } from "../../desktop/src/renderer/threads";
 import { useFleet, type Computer } from "./fleet";
 import { ProviderLogo } from "./logos";
@@ -104,7 +105,9 @@ export function useMentions({
   const max = capabilities["threadContext"]?.["maxThreads"];
   const maxThreads = typeof max === "number" ? max : 0;
   const catalog = useMemo(() => mentionCatalog(hostId ?? "", offers), [hostId, offers]);
-  const namesModels = maxThreads > 0 && "modelMentions" in capabilities;
+  // Not in a Remote Control session, which has none of Parallax's tools to run a model with (0110).
+  const remoteControl = isRemoteControl(runId ? state?.runs[runId] : undefined);
+  const namesModels = maxThreads > 0 && "modelMentions" in capabilities && !remoteControl;
   const takes: Takes = {
     title: (id) => (id === runId ? undefined : titleIn(state, id)),
     maxThreads: offline ? Infinity : maxThreads,

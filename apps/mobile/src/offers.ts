@@ -57,16 +57,21 @@ export const allAccess: AgentPermission[] = ["manual", "edit", "auto", "plan", "
 
 /** The provider instances on `computer` (`providers/list`), or on an older plxd, the built-in three. */
 export function useOffers(computer: Computer | undefined): Offer[] {
-  const [listed, setListed] = useState<ProvidersListResult>();
+  const [listed, setListed] = useState<{ id: string; providers: ProvidersListResult["providers"] }>();
   const id = computer?.machine.id;
   const providers = computer?.connectedNow && "providers" in (computer.view.capabilities ?? {});
   useEffect(() => {
     if (!id || !providers) return;
+    let live = true;
     void window.parallax.request(id, "providers/list", { refresh: false }).then((answer) => {
-      if (!("error" in answer)) setListed(answer.result);
+      if (live && !("error" in answer)) setListed({ id, providers: answer.result.providers });
     });
+    return () => {
+      live = false;
+    };
   }, [id, providers]);
-  if (listed)
+  // Another computer's list is never this one's.
+  if (listed && listed.id === id)
     return listed.providers
       .filter((info) => info.instance.enabled)
       .map((info) => ({

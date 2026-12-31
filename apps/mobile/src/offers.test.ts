@@ -26,16 +26,16 @@ test("a computer's provider list asked during a short drop is asked again once i
         },
   );
   vi.stubGlobal("window", { parallax: { request } });
-  const computer = (connectedNow: boolean) =>
+  const computer = (connectedNow: boolean, id = "a") =>
     ({
-      machine: { id: "a" },
+      machine: { id },
       shownConnected: true,
       connectedNow,
       view: { capabilities: { providers: {} } },
     }) as unknown as Computer;
-  const render = (connectedNow: boolean) => {
+  const render = (connectedNow: boolean, id?: string) => {
     begin();
-    return useOffers(computer(connectedNow));
+    return useOffers(computer(connectedNow, id));
   };
 
   // The built-in providers show meanwhile, but `@` names no model the computer may not have.
@@ -44,4 +44,8 @@ test("a computer's provider list asked during a short drop is asked again once i
   down = false;
   render(true);
   await vi.waitFor(() => expect(render(true).map((o) => o.id)).toEqual(["work"]));
+
+  // Another computer never shows this one's list, even when its own can't be read.
+  down = true;
+  expect(render(true, "b").map((o) => o.id)).toEqual(["claude", "codex", "cursor"]);
 });
