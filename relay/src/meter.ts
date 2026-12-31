@@ -43,6 +43,10 @@ export const MAX_LIVE = 6;
  *  sessions that stay on the route, since the credential that one had before still counts for a while. */
 export const MAX_HELD = 2 * MAX_LIVE;
 
+/** How much longer a credential must work for the next session to get it, once its own is over. plxd
+ *  leaves the route a minute before the end, and a route of under 5 minutes makes it wait for the next. */
+export const REUSE = 8 * MINUTE;
+
 /** How many credentials to revoke at once. A Worker's seventh open request waits for one of the others,
  *  and its time to answer runs meanwhile. */
 const REVOKES = 6;
@@ -81,15 +85,33 @@ export class TurnMeter extends DurableObject<Env> {
   /** The accounts whose credential Cloudflare is making now, so that a burst counts too. */
   private asking: string[] = [];
 
+  /** The passwords of the credentials that the next session may still get, by username. Only here,
+   *  never in storage, so a restart forgets them. */
+  private passwords = new Map<string, string>();
+
   /**
    * A credential for the session on `stream` of `account`'s host `host`, whose other open streams are
    * `others`. Or why there is none: `unavailable` without a recent reading, `daily_limit` once the
    * account used its day, `monthly_limit` when the month has no room for one more, and `rate_limited`
    * when the account has [`MAX_LIVE`] or [`MAX_HELD`]. Answers within the 6 s that plxd waits.
+   *
+   * A session on a computer whose last one is over gets that one's credential while it can, so that
+   * connections that drop often don't use up the account's share (PLX-2036).
    */
   async issue(account: string, host: string, stream: string, others: string[]): Promise<TurnCredential | { error: string }> {
     // A session asks again only once it left its last route, and a closed one is on none.
-    await this.revoke(this.working().filter((held) => held.host === host && !others.includes(held.stream)));
+    const free = this.working().filter((held) => held.host === host && !others.includes(held.stream));
+    const again = free.filter((held) => held.account === account && this.reusable(held));
+    const over = this.revoke(free.filter((held) => !again.includes(held)));
+    const next = this.closed(account) ? undefined : again.at(-1);
+    if (next) {
+      // Nothing is awaited since `free`, so no other session gets it too.
+      this.save(this.held().map((held) => (held.username === next.username ? { ...held, stream } : held)));
+      this.ctx.waitUntil(over);
+      const ttl = Math.floor((next.ends - Date.now()) / 1000);
+      return { username: next.username, credential: this.passwords.get(next.username)!, ttl };
+    }
+    await over;
     const error = this.refusal(account);
     if (error) return { error };
     this.asking.push(account);
@@ -98,6 +120,7 @@ export class TurnMeter extends DurableObject<Env> {
       if (!credential) return { error: "failed" };
       const ends = Date.now() + credential.ttl * 1000;
       this.save([...this.held(), { username: credential.username, account, host, stream, ends, until: ends + TAIL }]);
+      this.remember(credential);
       await this.watch();
       return credential;
     } finally {
@@ -105,11 +128,29 @@ export class TurnMeter extends DurableObject<Env> {
     }
   }
 
-  private refusal(account: string): string | null {
+  /** Keeps a credential's password while the next session may get it. The timer also keeps this object
+   *  in memory until then, since Cloudflare unloads one that is idle for 10 s with nothing pending. */
+  private remember({ username, credential, ttl }: TurnCredential) {
+    this.passwords.set(username, credential);
+    setTimeout(() => this.passwords.delete(username), ttl * 1000 - REUSE);
+  }
+
+  private reusable({ username, ends }: Held): boolean {
+    return this.passwords.has(username) && ends - Date.now() >= REUSE;
+  }
+
+  /** Why the account gets no credential at all, not even one that already counts. */
+  private closed(account: string): string | null {
     const reading = this.recent();
     if (!reading) return "unavailable";
-    if (this.over(reading).includes(account)) return "daily_limit";
-    if (this.held().length + this.asking.length >= this.room(reading)) return "monthly_limit";
+    return this.over(reading).includes(account) ? "daily_limit" : null;
+  }
+
+  /** Why it gets no new one. */
+  private refusal(account: string): string | null {
+    const closed = this.closed(account);
+    if (closed) return closed;
+    if (this.held().length + this.asking.length >= this.room(this.recent()!)) return "monthly_limit";
     const asking = this.asking.filter((other) => other === account).length;
     const own = (credentials: Held[]) => credentials.filter((held) => held.account === account).length + asking;
     return own(this.working()) >= MAX_LIVE || own(this.held()) >= MAX_HELD ? "rate_limited" : null;
@@ -186,6 +227,8 @@ export class TurnMeter extends DurableObject<Env> {
    *  next check tries again if there's still no room for it. */
   private async revoke(credentials: Held[]): Promise<number> {
     if (!credentials.length) return 0;
+    // Before anything is awaited, so that no session gets one that is about to stop.
+    for (const { username } of credentials) this.passwords.delete(username);
     const ended = new Set<string>();
     const end = async ({ username }: Held) => void ((await revokeTurn(this.env, username)) && ended.add(username));
     for (let at = 0; at < credentials.length; at += REVOKES)
