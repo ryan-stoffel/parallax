@@ -387,14 +387,18 @@ export function NewThreadsSection() {
 export function PhoneConnections() {
   const c = useColors();
   const nav = useNav();
-  const { computers, defaultId, discover, removed, restore, keyStanding, startOver, finishSignIn } = useFleet();
+  const { computers, defaultId, discover, removed, restore, keyStanding, asksAfterStartOver, startOver, finishSignIn } = useFleet();
   useEffect(discover, []);
   const confirmStartOver = () =>
     showAlert(
       t("Start over with a new key?"),
-      t(
-        "This deletes this phone's key and its sessions on your account's computers, and that key can't return. Nothing connects until you allow this phone on another device, or with plx connect approve on one of your computers. It shows there as a new device, and allowing it gives full access.",
-      ),
+      asksAfterStartOver
+        ? t(
+            "This deletes this phone's key and its sessions on your account's computers, and that key can't return. Nothing connects until you allow this phone on another device, or with plx connect approve on one of your computers. It shows there as a new device, and allowing it gives full access.",
+          )
+        : t(
+            "This deletes this phone's key and its sessions on your account's computers, and that key can't return. Nothing connects until you set up one of them here with its code, from Show setup code in its Settings or from plx connect. That gives this phone full access.",
+          ),
       [
         { text: t("Cancel"), style: "cancel" },
         {

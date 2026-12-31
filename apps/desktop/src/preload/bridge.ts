@@ -526,10 +526,13 @@ export interface ParallaxBridge {
    */
   answerAccess(id: string, allow: boolean, readOnly?: boolean): Promise<string | undefined>;
   /**
-   * Calls `listener` when a device or computer got into one of the user's computers by itself, with
-   * the account (0116): once per device in this app. Returns the unsubscribe function.
+   * The devices and computers that got into the user's computers by themselves, with the account
+   * (0116), until the user closes what tells of them (`closeJoined`) or removes them. Calls `listener`
+   * now and on every change. Returns the unsubscribe function.
    */
-  onDeviceJoined(listener: (device: JoinedDevice) => void): () => void;
+  onDeviceJoined(listener: (devices: JoinedDevice[]) => void): () => void;
+  /** The user has seen the devices `ids` from `onDeviceJoined`, which never tells of them again. */
+  closeJoined(ids: string[]): Promise<void>;
   /**
    * Removes a device `onDeviceJoined` told of from every computer this app reaches, and the
    * computer it runs on from the account. New devices need approval from then on. Resolves to an
@@ -968,7 +971,12 @@ export type AccountAccess =
   | { step: "needsCode"; error?: string; offline?: true; quiet?: true }
   | { step: "pairing" }
   /** A new computer's code, which the user allows here only if it shows the same. */
-  | { step: "compare"; code: string }
+  | {
+      step: "compare";
+      code: string;
+      /** The names of the user's computers that were online but didn't answer it (0116). */
+      silent?: string[];
+    }
   /** Allowed here, and waiting for that computer's own screen to confirm too. */
   | { step: "confirm"; code: string }
   | { step: "signingIn" }
@@ -1004,6 +1012,11 @@ export type AccessPrompt = {
   host: string;
   /** It's a web browser at the hosted client (0108), which Allow lets in read-only by default. */
   hosted?: true;
+  /**
+   * The names of the user's computers that were online but didn't answer the one it asked, which is
+   * why it didn't join by itself (0116).
+   */
+  silent?: string[];
 };
 
 /** Parallax Connect on this computer (0056). */
@@ -1061,6 +1074,7 @@ export const withheldMethods = [
   "access/get",
   "access/merge",
   "access/prove",
+  "access/signOut",
   "access/approve",
   "access/deny",
   "access/remove",

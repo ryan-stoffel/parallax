@@ -67,7 +67,7 @@ const clerk = {
   tokenDown: undefined as "refused" | "503" | undefined,
   /** The key it signs ID tokens with, and what the application for proofs (0116) does wrong. */
   signingKey: "key1",
-  devices: {} as { revokeDown?: boolean; sub?: string; nonce?: string },
+  devices: {} as { revokeDown?: boolean; sub?: string; nonce?: string; held?: Promise<void> },
 };
 /** What the application for proofs gives for `grant`: Clerk adds a refresh token nobody asked for. */
 function issueProof(grant: { nonce?: string }) {
@@ -142,6 +142,7 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
           grant.challenge !== verifier.digest("base64url")
         )
           return oauthError("invalid_grant");
+        if (forProofs) await clerk.devices.held;
         return forProofs ? issueProof(grant) : issue();
       }
       const old = form.get("refresh_token")!;
@@ -533,6 +534,41 @@ test.each([
   expect(account.proof()).toMatchObject(keys);
   expect(published.at(-1)).not.toHaveProperty("unfinished");
 });
+
+test("back in the app with the second step still open, it's offered again, and that page still counts", async () => {
+  const { account } = await startWithProofs();
+  const page = await firstStep();
+  expect(published.at(-1)).not.toHaveProperty("unfinished");
+  electron.focus.at(-1)!();
+  expect(published.at(-1)).toMatchObject({ unfinished: true });
+  await signInInBrowser(page);
+  await vi.waitFor(() => expect(account.proof()).toBeDefined());
+  expect(published.at(-1)).not.toHaveProperty("unfinished");
+});
+
+test.each(["a sign-out", "another sign-in"])(
+  "a second step on its way counts for nothing after %s",
+  async (what) => {
+    const { account } = await startWithProofs();
+    let signedOut = 0;
+    account.onSignOut(() => signedOut++);
+    const page = await firstStep();
+    let answer = () => {};
+    clerk.devices = { held: new Promise((resolve) => (answer = resolve)) };
+    const opened = signInInBrowser(page).catch(() => undefined);
+    await settle();
+    if (what === "a sign-out") await call("parallax:signOut");
+    else await firstStep();
+    expect(account.signedOut()).toBe(what === "a sign-out");
+    expect(signedOut > 0).toBe(what === "a sign-out");
+    const before = clerk.revoked.length;
+    answer();
+    await opened;
+    await vi.waitFor(() => expect(clerk.revoked.length).toBeGreaterThan(before));
+    await settle();
+    expect(account.proof()).toBeUndefined();
+  },
+);
 
 test("a proof signed with a key Clerk has since replaced is dropped, so the app asks to finish again", async () => {
   await startWithProofs();

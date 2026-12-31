@@ -294,7 +294,13 @@ pub struct RemoteRevokeParams {
 /// Params of `relay/id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct RelayIdParams {}
+pub struct RelayIdParams {
+    /// A random value of the client's, 16 to 128 characters, for the host to sign with the key its
+    /// relay id names. An older plxd leaves the signature out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub challenge: Option<String>,
+}
 
 /// Result of `relay/id` (0091): this host's relay id, the JWK thumbprint of its host key, which an
 /// `account:` connection pins, and its current routes, so a client can refresh them.
@@ -310,6 +316,23 @@ pub struct RelayIdResult {
     #[serde(default)]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub routes: Vec<String>,
+    /// What shows the host holds the key `host_id` names, when the client sent a challenge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signed: Option<SignedChallenge>,
+}
+
+/// A host key's signature of a client's challenge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SignedChallenge {
+    /// The key's P-256 coordinates, whose JWK thumbprint is the relay id, as base64url.
+    pub x: String,
+    /// See `x`.
+    pub y: String,
+    /// The ECDSA signature with SHA-256 of `parallax-relay-id`, a line break, and the challenge, as
+    /// the 64 bytes of r and s in base64url.
+    pub signature: String,
 }
 
 /// Params of `relay/pushKey`.
@@ -327,6 +350,11 @@ pub struct RelayPushKeyResult {
     /// 32 random bytes, for AES-256-GCM, in base64url.
     pub key: String,
 }
+
+/// Params of `access/signOut`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessSignOutParams {}
 
 /// Params of `access/get`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -391,6 +419,17 @@ pub struct AccessState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub require_approval: Option<bool>,
+    /// Those of `read_only_clients` that are browsers' keys (0108), which start read-only and so are
+    /// no reason to require approval. A client copies them to the other hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub browser_clients: Vec<String>,
+    /// The names of the account's computers that were online but didn't say what they removed, the
+    /// last time something would have joined here by itself (0116). It needed a code instead. One
+    /// from before `accountJoin` never says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub unanswered: Vec<String>,
     /// A new device's request, while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -488,8 +527,12 @@ pub struct AccessMergeParams {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
     pub host_removals: BTreeMap<String, u32>,
-    /// False when every computer these lists come from has `requireApproval` off, so a removal
-    /// among them is old news and doesn't turn it on here (0116).
+    /// Those of `read_only_clients` that are browsers' keys, as [`AccessState::browser_clients`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub browser_clients: Vec<String>,
+    /// False when every computer these lists come from has `requireApproval` off, so nothing in them
+    /// turns it on here (0116). It turns nothing off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub require_approval: Option<bool>,

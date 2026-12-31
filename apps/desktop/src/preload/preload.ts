@@ -7,7 +7,6 @@ import {
   type BrowserAction,
   type ConnectionState,
   type DeviceStreamMessage,
-  type JoinedDevice,
   type Profile,
   type SubscriptionMessage,
   type TerminalMessage,
@@ -177,8 +176,8 @@ const bridge: ParallaxBridge = {
   onAccessRequests: (listener) => follow("parallax:accessRequests", listener),
   answerAccess: (id, allow, readOnly) =>
     ipcRenderer.invoke("parallax:answerAccess", id, allow, readOnly),
-  onDeviceJoined: (listener) =>
-    follow("parallax:devicesJoined", (devices: JoinedDevice[]) => devices.forEach(listener)),
+  onDeviceJoined: (listener) => follow("parallax:devicesJoined", listener),
+  closeJoined: (ids) => ipcRenderer.invoke("parallax:closeJoined", ids),
   removeJoined: (id) => ipcRenderer.invoke("parallax:removeJoined", id),
   browserLink: () => ipcRenderer.invoke("parallax:browserLink"),
   localWebUrls: () => ipcRenderer.invoke("parallax:localWebUrls"),

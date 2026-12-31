@@ -89,7 +89,7 @@ export function AddInstructions({ device }: { device?: string }) {
         </View>
       ))}
       <T muted style={{ fontSize: 14, lineHeight: 20 }}>
-        {t("It signs in to your Parallax account, then shows a 6-digit code. Parallax here shows the same one to allow.")}
+        {t("It signs in to your Parallax account and then shows up here. If Parallax asks about a code, allow it only if that computer shows the same one.")}
       </T>
     </View>
   );
@@ -169,17 +169,22 @@ export function Onboarding({
     const hosts = accounts ? toAsk(found, accounts.usesAny) : [];
     if (!accounts || !hosts.length || asking.current || accounts.askingStopped) return;
     asking.current = true;
+    let showed = false;
     const asked = await allowThisPhone(accounts, hosts, (hostId, code, allow) => {
+      showed = true;
       setGates((g) => ({ ...g, [hostId]: { kind: "waiting", code } }));
       if (shownCode.current === code) return;
       shownCode.current = code;
-      showWaiting(hosts.find((h) => h.hostId === hostId)?.name ?? t("your computers"), code, allow);
+      showWaiting(hosts.find((h) => h.hostId === hostId)?.name ?? t("your computers"), code, allow, accounts.silent);
     });
+    // It let this phone in by itself, which covers no other computer: each judges the proof (0116).
+    const joined = asked === "allowed" && !showed && !typed.current;
+    if (joined) await showEach(found);
     asking.current = false;
     setStopped(accounts.askingStopped);
     setUnanswered(asked === "unreachable");
     // The rest connect once this phone reaches its computers, which vouch for them.
-    if (asked === "allowed" && !typed.current) {
+    if (asked === "allowed" && !joined && !typed.current) {
       allowed.current = true;
       setGates({});
     } else if (accounts.askingStopped || accounts.usesAny)
@@ -191,6 +196,12 @@ export function Onboarding({
             .map((id) => [id, { kind: "setup" as const }]),
         ),
       );
+  };
+
+  /** Shows this phone's proof to each of `found` it doesn't use yet. */
+  const showEach = async (found: Listed[]) => {
+    const left = found.filter((l) => l.online && !accounts?.trusts(l.hostId));
+    await accounts?.showProof(left.map(({ hostId }) => ({ hostId, choices: { routes: [] } })));
   };
 
   const look = async () => {
@@ -233,8 +244,7 @@ export function Onboarding({
     setFinishing(true);
     setFailed(await finishSignIn());
     if (accounts.proof) {
-      const left = (listed ?? []).filter((l) => l.online && !accounts.trusts(l.hostId));
-      await accounts.showProof(left.map(({ hostId }) => ({ hostId, choices: { routes: [] } })));
+      await showEach(listed ?? []);
       await askAgain();
     }
     setFinishing(false);

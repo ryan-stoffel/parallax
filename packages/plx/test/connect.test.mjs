@@ -111,7 +111,8 @@ test("with a browser, the account vouches for the computer, and connect ends wit
 
 test("without its account's word, connect shows a code and ends when a device lets itself in", async () => {
   for (const prove of [undefined, async () => Promise.reject(new Error("The user denied access"))]) {
-    const fake = fakes({ requireApproval: false, proven: false, pairAfterCodes: 99, joinsInMs: 30 });
+    // plxd goes away if connect misses the device, so that fails here instead of waiting for good.
+    const fake = fakes({ requireApproval: false, proven: false, pairAfterCodes: 99, joinsInMs: 30, idleMs: 3000 });
     if (prove) fake.deps.prove = prove;
     const { code, out } = await printed(() => connect.connect(options, fake.deps));
     assert.equal(code, 0, out);
@@ -438,6 +439,7 @@ test("remove signs in again, deregisters this host, and turns relay off", async 
   assert.deepEqual(fake.calls(), [
     "relay/id {}",
     'relay/remove {"token":"good-token","hostId":"tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE"}',
+    "access/signOut {}",
     'host/settings/set {"relay":false}',
   ]);
   fake.done();

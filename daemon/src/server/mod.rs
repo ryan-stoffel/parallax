@@ -157,9 +157,8 @@ pub struct Config {
     /// The Clerk instance accounts are moving from, whose tokens it takes too (PLX-1465). From
     /// `PLXD_CLERK_LEGACY_*` when set, else the development instance.
     pub clerk_legacy: Option<crate::clerk::Config>,
-    /// How long the relay connection must be up before a device on the account joins by itself
-    /// (0116), so this computer first hears what was removed while it was off. 5 s by default. Zero,
-    /// for tests, needs no connection.
+    /// How long the relay connection must be up before a device or computer on the account joins by
+    /// itself (0116), so others that come online with this one are asked too. 5 s by default.
     pub join_settle: Duration,
     /// Whether `orchestrator/update` takes `computer` and plxd advertises `orchestratorComputer`
     /// (0057). Off until an orchestrator's child can start, be followed, and land on another

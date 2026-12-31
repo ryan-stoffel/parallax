@@ -134,6 +134,10 @@ export type Account = {
   freshToken(hostId?: string): Promise<string | undefined>;
   /** Calls `listener` each time someone signs in here. */
   onSignIn(listener: () => void): void;
+  /** Whether nobody is signed in here, on either instance. */
+  signedOut(): boolean;
+  /** Calls `listener` each time nobody is anymore, by Sign out or because the session was revoked. */
+  onSignOut(listener: () => void): void;
   /** Whether the last refresh failed because Clerk didn't answer, rather than being signed out. */
   clerkUnreachable(): boolean;
   /**
@@ -394,15 +398,17 @@ export function startAccount(): Account {
    */
   const unfinished = () =>
     provable() && !finishing && !proofOf(keys.computer ? "computer" : "device");
-  /** While the browser is still on its way through a sign-in's second step. */
+  /** While the user is still in the browser for a sign-in's second step. */
   let finishing = false;
 
   let shownProfile: Profile | null = null;
   let profile: Profile | null = null;
+  const signedOut: (() => void)[] = [];
   const publish = (next: Profile | null) => {
     shownProfile = next;
     profile = next && unfinished() ? { ...next, unfinished: true } : next;
     broadcast("parallax:profile", profile);
+    if (!next) for (const listener of signedOut) listener();
   };
   // The last picture fetched, so a profile refresh doesn't fetch it again. A failed fetch isn't
   // kept, so the next refresh tries again.
@@ -473,6 +479,12 @@ export function startAccount(): Account {
   if (session) void refreshProfile();
   if (session ?? legacy) showAccount();
   app.on("browser-window-focus", () => {
+    // Back in the app with the second step still open, as after closing its page, so offer it. The
+    // page still counts if the user goes back to it.
+    if (finishing) {
+      finishing = false;
+      publish(shownProfile);
+    }
     if (session && Date.now() - fetchedAt > 60_000) void refreshProfile();
   });
 
@@ -675,6 +687,8 @@ export function startAccount(): Account {
     freshToken: async (hostId) =>
       (await (onDevelopment(hostId) ? legacyRefresh() : refresh()))?.token,
     onSignIn: (listener) => void signedIn.push(listener),
+    signedOut: () => !session && !legacy,
+    onSignOut: (listener) => void signedOut.push(listener),
     clerkUnreachable: () => (session ? unreachable : !!legacy && legacyUnreachable),
     async readKeys(read) {
       readKeys = read;

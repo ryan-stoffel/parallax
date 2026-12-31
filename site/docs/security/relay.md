@@ -15,6 +15,7 @@ The relay carries your threads encrypted from your device to your computer. It c
 - Which of your computers are online.
 - When a connection opens and closes, and how many bytes it carries.
 - The IP address of a device that connects. It uses it to limit how many requests one address can make, and doesn't store it.
+- What your computers tell each other about access: the key ids of the devices and computers you removed or made read-only, whether new devices need approval, and each computer's proof that it's on your account. The proof is signed by our sign-in service and holds your account's id and the key ids of the computer and its app. The relay passes these on without storing them, and can't change them.
 - The contents of a webhook, if you use one for a [schedule](/docs/automation). The service that sends it sends it to the relay, which passes it on.
 
 ## What it stores

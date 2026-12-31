@@ -173,6 +173,11 @@ export class AccountHosts {
    */
   standing?: KeyStanding;
   /**
+   * The names of the computers that were online but didn't answer the last one this phone started a
+   * request with, which is why it took a code (0116).
+   */
+  silent: string[] = [];
+  /**
    * The highest counts of removals any computer gave (0115). Not proved, so they only say how high a
    * count must be when the user adds a computer back.
    */
@@ -335,8 +340,11 @@ export class AccountHosts {
     return known.map((each) => {
       const trust = trustedFor(each, known, this.proved, allowed, removals);
       const kept = (ids: string[]) => stillListed(ids, removals, trust.removals);
-      const lists = [...trust.sources.map((source) => source.lists), retired];
-      return { ...each, union: merged(lists, kept(this.proved), kept(allowed), trust.removals) };
+      const lists = trust.sources.map((source) => source.lists);
+      const union = merged([...lists, retired], kept(this.proved), kept(allowed), trust.removals);
+      // An old removal isn't news to a computer whose user lets devices join everywhere else (0116).
+      const open = lists.every((source) => source.requireApproval === false);
+      return { ...each, union: { ...union, ...(open && { requireApproval: false }) } };
     });
   }
 
@@ -379,6 +387,11 @@ export class AccountHosts {
     const provesAny = [...this.proved, ...(this.stored.verified ?? [])].some((id) => this.isVerified(id));
     if (provesAny || !(this.proof || this.startedOver)) return this.isVerified(hostId);
     return this.trusts(hostId);
+  }
+
+  /** Whether starting over ends with this phone asking for an Allow, or takes a typed code (`askable`). */
+  get asksAfterStartOver() {
+    return this.stored.trusted.some((id) => this.isVerified(id));
   }
 
   /**
@@ -722,6 +735,7 @@ export class AccountHosts {
       throw new Refused(describeRefusal(json) ?? t("That computer refused this phone's sign-in."));
     }
     if (status !== 202) throw new Error(describeRefusal(json) ?? t("That computer answered {{status}}.", { status }));
+    this.silent = silentNames(json["unanswered"]);
     const requestId = String(json["request"]);
     const committed = String(json["commitment"]);
     const now = Date.now();
@@ -974,6 +988,14 @@ class Refused extends Error {}
 
 /** A new device's request that ended, denied or lapsed. Starting another is the user's to do. */
 export class Denied extends Refused {}
+
+/** The computers `names` says didn't answer. What says so isn't trusted yet, so they're kept short. */
+export const silentNames = (names: unknown): string[] =>
+  (Array.isArray(names) ? names : [])
+    .filter((name) => typeof name === "string")
+    .map((name) => name.replace(/\p{Cc}/gu, "").slice(0, 64).trim())
+    .filter((name) => name)
+    .slice(0, 10);
 
 const describeRefusal = (json: Record<string, unknown>) =>
   typeof json["error_description"] === "string" ? json["error_description"] : undefined;

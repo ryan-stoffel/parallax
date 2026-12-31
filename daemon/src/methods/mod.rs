@@ -308,6 +308,7 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         AccessForgetHost => |p| remote::access_forget_host(context, p),
         AccessSetupCode => |p| remote::access_setup_code(context, p),
         AccessProve => |p| remote::access_prove(context, p),
+        AccessSignOut => |_| remote::access_sign_out(context),
         GuestCreate => |p| guest::create(context, p),
         GuestList => |p| ready(Ok(guest::list(context, p))),
         GuestRevoke => |p| ready(Ok(guest::revoke(context, &p))),

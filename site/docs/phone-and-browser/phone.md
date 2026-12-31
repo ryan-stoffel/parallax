@@ -17,7 +17,7 @@ The phone app shows the threads of all your computers in one list. You can read 
 
 If the account has no computers yet, the app shows the command that adds one.
 
-If the app shows a 6-digit code, a computer [requires approval for new devices](/docs/computers/devices#require-approval-for-new-devices) or runs an older version of Parallax. Compare the code on one of your computers and choose **Allow**, or run `npx plx-cli connect approve` there. You allow the phone once, and the other computers accept it from there. If the app shows **Finish signing in**, choose that first.
+If the app shows a 6-digit code, a computer [requires approval for new devices](/docs/computers/devices#require-approval-for-new-devices) or one of your computers runs an older version of Parallax. Compare the code on one of your computers and choose **Allow**, or run `npx plx-cli connect approve` there. You allow the phone once, and the other computers accept it from there. If the app shows **Finish signing in**, choose that first.
 
 A computer that isn't on your account can be [paired on the same network](/docs/phone-and-browser/pair-phone). You still need to be signed in to use the app.
 

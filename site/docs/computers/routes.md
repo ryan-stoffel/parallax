@@ -57,7 +57,7 @@ The connection through the relay stays open beside it. It carries on if the dire
 A direct connection is tried only when all of these hold:
 
 - Both ends are computers. Phones, web browsers and guests never use one.
-- The device has full access, and it trusts the other computer. Two computers signed in to your account do. A server you signed in over SSH [needs its setup code typed first](/docs/computers/connect#compare-a-code-or-type-one).
+- The device has full access, and it trusts the other computer. Two computers signed in to your account do, once both have [finished signing in](/docs/computers/devices#how-a-device-joins). A server you signed in over SSH [needs its setup code typed first](/docs/computers/connect#compare-a-code-or-type-one).
 - You haven't set your own route order.
 - Neither end reaches the relay through a proxy.
 - Neither end has turned direct connections off.

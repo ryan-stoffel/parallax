@@ -834,9 +834,18 @@ function DeviceCard({
             {t("Ask again")}
           </button>
         ) : status.need === "finishSignIn" ? (
-          <button type="button" onClick={() => void finishSignIn()} className={outlineButton}>
-            {t("Finish signing in")}
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => void window.parallax.askAgain(device.id)}
+              className={quietButton}
+            >
+              {t("Use a code instead")}
+            </button>
+            <button type="button" onClick={() => void finishSignIn()} className={outlineButton}>
+              {t("Finish signing in")}
+            </button>
+          </>
         ) : undefined
       }
       toggle={

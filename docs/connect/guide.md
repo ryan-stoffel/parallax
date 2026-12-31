@@ -25,7 +25,7 @@ Every route is TLS from your device to `plxd`, pinned to that computer's key. Th
 
 **In a terminal.** Run `npx plx-cli connect` on the new computer. Or, in the desktop app or on the phone, go to Settings > Connections > Add computer and copy the command for its system, which needs nothing installed. With a browser on that computer, sign in there and you're done.
 
-**A server with no browser.** Over SSH, plx signs in with a link you open on another device. Your devices connect to the server by themselves, and you can use everything on it. The one thing left is agents that work across the server and your other computers, since nothing yet shows those computers that the server is yours. If the desktop app also has it as an SSH host, the app takes care of that. Otherwise type the 6-digit code the terminal shows, for that server in Settings > Connections. A code lasts 10 minutes and works once. `plx connect approve` shows a new one.
+**A server with no browser.** Over SSH, plx signs in with a link you open on another device. Your devices connect to the server by themselves, and you can use everything on it. The one thing left is agents that work across the server and your other computers, since nothing yet shows those computers that the server is yours. If the desktop app also has it as an SSH host, the app takes care of that. Otherwise, in the desktop app, type the 6-digit code the terminal shows, for that server in Settings > Connections. A code lasts 10 minutes and works once. `plx connect approve` shows a new one.
 
 **Over SSH from this computer.** `plx connect add <ssh destination>` runs the same setup on another computer, with the sign-in here. `--user <user>` and `--port <port>` set the SSH user and port. It uses SSH only that once.
 
@@ -50,6 +50,8 @@ plx installs the newest stable release when it supports Parallax Relay, from `v2
 Sign in to the same account, and allow Parallax both times your browser asks. The device then reaches all your computers by itself. The Parallax desktop app shows a notice when a device joins. If you don't know it, choose Remove.
 
 If you closed the browser before the second step, choose Finish signing in. A device that was signed in before this needs it once too. Until then it keeps what it could reach, and new computers ask it for a code.
+
+Before something new joins, each of your computers that's online has to answer that you removed nothing. If one doesn't, the new device takes a code, and Parallax names the computer that was silent. It's usually one with an older Parallax, so update it. A computer where you signed out of Parallax takes a code too, until you sign in on it again.
 
 ### Require approval for new devices
 

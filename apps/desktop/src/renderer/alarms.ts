@@ -1,7 +1,13 @@
 import { t } from "i18next";
 import { useCallback, useEffect, useRef } from "react";
 
-import type { AccountMove, ConnectNotice, ConnectionState, Profile } from "../preload/bridge";
+import type {
+  AccountMove,
+  ConnectNotice,
+  ConnectionState,
+  JoinedDevice,
+  Profile,
+} from "../preload/bridge";
 import type { AgentRun, InboxItem, RelayHost, Thread } from "../protocol/generated/protocol";
 import { attentionOf, type Attention } from "./attention";
 import { onConnectionShown, useShownConnections } from "./ConnectionStatus";
@@ -538,38 +544,49 @@ export function useFinishSignInNotice() {
 }
 
 /**
- * Tells of each device that got into one of the user's computers by itself (0116), with Remove. It
- * stays until closed, as someone else's would be the one sign that they have the user's account.
+ * Tells of each device that got into one of the user's computers by itself (0116), with Remove, the
+ * newest first. It stays until closed, as someone else's would be the one sign that they have the
+ * user's account.
  */
 export function useJoinedNotices() {
-  useEffect(
-    () =>
-      window.parallax.onDeviceJoined(({ id, name: given, host }) => {
-        const name = given || t("A new device");
-        const remove = async () => {
-          const failed = await window.parallax.removeJoined(id);
-          if (failed)
-            notify({ tone: "error", title: t("Couldn't remove {{name}}", { name }), body: failed });
-          else
-            notify({
-              tone: "success",
-              title: t("Removed {{name}}", { name }),
-              body: t("Your computers now ask you before letting in a new device."),
-            });
-        };
-        notify({
-          key: `joined:${id}`,
-          tone: "info",
-          sticky: true,
-          title: host
-            ? t("{{name}} joined {{host}}", { name, host })
-            : t("{{name}} joined", { name }),
-          body: t("It's signed in to your Parallax account. If you don't know it, remove it."),
-          action: { label: t("Remove"), run: () => void remove() },
-        });
-      }),
-    [],
-  );
+  useEffect(() => {
+    let shown: string | undefined;
+    const show = (device: JoinedDevice) => {
+      const { id, host } = device;
+      const name = device.name || t("A new device");
+      const remove = async () => {
+        const failed = await window.parallax.removeJoined(id);
+        if (!failed)
+          return notify({
+            tone: "success",
+            title: t("Removed {{name}}", { name }),
+            body: t("Your computers now ask you before letting in a new device."),
+          });
+        // Its action closed it, and the device is still in.
+        if (shown === id) show(device);
+        notify({ tone: "error", title: t("Couldn't remove {{name}}", { name }), body: failed });
+      };
+      notify({
+        key: "joined",
+        tone: "info",
+        sticky: true,
+        system: true,
+        title: host
+          ? t("{{name}} joined {{host}}", { name, host })
+          : t("{{name}} joined", { name }),
+        body: t("It's signed in to your Parallax account. If you don't know it, remove it."),
+        action: { label: t("Remove"), run: () => void remove() },
+        onClose: () => void window.parallax.closeJoined([id]),
+      });
+    };
+    return window.parallax.onDeviceJoined((devices) => {
+      const newest = devices.at(-1);
+      if (newest?.id === shown) return;
+      shown = newest?.id;
+      if (newest) show(newest);
+      else dismiss("joined");
+    });
+  }, []);
 }
 
 /** What to say about `host`'s traffic through Parallax Relay today, if anything. */

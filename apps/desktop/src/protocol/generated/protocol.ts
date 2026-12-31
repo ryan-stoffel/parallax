@@ -818,6 +818,12 @@ export type ParallaxRequests = {
 	 */
 	"access/prove": { params: AccountProof, result: AccessState },
 	/**
+	 * `access/signOut`: the user signed out of the account on this computer (0116). Until someone
+	 * signs in on it again (`relay/register`), no proof lets anything new in, and the host shows
+	 * none of its own. What was let in before stays. Gated on `accountJoin`.
+	 */
+	"access/signOut": { params: AccessSignOutParams, result: AccessState },
+	/**
 	 * `access/setReadOnly`: makes a session's device read-only, for every session of its key,
 	 * and closes those sessions' connections so they reconnect read-only. No method undoes
 	 * it (0091). Answers as `remote/sessions` does. Gated on `readOnlyDevices`.
@@ -1523,6 +1529,7 @@ export const REQUEST_METHODS = [
 	"access/get",
 	"access/merge",
 	"access/prove",
+	"access/signOut",
 	"access/setReadOnly",
 	"access/approve",
 	"access/deny",
@@ -10239,7 +10246,13 @@ export type TaskDelivery = "pending" | "acknowledged" | "disposed";
 /**
  * Params of `relay/id`.
  */
-export type RelayIdParams = Record<symbol, never>;
+export type RelayIdParams = {
+	/**
+	 * A random value of the client's, 16 to 128 characters, for the host to sign with the key its
+	 * relay id names. An older plxd leaves the signature out.
+	 */
+	challenge?: string,
+};
 
 /**
  * Result of `relay/id` (0091): this host's relay id, the JWK thumbprint of its host key, which an
@@ -10257,6 +10270,29 @@ export type RelayIdResult = {
 	 * port than 7341. An older plxd leaves it out.
 	 */
 	routes?: Array<string>,
+	/**
+	 * What shows the host holds the key `host_id` names, when the client sent a challenge.
+	 */
+	signed?: SignedChallenge,
+};
+
+/**
+ * A host key's signature of a client's challenge.
+ */
+export type SignedChallenge = {
+	/**
+	 * The key's P-256 coordinates, whose JWK thumbprint is the relay id, as base64url.
+	 */
+	x: string,
+	/**
+	 * See `x`.
+	 */
+	y: string,
+	/**
+	 * The ECDSA signature with SHA-256 of `parallax-relay-id`, a line break, and the challenge, as
+	 * the 64 bytes of r and s in base64url.
+	 */
+	signature: string,
 };
 
 /**
@@ -10350,6 +10386,17 @@ export type AccessState = {
 	 * `requireApproval` in `host/settings`: nothing joins here by itself.
 	 */
 	requireApproval?: boolean,
+	/**
+	 * Those of `read_only_clients` that are browsers' keys (0108), which start read-only and so are
+	 * no reason to require approval. A client copies them to the other hosts.
+	 */
+	browserClients?: Array<string>,
+	/**
+	 * The names of the account's computers that were online but didn't say what they removed, the
+	 * last time something would have joined here by itself (0116). It needed a code instead. One
+	 * from before `accountJoin` never says.
+	 */
+	unanswered?: Array<string>,
 	/**
 	 * A new device's request, while it waits.
 	 */
@@ -10447,8 +10494,12 @@ export type AccessMergeParams = {
 	 */
 	hostRemovals?: { [key in string]: number },
 	/**
-	 * False when every computer these lists come from has `requireApproval` off, so a removal
-	 * among them is old news and doesn't turn it on here (0116).
+	 * Those of `read_only_clients` that are browsers' keys, as [`AccessState::browser_clients`].
+	 */
+	browserClients?: Array<string>,
+	/**
+	 * False when every computer these lists come from has `requireApproval` off, so nothing in them
+	 * turns it on here (0116). It turns nothing off.
 	 */
 	requireApproval?: boolean,
 	/**
@@ -10478,6 +10529,11 @@ export type AccountProof = {
 	 */
 	computer?: string,
 };
+
+/**
+ * Params of `access/signOut`.
+ */
+export type AccessSignOutParams = Record<symbol, never>;
 
 /**
  * Params of `access/setReadOnly`.

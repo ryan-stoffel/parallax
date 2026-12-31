@@ -46,7 +46,8 @@ The two then connect by themselves, both ways, with nothing to allow. The new co
 You need a code only when:
 
 - One of the two computers has [Require approval for new devices](/docs/computers/devices#require-approval-for-new-devices) on.
-- One of them runs an older version of Parallax, or shows **Finish signing in**.
+- One of them shows **Finish signing in**.
+- Any computer on your account is online with an older version of Parallax. The app names it, so update Parallax there.
 - It's a server you signed in over SSH, with a link. Your devices can use it without a code, but agents on your other computers can't work with it yet.
 
 | Way | What you do | When |

@@ -144,6 +144,7 @@ const methods = {
     changed();
     return access();
   },
+  "access/signOut": () => access(),
   "access/approve": () => {
     state.pending = undefined;
     changed();

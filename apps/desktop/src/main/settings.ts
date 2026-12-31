@@ -22,8 +22,11 @@ export type Settings = {
   lan?: SavedLan[];
   /** The other computers on the signed-in account (0091), as Parallax Relay last listed them. */
   accounts?: SavedAccount[];
-  /** The key and account that joined the relay, so not being listed means removed (PLX-1312). */
-  joinedRelay?: { hostId: string; user: string };
+  /**
+   * The key and account that joined the relay, so not being listed means removed (PLX-1312), and
+   * whether this computer's plxd knows that the user signed out since (0116).
+   */
+  joinedRelay?: { hostId: string; user: string; signedOut?: true };
   /**
    * The devices that joined by themselves (0116) this app told of, or found at its first look, by
    * key or relay id, and the hosts it has looked at, so each is news once.

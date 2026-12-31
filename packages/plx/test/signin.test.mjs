@@ -120,10 +120,12 @@ test("a computer's proof has the nonce plxd checks, and its refresh token is rev
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
     const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+    let sleeps = 0;
     const proving = proveComputer(
       {
+        timeoutMs: 5000,
         clerk: { api: `http://127.0.0.1:${port}`, clientId: "client", deviceClientId: "device" },
-        sleep: async () => {},
+        sleep: async () => assert.ok(++sleeps < 10, "it never stops trying"),
         open: async (url) => {
           const params = new URL(url).searchParams;
           assert.deepEqual(["client_id", "scope", "nonce"].map((name) => params.get(name)), ["device", "openid", proofNonce(computer)]);

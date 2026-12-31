@@ -100,7 +100,7 @@
       <h2 id="yours">What stays on your computers</h2>
       <p>
         The Parallax program on each of your computers keeps your threads, prompts, agent replies, code, files,
-        settings, and the list of devices you approved. None of it is sent to us. The desktop app, the phone app,
+        settings, and the list of devices that may use it. None of it is sent to us. The desktop app, the phone app,
         and the browser client read it over a connection that is encrypted from your device to your computer. In the
         browser client, that encryption has <a href="#browser-trust">a limit</a>. If you share a thread with a
         <a href="#guests">guest link</a>, the guest reads that thread the same way.
@@ -133,7 +133,10 @@
       <p>
         The desktop app and the phone app keep your sign-in on the device, in the system keychain or the operating
         system's encrypted storage: a token that renews the session, and the last copy of your name, email address,
-        and picture to show in the app. The browser client keeps its sign-in in
+        and picture to show in the app. They also keep a proof that this device is yours, which Clerk signs in the
+        second step of a sign-in. It holds your account's id, an id of that sign-in, and a fingerprint of the
+        device's key and its computer's, and no name or email address. Your devices show it to your computers, and
+        each computer keeps its own. The browser client keeps its sign-in in
         <a href="#browser-storage">the browser's own storage</a>.
       </p>
 
@@ -245,7 +248,17 @@
       </p>
       <p>
         The relay can see which of your computers are online, when a connection opens and closes, and how many bytes
-        it carries. A webhook is different: the service that sends one sends it to the relay over HTTPS, so the relay
+        it carries.
+      </p>
+      <p>
+        Your computers also tell each other through the relay who may connect: the key fingerprints of the devices and
+        computers you removed or made read-only, whether new devices need approval, and each computer's
+        <a href="#account">signed proof</a>, with your account's id and the key fingerprints in it. These messages are
+        signed, not encrypted, so the relay can read them but can't change them. It passes them on and doesn't store
+        them.
+      </p>
+      <p>
+        A webhook is different: the service that sends one sends it to the relay over HTTPS, so the relay
         handles its contents to pass them on.
       </p>
 

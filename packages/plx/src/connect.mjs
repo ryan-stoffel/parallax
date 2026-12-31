@@ -253,7 +253,7 @@ async function finish(plxd, deps, others, device) {
     state = await proved.catch(() => state);
   }
   if (deps.terminal && state.proven && state.requireApproval === false)
-    return console.log("✓ Devices signed in to your account connect to it by themselves. You're done, and you can close this terminal.");
+    return console.log("✓ Devices signed in to your account connect to it by themselves. You're done, and you can close this terminal. If one shows a code instead, run plx connect approve here.");
   await approveNewDevice(plxd, deps, state, others, device);
 }
 
@@ -421,7 +421,8 @@ export function unlink(deps) {
 
 /**
  * `plx connect remove`: signs in again, since nothing kept the token, removes this host from the
- * account on the relay, and turns `relay` off so plxd stops reconnecting.
+ * account on the relay, and turns `relay` off so plxd stops reconnecting. No proof lets a device in
+ * here from then on (0116), until someone signs in here again. An older plxd takes none anyway.
  * @param {Deps} deps
  */
 export function remove(deps) {
@@ -431,6 +432,7 @@ export function remove(deps) {
       await step("Removing this computer from your account", async () => {
         const { hostId } = await plxd.call("relay/id");
         await plxd.call("relay/remove", { token, hostId });
+        await plxd.call("access/signOut").catch(() => undefined);
         await plxd.call("host/settings/set", { relay: false });
         return [`Removed ${hostId} from Parallax Relay`, undefined];
       });

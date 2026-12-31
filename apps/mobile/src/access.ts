@@ -139,8 +139,12 @@ export interface Lists {
   allowedHosts?: string[];
   /** The read-only keys. A plxd from before read-only devices leaves them out. */
   readOnlyClients?: string[];
+  /** Those of the read-only keys that are browsers'. A plxd from before 0116 leaves them out. */
+  browserClients?: string[];
   /** How often each computer was removed and added back (0115). A plxd from before that leaves it out. */
   hostRemovals?: Removals;
+  /** Whether a new device takes an Allow there (0116). A plxd from before that leaves it out. */
+  requireApproval?: boolean;
 }
 
 const strings = (value: unknown) =>
@@ -148,8 +152,7 @@ const strings = (value: unknown) =>
 
 /**
  * `result`, a computer's answer to `access/get`, as lists, or undefined when it's malformed, as a
- * fake computer's can be. An older plxd leaves out `allowedHosts`, `readOnlyClients`, and
- * `hostRemovals`.
+ * fake computer's can be. An older plxd leaves out the optional ones.
  */
 export function asLists(result: unknown): Lists | undefined {
   const lists = (result ?? {}) as Record<keyof Lists, unknown>;
@@ -159,6 +162,8 @@ export function asLists(result: unknown): Lists | undefined {
     strings(lists.approvedHosts) &&
     (lists.allowedHosts === undefined || strings(lists.allowedHosts)) &&
     (lists.readOnlyClients === undefined || strings(lists.readOnlyClients)) &&
+    (lists.browserClients === undefined || strings(lists.browserClients)) &&
+    (lists.requireApproval === undefined || typeof lists.requireApproval === "boolean") &&
     (lists.hostRemovals === undefined || (typeof lists.hostRemovals === "object" && lists.hostRemovals !== null));
   return whole ? (lists as unknown as Lists) : undefined;
 }
@@ -280,12 +285,14 @@ export function merged(
   const kept = (ids: string[]) => ids.filter((id) => !isRemoved(removals, id));
   const marks = sorted([...listed("allowedHosts"), ...kept(allowed)]);
   const readOnly = all.flatMap((l) => l.readOnlyClients ?? []);
+  const browsers = all.flatMap((l) => l.browserClients ?? []);
   return {
     approvedClients: sorted(all.flatMap((l) => l.approvedClients).filter((k) => !removed.has(k))),
     removedClients: sorted(removed),
     approvedHosts: sorted([...listed("approvedHosts"), ...kept(hosts)].filter((id) => !marks.includes(id))),
     ...(marks.length > 0 && { allowedHosts: marks }),
     ...(readOnly.length > 0 && { readOnlyClients: sorted(readOnly) }),
+    ...(browsers.length > 0 && { browserClients: sorted(browsers) }),
     ...(Object.keys(removals).length > 0 && { hostRemovals: removals }),
   };
 }
@@ -298,7 +305,8 @@ export function keyStandingIn(key: string, lists: Lists): KeyStanding | undefine
 
 /**
  * Whether `lists` lacks anything in `union`, so the host needs an `access/merge`. A plxd that keeps
- * no counts of removed computers (0115), not `counts`, can't lack one.
+ * no counts of removed computers (0115), not `counts`, can't lack one, and neither can one from
+ * before 0116 lack which read-only keys are browsers'.
  */
 export const lacks = (lists: Lists, union: Lists, counts = true) =>
   (counts &&
@@ -307,7 +315,9 @@ export const lacks = (lists: Lists, union: Lists, counts = true) =>
     )) ||
   (["approvedClients", "removedClients", "approvedHosts", "allowedHosts", "readOnlyClients"] as const).some((name) =>
     (union[name] ?? []).some((item) => !(lists[name] ?? []).includes(item)),
-  );
+  ) ||
+  (lists.requireApproval !== undefined &&
+    (union.browserClients ?? []).some((key) => !(lists.browserClients ?? []).includes(key)));
 
 /** The computers `lists` still has though `union` says they're removed (0115), as an older plxd's can. */
 export const listedThoughRemoved = (lists: Lists, union: Lists) =>

@@ -5,9 +5,6 @@ export function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, ...args);
 }
 
-/** Whether a window is open to hear a `broadcast`, on screen or not. */
-export const hasWindow = () => BrowserWindow.getAllWindows().length > 0;
-
 /** Whether a window is on screen, so what it would show is worth looking for. */
 export const anyWindowVisible = () =>
   BrowserWindow.getAllWindows().some((window) => window.isVisible() && !window.isMinimized());

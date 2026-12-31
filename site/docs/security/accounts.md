@@ -24,7 +24,7 @@ A phone or computer that signs in to your account [gets full access](/docs/compu
 
 To be asked about each new device first, turn on [Require approval for new devices](/docs/computers/devices#require-approval-for-new-devices) on every computer. A stolen sign-in then gets only a request that waits for you.
 
-The desktop app shows a notice when a device joins. If you don't know the device, choose **Remove**. If a request appears that you didn't start, choose **Deny**. In both cases, change your password, check your sign-in methods, and end the sessions you don't know.
+The desktop app shows a notice when a device joins. If you don't know the device, choose **Remove**. If a request appears that you didn't start, choose **Deny**. In both cases, change your password, check your sign-in methods, and end the sessions you don't know. That stops a browser, not a Parallax app that's already signed in as you. **Remove** is what stops the app: your computers refuse its key, and ask you before they let in a new one.
 
 ## Where the sign-in is kept
 

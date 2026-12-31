@@ -1,4 +1,5 @@
 import { t } from "i18next";
+import { createHash, createPublicKey, verify } from "node:crypto";
 
 import type { Carried, DeviceIcon, KeyStanding, Outage } from "../preload/bridge";
 import type {
@@ -6,6 +7,7 @@ import type {
   RelayHost,
   RelayHostsResult,
   RemoteSessionsResult,
+  SignedChallenge,
 } from "../protocol/generated/protocol";
 import {
   exceptOwn,
@@ -57,6 +59,27 @@ export const relayIdOf = (id: string): string | undefined =>
 /** A relay id: a base64url SHA-256, as plxd's `is_host_id` takes. */
 export const isRelayId = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
+
+/** Whether `signed` is `challenge` signed by the key that relay id `hostId` names (`relay/id`). */
+export function signsAs(
+  hostId: string,
+  challenge: string,
+  { x, y, signature }: SignedChallenge,
+): boolean {
+  const key = { crv: "P-256", kty: "EC", x, y };
+  // The members in this order are what a JWK thumbprint hashes (RFC 7638).
+  if (createHash("sha256").update(JSON.stringify(key)).digest("base64url") !== hostId) return false;
+  try {
+    return verify(
+      "sha256",
+      Buffer.from(`parallax-relay-id\n${challenge}`),
+      { key: createPublicKey({ key, format: "jwk" }), dsaEncoding: "ieee-p1363" },
+      Buffer.from(signature, "base64url"),
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * A Clerk token's user id, its JWT's `sub`, read without checking the signature: main got the
@@ -495,9 +518,29 @@ export class RelayRest extends Rest {
 /** What `plxd dial --account --sign-in` prints, a line each. */
 export type SignInAnswer =
   | { status: "approved"; name: string; routes: string[] }
-  | { status: "pending"; request: string; code: string }
+  /** `silent` names the computers online that didn't answer it, so it let nothing join (0116). */
+  | { status: "pending"; request: string; code: string; silent?: string[] }
   /** The user clicked Allow, and the computer waits for its own screen to confirm too. */
   | { status: "confirm" };
+
+/**
+ * `silent` as its `names` say it, or nothing without any. They may come from a computer that nothing
+ * shows to be the user's, and stand beside a code, so they're kept short.
+ */
+export function silentNames(names: unknown): { silent?: string[] } {
+  if (!Array.isArray(names)) return {};
+  const silent = names
+    .filter((name) => typeof name === "string")
+    .map((name) =>
+      name
+        .replace(/\p{Cc}/gu, "")
+        .slice(0, 64)
+        .trim(),
+    )
+    .filter((name) => name)
+    .slice(0, 10);
+  return silent.length ? { silent } : {};
+}
 
 /** One line of `plxd dial --account --sign-in`'s output, or undefined for anything else. */
 export function parseSignIn(line: string): SignInAnswer | undefined {
@@ -519,7 +562,12 @@ export function parseSignIn(line: string): SignInAnswer | undefined {
     typeof value["code"] === "string" &&
     /^\d{6}$/.test(value["code"])
   )
-    return { status: "pending", request: value["request"], code: value["code"] };
+    return {
+      status: "pending",
+      request: value["request"],
+      code: value["code"],
+      ...silentNames(value["unanswered"]),
+    };
   if (value["status"] === "confirm") return { status: "confirm" };
   return undefined;
 }
@@ -537,6 +585,7 @@ export type Lists = Pick<
   | "approvedHosts"
   | "allowedHosts"
   | "readOnlyClients"
+  | "browserClients"
   | "hostRemovals"
 > &
   Partial<Pick<AccessState, "joinedHosts">>;
@@ -645,21 +694,28 @@ export function unionLists(
     ),
   );
   const readOnly = new Set(states.flatMap((s) => s.readOnlyClients ?? []));
+  const browsers = new Set(states.flatMap((s) => s.browserClients ?? []));
   return {
     approvedClients: [...approved].sort(),
     removedClients: [...removed].sort(),
     approvedHosts: [...hosts].sort(),
     ...(allowed.size > 0 && { allowedHosts: [...allowed].sort() }),
     ...(readOnly.size > 0 && { readOnlyClients: [...readOnly].sort() }),
+    ...(browsers.size > 0 && { browserClients: [...browsers].sort() }),
     ...(Object.keys(removals).length > 0 && { hostRemovals: removals }),
   };
 }
 
 /**
  * Whether `state` lacks anything in `union`, so the host needs an `access/merge`. A plxd that
- * doesn't keep counts of removed computers (0115), not `counts`, can't lack one.
+ * doesn't keep counts of removed computers (0115), not `counts`, can't lack one, and neither can one
+ * from before 0116 lack which read-only keys are browsers'.
  */
-export function lacks(state: Lists, union: Lists, counts = true): boolean {
+export function lacks(
+  state: Lists & Pick<AccessState, "requireApproval">,
+  union: Lists,
+  counts = true,
+): boolean {
   const has = (list: string[], want: string[]) => want.every((each) => list.includes(each));
   return (
     !has(state.approvedClients, union.approvedClients) ||
@@ -667,6 +723,8 @@ export function lacks(state: Lists, union: Lists, counts = true): boolean {
     !has(state.approvedHosts, union.approvedHosts) ||
     !has(state.allowedHosts ?? [], union.allowedHosts ?? []) ||
     !has(state.readOnlyClients ?? [], union.readOnlyClients ?? []) ||
+    (state.requireApproval !== undefined &&
+      !has(state.browserClients ?? [], union.browserClients ?? [])) ||
     (counts &&
       Object.entries(union.hostRemovals ?? {}).some(
         ([id, count]) => removalsOf(state.hostRemovals, id) < (count ?? 0),

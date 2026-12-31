@@ -19,6 +19,7 @@ import {
   REST_MS,
   RECHECK_MS,
   Routes,
+  signsAs,
   tokenSubject,
   trustedLists,
   unionLists,
@@ -451,6 +452,34 @@ test("a sign-in's lines read as pending with its code, then approved with direct
   expect(parseSignIn("plxd dial: connected over relay")).toBeUndefined();
 });
 
+test("a sign-in's lines name the computers that didn't answer, kept short (0116)", () => {
+  const line = (unanswered: unknown) =>
+    parseSignIn(JSON.stringify({ status: "pending", request: "r1", code: "482913", unanswered }));
+  const pending = { status: "pending", request: "r1", code: "482913" };
+  expect(line(["Mac\nmini", 5, "", "x".repeat(200)])).toEqual({
+    ...pending,
+    silent: ["Macmini", "x".repeat(64)],
+  });
+  expect(line(Array.from({ length: 50 }, String))).toHaveProperty("silent.length", 10);
+  for (const none of [undefined, [], "Mac mini"]) expect(line(none)).toEqual(pending);
+});
+
+test("a challenge counts only signed by the key the relay id names (0116)", () => {
+  // From plxd's own `sign_challenge`.
+  const id = "x4lxVQAWI1HBWQasdxl1n0uUyUmHNgVmCno3baQZfiQ";
+  const signed = {
+    x: "ZdP9VKki9T7ESpOJTFWK3JzZPG5Yeh_Q91xNe3GdVWU",
+    y: "dlDWCEfMGbbF5oJcsSqcMTU3CJAri6Jcxfxn8TuavAM",
+    signature:
+      "PDOso8Huf5fp3bSXSGd5ruVT4o_VsmlLPNoiABGSIUVY9KpU3dw8ifO2cijm_OGVBQCZuyNaiBWdU-kCMjPxSA",
+  };
+  expect(signsAs(id, "a challenge", signed)).toBe(true);
+  expect(signsAs(id, "another challenge", signed)).toBe(false);
+  expect(signsAs(studio, "a challenge", signed)).toBe(false);
+  expect(signsAs(id, "a challenge", { ...signed, signature: "" })).toBe(false);
+  expect(signsAs(id, "a challenge", { ...signed, y: signed.x })).toBe(false);
+});
+
 test("a computer added with Allow alone gives no lists, and can't demote a real one", () => {
   const lists = (allowedHosts: string[] = [], approvedClients: string[] = []) => ({
     approvedClients,
@@ -637,6 +666,17 @@ test("a key read-only anywhere is read-only everywhere, and a host without the m
     readOnlyClients: ["k1"],
     removedClients: ["k1"],
   });
+});
+
+test("which read-only keys are browsers' spreads to a host that takes it, and no other is asked (0116)", () => {
+  const lists = { approvedClients: [], removedClients: [], approvedHosts: [] };
+  const known = { ...lists, readOnlyClients: ["k1"], browserClients: ["k1"] };
+  const heard = { ...lists, readOnlyClients: ["k1"], requireApproval: true };
+  const union = unionLists([heard, known], []);
+  expect(union.browserClients).toEqual(["k1"]);
+  expect(lacks(heard, union)).toBe(true);
+  const older = { ...lists, readOnlyClients: ["k1"] };
+  expect(lacks(older, union)).toBe(false);
 });
 
 test("a run asked for while one runs runs once more after, not once per ask", async () => {

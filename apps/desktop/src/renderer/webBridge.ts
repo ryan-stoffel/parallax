@@ -781,6 +781,7 @@ export function webBridge(host: WebHost, name: string): ParallaxBridge {
     onAccessRequests: (listener) => (listener([]), () => {}),
     answerAccess: async () => notHere(),
     onDeviceJoined: () => () => {},
+    closeJoined: async () => {},
     removeJoined: async () => notHere(),
     browserLink: async () => notHere(),
     localWebUrls: async () => [],

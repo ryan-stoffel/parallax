@@ -271,7 +271,10 @@ async fn the_caller_refuses_a_computer_its_own_list_never_approved() {
     let refused = client.call::<PeerCall>(call.clone()).await.unwrap_err();
     assert!(refused.message.contains("hasn't approved"), "{refused:?}");
 
-    let own = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+    let own = client
+        .call::<RelayId>(RelayIdParams::default())
+        .await
+        .unwrap();
     let refused = client
         .call::<PeerCall>(PeerCallParams {
             computer: own.host_id,
@@ -309,7 +312,7 @@ async fn peer_methods_are_only_for_the_local_socket() {
     let token = answer["accessToken"].as_str().unwrap().to_owned();
 
     let host_id = client
-        .call::<RelayId>(RelayIdParams {})
+        .call::<RelayId>(RelayIdParams::default())
         .await
         .unwrap()
         .host_id;

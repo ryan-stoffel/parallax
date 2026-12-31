@@ -178,6 +178,9 @@ impl Config {
     }
 }
 
+/// Why a token couldn't be checked at all, which another try may mend.
+pub(crate) const KEYS_OUT_OF_REACH: &str = "the account's signing keys are out of reach";
+
 /// RSA keys by `kid`: each one's modulus and exponent, big-endian.
 pub type Keys = HashMap<String, (Vec<u8>, Vec<u8>)>;
 
@@ -501,7 +504,8 @@ impl Clerk {
     }
 
     /// The account, an issuer and a user id there, whose person signed in on the keys `nonce` is
-    /// the hash of, after every check of [`check_proof`] by the instance `id_token` names.
+    /// the hash of, after every check of [`check_proof`] by the home instance. The legacy one's
+    /// tokens still sign in devices the user approved, but nothing joins with them (0116).
     pub(crate) async fn verify_proof(
         &self,
         id_token: &str,
@@ -509,10 +513,9 @@ impl Clerk {
         now: f64,
     ) -> Result<(String, String), &'static str> {
         let jwt = Jwt::parse(id_token)?;
-        let instance = self.named(&jwt);
-        let keys = instance.keys(&jwt.kid).await?;
-        let user = check_proof(&jwt, &keys, &instance.config, nonce, now)?;
-        Ok((instance.config.issuer.clone(), user))
+        let keys = self.home.keys(&jwt.kid).await?;
+        let user = check_proof(&jwt, &keys, &self.home.config, nonce, now)?;
+        Ok((self.home.config.issuer.clone(), user))
     }
 
     /// The instance `jwt` names, or the home one, whose check then refuses it.
@@ -578,7 +581,7 @@ impl Instance {
             .set
             .as_ref()
             .map(|set| set.keys.clone())
-            .ok_or("the account's signing keys are out of reach")
+            .ok_or(KEYS_OUT_OF_REACH)
     }
 }
 

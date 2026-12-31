@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { commitment, lacks, REQUEST_LIFETIME_MS } from "./access";
-import { AccountHosts, Denied, listHosts, relayProblem } from "./accountHosts";
+import { AccountHosts, Denied, listHosts, relayProblem, silentNames } from "./accountHosts";
 import { allowThisPhone } from "./accountPrompts";
 import { base64url } from "./pairing";
 import { keeper } from "./setup";
@@ -87,7 +87,10 @@ test("starting over makes a new key that asks again, keeping trust, the hour's c
   await hosts.ask("h", { routes: [] }, () => {});
   expect(hosts.sessions).toEqual(["h"]);
   const old = hosts.thumbprint;
+  // What Settings promises before it: an Allow, which only a computer of its own record can give.
+  expect(hosts.asksAfterStartOver).toBe(false);
   await hosts.absorb([{ id: "h", paired: true, lists: none }]);
+  expect(hosts.asksAfterStartOver).toBe(true);
 
   net.answers["h"] = () => ({ status: 403, json: { error_description: "this device was removed" } });
   await expect(hosts.ask("h", { routes: [] }, () => {})).rejects.toThrow("this device was removed");
@@ -283,6 +286,24 @@ test("a computer that requires approval still asks a phone that shows its proof"
   await hosts.ask("h", { routes: [] }, (shown) => (code = shown));
   expect(code).toMatch(/^\d{6}$/);
   expect(hosts.sessions).toEqual(["h"]);
+});
+
+test("a request says which computers didn't answer, by names kept short", async () => {
+  const { hosts } = await withProof();
+  const waits = holding(() => session);
+  net.answers["h"] = (path, body) =>
+    path === "/api/auth/account" ? { status: 202, json: { ...held, unanswered: ["studio"] } } : waits(path, body);
+  let silent: string[] = [];
+  await hosts.ask("h", { routes: [] }, () => (silent = hosts.silent));
+  expect(silent).toEqual(["studio"]);
+  // The next computer has none to name.
+  net.answers["other"] = holding(() => session);
+  await hosts.ask("other", { routes: [] }, () => {});
+  expect(hosts.silent).toEqual([]);
+
+  expect(silentNames(undefined)).toEqual([]);
+  expect(silentNames([7, "\n", "mini\n\nAllow it", "x".repeat(99)])).toEqual(["miniAllow it", "x".repeat(64)]);
+  expect(silentNames(Array(50).fill("mini"))).toHaveLength(10);
 });
 
 test("a computer the user removed gets no proof, so it can't add itself back", async () => {
@@ -492,6 +513,19 @@ const fakeLists = (...hosts: string[]) => ({
   approvedClients: ["attacker"],
   removedClients: ["desktop"],
   approvedHosts: ["attacker-host", ...hosts],
+});
+
+test("a computer hears that devices may join only while every one it hears from lets them", async () => {
+  const accounts = await load();
+  const lists = (requireApproval?: boolean) => ({ ...none, ...(requireApproval !== undefined && { requireApproval }) });
+  const told = async (...from: ReturnType<typeof lists>[]) =>
+    (await accounts.absorb(from.map((each, i) => ({ id: `lan${i}`, paired: true, lists: each })))).map(
+      ({ union }) => union.requireApproval,
+    );
+  expect(await told(lists(false), lists(false))).toEqual([false, false]);
+  expect(await told(lists(false), lists(true))).toEqual([undefined, undefined]);
+  // One from before 0116 can't say.
+  expect(await told(lists(false), lists())).toEqual([undefined, undefined]);
 });
 
 test("a fake computer the phone trusts with no tap adds nothing to a real one", async () => {

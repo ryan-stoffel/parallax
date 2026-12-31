@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { AgentRun, Thread } from "../protocol/generated/protocol";
 import { useThreadAlarms } from "./alarms";
 import { NOTICE_MS, Notifications, notify } from "./notifications";
+import { setBehaviorPrefs } from "./prefs";
 import type { HostThreads } from "./Sidebar";
 import { emptyThreads, idleThreads, type ThreadsState } from "./threads";
 
@@ -128,6 +129,45 @@ test("a notice goes by itself after its 8 seconds, and one that asks for somethi
   expect(titles()).toEqual(["Signed out", "Signed in"]);
   act(() => void vi.advanceTimersByTime(1));
   expect(titles()).toEqual(["Signed out"]);
+});
+
+// Some notices are only seen once the user says so, such as a new device's (PLX-1798).
+test("a notice that waits to be closed is shown whatever Settings says, and none pushes it out", () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const alerts: { onclick?: () => void }[] = [];
+  vi.stubGlobal(
+    "Notification",
+    class {
+      constructor() {
+        alerts.push(this);
+      }
+    },
+  );
+  setBehaviorPrefs({ inAppNotifications: false });
+  const [onClose, run] = [vi.fn(), vi.fn()];
+  render(<Notifications />);
+  act(() =>
+    notify({
+      tone: "info",
+      title: "iPad joined",
+      sticky: true,
+      system: true,
+      action: { label: "Remove", run },
+      onClose,
+    }),
+  );
+  for (const title of ["a", "b", "c", "d"]) act(() => notify({ tone: "error", title }));
+  expect(titles()).toEqual(["d", "c", "b", "iPad joined"]);
+  // A click on the system's own alert only brings the window up.
+  expect(alerts).toHaveLength(1);
+  act(() => alerts[0]!.onclick!());
+  expect(run).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  const closes = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Close"]');
+  act(() => closes[3]!.click());
+  expect(titles()).toEqual(["d", "c", "b"]);
+  expect(onClose).toHaveBeenCalledOnce();
+  setBehaviorPrefs({ inAppNotifications: true });
 });
 
 // The end-to-end tests tell errors from the rest by this, and leave them up (PLX-1890).

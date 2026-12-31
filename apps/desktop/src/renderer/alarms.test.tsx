@@ -3,9 +3,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
-import type { ConnectionState, ParallaxBridge } from "../preload/bridge";
+import type { ConnectionState, JoinedDevice, ParallaxBridge } from "../preload/bridge";
 import type { RelayHost } from "../protocol/generated/protocol";
-import { useConnectionAlarms, useGuestAlarms, useRelayCapNotices } from "./alarms";
+import {
+  useConnectionAlarms,
+  useGuestAlarms,
+  useJoinedNotices,
+  useRelayCapNotices,
+} from "./alarms";
 import type { Host } from "./hosts";
 import { Notifications } from "./notifications";
 import { RECONNECT_GRACE_MS } from "./reconnectGrace";
@@ -208,4 +213,51 @@ test("a guest's message is news once, by its thread's name, until none of the th
   );
   await act(async () => open!.click());
   expect(opened).toHaveBeenCalledWith("lan:studio", "t1");
+});
+
+test("a device that joined by itself is told of until the user closes it or removes the device", async () => {
+  let tell: (devices: JoinedDevice[]) => void = () => {};
+  const closeJoined = vi.fn(async () => {});
+  const removeJoined = vi.fn<ParallaxBridge["removeJoined"]>(async () => "mini can't be reached");
+  Object.assign(window, {
+    parallax: {
+      onDeviceJoined: (listener) => ((tell = listener), () => {}),
+      closeJoined,
+      removeJoined,
+    } satisfies Partial<ParallaxBridge>,
+  });
+  function Joined() {
+    useJoinedNotices();
+    return <Notifications />;
+  }
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root!.render(<Joined />));
+  const phone = { id: "phone", name: "iPhone", host: "mini" };
+  const pad = { id: "pad", name: "iPad", host: "mini" };
+  const text = () => document.body.textContent;
+  const press = (label: string) =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((b) => b.textContent === label || b.getAttribute("aria-label") === label)!
+        .click(),
+    );
+
+  // One notice for all of them, the newest shown, and the next once that one is closed.
+  await act(async () => tell([phone, pad]));
+  expect(text()).toContain("iPad joined mini");
+  expect(text()).not.toContain("iPhone");
+  expect(closeJoined).not.toHaveBeenCalled();
+  await press("Close");
+  expect(closeJoined.mock.calls).toEqual([[["pad"]]]);
+  await act(async () => tell([phone]));
+  expect(text()).toContain("iPhone joined mini");
+
+  // A device that couldn't be removed is still in, so its notice stays.
+  await press("Remove");
+  expect(removeJoined).toHaveBeenCalledWith("phone");
+  expect(text()).toContain("mini can't be reached");
+  expect(text()).toContain("iPhone joined mini");
+  expect(closeJoined).toHaveBeenCalledOnce();
+  await act(async () => tell([]));
+  expect(text()).not.toContain("iPhone joined mini");
 });

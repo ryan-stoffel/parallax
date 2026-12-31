@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.WTSE5OGS.js"></script>
+    <script type="module" src="/assets/docs.YARHO62H.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -119,7 +119,7 @@
 <h2 id="keep-it-as-safe-as-your-computers"><a class="self" href="#keep-it-as-safe-as-your-computers">Keep it as safe as your computers</a></h2>
 <p>A phone or computer that signs in to your account <a href="/docs/computers/devices">gets full access</a> to the computers you published. So someone who can sign in as you can use them too. Use a strong password or a passkey, and protect the GitHub, Google or Apple account you sign in with.</p>
 <p>To be asked about each new device first, turn on <a href="/docs/computers/devices#require-approval-for-new-devices">Require approval for new devices</a> on every computer. A stolen sign-in then gets only a request that waits for you.</p>
-<p>The desktop app shows a notice when a device joins. If you don't know the device, choose <strong>Remove</strong>. If a request appears that you didn't start, choose <strong>Deny</strong>. In both cases, change your password, check your sign-in methods, and end the sessions you don't know.</p>
+<p>The desktop app shows a notice when a device joins. If you don't know the device, choose <strong>Remove</strong>. If a request appears that you didn't start, choose <strong>Deny</strong>. In both cases, change your password, check your sign-in methods, and end the sessions you don't know. That stops a browser, not a Parallax app that's already signed in as you. <strong>Remove</strong> is what stops the app: your computers refuse its key, and ask you before they let in a new one.</p>
 <h2 id="where-the-sign-in-is-kept"><a class="self" href="#where-the-sign-in-is-kept">Where the sign-in is kept</a></h2>
 <table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Where you signed in</th><th role="columnheader" scope="col">Where it's kept</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">Desktop app</td><td role="cell">In the system keychain or the system's encrypted storage. On Linux without a keyring, only in memory, so you sign in again after you quit</td></tr><tr role="row"><td role="cell">Phone app</td><td role="cell">In the system keychain or encrypted storage</td></tr><tr role="row"><td role="cell">Browser client</td><td role="cell">In the browser's own storage, for a day</td></tr></tbody></table>
 <p><code>npx plx-cli</code> commands that change your account open a browser to sign in each time.</p>

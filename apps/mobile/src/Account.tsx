@@ -194,12 +194,15 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         const fresh = tokens(await codeFlow(clerk, CLIENT_ID, { scope: SCOPES }, create ? signUp : undefined));
         if (!fresh.refreshToken) return t("Clerk sent no refresh token.");
         const user = await userinfo(fresh.access.token);
+        const next: Session = { refreshToken: fresh.refreshToken, user, api: API };
+        // Kept before the second page, so quitting the app on it doesn't undo the sign-in.
+        await SecureStore.setItemAsync(KEY, JSON.stringify(next), keychain);
         // Before the phone counts as signed in, so its first computer already gets the proof. The
         // sign-in stands without one, and Settings offers this step again.
         const proof = deviceClientId(API) && (await deviceThumbprint().then((key) => proveKey(clerk, key, user.sub)).catch(() => undefined));
         setAccess(fresh.access);
         setNotice(undefined);
-        await save({ refreshToken: fresh.refreshToken, user, api: API, ...(proof && { proof }) });
+        await save({ ...next, ...(proof && { proof }) });
         return undefined;
       } catch (e) {
         return cancelled(e) ? undefined : (e as Error).message;

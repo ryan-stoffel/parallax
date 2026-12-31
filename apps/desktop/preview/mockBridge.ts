@@ -2843,9 +2843,10 @@ export const mockBridge: ParallaxBridge = {
   },
   onDeviceJoined: (listener) => {
     if (location.hash.includes("joined"))
-      setTimeout(() => listener({ id: "s-phone", name: "Ryan's iPhone", host: "Mac mini" }), 500);
+      setTimeout(() => listener([{ id: "s-phone", name: "Ryan's iPhone", host: "Mac mini" }]), 500);
     return () => {};
   },
+  closeJoined: () => delay(undefined),
   removeJoined: () => delay(undefined),
   finishSignIn: async () => {
     await delay(undefined, 1500);

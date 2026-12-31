@@ -19,7 +19,8 @@
 //!   title and the start of its reply sealed with a key only the user's phones get ([`seal`], 0100).
 //! - It tells the account's other online hosts when a device or a computer is removed here, in a
 //!   statement signed by its host key, and takes theirs
-//!   ([`crate::server::remote::access::receive_statement`], 0091, 0115).
+//!   ([`crate::server::remote::access::receive_statement`], 0091, 0115). In the same way it says
+//!   what it has removed and asks them for theirs, before anything new joins (0116, [`reports`]).
 //!
 //! It reconnects with jittered exponential backoff, and at once after a wake or a change of network
 //! ([`Link`]). Clients' streams each have their own socket, so they stay open through a reconnect
@@ -69,6 +70,7 @@ pub(crate) mod check;
 mod host_proof;
 pub(crate) mod moving;
 mod proxy;
+pub(crate) mod reports;
 #[cfg(all(feature = "host-routing-proof", not(debug_assertions)))]
 compile_error!("host-routing-proof is for disposable debug builds only");
 mod seal;
@@ -76,6 +78,7 @@ pub(crate) mod turn;
 pub mod warm;
 
 use self::proxy::Proxy;
+use self::reports::{Reports, Turn};
 use crate::event_log::{Entry, EventLog};
 use crate::remote::{self, DpopKey, Error};
 use crate::server::Daemon;
@@ -438,13 +441,13 @@ fn adopt_clock(relay: &Relay, relay_ms: i64) -> Result<i64, Error> {
     Ok(offset)
 }
 
-/// The hosts this computer's user has on the relay, with no token: proven by the host key, and
-/// the relay's clock adopted once if it says this one is off (0101).
+/// The hosts this computer's user has on the relay, and those that left the account, with no token:
+/// proven by the host key, and the relay's clock adopted once if it says this one is off (0101).
 ///
 /// # Errors
 ///
 /// [`PeerError`].
-pub(crate) async fn peer_hosts(daemon: &Daemon) -> Result<Vec<RelayHost>, PeerError> {
+pub(crate) async fn peer_hosts(daemon: &Daemon) -> Result<RelayHostsResult, PeerError> {
     let key = signer(daemon)
         .await
         .map_err(|e| PeerError::Failed(e.to_string()))?;
@@ -478,7 +481,10 @@ pub(crate) async fn peer_hosts(daemon: &Daemon) -> Result<Vec<RelayHost>, PeerEr
             Err(error) => return Err(PeerError::Failed(cant_reach(&error))),
         }
     };
-    Ok(listed_hosts(&body, Some(&own)))
+    Ok(RelayHostsResult {
+        hosts: listed_hosts(&body, Some(&own)),
+        removed: removed_hosts(&body),
+    })
 }
 
 /// A byte stream to the host `host_id`, with no token: proven by the host key, the relay's clock
@@ -1429,20 +1435,8 @@ pub(crate) struct Relay {
     /// refused a proof for its time. Proofs are signed by the relay's clock from then on.
     clock_offset: AtomicI64,
     status: Mutex<Status>,
-    /// The keys removed here that the account's other hosts haven't been told of. Each stays until
-    /// it's sent, so a socket that's down sends it on the next.
-    removals: Mutex<BTreeSet<String>>,
-    /// The computers removed here that the others haven't been told of, with their counts of
-    /// removals and returns (0115). Kept as [`Relay::removals`] are.
-    host_removals: Mutex<BTreeMap<String, u32>>,
-    /// The keys made read-only here that the others haven't been told of (0116). Kept as
-    /// [`Relay::removals`] are.
-    read_only: Mutex<BTreeSet<String>>,
-    /// This computer's hello to the others (0116), while it waits to go: whether it asks them for
-    /// theirs.
-    hello: Mutex<Option<bool>>,
-    /// Wakes the connection to send [`Relay::hello`] and what's removed or read-only.
-    removed: Notify,
+    /// What this computer has to tell the account's others, and what they answered.
+    pub(crate) reports: Reports,
     /// When the relay was last heard from, in milliseconds since the epoch by this computer's
     /// clock, which unlike [`Instant`] goes on while it sleeps.
     heard_at: AtomicI64,
@@ -1571,11 +1565,7 @@ impl Relay {
             guests_changed: Notify::new(),
             clock_offset: AtomicI64::new(0),
             status: Mutex::default(),
-            removals: Mutex::default(),
-            host_removals: Mutex::default(),
-            read_only: Mutex::default(),
-            hello: Mutex::default(),
-            removed: Notify::new(),
+            reports: Reports::default(),
             heard_at: AtomicI64::new(0),
             streams: Mutex::default(),
             check_asked: Notify::new(),
@@ -1586,30 +1576,6 @@ impl Relay {
         }
     }
 
-    /// Tells the account's other online hosts, on this connection or the next, that `key` is
-    /// removed.
-    pub(crate) fn tell_removed(&self, key: String) {
-        self.waiting_keys(Limit::Removed).insert(key);
-        self.removed.notify_one();
-    }
-
-    /// Tells the account's other online hosts, on this connection or the next, that `key` is
-    /// read-only (0116).
-    pub(crate) fn tell_read_only(&self, key: String) {
-        self.waiting_keys(Limit::ReadOnly).insert(key);
-        self.removed.notify_one();
-    }
-
-    /// Says hello to the account's other online hosts, on this connection or the next (0116). With
-    /// `ask`, each answers with a hello of its own and everything it has removed or made
-    /// read-only.
-    pub(crate) fn say_hello(&self, ask: bool) {
-        let mut hello = lock(&self.hello);
-        *hello = Some(ask || *hello == Some(true));
-        drop(hello);
-        self.removed.notify_one();
-    }
-
     /// Whether this computer has had time to hear, on this connection, what the others removed
     /// while it was off (0116): it's been connected for `settle`, and the link isn't one that died
     /// as this computer slept.
@@ -1617,58 +1583,7 @@ impl Relay {
         let quiet = now_ms().saturating_sub(self.heard_at.load(Ordering::Relaxed));
         let live = u128::try_from(quiet).is_ok_and(|quiet| quiet < (3 * PING).as_millis());
         let since = self.get().since;
-        settle.is_zero() || live && since.is_some_and(|since| since.elapsed() >= settle)
-    }
-
-    /// [`Self::is_settled`], waiting for that, a little longer than `settle` at most.
-    pub(crate) async fn settled(&self, settle: Duration) -> bool {
-        let until = Instant::now() + settle + Duration::from_secs(2);
-        while !self.is_settled(settle) {
-            if Instant::now() >= until {
-                return false;
-            }
-            time::sleep(Duration::from_millis(100)).await;
-        }
-        true
-    }
-
-    fn waiting_keys(&self, limit: Limit) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
-        lock(match limit {
-            Limit::Removed => &self.removals,
-            Limit::ReadOnly => &self.read_only,
-        })
-    }
-
-    /// Stops waiting to tell of `keys`, and wakes the connection for any others.
-    fn sent_keys(&self, limit: Limit, keys: &[String]) {
-        let mut waiting = self.waiting_keys(limit);
-        for key in keys {
-            waiting.remove(key);
-        }
-        if !waiting.is_empty() {
-            self.removed.notify_one();
-        }
-    }
-
-    /// Tells the account's other online hosts, on this connection or the next, that the computer
-    /// `host_id` is removed, `removals` being its count (0115).
-    pub(crate) fn tell_host_removed(&self, host_id: String, removals: u32) {
-        self.waiting_hosts().insert(host_id, removals);
-        self.removed.notify_one();
-    }
-
-    fn waiting_hosts(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u32>> {
-        lock(&self.host_removals)
-    }
-
-    /// Stops waiting to tell of `hosts`, unless one was removed again since, and wakes the
-    /// connection for any others.
-    fn sent_host_removals(&self, hosts: &BTreeMap<String, u32>) {
-        let mut waiting = self.waiting_hosts();
-        waiting.retain(|host, removals| hosts.get(host) != Some(removals));
-        if !waiting.is_empty() {
-            self.removed.notify_one();
-        }
+        live && since.is_some_and(|since| since.elapsed() >= settle)
     }
 
     fn listed(&self) -> std::sync::MutexGuard<'_, HashMap<SocketAddr, Arc<RelayStream>>> {
@@ -1902,6 +1817,7 @@ pub(crate) async fn register(
                     crate::server::remote::access::record_account(daemon, &user, &issuer)
                         .await
                         .map_err(ErrorObject::invalid_params)?;
+                    crate::server::remote::access::signed_in(daemon).await?;
                 }
                 relay.changed.notify_one();
             }
@@ -1958,13 +1874,19 @@ pub(crate) async fn hosts(daemon: &Daemon, token: &str) -> Result<RelayHostsResu
             "The relay's answer didn't list any hosts.",
         ));
     }
-    let hosts = listed_hosts(&body, own.as_deref());
-    let removed = body["removed"].as_array().map(|ids| {
-        ids.iter()
-            .filter_map(|id| id.as_str().map(str::to_owned))
-            .collect()
-    });
-    Ok(RelayHostsResult { hosts, removed })
+    Ok(RelayHostsResult {
+        hosts: listed_hosts(&body, own.as_deref()),
+        removed: removed_hosts(&body),
+    })
+}
+
+/// The hosts that left the account, in the relay's answer `body`.
+fn removed_hosts(body: &Value) -> Option<Vec<String>> {
+    let ids = body["removed"].as_array()?.iter();
+    Some(
+        ids.filter_map(|id| id.as_str().map(str::to_owned))
+            .collect(),
+    )
 }
 
 /// The hosts in the relay's answer `body`, the one named `own` marked.
@@ -2442,15 +2364,7 @@ async fn connected(
             }
         }
     };
-    info!(%host_id, "connected to the relay");
-    daemon.relay.set(Status {
-        connected: Some(host_id.clone()),
-        checks,
-        turn,
-        since: Some(Instant::now()),
-        ..Status::default()
-    });
-    let linked = Instant::now();
+    let linked = now_connected(daemon, &host_id, checks, turn);
     let ended = serve(daemon, socket, &host_id, stop, pushes, streams, link).await;
     daemon.relay.set(Status::default());
     if matches!(ended, Ok(Ended::Moved) | Err(_)) {
@@ -2481,13 +2395,30 @@ async fn connected(
     })
 }
 
+/// Says this computer is connected to the relay as `host_id`, since now. What the other computers
+/// told it on an earlier connection stops counting first ([`reports`]).
+fn now_connected(daemon: &Daemon, host_id: &str, checks: bool, turn: bool) -> Instant {
+    info!(%host_id, "connected to the relay");
+    daemon.relay.reports.start();
+    daemon.remote.access.now_unanswered(BTreeMap::new());
+    let since = Instant::now();
+    daemon.relay.set(Status {
+        connected: Some(host_id.to_owned()),
+        checks,
+        turn,
+        since: Some(since),
+        ..Status::default()
+    });
+    since
+}
+
 /// How many keys one removal statement names, which keeps it well under
 /// [`remote::MAX_REMOVAL_BYTES`].
 const MAX_REMOVALS: usize = 100;
 
-/// How many removal statements from the relay wait while one is checked. The rest are dropped, and
-/// their computers learn of those removals from a client.
-const MAX_WAITING_REMOVALS: usize = 16;
+/// How many statements from the relay wait while one is checked. The rest are dropped, and then
+/// this computer asks everyone again before anything joins ([`Reports::lost`]).
+const MAX_WAITING_REMOVALS: usize = 64;
 
 /// The longest text frame plxd reads from the relay: a removal statement of
 /// [`remote::MAX_REMOVAL_BYTES`], with each character escaped at worst.
@@ -2510,82 +2441,54 @@ fn removal_queue(daemon: &Arc<Daemon>) -> mpsc::Sender<String> {
 /// for one it refuses.
 fn queue_removal(queue: &mpsc::Sender<String>, statement: &str) -> bool {
     if statement.len() > remote::MAX_REMOVAL_BYTES {
-        debug!("ignored a device's removal too long to check");
+        debug!("ignored a statement too long to check");
         return false;
     }
     let Ok(place) = queue.try_reserve() else {
-        debug!("dropped a device's removal: too many are waiting");
+        debug!("dropped a statement: too many are waiting");
         return false;
     };
     place.send(statement.to_owned());
     true
 }
 
-/// What the user took from a device: all of it, or all but reading (0116).
-#[derive(Clone, Copy, Debug)]
-enum Limit {
-    Removed,
-    ReadOnly,
-}
-
-/// The next statement to send of removed or read-only keys, with the keys it names. None with
-/// nothing waiting. With no account to sign for, the keys are dropped, and other computers learn of
-/// them from a client.
-async fn next_keys(daemon: &Daemon, limit: Limit) -> Option<(Vec<String>, Message)> {
-    let keys: Vec<String> = {
-        let waiting = daemon.relay.waiting_keys(limit);
-        waiting.iter().take(MAX_REMOVALS).cloned().collect()
+/// Sends what's due of what this computer has to tell the others ([`reports`]). With no account to
+/// sign for, removals are dropped, and other computers learn of them from a client.
+async fn send_statements<S>(daemon: &Daemon, sink: &mut S) -> Result<(), tungstenite::Error>
+where
+    S: futures_util::Sink<Message, Error = tungstenite::Error> + Unpin,
+{
+    use crate::server::remote::access;
+    let reports = &daemon.relay.reports;
+    let Some(turn) = reports.turn() else {
+        return Ok(());
     };
-    if keys.is_empty() {
-        return None;
-    }
-    let Some(account) = crate::server::remote::access::account(daemon).await else {
-        daemon.relay.sent_keys(limit, &keys);
-        return None;
-    };
-    let key = signer(daemon).await.ok()?;
-    let statement = match limit {
-        Limit::Removed => remote::signed_removal(&key, &account, &keys),
-        Limit::ReadOnly => {
-            let approval = crate::server::remote::access::approval_required(daemon).await;
-            remote::signed_read_only(&key, &account, &keys, approval)
+    let (keys, hosts) = (reports.removed(MAX_REMOVALS), reports.hosts(MAX_REMOVALS));
+    let account = access::account(daemon).await;
+    let statements = match (turn, account, signer(daemon).await.ok()) {
+        (Turn::Report, _, _) => {
+            let (ask, answers) = reports.take_report();
+            access::report(daemon, ask, answers).await
         }
+        (Turn::Removed, Some(account), Some(key)) => {
+            vec![remote::signed_removal(&key, &account, &keys)]
+        }
+        (Turn::Hosts, Some(account), Some(key)) => {
+            vec![remote::signed_host_removal(&key, &account, &hosts)]
+        }
+        (Turn::Removed | Turn::Hosts, _, _) => Vec::new(),
     };
-    Some((keys, statement_frame(&statement)))
-}
-
-/// The hello waiting to go (0116), if any, which then no longer waits.
-async fn next_hello(daemon: &Daemon) -> Option<Message> {
-    let ask = lock(&daemon.relay.hello).take()?;
-    let account = crate::server::remote::access::account(daemon).await?;
-    let proof = crate::server::remote::access::own_proof(daemon).await;
-    let key = signer(daemon).await.ok()?;
-    let statement = remote::signed_hello(&key, &account, remote::Hello { proof, ask });
-    Some(statement_frame(&statement))
-}
-
-/// The frame the relay passes `statement` on from, to the account's other online hosts.
-fn statement_frame(statement: &str) -> Message {
-    Message::text(json!({ "t": "removed", "statement": statement }).to_string())
-}
-
-/// The next statement of removed computers to send (0115), as [`next_keys`] has it for keys.
-async fn next_host_removal(daemon: &Daemon) -> Option<(BTreeMap<String, u32>, Message)> {
-    let hosts: BTreeMap<String, u32> = {
-        let waiting = daemon.relay.waiting_hosts();
-        let next = waiting.iter().take(MAX_REMOVALS);
-        next.map(|(host, count)| (host.clone(), *count)).collect()
-    };
-    if hosts.is_empty() {
-        return None;
+    for statement in statements {
+        let frame = json!({ "t": "removed", "statement": statement });
+        sink.send(Message::text(frame.to_string())).await?;
+        reports.count();
     }
-    let Some(account) = crate::server::remote::access::account(daemon).await else {
-        daemon.relay.sent_host_removals(&hosts);
-        return None;
-    };
-    let key = signer(daemon).await.ok()?;
-    let statement = remote::signed_host_removal(&key, &account, &hosts);
-    Some((hosts, statement_frame(&statement)))
+    match turn {
+        Turn::Removed => reports.told_removed(&keys),
+        Turn::Hosts => reports.told_hosts(&hosts),
+        Turn::Report => {}
+    }
+    Ok(())
 }
 
 /// Milliseconds since the epoch, by this computer's clock.
@@ -2673,9 +2576,6 @@ async fn serve(
     if daemon.guests.any_live() {
         sink.send(guests()).await.map_err(failed)?;
     }
-    // Everything removed or read-only here, since a computer that was off missed it, and a request
-    // for theirs, since this one may have been (0116).
-    crate::server::remote::access::announce(daemon, true).await;
     let ended = loop {
         // `remote` on with no spare asks for one; `remote` off closes it.
         match (serving(daemon).await, &streams.spare) {
@@ -2726,21 +2626,8 @@ async fn serve(
             () = daemon.relay.guests_changed.notified() => {
                 sink.send(guests()).await.map_err(failed)?;
             }
-            () = daemon.relay.removed.notified() => {
-                // First, so a computer this one is new to trusts it before the rest arrives.
-                if let Some(hello) = next_hello(daemon).await {
-                    sink.send(hello).await.map_err(failed)?;
-                }
-                for limit in [Limit::Removed, Limit::ReadOnly] {
-                    if let Some((keys, statement)) = next_keys(daemon, limit).await {
-                        sink.send(statement).await.map_err(failed)?;
-                        daemon.relay.sent_keys(limit, &keys);
-                    }
-                }
-                if let Some((hosts, removal)) = next_host_removal(daemon).await {
-                    sink.send(removal).await.map_err(failed)?;
-                    daemon.relay.sent_host_removals(&hosts);
-                }
+            () = daemon.relay.reports.due() => {
+                send_statements(daemon, &mut sink).await.map_err(failed)?;
             }
             Ok(()) = publishing.changed() => {
                 pushes.publish(*publishing.borrow_and_update());
@@ -2826,8 +2713,9 @@ async fn serve(
                             tokio::spawn(stream(daemon, host_id, message, local, stop, done, ties));
                         } else if message["t"] == "removed"
                             && let Some(statement) = message["statement"].as_str()
+                            && !queue_removal(&removals, statement)
                         {
-                            queue_removal(&removals, statement);
+                            daemon.relay.reports.lost();
                         }
                     }
                     Some(Ok(Message::Binary(frame))) => {
@@ -3361,6 +3249,24 @@ mod tests {
         assert_eq!(dialed(Some(ip("::"))), ip("::1"));
         assert_eq!(dialed(Some(ip("127.0.0.1"))), ip("127.0.0.1"));
         assert_eq!(dialed(Some(ip("192.168.1.5"))), ip("192.168.1.5"));
+    }
+
+    /// A computer that slept keeps the time it connected, over a link that died meanwhile.
+    #[test]
+    fn a_link_that_went_quiet_is_not_settled() {
+        let relay = Relay::new(String::new());
+        let settled = || relay.is_settled(Duration::ZERO);
+        assert!(!settled(), "it never connected");
+        relay.set(Status {
+            connected: Some("here".to_owned()),
+            since: Some(Instant::now()),
+            ..Status::default()
+        });
+        assert!(settled());
+        assert!(!relay.is_settled(Duration::from_mins(1)), "it just did");
+        let quiet = i64::try_from((3 * PING).as_millis()).unwrap();
+        relay.heard_at.store(now_ms() - quiet, Ordering::Relaxed);
+        assert!(!settled());
     }
 
     #[test]

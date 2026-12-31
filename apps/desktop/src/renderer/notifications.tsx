@@ -49,13 +49,18 @@ export type Notice = {
   sticky?: boolean;
   /** Also an OS notification while the window isn't focused. Clicking it runs `action`. */
   system?: boolean;
+  /**
+   * Runs once the user closes it. Such a notice waits for that: a newer one never pushes it out, and
+   * it shows here even with these notices turned off in Settings.
+   */
+  onClose?: () => void;
 };
 
 type Shown = Notice & { id: number };
 
 /** How long a notice that isn't sticky stays. */
 export const NOTICE_MS = 8000;
-/** The most notices on screen; a newer one pushes out the oldest. */
+/** The most notices on screen; a newer one pushes out the oldest, but none with an `onClose`. */
 const MAX_SHOWN = 4;
 
 let shown: readonly Shown[] = [];
@@ -83,14 +88,17 @@ export function notify(notice: Notice) {
     const note = new Notification(notice.title, { body: notice.body });
     note.onclick = () => {
       window.focus();
-      if (notice.action && "run" in notice.action) notice.action.run();
+      // What removes something is for the user to choose with the notice in front of them.
+      if (notice.action && "run" in notice.action && !notice.onClose) notice.action.run();
     };
   }
-  if (notice.system && !inAppNotifications) return;
+  if (notice.system && !inAppNotifications && !notice.onClose) return;
   // The notice it replaces keeps its toast, which only moves to the top.
   const replaced = notice.key === undefined ? undefined : shown.find((n) => n.key === notice.key);
   const kept = shown.filter((n) => n !== replaced);
-  set([{ ...notice, id: replaced?.id ?? nextId++ }, ...kept].slice(0, MAX_SHOWN));
+  const next = [{ ...notice, id: replaced?.id ?? nextId++ }, ...kept];
+  const oldest = next.length > MAX_SHOWN ? next.findLast((n) => !n.onClose) : undefined;
+  set(next.filter((n) => n !== oldest));
 }
 
 /**
@@ -325,7 +333,10 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
       <button
         type="button"
         aria-label={t("Close")}
-        onClick={onClose}
+        onClick={() => {
+          onClose();
+          notice.onClose?.();
+        }}
         className="absolute top-2 right-2 grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
       >
         <X className="size-3.5" />

@@ -160,7 +160,7 @@ pub(crate) async fn host_at(config: plxd::server::Config) -> (InProcess, Client,
 /// [`host_at`], with [`USER`] on the instance `issuer`, which absent is the development one, as an
 /// app from before PLX-1465 names none. A host that can't bind its port, which another listener
 /// took, starts again on a new one, up to three times (PLX-1643).
-async fn host_as(
+pub(crate) async fn host_as(
     mut config: plxd::server::Config,
     issuer: Option<String>,
 ) -> (InProcess, Client, String, String) {
@@ -177,7 +177,10 @@ async fn host_as(
             })
             .await
             .unwrap();
-        let id = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+        let id = client
+            .call::<RelayId>(RelayIdParams::default())
+            .await
+            .unwrap();
         assert_eq!(id.host_id, signed.host_id);
         set_remote(&mut client, true).await;
         // Only a port another socket holds starts again. Any other bind error is a real failure.
@@ -243,7 +246,7 @@ async fn compare(
 ) -> Result<(String, String, String), remote::Error> {
     let token = token(issuer, USER);
     let (route, signed_in) = remote::sign_in(routes, host_id, &token, name, true, dir).await?;
-    let SignIn::Pending { request, code } = signed_in else {
+    let SignIn::Pending { request, code, .. } = signed_in else {
         panic!("{signed_in:?}");
     };
     Ok((route, request, code))
@@ -473,7 +476,10 @@ async fn relay_id_reports_the_routes_the_descriptor_does() {
     let issuer = clerk().await;
     let dir = temp_dir();
     let (server, mut client, route, host_id) = host(dir.path(), &issuer).await;
-    let id = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+    let id = client
+        .call::<RelayId>(RelayIdParams::default())
+        .await
+        .unwrap();
     assert_eq!(id.host_id, host_id);
     assert_eq!(id.routes, std::slice::from_ref(&route));
     let port = route.rsplit_once(':').unwrap().1.parse().unwrap();
@@ -647,7 +653,7 @@ async fn a_signed_in_device_is_approved_once_and_a_removed_one_never_again() {
     let (_, signed_in) = sign_in(&issuer, &routes, &host_id, USER, "phone", phone.path())
         .await
         .unwrap();
-    let SignIn::Pending { request, code } = signed_in else {
+    let SignIn::Pending { request, code, .. } = signed_in else {
         panic!("a new device waits: {signed_in:?}");
     };
     let pending = access(&mut client).await.pending.expect("a request");
@@ -1283,7 +1289,7 @@ async fn a_removed_device_starts_over_with_a_new_key_that_gets_nothing_until_all
     let (_, signed_in) = sign_in(&issuer, &routes, &host_id, USER, "phone", phone.path())
         .await
         .unwrap();
-    let SignIn::Pending { request, code } = signed_in else {
+    let SignIn::Pending { request, code, .. } = signed_in else {
         panic!("a new key waits: {signed_in:?}");
     };
     let unapproved = remote::dial_account(&routes, false, &host_id, phone.path()).await;
@@ -1472,12 +1478,9 @@ pub(crate) async fn fake_control_relay() -> (
                     let Some(Ok(Message::Text(text))) = read else { return };
                     let frame: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
                     let statement = frame["statement"].as_str().unwrap_or_default();
-                    let hello = matches!(
-                        remote::open_removal(statement, USER),
-                        Ok((_, removed, _)) if removed.is_empty()
-                    );
-                    let read_only = remote::open_read_only(statement, USER).is_ok();
-                    if frame["t"] == "removed" && !hello && !read_only {
+                    let now = remote::now_seconds() * 1000;
+                    let report = remote::open_report(statement, USER, now).is_ok();
+                    if frame["t"] == "removed" && !report {
                         removal.send(frame).await.unwrap();
                     }
                 }
@@ -1490,7 +1493,7 @@ pub(crate) async fn fake_control_relay() -> (
 /// The key the removal frame `frame` names, once `signer` is checked as what signed it for [`USER`].
 fn announced(frame: &serde_json::Value, signer: &str) -> Vec<String> {
     let statement = frame["statement"].as_str().unwrap();
-    let (signed_by, removed, _) = remote::open_removal(statement, USER).unwrap();
+    let (signed_by, removed) = remote::open_removal(statement, USER).unwrap();
     assert_eq!(signed_by, signer);
     removed
 }
@@ -1523,9 +1526,7 @@ async fn a_removal_from_the_relay_counts_only_when_an_approved_computer_signed_i
             approved_hosts: vec![approved.thumbprint(), in_both.thumbprint()],
             allowed_hosts: vec![restricted.thumbprint(), in_both.thumbprint()],
             read_only_clients: vec![tablet_key.clone()],
-            host_removals: BTreeMap::new(),
-            require_approval: None,
-            proof: None,
+            ..AccessMergeParams::default()
         })
         .await
         .unwrap();

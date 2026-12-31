@@ -12,6 +12,8 @@ When you sign in, your browser asks you to allow Parallax twice. The first signs
 
 If you closed the browser before the second step, choose **Finish signing in**. A device you signed in with an older version needs it once too. Until then it keeps what it could reach, and a new computer asks you to finish signing in or shows a code.
 
+A new device takes a code while one of your online computers doesn't answer, which is usually one with an older version of Parallax. The app names it, so update Parallax there. It also takes a code on a computer where you signed out of Parallax, until you sign in on it again.
+
 The desktop app shows a notice when a device joins. If you don't know it, choose **Remove**.
 
 > [!WARNING]

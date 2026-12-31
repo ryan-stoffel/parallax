@@ -349,7 +349,7 @@ fn capabilities_advertised(orchestrator_computer: bool) -> Capabilities {
 /// account in its own home, so several accounts of one kind run apart (0088). `accountAccess`:
 /// `relay/id`, `access/*`, and account sign-in on the remote listener (0091). `accountJoin` (0116):
 /// a device or computer on the account joins by itself with an `AccountProof`, unless
-/// `requireApproval` in `host/settings` is on, and `access/prove`. `readOnlyDevices`
+/// `requireApproval` in `host/settings` is on, `access/prove`, and `access/signOut`. `readOnlyDevices`
 /// (PLX-1364): `access/setReadOnly`, and a read-only device is refused what isn't a read.
 /// `hostRemovals` (0115): `hostRemovals` in `access/get` and `access/merge`, so a removed computer
 /// stays removed.

@@ -86,6 +86,8 @@ interface FleetValue {
    * device, on another device or with `plx connect approve` (0091). Resolves to an error for people.
    */
   startOver: () => Promise<string | undefined>;
+  /** Whether `startOver` asks for approval, or leaves this phone to a typed code (`askable`). */
+  asksAfterStartOver: boolean;
   /**
    * Finishes this phone's sign-in (0116), so its computers let it in with no code. Undefined once it
    * has. Resolves to an error for people.
@@ -302,7 +304,7 @@ export function FleetProvider({
       gate(id, { kind: "waiting", code });
       if (shownCode.current === code) return;
       shownCode.current = code;
-      showWaiting(latest.current.machines.find((m) => m.id === id)?.name ?? t("your computers"), code, allow);
+      showWaiting(latest.current.machines.find((m) => m.id === id)?.name ?? t("your computers"), code, allow, accounts.silent);
     });
     asking.current = false;
     setStopped(accounts.askingStopped);
@@ -340,7 +342,7 @@ export function FleetProvider({
         choices,
         (code) => {
           gate(id, { kind: "waiting", code });
-          return askToAllow(next.name, code);
+          return askToAllow(next.name, code, account.silent);
         },
         () => showConfirm(next.name),
       )
@@ -463,7 +465,7 @@ export function FleetProvider({
           });
         if (pending.hosted)
           confirmBrowser(pending.name, pending.code, (readOnly) => decide("access/approve", readOnly), () => decide("access/deny"));
-        else confirmDevice(pending.name, pending.code, () => decide("access/approve"), () => decide("access/deny"));
+        else confirmDevice(pending.name, pending.code, () => decide("access/approve"), () => decide("access/deny"), state.unanswered);
       }
     })();
   }
@@ -615,6 +617,7 @@ export function FleetProvider({
         : undefined,
     deviceKey: accounts?.thumbprint,
     keyStanding,
+    asksAfterStartOver: !!accounts?.asksAfterStartOver,
     startOver,
     computers: list,
     defaultId: defaultOf(setup.machines, setup.defaultId),

@@ -166,7 +166,9 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `That was another account. Use the one you're signed in with here.` | Your browser is signed in to another account. Sign out there, or pick the right one, then try again. |
 | `Parallax couldn't read this device's key. Try again.` | Try again. If it repeats, restart Parallax and check [the log](#logs). |
 
-If a new device still has to wait for an Allow after that, check Require approval for new devices in Settings > Sharing & access on that computer, and update Parallax there. `plxd.log` says why a device couldn't join by itself.
+`No answer from <computer>, so this takes a code. If Parallax is old there, update it.` means that a computer of yours is online and didn't say whether you removed something. Update Parallax there, or turn that computer off, and choose Ask again. Or allow the code.
+
+If a new device still has to wait for an Allow after that, check Require approval for new devices in Settings > Sharing & access on that computer, and that Parallax is signed in there. `plxd.log` says why a device couldn't join by itself.
 
 ### A computer's status
 
