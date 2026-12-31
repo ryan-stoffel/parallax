@@ -10,23 +10,27 @@
 //!
 //! A revert can take away the `.gitignore` that covered a file. The file stays, and
 //! [`WorktreeManager::leave_out`] keeps it out of the thread's work from then on: git takes one
-//! ignore file, so the one passed is then the user's with those files added.
+//! ignore file, so the one passed is then the user's with those files added. That list belongs to a
+//! thread's own worktree, and plxd keeps it in its data folder, which no worker's commands can read
+//! or write (0013).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use tracing::warn;
 use uuid::Uuid;
 
 use super::review::z_tokens;
 use super::{
     DEFAULT_TIMEOUT, GIT_SCRUBBED, GitOutput, RunFolder, WorktreeError, WorktreeManager,
-    create_dir_all,
+    create_dir_all, create_parent, owned_args,
 };
 use crate::backend::process::{Environment, ProcessSpec};
+use crate::context::read_file;
 
 /// How long git's answer is kept: a turn's many calls ask once, and a change to the configuration
 /// counts without a restart.
@@ -39,12 +43,22 @@ const CONFIG_FILES: [&str; 3] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
-/// In a worktree's git folder, so it goes with the worktree: what
-/// [`WorktreeManager::leave_out`] leaves out, as ignore rules.
-const LEFT_OUT: &str = "parallax-left-out";
+/// The folder under the data directory with a folder for each worktree that has files left out.
+pub(super) const LEFT_OUT_DIR: &str = "left-out";
 
-/// Beside it: the user's ignore file and [`LEFT_OUT`] in one.
-const WITH_LEFT_OUT: &str = "parallax-ignore";
+/// In a worktree's folder there: what [`WorktreeManager::leave_out`] leaves out, each path with a
+/// NUL after it.
+pub(super) const PATHS: &str = "paths";
+
+/// Beside it: the user's ignore file, then a rule for each of [`PATHS`].
+const RULES: &str = "ignore";
+
+/// How many files and folders are left out at most. Git tries each against every path, so a
+/// `status` takes up to a second with this many.
+pub(super) const MOST_LEFT_OUT: usize = if cfg!(test) { 40 } else { 10_000 };
+
+/// Every `.gitignore`, as a pathspec.
+const GITIGNORES: &str = ":(glob)**/.gitignore";
 
 /// Git's last answer for each worktree, by its git folder, and when it came.
 pub(super) type IgnoreFiles = Arc<StdMutex<HashMap<PathBuf, (Instant, OsString)>>>;
@@ -63,21 +77,43 @@ impl WorktreeManager {
         git_dir: &Path,
     ) -> Result<OsString, WorktreeError> {
         let path = self.their_ignore_file(git_dir).await?;
-        let rules = if path.is_empty() {
+        // As git takes a relative one.
+        let file = work_tree.join(&path);
+        let mut rules = if path.is_empty() {
             Vec::new()
         } else {
-            // As git takes a relative one.
-            read_rules(&work_tree.join(&path)).await?
+            read_rules(&file).await?
+        };
+        let Some(folder) = self.left_out_folder(work_tree) else {
+            return Ok(path);
         };
         // Read for each call, so what a revert just left out counts at once.
         let _writing = self.left_out.lock().await;
-        let left_out = read_rules(&git_dir.join(LEFT_OUT)).await?;
+        let left_out = read_left_out(&folder).await?;
         if left_out.is_empty() {
             return Ok(path);
         }
-        let both = git_dir.join(WITH_LEFT_OUT);
-        write_rules(&both, &[rules.as_slice(), b"\n", &left_out].concat()).await?;
-        Ok(both.into())
+        // Git follows a link there, but nothing in the worktree says what is copied out of it.
+        if !rules.is_empty() && !Path::new(&path).has_root() {
+            let found = read_own(work_tree, &path.to_string_lossy()).await;
+            rules = found.map_err(|source| WorktreeError::IgnoreFile { path: file, source })?;
+        }
+        for path in &left_out {
+            rules.extend([b"\n", rule(path).as_bytes()].concat());
+        }
+        rules.push(b'\n');
+        write_own(&folder, RULES, &rules).await?;
+        Ok(folder.join(RULES).into())
+    }
+
+    /// Where the list for the worktree at `work_tree` is, or nothing for any folder but a thread's
+    /// own worktree, such as a submodule in one.
+    fn left_out_folder(&self, work_tree: &Path) -> Option<PathBuf> {
+        let inside = work_tree.strip_prefix(&self.root).ok()?;
+        let parts: Vec<_> = inside.components().collect();
+        // `<project>/<run id>`.
+        matches!(parts[..], [Component::Normal(_), Component::Normal(_)])
+            .then(|| self.left_out_root.join(inside))
     }
 
     /// The user's own [`Self::ignore_file`], as git last said.
@@ -128,41 +164,133 @@ impl WorktreeManager {
         Ok(os_string(path.strip_suffix(b"\0").unwrap_or(path)))
     }
 
-    /// Keeps `paths`, from [`Self::ignored_paths`], out of the work of the thread whose worktree
-    /// has the git folder `git_dir`, whatever its `.gitignore` files say later, in place of what
-    /// an earlier call left out. A tracked file is never left out, as with any ignore rule.
+    /// Keeps `paths`, from [`Self::ignored_paths`], out of the work of the thread whose worktree is
+    /// `work_tree`, whatever its `.gitignore` files say later, in place of what an earlier call left
+    /// out. A tracked file is never left out, as with any ignore rule.
     pub(super) async fn leave_out(
         &self,
-        git_dir: &Path,
+        work_tree: &Path,
         paths: &BTreeSet<String>,
     ) -> Result<(), WorktreeError> {
-        let rules: String = paths.iter().map(|path| rule(path) + "\n").collect();
+        let Some(folder) = self.left_out_folder(work_tree) else {
+            return Err(WorktreeError::Io {
+                path: work_tree.to_owned(),
+                source: io::Error::new(io::ErrorKind::InvalidInput, "not a thread's own worktree"),
+            });
+        };
         let _writing = self.left_out.lock().await;
-        write_rules(&git_dir.join(LEFT_OUT), rules.as_bytes()).await
+        write_left_out(&folder, paths).await
     }
 
-    /// Which of `paths` the ignore rules on disk and the user's own cover, without
-    /// [`Self::leave_out`]'s.
-    pub(super) async fn covered(
+    /// Takes what is no longer at `work_tree` off the list, so what is made there later is the
+    /// thread's work. Only when a turn ends: a file can be gone for a moment while it is saved.
+    pub(super) async fn forget_gone(&self, work_tree: &Path) -> Result<(), WorktreeError> {
+        let Some(folder) = self.left_out_folder(work_tree) else {
+            return Ok(());
+        };
+        let _writing = self.left_out.lock().await;
+        let mut paths = read_left_out(&folder).await?;
+        let listed = paths.len();
+        paths.retain(|path| {
+            // A name that isn't UTF-8 can't be looked up.
+            path.contains(char::REPLACEMENT_CHARACTER)
+                || !matches!(work_tree.join(path).symlink_metadata(), Err(error) if is_gone(&error))
+        });
+        if paths.len() < listed {
+            write_left_out(&folder, &paths).await?;
+        }
+        Ok(())
+    }
+
+    /// Forgets the list of the worktree at `work_tree`, which is gone.
+    pub(super) async fn forget_left_out(&self, work_tree: &Path) {
+        let Some(folder) = self.left_out_folder(work_tree) else {
+            return;
+        };
+        let _writing = self.left_out.lock().await;
+        if let Err(error) = tokio::fs::remove_dir_all(&folder).await
+            && !is_gone(&error)
+        {
+            warn!(path = %folder.display(), %error, "could not remove a worktree's list of left-out files");
+        }
+    }
+
+    /// What the ignore rules say of `ignored`, from [`Self::ignored_paths`], once `path` has the
+    /// files of `commit`, which `index` holds: those no rule covers any more, and those a `!` rule
+    /// takes back, which [`Self::leave_out`] can't change.
+    pub(super) async fn uncovered(
         &self,
-        work_tree: &Path,
+        path: &Path,
         git_dir: &Path,
-        paths: &BTreeSet<String>,
-    ) -> Result<BTreeSet<String>, WorktreeError> {
-        let theirs = self.their_ignore_file(git_dir).await?;
-        let theirs = format!("core.excludesFile={}", theirs.to_string_lossy());
-        let paths: Vec<String> = paths.iter().cloned().collect();
-        let covered = self
-            .check_ignore(work_tree, Some(git_dir), &["-c", &theirs], &paths)
+        index: &Path,
+        commit: &str,
+        ignored: &BTreeSet<String>,
+    ) -> Result<(BTreeSet<String>, Vec<String>), WorktreeError> {
+        let temp = self.launcher.data_dir().temp_dir();
+        create_dir_all(&temp).await?;
+        let io = |source| WorktreeError::Io {
+            path: temp.clone(),
+            source,
+        };
+        // Only the `.gitignore` files, those of `commit` and the ignored ones, which stay.
+        let rules = tempfile::tempdir_in(&temp).map_err(io)?;
+        let folder = RunFolder::Worktree {
+            path: rules.path(),
+            git_dir,
+        };
+        let list = owned_args(&["ls-files", "-z", "--", GITIGNORES]);
+        let listed = self.git_with_index(folder, index, &list).await?;
+        if z_tokens(&listed).next().is_some() {
+            let write = ["restore", "--source", commit, "--worktree", "--"];
+            let write = owned_args(&[&write[..], &[GITIGNORES]].concat());
+            self.git_with_index(folder, index, &write).await?;
+        }
+        for one in ignored {
+            let at = rules.path().join(one);
+            if one.ends_with('/') {
+                // Some rules cover only a folder.
+                create_dir_all(&at).await?;
+            } else if one.rsplit('/').next() == Some(".gitignore") {
+                create_parent(&at).await?;
+                // Git takes one it can't read, or that is a link, for one with no rules.
+                let text = read_own(path, one).await.unwrap_or_default();
+                tokio::fs::write(&at, text).await.map_err(io)?;
+            }
+        }
+        let names: Vec<String> = ignored
+            .iter()
+            .map(|path| path.trim_end_matches('/').to_owned())
+            .collect();
+        let said = self
+            .check_ignore(folder.path(), Some(git_dir), &["-v", "--no-index"], &names)
             .await?;
-        Ok(covered.into_iter().collect())
+        let theirs = self.their_ignore_file(git_dir).await?;
+        let theirs = theirs.to_string_lossy();
+        let (mut covered, mut taken_back) = (HashSet::new(), HashSet::new());
+        // For each path a rule is about: the rule's file, its line, the rule, and the path.
+        for [from, _, rule, path] in said.as_chunks().0 {
+            let path = path.strip_prefix("./").unwrap_or(path);
+            if !rule.starts_with('!') {
+                covered.insert(path);
+            } else if *from != theirs {
+                // What is left out goes after the user's own rules, so it wins over those.
+                taken_back.insert(path);
+            }
+        }
+        let is_in = |paths: &HashSet<&str>, path: &str| paths.contains(path.trim_end_matches('/'));
+        let left = ignored.iter().filter(|path| !is_in(&covered, path));
+        let (back, left): (Vec<_>, Vec<_>) =
+            left.cloned().partition(|path| is_in(&taken_back, path));
+        Ok((left.into_iter().collect(), back))
     }
 
-    /// What git ignores in `folder`, relative to it. A folder that a rule names ends in `/` and
-    /// stands for all it holds, so `node_modules` is one entry.
+    /// What git ignores in `folder`, relative to it, with `index` as its index, else its own. A
+    /// folder that a rule names ends in `/` and stands for all it holds, so `node_modules` is one
+    /// entry.
     pub(super) async fn ignored_paths(
         &self,
         folder: RunFolder<'_>,
+        index: Option<&Path>,
     ) -> Result<BTreeSet<String>, WorktreeError> {
         let args = [
             "--no-optional-locks",
@@ -174,7 +302,13 @@ impl WorktreeManager {
             "--untracked-files=all",
             "--ignored=matching",
         ];
-        let status = self.folder_git_ok(folder, &args).await?;
+        let status = match index {
+            Some(index) => {
+                let args = owned_args(&args);
+                self.git_with_index(folder, index, &args).await?
+            }
+            None => self.folder_git_ok(folder, &args).await?,
+        };
         Ok(z_tokens(&status)
             .filter_map(|entry| entry.strip_prefix("!! "))
             .map(str::to_owned)
@@ -189,10 +323,26 @@ impl WorktreeManager {
         folder: RunFolder<'_>,
         files: impl Iterator<Item = &str>,
     ) -> Result<Vec<String>, WorktreeError> {
-        let ignored = self.ignored_paths(folder).await?;
+        let ignored = self.ignored_paths(folder, None).await?;
+        // A worktree has a `.git`, so on a disk that ignores case it has a `.GIT` too, and writing
+        // `.ENV` there writes over `.env`.
+        let any_case = folder.path().join(".GIT").symlink_metadata().is_ok();
+        let key = |path: &str| {
+            if any_case {
+                path.to_lowercase()
+            } else {
+                path.to_owned()
+            }
+        };
+        let ignored: BTreeMap<String, String> =
+            ignored.into_iter().map(|path| (key(&path), path)).collect();
+        // The ignored file that `path` is, or `path` itself when it is in an ignored folder.
         let covers = |path: &str| {
-            let mut folders = path.match_indices('/').map(|(end, _)| &path[..=end]);
-            ignored.contains(path) || folders.any(|folder| ignored.contains(folder))
+            let name = key(path);
+            let mut folders = name.match_indices('/').map(|(end, _)| &name[..=end]);
+            let inside = folders.any(|folder| ignored.contains_key(folder));
+            let same = ignored.get(&name).cloned();
+            same.or_else(|| inside.then(|| path.to_owned()))
         };
         let mut lost = BTreeSet::new();
         for file in files {
@@ -201,19 +351,25 @@ impl WorktreeManager {
             for end in ends.chain([file.len()]) {
                 let path = &file[..end];
                 let Ok(there) = folder.path().join(path).symlink_metadata() else {
+                    // A name that isn't UTF-8 can't be looked up, so git's word has to do.
+                    if path.contains(char::REPLACEMENT_CHARACTER) {
+                        lost.extend(covers(file));
+                    }
                     break;
                 };
                 if !there.is_dir() {
-                    lost.extend(covers(path).then(|| path.to_owned()));
+                    lost.extend(covers(path));
                     break;
                 }
                 if end == file.len() {
                     let inside = format!("{path}/");
-                    if covers(&inside) {
-                        lost.insert(inside);
+                    if let Some(whole) = covers(&inside) {
+                        lost.insert(whole);
                     } else {
+                        let inside = key(&inside);
                         let held = ignored.range(inside.clone()..);
-                        lost.extend(held.take_while(|one| one.starts_with(&inside)).cloned());
+                        let held = held.take_while(|(name, _)| name.starts_with(&inside));
+                        lost.extend(held.map(|(_, path)| path.clone()));
                     }
                 }
             }
@@ -232,37 +388,71 @@ async fn read_rules(path: &Path) -> Result<Vec<u8>, WorktreeError> {
         return Ok(Vec::new());
     }
     match tokio::fs::read(path).await {
-        Err(error)
-            if !matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Err(WorktreeError::IgnoreFile {
-                path: path.to_owned(),
-                source: error,
-            })
-        }
+        Err(source) if !is_gone(&source) => Err(WorktreeError::IgnoreFile {
+            path: path.to_owned(),
+            source,
+        }),
         read => Ok(read.unwrap_or_default()),
     }
 }
 
-/// Makes `rules` the whole of the file at `path`, which a git call may be reading.
-async fn write_rules(path: &Path, rules: &[u8]) -> Result<(), WorktreeError> {
-    if read_rules(path).await? == rules {
-        return Ok(());
+/// What [`WorktreeManager::leave_out`] put in `folder`, in git's order.
+async fn read_left_out(folder: &Path) -> Result<BTreeSet<String>, WorktreeError> {
+    let read = read_own(folder, PATHS).await;
+    let paths = read.map_err(|source| WorktreeError::Io {
+        path: folder.join(PATHS),
+        source,
+    })?;
+    let paths = String::from_utf8_lossy(&paths);
+    Ok(z_tokens(&paths).map(str::to_owned).collect())
+}
+
+async fn write_left_out(folder: &Path, paths: &BTreeSet<String>) -> Result<(), WorktreeError> {
+    let paths: String = paths.iter().flat_map(|path| [path, "\0"]).collect();
+    write_own(folder, PATHS, paths.as_bytes()).await
+}
+
+/// The file `name` in `folder`, empty when there is no such file. A link to one, or on the way to
+/// one in `folder`, is an error.
+async fn read_own(folder: &Path, name: &str) -> io::Result<Vec<u8>> {
+    let (folder, name) = (folder.to_owned(), name.to_owned());
+    let read = tokio::task::spawn_blocking(move || read_file(&folder, &name)).await;
+    match read.map_err(io::Error::other)? {
+        Ok((text, _)) => Ok(text),
+        Err(error) if is_gone(&error) => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
-    let temp = path.with_extension(Uuid::now_v7().to_string());
+}
+
+/// Makes `text` the whole of the file `name` in `folder`, which a git call may be reading.
+async fn write_own(folder: &Path, name: &str, text: &[u8]) -> Result<(), WorktreeError> {
+    let path = folder.join(name);
     let written = async {
-        tokio::fs::write(&temp, rules).await?;
-        tokio::fs::rename(&temp, path).await
+        if read_own(folder, name).await? == text {
+            return Ok(());
+        }
+        tokio::fs::create_dir_all(folder).await?;
+        let temp = path.with_extension(Uuid::now_v7().to_string());
+        let written = async {
+            tokio::fs::write(&temp, text).await?;
+            tokio::fs::rename(&temp, &path).await
+        };
+        let written = written.await;
+        if written.is_err() {
+            let _ = tokio::fs::remove_file(&temp).await;
+        }
+        written
     };
-    if let Err(source) = written.await {
-        let _ = tokio::fs::remove_file(&temp).await;
-        let path = path.to_owned();
-        return Err(WorktreeError::Io { path, source });
-    }
-    Ok(())
+    let written: io::Result<()> = written.await;
+    written.map_err(|source| WorktreeError::Io { path, source })
+}
+
+/// Whether `error` says that there is nothing at a path.
+fn is_gone(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 /// The ignore rule for `path` alone, relative to the worktree.
@@ -270,8 +460,10 @@ pub(super) fn rule(path: &str) -> String {
     let mut rule = String::from("/");
     for part in path.chars() {
         match part {
-            // A rule is one line, and a name that isn't UTF-8 came through `from_utf8_lossy`.
-            '\n' | '\r' | char::REPLACEMENT_CHARACTER => rule.push('*'),
+            // A rule is one line, and git has no escape for these.
+            '\n' | '\r' => rule.push_str("[[:cntrl:]]"),
+            // One or more bytes of a name that isn't UTF-8, which came through `from_utf8_lossy`.
+            char::REPLACEMENT_CHARACTER => rule.push_str("[^ -~]*"),
             '\\' | '*' | '?' | '[' | ' ' => rule.extend(['\\', part]),
             _ => rule.push(part),
         }
@@ -316,4 +508,4 @@ fn os_string(path: &[u8]) -> OsString {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

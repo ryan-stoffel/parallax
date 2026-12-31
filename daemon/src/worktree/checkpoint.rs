@@ -9,12 +9,13 @@
 //! hookless in a checkout ([`RunFolder`]).
 
 use parallax_protocol::ReviewCommit;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
 use super::folder::RunFolder;
-use super::ignore::rule;
+use super::ignore::{MOST_LEFT_OUT, rule};
 use super::review::{list_paths, z_tokens};
 use super::{
     DEFAULT_TIMEOUT, GitOutput, NO_DIFF_DRIVERS, NO_TRANSPORT, WorktreeError, WorktreeManager,
@@ -295,9 +296,10 @@ impl WorktreeManager {
         diff
     }
 
-    /// Why restoring checkpoint `reference` in `folder` would lose a file git ignores, if it would:
-    /// the checkpoint has another version of it, or a file or folder where it is, and git keeps no
-    /// copy of it.
+    /// Why [`Self::restore_checkpoint`] would refuse to restore checkpoint `reference` in `folder`,
+    /// if it would, for a file git ignores: the checkpoint has another version of it, or a file or
+    /// folder where it is, and git keeps no copy of it. Or a `!` rule would put it in the thread's
+    /// work, or too many would be left out of that.
     ///
     /// # Errors
     ///
@@ -307,6 +309,19 @@ impl WorktreeManager {
         folder: RunFolder<'_>,
         reference: &str,
     ) -> Result<Option<String>, WorktreeError> {
+        Ok(self.plan_restore(folder, reference).await?.err())
+    }
+
+    /// What becomes of the files git ignores in `folder` when checkpoint `reference` is restored,
+    /// or why it isn't restored.
+    async fn plan_restore(
+        &self,
+        folder: RunFolder<'_>,
+        reference: &str,
+    ) -> Result<Result<Ignored, String>, WorktreeError> {
+        let RunFolder::Worktree { path, git_dir } = folder else {
+            return Ok(Err("only a thread's own worktree is restored".to_owned()));
+        };
         let temp = &self.temp_index(folder).await?.0;
         let commit = format!("{reference}^{{commit}}");
         let read = owned_args(&["read-tree", "--reset", "-i", &commit]);
@@ -314,14 +329,39 @@ impl WorktreeManager {
         let written = ["diff", "--name-only", "-z", "--no-renames"];
         let written = owned_args(&[&written[..], NO_DIFF_DRIVERS].concat());
         let written = self.git_with_index(folder, temp, &written).await?;
-        let lost = self.ignored_in_the_way(folder, z_tokens(&written)).await?;
-        Ok((!lost.is_empty()).then(|| {
-            format!(
+        // With the checkpoint's index, what the checkpoint lacks is untracked.
+        let (lost, all) = tokio::try_join!(
+            self.ignored_in_the_way(folder, z_tokens(&written)),
+            self.ignored_paths(folder, Some(temp)),
+        )?;
+        if !lost.is_empty() {
+            return Ok(Err(format!(
                 "Files Git ignores are in the way of the checkpoint's files: {}. Move them, then \
                  try again.",
                 list_paths(&lost)
-            )
-        }))
+            )));
+        }
+        let (left_out, taken_back) = if all.is_empty() {
+            Default::default()
+        } else {
+            self.uncovered(path, git_dir, temp, &commit, &all).await?
+        };
+        if !taken_back.is_empty() {
+            return Ok(Err(format!(
+                "Going back would put files Git ignores into the thread's work, since a `!` rule in \
+                 a .gitignore asks for them there: {}. Move them, then try again.",
+                list_paths(&taken_back)
+            )));
+        }
+        if left_out.len() > MOST_LEFT_OUT {
+            return Ok(Err(format!(
+                "Going back would take away the ignore rules for {} files and folders, and Parallax \
+                 can leave out at most {MOST_LEFT_OUT}. Delete the ones you don't need, then try \
+                 again.",
+                left_out.len()
+            )));
+        }
+        Ok(Ok(Ignored { all, left_out }))
     }
 
     /// Restores the files of `folder`, a thread's own worktree, to checkpoint `reference`, as T3
@@ -345,9 +385,10 @@ impl WorktreeManager {
         let RunFolder::Worktree { path, git_dir } = folder else {
             return refused("only a thread's own worktree is restored".to_owned());
         };
-        if let Some(why) = self.restore_refused(folder, reference).await? {
-            return refused(why);
-        }
+        let ignored = match self.plan_restore(folder, reference).await? {
+            Ok(ignored) => ignored,
+            Err(why) => return refused(why),
+        };
         let commit = self
             .folder_git_ok(
                 folder,
@@ -355,14 +396,13 @@ impl WorktreeManager {
             )
             .await?;
         let commit = commit.trim();
+        // First, so a restore that is cut short and tried again still knows them. The checkpoint's
+        // own rules are back before anything is deleted.
+        self.leave_out(path, &ignored.left_out).await?;
         // What the checkpoint lacks is untracked from here on. A file the index knows is unchanged
         // keeps that, and isn't written again. `-i` as in `uncommitted_lines`.
         self.folder_git_ok(folder, &["read-tree", "--reset", "-i", commit])
             .await?;
-        // Before any `.gitignore` changes, so a restore that is cut short and tried again still
-        // knows them.
-        let ignored = self.ignored_paths(folder).await?;
-        self.leave_out(git_dir, &ignored).await?;
         let files = self
             .folder_git_ok(folder, &["ls-files", "--cached", "-z"])
             .await?;
@@ -382,8 +422,9 @@ impl WorktreeManager {
             )
             .await?;
         }
-        // A `!` rule the checkpoint has wins over what is left out, but not over `clean`'s own.
-        let paths: Vec<String> = ignored.iter().cloned().collect();
+        // The turns' own `.gitignore` files are there until `clean` ends. A `!` rule in one wins over
+        // what is left out, but not over `clean`'s own.
+        let paths: Vec<String> = ignored.all.into_iter().collect();
         let left = self.ignored(path, Some(git_dir), &paths).await?;
         let kept = paths.iter().filter(|path| !left.contains(*path));
         let kept: Vec<String> = kept
@@ -392,10 +433,7 @@ impl WorktreeManager {
         let mut clean = vec!["clean", "-fd"];
         clean.extend(kept.iter().map(String::as_str));
         clean.extend(["--", "."]);
-        self.folder_git_ok(folder, &clean).await?;
-        let covered = self.covered(path, git_dir, &ignored).await?;
-        let uncovered = ignored.difference(&covered).cloned().collect();
-        self.leave_out(git_dir, &uncovered).await
+        self.folder_git_ok(folder, &clean).await.map(drop)
     }
 
     /// The refs under `prefix` in `folder`'s repository.
@@ -428,6 +466,13 @@ impl WorktreeManager {
             .await
             .map(drop)
     }
+}
+
+/// What git ignores in a worktree about to go back to a checkpoint, and doesn't track there.
+struct Ignored {
+    all: BTreeSet<String>,
+    /// Those no rule covers any more.
+    left_out: BTreeSet<String>,
 }
 
 /// A temporary index file, removed when dropped.

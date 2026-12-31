@@ -20,6 +20,7 @@
 //! file arrives as the pointer git keeps.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io::{Cursor, Read as _, SeekFrom};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -501,7 +502,11 @@ impl WorktreeManager {
                 "--not",
                 "--remotes",
             ];
-            let unpushed = self.run_worktree_git(&at, &git_dir, &args).await?;
+            // It lists commits, so it needs no ignore file: that is for the thread's own worktree.
+            let spec = self.pinned_spec(&at, &git_dir, OsStr::new(""), &args);
+            let unpushed = self
+                .exec_output(&spec.await?, &at, &args, DEFAULT_TIMEOUT)
+                .await?;
             if !unpushed.success() || !unpushed.stdout.trim().is_empty() {
                 return Err(refused(format!(
                     "This thread's commits use a version of the submodule {path} that isn't \
@@ -1046,6 +1051,7 @@ impl WorktreeManager {
             .moved_branch(&repo_root, run_id, work.branch.as_deref(), &head)
             .await?;
         create_parent(&path).await?;
+        self.forget_left_out(&path).await;
         let note = moving_note(&path);
         tokio::fs::write(&note, format!("{head} {branch}"))
             .await

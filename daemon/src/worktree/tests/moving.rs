@@ -11,6 +11,7 @@ use tempfile::TempDir;
 use super::{git, git_output, init_repo, manager, rev_parse, write_sentinel_script};
 use crate::backend::process::{Environment, Launcher};
 use crate::paths::DataDir;
+use crate::worktree::ignore::{PATHS, tests::files_with};
 use crate::worktree::{
     CreatedWorktree, MoveError, MoveLimits, MovedWork, RunFolder, WorktreeError, WorktreeManager,
     short_hash,
@@ -627,6 +628,36 @@ async fn what_a_move_cant_carry_is_refused_with_what_to_do() {
     m.git(&["checkout", "-q", "--orphan", "empty"]);
     let error = m.pack().await.unwrap_err();
     assert!(error.to_string().contains("no commits yet"), "{error}");
+}
+
+/// What a revert left out is for the thread's own worktree. A submodule's Git folder has no part in
+/// it: neither a list nor a setting there counts, and it gets no copy.
+#[tokio::test]
+async fn a_submodule_has_no_part_in_what_is_left_out() {
+    let m = Move::new().await;
+    let other = m.temp.path().join("other");
+    std::fs::write(&other, "marker\n").unwrap();
+    let lib = init_repo(&m.thread.path.join("lib"));
+    git(&lib, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    m.git(&["add", "lib"]);
+    m.git(&["commit", "-q", "-m", "a submodule"]);
+    let list = lib.join(".git").join(PATHS);
+    let inspected = async || {
+        let from = &m.from;
+        let work = from.worktrees.inspect_work(m.folder(), &from.repo).await;
+        work.unwrap();
+        for folder in [&m.thread.path, from.data.path()] {
+            assert_eq!(files_with(folder, "marker"), Vec::<PathBuf>::new());
+        }
+    };
+    symlink(&other, &list).unwrap();
+    inspected().await;
+
+    std::fs::remove_file(&list).unwrap();
+    std::fs::write(&list, "file\0").unwrap();
+    let setting = other.to_str().unwrap();
+    git(&lib, &["config", "core.excludesFile", setting]);
+    inspected().await;
 }
 
 /// Work that no status or commit of git's shows.

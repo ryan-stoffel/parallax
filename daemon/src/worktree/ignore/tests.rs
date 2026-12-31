@@ -7,7 +7,7 @@ use std::time::Instant;
 use parallax_protocol::RunId;
 use tempfile::TempDir;
 
-use super::KEPT;
+use super::{KEPT, MOST_LEFT_OUT, PATHS};
 use crate::backend::process::{Environment, Launcher};
 use crate::paths::DataDir;
 use crate::worktree::{CreatedWorktree, NULL_DEVICE, RunFolder, WorktreeManager};
@@ -18,6 +18,8 @@ const SCRUBBED: [&str; 2] = ["XDG_CONFIG_HOME", "APPDATA"];
 /// Runs git with none of the configuration of whoever runs the tests, and returns its output.
 fn git(folder: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
+        // Else git takes the one in the default place.
+        .args(["-c", "core.excludesFile="])
         .args(args)
         .current_dir(folder)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -173,6 +175,42 @@ impl User {
         found.unwrap().into()
     }
 
+    /// Takes the checkpoint a revert goes back to.
+    async fn checkpoint(&self) {
+        let taken = self.worktrees.capture_checkpoint(self.folder(), CHECKPOINT);
+        taken.await.unwrap();
+    }
+
+    async fn revert(&self) -> Result<(), String> {
+        let reverted = self.worktrees.restore_checkpoint(self.folder(), CHECKPOINT);
+        reverted.await.map_err(|error| error.to_string())
+    }
+
+    /// Reverts a turn that wrote `rules` in `.gitignore`, and `files`.
+    async fn revert_past(&self, rules: &str, files: &[&str]) -> Result<(), String> {
+        self.checkpoint().await;
+        self.write(".gitignore", rules);
+        for name in files {
+            self.write(name, "mine\n");
+        }
+        self.turn().await;
+        self.revert().await
+    }
+
+    fn remove(&self, name: &str) {
+        let path = self.thread.path.join(name);
+        if path.is_dir() {
+            std::fs::remove_dir_all(path).unwrap();
+        } else {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    /// Whether the disk takes `.ENV` for `.env`.
+    fn any_case(&self) -> bool {
+        self.thread.path.join(".GIT").exists()
+    }
+
     /// Makes git's last answers too old to use.
     fn wait(&self) {
         for (asked, _) in self.worktrees.ignore_files.lock().unwrap().values_mut() {
@@ -181,9 +219,28 @@ impl User {
     }
 }
 
+const CHECKPOINT: &str = "refs/parallax/checkpoints/t/1";
+
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
+}
+
+/// The files anywhere in `folder` that hold `text`, not through links.
+pub(in crate::worktree) fn files_with(folder: &Path, text: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            found.extend(files_with(&entry.path(), text));
+        } else if kind.is_file()
+            && String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).contains(text)
+        {
+            found.push(entry.path());
+        }
+    }
+    found
 }
 
 /// Everything that says what a thread's work is leaves out a file the user's own ignore file
@@ -509,7 +566,7 @@ type Revert = (
     &'static [&'static str],
 );
 /// Reverts of a turn that added, changed, or deleted a `.gitignore`.
-const REVERTS: [Revert; 4] = [
+const REVERTS: [Revert; 5] = [
     (
         "added at the top, with others in folders it covers",
         &[],
@@ -560,6 +617,18 @@ const REVERTS: [Revert; 4] = [
         &[],
         &[".env", "a.log", "build/out"],
         &["builder"],
+    ),
+    (
+        "changed, with a `!` rule added in a folder",
+        &[(".gitignore", "*.log\n"), ("web/deep/a.js", "a\n")],
+        &[
+            (".gitignore", "*.log\ndeep/\n"),
+            ("web/.gitignore", "!.env\n"),
+            ("web/deep/.env", "TOKEN=1\n"),
+        ],
+        &[],
+        &["web/deep/.env"],
+        &["web/deep/b.js"],
     ),
     (
         "deleted",
@@ -618,33 +687,295 @@ async fn going_back_past_a_gitignore_neither_commits_nor_deletes_what_it_covered
 /// rule still covers follows that rule.
 #[tokio::test]
 async fn a_revert_leaves_out_only_what_no_rule_covers_any_more() {
-    let mut odd = vec!["odd [1]!", "odd#"];
+    let mut odd = vec!["odd [1]!", "odd#", "odd\u{fffd}"];
+    let mut others = vec!["odd 1!", "odd-", "oddities"];
     if cfg!(unix) {
-        odd.extend(["odd*", "odd?\\", "odd\nline"]);
+        odd.extend(["odd*", "odd?\\", "odd\nline", "odd/\n", "odd\r"]);
+        others.extend(["odd-line", "odd/file"]);
     }
+    others.sort_unstable();
     let user = User::new(&[]).await;
-    let (folder, git) = (user.folder(), &user.worktrees);
-    user.write(".gitignore", "*.log\n!keep.log\n");
+    user.write(".gitignore", "*.log\n");
     user.turn().await;
-    let reference = "refs/parallax/checkpoints/t/1";
-    git.capture_checkpoint(folder, reference).await.unwrap();
-    user.write(".gitignore", "*.log\nodd*\n");
-    for name in odd.iter().chain(&["a.log", "keep.log"]) {
-        user.write(name, "text\n");
-    }
-    user.turn().await;
-    git.restore_checkpoint(folder, reference).await.unwrap();
-    for name in odd.iter().chain(&["a.log", "keep.log"]) {
+    let files = [&odd[..], &["a.log"]].concat();
+    user.revert_past("*.log\nodd*\nodd/*\n!odd/\n", &files)
+        .await
+        .unwrap();
+    for name in files {
         assert!(user.read(name).is_some(), "{name}");
     }
-    user.write("odd 1!", "later\n");
-    user.write("oddities", "later\n");
-    // The checkpoint's own rules ask for `keep.log`.
-    let mut files = vec![".gitignore", "README.md", "keep.log", "odd 1!", "oddities"];
+    for name in &others {
+        user.write(name, "later\n");
+    }
+    let mut files = [&[".gitignore", "README.md"], &others[..]].concat();
     assert_eq!(user.turn().await, files);
     user.write(".gitignore", "");
     files.insert(2, "a.log");
     assert_eq!(user.turn().await, files);
+}
+
+/// A `!` rule wins over what is left out, so a revert that would let one put an ignored file into
+/// the thread's work is refused, unless the checkpoint has the file or the rule is only the user's.
+#[tokio::test]
+async fn a_revert_that_would_commit_an_ignored_file_is_refused() {
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static [(&'static str, &'static str)],
+        &'static str,
+        Option<&'static str>,
+    );
+    let cases: [Case; 5] = [
+        (
+            "a file",
+            &[(".gitignore", "*\n!*/\n!web/**\n!.gitignore\n!README.md\n")],
+            &[("web/.gitignore", ".env\n")],
+            "web/.env",
+            Some("web/.env"),
+        ),
+        (
+            "a folder",
+            &[(".gitignore", "*.o\n!out/\n")],
+            &[(".gitignore", "out/\n")],
+            "out/a.txt",
+            Some("out/"),
+        ),
+        (
+            "by a .gitignore that stays",
+            &[("web/a.js", "a\n")],
+            &[(".gitignore", "web/\n"), ("web/.gitignore", "!.env\n")],
+            "web/.env",
+            Some("web/.env"),
+        ),
+        (
+            "one the checkpoint has",
+            &[(".gitignore", "!.env\n"), (".env", "mine\n")],
+            &[(".gitignore", ".env\n")],
+            ".env",
+            None,
+        ),
+        (
+            "only by the user's own rules",
+            &[],
+            &[(".gitignore", "user\n")],
+            "user",
+            None,
+        ),
+    ];
+    for (case, before, turn, ignored, lost) in cases {
+        let user = User::new(&[(".config/git/ignore", "!user\n")]).await;
+        for (name, text) in before {
+            user.write(name, text);
+        }
+        let start = user.turn().await;
+        user.checkpoint().await;
+        for (name, text) in turn {
+            user.write(name, text);
+        }
+        user.write(ignored, "mine\n");
+        let after = user.turn().await;
+        let disk = user.on_disk();
+        let reverted = user.revert().await;
+        assert_eq!(user.read(ignored).as_deref(), Some("mine\n"), "{case}");
+        if let Some(lost) = lost {
+            let error = reverted.unwrap_err();
+            assert!(
+                error.contains(&format!("there: {lost}. Move")),
+                "{case}: {error}"
+            );
+            assert_eq!((user.on_disk(), user.turn().await), (disk, after), "{case}");
+            user.remove(ignored.split('/').next().unwrap());
+            user.revert().await.unwrap();
+        } else {
+            reverted.unwrap();
+        }
+        assert_eq!(user.turn().await, start, "{case}");
+    }
+}
+
+/// What is left out is so until it is gone when a turn ends. Work made there later is the thread's.
+#[tokio::test]
+async fn a_path_that_is_gone_is_left_out_no_more() {
+    let user = User::new(&[]).await;
+    let files = ["build/out", "still/out", ".env"];
+    user.revert_past("build/\nstill/\n.env\n", &files)
+        .await
+        .unwrap();
+    for name in ["build", ".env"] {
+        user.remove(name);
+    }
+    // Back before the turn ends.
+    user.write(".env", "saved again\n");
+    assert_eq!(user.turn().await, ["README.md"]);
+    for name in ["build/config.js", "still/config.js"] {
+        user.write(name, "work\n");
+    }
+    assert_eq!(user.turn().await, ["README.md", "build/config.js"]);
+}
+
+/// Each call matches every path against every rule, so there is a limit to how many.
+#[tokio::test]
+async fn a_revert_that_would_leave_out_too_many_is_refused() {
+    let user = User::new(&[]).await;
+    let names: Vec<String> = (0..=MOST_LEFT_OUT).map(|n| format!("{n}.log")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let error = user.revert_past("*.log\n", &names).await.unwrap_err();
+    let why = format!("for {} files and folders", MOST_LEFT_OUT + 1);
+    assert!(error.contains(&why), "{error}");
+    assert_eq!(user.turn().await, [".gitignore", "README.md"]);
+    user.remove(names[0]);
+    user.revert().await.unwrap();
+    assert_eq!(user.turn().await, ["README.md"]);
+    assert_eq!(user.on_disk().len(), 1 + MOST_LEFT_OUT);
+}
+
+/// On a disk that ignores case, a revert and a merge see that `.ENV` is the ignored `.env`.
+#[tokio::test]
+async fn a_name_that_differs_only_in_case_is_the_same_file() {
+    for (tracked, ignored, lost) in [
+        (".ENV", ".env", ".env"),
+        ("BUILD", "build/x", "build/"),
+        ("Build/X", "build/x", "Build/X"),
+        ("OUT", "out/a.log", "out/a.log"),
+    ] {
+        let user = User::new(&[]).await;
+        if !user.any_case() {
+            return;
+        }
+        let (path, git_dir) = (&user.thread.path, &user.thread.git_dir);
+        let top = tracked.split('/').next().unwrap();
+        user.write(tracked, "tracked\n");
+        user.turn().await;
+        user.checkpoint().await;
+        let tip = git(path, &["rev-parse", "HEAD"]);
+        git(path, &["reset", "-q", "--hard", &user.thread.base]);
+        user.write(".gitignore", ".env\nbuild/\n*.log\n");
+        user.turn().await;
+        user.write(ignored, "mine\n");
+
+        let merged = user.worktrees.start_merge(path, git_dir, &tip).await;
+        assert_eq!(user.read(ignored).as_deref(), Some("mine\n"), "{top}");
+        let error = merged.unwrap_err().to_string();
+        assert!(error.contains(&format!("merge: {lost}; move")), "{error}");
+        let reverted = user.revert().await;
+        assert_eq!(user.read(ignored).as_deref(), Some("mine\n"), "{top}");
+        let error = reverted.unwrap_err();
+        assert!(error.contains(&format!("files: {lost}. Move")), "{error}");
+
+        user.remove(ignored.split('/').next().unwrap());
+        user.revert().await.unwrap();
+        assert_eq!(user.on_disk(), {
+            let mut files = ["README.md", tracked];
+            files.sort_unstable();
+            files
+        });
+    }
+}
+
+/// A name that isn't UTF-8, which only Linux has here, is one file like any other.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_name_that_isnt_utf8_is_neither_lost_nor_committed() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    let user = User::new(&[]).await;
+    let file = user.thread.path.join(name);
+    user.checkpoint().await;
+    user.write(".gitignore", "caf*\n");
+    std::fs::write(&file, "mine\n").unwrap();
+    user.turn().await;
+    user.revert().await.unwrap();
+    assert!(file.exists());
+    user.write("cafe", "later\n");
+    assert_eq!(user.turn().await, ["README.md", "cafe"]);
+
+    let user = User::new(&[]).await;
+    let file = user.thread.path.join(name);
+    std::fs::write(&file, "tracked\n").unwrap();
+    user.turn().await;
+    user.checkpoint().await;
+    std::fs::remove_file(&file).unwrap();
+    user.write(".gitignore", "caf*\n");
+    user.turn().await;
+    std::fs::write(&file, "mine\n").unwrap();
+    user.revert().await.unwrap_err();
+    assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
+}
+
+/// Cleanup takes a worktree's left-out files with it, as it takes ignored ones, and still nothing
+/// else that isn't committed. A worktree put back has nothing left out.
+#[tokio::test]
+async fn left_out_files_go_with_their_worktree() {
+    let user = User::new(&[]).await;
+    let (path, git) = (&user.thread.path, &user.worktrees);
+    user.revert_past(".env\nbuild/\n", &[".env", "build/out"])
+        .await
+        .unwrap();
+    user.turn().await;
+    let list = git.left_out_folder(path).unwrap();
+    assert!(list.exists());
+    let remove = async || {
+        git.remove_keeping_branch(&user.repo, user.folder(), false)
+            .await
+    };
+    user.write("work.txt", "work\n");
+    remove().await.unwrap_err();
+    assert_eq!(
+        user.on_disk(),
+        [".env", "README.md", "build/out", "work.txt"]
+    );
+    user.remove("work.txt");
+    remove().await.unwrap();
+    assert!(!path.exists() && !list.exists());
+
+    git.restore(&user.repo, path, &user.thread.branch)
+        .await
+        .unwrap();
+    user.write("build/config.js", "work\n");
+    assert_eq!(user.turn().await, ["README.md", "build/config.js"]);
+}
+
+/// The list is for a thread's own worktree, and nothing there or in a Git folder has a copy.
+#[tokio::test]
+async fn what_is_left_out_is_kept_outside_the_worktree_and_the_repository() {
+    let user = User::new(&[(".config/git/ignore", "marker\n")]).await;
+    user.revert_past(".env\n", &[".env"]).await.unwrap();
+    user.turn().await;
+    let path = &user.thread.path;
+    for other in [path.join("sub"), path.join("sub/deep"), user.repo.clone()] {
+        assert_eq!(user.worktrees.left_out_folder(&other), None);
+    }
+    let data = user.home.path().join("data");
+    assert_eq!(files_with(&data, "marker"), [user.ignore_file().await]);
+    assert_eq!(files_with(&user.repo, "marker"), Vec::<PathBuf>::new());
+}
+
+/// Neither the list nor a file the worktree itself has is read through a link when they are put
+/// together.
+#[cfg(unix)]
+#[tokio::test]
+async fn no_link_is_followed_into_what_is_left_out() {
+    use std::os::unix::fs::symlink;
+    let user = User::new(&[("other", "marker\n")]).await;
+    let other = user.home.path().join("other");
+    user.ignore_with("mine");
+    user.wait();
+    user.revert_past(".env\nmine\n", &[".env", "mine"])
+        .await
+        .unwrap();
+    assert_eq!(user.turn().await, ["README.md"]);
+    let list = user.worktrees.left_out_folder(&user.thread.path).unwrap();
+    for file in [user.thread.path.join("mine"), list.join(PATHS)] {
+        let text = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        symlink(&other, &file).unwrap();
+        let error = user.failed_turn().await;
+        assert!(error.contains(file.to_str().unwrap()), "{error}");
+        assert_eq!(files_with(&list, "marker"), Vec::<PathBuf>::new());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(&file, text).unwrap();
+    }
+    assert_eq!(user.turn().await, ["README.md"]);
 }
 
 /// A restore never writes over a file git ignores, nor over a folder that holds one.

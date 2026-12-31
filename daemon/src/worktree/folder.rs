@@ -264,6 +264,9 @@ impl WorktreeManager {
         repo_root: &Path,
         message: &str,
     ) -> Result<Option<Commit>, WorktreeError> {
+        if let RunFolder::Worktree { path, .. } = folder {
+            self.forget_gone(path).await?;
+        }
         self.folder_git_ok(folder, &["add", "-A"]).await?;
         let staged = self
             .folder_git_ok(folder, &["diff", "--cached", "--name-only"])

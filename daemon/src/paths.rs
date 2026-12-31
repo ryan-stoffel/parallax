@@ -14,6 +14,7 @@
 //! - `worktrees/`: agent runs' git worktrees (#154), and `context/`: shared context (#155).
 //! - `integration/` and `coordinators/`: each orchestrator's integration worktree (0045) and its
 //!   orchestrator's detached worktree (0042).
+//! - `left-out/`: for a thread's worktree, the files a revert left out of its work (PLX-2060).
 //! - `tmp/`: files plxd writes for a run and deletes when it ends, such as a Claude worker's
 //!   `CLAUDE_ENV_FILE` (PLX-126) and a Codex thread's prompt images (PLX-191). See
 //!   [`DataDir::temp_dir`].

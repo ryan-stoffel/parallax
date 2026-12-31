@@ -478,6 +478,7 @@ pub struct WorktreeManager {
     integration_root: PathBuf,
     orchestrator_root: PathBuf,
     git_safe_home: PathBuf,
+    left_out_root: PathBuf,
     ignore_files: ignore::IgnoreFiles,
     /// Held while the files [`Self::leave_out`] leaves out are read or written.
     left_out: Arc<AsyncMutex<()>>,
@@ -503,6 +504,7 @@ impl WorktreeManager {
             integration_root: data_dir_root.join(INTEGRATION_DIR),
             orchestrator_root: data_dir_root.join(ORCHESTRATORS_DIR),
             git_safe_home: data_dir_root.join(GIT_SAFE_HOME_DIR),
+            left_out_root: data_dir_root.join(ignore::LEFT_OUT_DIR),
             ignore_files: ignore::IgnoreFiles::default(),
             left_out: Arc::default(),
             max_git_line_bytes: DEFAULT_MAX_GIT_LINE_BYTES,
@@ -869,6 +871,7 @@ impl WorktreeManager {
         let path_arg = worktree_path.to_string_lossy().into_owned();
         self.run_git_ok(&repo_root, &["worktree", "remove", "--force", &path_arg])
             .await?;
+        self.forget_left_out(worktree_path).await;
 
         match self.run_git(&repo_root, &["branch", "-D", branch]).await {
             Ok(output) if output.success() => {}
@@ -890,9 +893,10 @@ impl WorktreeManager {
     /// commits may exist nowhere else: how the cleanup sweep removes an inactive, settled, or
     /// unchanged thread's worktree (PLX-1524), which [`Self::restore`] makes again. It never
     /// forces, so git itself refuses a worktree with modified or untracked files, ignored ones
-    /// aside, one with submodules, and a locked one: a file changed since the caller's own check
-    /// stays. With `untracked_go`, as when the host keeps only edited tracked files, its untracked
-    /// and ignored files are removed first, and git still refuses an edited tracked file. Git's
+    /// and left-out ones ([`Self::leave_out`]) aside, one with submodules, and a locked one: a file
+    /// changed since the caller's own check stays. With `untracked_go`, as when the host keeps only
+    /// edited tracked files, its untracked and ignored files are removed first, and git still
+    /// refuses an edited tracked file. Git's
     /// check is a `git status` it runs in the worktree through its `.git` file, not pinned as this
     /// module's own calls are (#166), once it has checked that file still names this repository.
     /// Refuses a folder outside plxd's worktrees folder.
@@ -909,15 +913,18 @@ impl WorktreeManager {
         untracked_go: bool,
     ) -> Result<(), WorktreeError> {
         let worktree_path = folder.path();
-        if !matches!(folder, RunFolder::Worktree { .. }) || !worktree_path.starts_with(&self.root) {
-            return Err(WorktreeError::Io {
-                path: worktree_path.to_owned(),
-                source: io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing to remove a folder outside plxd's worktrees folder",
-                ),
-            });
-        }
+        let git_dir = match folder {
+            RunFolder::Worktree { path, git_dir } if path.starts_with(&self.root) => git_dir,
+            _ => {
+                return Err(WorktreeError::Io {
+                    path: worktree_path.to_owned(),
+                    source: io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "refusing to remove a folder outside plxd's worktrees folder",
+                    ),
+                });
+            }
+        };
         let repo_root = self.repo_root(repo_path).await?;
         if untracked_go {
             self.folder_git_ok(folder, &["clean", "-ffdx", "--quiet"])
@@ -926,8 +933,15 @@ impl WorktreeManager {
         let _guard = self.lock_repo(&repo_root).await;
 
         let path_arg = worktree_path.to_string_lossy().into_owned();
-        self.run_git_ok(&repo_root, &["worktree", "remove", &path_arg])
-            .await?;
+        // For the `git status`.
+        let ignore = self.ignore_file(worktree_path, git_dir).await?;
+        let ignore = format!("core.excludesFile={}", ignore.to_string_lossy());
+        self.run_git_ok(
+            &repo_root,
+            &["-c", &ignore, "worktree", "remove", &path_arg],
+        )
+        .await?;
+        self.forget_left_out(worktree_path).await;
         let _ = self.run_git(&repo_root, &["worktree", "prune"]).await;
         Ok(())
     }
@@ -1032,6 +1046,7 @@ impl WorktreeManager {
         };
         let guard = self.lock_repo(&repo_root).await;
         self.run_git_ok(&repo_root, &["worktree", "prune"]).await?;
+        self.forget_left_out(path).await;
         create_parent(path).await?;
         let path_arg = path.to_string_lossy().into_owned();
         let mut add = vec!["worktree", "add", "--no-checkout"];
@@ -1348,11 +1363,22 @@ impl WorktreeManager {
         git_dir: &Path,
         args: &[&str],
     ) -> Result<ProcessSpec, WorktreeError> {
-        create_dir_all(&self.git_safe_home).await?;
         let ignore = self.ignore_file(work_tree, git_dir).await?;
+        self.pinned_spec(work_tree, git_dir, &ignore, args).await
+    }
+
+    /// [`Self::worktree_spec`] with `ignore` as the ignore file.
+    async fn pinned_spec(
+        &self,
+        work_tree: &Path,
+        git_dir: &Path,
+        ignore: &OsStr,
+        args: &[&str],
+    ) -> Result<ProcessSpec, WorktreeError> {
+        create_dir_all(&self.git_safe_home).await?;
 
         let mut spec = ProcessSpec::new("git", work_tree);
-        spec.args = worktree_argv(work_tree, git_dir, &ignore, args);
+        spec.args = worktree_argv(work_tree, git_dir, ignore, args);
         spec.scrub = GIT_SCRUBBED
             .iter()
             .chain(WORKTREE_GIT_EXTRA_SCRUBBED)
