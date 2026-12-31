@@ -9,6 +9,9 @@ export const PROTOCOL_VERSION = 1;
 /** The largest frame either side sends or accepts: 8 MiB, not counting the line ending. */
 export const MAX_FRAME_BYTES = 8388608;
 
+/** The most bytes either side sends on a `port/open` stream before the other's `port/ack`. */
+export const PORT_WINDOW = 262144;
+
 /** JSON-RPC error codes. A `ParallaxError`'s `data` is an `ErrorData`. */
 export const ErrorCodes = {
 	ParseError: -32700,
@@ -1051,6 +1054,22 @@ export type ParallaxRequests = {
 	 */
 	"terminal/list": { params: TerminalListParams, result: TerminalListResult },
 	/**
+	 * `port/list`: the servers now listening on this host's loopback from a thread's folder,
+	 * found by looking once per call (PLX-1993, 0117). Gated on the `localhostSites`
+	 * capability, like every `port/*` method. Fails with `localhostSitesLimit` as `port/open`
+	 * does.
+	 */
+	"port/list": { params: PortListParams, result: PortListResult },
+	/**
+	 * `port/open`: connects to one of this host's own loopback ports and carries the bytes
+	 * over this connection as `port/data`, for as long as it stays open. Fails with
+	 * `localhostSitesOff` while the host's setting is off, `localhostSitesLimit` once sites
+	 * used their share of the day's relay traffic, `localhostSitesFull` while the client has
+	 * 256 streams open, `portClosed` when nothing answers there, and `invalidParams` for a
+	 * port below 1024 or one of plxd's own.
+	 */
+	"port/open": { params: PortOpenParams, result: PortOpenResult },
+	/**
 	 * `schedule/list`: every scheduled task on the host (0063). Gated on the `schedules`
 	 * capability, like every `schedule/*` method.
 	 */
@@ -1522,6 +1541,8 @@ export const REQUEST_METHODS = [
 	"terminal/open",
 	"terminal/close",
 	"terminal/list",
+	"port/list",
+	"port/open",
 	"schedule/list",
 	"schedule/save",
 	"schedule/delete",
@@ -1642,6 +1663,25 @@ export type ParallaxNotifications = {
 	 * `device/end`: a device stream ended other than by `device/close`. plxd sends it.
 	 */
 	"device/end": DeviceEndParams,
+	/**
+	 * `port/data`: bytes on a `port/open` stream, in order. Either side sends it, up to
+	 * [`PORT_WINDOW`](crate::PORT_WINDOW) bytes ahead of the other's `port/ack`. plxd closes
+	 * a stream whose client sends more.
+	 */
+	"port/data": PortDataParams,
+	/**
+	 * `port/ack`: that many more of a stream's bytes were passed on. Either side sends it.
+	 */
+	"port/ack": PortAckParams,
+	/**
+	 * `port/end`: the sender has no more bytes for a stream, and still takes the other
+	 * side's. Either side sends it.
+	 */
+	"port/end": PortEndParams,
+	/**
+	 * `port/close`: a stream is over, both ways. Either side sends it.
+	 */
+	"port/close": PortCloseParams,
 };
 
 /**
@@ -9093,6 +9133,12 @@ export type HostSettings = {
 	 */
 	hostedClient?: boolean,
 	/**
+	 * Whether this user's full-access devices may reach this host's own loopback ports with
+	 * `port/open` (0117). On by default. An older plxd, without the `localhostSites` capability,
+	 * leaves it out.
+	 */
+	localhostSites?: boolean,
+	/**
 	 * Whether plxd keeps a connection to Parallax Relay, for phone notifications and its
 	 * webhooks' public URL, and while `remote` is on too, so this user's other devices reach it
 	 * from anywhere (PLX-652, 0068, PLX-1146). Off until set, or until the host first registers.
@@ -9195,6 +9241,11 @@ export type HostSettingsSetParams = {
 	 * closes every hosted and guest stream and every hosted-client key's sockets.
 	 */
 	hostedClient?: boolean,
+	/**
+	 * The new `localhostSites`, behind the `localhostSites` capability (0117). Absent leaves it.
+	 * Off closes every `port/open` stream.
+	 */
+	localhostSites?: boolean,
 	/**
 	 * The new `relay`, behind the `relay` capability. Absent leaves it.
 	 */
@@ -11801,6 +11852,63 @@ export type TerminalListResult = {
 	 */
 	terminals: Array<TerminalKey>,
 };
+
+/**
+ * Params of `port/list`.
+ */
+export type PortListParams = {
+	/**
+	 * A thread's folder on this host, absolute. The home folder, or one above it, lists nothing.
+	 */
+	folder: string,
+};
+
+/**
+ * Result of `port/list`: the servers now running from a folder.
+ */
+export type PortListResult = {
+	/**
+	 * Whether the host's `localhostSites` setting is on. `ports` is empty while it's off.
+	 */
+	on: boolean,
+	/**
+	 * By port.
+	 */
+	ports: Array<ListeningPort>,
+};
+
+/**
+ * A loopback port `port/open` takes, and what listens on it.
+ */
+export type ListeningPort = {
+	/**
+	 * The port.
+	 */
+	port: number,
+	/**
+	 * The listening program's name, such as `node`.
+	 */
+	process: string,
+};
+
+/**
+ * Params of `port/open`. It names no address: plxd tries `127.0.0.1`, then `::1`.
+ */
+export type PortOpenParams = {
+	/**
+	 * The client's number for the stream, unused on this connection.
+	 */
+	stream: number,
+	/**
+	 * The port, at least 1024 and not one of plxd's own.
+	 */
+	port: number,
+};
+
+/**
+ * Result of `port/open`: the connection is open.
+ */
+export type PortOpenResult = Record<symbol, never>;
 
 /**
  * Params of `schedule/list`.
@@ -14506,6 +14614,58 @@ export type DeviceEndParams = {
 };
 
 /**
+ * Params of `port/data`.
+ */
+export type PortDataParams = {
+	/**
+	 * The stream.
+	 */
+	stream: number,
+	/**
+	 * The bytes, in base64.
+	 */
+	data: string,
+};
+
+/**
+ * Params of `port/ack`.
+ */
+export type PortAckParams = {
+	/**
+	 * The stream.
+	 */
+	stream: number,
+	/**
+	 * How many more of the other side's bytes were passed on.
+	 */
+	bytes: number,
+};
+
+/**
+ * Params of `port/end`.
+ */
+export type PortEndParams = {
+	/**
+	 * The stream.
+	 */
+	stream: number,
+};
+
+/**
+ * Params of `port/close`.
+ */
+export type PortCloseParams = {
+	/**
+	 * The stream.
+	 */
+	stream: number,
+	/**
+	 * Why, when it failed.
+	 */
+	error?: string,
+};
+
+/**
  * The `data` of a Parallax error (code -32000).
  */
 export type ErrorData = {
@@ -14525,7 +14685,7 @@ export type ErrorData = {
  * A newer plxd may send kinds that are not listed here. Treat those as unknown errors, so a
  * `switch` over this type must not end in an exhaustiveness assertion.
  */
-export type ErrorKind = "notInitialized" | "incompatibleProtocol" | "resyncRequired" | "orchestratorNotFound" | "accountNotFound" | "keychainUnavailable" | "idConflict" | "contextNotFound" | "contextTooLarge" | "notARepository" | "runNotFound" | "runNotResumable" | "workerUnavailable" | "worktreeFailed" | "worktreeMissing" | "runAccepted" | "mergeRefused" | "mergeConflict" | "repoNotFound" | "threadNotFound" | "noDefaultAccount" | "unsupportedOption" | "prRefused" | "pushFailed" | "ghUnavailable" | "prFailed" | "imageTooLarge" | "imageNotFound" | "approvalNotFound" | "gitRefused" | "commitFailed" | "githubSetupFailed" | "queuedMessageNotFound" | "landRefused" | "hostUpdateFailed" | "hubFailed" | "revertRefused" | "cloneFailed" | "runBusy" | "bundleTooLarge" | "bundleFailed" | "bundleMissingCommits" | "relayUnreachable" | "clerkUnreachable" | "readOnly" | "guestRefused" | "guestRateLimited";
+export type ErrorKind = "notInitialized" | "incompatibleProtocol" | "resyncRequired" | "orchestratorNotFound" | "accountNotFound" | "keychainUnavailable" | "idConflict" | "contextNotFound" | "contextTooLarge" | "notARepository" | "runNotFound" | "runNotResumable" | "workerUnavailable" | "worktreeFailed" | "worktreeMissing" | "runAccepted" | "mergeRefused" | "mergeConflict" | "repoNotFound" | "threadNotFound" | "noDefaultAccount" | "unsupportedOption" | "prRefused" | "pushFailed" | "ghUnavailable" | "prFailed" | "imageTooLarge" | "imageNotFound" | "approvalNotFound" | "gitRefused" | "commitFailed" | "githubSetupFailed" | "queuedMessageNotFound" | "landRefused" | "hostUpdateFailed" | "hubFailed" | "revertRefused" | "cloneFailed" | "runBusy" | "bundleTooLarge" | "bundleFailed" | "bundleMissingCommits" | "relayUnreachable" | "clerkUnreachable" | "readOnly" | "guestRefused" | "guestRateLimited" | "localhostSitesOff" | "localhostSitesLimit" | "localhostSitesFull" | "portClosed";
 
 /**
  * The `detail` of `incompatibleProtocol`. Its shape never changes, so every client can read it

@@ -44,9 +44,17 @@ let relay = false;
 let agentWork: boolean | undefined;
 // Absent on a plxd without the hosted client.
 let hostedClient: boolean | undefined;
+// Absent on a plxd that can't open its localhost sites to other devices.
+let localhostSites: boolean | undefined;
 let sessions: RemoteSession[] = [];
 let hosts: SavedHost[] = [];
-type Set = { remote?: boolean; remoteWeb?: boolean; relay?: boolean; hostedClient?: boolean };
+type Set = {
+  remote?: boolean;
+  remoteWeb?: boolean;
+  relay?: boolean;
+  hostedClient?: boolean;
+  localhostSites?: boolean;
+};
 const request = vi.fn(async (_host: string, method: string, params: Set) => {
   const settings = () => ({
     result: {
@@ -56,6 +64,7 @@ const request = vi.fn(async (_host: string, method: string, params: Set) => {
       relay,
       ...(agentWork !== undefined && { agentWork }),
       ...(hostedClient !== undefined && { hostedClient }),
+      ...(localhostSites !== undefined && { localhostSites }),
     },
     logId: "log",
   });
@@ -65,6 +74,7 @@ const request = vi.fn(async (_host: string, method: string, params: Set) => {
     remoteWeb = params.remoteWeb ?? remoteWeb;
     relay = params.relay ?? relay;
     hostedClient = params.hostedClient ?? hostedClient;
+    localhostSites = params.localhostSites ?? localhostSites;
     return settings();
   }
   if (method === "remote/pair")
@@ -130,6 +140,7 @@ beforeEach(() => {
   remoteWeb = false;
   relay = false;
   agentWork = undefined;
+  localhostSites = undefined;
   hostedClient = undefined;
   sessions = [];
   hosts = [{ id: `lan:${"ab".repeat(32)}`, name: "studio", routes: ["192.168.1.20"] }];
@@ -388,6 +399,21 @@ test("a computer that can't take agent work says why in its card, with its switc
   expect(toggle("fine-box").disabled).toBe(false);
 });
 
+test("Sharing & access turns this computer's localhost sites off, on a plxd that has them", async () => {
+  const name = '[aria-label="Let your devices open this computer\'s localhost sites"]';
+  await show(SharingSettings);
+  expect(document.querySelector(name)).toBeNull();
+  act(() => unmount());
+
+  localhostSites = true;
+  await show(SharingSettings);
+  const toggle = document.querySelector<HTMLButtonElement>(name)!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle.click());
+  expect(request).toHaveBeenCalledWith("local", "host/settings/set", { localhostSites: false });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+});
+
 test("every setting a search finds on Computers or Sharing & access is on that page", async () => {
   // With everything on and signed in, and with pairing off, nothing paired and signed out.
   for (const on of [true, false]) {
@@ -395,6 +421,7 @@ test("every setting a search finds on Computers or Sharing & access is on that p
     relay = on;
     agentWork = false;
     hostedClient = false;
+    localhostSites = true;
     profile = on ? signedIn : null;
     window.parallax.connectionState = async () => ({
       ...connected,

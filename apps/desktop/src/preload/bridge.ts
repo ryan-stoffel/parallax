@@ -271,6 +271,13 @@ export interface ParallaxBridge {
   /** Tells extensions which browser tab is shown, by its webview's webContents id. */
   selectBrowserTab(webContentsId: number): void;
   /**
+   * The webview partition whose loopback addresses are computer `hostId`'s (0117), ready to use,
+   * or undefined when the app has no such computer.
+   */
+  localhostPartition(hostId: string): Promise<string | undefined>;
+  /** Whether a server answers on `port` of computer `hostId` now, or why a page there can't load. */
+  localhostState(hostId: string, port: number): Promise<LocalhostState>;
+  /**
    * Whether `update` can run: in a packaged app, which installs releases (PLX-68), or under
    * `pnpm dev`, from a checkout (PLX-204).
    */
@@ -1020,6 +1027,8 @@ export const withheldMethods = [
   "terminal/close",
   // A window's device streams go through `openDeviceStream`, which routes what plxd relays.
   "device/stream",
+  // Its bytes come and go on a connection of main's (0117): see `localhostPartition`.
+  "port/open",
 ] as const satisfies readonly (keyof ParallaxRequests)[];
 
 /** The methods the renderer may call: every request but `withheldMethods`. */
@@ -1106,6 +1115,37 @@ export type ConnectionError = {
 };
 
 /**
+ * Whether a server answers on a port of another computer (0117): `closed` when none does, `off`
+ * when that computer's switch is, `limit` once its sites used their share of the day through
+ * Parallax Connect, `full` while this one has the most connections open that it may, `readOnly`
+ * when this one is limited there, `old` when its plxd can't yet, and `refused` for a port it never
+ * opens, such as plxd's own.
+ */
+export type LocalhostState =
+  | "open"
+  | "closed"
+  | "off"
+  | "limit"
+  | "full"
+  | "offline"
+  | "old"
+  | "readOnly"
+  | "refused";
+
+/**
+ * Whether `hostname`, a URL's, is `localhost`, a name under it, an address plxd connects to, or one
+ * a server on every address prints as its own.
+ */
+export const isLoopback = (hostname: string) =>
+  /^(?:(?:[^.]+\.)*localhost\.?|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])$/i.test(hostname);
+
+/**
+ * The webview partition of a web page in a thread on another computer: the browser's own session,
+ * in which main sends the page's way to localhost back to the tab as a `localhost` action.
+ */
+export const awayPartition = "away";
+
+/**
  * What a side panel browser's page asks of its tab, from main: open a page in a new tab (a popup,
  * "Open Link in New Tab", or an extension's), show its favicon, as a data url the app's CSP
  * allows, a Chrome shortcut pressed in the page (links.ts), or be shown or closed for an extension.
@@ -1113,6 +1153,8 @@ export type ConnectionError = {
 export type BrowserAction =
   | { kind: "open"; url: string }
   | { kind: "icon"; url: string }
+  // A web page's link or redirect to localhost, for the tab to open from the thread's computer.
+  | { kind: "localhost"; url: string }
   | {
       kind:
         | "select"

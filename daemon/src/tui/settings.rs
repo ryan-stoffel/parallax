@@ -1272,6 +1272,7 @@ mod tests {
                 remote: None,
                 remote_web: None,
                 hosted_client: None,
+                localhost_sites: None,
                 relay: None,
                 relay_push: None,
                 relay_webhooks: None,

@@ -108,7 +108,7 @@ function relayPreferences({ relayPush, relayWebhooks }: HostSettings) {
  * How computers reach this one, read from the local plxd, with what changes it: Parallax Connect,
  * its `relay`, which registers it with Parallax Relay (PLX-652); pairing on the same
  * network, its `remote` (PLX-641, 0065), and Open in a browser, its `remoteWeb` (PLX-651);
- * Parallax on the web, its `hostedClient` (0108); and
+ * Parallax on the web, its `hostedClient` (0108); its `localhostSites` (0117); and
  * `agentWork` (0101), which it and pairing change in each other. With them, the devices paired with
  * or signed in to this computer, which can be revoked or made read-only (PLX-1364), a pairing code
  * while one is on show, and the account's computers on the relay while Parallax Connect is on.
@@ -135,6 +135,8 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   const [hosted, setHosted] = useState<boolean>();
   // This computer's `agentWork`, on a plxd that has it.
   const [agentWork, setAgentWork] = useState<boolean>();
+  // This computer's `localhostSites`, on a plxd that has it.
+  const [sites, setSites] = useState<boolean>();
   const applySettings = useCallback(
     (settings: HostSettings) => {
       const preferences = relayPreferences(settings);
@@ -145,6 +147,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
       setRelay(settings.relay);
       setHosted(settings.hostedClient);
       setAgentWork(settings.agentWork);
+      setSites(settings.localhostSites);
     },
     [supportsPublishing],
   );
@@ -283,6 +286,8 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     /** `hostedClient`: undefined until plxd answers, and on one that doesn't have it. */
     hosted,
     agentWork,
+    /** `localhostSites`: undefined until plxd answers, and on one that doesn't have it. */
+    sites,
     status,
     sessions,
     relayHosts,
@@ -321,6 +326,19 @@ export function useLocalAccess({ watchSessions = true } = {}) {
       setAgentWork(answer.result.agentWork);
       setOn(answer.result.remote);
       void readSessions();
+    },
+    // Off, plxd ends every connection to a port here at once (0117).
+    toggleSites: async (next: boolean) => {
+      retry();
+      const answer = await window.parallax.request(localId, "host/settings/set", {
+        localhostSites: next,
+      });
+      if ("error" in answer)
+        return failed(
+          t("Couldn't save the setting on {{host}}", { host: t("This computer") }),
+          answer.error.message,
+        );
+      setSites(answer.result.localhostSites);
     },
     toggleWeb: async (next: boolean) => {
       retry();
@@ -966,6 +984,21 @@ export function NetworkAccess({
                 <span className="mt-2 block">{reach}</span>
               </ConfirmDialog>
             )}
+          </AccessRow>
+        )}
+        {access.sites !== undefined && (
+          <AccessRow
+            title={t("Localhost sites")}
+            description={t(
+              "Let your devices open this computer's localhost sites, such as a dev server's. Read-only devices and guests never can.",
+            )}
+          >
+            <Switch
+              label={t("Let your devices open this computer's localhost sites")}
+              checked={access.sites}
+              disabled={!access.connectedNow}
+              onChange={(next) => void access.toggleSites(next)}
+            />
           </AccessRow>
         )}
         {!window.parallax.web && (

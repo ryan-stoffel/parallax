@@ -389,6 +389,11 @@ pub struct HostSettingsSetParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hosted_client: Option<bool>,
+    /// The new `localhostSites`, behind the `localhostSites` capability (0117). Absent leaves it.
+    /// Off closes every `port/open` stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub localhost_sites: Option<bool>,
     /// The new `relay`, behind the `relay` capability. Absent leaves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -502,6 +507,12 @@ pub struct HostSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hosted_client: Option<bool>,
+    /// Whether this user's full-access devices may reach this host's own loopback ports with
+    /// `port/open` (0117). On by default. An older plxd, without the `localhostSites` capability,
+    /// leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub localhost_sites: Option<bool>,
     /// Whether plxd keeps a connection to Parallax Relay, for phone notifications and its
     /// webhooks' public URL, and while `remote` is on too, so this user's other devices reach it
     /// from anywhere (PLX-652, 0068, PLX-1146). Off until set, or until the host first registers.

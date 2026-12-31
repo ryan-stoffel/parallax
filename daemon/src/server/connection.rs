@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -32,7 +33,8 @@ use parallax_protocol::jsonrpc::{
 use parallax_protocol::legacy;
 use parallax_protocol::methods::{
     CancelRequest, DeviceClose, DeviceSend, EventsEvent, EventsResync, GuestEvent, HostUpdating,
-    Initialize, NotificationMethod, RequestMethod, TerminalDetach, TerminalResize, TerminalWrite,
+    Initialize, NotificationMethod, PortAck, PortClose, PortData, PortEnd, RequestMethod,
+    TerminalDetach, TerminalResize, TerminalWrite,
 };
 use parallax_protocol::{
     ErrorKind, EventsResyncParams, GuestEventParams, HostUpdatingParams, RunId, TerminalKey,
@@ -178,9 +180,9 @@ impl Closed {
 /// ([`Context::over_connect`]), and `over_remote` through the remote listener
 /// ([`Context::over_remote`]). `read_only` says its device is limited to reads
 /// ([`Context::read_only`]), `over_relay` that it came through a relay stream
-/// ([`Context::over_relay`]), and `guest` that it is a guest link's ([`Context::guest`]): it
-/// starts initialized, its events go out as the `guest/event` entries [`guest::log_entry`] builds,
-/// and no other notification goes out.
+/// ([`Context::over_relay`]), `direct` whether that one is on a direct path now, and `guest` that
+/// it is a guest link's ([`Context::guest`]): it starts initialized, its events go out as the
+/// `guest/event` entries [`guest::log_entry`] builds, and no other notification goes out.
 #[expect(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -194,6 +196,7 @@ pub(crate) async fn serve<S>(
     over_connect: bool,
     read_only: bool,
     over_relay: bool,
+    direct: Arc<AtomicBool>,
     over_remote: bool,
     guest: Option<Arc<guest::Link>>,
 ) -> Closed
@@ -203,6 +206,8 @@ where
     let started = Instant::now();
     let (read, write) = tokio::io::split(stream);
     let (replies, queue) = mpsc::channel(daemon.limits.outbound_queue);
+    let relay_day = over_relay.then(|| Arc::clone(&daemon.localhost_relay_day));
+    let ports = Arc::new(crate::ports::Streams::new(relay_day, direct));
     let reader = Reader {
         frames: FramedRead::new(read, FrameCodec::new()),
         permits: Arc::new(Semaphore::new(daemon.limits.max_requests_in_flight)),
@@ -222,6 +227,7 @@ where
         over_relay,
         over_remote,
         guest: guest.clone(),
+        ports,
     };
     let stall = Stall {
         timeout: daemon.limits.idle_timeout,
@@ -289,6 +295,8 @@ struct Reader<S> {
     over_relay: bool,
     over_remote: bool,
     guest: Option<Arc<guest::Link>>,
+    /// This connection's `port/open` streams ([`Context::ports`]).
+    ports: Arc<crate::ports::Streams>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Send + 'static> Reader<S> {
@@ -444,6 +452,7 @@ impl<S: AsyncRead + AsyncWrite + Send + 'static> Reader<S> {
             over_relay: self.over_relay,
             over_remote: self.over_remote,
             guest: self.guest.clone(),
+            ports: Arc::clone(&self.ports),
         };
         let in_flight = Arc::clone(&self.in_flight);
         let replies = self.replies.clone();
@@ -558,6 +567,9 @@ impl<S: AsyncRead + AsyncWrite + Send + 'static> Reader<S> {
                 if let Ok(params) = notification.params() {
                     self.daemon.devices.close(&self.replies, &params);
                 }
+            }
+            PortData::NAME | PortAck::NAME | PortEnd::NAME | PortClose::NAME if initialized => {
+                self.ports.receive(notification);
             }
             CancelRequest::NAME => self.cancel(notification),
             method => debug!(method = ?untrusted(method), "ignored a notification"),
@@ -974,6 +986,7 @@ mod tests {
             false,
             false,
             false,
+            Arc::default(),
             false,
             None,
         ));
@@ -1020,6 +1033,7 @@ mod tests {
                 false,
                 false,
                 false,
+                Arc::default(),
                 false,
                 None,
             ));

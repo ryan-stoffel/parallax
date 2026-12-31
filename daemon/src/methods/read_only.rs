@@ -24,6 +24,7 @@
 //!   `claude.ai` with the host's sign-in.
 //! - `preview/*`, `device/screenshot`, and `terminal/list` show or lead to what only a full-access
 //!   device may drive. `computer/status` can ask macOS for permissions.
+//! - `port/open` writes to a program on the host, and `port/list` only leads to it (0117).
 //! - `memory/sync*` is for another computer of the user's, and `bundle/read` needs `bundle/prepare`.
 //! - `repo/gitStatus` and `agent/gitStatus` run a repository's configured clean filter, since
 //!   `git status` and its temporary index read changed files through it. `-c` can't turn a filter
@@ -74,7 +75,7 @@ enum Level {
 }
 
 /// Whether a read-only device may send the notification `method`: `$/cancelRequest` only stops its
-/// own requests, and the rest write to a terminal or device, or are plxd's to send.
+/// own requests, and the rest write to a terminal, device, or port, or are plxd's to send.
 pub(crate) fn allows_notification(method: &str) -> bool {
     match NotificationName::from_name(method) {
         Some(NotificationName::CancelRequest) => true,
@@ -91,7 +92,11 @@ pub(crate) fn allows_notification(method: &str) -> bool {
             | NotificationName::DeviceSend
             | NotificationName::DeviceClose
             | NotificationName::DeviceData
-            | NotificationName::DeviceEnd,
+            | NotificationName::DeviceEnd
+            | NotificationName::PortData
+            | NotificationName::PortAck
+            | NotificationName::PortEnd
+            | NotificationName::PortClose,
         )
         | None => false,
     }
@@ -337,6 +342,8 @@ fn level(method: RequestName) -> Level {
         | M::TerminalOpen
         | M::TerminalClose
         | M::TerminalList
+        | M::PortList
+        | M::PortOpen
         | M::ScheduleList
         | M::ScheduleSave
         | M::ScheduleDelete
@@ -421,6 +428,9 @@ mod tests {
             "terminal/open",
             "terminal/close",
             "terminal/list",
+            // Localhost sites (0117).
+            "port/list",
+            "port/open",
             // Settings and secrets.
             "host/settings/set",
             "host/update",
@@ -454,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_only_device_writes_to_no_terminal_or_device() {
+    fn a_read_only_device_writes_to_no_terminal_device_or_port() {
         assert!(allows_notification("$/cancelRequest"));
         for write in [
             "terminal/write",
@@ -462,6 +472,10 @@ mod tests {
             "terminal/detach",
             "device/send",
             "device/close",
+            "port/data",
+            "port/ack",
+            "port/end",
+            "port/close",
             "no/such/method",
         ] {
             assert!(!allows_notification(write), "{write}");

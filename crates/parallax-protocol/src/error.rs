@@ -168,6 +168,16 @@ pub enum ErrorKind {
     GuestRefused,
     /// A guest asked for more than 10 reads in a minute (0108).
     GuestRateLimited,
+    /// `port/open` was refused: this host's `localhostSites` setting is off (0117).
+    LocalhostSitesOff,
+    /// `port/open` was refused: localhost sites used their share of the day's traffic through
+    /// Parallax Connect's relay, until 00:00 UTC (0117).
+    LocalhostSitesLimit,
+    /// `port/open` was refused: the client's connection has the most streams open that it may
+    /// (0117).
+    LocalhostSitesFull,
+    /// Nothing answers on the loopback port `port/open` asked for (0117).
+    PortClosed,
     /// A kind this version does not know yet.
     #[serde(other)]
     #[ts(skip)]

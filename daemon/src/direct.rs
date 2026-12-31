@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker, ready};
 use std::time::Duration;
 
@@ -34,7 +35,8 @@ use transport::{Direct, Offer, Progress};
 
 pub(crate) enum Role {
     Client,
-    Host(Arc<Handshake>),
+    /// With what says whether the session is on the direct path now, both ways.
+    Host(Arc<Handshake>, Arc<AtomicBool>),
 }
 
 type Quic = WebSocketStream<Direct>;
@@ -58,7 +60,7 @@ struct Setup {
 
 impl Setup {
     fn new(role: Role) -> Self {
-        let host = matches!(role, Role::Host(_));
+        let host = matches!(role, Role::Host(..));
         let (send, local) = oneshot::channel();
         let (remote, receive) = oneshot::channel();
         let progress = Arc::new(Progress::default());
@@ -77,7 +79,7 @@ impl Setup {
                 receive.await.map_err(|_| "cancelled")
             };
             let (attempt, offer, side) = match role {
-                Role::Host(handshake) => {
+                Role::Host(handshake, _) => {
                     current.mark("tls_finished");
                     handshake.wait().await;
                     (gather().await?, peer.await?, WsRole::Server)
@@ -168,6 +170,7 @@ impl Wake for WakeBoth {
 struct Link<S> {
     relay: WebSocketStream<S>,
     path: Path,
+    direct: Arc<AtomicBool>,
     deadline: Pin<Box<Sleep>>,
     switched: bool,
     controls: VecDeque<Message>,
@@ -198,8 +201,13 @@ where
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
     fn new(relay: WebSocketStream<S>, role: Role) -> Self {
+        let direct = match &role {
+            Role::Client => Arc::default(),
+            Role::Host(_, direct) => Arc::clone(direct),
+        };
         Self {
             relay,
+            direct,
             path: Path::Opening(Setup::new(role)),
             deadline: Box::pin(sleep(Duration::from_secs(15))),
             switched: false,
@@ -240,6 +248,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             _ => transport::Snapshot::default(),
         };
         self.path = Path::Returning;
+        self.direct.store(false, Ordering::Relaxed);
         // Deferred frames were never acknowledged. They will arrive on the relay.
         self.deferred.clear();
         self.deferred_bytes = 0;
@@ -259,7 +268,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         }
     }
 
-    fn connected() {
+    fn connected(&self) {
+        self.direct.store(true, Ordering::Relaxed);
         tracing::info!("direct_ready");
     }
 
@@ -303,7 +313,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
                 }
                 self.switched = true;
                 if matches!(self.path, Path::Direct(_)) {
-                    Self::connected();
+                    self.connected();
                 }
             }
             _ => return Err(invalid()),
@@ -325,7 +335,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
                     self.path = Path::Direct(Box::new(direct));
                     self.queue(&Control::Switch);
                     if self.switched {
-                        Self::connected();
+                        self.connected();
                     }
                 }
                 Poll::Ready(Err(reason)) => self.fallback(reason),
@@ -584,7 +594,7 @@ mod tests {
         let b = WebSocketStream::from_raw_socket(b, WsRole::Server, None).await;
         (
             Link::new(a, Role::Client),
-            Link::new(b, Role::Host(handshake.clone())),
+            Link::new(b, Role::Host(handshake.clone(), Arc::default())),
             handshake,
         )
     }
@@ -606,8 +616,10 @@ mod tests {
         a.send(Message::text("early")).await.unwrap();
         assert_eq!(b.next().await.unwrap().unwrap(), Message::text("early"));
         assert!(matches!(&b.path, Path::Opening(setup) if setup.local.is_some()));
+        assert!(!b.direct.load(Ordering::Relaxed));
         handshake.finish();
         tokio::join!(switched(&mut a), switched(&mut b));
+        assert!(b.direct.load(Ordering::Relaxed));
         (a, b)
     }
 
@@ -796,6 +808,7 @@ mod tests {
             assert_eq!(b.next().await.unwrap().unwrap(), Message::text("response"));
             assert!(a.next().now_or_never().is_none());
             assert!(matches!(b.path, Path::Relay));
+            assert!(!b.direct.load(Ordering::Relaxed));
             assert!(matches!(a.path, Path::Relay));
             // The next response and its ping still share one relay flush.
             let ping = Message::Ping(8u64.to_be_bytes().to_vec().into());

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import type { StorageItem, StorageItemId } from "../preload/bridge";
+import { localhostPartitions } from "./localhost";
 import { dataDir } from "./plxd";
 
 /** The total size of `target` in bytes, a folder's files included. Symlinks count as themselves. */
@@ -43,11 +44,13 @@ function items(): Record<Folder, { name: string; folder: string; files: string[]
 
 /**
  * Chromium's caches in userData, the app's and the side panel browser's (`persist:browser` in
- * main.ts), which Clear empties. App data's size leaves them out.
+ * main.ts, and other computers' localhost sites in localhost.ts), which Clear empties. App data's size leaves them out.
  */
 const cacheFolders = () =>
-  ["", "Partitions/browser"].flatMap((root) =>
-    ["Cache", "Code Cache"].map((f) => path.join(app.getPath("userData"), root, f)),
+  ["", "browser", ...localhostPartitions()].flatMap((root) =>
+    ["Cache", "Code Cache"].map((f) =>
+      path.join(app.getPath("userData"), root && "Partitions", root, f),
+    ),
   );
 
 /** Serves Settings > Storage: sizes, Show in folder by id (never a path), and Clear cache. */
@@ -72,7 +75,11 @@ export function startStorage(): void {
     if (item) await shell.openPath(item.folder);
   });
   ipcMain.handle("parallax:clearCache", async () => {
-    for (const each of [session.defaultSession, session.fromPartition("persist:browser")]) {
+    const partitions = ["browser", ...localhostPartitions()];
+    for (const each of [
+      session.defaultSession,
+      ...partitions.map((name) => session.fromPartition(`persist:${name}`)),
+    ]) {
       await each.clearCache();
       await each.clearCodeCaches({});
     }

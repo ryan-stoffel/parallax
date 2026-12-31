@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::{self, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
@@ -26,6 +26,7 @@ use tracing::{Instrument, debug, info, info_span, warn};
 
 use super::{ACCEPT_BACKOFF, Daemon, connection};
 use crate::agents::store_error;
+use crate::ports::OwnListener;
 use crate::tailnet::{Owner, Tailnet, admit};
 
 /// How many accepted connections may wait on `tailscale whois` at once.
@@ -75,7 +76,7 @@ pub(super) struct Serving {
 
 struct Bound {
     address: SocketAddr,
-    listener: TcpListener,
+    listener: OwnListener,
     owner: Arc<Owner>,
     /// Closes every connection this listener accepted, checked or served. A child of the
     /// server's abort token.
@@ -198,10 +199,10 @@ pub(super) async fn run(serving: Serving, period: Duration, stop: CancellationTo
 
 /// Binds `address`. Right after the old listener closes, macOS can refuse its address for a
 /// moment, so a refused bind is tried again before the next check (PLX-595).
-async fn bind(address: SocketAddr) -> io::Result<TcpListener> {
+async fn bind(address: SocketAddr) -> io::Result<OwnListener> {
     let mut tries = 0;
     loop {
-        match TcpListener::bind(address).await {
+        match OwnListener::bind(address) {
             Err(error) if error.kind() == io::ErrorKind::AddrInUse && tries < BIND_RETRIES => {
                 tries += 1;
                 time::sleep(BIND_RETRY_PAUSE).await;
@@ -352,6 +353,7 @@ impl Serving {
                             true,
                             false,
                             false,
+                            Arc::default(),
                             false,
                             None,
                         )

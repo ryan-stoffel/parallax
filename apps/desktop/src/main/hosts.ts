@@ -105,6 +105,7 @@ import { writeConnectionLine } from "./connectionLogFile";
 import { closeDeviceStream, openDeviceStream, sendDeviceStream } from "./devices";
 import { HostUpdater } from "./hostUpdate";
 import { installPlxd } from "./installPlxd";
+import { localhostMoved } from "./localhost";
 import {
   checkHost,
   isRoute,
@@ -1183,6 +1184,10 @@ const routeHost = (route: string) =>
       ? route.split(":")[0]!
       : route;
 
+/** The app's connection to a computer other than this one. */
+export const remoteConnection = (hostId: string) =>
+  hostId === "local" ? undefined : connections.get(hostId);
+
 /** Whether `hostId` is a computer other than this one that this app knows. */
 export const isRemoteHost = (hostId: string) => !!savedHost(hostId) || runsOnHost(hostId);
 
@@ -2089,6 +2094,7 @@ function addAccountConnection(saved: SavedAccount): void {
         return env;
       },
       onRoute: (route) => {
+        if (route !== routes.route) localhostMoved(id);
         routes.route = route;
         broadcast("parallax:devices", deviceHosts());
       },

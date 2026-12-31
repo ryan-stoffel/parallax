@@ -15,7 +15,7 @@ use ts_rs::{Config, TS, TypeVisitor};
 use crate::framing::MAX_FRAME_BYTES;
 use crate::jsonrpc::CODES;
 use crate::methods::{self, NotificationMethod, RequestMethod};
-use crate::{ErrorData, IncompatibleProtocolDetail, PROTOCOL_VERSION};
+use crate::{ErrorData, IncompatibleProtocolDetail, PORT_WINDOW, PROTOCOL_VERSION};
 
 /// Where the generated file goes, relative to the repository root.
 pub const PATH: &str = "apps/desktop/src/protocol/generated/protocol.ts";
@@ -60,6 +60,9 @@ pub fn generate() -> String {
          \n\
          /** The largest frame either side sends or accepts: 8 MiB, not counting the line ending. */\n\
          export const MAX_FRAME_BYTES = {MAX_FRAME_BYTES};\n\
+         \n\
+         /** The most bytes either side sends on a `port/open` stream before the other's `port/ack`. */\n\
+         export const PORT_WINDOW = {PORT_WINDOW};\n\
          \n\
          /** JSON-RPC error codes. A `ParallaxError`'s `data` is an `ErrorData`. */\n\
          export const ErrorCodes = {{\n"

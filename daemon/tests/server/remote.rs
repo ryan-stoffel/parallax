@@ -293,6 +293,8 @@ async fn a_read_only_device_reads_threads_and_is_refused_writes_and_terminals() 
             "agent/send",
             r#"{"runId":"00000000-0000-0000-0000-000000000000"}"#,
         ),
+        ("port/list", r#"{"folder":"/"}"#),
+        ("port/open", r#"{"stream":1,"port":5173}"#),
         ("remote/pair", "{}"),
         ("remote/revoke", r#"{"id":"x"}"#),
         ("access/setReadOnly", r#"{"id":"x"}"#),

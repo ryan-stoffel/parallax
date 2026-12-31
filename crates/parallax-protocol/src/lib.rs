@@ -64,6 +64,7 @@ pub mod methods;
 mod orchestration;
 mod orchestrator;
 mod peer;
+mod port;
 mod pr_media;
 mod preview;
 mod provider;
@@ -235,6 +236,10 @@ pub use peer::{
     LinkedComputer, PeerCallParams, PeerCallResult, PeerComputersParams, PeerComputersResult,
     PeerStartParams, PeerStartResult, PeerTaskParams, PeerTaskResult, PeerWorkspace, RemoteTask,
     RemoteThreadRef,
+};
+pub use port::{
+    ListeningPort, PORT_WINDOW, PortAckParams, PortCloseParams, PortDataParams, PortEndParams,
+    PortListParams, PortListResult, PortOpenParams, PortOpenResult,
 };
 pub use pr_media::{PrMediaFile, PrMediaUploaded, PrUploadMediaParams, PrUploadMediaResult};
 pub use preview::{

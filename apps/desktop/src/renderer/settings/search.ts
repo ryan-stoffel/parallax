@@ -830,6 +830,11 @@ export const settingsIndex: SettingEntry[] = [
       msg("agent work delegate remote peer"),
     ],
     [
+      msg("Localhost sites"),
+      msg("Let your devices open this computer's localhost sites"),
+      msg("dev server port forward preview browser"),
+    ],
+    [
       msg("Devices with access"),
       msg("What's paired with or signed in to this computer"),
       msg("revoke read-only phone browser paired sessions"),

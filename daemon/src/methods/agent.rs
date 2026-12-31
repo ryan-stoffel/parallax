@@ -459,6 +459,7 @@ mod tests {
             over_relay: false,
             over_remote: false,
             guest: None,
+            ports: Arc::default(),
         };
         let (run_id, project) = (RunId::generate(), ScopeId::generate());
         daemon

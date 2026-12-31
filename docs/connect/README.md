@@ -36,7 +36,7 @@ To turn this off on a computer, create an empty file named `disable-direct` in i
 
 ## Docs
 
-- [User guide](guide.md): adding computers and devices, using a browser, sharing a thread with a guest, routes, limits, and removing them.
+- [User guide](guide.md): adding computers and devices, using a browser, sharing a thread with a guest, opening another computer's localhost sites, routes, limits, and removing them.
 - [Troubleshooting](troubleshooting.md): every error, what it means, and what to do, and where the logs are.
 
 ## What's available
