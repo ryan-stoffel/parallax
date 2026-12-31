@@ -3,7 +3,7 @@
 A Cloudflare Worker with Durable Objects that lets a user's devices reach their plxd from anywhere, gives plxd's webhooks a public URL, and carries push notifications ([0068](../docs/decisions/0068-relay.md)). It passes plxd's own TLS between client and host, so it never reads a thread.
 
 - `src/index.ts` routes requests and checks Clerk tokens (`src/clerk.ts`, on `packages/clerk-verify`).
-- `src/host.ts` is one host: its registration, plxd's connection, client streams, and held webhooks.
+- `src/host.ts` is one host: its registration, plxd's connection, client streams, held webhooks, and the plxds it tells when it comes or goes (PLX-2016).
 - `src/user.ts` is one user: their hosts, the hosts that left their account, push devices, and request budget. `src/push.ts` sends pushes through APNs.
 - `src/turn.ts` gets credentials for Cloudflare's TURN server, for any account, and `src/meter.ts` stops them at their limits ([UDP relay](#udp-relay)).
 - `src/deletion.ts` takes Clerk's `user.deleted` webhook, which has the relay delete what it keeps for that account ([Deleted accounts](#deleted-accounts)).
