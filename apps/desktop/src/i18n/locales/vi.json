@@ -2835,7 +2835,7 @@
   "On startup": "Khi khởi động",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Trên máy tính kia, chọn Thêm máy tính, chọn {{name}} và nhập mã này. Mã chỉ dùng được một lần, trong 5 phút. Chỉ chia sẻ với máy tính của chính bạn.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Trên máy tính kia, chọn Thêm máy tính, rồi Trên mạng này, chọn <2>{{name}}</2> và nhập mã này. Mã chỉ dùng được một lần, trong 5 phút. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Trên máy tính kia, bật Ghép nối trên mạng này trong Cài đặt › Chia sẻ & quyền truy cập và chọn Ghép nối thiết bị. Sau đó nhập mã nó hiển thị. Chỉ ghép nối các máy tính của chính bạn.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Trên máy tính kia, bật “{{setting}}” trong Cài đặt › {{page}} và chọn “{{button}}”. Sau đó nhập mã nó hiển thị. Chỉ ghép nối các máy tính của chính bạn.",
   "On this computer": "Trên máy tính này",
   "On this network": "Trên mạng này",
   "On webhook": "Khi có webhook",

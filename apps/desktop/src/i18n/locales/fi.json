@@ -2979,7 +2979,7 @@
   "On startup": "Käynnistettäessä",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Valitse toisella tietokoneella Lisää tietokone, valitse {{name}} ja anna tämä koodi. Se toimii kerran, 5 minuutin ajan. Jaa se vain omalle tietokoneellesi.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Valitse toisella tietokoneella Lisää tietokone, sitten Tässä verkossa, valitse <2>{{name}}</2> ja anna tämä koodi. Se toimii kerran, 5 minuutin ajan. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Ota toisella tietokoneella käyttöön Pariliitos tässä verkossa kohdassa Asetukset › Jakaminen ja käyttöoikeudet ja valitse Muodosta pariliitos laitteeseen. Anna sitten sen näyttämä koodi. Muodosta pariliitos vain omiin tietokoneisiisi.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Ota toisella tietokoneella käyttöön ”{{setting}}” kohdassa Asetukset › {{page}} ja valitse ”{{button}}”. Anna sitten sen näyttämä koodi. Muodosta pariliitos vain omiin tietokoneisiisi.",
   "On this computer": "Tällä tietokoneella",
   "On this network": "Tässä verkossa",
   "On webhook": "Webhookista",

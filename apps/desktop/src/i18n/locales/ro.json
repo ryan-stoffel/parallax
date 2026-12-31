@@ -3123,7 +3123,7 @@
   "On startup": "La pornire",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Pe celălalt computer, alege Adaugă computer, alege {{name}} și introdu acest cod. Funcționează o singură dată, timp de 5 minute. Partajează-l doar cu propriul computer.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Pe celălalt computer, alege Adaugă computer, apoi În această rețea, alege <2>{{name}}</2> și introdu acest cod. Funcționează o singură dată, timp de 5 minute. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Pe celălalt computer, activează Asociere în această rețea în Setări › Partajare și acces și alege Asociază un dispozitiv. Apoi introdu codul afișat. Asociază doar propriile computere.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Pe celălalt computer, activează „{{setting}}” în Setări › {{page}} și alege „{{button}}”. Apoi introdu codul afișat. Asociază doar propriile computere.",
   "On this computer": "Pe acest computer",
   "On this network": "În această rețea",
   "On webhook": "La webhook",

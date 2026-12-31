@@ -3123,7 +3123,7 @@
   "On startup": "All'avvio",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Sull'altro computer, scegli Aggiungi computer, seleziona {{name}} e inserisci questo codice. Funziona una sola volta, per 5 minuti. Condividilo solo con il tuo computer.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Sull'altro computer, scegli Aggiungi computer, poi Su questa rete, seleziona <2>{{name}}</2> e inserisci questo codice. Funziona una sola volta, per 5 minuti. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Sull'altro computer, attiva Associa su questa rete in Impostazioni › Condivisione e accesso e scegli Associa un dispositivo. Poi inserisci il codice che mostra. Associa solo i tuoi computer.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Sull'altro computer, attiva «{{setting}}» in Impostazioni › {{page}} e scegli «{{button}}». Poi inserisci il codice che mostra. Associa solo i tuoi computer.",
   "On this computer": "Su questo computer",
   "On this network": "Su questa rete",
   "On webhook": "Su webhook",

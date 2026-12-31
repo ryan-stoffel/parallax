@@ -2979,7 +2979,7 @@
   "On startup": "Bij opstarten",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Kies op de andere computer Computer toevoegen, kies {{name}} en voer deze code in. Hij werkt één keer, 5 minuten lang. Deel hem alleen met je eigen computer.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Kies op de andere computer Computer toevoegen, dan Op dit netwerk, kies <2>{{name}}</2> en voer deze code in. Hij werkt één keer, 5 minuten lang. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Schakel op de andere computer Koppelen op dit netwerk in via Instellingen › Delen en toegang en kies Een apparaat koppelen. Voer daarna de code in die hij toont. Koppel alleen je eigen computers.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Zet op de andere computer ‘{{setting}}’ aan in Instellingen › {{page}} en kies ‘{{button}}’. Voer daarna de code in die hij toont. Koppel alleen je eigen computers.",
   "On this computer": "Op deze computer",
   "On this network": "Op dit netwerk",
   "On webhook": "Bij webhook",

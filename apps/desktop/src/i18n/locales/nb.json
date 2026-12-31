@@ -2979,7 +2979,7 @@
   "On startup": "Ved oppstart",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "På den andre datamaskinen velger du Legg til datamaskin, velger {{name}} og skriver inn denne koden. Den virker én gang, i 5 minutter. Del den bare med din egen datamaskin.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "På den andre datamaskinen velger du Legg til datamaskin og deretter På dette nettverket, velger <2>{{name}}</2> og skriver inn denne koden. Den virker én gang, i 5 minutter. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "På den andre datamaskinen slår du på Koble til på dette nettverket under Innstillinger › Deling og tilgang og velger Koble til en enhet. Skriv deretter inn koden den viser. Koble bare til dine egne datamaskiner.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "På den andre datamaskinen slår du på «{{setting}}» under Innstillinger › {{page}} og velger «{{button}}». Skriv deretter inn koden den viser. Koble bare til dine egne datamaskiner.",
   "On this computer": "På denne datamaskinen",
   "On this network": "På dette nettverket",
   "On webhook": "Ved webhook",

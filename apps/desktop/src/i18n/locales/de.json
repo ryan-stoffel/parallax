@@ -2979,7 +2979,7 @@
   "On startup": "Beim Start",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Wähle auf dem anderen Computer „Computer hinzufügen“, wähle {{name}} und gib diesen Code ein. Er gilt einmal, für 5 Minuten. Teile ihn nur mit deinem eigenen Computer.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Wähle auf dem anderen Computer „Computer hinzufügen“, dann „In diesem Netzwerk“, wähle <2>{{name}}</2> und gib diesen Code ein. Er gilt einmal, für 5 Minuten. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Aktiviere auf dem anderen Computer „In diesem Netzwerk koppeln“ unter Einstellungen › Freigabe & Zugriff und wähle „Gerät koppeln“. Gib dann den angezeigten Code ein. Kopple nur deine eigenen Computer.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Aktiviere auf dem anderen Computer „{{setting}}“ unter Einstellungen › {{page}} und wähle „{{button}}“. Gib dann den angezeigten Code ein. Kopple nur deine eigenen Computer.",
   "On this computer": "Auf diesem Computer",
   "On this network": "In diesem Netzwerk",
   "On webhook": "Bei Webhook",

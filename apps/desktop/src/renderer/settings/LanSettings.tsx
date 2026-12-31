@@ -1333,8 +1333,14 @@ export function PairDialog({ onDone }: { onDone: () => void }) {
             {t("Add a computer on this network")}
           </h2>
           <p className="mt-1.5 text-body text-muted-foreground">
+            {/* Each name is as the other computer's Sharing & access shows it. */}
             {t(
-              "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.",
+              "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.",
+              {
+                setting: t("Network access"),
+                page: t("Sharing & access"),
+                button: t("Pair a device"),
+              },
             )}
           </p>
         </div>

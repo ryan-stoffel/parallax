@@ -2835,7 +2835,7 @@
   "On startup": "เมื่อเริ่มต้น",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "บนคอมพิวเตอร์อีกเครื่อง เลือก เพิ่มคอมพิวเตอร์ เลือก {{name}} แล้วป้อนรหัสนี้ ใช้ได้ครั้งเดียวภายใน 5 นาที แชร์กับคอมพิวเตอร์ของคุณเองเท่านั้น",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "บนคอมพิวเตอร์อีกเครื่อง เลือก เพิ่มคอมพิวเตอร์ แล้วเลือก ในเครือข่ายนี้ เลือก <2>{{name}}</2> แล้วป้อนรหัสนี้ ใช้ได้ครั้งเดียวภายใน 5 นาที {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "บนคอมพิวเตอร์อีกเครื่อง เปิด จับคู่ในเครือข่ายนี้ ในการตั้งค่า › การแชร์และสิทธิ์เข้าถึง แล้วเลือก จับคู่อุปกรณ์ จากนั้นป้อนรหัสที่แสดง จับคู่เฉพาะคอมพิวเตอร์ของคุณเองเท่านั้น",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "บนคอมพิวเตอร์อีกเครื่อง เปิด “{{setting}}” ในการตั้งค่า › {{page}} แล้วเลือก “{{button}}” จากนั้นป้อนรหัสที่แสดง จับคู่เฉพาะคอมพิวเตอร์ของคุณเองเท่านั้น",
   "On this computer": "บนคอมพิวเตอร์นี้",
   "On this network": "ในเครือข่ายนี้",
   "On webhook": "เมื่อมี webhook",

@@ -3267,7 +3267,7 @@
   "On startup": "Při spuštění",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Na druhém počítači zvolte Přidat počítač, vyberte {{name}} a zadejte tento kód. Funguje jednou, po dobu 5 minut. Sdílejte ho jen se svým vlastním počítačem.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Na druhém počítači zvolte Přidat počítač, pak V této síti, vyberte <2>{{name}}</2> a zadejte tento kód. Funguje jednou, po dobu 5 minut. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Na druhém počítači zapněte Párování v této síti v Nastavení › Sdílení a přístup a zvolte Spárovat zařízení. Pak zadejte kód, který zobrazí. Párujte jen své vlastní počítače.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Na druhém počítači zapněte „{{setting}}“ v Nastavení › {{page}} a zvolte „{{button}}“. Pak zadejte kód, který zobrazí. Párujte jen své vlastní počítače.",
   "On this computer": "Na tomto počítači",
   "On this network": "V této síti",
   "On webhook": "Při webhooku",

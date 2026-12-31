@@ -2979,7 +2979,7 @@
   "On startup": "Vid start",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "På den andra datorn, välj Lägg till dator, välj {{name}} och ange den här koden. Den fungerar en gång, i 5 minuter. Dela den bara med din egen dator.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "På den andra datorn, välj Lägg till dator, sedan På det här nätverket, välj <2>{{name}}</2> och ange den här koden. Den fungerar en gång, i 5 minuter. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "På den andra datorn, aktivera Parkoppla på det här nätverket i Inställningar › Delning och åtkomst och välj Parkoppla en enhet. Ange sedan koden den visar. Parkoppla bara dina egna datorer.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "På den andra datorn, slå på ”{{setting}}” i Inställningar › {{page}} och välj ”{{button}}”. Ange sedan koden den visar. Parkoppla bara dina egna datorer.",
   "On this computer": "På den här datorn",
   "On this network": "På det här nätverket",
   "On webhook": "Vid webhook",

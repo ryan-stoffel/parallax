@@ -2979,7 +2979,7 @@
   "On startup": "Başlangıçta",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Diğer bilgisayarda Bilgisayar ekle'yi seçin, {{name}} öğesini seçin ve bu kodu girin. Kod 5 dakika boyunca bir kez çalışır. Yalnızca kendi bilgisayarınızla paylaşın.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Diğer bilgisayarda Bilgisayar ekle'yi, ardından Bu ağda'yı seçin, <2>{{name}}</2> öğesini seçin ve bu kodu girin. Kod 5 dakika boyunca bir kez çalışır. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Diğer bilgisayarda Ayarlar › Paylaşım ve erişim'den Bu ağda eşle'yi açın ve Cihaz eşle'yi seçin. Ardından gösterdiği kodu girin. Yalnızca kendi bilgisayarlarınızı eşleyin.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Diğer bilgisayarda Ayarlar › {{page}} bölümünde “{{setting}}” seçeneğini açın ve “{{button}}” düğmesini seçin. Ardından gösterdiği kodu girin. Yalnızca kendi bilgisayarlarınızı eşleyin.",
   "On this computer": "Bu bilgisayarda",
   "On this network": "Bu ağda",
   "On webhook": "Webhook'ta",

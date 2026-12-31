@@ -2979,7 +2979,7 @@
   "On startup": "Κατά την εκκίνηση",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Στον άλλο υπολογιστή, επιλέξτε Προσθήκη υπολογιστή, επιλέξτε {{name}} και εισαγάγετε αυτόν τον κωδικό. Λειτουργεί μία φορά, για 5 λεπτά. Μοιραστείτε τον μόνο με δικό σας υπολογιστή.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Στον άλλο υπολογιστή, επιλέξτε Προσθήκη υπολογιστή, μετά Σε αυτό το δίκτυο, επιλέξτε <2>{{name}}</2> και εισαγάγετε αυτόν τον κωδικό. Λειτουργεί μία φορά, για 5 λεπτά. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Στον άλλο υπολογιστή, ενεργοποιήστε τη Σύζευξη σε αυτό το δίκτυο στις Ρυθμίσεις › Κοινή χρήση και πρόσβαση και επιλέξτε Σύζευξη συσκευής. Μετά εισαγάγετε τον κωδικό που εμφανίζει. Κάντε σύζευξη μόνο με δικούς σας υπολογιστές.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Στον άλλο υπολογιστή, ενεργοποιήστε το «{{setting}}» στις Ρυθμίσεις › {{page}} και επιλέξτε «{{button}}». Μετά εισαγάγετε τον κωδικό που εμφανίζει. Κάντε σύζευξη μόνο με δικούς σας υπολογιστές.",
   "On this computer": "Σε αυτόν τον υπολογιστή",
   "On this network": "Σε αυτό το δίκτυο",
   "On webhook": "Σε webhook",

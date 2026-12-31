@@ -2835,7 +2835,7 @@
   "On startup": "Saat startup",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Di komputer lain, pilih Tambahkan komputer, pilih {{name}}, dan masukkan kode ini. Kode berlaku sekali, selama 5 menit. Bagikan hanya dengan komputer Anda sendiri.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Di komputer lain, pilih Tambahkan komputer, lalu Di jaringan ini, pilih <2>{{name}}</2>, dan masukkan kode ini. Kode berlaku sekali, selama 5 menit. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Di komputer lain, aktifkan Pasangkan di jaringan ini di Pengaturan › Berbagi & akses, lalu pilih Pasangkan perangkat. Kemudian masukkan kode yang ditampilkannya. Pasangkan hanya komputer Anda sendiri.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Di komputer lain, aktifkan “{{setting}}” di Pengaturan › {{page}}, lalu pilih “{{button}}”. Kemudian masukkan kode yang ditampilkannya. Pasangkan hanya komputer Anda sendiri.",
   "On this computer": "Di komputer ini",
   "On this network": "Di jaringan ini",
   "On webhook": "Saat webhook",

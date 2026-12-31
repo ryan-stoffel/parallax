@@ -2835,7 +2835,7 @@
   "On startup": "启动时",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "在另一台电脑上选择“添加电脑”，选择 {{name}}，然后输入此代码。它仅可使用一次，有效期 5 分钟。请只与你自己的电脑分享。",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "在另一台电脑上选择“添加电脑”，然后选择“在此网络上”，选择 <2>{{name}}</2>，并输入此代码。它仅可使用一次，有效期 5 分钟。{{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "在另一台电脑上，于“设置 › 共享与访问”中开启“在此网络上配对”，然后选择“配对设备”。再输入它显示的代码。请只配对你自己的电脑。",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "在另一台电脑上，于“设置 › {{page}}”中开启“{{setting}}”，然后选择“{{button}}”。再输入它显示的代码。请只配对你自己的电脑。",
   "On this computer": "在此电脑上",
   "On this network": "在此网络上",
   "On webhook": "收到 Webhook 时",

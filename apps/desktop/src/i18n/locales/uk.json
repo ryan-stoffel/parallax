@@ -3267,7 +3267,7 @@
   "On startup": "Під час запуску",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "На іншому комп’ютері виберіть «Додати комп’ютер», виберіть {{name}} і введіть цей код. Він діє один раз, протягом 5 хвилин. Діліться ним лише з власним комп’ютером.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "На іншому комп’ютері виберіть «Додати комп’ютер», потім «У цій мережі», виберіть <2>{{name}}</2> і введіть цей код. Він діє один раз, протягом 5 хвилин. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "На іншому комп’ютері ввімкніть «З’єднання в пару в цій мережі» в «Налаштування › Спільне використання й доступ» і виберіть «З’єднати пристрій у пару». Потім введіть код, який він покаже. З’єднуйте в пару лише власні комп’ютери.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "На іншому комп’ютері ввімкніть «{{setting}}» у «Налаштування › {{page}}» і виберіть «{{button}}». Потім введіть код, який він покаже. З’єднуйте в пару лише власні комп’ютери.",
   "On this computer": "На цьому комп’ютері",
   "On this network": "У цій мережі",
   "On webhook": "За webhook",

@@ -2835,7 +2835,7 @@
   "On startup": "起動時",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "もう一方のコンピューターで「コンピューターを追加」を選び、{{name}}を選択して、このコードを入力してください。コードは1回限り、5分間有効です。自分のコンピューターとだけ共有してください。",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "もう一方のコンピューターで「コンピューターを追加」、「このネットワーク上」の順に選び、<2>{{name}}</2>を選択して、このコードを入力してください。コードは1回限り、5分間有効です。{{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "もう一方のコンピューターで、「設定」›「共有とアクセス」の「このネットワークでペアリング」をオンにして、「デバイスをペアリング」を選択してください。表示されたコードを入力します。自分のコンピューターだけをペアリングしてください。",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "もう一方のコンピューターで、「設定」›「{{page}}」の「{{setting}}」をオンにして、「{{button}}」を選択してください。表示されたコードを入力します。自分のコンピューターだけをペアリングしてください。",
   "On this computer": "このコンピューター上",
   "On this network": "このネットワーク上",
   "On webhook": "webhook時",

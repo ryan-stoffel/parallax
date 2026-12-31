@@ -2979,7 +2979,7 @@
   "On startup": "Indításkor",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "A másik számítógépen válassza a Számítógép hozzáadása lehetőséget, válassza ki ezt: {{name}}, és adja meg ezt a kódot. Egyszer működik, 5 percig. Csak a saját számítógépével ossza meg.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "A másik számítógépen válassza a Számítógép hozzáadása, majd az Ezen a hálózaton lehetőséget, válassza ki ezt: <2>{{name}}</2>, és adja meg ezt a kódot. Egyszer működik, 5 percig. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "A másik számítógépen kapcsolja be a Párosítás ezen a hálózaton beállítást a Beállítások › Megosztás és hozzáférés részben, és válassza az Eszköz párosítása lehetőséget. Ezután adja meg a megjelenő kódot. Csak a saját számítógépeit párosítsa.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "A másik számítógépen kapcsolja be ezt: „{{setting}}” a Beállítások › {{page}} részben, majd válassza ezt: „{{button}}”. Ezután adja meg a megjelenő kódot. Csak a saját számítógépeit párosítsa.",
   "On this computer": "Ezen a számítógépen",
   "On this network": "Ezen a hálózaton",
   "On webhook": "Webhookra",

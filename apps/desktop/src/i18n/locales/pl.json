@@ -3267,7 +3267,7 @@
   "On startup": "Przy uruchomieniu",
   "On the other computer, choose Add computer, pick {{name}}, and enter this code. It works once, for 5 minutes. Share it only with your own computer.": "Na drugim komputerze wybierz Dodaj komputer, wybierz {{name}} i wpisz ten kod. Działa jednokrotnie przez 5 minut. Udostępniaj go tylko swojemu komputerowi.",
   "On the other computer, choose Add computer, then On this network, pick <2>{{name}}</2>, and enter this code. It works once, for 5 minutes. {{grants}}": "Na drugim komputerze wybierz Dodaj komputer, potem W tej sieci, wybierz <2>{{name}}</2> i wpisz ten kod. Działa jednokrotnie przez 5 minut. {{grants}}",
-  "On the other computer, turn on Pair on this network in Settings › Sharing & access and choose Pair a device. Then enter the code it shows. Pair only your own computers.": "Na drugim komputerze włącz Paruj w tej sieci w sekcji Ustawienia › Udostępnianie i dostęp i wybierz Sparuj urządzenie. Następnie wpisz pokazany kod. Paruj tylko swoje komputery.",
+  "On the other computer, turn on {{setting}} in Settings › {{page}} and choose {{button}}. Then enter the code it shows. Pair only your own computers.": "Na drugim komputerze włącz „{{setting}}” w sekcji Ustawienia › {{page}} i wybierz „{{button}}”. Następnie wpisz pokazany kod. Paruj tylko swoje komputery.",
   "On this computer": "Na tym komputerze",
   "On this network": "W tej sieci",
   "On webhook": "Po webhooku",
