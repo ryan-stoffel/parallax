@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.LMC6PMFO.js"></script>
+    <script type="module" src="/assets/docs.JLXQEZAW.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -116,7 +116,8 @@
 <p>To add an eleventh computer, <a href="/docs/computers/connect#remove-a-computer">remove one</a> first.</p>
 <h2 id="traffic"><a class="self" href="#traffic">Traffic</a></h2>
 <p>Each computer can send and receive 2 GiB a day through the relay, both directions together. The day resets at 00:00 UTC. Each message counts as at least 16 KiB.</p>
-<p>At 80% the app shows a notice with the time it resets. Past the limit, the relay closes that computer's connections and refuses new ones until the reset. Connections over your own network, Tailscale or a <a href="/docs/computers/routes#direct-connections-over-the-internet">direct connection</a> don't count and keep working.</p>
+<p>At 80% the app shows a notice with the time it resets. Past the limit, the relay closes that computer's connections and refuses new ones until the reset. Connections over your own network or Tailscale don't count and keep working.</p>
+<p>What goes over a <a href="/docs/computers/routes#direct-connections-over-the-internet">direct connection</a> or the <a href="/docs/computers/routes#when-theres-no-direct-path">fast route</a> doesn't count today either. Both need the connection through the relay, so past the limit they stop with it. The fast route will get a daily limit of its own.</p>
 <h2 id="connections"><a class="self" href="#connections">Connections</a></h2>
 <p>For each computer, through the relay:</p>
 <table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">What</th><th role="columnheader" scope="col">Limit</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">Open at once</td><td role="cell">16</td></tr><tr role="row"><td role="cell">New ones a minute</td><td role="cell">30</td></tr></tbody></table>

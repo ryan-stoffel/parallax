@@ -2,7 +2,7 @@ import { t } from "i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Trans } from "react-i18next";
 
-import type { ConnectionState, DeviceHost } from "../../preload/bridge";
+import type { Carried, ConnectionState, DeviceHost } from "../../preload/bridge";
 import { isRelay } from "../../preload/routeList";
 import type { ProviderInfo } from "../../protocol/generated/protocol";
 import { statusLabel, useRealConnections } from "../ConnectionStatus";
@@ -29,13 +29,19 @@ import { StatusDot, Switch } from "./parts";
 // Agents across computers (0101) in Settings > Computers: whether agents on the user's other
 // computers can work on one, in its card, and the Load Balancer (PLX-1492).
 
+/** The faster way a Connect session's messages go (0118), in words. */
+export const carriedWords = (carried: Carried) =>
+  carried === "udp" ? t("Fast route through Parallax Connect") : t("Direct");
+
 /** How an account computer is reached, in words: over the relay, or directly for another route. */
-export const reachOf = (route: string | undefined) =>
-  route === undefined
-    ? "Parallax Connect"
-    : isRelay(route)
-      ? t("Over Parallax Connect")
-      : t("Over your network");
+export const reachOf = (route: string | undefined, carried?: Carried) =>
+  carried
+    ? carriedWords(carried)
+    : route === undefined
+      ? "Parallax Connect"
+      : isRelay(route)
+        ? t("Over Parallax Connect")
+        : t("Over your network");
 
 /**
  * `agentWork` on account computer `host`, on a plxd that has it, as a row in its opened card on

@@ -572,6 +572,21 @@ test("the account's computers are asked for on sign-in, focus, the network, Sett
   }
 });
 
+test("an account computer says the faster way its session goes, until that connection ends", async () => {
+  await start({ accounts: [{ hostId: studio, name: "studio", routes: [] }] });
+  const connection = accountConnection(studio)!;
+  connection.options.onRoute!(`relay:${studio}`);
+  connection.set(connected());
+  connection.options.onCarried!("udp");
+  expect(listed(studio)).toMatchObject({ route: `relay:${studio}`, carried: "udp" });
+  connection.options.onCarried!(undefined);
+  expect(listed(studio)?.carried).toBeUndefined();
+  connection.options.onCarried!("direct");
+  connection.set({ status: "connecting" });
+  connection.options.onRoute!(`relay:${studio}`);
+  expect(listed(studio)).toMatchObject({ route: `relay:${studio}`, carried: undefined });
+});
+
 test("an account computer on the relay moves once a re-check finds a direct route", async () => {
   vi.useFakeTimers();
   fake.answers.clear();

@@ -44,4 +44,4 @@ Each computer makes its own key the first time it needs one. A device that conne
 
 The key reaches a new device through the [approval](/docs/computers/devices#approve-a-device): the digits you compare, or the setup code you type, prove that both ends are talking to each other.
 
-[Direct connections](/docs/computers/routes#direct-connections-over-the-internet) use the same encryption. To set one up, two of your computers each ask `stun.cloudflare.com` for their public address, and tell each other the answer. So Cloudflare, and the other computer, see those addresses.
+[Direct connections](/docs/computers/routes#direct-connections-over-the-internet) use the same encryption. To set one up, two of your computers each ask `stun.cloudflare.com` for their public address, and tell each other the answer. So Cloudflare, and the other computer, see those addresses. For a few accounts so far, computers with [no direct path](/docs/computers/routes#when-theres-no-direct-path) send their data through another Cloudflare server, `turn.cloudflare.com`, encrypted in the same way.

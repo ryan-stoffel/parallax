@@ -16,6 +16,7 @@ import { type Env, json } from "./index";
 import { logError, logEvent, logged, scrub, short } from "./log";
 import { MAX_SEALED, type Notification } from "./push";
 import { JOIN_TIMEOUT, streamObject } from "./stream";
+import { turnCredential, type TurnCredential, turnOn } from "./turn";
 
 /** The user a host is registered to, and its key. */
 type Owner = { user: string; hostId: string; jwk: HostJwk; name: string };
@@ -140,7 +141,7 @@ const MIN_ALARM = 1_000;
 /** Per-host limits, each per minute. `hostConnect` counts only connections with a valid proof;
  *  the Worker limits anonymous attempts per address. `opens` counts clients' streams, each opened
  *  with a Clerk token or with a ticket, which counts when it's issued. `spares` counts the spare
- *  streams plxd asks for. */
+ *  streams plxd asks for, and `turns` the TURN credentials. */
 export const LIMITS = {
   register: 10,
   hostConnect: 12,
@@ -150,6 +151,7 @@ export const LIMITS = {
   hookUrl: 60,
   pushes: 60,
   removals: 30,
+  turns: 20,
 };
 
 /** The methods a webhook may use, as T3's. */
@@ -1071,8 +1073,9 @@ export class HostRelay extends DurableObject<Env> {
       streams_announced: again.length,
       since_last_ms: last ? now - last : null,
     });
-    // `check` says this relay answers plxd's connection check, which an older one ignores.
-    server!.send(JSON.stringify({ t: "ready", check: true }));
+    // `check` says this relay answers plxd's connection check, which an older one ignores, and
+    // `turn` that it hands out TURN credentials to this account.
+    server!.send(JSON.stringify({ t: "ready", check: true, ...(turnOn(this.env, owner.user) ? { turn: true } : {}) }));
     for (const { id, mark } of again)
       this.ctx.waitUntil(
         logged(
@@ -1227,7 +1230,33 @@ export class HostRelay extends DurableObject<Env> {
       const answer = await this.ticket(owner.user);
       const reply = "error" in answer ? { error: answer.error } : answer;
       this.host()?.send(JSON.stringify({ t: "check", ...reply }));
+    } else if (parsed?.t === "turn" && typeof parsed.stream === "string") {
+      const answer = await this.turn(parsed.stream);
+      // Only to the socket that asked, which proved the host's key. Another stays without.
+      if (this.current(ws)) ws.send(JSON.stringify({ t: "turn", stream: parsed.stream, ...answer }));
     }
+  }
+
+  /**
+   * A TURN credential for the session on `stream` (0118), or why there is none. plxd asks only for a
+   * session it approved for a direct path, which the relay can't see. What the relay can check is
+   * that the stream is this host's own, open, and neither the hosted client's nor a guest's, so both
+   * its ends are the owner's devices.
+   */
+  private async turn(stream: string): Promise<TurnCredential | { error: string }> {
+    const refused = (error: string) => {
+      logEvent("turn_refused", { ...this.context(), error });
+      return { error };
+    };
+    const owner = await this.owner();
+    if (!owner || !turnOn(this.env, owner.user)) return { error: "unavailable" };
+    const streams = await this.streams();
+    const open = Object.hasOwn(streams, stream) ? streams[stream] : undefined;
+    if (!open || open.pending || open.mark) return refused("not_found");
+    if (!this.limits.allow("turns", LIMITS.turns)) return refused("rate_limited");
+    const id = this.env.USERS.idFromName(owner.user);
+    if (!(await this.env.USERS.get(id).takeTurn())) return refused("daily_limit");
+    return (await turnCredential(this.env, id.toString())) ?? { error: "failed" };
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string, clean: boolean) {

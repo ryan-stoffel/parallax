@@ -32,7 +32,7 @@
       <div class="masthead">
         <div>
           <h1>Privacy policy</h1>
-          <p class="meta">Effective December 27, 2026</p>
+          <p class="meta">Effective December 30, 2026</p>
           <p class="lead">
             Parallax runs coding agents on your own computers and lets you reach them from the desktop app, your phone,
             and a web browser. Your threads, prompts, code, and files stay on your computers. This page says what the
@@ -150,7 +150,16 @@
         Each asks Cloudflare's STUN service (<code>stun.cloudflare.com</code>) for its public IP address
         and UDP port. Your computers exchange those addresses through their encrypted connection, even
         if the direct connection fails. Your content stays encrypted end to end on either path.
-        To disable these attempts, create an empty file named <code>disable-direct</code> in the
+      </p>
+      <p>
+        For a few accounts so far, computers that can't connect directly send their data through another Cloudflare
+        server (<code>turn.cloudflare.com</code>) instead of the relay. Cloudflare sees both computers' public IP
+        addresses, when data passes, and how much. It can't read the data. The relay asks Cloudflare for a password
+        for each such connection, which works for an hour, and gives Cloudflare an id for your account that doesn't
+        contain your name, email address, or Clerk id.
+      </p>
+      <p>
+        To turn both off, create an empty file named <code>disable-direct</code> in the
         Parallax data folder on either computer and reconnect.
       </p>
 
@@ -167,7 +176,8 @@
             <td>Your account</td>
             <td>
               Your account's id from Clerk. The ids of the computers you added, up to 10. The ids of computers you
-              removed, up to 100, so your other devices stop using them.
+              removed, up to 100, so your other devices stop using them. How many of the one-hour passwords above your
+              computers got on the last day they got any, counted to cap cost.
             </td>
           </tr>
           <tr>

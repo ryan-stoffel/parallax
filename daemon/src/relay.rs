@@ -72,6 +72,7 @@ mod proxy;
 #[cfg(all(feature = "host-routing-proof", not(debug_assertions)))]
 compile_error!("host-routing-proof is for disposable debug builds only");
 mod seal;
+pub(crate) mod turn;
 pub mod warm;
 
 use self::proxy::Proxy;
@@ -1444,12 +1445,20 @@ pub(crate) struct Relay {
     check_answer: Mutex<Option<oneshot::Sender<Value>>>,
     /// Lets one connection check run at a time, since the relay's answer names no check.
     check_running: tokio::sync::Mutex<()>,
+    /// Wakes the connection to ask the relay for a session's TURN credential (0118).
+    turn_asked: Notify,
+    turns: Mutex<Turns>,
 }
+
+/// Who waits for a TURN credential, by their session's stream, and whether it was asked for.
+type Turns = HashMap<String, (bool, oneshot::Sender<Value>)>;
 
 /// A client's stream through the relay, as the remote listener reads it when that client's
 /// connection ends. Its end is set before the listener can see the connection end.
 #[derive(Debug)]
 pub(crate) struct RelayStream {
+    /// The relay's id for it.
+    pub(crate) id: String,
     /// Cancelled when `relay` turns off or plxd stops, which ends this stream. It outlives the
     /// control connection (PLX-1419).
     pub(crate) stop: CancellationToken,
@@ -1530,6 +1539,8 @@ struct Status {
     unregistered: bool,
     /// The connected relay answers the connection check. An older one doesn't say so.
     checks: bool,
+    /// It hands out TURN credentials (0118). An older one, or one with no TURN key, doesn't say so.
+    turn: bool,
 }
 
 impl Relay {
@@ -1552,6 +1563,8 @@ impl Relay {
             check_asked: Notify::new(),
             check_answer: Mutex::default(),
             check_running: tokio::sync::Mutex::const_new(()),
+            turn_asked: Notify::new(),
+            turns: Mutex::default(),
         }
     }
 
@@ -2325,7 +2338,7 @@ async fn connected(
                     "the relay didn't accept the host key".to_owned(),
                 ));
             }
-            Ok((socket, ready["check"] == true))
+            Ok((socket, (ready["check"] == true, ready["turn"] == true)))
         }
     };
     let timed = |at| async move {
@@ -2337,7 +2350,7 @@ async fn connected(
     // A route change can strand the upgrade until its timeout. Watch the same signals as
     // an established link, including while waiting for ready or retrying a clock correction.
     link.start_over();
-    let (socket, checks) = {
+    let (socket, (checks, turn)) = {
         let opening = async {
             match timed(now_ms() + relay.clock_offset.load(Ordering::Relaxed)).await {
                 Err(Error::Clock(relay_ms)) => {
@@ -2376,6 +2389,7 @@ async fn connected(
     daemon.relay.set(Status {
         connected: Some(host_id.clone()),
         checks,
+        turn,
         ..Status::default()
     });
     let linked = Instant::now();
@@ -2613,6 +2627,11 @@ async fn serve(
             () = daemon.relay.check_asked.notified() => {
                 sink.send(Message::text(r#"{"t":"check"}"#)).await.map_err(failed)?;
             }
+            () = daemon.relay.turn_asked.notified() => {
+                for request in daemon.relay.turn_requests() {
+                    sink.send(Message::text(request)).await.map_err(failed)?;
+                }
+            }
             () = daemon.relay.hooks_changed.notified() => {
                 sink.send(hooks().await).await.map_err(failed)?;
             }
@@ -2676,6 +2695,8 @@ async fn serve(
                         let open = message["t"] == "open";
                         if message["t"] == "check" {
                             daemon.relay.check_answered(message);
+                        } else if message["t"] == "turn" {
+                            daemon.relay.turn_answered(message);
                         } else if open && !serving(daemon).await {
                             debug!(stream = %message["stream"], "ignored a stream while remote is off");
                         } else if open {
@@ -2794,7 +2815,7 @@ async fn stream(
     let cut = CancellationToken::new();
     let joined = async {
         #[cfg(feature = "host-routing-proof")]
-        let socket = if message["proof"] == true {
+        let mut socket = if message["proof"] == true {
             let carrier = relay.proof.lock().await;
             carrier
                 .as_ref()
@@ -2805,8 +2826,7 @@ async fn stream(
             websocket(&relay.url, &path, &[]).await?
         };
         #[cfg(not(feature = "host-routing-proof"))]
-        let socket = websocket(&relay.url, &path, &[]).await?;
-        let mut socket = socket;
+        let mut socket = websocket(&relay.url, &path, &[]).await?;
         let mut keepalive = Keepalive::new(check);
         if spare.is_some() || (cfg!(feature = "host-routing-proof") && message["proof"] == true) {
             loop {
@@ -2846,6 +2866,7 @@ async fn stream(
         relay.listed().insert(
             from,
             Arc::new(RelayStream {
+                id: id.to_owned(),
                 stop: stop.clone(),
                 end: Arc::clone(&end),
                 mark: Mark::of(&message),
@@ -3405,6 +3426,7 @@ mod tests {
             .enumerate()
             .map(|(port, mark)| {
                 let stream = Arc::new(RelayStream {
+                    id: port.to_string(),
                     stop: CancellationToken::new(),
                     end: EndSlot::default(),
                     mark,

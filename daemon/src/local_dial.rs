@@ -13,7 +13,8 @@
 //! JSON, and `dial` then dials itself, as it does when nothing listens or the plxd's data folder
 //! isn't its own. Only after the hello does `dial` send its [`Request`], with the relay's token.
 //! plxd answers with an [`Answer`] line, then the messages, then a last line that starts with
-//! [`END`], which no JSON text does, holding how it ended ([`Ended`]). The socket's own check that
+//! [`END`], which no JSON text does, holding how it ended ([`Ended`]). Among the messages, a line
+//! that starts with [`MOVED`] says the session's packets now go another way (0118). The socket's own check that
 //! the other end is this user is unchanged ([`crate::server`]).
 //!
 //! The parts of a dial that are one per process in `plxd dial` (the relay's sign-in, how its
@@ -42,9 +43,11 @@ use tokio::io::{
     AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader,
     ReadBuf, ReadHalf, WriteHalf,
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
+use crate::direct::Carried;
 use crate::paths::DataDir;
 use crate::remote::{self, Input};
 use crate::server::{Daemon, remote::access};
@@ -54,6 +57,9 @@ pub(crate) const PREFACE: &[u8] = b"PLXD-DIAL/1\n";
 
 /// The first byte of plxd's last line on a dial's socket, which no JSON text starts with.
 const END: u8 = 0x01;
+
+/// The first byte of a line that holds how the session's messages go now, a [`Carried`].
+const MOVED: u8 = 0x02;
 
 /// The longest line either side sends: a message, with room for the request around it.
 const MAX_LINE: u64 = parallax_protocol::framing::MAX_FRAME_BYTES as u64 + 64 * 1024;
@@ -93,6 +99,9 @@ struct Request {
     /// Opt in from the calling process. An older dial never requests address exchange.
     #[serde(default)]
     direct: bool,
+    /// Whether `dial` reads [`MOVED`] lines. An older one would take them for messages.
+    #[serde(default)]
+    moves: bool,
     /// The relay's URL and the Clerk session `dial` got from the app, for `relay:` routes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<(String, String)>,
@@ -349,10 +358,13 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
 }
 
 /// The host's messages on their way to `dial`, a line at a time, with any line that starts with
-/// [`END`] dropped, so a message can't end `dial`'s output early or name its exit. JSON-RPC
-/// messages are one line and start with `{`, so a real one never is.
+/// [`END`] or [`MOVED`] dropped, so a message can't end `dial`'s output early, name its exit, or say
+/// how it came. JSON-RPC messages are one line and start with `{`, so a real one never is.
 struct Guarded<W> {
     inner: W,
+    /// How the session's messages go, told to `dial` ahead of the next message after a change. The
+    /// app's health check brings one within seconds.
+    carried: Option<watch::Receiver<Carried>>,
     /// What came since the last newline.
     line: Vec<u8>,
     /// Whole lines on their way to `inner`.
@@ -360,9 +372,10 @@ struct Guarded<W> {
 }
 
 impl<W: AsyncWrite + Unpin> Guarded<W> {
-    fn new(inner: W) -> Self {
+    fn new(inner: W, carried: Option<watch::Receiver<Carried>>) -> Self {
         Guarded {
             inner,
+            carried,
             line: Vec::new(),
             out: Vec::new(),
         }
@@ -394,9 +407,17 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for Guarded<W> {
         for &byte in buf {
             this.line.push(byte);
             if byte == b'\n' {
-                if this.line.first() == Some(&END) {
-                    debug!("dropped a host's message that would read as the end of a dial");
+                if matches!(this.line.first(), Some(&(END | MOVED))) {
+                    debug!("dropped a host's message that would read as plxd's own line");
                 } else {
+                    if let Some(carried) = &mut this.carried
+                        && carried.has_changed().unwrap_or(false)
+                    {
+                        let carried = serde_json::to_vec(&*carried.borrow_and_update());
+                        this.out.push(MOVED);
+                        this.out.extend(carried.unwrap_or_default());
+                        this.out.push(b'\n');
+                    }
                     this.out.extend_from_slice(&this.line);
                 }
                 this.line.clear();
@@ -554,8 +575,10 @@ where
     if write_line(&mut write, &connected).await.is_err() {
         return;
     }
-    let direct = dialed.direct.then_some(crate::direct::Role::Client);
-    let socket = crate::direct::adapt(dialed.socket, direct);
+    let (moves, carried) = watch::channel(Carried::default());
+    let role = dialed.direct.then_some(crate::direct::Role::Client(moves));
+    let socket = crate::direct::adapt(dialed.socket, role);
+    let output = Guarded::new(&mut write, request.moves.then_some(carried));
     let revoked = async {
         if let Some(revoked) = watching {
             revoked.await;
@@ -565,7 +588,7 @@ where
         biased;
         () = stop.cancelled() => Err(io::Error::other("this computer's plxd is stopping")),
         () = revoked, if dialed.direct => Err(io::Error::other("this computer no longer trusts the host")),
-        bridged = within(Some(Arc::clone(&scope)), remote::bridge(socket, input, Guarded::new(&mut write))) => bridged,
+        bridged = within(Some(Arc::clone(&scope)), remote::bridge(socket, input, output)) => bridged,
     };
     let ended = Ended {
         exit: i32::from(bridged.is_err()),
@@ -625,6 +648,7 @@ impl Dial<'_> {
             remote: self.remote.map(str::to_owned),
             in_order: self.in_order,
             direct: remote::direct_enabled(data_dir.root()),
+            moves: true,
             relay: std::env::var("PLXD_RELAY_TOKEN")
                 .ok()
                 .map(|token| (crate::relay::url(), token)),
@@ -809,6 +833,12 @@ async fn carry<R: AsyncRead + Unpin>(
                 }
                 return ended.exit;
             }
+            // The app reads this line for the route it shows (connection.ts).
+            Ok(_) if line.first() == Some(&MOVED) => {
+                if let Ok(carried) = serde_json::from_slice::<Carried>(line[1..].trim_ascii()) {
+                    report(&format!("carried over {carried}"));
+                }
+            }
             Ok(_) => {
                 if stdout.write_all(&line).await.is_err() || stdout.flush().await.is_err() {
                     return 1;
@@ -851,16 +881,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hosts_message_cant_end_the_dials_output() {
+    async fn a_hosts_message_cant_end_the_dials_output_or_say_how_it_came() {
+        use crate::direct::{Route, Why};
+
+        let (moves, carried) = watch::channel(Carried::default());
         let mut out = Vec::new();
-        let mut guarded = Guarded::new(&mut out);
+        let mut guarded = Guarded::new(&mut out, Some(carried));
         let forged = [&[END][..], br#"{"exit":6,"error":"forged"}"#].concat();
-        for message in [&br#"{"id":1}"#[..], &forged, br#"{"id":2}"#] {
+        let false_route = [&[MOVED][..], br#"{"route":"direct","why":null}"#].concat();
+        let udp = Carried {
+            route: Route::Udp,
+            why: Some(Why::NoAnswer),
+        };
+        for message in [&br#"{"id":1}"#[..], &forged, &false_route, br#"{"id":2}"#] {
             guarded.write_all(message).await.unwrap();
+            moves.send_replace(udp);
             guarded.write_all(b"\n").await.unwrap();
             guarded.flush().await.unwrap();
         }
-        assert_eq!(out, b"{\"id\":1}\n{\"id\":2}\n");
+        // plxd's own line comes before a message, never inside one.
+        let line = b"\x02{\"route\":\"udp\",\"why\":\"noAnswer\"}\n";
+        let expected = [&line[..], b"{\"id\":1}\n", line, b"{\"id\":2}\n"].concat();
+        assert_eq!(out, expected);
+        assert_eq!(udp.to_string(), "udp (noAnswer)");
     }
 
     /// A stand-in on `data_dir`'s socket that answers the preface with `hello`, and gives back

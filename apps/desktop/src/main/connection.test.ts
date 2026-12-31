@@ -136,6 +136,32 @@ test("takes no route from a line that only mentions one", () => {
   expect(heard).toEqual([]);
 });
 
+test("hears each way a session's messages go, once, and none from half a line", () => {
+  const heard: (string | undefined)[] = [];
+  const start = () =>
+    new Connection({
+      command: () => ["/bin/plxd", "dial"],
+      clientVersion: "0.0.1",
+      onState: () => {},
+      onCarried: (carried) => heard.push(carried),
+      spawn: () => {
+        children.push(new FakeChild());
+        return child() as unknown as ChildProcessWithoutNullStreams;
+      },
+    }).start();
+  start();
+  const say = (text: string) => child().stderr.emit("data", Buffer.from(text));
+  say("plxd dial: connected over relay:abc\n");
+  say("plxd dial: carried over u");
+  expect(heard).toEqual([]);
+  say("dp\n");
+  // It says the same way again once it knows why there's no direct one.
+  say("plxd dial: carried over udp (sameNetwork)\n");
+  say("plxd dial: carried over relay (sameNetwork)\nplxd dial: carried over direct\n");
+  say("plxd dial: carried over relay\n");
+  expect(heard).toEqual(["udp", "direct", undefined]);
+});
+
 test.each([false, true])(
   "replaces the old daemon before publishing its handshake (incompatible: %s)",
   async (mismatch) => {

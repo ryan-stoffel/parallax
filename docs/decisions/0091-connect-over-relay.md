@@ -412,6 +412,8 @@ Amended 2026-12-24 (PLX-1785). **Approved computers can switch a relayed Connect
 - On QUIC failure or a window that stays full for 500 ms, each side stops direct delivery. Without waiting for the peer, it sends `Return { confirmed, sent }` on the pinned WebSocket, then all unacknowledged text in order and the latest unanswered flow-control ping. The receiver discards undelivered read-ahead data and checks `confirmed ≤ delivered ≤ sent` and `sent − confirmed ≤ 256`. It skips the first `delivered − confirmed` replayed texts. This prevents duplicate delivery when an acknowledgement was lost and lets both writers recover even when both applications are waiting to send.
 - Either computer can disable negotiation with `disable-direct` in its data folder or `PLXD_DISABLE_DIRECT` in the daemon's environment. This takes effect on a new connection. Keep the existing LAN and Tailscale choices. Do not disclose peer addresses in diagnostic logs.
 
+Amended 2026-12-30 (PLX-1994). **Where no direct path works, the session can run over Cloudflare's TURN server by UDP** ([0118](0118-udp-relay-route.md)). That record also replaces how the direct path above is checked, how often messages are acknowledged, when waiting ones move to the WebSocket, and how soon a session tries UDP again.
+
 Amended 2026-12-24 (PLX-1793). **A hotspot can initiate direct Connect from a lower port.**
 
 Five STUN checks on a MacBook using a cellular hotspot returned a public IPv4 address with a mapped port below 10240. The old filter would reject all five before either computer could try the path. Both computers still require public unicast IPv4 and reject ports below 1024.

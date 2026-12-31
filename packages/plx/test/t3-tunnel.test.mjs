@@ -4,12 +4,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, get } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { listenersUnder, loopbackListeners, tunnelHost } from "../../../scripts/bench/t3-tunnel.mjs";
+import { listenersUnder, loopbackListeners, pin, tunnelHost } from "../../../scripts/bench/t3-tunnel.mjs";
 
 const CATCH_ALL = { hostname: "", service: "http_status:503" };
 
@@ -74,6 +74,21 @@ test("names the furthest step on timeout, never the hostname", lsof, async (t) =
     },
   );
   await assert.rejects(tunnelHost(40_003, "unused", { limit: 1500, listeners: own }), /no relay client had a hostname for this server's port/);
+});
+
+test("a pinned name is reached at its address, with the name in the Host header", async (t) => {
+  /** @type {(string | undefined)[]} */
+  const named = [];
+  const server = createServer((req, res) => (named.push(req.headers.host), res.end("ok")));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  t.after(() => server.close());
+  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  // No DNS server has this name.
+  pin("tunnel.invalid", ["127.0.0.1"]);
+  assert.equal(await (await fetch(`http://tunnel.invalid:${port}/`)).text(), "ok");
+  assert.equal(await new Promise((resolve) => get(`http://tunnel.invalid:${port}/`, { agent: false }, ({ statusCode }) => resolve(statusCode))), 200);
+  assert.deepEqual(named, [`tunnel.invalid:${port}`, `tunnel.invalid:${port}`]);
+  await assert.rejects(fetch(`http://other.invalid:${port}/`));
 });
 
 test("looks only at listeners of processes started from T3CODE_HOME", lsof, async (t) => {

@@ -136,6 +136,12 @@ impl RelayDay {
         spent.1 += (bytes + 128).next_multiple_of(RELAY_FRAME);
         spent.1 <= RELAY_DAILY
     }
+
+    /// How many of the relay's smallest frames the day's messages came to.
+    #[cfg(test)]
+    pub(crate) fn frames(&self) -> usize {
+        lock(&self.0).1 / RELAY_FRAME
+    }
 }
 
 fn today() -> u64 {
@@ -169,7 +175,8 @@ pub(crate) struct Streams {
     open: Mutex<HashMap<u32, Arc<Stream>>>,
     /// What the day has used, on a connection through the relay.
     relay: Option<Arc<RelayDay>>,
-    /// Whether that connection is on a direct path now, whose traffic the relay doesn't carry.
+    /// Whether that connection is on a direct path now, whose traffic Connect doesn't carry. It
+    /// does carry the UDP relay's (0118).
     direct: Arc<AtomicBool>,
 }
 
@@ -621,7 +628,7 @@ mod tests {
         let daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
         let day = Arc::new(RelayDay::default());
         let direct = Arc::<AtomicBool>::default();
-        let used = || lock(&day.0).1 / RELAY_FRAME;
+        let used = || day.frames();
         let (replies, mut told) = mpsc::channel(32);
         let context = Context {
             daemon: Arc::clone(&daemon),

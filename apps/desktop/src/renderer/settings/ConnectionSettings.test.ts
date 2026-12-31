@@ -49,6 +49,12 @@ test("a computer's card says how it's connected, and under that the one thing wr
   expect(computerStatus({ kind: "account", state: up, route: "relay:abc" }).text).toBe(
     "Connected · Over Parallax Connect",
   );
+  // Its messages left the relay for a faster way (0118).
+  const faster = { kind: "account", state: up, route: "relay:abc" } as const;
+  expect(computerStatus({ ...faster, carried: "udp" }).text).toBe(
+    "Connected · Fast route through Parallax Connect",
+  );
+  expect(computerStatus({ ...faster, carried: "direct" }).text).toBe("Connected · Direct");
   expect(computerStatus({ kind: "lan", state: up }).text).toBe("Connected");
   expect(computerStatus({ kind: "lan", state: up, route: "192.168.1.20:7341" }).text).toBe(
     "Connected · Same network",

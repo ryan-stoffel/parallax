@@ -13,7 +13,10 @@
 //
 // Other options: [--parallax-tag <exact-release-tag>] [--gap-ms 2200] [--plxd <path>] [--parallax-only] [--client-daemon]
 // --plxd times a plxd built here instead of a release's. --parallax-only skips T3, for comparing
-// two Parallax builds on one network.
+// two Parallax builds on one network. --serve <file> times nothing: it keeps T3 linked for up to an
+// hour, or until Ctrl+C, and writes how to reach it to <file>, mode 0600 and deleted at the end, for
+// relay-probe.mjs --routes --t3 <file> (PLX-1994). Once the sign-in is approved it stays signed in
+// even when something fails, so a second try needs no second approval.
 // Sampling gap defaults to 2200 ms on both sides to respect the relay's 30 opens/minute, and can't
 // go under 2000 ms. Other options: [--connects 30] [--trips 50] [--version latest]. For the tail,
 // `--connects 60 --trips 200` keeps the same rate and took 7 minutes on the Parallax side on staging.
@@ -47,16 +50,16 @@
 // A failure or crash at any point still signs out, stops T3, and removes the temporary home.
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import http from "node:http";
-import https from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { count, summary } from "./timing-summary.mjs";
+import { replacePrivately } from "./private-file.mjs";
+import { openSocket, probe, ticket } from "./t3-socket.mjs";
 import { tunnelHost } from "./t3-tunnel.mjs";
+import { count, summary } from "./timing-summary.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -71,6 +74,7 @@ const { values: options } = parseArgs({
     version: { type: "string", default: "latest" },
     out: { type: "string" },
     "token-file": { type: "string" },
+    serve: { type: "string" },
   },
 });
 
@@ -120,6 +124,8 @@ const env = {
   NO_COLOR: "1",
 };
 
+/** How long `--serve` keeps T3 linked, which is how long its session token lasts. */
+const HOLD_MS = 60 * 60_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const secrets = new Set();
 function clean(text) {
@@ -177,78 +183,56 @@ async function connectVerdict() {
   }
 }
 
-/** Posts for a ticket on a new connection, with no keep-alive to reuse. */
-function ticket(base, token) {
-  const url = new URL("/api/auth/websocket-ticket/rpc", base);
-  const headers = { authorization: `Bearer ${token}`, "content-length": 0 };
-  return new Promise((resolve, reject) => {
-    const sent = https.request(url, { method: "POST", agent: false, headers }, (response) => {
-      let body = "";
-      response.on("data", (chunk) => (body += chunk));
-      response.on("end", () => {
-        if (response.statusCode !== 200) return reject(new Error(`the ticket answered ${response.statusCode}`));
-        // JSON.parse's error quotes the text it read, which could be part of a ticket.
-        try {
-          resolve(JSON.parse(body).ticket);
-        } catch {
-          reject(new Error("the ticket's answer wasn't JSON"));
-        }
-      });
-    });
-    sent.on("error", reject);
-    sent.end();
-  });
+/** Starts `t3 serve` in the empty folder `work` and waits until it answers. Its output holds a pairing token, so it goes nowhere. */
+async function serve(work, port) {
+  server = spawn(t3, ["serve", "--port", String(port), "--no-browser", work], { env, stdio: "ignore" });
+  const ready = () => fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`).then(({ ok }) => ok, () => false);
+  for (const deadline = Date.now() + 60_000; !(await ready()); await sleep(250)) {
+    if (Date.now() > deadline) throw new Error("T3 didn't start in 60 s");
+  }
 }
 
-/** One socket, routing each RPC answer and chunk to its request. */
-function open(base, wsTicket) {
-  const url = new URL("/ws", base);
-  url.protocol = "wss:";
-  url.searchParams.set("wsTicket", wsTicket);
-  url.searchParams.set("orchestrationProtocol", "2");
-  url.searchParams.set("clientSurface", "web");
-  const socket = new WebSocket(url);
-  const waiting = new Map();
-  let nextId = 1;
-  socket.addEventListener("message", ({ data }) => {
-    try {
-      for (const message of [JSON.parse(data)].flat()) {
-        if (message._tag === "Ping") socket.send(JSON.stringify({ _tag: "Pong" }));
-        const answer = waiting.get(message.requestId);
-        if (!answer) continue;
-        if (message._tag === "Chunk") socket.send(JSON.stringify({ _tag: "Ack", requestId: message.requestId }));
-        answer(message);
-      }
-    } catch {
-      // A frame this can't read fails whatever is waiting, with nothing from the frame in the error.
-      for (const answer of waiting.values()) answer({ _tag: "Exit" });
-      socket.close();
-    }
-  });
-  const call = (tag, onMessage) => {
-    const id = String(nextId++);
-    waiting.set(id, onMessage);
-    socket.send(JSON.stringify({ _tag: "Request", id, tag, payload: {}, headers: [] }));
-  };
-  const opened = new Promise((resolve, reject) => {
-    socket.addEventListener("open", resolve, { once: true });
-    socket.addEventListener("error", () => reject(new Error("the socket failed")), { once: true });
-  });
-  return { socket, call, opened };
+async function stopServer() {
+  if (server?.exitCode !== null) return;
+  const stopped = new Promise((resolve) => server.once("exit", resolve));
+  server.kill("SIGTERM");
+  await within(15_000, "stopping T3", stopped).catch(() => server.kill("SIGKILL"));
 }
 
-const probe = (session) =>
-  new Promise((resolve, reject) =>
-    session.call("server.probe", ({ _tag, exit }) => {
+/** A session token for the running server. */
+async function sessionToken() {
+  const issued = await quiet(t3, ["auth", "session", "issue", "--token-only", "--ttl", "1h", "--label", "t3-compare"]);
+  const token = issued.split("\n").find((line) => line.trim() && !line.includes(" ")).trim();
+  secrets.add(token);
+  return token;
+}
+
+/**
+ * Does all it can before the sign-in, whose code lasts about 10 minutes: starts T3 on this computer
+ * alone, has it install its tunnel client, which `connect link` would ask about on a terminal, and
+ * makes one call.
+ */
+async function prepare(work, port) {
+  await serve(work, port);
+  const base = `http://127.0.0.1:${port}`;
+  const local = openSocket(base, await within(30_000, "the ticket", ticket(base, await sessionToken())));
+  await within(30_000, "the socket", local.opened);
+  const installed = new Promise((resolve, reject) =>
+    local.call("cloud.installRelayClient", ({ _tag, exit }) => {
       if (_tag !== "Exit") return;
       if (exit?._tag === "Success") resolve();
-      else reject(new Error("server.probe failed"));
+      else reject(new Error("T3 couldn't install its tunnel client"));
     }),
   );
+  await within(300_000, "installing T3's tunnel client", installed);
+  await within(15_000, "a round trip", probe(local));
+  local.socket.close();
+  await stopServer();
+}
 
 async function connectOnce(base, token) {
   const start = performance.now();
-  const session = open(base, await within(30_000, "the ticket", ticket(base, token)));
+  const session = openSocket(base, await within(30_000, "the ticket", ticket(base, token)));
   await within(30_000, "the socket", session.opened);
   const connectMs = performance.now() - start;
   const firstEvent = new Promise((resolve, reject) =>
@@ -295,6 +279,7 @@ async function measure(base, token) {
 let server;
 let t3;
 let linked = false;
+let approved = false;
 let cleaning;
 /** Unlinks while the server still runs, so its tunnel stops, then stops the server and removes what this made. Runs once. */
 function cleanUp() {
@@ -312,11 +297,8 @@ async function unlinkAndStop() {
         : "T3 Connect: signed out here, but the relay didn't confirm the unlink. Deregister this computer on T3's account page, under T3 Connect.",
     );
   }
-  if (server?.exitCode === null) {
-    const stopped = new Promise((resolve) => server.once("exit", resolve));
-    server.kill("SIGTERM");
-    await within(15_000, "stopping T3", stopped).catch(() => server.kill("SIGKILL"));
-  }
+  await stopServer();
+  if (options.serve) rmSync(options.serve, { force: true });
   rmSync(scratch, { recursive: true, force: true });
 }
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -342,22 +324,31 @@ if (options["parallax-only"]) {
   await attached("npx", ["--yes", `t3@${options.version}`, "--version"], { ...env, PATH: `${env.PATH}:${process.env.PATH}` });
   const version = readdirSync(join(home, "runtime", "versions")).filter((name) => !name.includes(".staging")).at(-1);
   t3 = join(home, "runtime", "versions", version, "t3");
-  linked = true;
-  await attached(t3, ["connect", "link", "--headless"]);
-
   const work = join(scratch, "work");
   mkdirSync(work);
-  // Its output holds a pairing token, so it goes nowhere.
   const port = await freePort();
-  server = spawn(t3, ["serve", "--port", String(port), "--no-browser", work], { env, stdio: "ignore" });
+  await prepare(work, port);
+  linked = true;
+  await attached(t3, ["connect", "link", "--headless"]);
+  approved = true;
+
+  await serve(work, port);
+  if (options.serve) {
+    const token = await within(60_000, "T3's session token", sessionToken());
+    replacePrivately(options.serve, JSON.stringify({ version, home, port, token }));
+    console.log(`T3 ${version} is linked for up to an hour. Ctrl+C unlinks it.`);
+    const stopped = new Promise((_, reject) => server.once("exit", () => cleaning || reject(new Error("T3 stopped"))));
+    await Promise.race([sleep(HOLD_MS), stopped]);
+    await cleanUp();
+    process.exit(0);
+  }
+
   console.log("Waiting for T3's tunnel...");
   const host = await tunnelHost(port, home).catch(async (error) => {
     throw new Error(`${error.message}. ${await connectVerdict()}`);
   });
   const base = `https://${host}`;
-  const issued = await quiet(t3, ["auth", "session", "issue", "--token-only", "--ttl", "1h", "--label", "t3-compare"]);
-  const token = issued.split("\n").find((line) => line.trim() && !line.includes(" ")).trim();
-  secrets.add(token);
+  const token = await sessionToken();
 
   console.log(`Timing T3 ${version} through its tunnel: ${options.connects} connects, ${options.trips} round trips...`);
   const results = {
@@ -381,9 +372,15 @@ if (options["parallax-only"]) {
 } catch (error) {
   failed = true;
   console.error(clean(error?.message ?? error));
+  if (options.serve && approved) {
+    console.error(`T3 stays signed in for 30 minutes, in ${home}. Ctrl+C unlinks it.`);
+    await sleep(30 * 60_000);
+  }
 } finally {
   await cleanUp();
 }
+// It got here only by failing.
+if (options.serve) process.exit(1);
 
 console.log("\nParallax relay:");
 if (!probeEnv.PROBE_CLERK_REFRESH_TOKEN && !process.env.PROBE_CLERK_REFRESH_TOKEN) {

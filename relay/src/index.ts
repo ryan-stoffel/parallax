@@ -109,6 +109,15 @@ export interface Env {
   /** The JSON key of a Google service account that may send through FCM in the Firebase project
    *  `dev.parallax.mobile` is in, as a secret. Unset, Android pushes only log. */
   FCM_SERVICE_ACCOUNT?: string;
+  /** The id and API token of a Cloudflare Realtime TURN key (0118), as secrets. Without both, plxd
+   *  is told there's no UDP relay, and sessions with no direct path stay on their WebSocket. */
+  TURN_KEY_ID?: string;
+  TURN_KEY_API_TOKEN?: string;
+  /** The Clerk user ids whose computers get TURN credentials, separated by commas, as a secret.
+   *  Missing or empty, nobody's do. */
+  TURN_USERS?: string;
+  /** Where credentials come from, in place of Cloudflare's API. Tests and local runs. */
+  TURN_API?: string;
 }
 
 /** A host's id: its key's JWK thumbprint, 32 bytes in base64url. */
