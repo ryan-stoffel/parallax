@@ -582,7 +582,7 @@ export function useJoinedNotices() {
           notify({
             tone: "success",
             title: t("Removed {{name}} here", { name }),
-            body: t("{{computers}} will remove it too once online.", {
+            body: t("Not confirmed yet by {{computers}}, so it may still have access there.", {
               computers: list(result.unheard),
             }),
           });

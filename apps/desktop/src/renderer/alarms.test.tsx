@@ -328,7 +328,9 @@ test("a device that joined by itself is told of until the user closes it or remo
   await act(async () => tell([pad]));
   read();
   await press("Remove");
-  expect(text()).toContain("Removed iPad heremini and studio will remove it too once online.");
+  expect(text()).toContain(
+    "Removed iPad hereNot confirmed yet by mini and studio, so it may still have access there.",
+  );
   await act(async () => vi.advanceTimersByTime(NOTICE_MS));
   expect(text()).not.toContain("iPad");
   vi.useRealTimers();

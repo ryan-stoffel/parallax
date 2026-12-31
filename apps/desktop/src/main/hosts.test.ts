@@ -4012,6 +4012,25 @@ test("a computer that didn't say it heard of a removal is named after Remove, an
   }
 });
 
+test("a computer that doesn't say who it lets in isn't counted as having confirmed a removal (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const device = joinedAt("L", "A phone", undefined, 1);
+    const own: object = { ...open, joinedClients: [device] };
+    const { second, connect, call } = await hearingOfJoined(own, { studio: open, buildBox: open });
+    await connect();
+    const read = fake.answers.get("access/get") as (params: object, c: unknown) => unknown;
+    fake.answers.set("access/get", (params: { after?: number }, c: unknown) =>
+      c === second ? { error: { code: -32000, message: "It can't read them." } } : read(params, c),
+    );
+    expect(await call("removeJoined", device.thumbprint)).toEqual({ unheard: ["build-box"] });
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("a removed computer is told of until each that let it in heard of that, or it's set up again (0116)", async () => {
   vi.useFakeTimers();
   fake.answers.clear();
