@@ -17,7 +17,7 @@ import { logError, logEvent, logged, scrub, short } from "./log";
 import { turnMeter } from "./meter";
 import { MAX_SEALED, type Notification } from "./push";
 import { JOIN_TIMEOUT, streamObject } from "./stream";
-import { type TurnCredential, turnOn } from "./turn";
+import { type TurnCredential, turnReady } from "./turn";
 
 /** The user a host is registered to, and its key. */
 type Owner = { user: string; hostId: string; jwk: HostJwk; name: string };
@@ -1075,8 +1075,8 @@ export class HostRelay extends DurableObject<Env> {
       since_last_ms: last ? now - last : null,
     });
     // `check` says this relay answers plxd's connection check, which an older one ignores, and
-    // `turn` that it hands out TURN credentials to this account.
-    server!.send(JSON.stringify({ t: "ready", check: true, ...(turnOn(this.env, owner.user) ? { turn: true } : {}) }));
+    // `turn` that it hands out TURN credentials.
+    server!.send(JSON.stringify({ t: "ready", check: true, ...(turnReady(this.env) ? { turn: true } : {}) }));
     for (const { id, mark } of again)
       this.ctx.waitUntil(
         logged(
@@ -1250,7 +1250,7 @@ export class HostRelay extends DurableObject<Env> {
       return { error };
     };
     const owner = await this.owner();
-    if (!owner || !turnOn(this.env, owner.user)) return { error: "unavailable" };
+    if (!owner || !turnReady(this.env)) return { error: "unavailable" };
     const streams = await this.streams();
     const open = Object.hasOwn(streams, stream) ? streams[stream] : undefined;
     if (!open || open.pending || open.mark) return refused("not_found");

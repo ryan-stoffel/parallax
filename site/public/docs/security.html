@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.ZOZLW7UO.js"></script>
+    <script type="module" src="/assets/docs.KWEXBKRZ.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -123,7 +123,7 @@
 <h2 id="end-to-end-encryption"><a class="self" href="#end-to-end-encryption">End-to-end encryption</a></h2>
 <p>Each computer makes its own key the first time it needs one. A device that connects accepts only that key, so nobody in between can pose as your computer. The encrypted connection runs from the device to the computer. The relay passes it on without being able to open it.</p>
 <p>The key reaches a new device through the <a href="/docs/computers/devices#approve-a-device">approval</a>: the digits you compare, or the setup code you type, prove that both ends are talking to each other.</p>
-<p><a href="/docs/computers/routes#direct-connections-over-the-internet">Direct connections</a> use the same encryption. To set one up, two of your computers each ask <code>stun.cloudflare.com</code> for their public address, and tell each other the answer. So Cloudflare, and the other computer, see those addresses. For a few accounts so far, computers with <a href="/docs/computers/routes#when-theres-no-direct-path">no direct path</a> send their data through another Cloudflare server, <code>turn.cloudflare.com</code>, encrypted in the same way.</p>
+<p><a href="/docs/computers/routes#direct-connections-over-the-internet">Direct connections</a> use the same encryption. To set one up, two of your computers each ask <code>stun.cloudflare.com</code> for their public address, and tell each other the answer. So Cloudflare, and the other computer, see those addresses. Computers with <a href="/docs/computers/routes#when-theres-no-direct-path">no direct path</a> send their data through another Cloudflare server, <code>turn.cloudflare.com</code>, encrypted in the same way.</p>
           </div>
           <p class="edit"><a href="https://github.com/ryan-stoffel/parallax/edit/develop/site/docs/security/index.md"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Edit this page on GitHub</a></p>
         </article>

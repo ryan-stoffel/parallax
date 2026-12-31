@@ -66,7 +66,7 @@ To set it up, each computer asks `stun.cloudflare.com` for its own public addres
 
 ### When there's no direct path
 
-This is on for a few accounts so far. When their computers can't connect directly, the data goes through Cloudflare's servers in a faster way than through the relay. The app shows **Fast route through Parallax Connect**. The same rules as above apply, and both computers need a Parallax version that has it.
+When two computers can't connect directly, their data goes through Cloudflare's servers in a faster way than through the relay. Every account has this, with nothing to turn on, inside [its limits](/docs/computers/limits#traffic). The app shows **Fast route through Parallax Connect**. The same rules as above apply, and both computers need a Parallax version that has it.
 
 The data stays encrypted between the two computers. [What the relay sees](/docs/security/relay#direct-connections-between-computers) says what Cloudflare can see.
 

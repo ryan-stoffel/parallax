@@ -45,8 +45,8 @@
 // --routes times today's relay, the UDP relay (0118) and plain STUN, which is the network's floor,
 // in turn in one window (routes.mjs, PLX-1994): 300 calls each, over six connections, with each
 // one's first call discarded. Both ends run here, through a client plxd, as the app dials. It needs
-// a network whose router doesn't connect the two directly, a relay that gives the test account TURN
-// credentials, and a plxd with that route:
+// a network whose router doesn't connect the two directly, a relay that gives out TURN credentials,
+// and a plxd with that route:
 //
 //     PROBE_ROTATED_FILE=<token file> PROBE_CLERK_REFRESH_TOKEN="$(cat <token file>)" \
 //       PROBE_CLERK_USER_ID=<id> node scripts/bench/relay-probe.mjs --routes --plxd <path> \
@@ -582,7 +582,7 @@ async function openers(dial, token, onLost, t3) {
         // plxd names the new route ahead of the next message, so this keeps asking.
         for (const deadline = Date.now() + MOVE_MS; carried.at(-1) !== "udp"; await sleep(250)) {
           if (carried.at(-1) === "direct") throw new Error("the two ends reached each other directly, so the UDP relay can't be timed here");
-          if (Date.now() > deadline) throw new Error(`the session didn't move to the UDP relay in ${MOVE_MS / 1000} s. Does ${relay} give this account TURN credentials?`);
+          if (Date.now() > deadline) throw new Error(`the session didn't move to the UDP relay in ${MOVE_MS / 1000} s. Does ${relay} give out TURN credentials?`);
           await within(15_000, "a round trip", app.call("host/health"));
         }
       } catch (error) {
@@ -684,8 +684,8 @@ async function checkSignedIn(release, signal) {
     writeFileSync(join(fakes, "tailscale"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const env = {
       ...process.env, ...plxdTrusts(clerk), HOME: scratch, PATH: `${fakes}:${process.env.PATH}`,
-      ...(sixSockets && { PLXD_DISABLE_DIRECT: "1" }),
-      ...(options.routes && { PLXD_DISABLE_DIRECT: undefined }),
+      // Only --routes takes a session off the relay's WebSocket, which every other run times.
+      PLXD_DISABLE_DIRECT: options.routes ? undefined : "1",
       PLXD_RELAY_URL: relay, PLXD_RELAY_TOKEN: undefined, PLXD_REMOTE_ADDRESS: "127.0.0.1", PLXD_EXIT_WITH: String(process.pid),
     };
 

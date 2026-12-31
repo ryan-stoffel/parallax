@@ -152,9 +152,9 @@
         if the direct connection fails. Your content stays encrypted end to end on either path.
       </p>
       <p>
-        For a few accounts so far, computers that can't connect directly send their data through another Cloudflare
-        server (<code>turn.cloudflare.com</code>) instead of the relay. Cloudflare sees both computers' public IP
-        addresses, when data passes, and how much. It can't read the data. The relay asks Cloudflare for a password
+        Computers that can't connect directly send their data through another Cloudflare server
+        (<code>turn.cloudflare.com</code>) instead of the relay, for every account and within limits. Cloudflare sees
+        both computers' public IP addresses, when data passes, and how much. It can't read the data. The relay asks Cloudflare for a password
         for each such connection, which works for 15 minutes, and gives Cloudflare an id for your account that doesn't
         contain your name, email address, or Clerk id. Cloudflare counts how much data passes under that id, and the
         relay reads that count to cap cost.

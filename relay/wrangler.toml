@@ -37,7 +37,7 @@ enabled = false
 [observability.logs]
 enabled = false
 
-# Every minute, for the count that stops the UDP relay before it costs anything (0118, PLX-2008).
+# Every minute, for the count that stops the UDP relay at its limits (0118, PLX-2008).
 # It does nothing without that relay's secrets. Every environment inherits it.
 [triggers]
 crons = ["* * * * *"]
