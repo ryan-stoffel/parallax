@@ -21,7 +21,7 @@ import * as Haptics from "expo-haptics";
 import i18next, { t } from "i18next";
 import { ChevronLeft, Info, X } from "lucide-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
-import { AppState, Linking, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
+import { AppState, Linking, StatusBar, StyleSheet, useColorScheme, useWindowDimensions } from "react-native";
 import { Drawer, useDrawerProgress } from "react-native-drawer-layout";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";

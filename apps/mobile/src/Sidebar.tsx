@@ -18,7 +18,6 @@ import {
   ChevronDown,
   Folder,
   FolderGit2,
-  ListFilter,
   Pencil,
   Pin,
   PinOff,
@@ -738,7 +737,7 @@ export function ThreadList() {
         </View>
       </View>
       {all.length > 0 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chips}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={styles.chips}>
           {many && chip("computer", !!hostId)}
           {(repos.size > 0 || !!repoId) && chip("repo", !!repoId)}
           {chip("group", false)}
