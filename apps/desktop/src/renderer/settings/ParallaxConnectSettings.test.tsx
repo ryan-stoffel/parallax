@@ -128,9 +128,11 @@ test("the switch turns Parallax Connect on in place, and the row says both direc
   expect(document.body.textContent).toContain(
     "Off. Your other devices can't reach it from other networks.",
   );
+  // Network access is off too, so plxd listens on no network, and nothing is promised there.
   expect(document.body.textContent).toContain(
-    "Ones already signed in still can on the same network.",
+    "Your other computers and your phone can't reach MacBook until it's on.",
   );
+  expect(document.body.textContent).not.toContain("still can on the same network");
   expect(document.body.textContent).toContain("Parallax Connect is off on MacBook");
   await click("Turn on");
   for (let i = 0; i < 3; i++) await act(async () => {});
@@ -145,11 +147,13 @@ const connectedText = "Connected. Your other devices can reach it.";
 
 test("a link kept only for notifications and webhooks can be turned off without turning Connect on", async () => {
   await showPage();
-  expect(document.body.textContent).toContain("Notifications · Webhooks");
+  // It names only what's on: webhooks are off here.
+  expect(document.body.textContent).toContain("NotificationsOnTurn off");
+  expect(document.body.textContent).not.toContain("Webhooks");
   await click("Turn off");
   expect(writes()).toEqual([["local", "host/settings/set", { relay: false }]]);
   expect(register).not.toHaveBeenCalled();
-  expect(document.body.textContent).not.toContain("Notifications · Webhooks");
+  expect(document.body.textContent).not.toContain("NotificationsOn");
 });
 
 test("a failed registration on Turn on says why and changes nothing", async () => {
@@ -281,7 +285,7 @@ test("Require approval says how many computers have it on and sets them all at o
   expect(approval).toEqual({ local: false, "account:studio": false });
   expect(approve().getAttribute("aria-checked")).toBe("false");
   expect(document.body.textContent).toContain(
-    "A device signed in to your account connects by itself.",
+    "A device signed in to your account can connect without asking, with full access.",
   );
   expect(document.body.textContent).not.toContain("Show setup code");
   request.mockImplementation(usual);
@@ -344,7 +348,7 @@ test("Require approval goes by plxd's own sign-in, which hears of the app's a li
     plxdSignedIn = false;
     await pass(2000);
     expect(toggle()).toBeNull();
-    expect(document.body.textContent).not.toContain("connects by itself");
+    expect(document.body.textContent).not.toContain("can connect without asking");
     await signIn();
     await pass(4000);
     expect(toggle()).toBeNull();

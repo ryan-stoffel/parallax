@@ -112,7 +112,7 @@ async function openAndWatch(page: Page) {
   await page.evaluate(`(() => {
     const seen = new Set();
     globalThis.seen = seen;
-    const words = ["Updating…", "plxd is restarting for an update…", "Reconnecting", "Disconnected", "Connecting", "Lost connection", "Reconnected"];
+    const words = ["Updating…", "Parallax is restarting for an update…", "Reconnecting", "Disconnected", "Connecting", "Lost connection", "Reconnected"];
     const look = () => {
       const text = document.body.innerText;
       for (const word of words) if (text.includes(word)) seen.add(word);
@@ -142,7 +142,7 @@ test("a real update restart shows Updating, raises no notice, and comes back on 
 
   const told = updateFromAnotherClient(program, dataDir);
   const status = page.getByRole("status").filter({ hasText: "Updating…" });
-  await expect(status).toContainText("plxd is restarting for an update…", { timeout: 30_000 });
+  await expect(status).toContainText("Parallax is restarting for an update…", { timeout: 30_000 });
   // Only the display changed: the real state says it's down, and why.
   expect((await connection(page)).status).not.toBe("connected");
   expect((await connection(page)).updating).toBe(true);
@@ -151,7 +151,7 @@ test("a real update restart shows Updating, raises no notice, and comes back on 
   await expect(status).toHaveCount(0);
   expect(servePids(dataDir).at(-1)).not.toBe(firstServe);
   expect(await seen(page)).toEqual(
-    expect.arrayContaining(["Updating…", "plxd is restarting for an update…"]),
+    expect.arrayContaining(["Updating…", "Parallax is restarting for an update…"]),
   );
   for (const word of ["Reconnecting", "Disconnected", "Connecting", "Lost connection"])
     expect(await seen(page)).not.toContain(word);

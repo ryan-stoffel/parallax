@@ -43,6 +43,17 @@ test("a cause hides what it explains, and the Local Network block is listed besi
   expect(fixes({ linked: false })).toEqual([]);
 });
 
+test("Connect off promises the same network only while Network access is on", () => {
+  const body = (remote: boolean) => hereTroubles({ ...well, connect: false, remote })[0];
+  expect(body(true)!.body).toContain("Ones already signed in still can on the same network.");
+  expect(body(true)!.closed).toBeUndefined();
+  // Off, plxd listens on no network, so nothing reaches this computer at all.
+  expect(body(false)!.body).toBe(
+    "Your other computers and your phone can't reach macbook until it's on.",
+  );
+  expect(body(false)!.closed).toBe(true);
+});
+
 test("the sign-in line says Allow twice only for a new sign-in", () => {
   const [signedOut] = hereTroubles({ ...well, profile: null });
   expect(signedOut!.body).toContain("Allow twice");

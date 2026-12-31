@@ -77,7 +77,7 @@ Each `plx connect status` that gets as far as the stream spends one of this comp
 | `relay.on` | boolean | The `relay` setting. |
 | `relay.connected` | boolean | Whether plxd is connected to the relay. |
 | `relay.problem` | string or null | Why it isn't connected, for people. |
-| `remote.on` | boolean | The `remote` setting, which the app calls Pair computers on this network. |
+| `remote.on` | boolean | The `remote` setting, which the app calls Network access. |
 | `remote.listening` | boolean | Whether plxd's remote listener is bound. |
 | `remote.problem` | string or null | Why it isn't listening, for people. |
 | `routes` | string array | Where clients can reach this computer, best first. Empty unless it's listening. |

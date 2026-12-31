@@ -1721,6 +1721,9 @@ async function startServiceNow(): Promise<string | undefined> {
   const started = await serviceNow({
     busy: () => serviceState === "busy",
     keep: () => {
+      // A check just installed it, and plxd isn't back yet: another run now would read that as a
+      // failure.
+      if (serviceState === "installed") return Promise.resolve();
       serviceRetryAt = 0;
       if (serviceState === "done") serviceState = "check";
       return keepServing(true);
@@ -1875,7 +1878,7 @@ async function keepServing(now = false): Promise<void> {
       (await serviceRuns(status, copy.plxd, (file) => readFile(file, "utf8")));
     const health = await connections.get("local")?.request("host/health", {});
     const agents = health && "result" in health ? health.result.runningAgents : undefined;
-    const step = serviceStep(status, runsCopy, now ? 0 : agents, installed);
+    const step = serviceStep(status, runsCopy, agents, installed, now);
     underService = step === "done";
     if (step === "failed")
       throw new Error(`it still isn't running ${copy.plxd} ${copy.version}:\n${status}`);

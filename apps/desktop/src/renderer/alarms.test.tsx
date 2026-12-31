@@ -119,7 +119,7 @@ test("a restart for an update raises no notice unless it isn't back in time", as
     devices([{ id: mini, name: "mac-mini", enabled: true, offline: true } as DeviceHost]),
   );
   expect(document.body.textContent).toContain(
-    "mac-mini may be asleep or offline, or Parallax Connect is off there.",
+    "mac-mini may be asleep, offline or signed out, or Parallax Connect is off there. It reconnects once that's fixed.",
   );
   expect(document.body.textContent).not.toContain("Reconnecting…");
 });

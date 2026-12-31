@@ -212,6 +212,9 @@ test("keepServing's next step: done once the service runs the copy, installing o
   expect(serviceStep(status(true, true, false), true, 0, false)).toBe("install");
   expect(serviceStep(status(false, false, false), false, 0, false)).toBe("install");
   expect(serviceStep(status(false, false, false), false, undefined, false)).toBe("wait");
+  // Fix now doesn't wait for agents: the user was told it ends their runs.
+  expect(serviceStep(status(true, true, true), false, 3, false, true)).toBe("install");
+  expect(serviceStep(status(false, false, false), false, undefined, false, true)).toBe("install");
   // The last check installed it, and it still isn't there: a failure, tried again after a backoff.
   expect(serviceStep(status(true, true, false), true, 0, true)).toBe("failed");
   expect(serviceStep(status(true, true, true), false, 0, true)).toBe("failed");

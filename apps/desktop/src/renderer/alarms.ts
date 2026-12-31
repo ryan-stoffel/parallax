@@ -406,7 +406,7 @@ export function useHostUpdateAlarms(hosts: Host[]) {
  */
 export const notReachable = (name: string) =>
   t(
-    "{{name}} may be asleep or offline, or Parallax Connect is off there. It reconnects by itself.",
+    "{{name}} may be asleep, offline or signed out, or Parallax Connect is off there. It reconnects once that's fixed.",
     { name },
   );
 

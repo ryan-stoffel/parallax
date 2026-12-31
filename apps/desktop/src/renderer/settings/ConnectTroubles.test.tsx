@@ -88,9 +88,15 @@ test("Fix now says it stops running agents before it does, and says when it coul
     title: "Couldn't fix the local network",
     body: "Parallax couldn't start its service.",
   });
-  // Still asking, so the next click tries again.
+  // Still asking, so the next click tries again. While it works there's no Cancel: the agents
+  // are already stopping, and one disabled button says so.
+  const working = Promise.withResolvers<string | undefined>();
+  bridge.startServiceNow.mockReturnValueOnce(working.promise);
   await click("Stop them and fix");
   expect(bridge.startServiceNow).toHaveBeenCalledTimes(2);
+  expect(buttons()).toEqual(["Stopping agents and fixing…"]);
+  expect(document.querySelector("button")!.disabled).toBe(true);
+  await act(async () => working.resolve(undefined));
   expect(buttons()).toEqual(["Fix now"]);
 });
 

@@ -151,10 +151,14 @@ function TroubleRow({
       </div>
       {offered && (
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {asking ? (
+          {asking && busy ? (
+            // Under way, it can't be taken back: one button that says so, and no Cancel.
+            <button type="button" disabled className={outlineButton}>
+              {t("Stopping agents and fixing…")}
+            </button>
+          ) : asking ? (
             <ConfirmRemove
               label={t("Stop them and fix")}
-              disabled={busy}
               onCancel={() => setAsking(false)}
               onRemove={() =>
                 void during(t("Couldn't fix the local network"), async () => {

@@ -43,9 +43,8 @@ import {
 import { msg } from "../../i18n";
 import type { RelayHost } from "../../protocol/generated/protocol";
 import { NewComputerDialog } from "../AccountPrompts";
-import { CONNECT_NOTICE_TEXT, relayCapOf, setUpAgain } from "../alarms";
+import { CONNECT_NOTICE_TEXT, notReachable, relayCapOf, setUpAgain } from "../alarms";
 import { statusLabel, useConnectedNow, useShownConnection } from "../ConnectionStatus";
-import { notReachable } from "../alarms";
 import { hereTroubles, routeWords, useHere, type Trouble } from "../connectHealth";
 import { accessLabel, ConnectWizard } from "../ConnectWizard";
 import { DeviceIcon, deviceIconNames } from "../DeviceIcon";
@@ -177,7 +176,7 @@ export function computerStatus(c: {
   /** Its name, for a sentence about it. */
   name?: string;
   /** What's wrong on this computer's side (`hereTroubles`' first), which is true of every card. */
-  here?: Pick<Trouble, "title" | "cuts">;
+  here?: Pick<Trouble, "title" | "cuts" | "closed">;
   /** Without how it's reached, which is how the connection map shows the same status. */
   brief?: boolean;
 }): ComputerStatus {
@@ -188,7 +187,13 @@ export function computerStatus(c: {
   const name = c.name ?? "";
   const remote = c.kind === "account" || c.kind === "tailnet";
   // Nothing on the account works from here: its cards say so, and the fix is this computer's.
-  if (c.kind === "account" && !connected && c.here?.cuts === "both")
+  // One that waits for the user keeps its code and its button, which still work on this network.
+  if (
+    c.kind === "account" &&
+    !connected &&
+    c.here?.cuts === "both" &&
+    (!c.access || c.access.step === "offline")
+  )
     return { tone: "off", text: t("Not connected"), problem: c.here.title };
   // Asleep, offline, signed out and Parallax Connect off there all look the same from here.
   const asleep: ComputerStatus = {
@@ -200,7 +205,9 @@ export function computerStatus(c: {
   if (c.access && !connected) {
     const { step } = c.access;
     const label = accessLabel(c) ?? t("Connecting…");
-    if (step === "offline" || (step === "needsCode" && c.access.offline)) return asleep;
+    if (step === "offline") return asleep;
+    if (step === "needsCode" && c.access.offline)
+      return { ...asleep, problem: `${asleep.problem} ${t("Then it needs its setup code.")}` };
     // The button is this computer's, once, in the card above the list.
     if (step === "finishSignIn")
       return {
@@ -256,13 +263,15 @@ export function computerStatus(c: {
     if (c.kind === "account" && c.here?.cuts === "in")
       return {
         tone: "warn",
-        // The map's card is narrow, so it gets words that fit there whole.
+        // The map's card is narrow: it says Connected, and its line's color says the rest.
         text: c.brief
-          ? t("From here only")
+          ? label
           : how
             ? `${t("You can use it from here")} · ${how}`
             : t("You can use it from here"),
-        problem: t("{{name}} can reach this computer only on the same network.", { name }),
+        problem: c.here.closed
+          ? t("{{name}} can't reach this computer.", { name })
+          : t("{{name}} can reach this computer only on the same network.", { name }),
       };
     return { tone: "on", text };
   }
@@ -1483,7 +1492,8 @@ export function Computers({
               align="end"
               className="w-80 p-1"
             >
-              {signedOut ? (
+              {/* plxd's own web client can't sign in: that takes the desktop app. */}
+              {signedOut && window.parallax.web ? null : signedOut ? (
                 <AddItem
                   icon={<ParallaxMark className="size-[1.125rem]!" />}
                   title={
@@ -1529,6 +1539,13 @@ export function Computers({
         {t("The other computers your agents run on from this app.")}
       </PageTitle>
       <ConnectTroubles here={here} signingIn={signingIn} onSignIn={onSignIn} className="mb-3" />
+      {signedOut && window.parallax.web && (
+        <p className={`${card} mb-3 px-4 py-3 text-body text-muted-foreground`}>
+          {t(
+            "To connect the computers on your Parallax account, sign in from the Parallax desktop app.",
+          )}
+        </p>
+      )}
       {(standing || capped.length > 0) && (
         <div className={`${card} mb-3`}>
           {standing && <StartOverRow standing={standing} />}

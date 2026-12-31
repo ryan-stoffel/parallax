@@ -383,6 +383,23 @@ test("Add computer offers no LAN pairing in a browser", async () => {
   expect(offersLan()).toBe(false);
 });
 
+test("plxd's own web client, signed out, offers no sign-in and says it takes the desktop app", async () => {
+  profile = null;
+  const offersSignIn = () =>
+    [...document.querySelectorAll("button")].some((b) =>
+      b.textContent?.includes("Sign in to Parallax Connect"),
+    );
+  await show(ConnectionSettings);
+  expect(offersSignIn()).toBe(true);
+  unmount();
+  window.parallax = { ...window.parallax, web: true };
+  await show(ConnectionSettings);
+  expect(offersSignIn()).toBe(false);
+  expect(document.body.textContent).toContain(
+    "To connect the computers on your Parallax account, sign in from the Parallax desktop app.",
+  );
+});
+
 test("a computer that can't take agent work says why in its card, with its switch off", async () => {
   devices = [
     device("account:old", "old-box", { routes: ["relay:old"] }),

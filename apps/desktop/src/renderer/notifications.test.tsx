@@ -232,12 +232,18 @@ test("notices show inside the modal dialog on top, which makes everything outsid
   act(() => notify({ tone: "info", title: "Copied" }));
   expect(stack().closest("dialog")).toBeNull();
 
+  // Settings marks itself: there the stack sits at the bottom, clear of a page's header.
   const settings = document.body.appendChild(document.createElement("dialog"));
+  settings.dataset["toasts"] = "bottom";
   await act(async () => settings.showModal());
   expect(stack().parentElement).toBe(settings);
+  expect(stack().className).toContain("bottom-4");
+  // Any other dialog, such as first launch, has its buttons at the bottom: the stack stays up.
   const nested = settings.appendChild(document.createElement("dialog"));
   await act(async () => nested.showModal());
   expect(stack().parentElement).toBe(nested);
+  expect(stack().className).toContain("top-28");
+  expect(stack().className).not.toContain("bottom-4");
 
   // A dialog React removes while open keeps its open attribute.
   await act(async () => nested.remove());

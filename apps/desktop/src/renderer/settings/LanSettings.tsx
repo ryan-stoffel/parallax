@@ -675,7 +675,7 @@ export function ConnectCard({
             title={t("Require approval for new devices")}
             anchor="require-approval"
             description={t(
-              "A new device or computer on your account waits until you allow it. Off, it gets in by itself with full control. Removing a device, or making one read-only, turns this on.",
+              "A new device or computer on your account waits until you allow it. Off, it can get in without asking, with full access. Removing a device, or making one read-only, turns this on.",
             )}
           >
             <Switch

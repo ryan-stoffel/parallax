@@ -80,15 +80,23 @@ const ready = "Your other computers are ready.";
 
 test("first launch says the other computers are ready only once they're connected", async () => {
   // One that's off and one that still needs a code: nothing to pick yet, and nothing to press.
+  // The one that needs its code doesn't connect by itself, so nothing says it will.
   devices = [dev("asleep-box", { step: "offline" }), dev("old-box", { step: "needsCode" })];
   connected = [];
   let text = await show();
   expect(text).not.toContain("ready");
-  expect(text).toContain("They connect by themselves once they're on and signed in.");
+  expect(text).not.toContain("They connect by themselves");
   // The code's dialog opens by itself after first launch, so this list has no Enter code.
   expect([...document.querySelectorAll("button")].map((b) => b.textContent)).not.toContain(
     "Enter code",
   );
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+
+  // Only computers that are off: those do connect by themselves.
+  devices = [dev("asleep-box", { step: "offline" })];
+  text = await show();
+  expect(text).toContain("They connect by themselves once they're on and signed in.");
   await act(async () => root.unmount());
   root = createRoot(document.body.appendChild(document.createElement("div")));
 

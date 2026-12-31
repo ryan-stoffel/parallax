@@ -90,18 +90,19 @@ export function appDataDir(
  * service is running the copy at the copy's version (`runsCopy`); else `failed` when this
  * launch's install didn't get it there (`installed`); else `install` when no agents are running
  * (`runningAgents`, undefined when unknown), since `--replace` restarts `serve` and ends their
- * runs; else `wait`.
+ * runs, or when the user chose Fix now (`now`), which said it ends them; else `wait`.
  */
 export function serviceStep(
   status: string,
   runsCopy: boolean,
   runningAgents: number | undefined,
   installed: boolean,
+  now = false,
 ): "done" | "failed" | "install" | "wait" {
   const yes = (field: string) => new RegExp(`^${field}: true$`, "m").test(status);
   if (yes("installed") && yes("loaded") && yes("running") && runsCopy) return "done";
   if (installed) return "failed";
-  return runningAgents === 0 ? "install" : "wait";
+  return now || runningAgents === 0 ? "install" : "wait";
 }
 
 /**

@@ -339,7 +339,7 @@ function useApproval(name: string, here: boolean | undefined, reload: () => void
       : undefined,
     summary:
       on === 0
-        ? t("A device signed in to your account connects by itself.")
+        ? t("A device signed in to your account can connect without asking, with full access.")
         : on === total
           ? t("Your computers show a code and ask you before a new device can use them.")
           : t("On for {{on}} of {{total}} computers. Those show a code and ask you first.", {
@@ -384,6 +384,11 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
   const [busy, setBusy] = useState(false);
   const on = !!access.relay && !!access.on;
   const known = access.relay !== undefined && access.on !== undefined;
+  // What still uses the link while Connect is off. An older plxd doesn't say, and then it's both.
+  const uses = [
+    (access.publishing?.relayPush ?? true) && t("Notifications"),
+    (access.publishing?.relayWebhooks ?? true) && t("Webhooks"),
+  ].filter((name): name is string => !!name);
   const trouble = hereTroubles(here).find((each) => each.cuts === "both" || each.cuts === "in");
   // A trouble above outranks the link: a computer that dropped off the account can still hold one.
   // The link to Parallax Connect is what the others reach it by. The same-network listener only
@@ -454,8 +459,8 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
           />
         </AccessRow>
         {/* The link alone, kept for notifications and webhooks: off above, and this turns it off too. */}
-        {access.relay && access.on === false && (
-          <AccessRow title={`${t("Notifications")} · ${t("Webhooks")}`} description={t("On")}>
+        {access.relay && access.on === false && uses.length > 0 && (
+          <AccessRow title={uses.join(" · ")} description={t("On")}>
             <button
               type="button"
               className={outlineButton}

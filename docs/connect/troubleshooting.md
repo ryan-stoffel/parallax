@@ -50,7 +50,7 @@ The relay's streams end at `plxd`'s listener on this computer, TCP port 7341.
 
 | Message | What to do |
 | --- | --- |
-| `This computer's listener is off, so a stream has nowhere to go.` | Turn on Pair computers on this network in Settings, or run `npx plx-cli connect`. |
+| `This computer's listener is off, so a stream has nowhere to go.` | Turn on Network access in Settings > Sharing & access, or run `npx plx-cli connect`. |
 | `plxd isn't listening yet.` | Check again. If it keeps failing, quit whatever else uses this port, or restart Parallax. |
 | `Port 7341 is in use by another program.` | Quit that program. `lsof -i :7341` finds it on macOS and Linux. |
 | `Parallax couldn't listen on port 7341: <reason>` | Check again. If it keeps failing, restart Parallax. |
@@ -192,8 +192,8 @@ If a new device still has to wait for an Allow after that, check Require approva
 | Message | What to do |
 | --- | --- |
 | `Needs its setup code` | Type the code from its terminal, or from Show setup code in its Settings > Parallax Connect. On that computer, `npx plx-cli connect approve` shows a new one. |
-| `Not reachable` | That computer may be asleep or offline, or Parallax Connect is off there. Wake it, or open Parallax on it and check that it's signed in with Parallax Connect on. It reconnects by itself. Try again checks now. |
-| `You can use it from here`, or `From here only` on the connection map | You can use that computer from here. It can reach this one only on the same network. The fix is in the list above the computers. |
+| `Not reachable` | That computer may be asleep, offline or signed out, or Parallax Connect is off there. Wake it, or open Parallax on it and check that it's signed in with Parallax Connect on. It reconnects once that's fixed. Try again checks now. |
+| `You can use it from here`, with an orange line to a `Connected` computer on the connection map | You can use that computer from here. It can reach this one only on the same network, or not at all while Network access is off here. The fix is in the list above the computers. |
 | `<computer> needs an update to work with this version of Parallax.` | Choose Update. |
 | `Allow it if it shows <code>` | Compare with that computer's screen. Allow only if they match. Another code, or none, means something else is answering. |
 | `Confirm it there · <code>` | Press Enter in that computer's terminal, or Allow in its Parallax. |

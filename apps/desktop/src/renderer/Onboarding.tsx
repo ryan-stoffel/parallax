@@ -332,6 +332,15 @@ function YourComputers() {
   const [up, setUp] = useState<string[]>([]);
   const ready = computers.filter((d) => up.includes(d.id)).length;
   const trouble = hereTroubles(here).find((each) => each.cuts !== "slow" && each.cuts !== "some");
+  // One that waits for the user says so in its row, and doesn't connect by itself.
+  const asks = computers.some(
+    (d) =>
+      d.enabled &&
+      d.access &&
+      d.access.step !== "offline" &&
+      d.access.step !== "pairing" &&
+      d.access.step !== "signingIn",
+  );
   return (
     <div className="onboard-rise mt-5 w-full max-w-md text-left">
       <ConnectTroubles here={here} onSignIn={() => {}} className="mb-3" />
@@ -364,7 +373,9 @@ function YourComputers() {
             ? t("Your other computers are ready. Pick one under Runs on when you start a thread.")
             : ready
               ? t("The connected ones are ready. Pick one under Runs on when you start a thread.")
-              : t("They connect by themselves once they're on and signed in.")}
+              : asks
+                ? ""
+                : t("They connect by themselves once they're on and signed in.")}
         {window.parallax.platform === "darwin" &&
           ` ${t("If macOS asks to let Parallax find devices on your local network, choose Allow, so computers in the same room connect directly.")}`}
       </p>

@@ -182,6 +182,23 @@ test("an Allow question says Require approval is why only when that computer has
   document.body.innerHTML = "";
   await render([], [{ ...phone, host: "somewhere-else" }]);
   expect(dialog()?.textContent).not.toContain(why);
+  // Two computers of one name: nobody can say which one asked, so it says nothing.
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  const twin = (id: string, name: string): DeviceHost => ({ ...buildBox, id, name });
+  await render([twin("account:twin", "studio")], [phone]);
+  expect(dialog()?.textContent).not.toContain(why);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  await render(
+    [twin("account:a", "mini"), twin("account:b", "mini")],
+    [{ ...phone, host: "mini" }],
+  );
+  expect(dialog()?.textContent).not.toContain(why);
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  await render([twin("account:a", "mini")], [{ ...phone, host: "mini" }]);
+  expect(dialog()?.textContent).toContain(why);
 });
 
 test("a web browser's request says so, says to compare all six digits, and is read-only unless unticked (0108)", async () => {

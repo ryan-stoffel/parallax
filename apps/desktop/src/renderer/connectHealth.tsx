@@ -55,6 +55,8 @@ export interface Trouble {
    * the long way round, `some` while only the computers that say so wait on it.
    */
   cuts: "both" | "in" | "slow" | "some";
+  /** With `in`: Network access is off too, so nothing reaches this computer on its own network. */
+  closed?: boolean;
 }
 
 /** What `hereTroubles` reads about this computer. Undefined fields aren't known yet. */
@@ -69,6 +71,8 @@ export interface HereFacts {
   online: boolean;
   /** Whether Parallax Connect is on here: plxd's `relay` and `remote`. */
   connect?: boolean;
+  /** Whether Network access is on here: plxd's `remote`, without which it listens on no network. */
+  remote?: boolean;
   /** Whether plxd holds its link to Parallax Connect. */
   linked?: boolean;
   /** Why it doesn't, in plxd's words. */
@@ -138,10 +142,15 @@ export function hereTroubles(h: HereFacts): Trouble[] {
       return {
         id: "connectOff",
         title: t("Parallax Connect is off on {{name}}", { name: h.name }),
-        body: t(
-          "Your other computers and your phone can't reach {{name}} from other networks until it's on. Ones already signed in still can on the same network.",
-          { name: h.name },
-        ),
+        body:
+          h.remote === false
+            ? t("Your other computers and your phone can't reach {{name}} until it's on.", {
+                name: h.name,
+              })
+            : t(
+                "Your other computers and your phone can't reach {{name}} from other networks until it's on. Ones already signed in still can on the same network.",
+                { name: h.name },
+              ),
         fix: "turnOn",
         action: t("Turn on"),
         cuts: "in",
@@ -167,7 +176,10 @@ export function hereTroubles(h: HereFacts): Trouble[] {
       };
     return undefined;
   })();
-  if (blocker) found.push(blocker);
+  if (blocker)
+    found.push(
+      blocker.cuts === "in" && h.remote === false ? { ...blocker, closed: true } : blocker,
+    );
   // Everything that worked before still works, so it's one calm row, whatever else is listed.
   if (h.profile?.unfinished)
     found.push({
@@ -268,7 +280,11 @@ export function useHere(): HereFacts & { requireApproval?: boolean } {
     setExpired(profile === null && localStorage.getItem(ACCOUNT_KEY) === "in");
   }, [profile]);
 
-  const [settings, setSettings] = useState<{ connect: boolean; requireApproval?: boolean }>();
+  const [settings, setSettings] = useState<{
+    connect: boolean;
+    remote: boolean;
+    requireApproval?: boolean;
+  }>();
   const [link, setLink] = useState<{ linked: boolean; problem?: string }>();
   const [listed, setListed] = useState<{ count: number; here: boolean }>();
   const [read, setRead] = useState(0);
@@ -292,6 +308,7 @@ export function useHere(): HereFacts & { requireApproval?: boolean } {
       const { requireApproval } = answer.result as { requireApproval?: boolean };
       setSettings({
         connect: !!relay && !!remote,
+        remote: !!remote,
         ...(requireApproval !== undefined && { requireApproval }),
       });
     });
@@ -350,10 +367,17 @@ export function ApprovalHint({ host }: { host: string }) {
   const [on, setOn] = useState(false);
   useEffect(() => window.parallax.onLocalName(setLocal), []);
   useEffect(() => window.parallax.onDevices(setDevices), []);
+  // The question names the computer that asked, and two can share a name: then nobody can say
+  // which one asked, and this says nothing.
+  const named = devices.filter((d) => d.id.startsWith("account:") && d.name === host);
   const id =
     host === local
-      ? localId
-      : devices.find((d) => d.id.startsWith("account:") && d.name === host)?.id;
+      ? named.length
+        ? undefined
+        : localId
+      : named.length === 1
+        ? named[0]?.id
+        : undefined;
   useEffect(() => {
     setOn(false);
     if (!id) return;

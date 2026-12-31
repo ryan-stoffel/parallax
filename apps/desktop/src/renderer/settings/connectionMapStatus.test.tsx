@@ -84,7 +84,7 @@ test("a computer that can't be reached says so on both, with what may be why", a
   await show();
   expect(cardText()).toContain("Not reachable");
   expect(cardText()).toContain(
-    "build-box may be asleep or offline, or Parallax Connect is off there.",
+    "build-box may be asleep, offline or signed out, or Parallax Connect is off there. It reconnects once that's fixed.",
   );
   expect(mapText()).toContain("Not reachable");
   // The app can't tell which, so it doesn't pick one.
@@ -113,7 +113,8 @@ test("with Parallax Connect off here, a connected computer says what works on bo
   await show();
   expect(cardText()).toContain("You can use it from here · Same network");
   expect(cardText()).toContain("build-box can reach this computer only on the same network.");
-  expect(mapText()).toContain("From here only");
+  expect(mapText()).toContain("Connected");
+  expect(mapText()).not.toContain("You can use it");
   // Off cuts only the way in from other networks.
   expect(document.body.textContent).toContain(
     "can't reach MacBook from other networks until it's on. Ones already signed in still can on the same network.",
