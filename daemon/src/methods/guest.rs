@@ -49,16 +49,19 @@ pub(super) fn admits(link: &Link, request: &Request) -> Result<(), ErrorObject> 
     if !link.live() {
         return Err(refusal("This guest link has ended."));
     }
-    let within = match method {
+    let (within, limit) = match method {
         // A file goes in pieces, and a wait for the owner's answer ends about every minute.
-        RequestName::GuestAttach | RequestName::GuestSuggestions => link.take_piece(),
-        _ => link.take_read(),
+        RequestName::GuestAttach | RequestName::GuestSuggestions => (
+            link.take_piece(),
+            "A guest gets 60 pieces of files a minute. Try again shortly.",
+        ),
+        _ => (
+            link.take_read(),
+            "A guest gets 10 reads a minute. Try again shortly.",
+        ),
     };
     if !within {
-        return Err(ErrorObject::parallax(
-            ErrorKind::GuestRateLimited,
-            "A guest gets 10 reads a minute. Try again shortly.",
-        ));
+        return Err(ErrorObject::parallax(ErrorKind::GuestRateLimited, limit));
     }
     let thread: Option<RunId> = match method {
         RequestName::GuestSubscribe => request

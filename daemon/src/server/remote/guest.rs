@@ -25,6 +25,7 @@
 //! drops it.
 
 mod files;
+mod pixels;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -46,10 +47,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::{Request, host_key, hosted_on, lock, refused};
-use crate::agents::{convert, store_error};
+use crate::agents::{convert, orchestrator, store_error};
 use crate::event_log::{Entry, run_of};
 use crate::server::Daemon;
-use crate::{images, remote};
+use crate::{images, linked, remote};
 
 /// How long a link works, as T3's does.
 pub(crate) const LIFETIME: Duration = Duration::from_hours(24);
@@ -120,12 +121,13 @@ pub(crate) fn items(event: &ParallaxEvent, thread: RunId) -> Vec<GuestItem> {
     match event {
         // The thread's first message, which only its run record holds (PLX-1628), and nothing else
         // of the record. Hidden and wake turns only follow a first message, so it's never one.
-        ParallaxEvent::AgentStarted { run: Some(run), .. } if !run.prompt.trim().is_empty() => {
-            vec![GuestItem::TurnStarted {
+        ParallaxEvent::AgentStarted { run: Some(run), .. } => opening(&run.prompt)
+            .map(|text| GuestItem::TurnStarted {
                 turn_id: None,
-                text: Some(said(&run.prompt)),
-            }]
-        }
+                text: Some(text),
+            })
+            .into_iter()
+            .collect(),
         ParallaxEvent::AgentOutput { items, .. } => items.iter().filter_map(item).collect(),
         ParallaxEvent::AgentUpdated { state, .. } => vec![GuestItem::Status {
             status: state.status,
@@ -187,6 +189,16 @@ fn item(item: &AgentOutputItem) -> Option<GuestItem> {
         }),
         _ => None,
     }
+}
+
+/// The thread's first message `prompt` as a guest reads it, if it does: without the line plxd
+/// opened it with, and not at all when plxd wrote it whole.
+fn opening(prompt: &str) -> Option<String> {
+    if orchestrator::is_from_threads_prompt(prompt) {
+        return None;
+    }
+    let text = linked::without_opening(prompt)?;
+    (!text.trim().is_empty()).then(|| said(text))
 }
 
 /// A user's message as a guest reads it: cut as a turn's text is, and with the files listed after
@@ -492,12 +504,7 @@ impl Link {
         if text.trim().is_empty() && files.is_empty() {
             return Err(ErrorObject::invalid_params("text must not be empty"));
         }
-        if let Some((name, _)) = files
-            .iter()
-            .find(|(name, bytes)| !files::is_what_it_says(name, bytes))
-        {
-            return Err(refusal(&format!("{name} isn't the type of file it says.")));
-        }
+        files::check(&files).map_err(|why| refusal(&why))?;
         let suggestion = GuestSuggestion {
             id: TurnId::generate(),
             text,
@@ -1188,13 +1195,13 @@ mod tests {
     use std::time::Duration;
 
     use parallax_protocol::jsonrpc::ErrorObject;
-    use parallax_protocol::{ErrorKind, GuestSuggestionState, RunId, TurnId};
+    use parallax_protocol::{ErrorKind, GuestSuggestionState, ParallaxEvent, RunId, TurnId};
     use tokio_util::sync::CancellationToken;
 
     use super::fixtures::{SHOWN, events, private_in};
     use super::{
         DRAFT_IDLE, LIFETIME, Link, MAX_PIECES, MAX_READS, MAX_SENT, READ_WINDOW, closes_with,
-        derive, files, items, keep, lock, new_link, said, with_files,
+        derive, files, items, keep, linked, lock, new_link, orchestrator, said, with_files,
     };
     use crate::agents::store_error;
     use crate::server::Daemon;
@@ -1265,6 +1272,31 @@ mod tests {
             opening,
             serde_json::json!([{ "kind": "turnStarted", "text": "The opening message" }])
         );
+    }
+
+    #[test]
+    fn an_opening_message_shows_a_guest_only_what_was_asked() {
+        let (thread, other) = (RunId::generate(), RunId::generate());
+        let shown = |prompt: String| {
+            let mut events = events(thread, other);
+            let ParallaxEvent::AgentStarted { run: Some(run), .. } = &mut events[0] else {
+                panic!("a run starts first");
+            };
+            run.prompt = prompt;
+            serde_json::to_value(items(&events[0], thread)).unwrap()
+        };
+        let opening = |text: &str| serde_json::json!([{ "kind": "turnStarted", "text": text }]);
+        let asked = "Fix the tests.\n\nThen stop.";
+        assert_eq!(shown(asked.to_owned()), opening(asked));
+        assert_eq!(
+            shown(linked::with_opening("My. Mac", other, asked)),
+            opening(asked)
+        );
+        let nothing = serde_json::json!([]);
+        assert_eq!(shown(linked::with_opening("Mac", other, "")), nothing);
+        assert_eq!(shown(orchestrator::from_threads_prompt(&[other])), nothing);
+        let unlike = "This thread was started by an agent on Mac for you.";
+        assert_eq!(shown(unlike.to_owned()), nothing);
     }
 
     #[test]

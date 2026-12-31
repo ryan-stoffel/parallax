@@ -2966,7 +2966,8 @@ fn mark(set: &mut HashSet<RunId>, run: RunId, on: bool) {
 type Push = (RunId, &'static str);
 
 /// A push for a guest's message that waits on `run`'s thread (0108). The relay and the phone know no
-/// such state, so it goes as `needsYou` with a text of its own.
+/// such state, so it goes as `needsYou`, with a text of its own and `guest`, which keeps it from
+/// replacing the thread's own notification.
 const GUEST: &str = "guest";
 
 /// A run's `done` or `failed` push, waiting out [`HOLD`].
@@ -3171,6 +3172,9 @@ impl Pushes {
 /// or with neither when they can't be read, so the phone shows the relay's fixed text.
 async fn message(daemon: &Daemon, host_id: &str, run: RunId, state: &str) -> String {
     let mut push = json!({ "t": "push", "run": run.to_string(), "state": sent_state(state) });
+    if state == GUEST {
+        push["guest"] = true.into();
+    }
     if let Some(sealed) = sealed(daemon, host_id, run, state).await {
         push["sealed"] = sealed.into();
     } else {
@@ -4147,6 +4151,7 @@ mod tests {
                 serde_json::from_str(&message(&daemon, host, run, state).await).unwrap();
             let sent = sent_state(state);
             assert_eq!(push["state"], sent);
+            assert_eq!(push.get("guest").is_some(), state == GUEST);
             seal::open(
                 key.as_ref().unwrap(),
                 &format!("{host}:{run}:{sent}"),

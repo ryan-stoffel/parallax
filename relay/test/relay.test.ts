@@ -23,7 +23,7 @@ import {
 import worker, { type Env, network } from "../src/index";
 import { logged } from "../src/log";
 import { EARLY_BYTES, EARLY_FRAMES, MIN_FRAME_BYTES, REPORT_BYTES, StreamRelay } from "../src/stream";
-import { apnsPayload, MAX_SEALED, sendApns, sendFcm } from "../src/push";
+import { apnsPayload, fcmMessage, MAX_SEALED, sendApns, sendFcm } from "../src/push";
 import { MAX_HOSTS, UserAccount, USER_LIMITS } from "../src/user";
 import {
   BASE,
@@ -2375,6 +2375,18 @@ describe("push", () => {
     expect(payload.body.sealed).toBe(sealed);
     // Without it the extension doesn't wake.
     expect(apnsPayload(plain!.notification).aps).not.toHaveProperty("mutable-content");
+  });
+
+  it("gives a guest's message a notification of its own, beside the thread's", async () => {
+    const { control } = await online("user_e");
+    const device = "e".repeat(64);
+    await call("/v1/devices", { method: "POST", token: await session("user_e"), body: JSON.stringify({ token: device }) });
+    control.ws.send(JSON.stringify({ t: "push", run: "run-1", state: "needsYou" }));
+    control.ws.send(JSON.stringify({ t: "push", run: "run-1", state: "needsYou", guest: true }));
+    const outbox = () => runInDurableObject(users.get(users.idFromName(account("user_e"))), (it: UserAccount) => it.outbox);
+    await expect.poll(outbox).toHaveLength(2);
+    const tags = (await outbox()).map((sent) => fcmMessage(device, sent.notification).message.data.tag);
+    expect(tags).toEqual(["run-1:needsYou", "run-1:guest"]);
   });
 
   it("signs with the APNs key and falls back to sandbox for a development build's token", async () => {

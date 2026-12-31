@@ -4,7 +4,14 @@
 import { gcm } from "@noble/ciphers/aes.js";
 
 /** What a push carries as its data: the relay's `Notification` (relay/src/push.ts). */
-export type PushBody = { hostId: string; run: string; state: "needsYou" | "done" | "failed"; sealed?: string };
+export type PushBody = {
+  hostId: string;
+  run: string;
+  state: "needsYou" | "done" | "failed";
+  /** A guest's message waits on the thread. */
+  guest?: true;
+  sealed?: string;
+};
 
 /** What plxd sealed: the thread's title and the start of its reply. */
 export type Sealed = { title: string; text: string };

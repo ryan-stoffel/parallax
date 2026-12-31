@@ -227,6 +227,15 @@ fn newest(
         .find(|run| run.fields.policy == NO_WRITE))
 }
 
+/// What [`from_threads_prompt`] starts with.
+const FROM_THREADS: &str =
+    "I made this orchestrator from these threads, which are now your children:\n";
+
+/// Whether `prompt` is [`from_threads_prompt`]'s. A run doesn't record how its prompt was made.
+pub(crate) fn is_from_threads_prompt(prompt: &str) -> bool {
+    prompt.starts_with(FROM_THREADS)
+}
+
 /// The user's first message to an orchestrator made from `threads`
 /// (`orchestrator/fromThreads`, 0042): read them and propose a brief for the user to save.
 pub(crate) fn from_threads_prompt(threads: &[RunId]) -> String {
@@ -235,10 +244,10 @@ pub(crate) fn from_threads_prompt(threads: &[RunId]) -> String {
         let _ = writeln!(list, "- {id}");
     }
     format!(
-        "I made this orchestrator from these threads, which are now your children:\n{list}\nRead each \
-         with thread_read. Then draft the orchestrator's brief: its goal, scope, and constraints, in a \
-         few lines, from what the threads were doing. Propose it with memory_propose (kind brief, \
-         orchestrator scope) for me to save or discard, and start no new work until I save it."
+        "{FROM_THREADS}{list}\nRead each with thread_read. Then draft the orchestrator's brief: \
+         its goal, scope, and constraints, in a few lines, from what the threads were doing. \
+         Propose it with memory_propose (kind brief, orchestrator scope) for me to save or discard, \
+         and start no new work until I save it."
     )
 }
 

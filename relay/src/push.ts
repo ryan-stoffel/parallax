@@ -9,8 +9,14 @@ export type Notification = {
   hostId: string;
   run: string;
   state: "needsYou" | "done" | "failed";
+  /** A guest's message waits on the run's thread (0108), so it goes beside the run's own push. */
+  guest?: true;
   sealed?: string;
 };
+
+/** The id a notification has on the phone, where a later one replaces it. The app's own for this
+ *  event has the same one (`apps/mobile/src/push.ts`). */
+const idOf = ({ run, state, guest }: Notification) => `${run}:${guest ? "guest" : state}`;
 
 /** The longest `sealed` the relay carries. plxd's longest fits (`daemon/src/relay/seal.rs`), and
  *  this leaves the APNs payload well under its 4 KB. */
@@ -89,9 +95,8 @@ export async function sendApns(
         "apns-topic": TOPIC,
         "apns-push-type": "alert",
         "apns-priority": "10",
-        // The app's own notification for this event has the same id (`apps/mobile/src/push.ts`),
-        // so iOS keeps one. APNs takes at most 64 bytes.
-        "apns-collapse-id": `${notification.run}:${notification.state}`.slice(0, 64),
+        // iOS keeps one notification of an id. APNs takes at most 64 bytes.
+        "apns-collapse-id": idOf(notification).slice(0, 64),
       },
       body: payload,
     });
@@ -124,7 +129,7 @@ export function fcmMessage(device: string, notification: Notification) {
       data: {
         title: "Parallax",
         message: TEXT[notification.state],
-        tag: `${notification.run}:${notification.state}`,
+        tag: idOf(notification),
         body: JSON.stringify(notification),
       },
     },

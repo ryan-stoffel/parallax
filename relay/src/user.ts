@@ -161,11 +161,11 @@ export class UserAccount extends DurableObject<Env> {
   }
 
   /** Tells this user's devices that run `run` on host `hostId` needs them, finished, or failed,
-   *  with its title and text in `sealed` if plxd sent them, and forgets any device Apple or FCM no
-   *  longer knows. */
-  async push(hostId: string, run: string, state: Notification["state"], sealed?: string) {
+   *  with its title and text in `sealed` if plxd sent them, or with `guest`, that a guest's message
+   *  waits there, and forgets any device Apple or FCM no longer knows. */
+  async push(hostId: string, run: string, state: Notification["state"], sealed?: string, guest = false) {
     if (!this.limits.allow("pushes", USER_LIMITS.pushes)) return;
-    const notification: Notification = { hostId, run, state, ...(sealed && { sealed }) };
+    const notification: Notification = { hostId, run, state, ...(guest && { guest }), ...(sealed && { sealed }) };
     for (const device of await this.devices()) {
       // The account can be deleted while an earlier device's send is under way.
       if (this.deleted()) return;

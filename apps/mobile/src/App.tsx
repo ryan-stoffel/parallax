@@ -41,7 +41,7 @@ import { NewOrchestratorScreen } from "./NewOrchestrator";
 import { Loading, Onboarding } from "./Onboarding";
 import { ProjectInstructionsScreen, ProjectList, ProjectScreen } from "./Projects";
 import { PullRequestList, PullRequestScreen } from "./PullRequests";
-import { holdAlerts, phaseOf, type Alert } from "./alerts";
+import { holdAlerts, phaseOf } from "./alerts";
 import {
   applySealedPushes,
   lastReply,
@@ -50,6 +50,7 @@ import {
   registerWithRelay,
   setNotifiesFor,
   showThreadStatus,
+  type Notice,
 } from "./push";
 import { holdTap } from "./tapped";
 import { threadStatus } from "./threadStatus";
@@ -168,17 +169,18 @@ const taps = holdTap(
 );
 
 /**
- * Posts `alert` for a thread, saying `text` if it's given, unless its switch is off or it's out of
- * sight now, such as on a computer that dropped during the hold, whose thread may have gone on
- * since: plxd's push covers it.
+ * Posts `notice` for a thread, unless its switch is off or it's out of sight now, such as on a
+ * computer that dropped during the hold, whose thread may have gone on since: plxd's push covers
+ * it. A guest's message needs the user, so it has that switch.
  */
-async function tell(computers: Computer[], hostId: string, runId: string, alert: Alert, text?: string) {
+async function tell(computers: Computer[], hostId: string, runId: string, notice: Notice) {
   const m = computers.find((c) => c.machine.id === hostId);
+  const alert = notice === "guest" ? "needsYou" : notice;
   if (!m || !current(m) || !getPrefs().notify[alert]) return;
   const { state } = m.view;
   if (!state.threads.some((t) => t.id === runId && !t.archived)) return;
   const title = state.titles[runId] ?? t("A thread");
-  notify(alert, hostId, runId, title, alert === "needsYou" ? text : await lastReply(hostId, runId));
+  notify(notice, hostId, runId, title, alert === "needsYou" ? undefined : await lastReply(hostId, runId));
 }
 
 /**
@@ -204,7 +206,7 @@ function Alerts() {
       const { seen, threads } = newGuestMessages(guests.get(m.machine.id), state.guests);
       guests.set(m.machine.id, seen);
       for (const runId of threads)
-        void tell(latest.current, m.machine.id, runId, "needsYou", t("A guest suggested a message"));
+        void tell(latest.current, m.machine.id, runId, "guest");
     }
   }, [computers, guests]);
 

@@ -42,7 +42,7 @@ interface Store {
   /** Replaced, never changed, so a watcher can compare it. */
   shown: GuestLinks;
   watchers: Set<() => void>;
-  /** How many things on screen keep the links current: the timer runs while there's one. */
+  /** How many things keep the links current: the timer runs while there's one. */
   readers: number;
   timer?: ReturnType<typeof setTimeout>;
   /** Its plxd says when its links change, so they aren't read on a timer. */
@@ -117,8 +117,15 @@ const unwatched = () => () => {};
 export function useToldGuestLinks(hostId: string, told: boolean | undefined): GuestLinks {
   useEffect(() => {
     if (told === undefined) return;
-    storeOf(hostId).told = told;
-    if (told) void readGuestLinks(hostId);
+    const store = storeOf(hostId);
+    store.told = told;
+    if (!told) return;
+    // One of its readers, so a read that fails is tried again whatever is on screen.
+    store.readers++;
+    void readGuestLinks(hostId);
+    return () => {
+      if (!--store.readers) clearTimeout(store.timer);
+    };
   }, [hostId, told]);
   return useSyncExternalStore(
     useCallback((watcher: () => void) => watch(hostId, watcher), [hostId]),

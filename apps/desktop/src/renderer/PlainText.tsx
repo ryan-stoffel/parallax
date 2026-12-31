@@ -17,9 +17,17 @@ const look = EditorView.theme({
 });
 
 /**
+ * Every character that shows nothing, beside those CodeMirror marks itself. An emoji's selector and
+ * joiner, and the joiners between letters of Arabic's and India's scripts, change how the text
+ * looks, so one of them right after such a character isn't matched.
+ */
+export const hidden =
+  /(?!(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\d#*])\ufe0f|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d|(?<=[\u0600-\u109f\u1780-\u18af\ufb50-\ufdff\ufe70-\ufefc])[\u200c\u200d])\p{Default_Ignorable_Code_Point}/gu;
+
+/**
  * Text to read as it is, of any length: only what's in view is drawn. A character that shows
- * nothing or turns the text around, Unicode's tags included, shows as a red dot. Its own module,
- * so CodeMirror loads on first use.
+ * nothing or turns the text around shows as a red dot. Its own module, so CodeMirror loads on first
+ * use.
  */
 export default function PlainText({ text, label }: { text: string; label: string }) {
   const box = useRef<HTMLDivElement>(null);
@@ -31,7 +39,7 @@ export default function PlainText({ text, label }: { text: string; label: string
         look,
         EditorState.readOnly.of(true),
         EditorView.lineWrapping,
-        highlightSpecialChars({ addSpecialChars: /[\u{e0000}-\u{e007f}]/gu }),
+        highlightSpecialChars({ addSpecialChars: hidden }),
         EditorView.contentAttributes.of({ "aria-label": label }),
       ],
     });

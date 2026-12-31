@@ -7,16 +7,18 @@ import { useEffect, useRef, useState } from "react";
  * arrow keys) to the others when there are several, and below the image, the shown one's name and
  * its place among them. Clicking the image zooms in once at the cursor, which pans it; clicking
  * again zooms out. With `onDownload`, Download saves the shown one, as a tool call's image does
- * (PLX-834).
+ * (PLX-834). With `count`, `images` holds only the shown one of that many, such as a PDF's pages.
  */
 export function Lightbox({
   images,
+  count = images.length,
   index,
   onIndex,
   onClose,
   onDownload,
 }: {
   images: readonly { src: string; name: string }[];
+  count?: number;
   index: number;
   /** Shows another of `images`; needed only when there are several. */
   onIndex?: (index: number) => void;
@@ -27,11 +29,11 @@ export function Lightbox({
   // Where the zoom centers, as percentages of the image; absent while zoomed out.
   const [zoom, setZoom] = useState<{ x: number; y: number }>();
   useEffect(() => dialog.current?.showModal(), []);
-  const image = images[index]!;
-  const many = images.length > 1;
+  const image = images[index] ?? images[0]!;
+  const many = count > 1;
   const go = (step: number) => {
     setZoom(undefined);
-    onIndex?.((index + step + images.length) % images.length);
+    onIndex?.((index + step + count) % count);
   };
   const at = (e: { currentTarget: Element; clientX: number; clientY: number }) => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -102,7 +104,7 @@ export function Lightbox({
         </span>
         {many && (
           <span className="shrink-0 text-white/70">
-            {index + 1} / {images.length}
+            {index + 1} / {count}
           </span>
         )}
       </div>

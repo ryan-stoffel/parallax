@@ -1,11 +1,12 @@
 //! What a guest may attach to a message (0108, PLX-1997): the limits its page gets when it signs
 //! in, the types plxd takes, and the names it gives them. A guest is a stranger, so nothing it
 //! says about a file is believed: the name is rebuilt from the few characters a name needs, and
-//! the bytes must be what its extension says.
+//! the bytes must be what its extension says, and small enough for an app to open.
 
 use parallax_protocol::ImageMediaType;
 use serde_json::{Value, json};
 
+use super::pixels::pixels;
 use crate::images;
 
 /// The most files one message carries, and the most bytes they add up to.
@@ -16,6 +17,9 @@ pub(super) const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// computer's links together. They're in memory.
 pub(super) const MAX_LINK_BYTES: usize = 3 * MAX_BYTES;
 pub(crate) const MAX_HELD_BYTES: usize = 100 * 1024 * 1024;
+
+/// The most pixels one message's images add up to: an app holds about 200 MB to show that many.
+const MAX_PIXELS: u64 = 50_000_000;
 
 /// The longest a name's stem may be, in bytes. Every filesystem takes it with its extension.
 const MAX_STEM: usize = 100;
@@ -58,7 +62,9 @@ pub(super) fn safe_name(name: &str) -> Option<String> {
     let stem: String = stem
         .chars()
         .map(|c| {
-            if c.is_alphanumeric() || " -_.()".contains(c) {
+            // Hangul's fillers are letters that show nothing.
+            let blank = matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}');
+            if (c.is_alphanumeric() && !blank) || " -_.()".contains(c) {
                 c
             } else {
                 '_'
@@ -74,16 +80,15 @@ pub(super) fn safe_name(name: &str) -> Option<String> {
     // Windows opens a device for these whatever follows the dot, and the apps take `image-1.png`
     // for a copy of an image the message carries, so they don't show it.
     let first = stem.split('.').next().unwrap_or(stem).trim_end();
-    let device = |prefix: &str| {
-        first
-            .get(..3)
-            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-    };
-    let reserved = match first.len() {
-        3 => ["con", "prn", "aux", "nul"].into_iter().any(device),
-        4 => ["com", "lpt"].into_iter().any(device),
-        _ => false,
-    };
+    let reserved = first.get(..3).is_some_and(|start| {
+        let is = |names: &[&str]| names.iter().any(|name| start.eq_ignore_ascii_case(name));
+        match first[3..].chars().count() {
+            0 => is(&["con", "prn", "aux", "nul"]),
+            // Whatever the character: Windows takes `COM¹` for `COM1` too.
+            1 => is(&["com", "lpt"]),
+            _ => false,
+        }
+    });
     let copy = stem
         .strip_prefix("image-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
@@ -95,22 +100,58 @@ fn takes(ext: &str) -> bool {
     ext == "pdf" || TEXT.contains(&ext) || IMAGES.iter().any(|(image, _)| *image == ext)
 }
 
-/// Whether `bytes` are what the extension of `name`, from [`safe_name`], says: an image or a PDF by
-/// how it starts, and text by being UTF-8 with no NUL.
-pub(super) fn is_what_it_says(name: &str, bytes: &[u8]) -> bool {
-    let ext = name.rsplit('.').next().unwrap_or_default();
-    if let Some((_, image)) = IMAGES.iter().find(|(image, _)| *image == ext) {
-        return images::is_type(*image, bytes);
+/// Why a message can't carry `files`, each a name from [`safe_name`] and its bytes, for its guest.
+/// An image or a PDF must start as one, and a message's images hold at most [`MAX_PIXELS`]. Text
+/// must be UTF-8 that shows what it holds.
+pub(super) fn check(files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    let mut drawn: u64 = 0;
+    for (name, bytes) in files {
+        let ext = name.rsplit('.').next().unwrap_or_default();
+        let wrong = || format!("{name} isn't the type of file it says.");
+        if let Some((_, image)) = IMAGES.iter().find(|(image, _)| *image == ext) {
+            let known = images::is_type(*image, bytes).then(|| pixels(*image, bytes));
+            drawn = drawn.saturating_add(known.flatten().ok_or_else(wrong)?);
+            if drawn > MAX_PIXELS {
+                return Err(
+                    "A message's images are at most 50 megapixels in all. Attach smaller ones."
+                        .to_owned(),
+                );
+            }
+        } else if ext == "pdf" {
+            if !bytes.starts_with(b"%PDF-") {
+                return Err(wrong());
+            }
+        } else {
+            let text = std::str::from_utf8(bytes).ok();
+            let text = text.filter(|text| !text.contains('\0')).ok_or_else(|| {
+                format!("{name} isn't UTF-8 text. Save it as UTF-8, then attach it again.")
+            })?;
+            if hides(text) {
+                return Err(format!(
+                    "{name} has characters that don't show. Remove them, then attach it again."
+                ));
+            }
+        }
     }
-    if ext == "pdf" {
-        return bytes.starts_with(b"%PDF-");
-    }
-    TEXT.contains(&ext) && !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
+    Ok(())
+}
+
+/// Whether `text` has characters that don't show: Unicode's tags, or variation selectors in a row.
+/// One alone picks how the character before it looks.
+fn hides(text: &str) -> bool {
+    let mut after_selector = false;
+    text.chars().any(|c| {
+        let selector = matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}');
+        let row = selector && after_selector;
+        after_selector = selector;
+        row || matches!(c, '\u{e0000}'..='\u{e007f}')
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_what_it_says, safe_name};
+    use super::super::pixels::tests::png;
+    use super::{check, safe_name};
 
     #[test]
     fn a_name_keeps_no_path_no_line_break_and_no_device() {
@@ -126,6 +167,8 @@ mod tests {
             ("invoice\u{202e}fdp.txt", Some("invoice_fdp.txt")),
             ("nul.txt", Some("_nul.txt")),
             ("COM1.old.txt", Some("_COM1.old.txt")),
+            ("COM\u{b9}.txt", Some("_COM\u{b9}.txt")),
+            ("\u{3164}\u{115f}.txt", Some("__.txt")),
             ("company.txt", Some("company.txt")),
             // The transcript would hide it as a copy of a message's image.
             ("image-1.png", Some("_image-1.png")),
@@ -141,16 +184,45 @@ mod tests {
         assert!(long.len() <= 104, "{}", long.len());
     }
 
+    /// Why a message can't carry the one file `name`, or an empty string when it can.
+    fn why(name: &str, bytes: &[u8]) -> String {
+        let refused = check(&[(name.to_owned(), bytes.to_vec())]).err();
+        refused.unwrap_or_default()
+    }
+
     #[test]
     fn a_file_must_be_what_its_extension_says() {
-        let png = b"\x89PNG\r\n\x1a\nrest";
-        assert!(is_what_it_says("a.png", png));
-        assert!(!is_what_it_says("a.jpg", png));
-        assert!(!is_what_it_says("a.png", b"<svg onload=alert(1)>"));
-        assert!(is_what_it_says("a.pdf", b"%PDF-1.7"));
-        assert!(!is_what_it_says("a.pdf", b"<html>"));
-        assert!(is_what_it_says("a.txt", "plain, é".as_bytes()));
-        assert!(!is_what_it_says("a.txt", b"MZ\0\0"));
-        assert!(!is_what_it_says("a.txt", b"\xff\xfe"));
+        let image = png(10, 10, b"");
+        assert_eq!(why("a.png", &image), "");
+        let wrong = |name, bytes: &[u8]| why(name, bytes).contains("isn't the type");
+        assert!(wrong("a.jpg", &image));
+        assert!(wrong("a.png", b"<svg onload=alert(1)>"));
+        assert!(wrong("a.png", b"\x89PNG\r\n\x1a\nrest"));
+        assert!(wrong("a.pdf", b"<html>"));
+        assert_eq!(why("a.pdf", b"%PDF-1.7"), "");
+        // An emoji's selector and joiner, a kanji's variant, and a Persian word's non-joiner.
+        let text = "é 👍🏽 ❤\u{fe0f} 👩\u{200d}💻 葛\u{e0100} می\u{200c}خواهم";
+        assert_eq!(why("a.txt", text.as_bytes()), "");
+        for bytes in [&b"MZ\0\0"[..], b"\xff\xfeh\0i\0", b"caf\xe9"] {
+            assert!(why("a.txt", bytes).contains("Save it as UTF-8"));
+        }
+    }
+
+    #[test]
+    fn a_text_file_shows_everything_it_holds() {
+        for text in ["a\u{e0061}b", "a\u{fe01}\u{e0110}b"] {
+            assert!(why("a.txt", text.as_bytes()).contains("don't show"));
+        }
+    }
+
+    #[test]
+    fn a_messages_images_are_bounded_in_pixels_together() {
+        let named = |side| ("a.png".to_owned(), png(side, side, b""));
+        assert_eq!(check(&[named(7_000)]), Ok(()));
+        let one = check(&[named(7_100)]);
+        assert!(one.unwrap_err().contains("50 megapixels"));
+        assert_eq!(check(&[named(4_900), named(4_900)]), Ok(()));
+        let three = check(&[named(4_900), named(4_900), named(4_900)]);
+        assert!(three.unwrap_err().contains("50 megapixels"));
     }
 }

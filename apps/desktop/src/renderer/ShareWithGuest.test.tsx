@@ -221,6 +221,20 @@ test("a plxd that says when its links change is read once, with no timer", async
   expect(document.body.textContent).toBe(link.id);
 });
 
+test("a read that fails is tried again with nothing on screen reading the links", async () => {
+  vi.useFakeTimers();
+  function Sidebar() {
+    return <p>{useToldGuestLinks("away", true).links[0]?.id ?? "none"}</p>;
+  }
+  request.mockResolvedValueOnce({ error: { message: "busy" } } as never);
+  await render(<Sidebar />);
+  links = [link];
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(document.body.textContent).toBe(link.id);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(lists()).toBe(2);
+});
+
 test("a message with files can be sent only once they were read, and says how many were seen", async () => {
   const waiting = {
     ...link,

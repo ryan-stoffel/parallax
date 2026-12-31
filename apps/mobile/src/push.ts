@@ -57,24 +57,28 @@ Notifications.setNotificationHandler({
   },
 });
 
-/** What each alert means, shown with `t`. */
+/** What a notification is about: an alert, or a guest's message that waits on the thread (0108). */
+export type Notice = Alert | "guest";
+
+/** What each means, shown with `t`. */
 const bodies = {
   needsYou: msg("Needs your approval"),
+  guest: msg("A guest suggested a message"),
   done: msg("Finished"),
   failed: msg("Failed"),
 };
 
 /**
- * Posts the notification for `alert` on thread `runId`, titled with its title, with `text` or else
- * what `alert` means. Its identifier is the push's collapse id (`relay/src/push.ts`), so whichever
+ * Posts the notification for `notice` on thread `runId`, titled with its title, with `text` or else
+ * what `notice` means. Its identifier is the push's (`idOf` in `relay/src/push.ts`), so whichever
  * comes second replaces the first.
  */
-export function notify(alert: Alert, hostId: string, runId: string, title: string, text?: string) {
+export function notify(notice: Notice, hostId: string, runId: string, title: string, text?: string) {
   void Notifications.scheduleNotificationAsync({
-    identifier: `${runId}:${alert}`,
+    identifier: `${runId}:${notice}`,
     content: {
       title,
-      body: text ?? t(bodies[alert]),
+      body: text ?? t(bodies[notice]),
       data: { hostId, runId },
       sound: true,
     },

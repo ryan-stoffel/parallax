@@ -43,7 +43,7 @@ The thread shows **Needs you**, and your computers and [phone](/docs/phone-and-b
 
 ### Files with a message
 
-A message can carry up to 4 files, 10 MB together. They can be images, PDFs or plain text files. Choose one to look at it before you send the message.
+A message can carry up to 4 files, 10 MB together. They can be images, PDFs or plain text files. The images can be 50 megapixels together. Choose a file to look at it before you send the message. An agent can read more in a PDF than its pages show, such as white text.
 
 Until you choose **Send**, the files are only in the memory of your computer's `plxd`, and no agent can read them. **Send** saves them on the computer, as if you had attached them. **Dismiss** and the end of the link delete them.
 

@@ -14,7 +14,8 @@ const PlainText = lazy(() => import("./PlainText"));
 /**
  * The files a guest sent with a message (0108), as a row of cards with their names, for the owner
  * to look at before Send. A click opens one large: an image, a PDF's pages as pictures, or a text
- * file's text. `files` is undefined until they're read, which leaves the cards with names alone.
+ * file's text. `files` is undefined until they're read, which leaves the cards with names alone. A
+ * PDF's card has its name alone too: only opening one draws it.
  */
 export function GuestFileCards({ names, files }: { names: string[]; files?: File[] }) {
   const [open, setOpen] = useState<File>();
@@ -30,7 +31,7 @@ export function GuestFileCards({ names, files }: { names: string[]; files?: File
               onClick={() => setOpen(files?.[i])}
               className="flex rounded-xl text-left enabled:cursor-zoom-in"
             >
-              <FileCard file={files?.[i] ?? name} />
+              <FileCard file={(!isPdf(name) && files?.[i]) || name} />
             </button>
             <span className="mt-1 block truncate text-caption text-muted-foreground" title={name}>
               {name}
@@ -45,8 +46,10 @@ export function GuestFileCards({ names, files }: { names: string[]; files?: File
   );
 }
 
+const isPdf = (name: string) => /\.pdf$/i.test(name);
+
 function Viewer({ file, onClose }: { file: File; onClose: () => void }) {
-  if (/\.pdf$/i.test(file.name)) return <Pages file={file} onClose={onClose} />;
+  if (isPdf(file.name)) return <Pages file={file} onClose={onClose} />;
   if (/\.(png|jpe?g|gif|webp)$/i.test(file.name)) return <Picture file={file} onClose={onClose} />;
   return <Text file={file} onClose={onClose} />;
 }
@@ -63,6 +66,9 @@ function Picture({ file, onClose }: { file: File; onClose: () => void }) {
 
 /** The most a page is drawn, in CSS pixels, so one of any shape fits a canvas. */
 const PAGE = { width: 1000, height: 2000 };
+
+/** The most pixels an image in a PDF may have, as many as plxd takes in a message's images. */
+const MAX_PIXELS = 50_000_000;
 
 /** A PDF, a page at a time, each drawn when it's turned to. One that won't open says so. */
 function Pages({ file, onClose }: { file: File; onClose: () => void }) {
@@ -85,7 +91,7 @@ function Pages({ file, onClose }: { file: File; onClose: () => void }) {
     let live = true;
     let opened: PDFDocumentProxy | undefined;
     void (async () => {
-      opened = await openPdf(new Uint8Array(await file.arrayBuffer()));
+      opened = await openPdf(new Uint8Array(await file.arrayBuffer()), MAX_PIXELS);
       if (!live) return void opened.loadingTask.destroy();
       setPdf(opened);
       await show(opened, 0);
@@ -100,7 +106,8 @@ function Pages({ file, onClose }: { file: File; onClose: () => void }) {
   if (!pdf || !page) return null;
   return (
     <Lightbox
-      images={Array.from({ length: pdf.numPages }, () => ({ src: page.src, name: file.name }))}
+      images={[{ src: page.src, name: file.name }]}
+      count={pdf.numPages}
       index={page.index}
       onIndex={(index) => void show(pdf, index).catch(() => setFailed(true))}
       onClose={onClose}
