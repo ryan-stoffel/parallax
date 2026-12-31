@@ -733,7 +733,7 @@ export function ConnectCard({
           description={
             onShowCode
               ? t("Adding this computer from another one? Type this code on the other computer.")
-              : t("Sign in first, then show this code on the computer adding this one.")
+              : t("Sign in first, then type this code on the computer adding this one.")
           }
         >
           <button

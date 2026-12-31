@@ -247,7 +247,9 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
         <ol className="rounded-lg border border-border">
           <Step n={1} title={t("Run this on the other computer")}>
             <Command channel={channel} device={device} />
-            {t("It needs nothing installed, and works on a server or over SSH.")}
+            {t(
+              "It needs nothing installed except curl on Linux, and works on a server or over SSH.",
+            )}
           </Step>
           <Step n={2} title={t("Sign in there")}>
             {t("It prints a link that opens on any device.")} {signIn}

@@ -1652,7 +1652,7 @@ export function Composer({
                 name: o.host.name,
               })
             : why && on === false
-              ? t("Turn on {{name}} under Agents can work here, in Settings > Connections.", {
+              ? t("Turn on {{name}} under Agents can work here, in Settings > Sharing & access.", {
                   name: o.host.name,
                 })
               : undefined,

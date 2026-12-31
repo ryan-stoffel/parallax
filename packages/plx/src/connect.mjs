@@ -551,7 +551,7 @@ export function status(deps, json = false) {
       ["Account", account ?? "not signed in (run plx connect)"],
       ["Host id", hostId],
       ["Relay", !relay.on ? "off" : relay.connected ? "on, connected" : `on, not connected${relay.problem ? `: ${relay.problem}` : ""}`],
-      ["Reach from anywhere", !remote.on ? "off" : remote.listening ? "on, listening" : `on, not listening${remote.problem ? `: ${remote.problem}` : ""}`],
+      ["Network access", !remote.on ? "off" : remote.listening ? "on, listening" : `on, not listening${remote.problem ? `: ${remote.problem}` : ""}`],
       ["Routes", routes.length ? routes.join(", ") : "none"],
       ["Approved devices", String(approvedDevices)],
       ...checkRows(check),

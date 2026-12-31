@@ -54,8 +54,8 @@ the agent CLIs it runs, git worktrees, and the SQLite store. The app is only a c
 - Each thread runs in its own git worktree under `worktrees/` in the data folder.
 - Parallax Connect joins computers signed in to one Parallax account. With `relay` on, plxd keeps
   one WebSocket to Parallax Relay (`relay.parallax.codes`), for phone notifications, webhooks, and
-  streams from the user's other devices. The app calls `relay` Reach from anywhere. With `remote`
-  on (the app's Pair computers on this network), it listens on TCP 7341 with TLS, and the relay
+  streams from the user's other devices. The app calls `relay` Parallax Connect. With `remote`
+  on (the app's Network access), it listens on TCP 7341 with TLS, and the relay
   carries only ciphertext to that listener. `npx plx-cli connect` sets this up. A new device or
   computer joins by itself when its sign-in was finished in a browser (0116), or needs one approval
   with a 6-digit code where Require approval for new devices is on.

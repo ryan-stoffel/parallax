@@ -23,7 +23,7 @@ Every route is TLS from your device to `plxd`, pinned to that computer's key. Th
 
 **With the app.** On the new computer, install Parallax and sign in to the same account. Your computers and it then connect by themselves.
 
-**In a terminal.** Run `npx plx-cli connect` on the new computer. Or go to Settings > Computers > Add computer in the desktop app, or Settings > Connections > Add computer on the phone, and copy the command for its system, which needs nothing installed. With a browser on that computer, sign in there and you're done.
+**In a terminal.** Run `npx plx-cli connect` on the new computer. Or go to Settings > Computers > Add computer in the desktop app, or Settings > Connections > Add computer on the phone, and copy the command for its system, which needs nothing installed except `curl` on Linux. With a browser on that computer, sign in there and you're done.
 
 **A server with no browser.** Over SSH, plx signs in with a link you open on another device. Your devices connect to the server by themselves, and you can use everything on it. The one thing left is agents that work across the server and your other computers, since nothing yet shows those computers that the server is yours. If the desktop app also has it as an SSH host, the app takes care of that. It doesn't ask first, even with Require approval for new devices on, so add only servers you trust as SSH hosts. Otherwise, in the desktop app, type the 6-digit code the terminal shows, for that server in Settings > Connections. A code lasts 10 minutes and works once. `plx connect approve` shows a new one.
 

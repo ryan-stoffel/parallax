@@ -91,8 +91,8 @@ The relay's streams end at `plxd`'s listener on this computer, TCP port 7341.
 | `Relay`: `off` | Turn on Parallax Connect in Settings, or run `npx plx-cli connect`. |
 | `Relay`: `on, not connected: <reason>` | See the reason under [Relay](#relay-relay). |
 | `This computer isn't registered with the relay yet. Sign in to Parallax to register it.` | Run `npx plx-cli connect` here, or sign in to the app here. |
-| `Reach from anywhere`: `off` | This row is the setting the app calls Pair computers on this network. Turn that on, or run `npx plx-cli connect`. The app's Parallax Connect switch turns on this row and the `Relay` row. |
-| `Reach from anywhere`: `on, not listening: <reason>` | See the reason under [Listener](#listener-listener). |
+| `Network access`: `off` | This row is the app's Network access switch, in Settings > Sharing & access. Turn that on, or run `npx plx-cli connect`. The app's Parallax Connect switch turns on this row and the `Relay` row. |
+| `Network access`: `on, not listening: <reason>` | See the reason under [Listener](#listener-listener). |
 | `Routes`: `none` | The listener isn't up. Fix that first. |
 | `<device> is waiting for approval. Run plx connect approve.` | Run `npx plx-cli connect approve`, compare the codes, then press Enter, or `n` to deny. |
 
@@ -261,7 +261,7 @@ A computer can refuse the phone with its own reason, shown as written here:
 
 | Message | What to do |
 | --- | --- |
-| `Reach from anywhere is off on this computer` | Turn it on there, or run `npx plx-cli connect` there. |
+| `Reach from anywhere is off on this computer` | `plxd` still uses the old name. Turn on Parallax Connect there, or run `npx plx-cli connect` there. |
 | `this computer isn't signed in to an account` | Run `npx plx-cli connect` there. |
 | `this computer's clock is off; set it to the right time` | Set that computer's clock. It can be off by 5 minutes at most. |
 | `too many new devices asked this hour` | A computer takes 5 requests an hour. Wait, or use `npx plx-cli connect approve` there. |
