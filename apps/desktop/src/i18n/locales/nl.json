@@ -2983,7 +2983,7 @@
   "On this computer": "Op deze computer",
   "On this network": "Op dit netwerk",
   "On webhook": "Bij webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Open op je computer Instellingen, dan Verbindingen, en kies Een apparaat koppelen. Kies hem hier en voer de code in die hij toont. Een gekoppelde telefoon heeft volledige controle over die computer.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Open op je computer Instellingen › {{page}}, zet ‘{{setting}}’ aan en kies ‘{{button}}’. Kies hem hier en voer de code in die hij toont. Een gekoppelde telefoon heeft volledige controle over die computer.",
   "On, but out of reach": "Aan, maar niet bereikbaar",
   "One line": "Eén regel",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Een van de api-keys van de hub. Bewaard in de sleutelhanger van elke computer.",

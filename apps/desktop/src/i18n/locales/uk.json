@@ -3271,7 +3271,7 @@
   "On this computer": "На цьому комп’ютері",
   "On this network": "У цій мережі",
   "On webhook": "За webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "На своєму комп’ютері відкрийте «Налаштування», потім «З’єднання» і виберіть «З’єднати пристрій у пару». Виберіть його тут і введіть код, який він покаже. З’єднаний телефон повністю керує тим комп’ютером.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "На своєму комп’ютері відкрийте «Налаштування › {{page}}», увімкніть «{{setting}}» і виберіть «{{button}}». Виберіть його тут і введіть код, який він покаже. З’єднаний телефон повністю керує тим комп’ютером.",
   "On, but out of reach": "Увімкнено, але зв’язку немає",
   "One line": "Один рядок",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Один з api-keys хаба. Зберігається в сховищі ключів кожного комп’ютера.",

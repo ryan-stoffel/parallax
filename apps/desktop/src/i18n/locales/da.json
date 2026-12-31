@@ -2983,7 +2983,7 @@
   "On this computer": "På denne computer",
   "On this network": "På dette netværk",
   "On webhook": "Ved webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Åbn Indstillinger og derefter Forbindelser på din computer, og vælg Par en enhed. Vælg den her, og indtast koden, den viser. En parret telefon har fuld kontrol over den computer.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Åbn Indstillinger › {{page}} på din computer, slå “{{setting}}” til, og vælg “{{button}}”. Vælg den her, og indtast koden, den viser. En parret telefon har fuld kontrol over den computer.",
   "On, but out of reach": "Til, men kan ikke nås",
   "One line": "Én linje",
   "One of the hub's api-keys. Kept in each computer's keychain.": "En af hubbens api-keys. Gemt i hver computers nøglering.",

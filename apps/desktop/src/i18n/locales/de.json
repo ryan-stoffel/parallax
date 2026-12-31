@@ -2983,7 +2983,7 @@
   "On this computer": "Auf diesem Computer",
   "On this network": "In diesem Netzwerk",
   "On webhook": "Bei Webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Öffne auf deinem Computer die Einstellungen, dann „Verbindungen“, und wähle „Gerät koppeln“. Wähle ihn hier aus und gib den angezeigten Code ein. Ein gekoppeltes Telefon hat volle Kontrolle über diesen Computer.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Öffne auf deinem Computer Einstellungen › {{page}}, schalte „{{setting}}“ ein und wähle „{{button}}“. Wähle ihn hier aus und gib den angezeigten Code ein. Ein gekoppeltes Telefon hat volle Kontrolle über diesen Computer.",
   "On, but out of reach": "Aktiviert, aber nicht erreichbar",
   "One line": "Eine Zeile",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Einer der api-keys des Hubs. Im Schlüsselbund jedes Computers gespeichert.",

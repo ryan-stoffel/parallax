@@ -3127,7 +3127,7 @@
   "On this computer": "Su questo computer",
   "On this network": "Su questa rete",
   "On webhook": "Su webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Sul tuo computer, apri Impostazioni, poi Connessioni, e scegli Associa un dispositivo. Selezionalo qui e inserisci il codice che mostra. Un telefono associato ha il pieno controllo di quel computer.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Sul tuo computer, apri Impostazioni › {{page}}, attiva «{{setting}}» e scegli «{{button}}». Selezionalo qui e inserisci il codice che mostra. Un telefono associato ha il pieno controllo di quel computer.",
   "On, but out of reach": "Attivo, ma non raggiungibile",
   "One line": "Una riga",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Una delle api-keys dell'hub. Conservata nel portachiavi di ciascun computer.",

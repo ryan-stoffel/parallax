@@ -2983,7 +2983,7 @@
   "On this computer": "Σε αυτόν τον υπολογιστή",
   "On this network": "Σε αυτό το δίκτυο",
   "On webhook": "Σε webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Στον υπολογιστή σας, ανοίξτε τις Ρυθμίσεις, μετά τις Συνδέσεις, και επιλέξτε Σύζευξη συσκευής. Επιλέξτε τον εδώ και εισαγάγετε τον κωδικό που εμφανίζει. Ένα τηλέφωνο σε σύζευξη έχει πλήρη έλεγχο εκείνου του υπολογιστή.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Στον υπολογιστή σας, ανοίξτε τις Ρυθμίσεις › {{page}}, ενεργοποιήστε το «{{setting}}» και επιλέξτε «{{button}}». Επιλέξτε τον εδώ και εισαγάγετε τον κωδικό που εμφανίζει. Ένα τηλέφωνο σε σύζευξη έχει πλήρη έλεγχο εκείνου του υπολογιστή.",
   "On, but out of reach": "Ενεργό, αλλά χωρίς πρόσβαση",
   "One line": "Μία γραμμή",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Ένα από τα api-keys του κόμβου. Φυλάσσεται στην κλειδοθήκη κάθε υπολογιστή.",

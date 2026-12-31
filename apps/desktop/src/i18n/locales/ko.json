@@ -2839,7 +2839,7 @@
   "On this computer": "이 컴퓨터에서",
   "On this network": "이 네트워크에서",
   "On webhook": "웹훅 시",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "컴퓨터에서 설정을 열고 연결을 선택한 다음 기기 페어링을 선택하세요. 여기에서 해당 컴퓨터를 고르고 표시된 코드를 입력하세요. 페어링된 휴대폰은 해당 컴퓨터를 완전히 제어할 수 있습니다.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "컴퓨터에서 설정 › {{page}} 페이지를 열고 ‘{{setting}}’ 항목을 켠 다음 ‘{{button}}’ 버튼을 선택하세요. 여기에서 해당 컴퓨터를 고르고 표시된 코드를 입력하세요. 페어링된 휴대폰은 해당 컴퓨터를 완전히 제어할 수 있습니다.",
   "On, but out of reach": "켜져 있지만 연결할 수 없음",
   "One line": "한 줄",
   "One of the hub's api-keys. Kept in each computer's keychain.": "허브의 api-keys 중 하나입니다. 각 컴퓨터의 키체인에 보관됩니다.",

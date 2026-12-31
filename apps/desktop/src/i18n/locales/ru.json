@@ -3271,7 +3271,7 @@
   "On this computer": "На этом компьютере",
   "On this network": "В этой сети",
   "On webhook": "По webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "На компьютере откройте Настройки, затем Подключения, и выберите «Сопряжение устройства». Выберите его здесь и введите код, который он показывает. Сопряженный телефон получает полный контроль над тем компьютером.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "На компьютере откройте «Настройки › {{page}}», включите «{{setting}}» и выберите «{{button}}». Выберите его здесь и введите код, который он показывает. Сопряженный телефон получает полный контроль над тем компьютером.",
   "On, but out of reach": "Включено, но связи нет",
   "One line": "Одна строка",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Один из api-keys хаба. Хранится в связке ключей каждого компьютера.",

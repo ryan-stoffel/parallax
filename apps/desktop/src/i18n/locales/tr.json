@@ -2983,7 +2983,7 @@
   "On this computer": "Bu bilgisayarda",
   "On this network": "Bu ağda",
   "On webhook": "Webhook'ta",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Bilgisayarınızda Ayarlar'ı, ardından Bağlantılar'ı açın ve Cihaz eşle'yi seçin. Buradan onu seçin ve gösterdiği kodu girin. Eşlenmiş bir telefon o bilgisayarın tam denetimine sahiptir.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Bilgisayarınızda Ayarlar › {{page}} bölümünü açın, “{{setting}}” seçeneğini açın ve “{{button}}” düğmesini seçin. Buradan onu seçin ve gösterdiği kodu girin. Eşlenmiş bir telefon o bilgisayarın tam denetimine sahiptir.",
   "On, but out of reach": "Açık ama erişilemiyor",
   "One line": "Tek satır",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Merkezin API anahtarlarından biri. Her bilgisayarın anahtar zincirinde tutulur.",

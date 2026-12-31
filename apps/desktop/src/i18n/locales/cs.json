@@ -3271,7 +3271,7 @@
   "On this computer": "Na tomto počítači",
   "On this network": "V této síti",
   "On webhook": "Při webhooku",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Na svém počítači otevřete Nastavení, pak Připojení, a zvolte Spárovat zařízení. Vyberte ho tady a zadejte kód, který zobrazí. Spárovaný telefon má nad tím počítačem plnou kontrolu.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Na svém počítači otevřete Nastavení › {{page}}, zapněte „{{setting}}“ a zvolte „{{button}}“. Vyberte ho tady a zadejte kód, který zobrazí. Spárovaný telefon má nad tím počítačem plnou kontrolu.",
   "On, but out of reach": "Zapnuto, ale mimo dosah",
   "One line": "Jeden řádek",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Jeden z api-keys hubu. Uložen v klíčence každého počítače.",

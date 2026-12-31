@@ -2839,7 +2839,7 @@
   "On this computer": "Trên máy tính này",
   "On this network": "Trên mạng này",
   "On webhook": "Khi có webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Trên máy tính của bạn, mở Cài đặt, rồi Kết nối, và chọn Ghép nối thiết bị. Chọn nó ở đây và nhập mã nó hiển thị. Điện thoại đã ghép nối có toàn quyền điều khiển máy tính đó.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Trên máy tính của bạn, mở Cài đặt › {{page}}, bật “{{setting}}” rồi chọn “{{button}}”. Chọn nó ở đây và nhập mã nó hiển thị. Điện thoại đã ghép nối có toàn quyền điều khiển máy tính đó.",
   "On, but out of reach": "Đang bật nhưng không kết nối được",
   "One line": "Một dòng",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Một trong các api-key của hub. Được giữ trong keychain của mỗi máy tính.",

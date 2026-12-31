@@ -63,8 +63,10 @@ export function Pairing({
         {t("Pair with your computer")}
       </T>
       <T muted>
+        {/* Each name is as the desktop app's Sharing & access shows it. */}
         {t(
-          "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.",
+          "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.",
+          { page: t("Sharing & access"), setting: t("Network access"), button: t("Pair a device") },
         )}
       </T>
 

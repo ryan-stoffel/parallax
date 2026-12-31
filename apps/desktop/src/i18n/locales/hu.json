@@ -2983,7 +2983,7 @@
   "On this computer": "Ezen a számítógépen",
   "On this network": "Ezen a hálózaton",
   "On webhook": "Webhookra",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "A számítógépén nyissa meg a Beállításokat, majd a Kapcsolatokat, és válassza az Eszköz párosítása lehetőséget. Válassza ki itt, és adja meg a megjelenő kódot. A párosított telefon teljes irányítást kap a számítógép felett.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "A számítógépén nyissa meg a Beállítások › {{page}} részt, kapcsolja be ezt: „{{setting}}”, majd válassza ezt: „{{button}}”. Válassza ki itt, és adja meg a megjelenő kódot. A párosított telefon teljes irányítást kap a számítógép felett.",
   "On, but out of reach": "Bekapcsolva, de nem érhető el",
   "One line": "Egy sor",
   "One of the hub's api-keys. Kept in each computer's keychain.": "A hub egyik api-kulcsa. Minden számítógép kulcskarikájában tárolva.",

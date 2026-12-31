@@ -3127,7 +3127,7 @@
   "On this computer": "Pe acest computer",
   "On this network": "În această rețea",
   "On webhook": "La webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Pe computer, deschide Setări, apoi Conexiuni, și alege Asociază un dispozitiv. Alege-l aici și introdu codul afișat. Un telefon asociat are control complet asupra acelui computer.",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "Pe computer, deschide Setări › {{page}}, activează „{{setting}}” și alege „{{button}}”. Alege-l aici și introdu codul afișat. Un telefon asociat are control complet asupra acelui computer.",
   "On, but out of reach": "Activat, dar inaccesibil",
   "One line": "Un singur rând",
   "One of the hub's api-keys. Kept in each computer's keychain.": "Una dintre cheile api ale hubului. Păstrată în keychain-ul fiecărui computer.",

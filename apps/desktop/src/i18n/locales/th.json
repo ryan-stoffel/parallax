@@ -2839,7 +2839,7 @@
   "On this computer": "บนคอมพิวเตอร์นี้",
   "On this network": "ในเครือข่ายนี้",
   "On webhook": "เมื่อมี webhook",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "บนคอมพิวเตอร์ของคุณ เปิดการตั้งค่า แล้วไปที่ การเชื่อมต่อ และเลือก จับคู่อุปกรณ์ เลือกเครื่องนั้นที่นี่แล้วป้อนรหัสที่แสดง โทรศัพท์ที่จับคู่แล้วควบคุมคอมพิวเตอร์เครื่องนั้นได้ทั้งหมด",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "บนคอมพิวเตอร์ของคุณ เปิดการตั้งค่า › {{page}} เปิด “{{setting}}” แล้วเลือก “{{button}}” เลือกเครื่องนั้นที่นี่แล้วป้อนรหัสที่แสดง โทรศัพท์ที่จับคู่แล้วควบคุมคอมพิวเตอร์เครื่องนั้นได้ทั้งหมด",
   "On, but out of reach": "เปิดอยู่ แต่เข้าถึงไม่ได้",
   "One line": "บรรทัดเดียว",
   "One of the hub's api-keys. Kept in each computer's keychain.": "หนึ่งใน api-keys ของฮับ เก็บไว้ในพวงกุญแจของคอมพิวเตอร์แต่ละเครื่อง",

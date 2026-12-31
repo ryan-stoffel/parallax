@@ -2839,7 +2839,7 @@
   "On this computer": "このコンピューター上",
   "On this network": "このネットワーク上",
   "On webhook": "webhook時",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "コンピューターで「設定」、「接続」の順に開き、「デバイスをペアリング」を選択します。ここでそのコンピューターを選び、表示されたコードを入力してください。ペアリングしたスマートフォンはそのコンピューターを完全に制御できます。",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "コンピューターで「設定」›「{{page}}」を開き、「{{setting}}」をオンにして「{{button}}」を選択します。ここでそのコンピューターを選び、表示されたコードを入力してください。ペアリングしたスマートフォンはそのコンピューターを完全に制御できます。",
   "On, but out of reach": "オンですが接続できません",
   "One line": "1行",
   "One of the hub's api-keys. Kept in each computer's keychain.": "ハブのAPIキーの1つ。各コンピューターのキーチェーンに保存されます。",

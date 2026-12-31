@@ -2839,7 +2839,7 @@
   "On this computer": "在這台電腦上",
   "On this network": "在此網路上",
   "On webhook": "收到 webhook 時",
-  "On your computer, open Settings, then Connections, and choose Pair a device. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "在你的電腦上，打開「設定」，然後打開「連線」，並選擇「配對裝置」。在這裡選取該電腦，然後輸入它顯示的代碼。已配對的手機可以完全控制該電腦。",
+  "On your computer, open Settings › {{page}}, turn on {{setting}} and choose {{button}}. Pick it here and enter the code it shows. A paired phone has full control of that computer.": "在你的電腦上打開「設定 › {{page}}」，開啟「{{setting}}」，並選擇「{{button}}」。在這裡選取該電腦，然後輸入它顯示的代碼。已配對的手機可以完全控制該電腦。",
   "On, but out of reach": "已開啟，但無法連上",
   "One line": "單行",
   "One of the hub's api-keys. Kept in each computer's keychain.": "中樞的其中一個 api-key。保存在每台電腦的鑰匙圈中。",
