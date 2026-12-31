@@ -205,8 +205,9 @@ export class NoticeWatch<T extends string> {
 
   constructor(private readonly changed: () => void) {}
 
-  /** One read: the problem it found, if any. */
-  read(found: T | undefined): void {
+  /** One read: the problem it found, if any. One that doesn't count can only end the notice. */
+  read(found: T | undefined, counts = true): void {
+    if (found && !counts) return;
     this.failed = found ? this.failed + 1 : 0;
     const next = this.failed >= OUTAGE_READS ? found : undefined;
     if (next === this.current) return;

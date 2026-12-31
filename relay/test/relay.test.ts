@@ -2203,6 +2203,23 @@ describe("a list that changed (PLX-2016)", () => {
     expect(reader.control.told).toBe(1);
   });
 
+  it("remembers it for an hour from a read, saved again only once half of that is gone", async () => {
+    const { reader, other } = await pair();
+    const object = hosts.get(hosts.idFromName(other.host.id));
+    /** How long it's remembered after a read, when `left` remained before. */
+    const after = async (left: number) => {
+      await runInDurableObject(object, (_: HostRelay, state) => state.storage.put("watchers", { [reader.host.id]: Date.now() + left }));
+      await read(reader.token, reader.host.id);
+      return runInDurableObject(object, async (_: HostRelay, state) => {
+        const watchers = (await state.storage.get<Record<string, number>>("watchers"))!;
+        return watchers[reader.host.id]! - Date.now();
+      });
+    };
+    const minute = 60_000;
+    expect(await after(WATCH / 2 - minute)).toBeGreaterThan(WATCH - minute);
+    expect(await after(WATCH / 2 + minute)).toBeLessThanOrEqual(WATCH / 2 + minute);
+  });
+
   it("tells the account's other hosts of a new one and of one removed, and no one else", async () => {
     const { reader, other } = await pair();
     const stranger = await online();
@@ -2219,6 +2236,43 @@ describe("a list that changed (PLX-2016)", () => {
     expect((await call(`/v1/hosts/${added.id}`, { method: "DELETE", token: reader.token })).status).toBe(200);
     await expect.poll(() => [reader.control.told, other.control.told]).toEqual([2, 2]);
     expect(stranger.control.told).toBe(0);
+  });
+
+  it("tells them of one removed when the first call to the account's object, and the first to theirs, fails", async () => {
+    const { reader, other } = await pair();
+    const added = await newHost();
+    expect((await register(added, reader.token)).status).toBe(200);
+    await expect.poll(() => [reader.control.told, other.control.told]).toEqual([1, 1]);
+
+    const lost = () => {
+      throw new Error("Network connection lost.");
+    };
+    const { left } = UserAccount.prototype;
+    const spies = [
+      vi.spyOn(UserAccount.prototype, "left").mockImplementationOnce(function (this: UserAccount, id) {
+        left.call(this, id);
+        vi.spyOn(UserAccount.prototype, "hosts").mockImplementationOnce(lost);
+      }),
+      vi.spyOn(HostRelay.prototype, "tellHosts").mockImplementationOnce(lost),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+    ];
+    try {
+      expect((await call(`/v1/hosts/${added.id}`, { method: "DELETE", token: reader.token })).status).toBe(200);
+      await expect.poll(() => [reader.control.told, other.control.told]).toEqual([2, 2]);
+    } finally {
+      for (const spy of [...spies, vi.mocked(UserAccount.prototype.hosts)]) spy.mockRestore();
+    }
+  });
+
+  it("tells the old account's other hosts when one registers under another account", async () => {
+    const { reader } = await pair();
+    const stranger = await online();
+    // Never online, so its going is no drop, which would tell them too.
+    const moving = await newHost();
+    expect((await register(moving, reader.token)).status).toBe(200);
+    await expect.poll(() => reader.control.told).toBe(1);
+    expect((await register(moving, stranger.token)).status).toBe(200);
+    await expect.poll(() => [reader.control.told, stranger.control.told]).toEqual([2, 1]);
   });
 
   it("tells every host of the account, itself too, when one nears its daily limit", async () => {

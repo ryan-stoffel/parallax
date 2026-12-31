@@ -2371,6 +2371,9 @@ let listWait: { local: Connection; version: number } | undefined;
  *  next look sees the change, so computers that come and go cost no more than the timer alone. */
 const MAX_SAVED_LOOKS = 3;
 let savedLooks = MAX_SAVED_LOOKS;
+/** Whether the next read is one of those. An outage it finds doesn't count toward the notice, or a blip
+ *  would show it: losing the relay brings this read at once, and the timer's can follow a second later. */
+let earlyLook = false;
 
 /**
  * Whether the account's list still stands, so a look needn't ask the relay for it (PLX-2016). plxd
@@ -2412,6 +2415,7 @@ async function waitForChange(local: Connection, version: number): Promise<void> 
   listWait = undefined;
   if ("error" in answer || !savedLooks || !anyWindowVisible() || !someoneHere()) return;
   savedLooks--;
+  earlyLook = true;
   void discoverAccounts();
 }
 
@@ -2440,9 +2444,11 @@ async function readAccountList(rests = false): Promise<RelayHostsResult | undefi
   const token = await account?.accessToken();
   if (token && rests) return undefined;
   lastRead = undefined;
+  const counts = !earlyLook;
+  earlyLook = false;
   if (!token) {
     const unreachable = account?.clerkUnreachable();
-    outageWatch.read(net.isOnline() && unreachable ? "clerk" : undefined);
+    outageWatch.read(net.isOnline() && unreachable ? "clerk" : undefined, counts);
     // Signed out, so no account to be on. With Clerk down, it's unknown, so it stays as it was.
     if (!unreachable) {
       notListedWatch.read(undefined);
@@ -2454,7 +2460,7 @@ async function readAccountList(rests = false): Promise<RelayHostsResult | undefi
   if (local?.state.status !== "connected") return undefined;
   const answer = await listHosts(local, token);
   if ("error" in answer) {
-    outageWatch.read(net.isOnline() ? outageOf(answer.error) : undefined);
+    outageWatch.read(net.isOnline() ? outageOf(answer.error) : undefined, counts);
     return undefined;
   }
   const outage = outageWatch.current;

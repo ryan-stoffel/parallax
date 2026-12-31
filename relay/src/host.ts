@@ -258,7 +258,9 @@ export class HostRelay extends DurableObject<Env> {
    *  memory, since an eviction ends that work too. */
   private removals = 0;
   /** The [`Watchers`] told of a change whose app hasn't read the list since, so isn't told again. In
-   *  memory: after an eviction one may hear twice. */
+   *  memory: once this object sleeps, after about 10 quiet seconds, the next change tells them again.
+   *  Saving it would cost more than those messages: a row written costs as much as six, and each read
+   *  after a change would write one. */
   private told = new Set<string>();
   /** The last change of this host's registration to start: see [`inTurn`]. */
   private changes: Promise<unknown> = Promise.resolve();
@@ -657,7 +659,9 @@ export class HostRelay extends DurableObject<Env> {
         "host.accountChanged",
         () => this.context(),
         async () => {
-          const ids = await this.env.USERS.get(this.env.USERS.idFromName(user)).hosts();
+          const ids = await this.twice("host.accountChanged", () =>
+            this.env.USERS.get(this.env.USERS.idFromName(user)).hosts(),
+          );
           await this.tellEach(user, ids.filter((id) => id !== hostId));
         },
       ),
@@ -667,14 +671,22 @@ export class HostRelay extends DurableObject<Env> {
   private async tellEach(user: string, ids: string[]) {
     await Promise.all(
       ids.map((id) =>
-        this.env.HOSTS.get(this.env.HOSTS.idFromName(id))
-          .tellHosts(user)
-          .catch((error) => {
-            this.told.delete(id);
-            logError("host.tellHosts", this.context(), error);
-          }),
+        this.twice("host.tellHosts", () => this.env.HOSTS.get(this.env.HOSTS.idFromName(id)).tellHosts(user)).catch((error) => {
+          this.told.delete(id);
+          logError("host.tellHosts", this.context(), error);
+        }),
       ),
     );
+  }
+
+  /** What `call` answers, with a second try when it fails, which is logged as `event`. */
+  private async twice<T>(event: string, call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      logError(event, this.context(), error);
+      return call();
+    }
   }
 
   /** Word from another of `user`'s hosts that their list changed, for plxd here, if this host is theirs and
@@ -736,11 +748,7 @@ export class HostRelay extends DurableObject<Env> {
    * `user`'s before, which the account's other computers hear of.
    */
   private async join(user: string, hostId: string, fresh: boolean): Promise<Refusal | null> {
-    const tell = () => this.env.USERS.get(this.env.USERS.idFromName(user)).joined(hostId);
-    const answer = await tell().catch((error) => {
-      logError("host.join", this.context(), error);
-      return tell();
-    });
+    const answer = await this.twice("host.join", () => this.env.USERS.get(this.env.USERS.idFromName(user)).joined(hostId));
     const refusal = notJoined(answer);
     if (refusal) await (await this.forget(user))?.closed;
     else if (fresh) this.accountChanged(user, hostId);

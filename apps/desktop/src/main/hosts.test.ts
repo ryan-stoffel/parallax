@@ -722,6 +722,71 @@ test.each([
   },
 );
 
+test.each(["relay", "clerk"])(
+  "an outage (%s) still takes two of the timer's looks to show when a change brings a look before them, and a blip shows nothing (PLX-2016)",
+  async (what) => {
+    vi.useFakeTimers();
+    try {
+      const { relay, account, reads } = await followed();
+      const notice = () => fake.sent.get("parallax:connectNotice");
+      const down = (is: boolean) => {
+        if (what === "relay") relay.answer = is ? lost : undefined;
+        else {
+          fake.clerkDown = is;
+          account.accessToken = async () => (is ? undefined : relayToken);
+        }
+      };
+      await reads(1);
+      // Down 1 second before the timer's look, for less than 15 seconds.
+      await vi.advanceTimersByTimeAsync(14_000);
+      down(true);
+      await relay.change();
+      await vi.advanceTimersByTimeAsync(1_000);
+      down(false);
+      await reads(1);
+      expect(notice()).toBeUndefined();
+
+      // The same, for longer.
+      await vi.advanceTimersByTimeAsync(14_000);
+      down(true);
+      await relay.change();
+      await vi.advanceTimersByTimeAsync(15_999);
+      expect(notice()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(notice()).toBe(what);
+      down(false);
+      await reads(0.25);
+      expect(notice()).toBeNull();
+    } finally {
+      fake.clerkDown = false;
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a change is looked at at once while looks are saved, and each of the timer's looks that rests saves one, up to 3 (PLX-2016)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { relay, reads } = await followed();
+    /** How many of the next 5 changes are looked at at once. */
+    const atOnce = async () => {
+      const { asked } = relay;
+      for (let i = 0; i < 5; i++) await relay.change();
+      return relay.asked - asked;
+    };
+    expect(await atOnce()).toBe(3);
+    // The next look sees the changes that weren't, and the two after it rest.
+    expect(await reads(0.75)).toBe(1);
+    expect(await atOnce()).toBe(2);
+    expect(await reads(4)).toBe(1);
+    expect(await atOnce()).toBe(3);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("the account's list rests with a computer that's offline or turned off here, and Clerk going down still shows (PLX-2016)", async () => {
   vi.useFakeTimers();
   try {
