@@ -101,6 +101,6 @@ test("a skill and a file go as their text, and come back as chips when the threa
   expect(outgoing(draft, takes)).toEqual({ text });
   expect(mentionsIn(linked(text, {}, names))).toEqual([skill, file]);
   expect(outgoing(linked(text, {}, names), takes)).toEqual({ text });
-  for (const plain of ["/other and @src/other.py", "`/babysit-pr`", "```\n/babysit-pr\n```"])
+  for (const plain of ["[Open @src/__init__.py now](https://example.com)", "/other and @src/other.py", "`/babysit-pr`", "```\n/babysit-pr\n```"])
     expect(linked(plain, {}, names)).toBe(plain);
 });

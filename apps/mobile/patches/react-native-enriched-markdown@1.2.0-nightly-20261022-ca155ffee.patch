@@ -90,10 +90,10 @@ index a961e675a0b0e4358675f9de6d8c75e83dd34bae..a28d9d95b4a8bd804c51597af0a3074d
      try {
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/input/spans/LinkChipSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/input/spans/LinkChipSpan.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd4de2ebb7a8b44705cd79412bde3619931ab588
+index 0000000000000000000000000000000000000000..f3908dd3d41bf0b7da3e119421803f805dfb4303
 --- /dev/null
 +++ b/android/src/main/java/com/swmansion/enriched/markdown/input/spans/LinkChipSpan.kt
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,113 @@
 +package com.swmansion.enriched.markdown.input.spans
 +
 +import android.graphics.Canvas
@@ -101,6 +101,7 @@ index 0000000000000000000000000000000000000000..cd4de2ebb7a8b44705cd79412bde3619
 +import android.graphics.PorterDuff
 +import android.graphics.PorterDuffColorFilter
 +import android.graphics.RectF
++import android.text.Layout
 +import android.text.Spanned
 +import android.text.TextPaint
 +import android.text.style.CharacterStyle
@@ -140,8 +141,14 @@ index 0000000000000000000000000000000000000000..cd4de2ebb7a8b44705cd79412bde3619
 +      val to = min(end, layout.getLineEnd(line))
 +      if (from >= to) continue
 +      val left = layout.getPrimaryHorizontal(from)
-+      // The end of a wrapped line is the start of the next one.
-+      val right = if (to == layout.getLineEnd(line)) layout.getLineRight(line) else layout.getPrimaryHorizontal(to)
++      // The end of a wrapped line is the start of the next one, so the line's own edge ends the chip:
++      // its left one in right-to-left text.
++      val right =
++        when {
++          to != layout.getLineEnd(line) -> layout.getPrimaryHorizontal(to)
++          layout.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT -> layout.getLineLeft(line)
++          else -> layout.getLineRight(line)
++        }
 +      view.paint.getFontMetrics(metrics)
 +      val middle = layout.getLineBaseline(line) + (metrics.ascent + metrics.descent) / 2
 +      val inset = density / 2

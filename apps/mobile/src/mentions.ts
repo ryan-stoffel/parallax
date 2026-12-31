@@ -197,10 +197,10 @@ export interface Names {
   known: (token: string) => boolean;
 }
 
-/** `text` with its `known` files and skills as links, other than in code. */
+/** `text` with its `known` files and skills as links, other than in code and in a link's own text. */
 const tokensLinked = (text: string, known: (token: string) => boolean) =>
   text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\))/)
     .map((part, i) =>
       i % 2 ? part : part.replace(sentTokens, (token) => (known(token) ? sentLink(tokenMention(token)) : token)),
     )

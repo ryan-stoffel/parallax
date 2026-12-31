@@ -370,16 +370,13 @@ function useLinked(hostId: string, known: (token: string) => boolean): (text: st
 }
 
 /**
- * Whether a `/name` or `@path` in the thread's messages is one of its skills or files, as the
+ * Whether a `/name` or `@path` in `said`, the thread's messages, is one of its skills or files, as the
  * desktop's `useKnownMentions`. The skills are asked for once a message has a `/name`, and the files
  * again for each new `@path`, which may be a new file.
  */
-function useKnownTokens(hostId: string, runId: string, backend: string | undefined, items: readonly Item[], connected: boolean) {
+function useKnownTokens(hostId: string, runId: string, backend: string | undefined, said: string, connected: boolean) {
   const [lists, setLists] = useState<{ skills?: ReadonlySet<string>; files?: ReadonlySet<string> }>({});
-  const tokens = useMemo(
-    () => items.flatMap((i) => (i.kind === "user" && i.text ? (i.text.match(sentTokens) ?? []) : [])),
-    [items],
-  );
+  const tokens = useMemo(() => [...new Set(said.match(sentTokens))], [said]);
   const skills = tokens.some((token) => token[0] === "/");
   const files = tokens.filter((token) => token[0] === "@").join(" ");
   useEffect(() => {
@@ -753,8 +750,6 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
     });
   });
 
-  const known = useKnownTokens(hostId, runId, run?.backend, transcript.items, connected);
-  const withLinks = useLinked(hostId, known);
   const outbox = computer?.outbox;
   const waiting = useSyncExternalStore(
     (listener) => outbox?.subscribe(listener) ?? (() => {}),
@@ -767,6 +762,9 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
   // A thread started on this phone shows its prompt until the transcript has it, which plxd logs
   // with no turn id, so it's matched by there being none.
   const first = transcript.items.some((i) => i.kind === "user") ? undefined : startedPrompt(runId);
+  const said = [...transcript.items.filter((i) => i.kind === "user"), ...(first ? [first] : []), ...pending];
+  const known = useKnownTokens(hostId, runId, run?.backend, said.map((m) => m.text ?? "").join("\n"), connected);
+  const withLinks = useLinked(hostId, known);
   const parent = useMemo(() => (thread && state ? parentLink(state, thread) : undefined), [state, thread]);
   // When the current turn's prompt went, for "Working for".
   const since = transcript.items.findLast((i) => i.kind === "user")?.at;
