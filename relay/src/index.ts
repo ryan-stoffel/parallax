@@ -16,6 +16,9 @@
  *   uses to find and open one: `GET /v1/hosts` and `/v1/hosts/<id>/connect` take a proof signed by
  *   its host key in `x-parallax-peer` instead (0101). Both hosts must have one owner.
  * - `/v1/hooks/<id>/<hookId>/<token>` goes to plxd over its WebSocket, or is held while it's away.
+ * - A plxd that reads the list for its app (`x-parallax-watch`) hears over its WebSocket when a host
+ *   on it joins, leaves, comes online, goes offline, or nears its daily limit (PLX-2016). It hears
+ *   only that, and reads the list again.
  * - A plxd's statement that a device is removed goes, unread and unkept, to its user's other online
  *   plxds over their WebSockets, and they check its signature (0091).
  * - A host moves to another account of its user, on another Clerk instance, with
@@ -53,6 +56,7 @@ import {
   type Refusal,
   type Registered,
   TIME_HEADER,
+  WATCH_HEADER,
 } from "./host";
 import { logError, logged, scrub, short } from "./log";
 import { TurnMeter, turnMeter } from "./meter";
@@ -238,14 +242,24 @@ async function registerHost(env: Env, request: Request, user: string, token: str
   return enroll(env, user, hostId, slot, async () => env.HOSTS.get(env.HOSTS.idFromName(hostId)).register(user, body, tokenHash));
 }
 
-/** The hosts of `user`, as their list shows them. */
-async function listHosts(env: Env, user: string) {
+/**
+ * `GET /v1/hosts`: the hosts of `user` as their list shows them, or what refuses the request. `watcher`
+ * is the plxd that asks for its app (PLX-2016). When it's one of `user`'s, it hears when the list
+ * changes, and the answer says so with `watching`.
+ */
+async function listHosts(env: Env, user: string, watcher?: string | null) {
   const account = env.USERS.get(env.USERS.idFromName(user));
-  const ids = await account.hosts();
+  // One call, since each is billed. An object still on older code during a deploy answers `true`.
+  const answer = await account.allow(true, true);
+  if (!answer) return limited();
+  if (answer === "deleted") return json(401, { error: "unauthorized" });
+  const { hosts: ids, removed } =
+    answer === true ? { hosts: await account.hosts(), removed: await account.removed() } : answer;
+  const watching = watcher && ids.includes(watcher) ? watcher : undefined;
   const hosts = await Promise.all(
-    ids.map((hostId) => env.HOSTS.get(env.HOSTS.idFromName(hostId)).status(user)),
+    ids.map((hostId) => env.HOSTS.get(env.HOSTS.idFromName(hostId)).status(user, watching)),
   );
-  return json(200, { hosts: hosts.filter(Boolean), removed: await account.removed() });
+  return json(200, { hosts: hosts.filter(Boolean), removed, ...(watching ? { watching: true } : {}) });
 }
 
 /** Race the new objects from plxd's data edge (PLX-1781). hostJoined writes nothing. */
@@ -500,7 +514,7 @@ const routes = {
     if (request.method === "GET" && kind === "hosts" && !id && request.headers.has(PEER_HEADER)) {
       const user = await peerUser(env, request, "hosts");
       if (user instanceof Response) return user;
-      return (await refusedBy(env.USERS.get(env.USERS.idFromName(user)))) ?? listHosts(env, user);
+      return listHosts(env, user);
     }
 
     // Clerk's webhook (PLX-1612), which its signature proves. Svix sends again what the limit refuses.
@@ -537,6 +551,7 @@ const routes = {
       return json(401, { error: "unauthorized" });
     const { user, hosted } = signedIn;
     if (!allowedUser(env, user)) return json(403, { error: "user_not_allowed" });
+    if (route === "GET /hosts") return listHosts(env, user, request.headers.get(WATCH_HEADER));
     const account = env.USERS.get(env.USERS.idFromName(user));
     // A ticket is a step of the hosted client's connect, so it skips the look for a tombstone: a
     // deleted account owns no host, and any it asks for is a 404.
@@ -550,8 +565,6 @@ const routes = {
       case "POST /hosts/:id/move":
         if (!HOST_ID.test(id)) return json(404, { error: "not_found" });
         return outliving(moveHost(env, request, id, user, token), ctx);
-      case "GET /hosts":
-        return listHosts(env, user);
       case "DELETE /hosts/:id": {
         if (!HOST_ID.test(id)) return json(404, { error: "not_found" });
         const remove = async () =>
