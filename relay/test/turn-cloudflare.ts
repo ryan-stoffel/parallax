@@ -27,6 +27,8 @@ export function cloudflare() {
     status: { issue: 201, revoke: 204, usage: 200 },
     usage: undefined as unknown,
     slow: undefined as Promise<void> | undefined,
+    /** How long it takes to make a credential, in ms, so that requests made together overlap. */
+    making: 50,
     issued: [] as { username: string; account: string }[],
     revoked: [] as string[],
     /** How many revocations wait for an answer, now and at most. */
@@ -73,8 +75,7 @@ export function cloudflare() {
       return new Response(null, { status: world.status.revoke });
     }
     if (!world.status.issue) return silence(init);
-    // As long as Cloudflare may take, so that requests made together overlap.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, world.making));
     if (world.status.issue !== 201) return Response.json({}, { status: world.status.issue });
     const n = world.issued.length + 1;
     const username = `user-${n}`;

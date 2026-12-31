@@ -191,16 +191,22 @@ describe("an account's daily limit", () => {
     expect(await meter.issue("a", "stream", [])).toEqual(given);
   });
 
-  it("leaves room for as many sessions as may work to stay on the route", async () => {
+  it("lets as many sessions as may work stay on the route all day, until the account used its share", async () => {
     const meter = fresh();
+    world.making = 0;
     const streams = Array.from({ length: MAX_LIVE }, (_, n) => `stream ${n}`);
+    at("2099-01-05T00:00:30Z");
     // plxd leaves the route a minute before a credential ends, and asks for the next one.
-    for (let round = 0; round < 6; round++) {
+    for (; now < Date.parse("2099-01-05T23:55:00Z"); now += TURN_TTL * 1000 - MINUTE) {
       await meter.check();
       for (const stream of streams)
-        expect(await meter.issue("a", stream, streams.filter((other) => other !== stream)), `round ${round}`).toEqual(given);
-      now += TURN_TTL * 1000 - MINUTE;
+        expect(await meter.issue("a", stream, streams.filter((other) => other !== stream)), `${new Date(now)}`).toEqual(given);
     }
+    expect(world.issued).toHaveLength(103 * MAX_LIVE);
+    at("2099-01-05T23:59:00Z");
+    world.used = [{ hour: "2099-01-05T23:00:00Z", account: "a", into: DAILY_GB * GB }];
+    await meter.check();
+    expect(await meter.issue("a", "stream 0", streams.slice(1))).toEqual({ error: "daily_limit" });
   });
 });
 
