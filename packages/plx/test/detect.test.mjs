@@ -1,7 +1,7 @@
 // @ts-check
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -92,33 +92,87 @@ test("macOS' and Linux's details list each plxd with what it says, the running o
   }
 });
 
+const hasPwsh = process.platform !== "win32" && spawnSync("pwsh", ["-v"]).status === 0;
+
+test("Windows' details count only this user's plxd", { skip: !hasPwsh }, () => {
+  const users = realpathSync(mkdtempSync(path.join(tmpdir(), "plx-users-")));
+  const home = path.join(users, "ryan");
+  const log = path.join(users, "log");
+  // PowerShell runs a sh script named plxd.exe here, which Windows wouldn't.
+  const put = (/** @type {string} */ dir) => {
+    mkdirSync(path.join(users, dir), { recursive: true });
+    writeFileSync(path.join(users, dir, "plxd.exe"), `#!/bin/sh\necho "$0" >> "${log}"\necho 'plxd 2612.13116.14406'\n`, { mode: 0o755 });
+  };
+  try {
+    for (const dir of ["ryan/mine", "ryan.old", "ryan2/.parallax-plxd", "sam/.parallax-plxd", "Program Files/Parallax"]) put(dir);
+    /** The plxds Windows would list as running, and what plx makes of them. */
+    const listed = (/** @type {string} */ profile, /** @type {string[]} */ running) => {
+      rmSync(log, { force: true });
+      const processes = running.map((file) => `[pscustomobject]@{ Path = '${file}' }`).join("\n");
+      // The last one is a process whose path this user can't read.
+      const input = `function Get-Process {\n${processes}\n[pscustomobject]@{ Path = $null }\n}\n${WINDOWS_DETAILS}`;
+      const env = { ...process.env, HOME: home, USERPROFILE: profile, LOCALAPPDATA: path.join(home, "Local"), POWERSHELL_TELEMETRY_OPTOUT: "1" };
+      const { status, stdout, stderr } = spawnSync("pwsh", POWERSHELL_ARGS, { input, encoding: "utf8", env });
+      assert.equal(status, 0, stderr);
+      const started = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+      return { lines: stdout.split(/\r?\n/).filter((line) => line.startsWith("plxd=")), started };
+    };
+    const mine = `${home}/mine/plxd.exe`;
+    const others = [
+      `${users}/sam/.parallax-plxd/plxd.exe`,
+      // Folders whose names only start the same, and a path that leaves this user's.
+      `${users}/ryan.old/plxd.exe`,
+      `${users}/ryan2/.parallax-plxd/plxd.exe`,
+      `${home}/../sam/.parallax-plxd/plxd.exe`,
+      `${users}/Program Files/Parallax/plxd.exe`,
+    ];
+    const counted = { lines: [`plxd=${mine}|plxd 2612.13116.14406`], started: [mine] };
+    assert.deepEqual(listed(home, [...others, mine]), counted);
+    assert.deepEqual(listed(home, others), { lines: [], started: [] });
+    for (const profile of [`${home}/`, `${users}/sam/../ryan//`]) assert.deepEqual(listed(profile, [...others, mine]), counted, profile);
+    // Windows' paths ignore case.
+    assert.deepEqual(listed(path.join(users, "RYAN"), [...others, mine]), counted);
+  } finally {
+    rmSync(users, { recursive: true, force: true });
+  }
+});
+
 test("Windows' details list each plxd with what it says, the running one included", { skip: process.platform !== "win32", timeout: 180_000 }, () => {
-  // The temp folder can be a short name, `RUNNER~1`, which PowerShell lists by its full one.
-  const home = realpathSync.native(mkdtempSync(path.join(tmpdir(), "plx-details-")));
+  // The temp folder can be a short name, `RUNNER~1`, where a process has its full one.
+  const profile = mkdtempSync(path.join(tmpdir(), "plx-details-"));
+  const home = realpathSync.native(profile);
   const installed = path.join(home, ".parallax-plxd");
   const app = path.join(home, "Local", "Programs", "Parallax (Nightly)", "resources");
   const elsewhere = path.join(home, "elsewhere");
+  // Another user's folder, whose name starts the same. It logs each start.
+  const other = `${home}.other`;
+  const log = path.join(home, "log");
   try {
-    for (const dir of [installed, app, elsewhere]) mkdirSync(dir, { recursive: true });
+    for (const dir of [installed, app, elsewhere, other]) mkdirSync(dir, { recursive: true });
     // Each has its own class, since one PowerShell can't load two of a name.
     const build = (/** @type {string} */ dir, /** @type {string} */ name, /** @type {string} */ said) =>
-      `Add-Type -OutputType ConsoleApplication -OutputAssembly '${path.join(dir, "plxd.exe")}' -TypeDefinition 'class ${name} { static void Main(string[] args) { if (args[0] == "serve") System.Threading.Thread.Sleep(60000); System.Console.WriteLine("${said}"); } }'`;
+      `Add-Type -OutputType ConsoleApplication -OutputAssembly '${path.join(dir, "plxd.exe")}' -TypeDefinition 'class ${name} { static void Main(string[] args) { ${dir === other ? `System.IO.File.AppendAllText(@"${log}", args[0] + ";"); ` : ""}if (args[0] == "serve") System.Threading.Thread.Sleep(60000); System.Console.WriteLine("${said}"); } }'`;
     const input = [
       build(installed, "Installed", "plxd 2611.13022.10249"),
       build(app, "App", "plxd 2612.13116.14406-nightly"),
       build(elsewhere, "Running", "plxd 2612.13120.12557-nightly"),
-      `$serve = Start-Process -FilePath '${path.join(elsewhere, "plxd.exe")}' -ArgumentList serve -WindowStyle Hidden -PassThru`,
+      build(other, "Other", "plxd 2612.13125.10000-nightly"),
+      `$serves = @('${path.join(elsewhere, "plxd.exe")}', '${path.join(other, "plxd.exe")}') | ForEach-Object { Start-Process -FilePath $_ -ArgumentList serve -WindowStyle Hidden -PassThru }`,
+      `for ($i = 0; $i -lt 200 -and -not (Test-Path -LiteralPath '${log}'); $i++) { Start-Sleep -Milliseconds 50 }`,
       WINDOWS_DETAILS,
-      "Stop-Process -Id $serve.Id -Force",
-      "$serve.WaitForExit()",
+      "$serves | Stop-Process -Force",
+      "$serves | ForEach-Object { $_.WaitForExit() }",
     ].join("\n");
-    const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: path.join(home, "Local") };
+    const env = { ...process.env, USERPROFILE: profile, LOCALAPPDATA: path.join(home, "Local") };
     const { status, stdout, stderr } = spawnSync("powershell.exe", POWERSHELL_ARGS, { input, encoding: "utf8", env });
     assert.equal(status, 0, stderr);
     assert.deepEqual(parseDetails("windows", stdout).plxd, { path: path.join(elsewhere, "plxd.exe"), version: "2612.13120.12557-nightly" }, stdout);
     assert.match(stdout, /^plxd=.*\\\.parallax-plxd\\plxd\.exe\|plxd 2611\.13022\.10249\r?$/m);
     assert.match(stdout, /^plxd=.*\\Parallax \(Nightly\)\\resources\\plxd\.exe\|plxd 2612\.13116\.14406-nightly\r?$/m);
+    // The other user's ran as `serve` throughout, and not once more.
+    assert.doesNotMatch(stdout, /13125/);
+    assert.equal(readFileSync(log, "utf8"), "serve;");
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    for (const dir of [home, other]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
