@@ -62,14 +62,16 @@ test("a paired difference compares two routes' blocks within each round, not acr
   assert.equal(paired(samples, "udp", "relay"), undefined);
 });
 
-test("a STUN call is two answered requests, and a lost one is sent again and counted", async () => {
+test("a STUN call is two answered requests, on the first port that answers, and a lost one is sent again and counted", async () => {
+  const silent = dgram.createSocket("udp4").bind(0, "127.0.0.1");
+  await once(silent, "listening");
   const server = dgram.createSocket("udp4").bind(0, "127.0.0.1");
   await once(server, "listening");
   const ids = [];
   server.on("message", (request, from) => {
     assert.equal(request.toString("hex", 0, 8), "000100002112a442");
     ids.push(request.toString("hex", 8));
-    if (ids.length === 1) return; // Lost.
+    if (ids.length === 3) return; // Lost, after the two that opened the socket.
     const answer = Buffer.from(request);
     answer.writeUInt16BE(0x0101);
     const stale = Buffer.from(answer).fill(0, 8);
@@ -77,14 +79,18 @@ test("a STUN call is two answered requests, and a lost one is sent again and cou
     setTimeout(() => server.send(answer, from.port, from.address), 40);
   });
   let lost = 0;
-  const stun = await openStun("127.0.0.1", server.address().port, () => lost++);
+  const stun = await openStun("127.0.0.1", [silent.address().port, server.address().port], () => lost++);
+  assert.ok(lost >= 3, "asked the silent port again");
+  lost = 0;
   const sent = performance.now();
   await stun.call();
   // The first request's 500 ms wait, then 40 ms for each of the two answers.
   assert.ok(performance.now() - sent >= 570);
   assert.equal(lost, 1);
-  assert.deepEqual(ids, [ids[0], ids[0], ids[2]]);
-  assert.notEqual(ids[0], ids[2]);
+  assert.deepEqual(ids, [ids[0], ids[1], ids[2], ids[2], ids[4]]);
+  assert.equal(new Set(ids).size, 4);
   stun.close();
+  await assert.rejects(openStun("127.0.0.1", [silent.address().port]), /no answer/);
+  silent.close();
   server.close();
 });

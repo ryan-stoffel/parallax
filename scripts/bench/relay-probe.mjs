@@ -560,7 +560,7 @@ async function openers(dial, token, onLost) {
   });
   return {
     stun: async () => {
-      const { call, close } = await openStun(stunAddress, 3478, onLost);
+      const { call, close } = await openStun(stunAddress, [3478, 443], onLost);
       return { call: () => within(15_000, "a STUN round trip", call()), close };
     },
     relay: async () => {

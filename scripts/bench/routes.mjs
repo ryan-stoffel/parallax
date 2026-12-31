@@ -73,11 +73,29 @@ export function paired(samples, route, other) {
 /** How long an answer has before its request is sent again, which counts as lost. */
 const RESEND_MS = 500;
 
+/** How long a new socket has to answer before the next port is tried. */
+const ANSWER_MS = 2_000;
+
 /**
- * A socket to the STUN server at `address`, an IPv4 address. A call is two requests, the second sent
- * once the first is answered, since a call over a relay goes to Cloudflare and back twice.
+ * A socket to the STUN server at `address`, an IPv4 address, on the first of `ports` that answers, as
+ * plxd picks one. About 1 in 60 new sockets got no answer from 3478 here, however often they asked,
+ * though 443 answered them. A call is two requests, the second sent once the first is answered, since
+ * a call over a relay goes to Cloudflare and back twice.
  */
-export async function openStun(address, port, onLost = () => {}) {
+export async function openStun(address, ports, onLost) {
+  for (const port of ports) {
+    const socket = await stunSocket(address, port, onLost);
+    let timer;
+    const late = new Promise((resolve) => (timer = setTimeout(resolve, ANSWER_MS, "late")));
+    const first = await Promise.race([socket.call(), late]);
+    clearTimeout(timer);
+    if (first !== "late") return socket;
+    socket.close();
+  }
+  throw new Error("no answer from the STUN server");
+}
+
+async function stunSocket(address, port, onLost = () => {}) {
   const socket = dgram.createSocket("udp4");
   let resend;
   // A refused packet comes back as an error here. It's sent again like a lost one.
