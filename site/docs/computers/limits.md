@@ -19,7 +19,9 @@ To add an eleventh computer, [remove one](/docs/computers/connect#remove-a-compu
 
 Each computer can send and receive 2 GiB a day through the relay, both directions together. The day resets at 00:00 UTC. Each message counts as at least 16 KiB.
 
-At 80% the app shows a notice with the time it resets. Past the limit, the relay closes that computer's connections and refuses new ones until the reset. Connections over your own network, Tailscale or a [direct connection](/docs/computers/routes#direct-connections-over-the-internet) don't count and keep working.
+At 80% the app shows a notice with the time it resets. Past the limit, the relay closes that computer's connections and refuses new ones until the reset. Connections over your own network or Tailscale don't count and keep working.
+
+What goes over a [direct connection](/docs/computers/routes#direct-connections-over-the-internet) or the [fast route](/docs/computers/routes#when-theres-no-direct-path) doesn't count today either. Both need the connection through the relay, so past the limit they stop with it. The fast route will get a daily limit of its own.
 
 ## Connections
 

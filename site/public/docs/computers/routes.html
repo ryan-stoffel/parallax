@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.YWQXLAZP.js"></script>
+    <script type="module" src="/assets/docs.ICY3MIME.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -136,7 +136,7 @@
 <h3 id="when-theres-no-direct-path"><a class="self" href="#when-theres-no-direct-path">When there's no direct path</a></h3>
 <p>This is on for a few accounts so far. When their computers can't connect directly, the data goes through Cloudflare's servers in a faster way than through the relay. The app shows <strong>Fast route through Parallax Connect</strong>. The same rules as above apply, and both computers need a Parallax version that has it.</p>
 <p>The data stays encrypted between the two computers. <a href="/docs/security/relay#direct-connections-between-computers">What the relay sees</a> says what Cloudflare can see.</p>
-<p>You have nothing to set up. If this route stops working, the connection goes back to the relay by itself. A request sent at that moment can take about 5 seconds longer.</p>
+<p>You have nothing to set up. If this route stops working, the connection goes back to the relay by itself. A request sent at that moment can take about 5 seconds longer. If the network is too slow for it, a large message goes over the relay after about 3 seconds, and the faster ways, direct connections too, rest for at least 30 minutes.</p>
 <h3 id="turn-direct-connections-off"><a class="self" href="#turn-direct-connections-off">Turn direct connections off</a></h3>
 <p>Create an empty file named <code>disable-direct</code> in the computer's <a href="/docs/computers/data-folder">data folder</a>, then reconnect.</p>
 <div class="code"><pre><code class="sh">touch ~/.parallax/disable-direct</code></pre></div>
