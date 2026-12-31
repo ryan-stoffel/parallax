@@ -12,10 +12,10 @@ import { Dialog } from "./ui/Dialog";
 const PlainText = lazy(() => import("./PlainText"));
 
 /**
- * The files a guest sent with a message (0108), as a row of cards with their names, for the owner
- * to look at before Send. A click opens one large: an image, a PDF's pages as pictures, or a text
- * file's text. `files` is undefined until they're read, which leaves the cards with names alone. A
- * PDF's card has its name alone too: only opening one draws it.
+ * The files a guest sent with a message (0108), as a row of cards with their whole names, for the
+ * owner to look at before Send. A click opens one large: an image, a PDF's pages as pictures, or a
+ * text file's text. `files` is undefined until they're read, which leaves the cards with names
+ * alone. A PDF's card has its name alone too: only opening one draws it.
  */
 export function GuestFileCards({ names, files }: { names: string[]; files?: File[] }) {
   const [open, setOpen] = useState<File>();
@@ -33,7 +33,7 @@ export function GuestFileCards({ names, files }: { names: string[]; files?: File
             >
               <FileCard file={(!isPdf(name) && files?.[i]) || name} />
             </button>
-            <span className="mt-1 block truncate text-caption text-muted-foreground" title={name}>
+            <span className="mt-1 block text-caption wrap-anywhere text-muted-foreground">
               {name}
             </span>
           </li>

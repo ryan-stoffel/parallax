@@ -315,7 +315,8 @@ export function FileCard({ source }: { source: FileSource }) {
         </View>
       )}
       <View style={{ flex: 1, gap: 2 }}>
-        <T numberOfLines={2} style={{ fontSize: 15, lineHeight: 20, fontWeight: "500" }}>
+        {/* A guest's file shows its whole name, to be read before it's sent. */}
+        <T numberOfLines={source.guest ? undefined : 2} style={{ fontSize: 15, lineHeight: 20, fontWeight: "500" }}>
           {source.name}
         </T>
         <T numberOfLines={1} style={{ fontSize: 13, lineHeight: 17, color: error ? c.danger : c.mutedForeground }}>

@@ -26,6 +26,7 @@
 
 mod files;
 mod pixels;
+mod text;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -75,7 +76,8 @@ const READ_WINDOW: Duration = Duration::from_mins(1);
 /// The most suggestions that wait on one link.
 const MAX_SUGGESTIONS: usize = 5;
 
-/// The longest text one carries, in bytes. A longer one can be a file.
+/// The longest text one carries, in bytes as JSON has it, so `guest/list` fits in one frame with
+/// every link's messages full ([`MAX_LINKS`]). A longer one can be a file.
 const MAX_TEXT: usize = 64 * 1024;
 
 /// How many of the messages the owner sent a link remembers, for a guest whose page reloads before
@@ -152,7 +154,7 @@ fn item(item: &AgentOutputItem) -> Option<GuestItem> {
             ..
         } => Some(GuestItem::TurnStarted {
             turn_id: *turn_id,
-            text: text.as_deref().map(said),
+            text: (text.as_deref()).map(|text| said(linked::without_sender(text))),
         }),
         AgentOutputItem::TextDelta { message_id, text } => Some(GuestItem::TextDelta {
             message_id: message_id.clone(),
@@ -197,7 +199,7 @@ fn opening(prompt: &str) -> Option<String> {
     if orchestrator::is_from_threads_prompt(prompt) {
         return None;
     }
-    let text = linked::without_opening(prompt)?;
+    let text = linked::without_opening(prompt);
     (!text.trim().is_empty()).then(|| said(text))
 }
 
@@ -482,11 +484,23 @@ impl Link {
     /// dismisses it. The dismissed ones before it are forgotten: the guest has read them.
     pub(crate) fn suggest(
         &self,
-        text: String,
+        mut text: String,
         draft: Option<TurnId>,
     ) -> Result<GuestSuggestion, ErrorObject> {
-        if text.len() > MAX_TEXT {
-            return Err(refusal("A message is at most 64 KB. Attach a longer text."));
+        text = text::clean(&text);
+        let quotes = 2;
+        let size = serde_json::to_string(&text).map_or(usize::MAX, |json| json.len() - quotes);
+        if size > MAX_TEXT {
+            return Err(refusal(
+                "A message is at most 64 KB, with each quote, backslash, tab, and line break \
+                 counted twice. Attach a longer text as a file.",
+            ));
+        }
+        if text::heads_a_list(&text) {
+            return Err(refusal(
+                "Parallax lists a message's files itself. Attach yours, and take out the line that \
+                 says only \"Attached files\".",
+            ));
         }
         let mut state = lock(&self.state);
         self.takes()?;
@@ -1194,14 +1208,16 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use parallax_protocol::framing::MAX_FRAME_BYTES;
     use parallax_protocol::jsonrpc::ErrorObject;
     use parallax_protocol::{ErrorKind, GuestSuggestionState, ParallaxEvent, RunId, TurnId};
     use tokio_util::sync::CancellationToken;
 
     use super::fixtures::{SHOWN, events, private_in};
     use super::{
-        DRAFT_IDLE, LIFETIME, Link, MAX_PIECES, MAX_READS, MAX_SENT, READ_WINDOW, closes_with,
-        derive, files, items, keep, linked, lock, new_link, orchestrator, said, with_files,
+        DRAFT_IDLE, Guests, LIFETIME, Link, MAX_LINKS, MAX_PIECES, MAX_READS, MAX_SENT,
+        MAX_SUGGESTIONS, MAX_TEXT, READ_WINDOW, closes_with, derive, files, items, keep, linked,
+        lock, new_link, orchestrator, said, with_files,
     };
     use crate::agents::store_error;
     use crate::server::Daemon;
@@ -1295,8 +1311,30 @@ mod tests {
         let nothing = serde_json::json!([]);
         assert_eq!(shown(linked::with_opening("Mac", other, "")), nothing);
         assert_eq!(shown(orchestrator::from_threads_prompt(&[other])), nothing);
-        let unlike = "This thread was started by an agent on Mac for you.";
-        assert_eq!(shown(unlike.to_owned()), nothing);
+        // A user's own message that starts the same way.
+        let own = "This thread was started by an agent on my Mac.\n\nWhy?";
+        assert_eq!(shown(own.to_owned()), opening(own));
+    }
+
+    #[test]
+    fn a_message_from_an_agent_shows_a_guest_its_text() {
+        let thread = RunId::generate();
+        let shown = |text: &str| {
+            let event = serde_json::json!({
+                "kind": "agent.output", "runId": thread,
+                "items": [{ "kind": "turnStarted", "text": text }],
+            });
+            serde_json::to_value(items(&serde_json::from_value(event).unwrap(), thread)).unwrap()
+        };
+        let sent = linked::with_sender("Mac", &RunId::generate().to_string(), "Go on:\n\nnow");
+        assert_eq!(shown(&sent), shown("Go on:\n\nnow"));
+        // A user's own message that starts the same way.
+        for own in [
+            "From an agent on my laptop I got this error. Can you look?",
+            "From an agent on my laptop, in its thread about tests:\n\nit failed",
+        ] {
+            assert_eq!(shown(own)[0]["text"], own);
+        }
     }
 
     #[test]
@@ -1458,6 +1496,36 @@ mod tests {
         assert!(
             why(suggesting().attach(None, "a.txt", 0, &piece, full)).contains("can't take more")
         );
+    }
+
+    #[test]
+    fn a_waiting_message_is_the_text_its_owner_reads() {
+        let link = suggesting();
+        let kept = link
+            .suggest("Look\u{200b}\r\nhere".to_owned(), None)
+            .unwrap();
+        assert_eq!(kept.text, "Look\nhere");
+        assert_eq!(link.claim(kept.id, 0).unwrap().text, kept.text);
+        assert!(link.suggest("\u{200b}\u{1}".to_owned(), None).is_err());
+        assert!(why(link.suggest("Attached files:\n- /a".to_owned(), None)).contains("lists"));
+    }
+
+    #[test]
+    fn every_links_messages_fit_in_one_answer() {
+        let guests = Guests::new(LIFETIME);
+        // Each quote takes two bytes in JSON.
+        let most = "\"".repeat(MAX_TEXT / 2);
+        for _ in 0..MAX_LINKS {
+            let link = suggesting();
+            assert!(why(link.suggest(format!("{most}a"), None)).contains("64 KB"));
+            for _ in 0..MAX_SUGGESTIONS {
+                link.suggest(most.clone(), None).unwrap();
+            }
+            lock(&guests.links).insert(link.id.clone(), link);
+        }
+        let list = serde_json::to_vec(&guests.list()).unwrap();
+        // Room for the names of their files.
+        assert!(list.len() < MAX_FRAME_BYTES - (1 << 20), "{}", list.len());
     }
 
     #[tokio::test]

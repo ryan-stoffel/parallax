@@ -91,6 +91,8 @@ The link works in the first browser that opens it, until 24 hours after you crea
 
 A message a guest suggests waits in the thread until you choose Send or Dismiss. Up to 5 can wait at once. The thread shows Needs you, and your apps notify you with the thread's name and never the message. On the phone, the Needs you switch turns that off.
 
+You read all of a message before you can send it. A long one scrolls, with Show more under it while there's more below, and Send comes at its end. What you read is what the agent gets. `plxd` takes out characters that don't show, except the ones that letters, flags, and emoji need. It keeps as many marks on a letter as the letter's script uses, keeps one blank line where there are several, and narrows very wide gaps. A message can be up to 64 KB, with each quote, backslash, tab, and line break counted twice. For all of this, keep Parallax up to date on the thread's computer and on the device you read messages on.
+
 A message can carry up to 4 files, 10 MB together: images, PDFs, and plain text. The images can be 50 megapixels together. Look at the files before you choose Send. An agent can read more in a PDF than its pages show, such as white text. Until you send them they're only in `plxd`'s memory. Send saves them on the computer and gives them to the agent, as if you had attached them. Dismiss, Stop sharing, and the link's end delete them. An older app shows a message without its files and can't send it, so update it.
 
 The guest's page says whether each message is waiting, was sent, or was dismissed.

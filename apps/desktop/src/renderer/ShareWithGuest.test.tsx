@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { ParallaxBridge } from "../preload/bridge";
-import type { GuestLink } from "../protocol/generated/protocol";
+import type { GuestLink, GuestSuggestion } from "../protocol/generated/protocol";
 import { readGuestLinks, useGuestLink, useToldGuestLinks } from "./guestLinks";
 import { GuestSuggestions } from "./GuestSuggestions";
 import { ShareWithGuest } from "./ShareWithGuest";
@@ -312,4 +312,44 @@ test("a guest's messages show whole, and Send or Dismiss answers each", async ()
     link: link.id,
     suggestion: "t2",
   });
+});
+
+test("while a message goes on below, the list says so, and a click scrolls on", async () => {
+  let seen = (_entries: { isIntersecting: boolean }[]) => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(told: typeof seen) {
+        seen = told;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const long = { id: "t1", text: "Read this\n".repeat(99), at: "2026-11-23T01:00:00Z" };
+  await render(<GuestSuggestions hostId="long" link={{ ...link, suggestions: [long] }} />);
+  expect(button("Show more")).toBeUndefined();
+  await act(async () => seen([{ isIntersecting: false }]));
+  const scrollBy = vi.spyOn(HTMLElement.prototype, "scrollBy").mockReturnValue();
+  await click(button("Show more"));
+  expect(scrollBy).toHaveBeenCalledOnce();
+  await act(async () => seen([{ isIntersecting: true }]));
+  expect(button("Show more")).toBeUndefined();
+
+  // Once it's answered, the next one shows from its start.
+  const show = (suggestions: GuestSuggestion[]) =>
+    act(async () =>
+      root!.render(<GuestSuggestions hostId="long" link={{ ...link, suggestions }} />),
+    );
+  const box = document.querySelector("ol")!.parentElement!;
+  box.scrollTop = 500;
+  await show([long, { ...long, id: "t2" }]);
+  expect(box.scrollTop).toBe(500);
+  // Also when another came in the same update.
+  await show([
+    { ...long, id: "t2" },
+    { ...long, id: "t3" },
+  ]);
+  expect(box.scrollTop).toBe(0);
+  vi.unstubAllGlobals();
 });

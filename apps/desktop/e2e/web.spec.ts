@@ -144,3 +144,70 @@ test("a paired browser lists threads, opens one, and sends a message", async () 
   const sessions = (await call("remote/sessions", {}))["result"] as { sessions: unknown[] };
   expect(sessions.sessions).toHaveLength(1);
 });
+
+test("a guest's long message is read before Send, by mouse and by keyboard", async () => {
+  const { result } = (await call("agent/list", {})) as { result: { runs: { id: string }[] } };
+  const text = Array.from({ length: 60 }, (_, i) => `${i + 1}. A line of a long message`).join(
+    "\n",
+  );
+  const link = {
+    id: "e2e-link",
+    threadId: result.runs[0]!.id,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    canSuggest: true,
+    suggestions: [
+      { id: "019ab000-0000-7000-8000-000000000001", text, at: new Date().toISOString() },
+    ],
+  };
+  // A guest signs in through Parallax Connect, which this test has none of, so its message is put
+  // in plxd's answer here.
+  await page.routeWebSocket(/\/ws\b/, (browserSide) => {
+    const plxdSide = browserSide.connectToServer();
+    const lists = new Set<unknown>();
+    browserSide.onMessage((data) => {
+      const { id, method } = JSON.parse(String(data)) as { id?: number; method?: string };
+      if (method === "guest/list") lists.add(id);
+      plxdSide.send(data);
+    });
+    plxdSide.onMessage((data) => {
+      const { id } = JSON.parse(String(data)) as { id?: number };
+      const answer = { jsonrpc: "2.0", id, result: { links: [link] } };
+      browserSide.send(lists.delete(id) ? JSON.stringify(answer) : data);
+    });
+  });
+  await page.reload();
+  // Its thread is the one that shows Needs you.
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: /Needs you/ })
+    .click();
+  const list = page.getByRole("group", { name: "From your guest" });
+  const more = list.getByRole("button", { name: "Show more" });
+  const send = list.getByRole("button", { name: "Send", exact: true });
+  await expect(list).toBeInViewport();
+  await expect(send).not.toBeInViewport();
+  await page.screenshot({ path: test.info().outputPath("web-guest.png") });
+
+  // Send is level with the message's last line.
+  const lines = (await list.getByText("60. A line of a long message").boundingBox())!;
+  const button = (await send.boundingBox())!;
+  expect(button.y).toBeGreaterThan(lines.y + lines.height - 2 * button.height);
+
+  // The keys reach the text, then Show more, then Send and Dismiss.
+  await list.focus();
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => list.evaluate((box) => box.scrollTop)).toBeGreaterThan(0);
+  await expect(send).not.toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(more).toBeFocused();
+  await expect(async () => {
+    if (await more.isVisible()) await page.keyboard.press("Enter");
+    await expect(send).toBeInViewport({ ratio: 1, timeout: 500 });
+  }).toPass();
+  await expect(more).toBeHidden();
+  await page.keyboard.press("Tab");
+  await expect(send).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(list.getByRole("button", { name: "Dismiss" })).toBeFocused();
+});

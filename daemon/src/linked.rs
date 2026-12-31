@@ -89,6 +89,7 @@ const STARTING_PAUSE: Duration = Duration::from_secs(5);
 const SUMMARY_BYTES: usize = 8 * 1024;
 
 const STARTED: &str = "This thread was started by an agent on ";
+const FROM: &str = "From an agent on ";
 const IN_THREAD: &str = ", in its thread ";
 
 /// The first message of a thread an agent on the computer `here` starts on another one, from its
@@ -97,15 +98,32 @@ pub(crate) fn with_opening(here: &str, parent: RunId, prompt: &str) -> String {
     format!("{STARTED}{here}{IN_THREAD}{parent}.\n\n{prompt}")
 }
 
-/// The first message `prompt` without [`with_opening`]'s line, or `None` when the line can't be told
-/// from the message. The text is all there is to go by: the other computer's plxd wrote it, and the
-/// thread here is stored as any its user starts.
-pub(crate) fn without_opening(prompt: &str) -> Option<&str> {
-    let Some(line) = prompt.strip_prefix(STARTED) else {
-        return Some(prompt);
-    };
-    let (_, rest) = line.split_once(IN_THREAD)?;
-    rest.split_once(".\n\n").map(|(_, message)| message)
+/// The first message `prompt` without [`with_opening`]'s line, which is only told by its text: the
+/// other computer's plxd wrote it, and the thread here is stored as any its user starts.
+pub(crate) fn without_opening(prompt: &str) -> &str {
+    without_line(prompt, STARTED, ".")
+}
+
+/// A later message from an agent on the computer `here`, in its thread `from`: `text` after a line
+/// that says so.
+pub(crate) fn with_sender(here: &str, from: &str, text: &str) -> String {
+    format!("{FROM}{here}{IN_THREAD}{from}:\n\n{text}")
+}
+
+/// `text` without [`with_sender`]'s line, as [`without_opening`].
+pub(crate) fn without_sender(text: &str) -> &str {
+    without_line(text, FROM, ":")
+}
+
+/// `text` after its first line, when that is exactly one plxd writes: `start`, a computer, its
+/// thread's id, and `end`. Any other text is a person's own, and stays whole.
+fn without_line<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let (line, message) = text.split_once("\n\n").unwrap_or((text, ""));
+    let sender = (line.strip_prefix(start)).and_then(|line| line.strip_suffix(end));
+    match sender.and_then(|sender| sender.rsplit_once(IN_THREAD)) {
+        Some((here, id)) if !here.contains('\n') && Uuid::parse_str(id).is_ok() => message,
+        _ => text,
+    }
 }
 
 fn refused(why: impl Into<String>) -> ErrorObject {
@@ -299,7 +317,7 @@ async fn name_the_sender(daemon: &Daemon, method: &str, params: &mut Value) {
     };
     let here = crate::server::remote::host_name(daemon).await;
     if let Some(text) = params["text"].as_str() {
-        params["text"] = format!("From an agent on {here}, in its thread {from}:\n\n{text}").into();
+        params["text"] = with_sender(&here, from, text).into();
     }
 }
 
