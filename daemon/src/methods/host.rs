@@ -1178,7 +1178,7 @@ fn read_settings(db: &parallax_store::Store) -> Result<HostSettings, ErrorObject
         relay_push: Some(db.relay_push().map_err(|e| store_error(&e))?),
         relay_webhooks: Some(db.relay_webhooks().map_err(|e| store_error(&e))?),
         agent_work: Some(db.agent_work().map_err(|e| store_error(&e))?),
-        require_approval: Some(crate::server::remote::access::requires_approval(db)?),
+        require_approval: crate::server::remote::access::approval_setting(db)?,
         device_name: db.device_name().map_err(|e| store_error(&e))?,
         device_icon: db.device_icon().map_err(|e| store_error(&e))?,
     })

@@ -14,7 +14,7 @@ import { onConnectionShown, useShownConnections } from "./ConnectionStatus";
 import { newGuestMessages } from "./guestLinks";
 import type { Host } from "./hosts";
 import { locale } from "./locale";
-import { dismiss, notify, update, type Notice } from "./notifications";
+import { dismiss, notify, notifySystem, update, type Notice } from "./notifications";
 import { finishSignIn, finishStep } from "./profile";
 import { relayCapNotice } from "./relayCap";
 import type { HostThreads } from "./Sidebar";
@@ -544,14 +544,17 @@ export function useFinishSignInNotice() {
 }
 
 /**
- * Tells of each device that got into one of the user's computers by itself (0116), with Remove, one
- * at a time in the order the app has them. It stays until closed, as someone else's would be the one sign that they have the
- * user's account.
+ * Tells of each device that got into one of the user's computers by itself (0116), with Remove. It
+ * stays until closed, as someone else's would be the one sign that they have the user's account.
+ *
+ * There's one at a time, and what it says never changes under the pointer: a newer device waits
+ * behind it, in the order the app has them, with an OS notification at once.
  */
 export function useJoinedNotices() {
   useEffect(() => {
     let shown: string | undefined;
-    const show = (device: JoinedDevice) => {
+    const heard = new Set<string>();
+    const notice = (device: JoinedDevice): Notice => {
       const { id, host } = device;
       const name = device.name || t("A new device");
       const remove = async () => {
@@ -563,10 +566,10 @@ export function useJoinedNotices() {
             body: t("Your computers now ask you before letting in a new device."),
           });
         // Its action closed it, and the device is still in.
-        if (shown === id) show(device);
+        if (shown === id) notify(notice(device));
         notify({ tone: "error", title: t("Couldn't remove {{name}}", { name }), body: failed });
       };
-      notify({
+      return {
         key: "joined",
         tone: "info",
         sticky: true,
@@ -577,13 +580,18 @@ export function useJoinedNotices() {
         body: t("It's signed in to your Parallax account. If you don't know it, remove it."),
         action: { label: t("Remove"), run: () => void remove() },
         onClose: () => void window.parallax.closeJoined([id]),
-      });
+      };
     };
     return window.parallax.onDeviceJoined((devices) => {
+      const news = devices.find(({ id }) => !heard.has(id));
+      for (const { id } of devices) heard.add(id);
+      if (devices.some(({ id }) => id === shown)) {
+        if (news) notifySystem(notice(news));
+        return;
+      }
       const [first] = devices;
-      if (first?.id === shown) return;
       shown = first?.id;
-      if (first) show(first);
+      if (first) notify(notice(first));
       else dismiss("joined");
     });
   }, []);

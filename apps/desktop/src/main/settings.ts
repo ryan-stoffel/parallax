@@ -28,8 +28,9 @@ export type Settings = {
    */
   joinedRelay?: { hostId: string; user: string; signedOut?: true };
   /**
-   * The devices that joined by themselves (0116) and the user closed what told of them, by key or
-   * relay id, and those each host had at this app's first look, by its relay id, so each is news once.
+   * The devices that joined by themselves (0116) and the user closed what told of them, by key, and
+   * such computers, as `account:<relay id>`, and those of both that each host had at this app's first
+   * look, by its relay id, so each is news once.
    */
   joined?: { hosts: Record<string, string[]>; told: string[] };
   /** The ssh destination Open in uses for a host, by host id, when the user set one (PLX-1343). */

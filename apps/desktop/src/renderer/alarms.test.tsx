@@ -242,8 +242,25 @@ test("a device that joined by itself is told of until the user closes it or remo
         .click(),
     );
 
-  // One notice for all of them, the first shown, and the next once that one is closed.
-  await act(async () => tell([pad, phone]));
+  // One notice for all of them. A newer device never takes the open one's place under the pointer,
+  // whatever comes first by then. It's told of at once outside the window, and here once the open
+  // one is closed.
+  const alerts: string[] = [];
+  vi.stubGlobal(
+    "Notification",
+    class {
+      constructor(title: string) {
+        alerts.push(title);
+      }
+    },
+  );
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await act(async () => tell([pad]));
+  await act(async () => tell([phone, pad]));
+  await act(async () => tell([phone, pad]));
+  focus.mockRestore();
+  vi.unstubAllGlobals();
+  expect(alerts).toEqual(["iPad joined mini", "iPhone joined mini"]);
   expect(text()).toContain("iPad joined mini");
   expect(text()).not.toContain("iPhone");
   expect(closeJoined).not.toHaveBeenCalled();

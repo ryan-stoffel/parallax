@@ -137,7 +137,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   const [agentWork, setAgentWork] = useState<boolean>();
   // This computer's `localhostSites`, on a plxd that has it.
   const [sites, setSites] = useState<boolean>();
-  // This computer's `requireApproval`, on a plxd that has it.
+  // This computer's `requireApproval`, on a plxd that has it and is signed in.
   const [approval, setApproval] = useState<boolean>();
   const applySettings = useCallback(
     (settings: HostSettings) => {
@@ -200,7 +200,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     const answer = await window.parallax.request(localId, "remote/sessions", {});
     if (current === generation.current && "result" in answer) setStatus(answer.result);
   };
-  /** After a device was removed or made read-only, which turns `requireApproval` on (0116). */
+  /** `requireApproval`, which removing a device or making one read-only turns on (0116). */
   const readApproval = async () => {
     const answer = await window.parallax.request(localId, "host/settings/get", {});
     if ("result" in answer) setApproval(answer.result.requireApproval);
@@ -257,10 +257,13 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   useEffect(() => {
     if (!connectedNow || !polling) return;
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void readSessions();
+      if (document.visibilityState === "hidden") return;
+      void readSessions();
+      // plxd learns of a sign-out in the app only after it, and of `plx connect` without the app.
+      if (profile === null) void readApproval();
     }, 2000);
     return () => clearInterval(timer);
-  }, [connectedNow, polling]);
+  }, [connectedNow, polling, profile]);
 
   return {
     /** Whether `agentWork` can be set here: a connected plxd that has it, and has answered. */
@@ -296,7 +299,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     agentWork,
     /** `localhostSites`: undefined until plxd answers, and on one that doesn't have it. */
     sites,
-    /** `requireApproval`: undefined until plxd answers, and on one that always asks (0116). */
+    /** `requireApproval`: undefined until plxd answers, and where a new device always asks (0116). */
     approval,
     status,
     sessions,
@@ -532,8 +535,9 @@ export function ConnectCard({
   onShowCode?: () => void;
 }) {
   const { relay, status, relayHosts } = access;
-  // Signed out, nothing gets in by itself, whatever the switch was (0116).
-  const approval = signedOut ? undefined : access.approval;
+  // plxd leaves it out where its user signed out, and then nothing gets in by itself (0116). After
+  // `plx connect` it's signed in whether or not the app is.
+  const approval = signedOut && !relay ? undefined : access.approval;
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<RelayCheckResult | string>();
   const [copied, copy] = useCopy();

@@ -9439,7 +9439,8 @@ export type HostSettings = {
 	/**
 	 * Whether a new device on the account needs the user's Allow here, labelled "Require approval
 	 * for new devices" (0116). Off by default, and removing a device or making one read-only turns
-	 * it on. An older plxd, without the `accountJoin` capability, leaves it out.
+	 * it on. Absent while the user is signed out on this host, when no new device gets in without
+	 * an Allow, and from an older plxd, without the `accountJoin` capability.
 	 */
 	requireApproval?: boolean,
 	/**

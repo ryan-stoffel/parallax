@@ -972,13 +972,20 @@ test("Require approval is one switch, off lets devices in by themselves, and rev
   expect(toggle().getAttribute("aria-checked")).toBe("true");
   unmount();
 
-  // Signed out, nothing joins by itself, so there's nothing to switch.
+  // Signed out in the app, it goes by plxd, which `plx connect` may have signed in.
   requireApproval = false;
   profile = null;
+  await show(SharingSettings);
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(document.body.textContent).toContain("reach this one by themselves");
+  unmount();
+  // With no account there, nothing joins by itself, so there's nothing to switch.
+  relay = false;
   await show(SharingSettings);
   expect(toggle()).toBeNull();
   expect(document.body.textContent).toContain("New devices need approval");
   unmount();
+  relay = true;
   profile = signedIn;
 
   // An older plxd asks for every device, with nothing to switch.
@@ -986,6 +993,28 @@ test("Require approval is one switch, off lets devices in by themselves, and rev
   await show(SharingSettings);
   expect(toggle()).toBeNull();
   expect(document.body.textContent).toContain("New devices need approval");
+});
+
+test("Require approval goes once plxd heard of the sign-out in the app (0116)", async () => {
+  vi.useFakeTimers();
+  try {
+    relay = true;
+    requireApproval = false;
+    await show(SharingSettings);
+    const toggle = () =>
+      document.querySelector('[role="switch"][aria-label="Require approval for new devices"]');
+    expect(toggle()).not.toBeNull();
+    await act(async () => {
+      for (const listener of profileListeners) listener(null);
+    });
+    expect(toggle()).not.toBeNull();
+    requireApproval = undefined;
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(toggle()).toBeNull();
+    expect(document.body.textContent).toContain("New devices need approval");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a sign-in with its second step left offers it on Computers (0116)", async () => {

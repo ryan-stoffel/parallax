@@ -9,13 +9,14 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use parallax_protocol::methods::{
     AccessApprove, AccessForgetHost, AccessMerge, AccessProve, AccessRemove, AccessSetReadOnly,
-    AccessSignOut, HostSettingsSet, RelayRegister, RelaySign, RemoteRevoke, RemoteSessions,
+    AccessSignOut, HostSettingsGet, HostSettingsSet, RelayRegister, RelaySign, RemoteRevoke,
+    RemoteSessions,
 };
 use parallax_protocol::{
     AccessApproveParams, AccessForgetHostParams, AccessMergeParams, AccessRemoveParams,
     AccessSetReadOnlyParams, AccessSignOutParams, AccessState, AccountProof, HostSettings,
-    HostSettingsSetParams, RelayRegisterParams, RelaySignParams, RemoteRevokeParams,
-    RemoteSessionsParams,
+    HostSettingsGetParams, HostSettingsSetParams, RelayRegisterParams, RelaySignParams,
+    RemoteRevokeParams, RemoteSessionsParams,
 };
 use plxd::remote::{self, Ask, DpopKey, Report, SignIn};
 use serde_json::json;
@@ -1286,6 +1287,44 @@ async fn what_waits_to_join_as_the_computer_changes_accounts_stays_out() {
     server.stop().await;
 }
 
+/// A device's word for its computer is checked again as it's written, too.
+#[tokio::test]
+async fn a_device_vouches_for_its_computer_only_on_the_account_its_proof_is_for() {
+    let issuer = clerk().await;
+    let dir = temp_dir();
+    let (server, mut client, _, _) = host(dir.path(), &issuer).await;
+    let mut app = Client::ready(&server.socket).await;
+    let [device, mac] = [(); 2].map(|()| DpopKey::generate().thumbprint());
+    let word = AccessMergeParams {
+        approved_clients: vec![device.clone()],
+        proof: Some(proof(&issuer, USER, Some(&device), Some(&mac))),
+        ..AccessMergeParams::default()
+    };
+    let other = RelaySignParams {
+        token_hash: "hash".to_owned(),
+        user_id: Some("user_2".to_owned()),
+        issuer: Some(issuer.clone()),
+    };
+    // While nothing can be written, the account's change waits, and then the device's word behind it.
+    let db = rusqlite::Connection::open(dir.path().join("plxd.sqlite3")).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let vouching = async {
+        sleep(Duration::from_millis(500)).await;
+        app.call::<AccessMerge>(word).await
+    };
+    let written = async {
+        sleep(Duration::from_millis(1500)).await;
+        db.execute_batch("COMMIT").unwrap();
+    };
+    let (changed, vouched, ()) = tokio::join!(client.call::<RelaySign>(other), vouching, written);
+    changed.unwrap();
+    let state = vouched.unwrap();
+    assert_eq!(state.account.as_deref(), Some("user_2"));
+    assert_eq!(state.approved_clients, [device]);
+    assert!(state.joined_hosts.is_empty());
+    server.stop().await;
+}
+
 /// The relay takes only so many requests a minute, for everything the user does.
 #[tokio::test]
 async fn a_list_the_relay_doesnt_give_is_asked_for_about_once_a_second() {
@@ -1431,7 +1470,7 @@ async fn a_computer_that_changes_accounts_keeps_only_what_the_user_approved() {
     server.stop().await;
 }
 
-/// The app that's signed out has no switch for `requireApproval`, so no proof counts at its computer.
+/// Nor is there a `requireApproval` to switch until then.
 #[tokio::test]
 async fn once_signed_out_a_computer_takes_no_proof_until_someone_signs_in_there() {
     let issuer = clerk().await;
@@ -1445,8 +1484,14 @@ async fn once_signed_out_a_computer_takes_no_proof_until_someone_signs_in_there(
     let joined = join_as_itself(&issuer, &routes, &host_id, phone.path()).await;
     assert!(let_in(&joined), "{joined:?}");
 
+    let setting = async |client: &mut Client| {
+        let settings = client.call::<HostSettingsGet>(HostSettingsGetParams {});
+        settings.await.unwrap().require_approval
+    };
+    assert_eq!(setting(&mut client).await, Some(false));
     let signed_out = client.call::<AccessSignOut>(AccessSignOutParams {}).await;
     assert_eq!(signed_out.unwrap().proven, Some(false));
+    assert_eq!(setting(&mut client).await, None);
     let mac = DpopKey::generate();
     let shown = proof(&issuer, USER, None, Some(&mac.thumbprint()));
     hub.say(hello(&mac, Some(shown.clone())));
@@ -1500,6 +1545,7 @@ async fn once_signed_out_a_computer_takes_no_proof_until_someone_signs_in_there(
         registered.await.unwrap();
     };
     sign_in(&mut client, USER).await;
+    assert_eq!(setting(&mut client).await, Some(false));
     let joined = join_as_itself(&issuer, &routes, &host_id, tablet.path()).await;
     assert!(let_in(&joined), "{joined:?}");
     hub.say(hello(&mac, Some(shown)));

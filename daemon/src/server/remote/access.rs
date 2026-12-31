@@ -249,8 +249,8 @@ impl Lists {
     }
 
     /// Requires approval for each of `told`, which a computer that requires it says is limited,
-    /// unless this one knew: `known` was limited here before.
-    fn require_for_news(&mut self, told: BTreeSet<Limit>, known: &BTreeSet<Limit>) {
+    /// unless this one knew: `known` was limited here before. `trusted` is whether that computer is.
+    fn require_for_news(&mut self, told: BTreeSet<Limit>, known: &BTreeSet<Limit>, trusted: bool) {
         let limited = self.limited();
         for limit in told {
             // Removed again or set up again since.
@@ -261,12 +261,13 @@ impl Lists {
                 continue;
             }
             if !limited.contains(&limit) {
-                // Past that many, only what's about something let in here counts, or one computer
-                // could say so many that some always look new.
-                if self.heeded.len() >= MAX_TOLD && !self.is_about_ours(&limit) {
+                // Past that many, a stranger counts only on what's about something let in here, or it
+                // could say so many that some always look new. A trusted computer counts each time.
+                if self.heeded.len() < MAX_TOLD || self.is_about_ours(&limit) {
+                    self.heeded.insert(limit.clone());
+                } else if !trusted {
                     continue;
                 }
-                self.heeded.insert(limit.clone());
             }
             self.require_for(limit);
         }
@@ -423,7 +424,7 @@ impl Lists {
             let news = told.difference(&known).filter(|l| limited.contains(l));
             self.harmless.extend(news.cloned());
         } else {
-            self.require_for_news(told, &known);
+            self.require_for_news(told, &known, true);
         }
     }
 
@@ -440,7 +441,7 @@ impl Lists {
         });
         let told = told.collect();
         let known = self.limited();
-        self.require_for_news(told, &known);
+        self.require_for_news(told, &known, false);
     }
 
     /// Leaves out of `other` what would take a list here past [`MAX_TOLD`]. What it says of a device
@@ -1402,9 +1403,11 @@ pub(crate) async fn set_require_approval(
     Ok(())
 }
 
-/// Whether a new device or computer needs the user's Allow here.
-pub(crate) fn requires_approval(db: &Store) -> Result<bool, ErrorObject> {
-    Ok(read_lists(db)?.requires_approval())
+/// `requireApproval` as `host/settings` shows it: absent while the user is signed out here, when
+/// nothing joins whatever it is.
+pub(crate) fn approval_setting(db: &Store) -> Result<Option<bool>, ErrorObject> {
+    let lists = read_lists(db)?;
+    Ok((!lists.signed_out).then(|| lists.requires_approval()))
 }
 
 /// `access/approve`: approves request `id`'s key, so its client's next step gets a session. With
@@ -1521,9 +1524,10 @@ fn open_statement(
 /// ([`meet`]). While this host moves to production, a statement signed for either of its accounts
 /// counts (PLX-1465).
 pub(crate) async fn receive_statement(daemon: &Arc<Daemon>, statement: &str) {
+    let accounts = accounts(daemon).await;
     let mut opened = Err("this computer isn't on an account");
-    for (_, user) in accounts(daemon).await {
-        opened = open_statement(statement, &user);
+    for (_, user) in &accounts {
+        opened = open_statement(statement, user);
         if opened.is_ok() {
             break;
         }
@@ -1532,10 +1536,16 @@ pub(crate) async fn receive_statement(daemon: &Arc<Daemon>, statement: &str) {
         Ok(opened) => opened,
         Err(why) => {
             debug!(why, "ignored a statement from the relay");
+            // Or they couldn't be read, and it was a removal.
+            if accounts.is_empty() {
+                daemon.relay.reports.lost();
+            }
             return;
         }
     };
     let (Ok(known), Ok(own)) = (lists(daemon).await, host_key(daemon).await) else {
+        warn!("could not read what a removal changes");
+        daemon.relay.reports.lost();
         return;
     };
     let own = own.host_id();
@@ -1763,7 +1773,7 @@ async fn heed_leavers(daemon: &Daemon, left: Vec<String>) {
         let missed = left.iter().filter(|id| lists.knows_host(id));
         let told = missed.map(|id| lists.removed_once_more(id));
         let told = told.collect();
-        lists.require_for_news(told, &known);
+        lists.require_for_news(told, &known, false);
     };
     let Ok(known) = lists(daemon).await else {
         return;
@@ -2536,6 +2546,27 @@ mod tests {
     }
 
     #[test]
+    fn a_trusted_computers_removal_requires_approval_however_many_came_before() {
+        let many = |from: usize| {
+            let mut many = Lists::default();
+            for n in from..from + MAX_TOLD {
+                many.removed_clients.insert(format!("{n:043}"));
+            }
+            many
+        };
+        let mut lists = Lists::default();
+        lists.take(many(0), true);
+        lists.heed(&many(MAX_TOLD));
+        lists.switch_approval(false);
+        lists.heed(&removed(KEY));
+        assert!(!lists.requires_approval());
+        lists.take(removed(KEY), false);
+        assert!(!lists.removed_clients.contains(KEY), "there's no room");
+        assert!(lists.requires_approval());
+        assert_eq!(lists.heeded.len(), MAX_TOLD);
+    }
+
+    #[test]
     fn a_browsers_key_requires_approval_only_until_a_computer_says_whose_it_is() {
         let mut lists = Lists::default();
         lists.take(read_only(false), false);
@@ -2693,29 +2724,45 @@ mod tests {
         trusting.await.unwrap();
         let reports = &daemon.relay.reports;
         reports.start();
-        let answer = Report {
-            at: jiff::Timestamp::now().as_millisecond(),
-            part: 1,
-            of: 1,
-            answers: vec![reports.link()],
-            ..Report::default()
+        let answer = || {
+            let answer = Report {
+                at: jiff::Timestamp::now().as_millisecond(),
+                part: 1,
+                of: 1,
+                answers: vec![reports.link()],
+                ..Report::default()
+            };
+            remote::signed_report(&mac, &on.1, &answer)
         };
-        receive_statement(&daemon, &remote::signed_report(&mac, &on.1, &answer)).await;
+        receive_statement(&daemon, &answer()).await;
         assert!(reports.answered(&mac.thumbprint()));
 
-        // As on a full disk.
+        // As on a full disk, and where the lists or the account can't be read.
         let db = rusqlite::Connection::open(dir.path().join("plxd.sqlite3")).unwrap();
-        db.execute_batch(
-            "CREATE TRIGGER full BEFORE INSERT ON host_settings
-             BEGIN SELECT RAISE(ABORT, 'full'); END;",
-        )
-        .unwrap();
         let gone = remote::signed_removal(&mac, &on.1, &[KEY.to_owned()]);
-        receive_statement(&daemon, &gone).await;
-        assert!(lists(&daemon).await.unwrap().removed_clients.is_empty());
-        assert!(!reports.answered(&mac.thumbprint()));
-
-        db.execute_batch("DROP TRIGGER full;").unwrap();
+        for (broken, mended) in [
+            (
+                "CREATE TRIGGER full BEFORE INSERT ON host_settings
+                 BEGIN SELECT RAISE(ABORT, 'full'); END",
+                "DROP TRIGGER full",
+            ),
+            (
+                "UPDATE host_settings SET value = '-' || value WHERE key = 'account_access'",
+                "UPDATE host_settings SET value = substr(value, 2) WHERE key = 'account_access'",
+            ),
+            (
+                "ALTER TABLE host_settings RENAME TO away",
+                "ALTER TABLE away RENAME TO host_settings",
+            ),
+        ] {
+            db.execute_batch(broken).unwrap();
+            receive_statement(&daemon, &gone).await;
+            assert!(!reports.answered(&mac.thumbprint()), "{broken}");
+            db.execute_batch(mended).unwrap();
+            assert!(lists(&daemon).await.unwrap().removed_clients.is_empty());
+            receive_statement(&daemon, &answer()).await;
+            assert!(reports.answered(&mac.thumbprint()));
+        }
         receive_statement(&daemon, &gone).await;
         assert!(lists(&daemon).await.unwrap().removed_clients.contains(KEY));
     }

@@ -80,19 +80,22 @@ function set(next: readonly Shown[]) {
   for (const listener of listeners) listener();
 }
 
+/** `notice`'s OS notification alone, while the window isn't focused. */
+export function notifySystem(notice: Notice) {
+  // Settings > General turns off the OS alerts and the toasts of notices that have an OS alert.
+  if (document.hasFocus() || !behaviorPrefs.get().systemNotifications) return;
+  const note = new Notification(notice.title, { body: notice.body });
+  note.onclick = () => {
+    window.focus();
+    // What removes something is for the user to choose with the notice in front of them.
+    if (notice.action && "run" in notice.action && !notice.onClose) notice.action.run();
+  };
+}
+
 /** Shows `notice` on top of the stack, in place of any with its key. */
 export function notify(notice: Notice) {
-  // Settings > General turns off the OS alerts and the toasts of notices that have an OS alert.
-  const { systemNotifications, inAppNotifications } = behaviorPrefs.get();
-  if (notice.system && !document.hasFocus() && systemNotifications) {
-    const note = new Notification(notice.title, { body: notice.body });
-    note.onclick = () => {
-      window.focus();
-      // What removes something is for the user to choose with the notice in front of them.
-      if (notice.action && "run" in notice.action && !notice.onClose) notice.action.run();
-    };
-  }
-  if (notice.system && !inAppNotifications && !notice.onClose) return;
+  if (notice.system) notifySystem(notice);
+  if (notice.system && !behaviorPrefs.get().inAppNotifications && !notice.onClose) return;
   // The notice it replaces keeps its toast, which only moves to the top.
   const replaced = notice.key === undefined ? undefined : shown.find((n) => n.key === notice.key);
   const kept = shown.filter((n) => n !== replaced);
