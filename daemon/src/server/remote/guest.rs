@@ -154,7 +154,7 @@ fn item(item: &AgentOutputItem) -> Option<GuestItem> {
             ..
         } => Some(GuestItem::TurnStarted {
             turn_id: *turn_id,
-            text: (text.as_deref()).and_then(linked::without_sender).map(said),
+            text: (text.as_deref()).map(|text| said(linked::without_sender(text))),
         }),
         AgentOutputItem::TextDelta { message_id, text } => Some(GuestItem::TextDelta {
             message_id: message_id.clone(),
@@ -199,7 +199,7 @@ fn opening(prompt: &str) -> Option<String> {
     if orchestrator::is_from_threads_prompt(prompt) {
         return None;
     }
-    let text = linked::without_opening(prompt)?;
+    let text = linked::without_opening(prompt);
     (!text.trim().is_empty()).then(|| said(text))
 }
 
@@ -491,7 +491,10 @@ impl Link {
         let quotes = 2;
         let size = serde_json::to_string(&text).map_or(usize::MAX, |json| json.len() - quotes);
         if size > MAX_TEXT {
-            return Err(refusal("A message is at most 64 KB. Attach a longer text."));
+            return Err(refusal(
+                "A message is at most 64 KB, with each quote, backslash, tab, and line break \
+                 counted twice. Attach a longer text as a file.",
+            ));
         }
         if text::heads_a_list(&text) {
             return Err(refusal(
@@ -1308,8 +1311,9 @@ mod tests {
         let nothing = serde_json::json!([]);
         assert_eq!(shown(linked::with_opening("Mac", other, "")), nothing);
         assert_eq!(shown(orchestrator::from_threads_prompt(&[other])), nothing);
-        let unlike = "This thread was started by an agent on Mac for you.";
-        assert_eq!(shown(unlike.to_owned()), nothing);
+        // A user's own message that starts the same way.
+        let own = "This thread was started by an agent on my Mac.\n\nWhy?";
+        assert_eq!(shown(own.to_owned()), opening(own));
     }
 
     #[test]
@@ -1324,6 +1328,13 @@ mod tests {
         };
         let sent = linked::with_sender("Mac", &RunId::generate().to_string(), "Go on:\n\nnow");
         assert_eq!(shown(&sent), shown("Go on:\n\nnow"));
+        // A user's own message that starts the same way.
+        for own in [
+            "From an agent on my laptop I got this error. Can you look?",
+            "From an agent on my laptop, in its thread about tests:\n\nit failed",
+        ] {
+            assert_eq!(shown(own)[0]["text"], own);
+        }
     }
 
     #[test]

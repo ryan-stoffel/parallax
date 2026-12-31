@@ -98,11 +98,10 @@ pub(crate) fn with_opening(here: &str, parent: RunId, prompt: &str) -> String {
     format!("{STARTED}{here}{IN_THREAD}{parent}.\n\n{prompt}")
 }
 
-/// The first message `prompt` without [`with_opening`]'s line, or `None` when the line can't be told
-/// from the message. The text is all there is to go by: the other computer's plxd wrote it, and the
-/// thread here is stored as any its user starts.
-pub(crate) fn without_opening(prompt: &str) -> Option<&str> {
-    without_line(prompt, STARTED, ".\n\n")
+/// The first message `prompt` without [`with_opening`]'s line, which is only told by its text: the
+/// other computer's plxd wrote it, and the thread here is stored as any its user starts.
+pub(crate) fn without_opening(prompt: &str) -> &str {
+    without_line(prompt, STARTED, ".")
 }
 
 /// A later message from an agent on the computer `here`, in its thread `from`: `text` after a line
@@ -112,16 +111,19 @@ pub(crate) fn with_sender(here: &str, from: &str, text: &str) -> String {
 }
 
 /// `text` without [`with_sender`]'s line, as [`without_opening`].
-pub(crate) fn without_sender(text: &str) -> Option<&str> {
-    without_line(text, FROM, ":\n\n")
+pub(crate) fn without_sender(text: &str) -> &str {
+    without_line(text, FROM, ":")
 }
 
-fn without_line<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
-    let Some(line) = text.strip_prefix(start) else {
-        return Some(text);
-    };
-    let (_, rest) = line.split_once(IN_THREAD)?;
-    rest.split_once(end).map(|(_, message)| message)
+/// `text` after its first line, when that is exactly one plxd writes: `start`, a computer, its
+/// thread's id, and `end`. Any other text is a person's own, and stays whole.
+fn without_line<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let (line, message) = text.split_once("\n\n").unwrap_or((text, ""));
+    let sender = (line.strip_prefix(start)).and_then(|line| line.strip_suffix(end));
+    match sender.and_then(|sender| sender.rsplit_once(IN_THREAD)) {
+        Some((here, id)) if !here.contains('\n') && Uuid::parse_str(id).is_ok() => message,
+        _ => text,
+    }
 }
 
 fn refused(why: impl Into<String>) -> ErrorObject {
