@@ -1,0 +1,145 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "guest/attach",
+    "params": {
+      "threadId": "01936b2e-6a00-7000-8000-000000000001",
+      "name": "../notes.txt",
+      "offset": 0,
+      "data": "VGhlIGVtcHR5"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": { "draft": "01936b30-1000-7000-8000-000000000004" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "guest/attach",
+    "params": {
+      "threadId": "01936b2e-6a00-7000-8000-000000000001",
+      "draft": "01936b30-1000-7000-8000-000000000004",
+      "name": "../notes.txt",
+      "offset": 9,
+      "data": "IGNhc2UK"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": { "draft": "01936b30-1000-7000-8000-000000000004" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "guest/suggest",
+    "params": {
+      "threadId": "01936b2e-6a00-7000-8000-000000000001",
+      "text": "Can you add a test for this?",
+      "draft": "01936b30-1000-7000-8000-000000000004"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "suggestion": {
+        "id": "01936b30-2000-7000-8000-000000000005",
+        "text": "Can you add a test for this?",
+        "at": "2026-12-30T16:05:00Z",
+        "files": [{ "name": "notes.txt", "size": 15 }]
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "events/event",
+    "params": {
+      "subscription": "01a0d34a-5860-7ee2-a66a-aef2367abe02",
+      "seq": 51,
+      "time": "2026-12-30T16:05:00Z",
+      "event": {
+        "kind": "guest.changed",
+        "runId": "01936b2e-6a00-7000-8000-000000000001",
+        "suggested": true
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "guest/readFile",
+    "params": {
+      "link": "Hc6PZBF0T9mWb3l1QW8g3A",
+      "suggestion": "01936b30-2000-7000-8000-000000000005",
+      "file": 0,
+      "offset": 9
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": { "data": "IGNhc2UK", "size": 15 }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "guest/send",
+    "params": {
+      "link": "Hc6PZBF0T9mWb3l1QW8g3A",
+      "suggestion": "01936b30-2000-7000-8000-000000000005",
+      "files": 1
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": { "links": [] }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "events/event",
+    "params": {
+      "subscription": "01a0d34a-5860-7ee2-a66a-aef2367abe02",
+      "seq": 52,
+      "time": "2026-12-30T16:06:00Z",
+      "event": { "kind": "guest.changed", "runId": "01936b2e-6a00-7000-8000-000000000001" }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "method": "guest/suggestions",
+    "params": { "threadId": "01936b2e-6a00-7000-8000-000000000001", "after": 3 }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "result": {
+      "version": 4,
+      "suggestions": [
+        {
+          "id": "01936b30-1000-7000-8000-000000000003",
+          "text": "Rewrite it all.",
+          "at": "2026-12-30T16:01:00Z",
+          "state": "dismissed"
+        },
+        {
+          "id": "01936b30-2000-7000-8000-000000000005",
+          "text": "Can you add a test for this?",
+          "at": "2026-12-30T16:05:00Z",
+          "files": [{ "name": "notes.txt", "size": 15 }],
+          "state": "sent"
+        },
+        {
+          "id": "01936b30-3000-7000-8000-000000000006",
+          "text": "And one for a long line.",
+          "at": "2026-12-30T16:07:00Z"
+        }
+      ]
+    }
+  }
+]

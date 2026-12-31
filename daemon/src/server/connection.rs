@@ -1226,6 +1226,14 @@ mod tests {
         for (scope, event) in [
             (scope, output(other, "another thread's")),
             (None, host_wide),
+            // The owner's own, even about the guest's thread (PLX-1626).
+            (
+                None,
+                ParallaxEvent::GuestChanged {
+                    run_id: thread,
+                    suggested: true,
+                },
+            ),
             (scope, ParallaxEvent::AgentWakeupsPaused { run_id: thread }),
             (scope, output(thread, "mine")),
         ] {
@@ -1235,8 +1243,8 @@ mod tests {
         assert_eq!(
             methods(&sent),
             ["response", "response", "guest/event"],
-            "another thread's event, a host-wide one, an unlisted kind, a terminal's output, and \
-             host/updating never reach a guest"
+            "another thread's event, a host-wide one, its own link's changes, an unlisted kind, a \
+             terminal's output, and host/updating never reach a guest"
         );
         assert_eq!(
             sent[2]["params"]["entry"]["items"],
@@ -1248,7 +1256,11 @@ mod tests {
         let terminal = methods.iter().filter(|m| **m == "terminal/output");
         assert_eq!(terminal.count(), 2, "{methods:?}");
         assert!(methods.contains(&"host/updating"), "{methods:?}");
-        assert_eq!(methods.iter().filter(|m| **m == "events/event").count(), 4);
+        assert_eq!(methods.iter().filter(|m| **m == "events/event").count(), 5);
+        assert!(
+            all.iter()
+                .any(|frame| frame["params"]["event"]["kind"] == "guest.changed")
+        );
     }
 
     #[tokio::test]

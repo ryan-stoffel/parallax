@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use parallax_protocol::methods::{
-    AgentSend, AgentWait, GuestCreate, GuestDismiss, GuestList, GuestRevoke, GuestSend,
-    RequestName, ThreadArchive, ThreadDelete, ThreadStart,
+    AgentSend, AgentWait, GuestCreate, GuestDismiss, GuestList, GuestReadFile, GuestRevoke,
+    GuestSend, OrchestrationSubscribeShell, RequestName, ThreadArchive, ThreadDelete, ThreadStart,
 };
 use parallax_protocol::{
     AgentWaitParams, AgentWaitUntil, ErrorKind, GuestCreateParams, GuestLink, GuestListParams,
-    GuestRevokeParams, GuestSuggestionParams, RunId, ThreadArchiveParams, ThreadDeleteParams,
-    TurnId,
+    GuestReadFileParams, GuestRevokeParams, GuestSuggestionParams, RunId, SubscribeShellParams,
+    ThreadArchiveParams, ThreadDeleteParams, TurnId,
 };
 use plxd::remote;
 use serde_json::{Value, json};
@@ -94,7 +94,8 @@ struct Host {
     direct: String,
     id: String,
     issuer: String,
-    _dirs: (TempDir, TempDir),
+    /// Its data folder, and the web client's.
+    dirs: (TempDir, TempDir),
 }
 
 impl Host {
@@ -117,7 +118,7 @@ impl Host {
             direct,
             id: host_id,
             issuer,
-            _dirs: (dir, web),
+            dirs: (dir, web),
         }
     }
 
@@ -319,6 +320,12 @@ fn subscribe(thread: RunId) -> Value {
     json!({ "threadId": thread })
 }
 
+/// The params of `guest/attach` for the first file of a new draft, small enough for one piece.
+fn attach(thread: RunId, name: &str, bytes: &[u8]) -> Value {
+    let data = data_encoding::BASE64.encode(bytes);
+    json!({ "threadId": thread, "name": name, "offset": 0, "data": data })
+}
+
 const REFUSED: Option<&str> = Some("guestRefused");
 
 /// On a live link's stream, `method` `path` gets 404 and plxd closes the stream ([`https`] reads
@@ -508,6 +515,8 @@ async fn a_guest_is_refused_every_method_outside_its_list_and_every_other_thread
     let allowed = [
         "events/unsubscribe",
         "guest/suggest",
+        "guest/attach",
+        "guest/suggestions",
         "guest/subscribe",
         "guest/history",
     ];
@@ -531,6 +540,8 @@ async fn a_guest_is_refused_every_method_outside_its_list_and_every_other_thread
         ("guest/subscribe", subscribe(other)),
         ("guest/history", history(other)),
         ("guest/suggest", suggest(other)),
+        ("guest/attach", attach(other, "a.txt", b"text")),
+        ("guest/suggestions", subscribe(other)),
     ] {
         let refused = socket.refusal(method, params).await;
         assert_eq!(refused.as_deref(), REFUSED, "{method}");
@@ -577,6 +588,11 @@ async fn a_guest_gets_only_its_threads_transcript_built_for_it() {
     assert_eq!(other_keys(result), Vec::<String>::new(), "{result}");
     let snapshot = &result["snapshot"];
     assert_eq!(snapshot["thread"]["id"], json!(thread));
+    // The message the thread opened with comes first, as the user's.
+    assert_eq!(
+        snapshot["entries"][0]["items"],
+        json!([{ "kind": "turnStarted", "text": "Explain the code" }])
+    );
     let shown = kinds(&snapshot["entries"]);
     for kind in ["turnStarted", "text", "turnFinished"] {
         assert!(shown.iter().any(|k| k == kind), "{kind} in {shown:?}");
@@ -845,6 +861,7 @@ async fn a_guests_suggestion_waits_until_the_owner_sends_or_dismisses_it() {
     let answer = |suggestion| GuestSuggestionParams {
         link: link.id.clone(),
         suggestion,
+        files: None,
     };
     let left = host
         .client
@@ -874,9 +891,135 @@ async fn a_guests_suggestion_waits_until_the_owner_sends_or_dismisses_it() {
         .call::<parallax_protocol::methods::GuestSuggest>(parallax_protocol::GuestSuggestParams {
             thread_id: thread,
             text: "Mine".to_owned(),
+            draft: None,
         })
         .await;
     assert_eq!(kind(&owner.unwrap_err()), ErrorKind::GuestRefused);
     assert!(host.links().await[0].suggestions.is_empty());
+    host.server.stop().await;
+}
+
+/// The next `guest.changed` for `thread` that `owner` gets, as its `suggested`.
+async fn told(owner: &mut Client, thread: RunId) -> bool {
+    loop {
+        let message = timeout(PATIENCE, owner.next()).await.expect("an event");
+        let message = serde_json::to_value(message.expect("a message")).unwrap();
+        let event = &message["params"]["event"];
+        if event["kind"] == "guest.changed" {
+            assert_eq!(event["runId"], json!(thread));
+            let extra = event.as_object().unwrap().keys();
+            let extra: Vec<_> = extra
+                .filter(|k| !["kind", "runId", "suggested"].contains(&k.as_str()))
+                .collect();
+            assert!(
+                extra.is_empty(),
+                "it carries nothing the guest wrote: {event}"
+            );
+            return event["suggested"] == true;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_guests_files_wait_off_the_disk_until_the_owner_who_saw_them_sends_them() {
+    let mut host = Host::start(None).await;
+    let thread = host.thread().await;
+    let mut owner = Client::ready(&host.server.socket).await;
+    owner
+        .call::<OrchestrationSubscribeShell>(SubscribeShellParams { after_seq: None })
+        .await
+        .unwrap();
+    let (link, guest) = host.share(thread, true).await;
+    assert!(!told(&mut owner, thread).await, "a link was made");
+    let (_, signed_in) = guest.sign_in().await;
+    assert_eq!(signed_in["canAttach"]["files"], 4);
+    assert_eq!(signed_in["canAttach"]["bytes"], 10 * 1024 * 1024);
+    assert!(!told(&mut owner, thread).await, "a browser opened it");
+    let mut socket = guest.socket().await.unwrap();
+
+    // Refused before anything is kept: a page, and an image that isn't one.
+    for (name, bytes) in [("a.html", b"<script>"), ("a.svg", b"<svg/>\n ")] {
+        let refused = socket
+            .refusal("guest/attach", attach(thread, name, bytes))
+            .await;
+        assert_eq!(refused.as_deref(), REFUSED, "{name}");
+    }
+
+    // One message to dismiss and one to send, each with a file.
+    let uploads = host.dirs.0.path().join("uploads");
+    let saved = || std::fs::read_dir(&uploads).map_or(0, Iterator::count);
+    let mut ids = Vec::new();
+    for text in ["Drop this", "Read this"] {
+        let params = attach(thread, "../../notes.txt", text.as_bytes());
+        let (answer, _) = socket.call("guest/attach", params).await;
+        let draft = &answer["result"]["draft"];
+        let params = json!({ "threadId": thread, "text": text, "draft": draft });
+        let (answer, _) = socket.call("guest/suggest", params).await;
+        let suggestion = &answer["result"]["suggestion"];
+        assert_eq!(
+            suggestion["files"],
+            json!([{ "name": "notes.txt", "size": 9 }])
+        );
+        ids.push(serde_json::from_value::<TurnId>(suggestion["id"].clone()).unwrap());
+        assert!(told(&mut owner, thread).await, "a message came");
+    }
+    let answer = |suggestion, files| GuestSuggestionParams {
+        link: link.id.clone(),
+        suggestion,
+        files,
+    };
+    let read = |suggestion| GuestReadFileParams {
+        link: link.id.clone(),
+        suggestion,
+        file: 0,
+        offset: None,
+    };
+    let file = host.client.call::<GuestReadFile>(read(ids[1])).await;
+    assert_eq!(
+        file.unwrap().data,
+        data_encoding::BASE64.encode(b"Read this")
+    );
+
+    let mine = json!({ "threadId": thread });
+    let (heard, _) = socket.call("guest/suggestions", mine.clone()).await;
+    let after = json!({ "threadId": thread, "after": heard["result"]["version"] });
+    // The guest's wait ends with the owner's answer.
+    let (heard, dismissed) = tokio::join!(
+        socket.call("guest/suggestions", after),
+        host.client.call::<GuestDismiss>(answer(ids[0], None)),
+    );
+    dismissed.unwrap();
+    assert_eq!(heard.0["result"]["suggestions"][0]["state"], "dismissed");
+    assert!(!told(&mut owner, thread).await);
+    let gone = host.client.call::<GuestReadFile>(read(ids[0])).await;
+    assert_eq!(kind(&gone.unwrap_err()), ErrorKind::GuestRefused);
+
+    // An app from before files says it showed none, so it can't send this one.
+    let unseen = host.client.call::<GuestSend>(answer(ids[1], None)).await;
+    assert_eq!(kind(&unseen.unwrap_err()), ErrorKind::GuestRefused);
+    assert_eq!(saved(), 0, "nothing reached the disk before Send");
+    let sent = host.client.call::<GuestSend>(answer(ids[1], Some(1))).await;
+    assert!(sent.unwrap().links[0].suggestions.is_empty());
+    assert_eq!(saved(), 1);
+    host.wait(thread).await;
+
+    // The thread has the file, and the guest sees its own by name alone.
+    let folder = std::fs::read_dir(&uploads)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let file = std::fs::read(folder.path().join("notes.txt")).unwrap();
+    assert_eq!(file, b"Read this");
+    let (heard, _) = socket.call("guest/suggestions", mine).await;
+    assert_eq!(heard["result"]["suggestions"][1]["state"], "sent");
+    let before = json!({ "threadId": thread, "before": 1_000_000 });
+    let (history, _) = socket.call("guest/history", before).await;
+    let history = history["result"]["entries"].to_string();
+    assert!(
+        history.contains("Read this\\n\\nAttached files:\\n- /notes.txt"),
+        "{history}"
+    );
+    assert!(!history.contains("uploads"), "{history}");
     host.server.stop().await;
 }

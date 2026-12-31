@@ -128,9 +128,11 @@ use crate::{
     BundleWriteParams, GitStartMergeParams,
 };
 use crate::{
-    GuestCreateParams, GuestCreateResult, GuestEventParams, GuestHistoryParams, GuestHistoryResult,
-    GuestListParams, GuestListResult, GuestRevokeParams, GuestSubscribeParams,
-    GuestSubscribeResult, GuestSuggestParams, GuestSuggestResult, GuestSuggestionParams,
+    GuestAttachParams, GuestAttachResult, GuestCreateParams, GuestCreateResult, GuestEventParams,
+    GuestHistoryParams, GuestHistoryResult, GuestListParams, GuestListResult, GuestReadFileParams,
+    GuestReadFileResult, GuestRevokeParams, GuestSubscribeParams, GuestSubscribeResult,
+    GuestSuggestParams, GuestSuggestResult, GuestSuggestionParams, GuestSuggestionsParams,
+    GuestSuggestionsResult,
 };
 use crate::{
     ThreadGroupCreateParams, ThreadGroupDeleteParams, ThreadGroupUpdateParams, ThreadGroupsResult,
@@ -758,13 +760,22 @@ method_table! {
         /// `guest/suggest`: a guest's message, which waits until the owner sends or dismisses it.
         /// Only a guest whose link allows suggestions may send one.
         GuestSuggest = "guest/suggest": GuestSuggestParams => GuestSuggestResult;
+        /// `guest/attach`: a piece of a file for a guest's next message, which plxd holds in memory
+        /// and writes nowhere. Only a guest whose link allows suggestions may send one. Gated on
+        /// `guestMessages`, like the other methods for files and answers.
+        GuestAttach = "guest/attach": GuestAttachParams => GuestAttachResult;
+        /// `guest/suggestions`: what became of a guest's own messages. Only a guest calls it.
+        GuestSuggestions = "guest/suggestions": GuestSuggestionsParams => GuestSuggestionsResult;
         /// `guest/subscribe`: a guest's thread, built for a guest with only what a transcript
         /// needs, then its entries as `guest/event`. Only a guest calls it, for its link's thread.
         GuestSubscribe = "guest/subscribe": GuestSubscribeParams => GuestSubscribeResult;
         /// `guest/history`: the guest's thread's entries before a `seq`, built as
         /// `guest/subscribe` builds them.
         GuestHistory = "guest/history": GuestHistoryParams => GuestHistoryResult;
-        /// `guest/send`: the owner sends a guest's waiting message to the thread, as its own.
+        /// `guest/readFile`: a slice of a file with a guest's waiting message, for the owner to see it.
+        GuestReadFile = "guest/readFile": GuestReadFileParams => GuestReadFileResult;
+        /// `guest/send`: the owner sends a guest's waiting message to the thread, as its own, with
+        /// its files saved as `host/upload` saves them.
         GuestSend = "guest/send": GuestSuggestionParams => GuestListResult;
         /// `guest/dismiss`: the owner drops a guest's waiting message.
         GuestDismiss = "guest/dismiss": GuestSuggestionParams => GuestListResult;

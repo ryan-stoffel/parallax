@@ -835,6 +835,16 @@ export type ParallaxRequests = {
 	 */
 	"guest/suggest": { params: GuestSuggestParams, result: GuestSuggestResult },
 	/**
+	 * `guest/attach`: a piece of a file for a guest's next message, which plxd holds in memory
+	 * and writes nowhere. Only a guest whose link allows suggestions may send one. Gated on
+	 * `guestMessages`, like the other methods for files and answers.
+	 */
+	"guest/attach": { params: GuestAttachParams, result: GuestAttachResult },
+	/**
+	 * `guest/suggestions`: what became of a guest's own messages. Only a guest calls it.
+	 */
+	"guest/suggestions": { params: GuestSuggestionsParams, result: GuestSuggestionsResult },
+	/**
 	 * `guest/subscribe`: a guest's thread, built for a guest with only what a transcript
 	 * needs, then its entries as `guest/event`. Only a guest calls it, for its link's thread.
 	 */
@@ -845,7 +855,12 @@ export type ParallaxRequests = {
 	 */
 	"guest/history": { params: GuestHistoryParams, result: GuestHistoryResult },
 	/**
-	 * `guest/send`: the owner sends a guest's waiting message to the thread, as its own.
+	 * `guest/readFile`: a slice of a file with a guest's waiting message, for the owner to see it.
+	 */
+	"guest/readFile": { params: GuestReadFileParams, result: GuestReadFileResult },
+	/**
+	 * `guest/send`: the owner sends a guest's waiting message to the thread, as its own, with
+	 * its files saved as `host/upload` saves them.
 	 */
 	"guest/send": { params: GuestSuggestionParams, result: GuestListResult },
 	/**
@@ -1462,8 +1477,11 @@ export const REQUEST_METHODS = [
 	"guest/list",
 	"guest/revoke",
 	"guest/suggest",
+	"guest/attach",
+	"guest/suggestions",
 	"guest/subscribe",
 	"guest/history",
+	"guest/readFile",
 	"guest/send",
 	"guest/dismiss",
 	"inbox/list",
@@ -4501,7 +4519,15 @@ export type ParallaxEvent = { "kind": "orchestrator.created",
 	/**
 	 * Every group as it stands, in order.
 	 */
-	groups: Array<ThreadGroup>,
+	groups: Array<ThreadGroup>, } | { "kind": "guest.changed",
+	/**
+	 * The thread the link shows: its run id.
+	 */
+	runId: RunId,
+	/**
+	 * The guest just suggested a message, which waits for the owner.
+	 */
+	suggested?: boolean,
 };
 
 /**
@@ -10211,7 +10237,36 @@ export type GuestSuggestion = {
 	 * When the guest sent it.
 	 */
 	at: string,
+	/**
+	 * The files with it, in order, which `guest/readFile` reads while it waits.
+	 */
+	files?: Array<GuestFile>,
+	/**
+	 * What became of it. Absent means it's waiting. The owner's lists hold only waiting ones.
+	 */
+	state?: GuestSuggestionState,
 };
+
+/**
+ * A file a guest sent with its message, which plxd holds in memory until the owner sends it.
+ */
+export type GuestFile = {
+	/**
+	 * Its name, as plxd rewrote it: a plain file name with an extension plxd takes.
+	 */
+	name: string,
+	/**
+	 * Its size in bytes.
+	 */
+	size: number,
+};
+
+/**
+ * What became of a guest's message.
+ *
+ * A newer plxd may send values that are not listed here. Treat those as unknown.
+ */
+export type GuestSuggestionState = "waiting" | "sent" | "dismissed";
 
 /**
  * Params of `guest/list`.
@@ -10247,9 +10302,13 @@ export type GuestSuggestParams = {
 	 */
 	threadId: RunId,
 	/**
-	 * The message.
+	 * The message. It may be empty when it has files.
 	 */
 	text: string,
+	/**
+	 * The draft `guest/attach` answered, whose files go with the message. Absent sends none.
+	 */
+	draft?: TurnId,
 };
 
 /**
@@ -10260,6 +10319,72 @@ export type GuestSuggestResult = {
 	 * The waiting message.
 	 */
 	suggestion: GuestSuggestion,
+};
+
+/**
+ * Params of `guest/attach`: one piece of a file for the guest's next message.
+ */
+export type GuestAttachParams = {
+	/**
+	 * The link's thread.
+	 */
+	threadId: RunId,
+	/**
+	 * The draft the file joins. Absent starts a new draft, which drops the link's last one.
+	 */
+	draft?: TurnId,
+	/**
+	 * The file's name.
+	 */
+	name: string,
+	/**
+	 * Where the piece starts, in bytes: 0 starts the draft's next file, and anything else
+	 * continues its last one, from exactly where that ends.
+	 */
+	offset: number,
+	/**
+	 * The piece, in standard base64 with padding: at most 1 MiB of file.
+	 */
+	data: string,
+};
+
+/**
+ * Result of `guest/attach`.
+ */
+export type GuestAttachResult = {
+	/**
+	 * The draft, for its other pieces and for `guest/suggest`.
+	 */
+	draft: TurnId,
+};
+
+/**
+ * Params of `guest/suggestions`: what became of the guest's own messages.
+ */
+export type GuestSuggestionsParams = {
+	/**
+	 * The link's thread.
+	 */
+	threadId: RunId,
+	/**
+	 * The `version` the guest has. With it, plxd answers once that changes, or after about a
+	 * minute with the same one. Without it, at once.
+	 */
+	after?: number,
+};
+
+/**
+ * Result of `guest/suggestions`.
+ */
+export type GuestSuggestionsResult = {
+	/**
+	 * Moves with every change to the list.
+	 */
+	version: number,
+	/**
+	 * The guest's messages, oldest first: the waiting ones, and its last few answered ones.
+	 */
+	suggestions: Array<GuestSuggestion>,
 };
 
 /**
@@ -10455,6 +10580,43 @@ export type GuestHistoryResult = {
 };
 
 /**
+ * Params of `guest/readFile`: a slice of a file with a waiting message.
+ */
+export type GuestReadFileParams = {
+	/**
+	 * The link's id.
+	 */
+	link: string,
+	/**
+	 * The message's id.
+	 */
+	suggestion: TurnId,
+	/**
+	 * The file's place in the message's `files`, from 0.
+	 */
+	file: number,
+	/**
+	 * Where to start reading, in bytes. Absent means 0.
+	 */
+	offset?: number,
+};
+
+/**
+ * Result of `guest/readFile`.
+ */
+export type GuestReadFileResult = {
+	/**
+	 * At most 1 MiB of the file from `offset`, in standard base64 with padding. Empty past the
+	 * end.
+	 */
+	data: string,
+	/**
+	 * The whole file's size in bytes.
+	 */
+	size: number,
+};
+
+/**
  * Params of `guest/send` and `guest/dismiss`: the owner's answer to a waiting message.
  */
 export type GuestSuggestionParams = {
@@ -10466,6 +10628,11 @@ export type GuestSuggestionParams = {
 	 * The message's id.
 	 */
 	suggestion: TurnId,
+	/**
+	 * How many files the client showed the owner with it. `guest/send` refuses a message that
+	 * has another number, so a client that can't show files can't send them unseen.
+	 */
+	files?: number,
 };
 
 /**

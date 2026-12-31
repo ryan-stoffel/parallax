@@ -184,6 +184,8 @@ pub(crate) fn run_of(event: &ParallaxEvent) -> Option<RunId> {
         | ParallaxEvent::ThreadUpdated { .. }
         | ParallaxEvent::ThreadDeleted { .. }
         | ParallaxEvent::ThreadGroupsChanged { .. }
+        // Host-level, so nothing that serves one thread, a guest's connection least of all, gets it.
+        | ParallaxEvent::GuestChanged { .. }
         | ParallaxEvent::Unknown => None,
     }
 }

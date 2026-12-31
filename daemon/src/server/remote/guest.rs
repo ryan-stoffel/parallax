@@ -15,10 +15,16 @@
 //!   `initialize`. Everything it gets about the thread is [`GuestItem`]s that [`items`] builds from
 //!   scratch, and no other notification.
 //!
-//! Links live in this plxd's memory, so a restart ends them all. Expiry, `guest/revoke`, a new
+//! A guest's message, and the [`files`] with it, wait on the link until the owner sends or
+//! dismisses it. Nothing of it reaches the thread, an agent, or the disk before that.
+//!
+//! Links live in this plxd's memory, so a restart ends them all, and their messages and files with
+//! them. The owner's apps hear of each change as a `guest.changed` ([`tell`]). Expiry, `guest/revoke`, a new
 //! link for the thread, archiving or deleting the thread, and `hostedClient` turning off each end
 //! one ([`end`]): it's forgotten, its connections and relay streams close, and the relay's list
 //! drops it.
+
+mod files;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -27,21 +33,24 @@ use std::time::Duration;
 use jiff::Timestamp;
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    AgentOutputItem, ErrorKind, GuestCreateResult, GuestEntry, GuestItem, GuestLink,
-    GuestSuggestion, ParallaxEvent, RunId, TurnId,
+    AgentOutputItem, ErrorKind, GuestCreateResult, GuestEntry, GuestFile, GuestItem, GuestLink,
+    GuestReadFileResult, GuestSuggestion, GuestSuggestionState, GuestSuggestionsResult,
+    ParallaxEvent, RunId, TurnId,
 };
 use ring::hkdf;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::watch;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::{Request, host_key, hosted_on, lock, refused};
-use crate::agents::store_error;
+use crate::agents::{convert, store_error};
 use crate::event_log::{Entry, run_of};
-use crate::remote;
+use crate::methods::host::CHUNK_BYTES;
 use crate::server::Daemon;
+use crate::{images, remote};
 
 /// How long a link works, as T3's does.
 pub(crate) const LIFETIME: Duration = Duration::from_hours(24);
@@ -52,11 +61,28 @@ const MAX_LINKS: usize = 20;
 /// The most requests one link's guest makes a minute, across its connections.
 pub(crate) const MAX_READS: usize = 10;
 
-/// The window [`MAX_READS`] counts in.
+/// The most pieces of files it sends a minute, with its waits for what became of its messages: two
+/// messages with the most files plxd takes.
+const MAX_PIECES: usize = 30;
+
+/// The window [`MAX_READS`] and [`MAX_PIECES`] count in.
 const READ_WINDOW: Duration = Duration::from_mins(1);
 
 /// The most suggestions that wait on one link.
 const MAX_SUGGESTIONS: usize = 5;
+
+/// The longest text one carries, in bytes. A longer one can be a file.
+const MAX_TEXT: usize = 64 * 1024;
+
+/// How many of the messages the owner sent a link remembers, for a guest whose page reloads before
+/// their turns start.
+const MAX_SENT: usize = 5;
+
+/// How long an unfinished draft waits for its next piece, or its message, before it's dropped.
+const DRAFT_IDLE: Duration = Duration::from_mins(5);
+
+/// How long `guest/suggestions` waits for a change before it answers with none.
+const SUGGESTIONS_WAIT: Duration = Duration::from_secs(50);
 
 /// HKDF's `info` for the relay pass and the host key. A browser derives the same.
 const PASS_INFO: &[u8] = b"parallax guest relay pass v1";
@@ -89,6 +115,14 @@ pub(crate) fn items(event: &ParallaxEvent, thread: RunId) -> Vec<GuestItem> {
         return Vec::new();
     }
     match event {
+        // The thread's first message, which only its run record holds (PLX-1628), and nothing else
+        // of the record. Hidden and wake turns only follow a first message, so it's never one.
+        ParallaxEvent::AgentStarted { run: Some(run), .. } if !run.prompt.trim().is_empty() => {
+            vec![GuestItem::TurnStarted {
+                turn_id: None,
+                text: Some(said(&run.prompt)),
+            }]
+        }
         ParallaxEvent::AgentOutput { items, .. } => items.iter().filter_map(item).collect(),
         ParallaxEvent::AgentUpdated { state, .. } => vec![GuestItem::Status {
             status: state.status,
@@ -113,7 +147,7 @@ fn item(item: &AgentOutputItem) -> Option<GuestItem> {
             ..
         } => Some(GuestItem::TurnStarted {
             turn_id: *turn_id,
-            text: text.clone(),
+            text: text.as_deref().map(said),
         }),
         AgentOutputItem::TextDelta { message_id, text } => Some(GuestItem::TextDelta {
             message_id: message_id.clone(),
@@ -152,6 +186,44 @@ fn item(item: &AgentOutputItem) -> Option<GuestItem> {
     }
 }
 
+/// A user's message as a guest reads it: cut as a turn's text is, and with the files listed after
+/// it (0071) by name alone, since their paths name the owner's folders. Each stays an absolute path,
+/// `/<name>`, so a page shows a card for it.
+fn said(text: &str) -> String {
+    let list = match text.rfind(FILES_HEADING) {
+        Some(at) if at == 0 || text[..at].ends_with("\n\n") => at + FILES_HEADING.len(),
+        _ => return convert::truncate(text, convert::MAX_TEXT_ITEM_BYTES),
+    };
+    let names: Option<Vec<_>> = text[list..]
+        .trim_end()
+        .split('\n')
+        .map(|line| {
+            let path = line.strip_prefix("- ")?;
+            let drive = path.as_bytes().get(1..3) == Some(b":\\");
+            (path.starts_with('/') || drive).then_some(path.rsplit(['/', '\\']).next()?)
+        })
+        .collect();
+    let text = match names {
+        Some(names) => format!("{}- /{}", &text[..list], names.join("\n- /")),
+        None => text.to_owned(),
+    };
+    convert::truncate(&text, convert::MAX_TEXT_ITEM_BYTES)
+}
+
+/// What the files sent with a message are listed under, after its text, as the apps' `withFiles`
+/// lists them (`apps/desktop/src/renderer/attachments.ts`).
+const FILES_HEADING: &str = "Attached files:\n";
+
+/// `text` with the files at `paths` listed after it, for the agent to read.
+pub(crate) fn with_files(text: &str, paths: &[String]) -> String {
+    if paths.is_empty() {
+        return text.to_owned();
+    }
+    let gap = if text.trim().is_empty() { "" } else { "\n\n" };
+    let text = if gap.is_empty() { "" } else { text };
+    format!("{text}{gap}{FILES_HEADING}- {}", paths.join("\n- "))
+}
+
 /// The entry an event at `seq` and `time` shows a guest of `thread`, if it shows anything.
 pub(crate) fn guest_entry(
     event: &ParallaxEvent,
@@ -184,6 +256,8 @@ pub(crate) struct Link {
     pass_hash: String,
     host_key_hash: [u8; 32],
     state: Mutex<State>,
+    /// Moves when a browser opens the link and with every change to its messages.
+    version: watch::Sender<u64>,
     /// Cancelled when the link ends, which closes its guest's connections.
     pub(crate) ended: CancellationToken,
 }
@@ -192,9 +266,77 @@ pub(crate) struct Link {
 struct State {
     /// The bound key's JWK thumbprint, and when it bound.
     bound: Option<(String, Timestamp)>,
-    /// When each request in the last [`READ_WINDOW`] came.
+    /// When each request, and each piece or wait, in the last [`READ_WINDOW`] came.
     reads: VecDeque<Instant>,
-    suggestions: Vec<GuestSuggestion>,
+    pieces: VecDeque<Instant>,
+    /// The files sent for a message that isn't suggested yet.
+    draft: Option<Draft>,
+    /// The guest's messages, oldest first: the waiting ones, and the last few answered.
+    messages: Vec<Message>,
+    /// A message came that [`tell`] hasn't told of.
+    arrived: bool,
+}
+
+/// Files a guest is sending, each a name from [`files::safe_name`] and the bytes that came so far.
+#[derive(Debug)]
+struct Draft {
+    id: TurnId,
+    files: Vec<(String, Vec<u8>)>,
+    /// When its last piece came.
+    at: Instant,
+}
+
+/// One of a guest's messages.
+#[derive(Debug)]
+struct Message {
+    shown: GuestSuggestion,
+    /// The bytes of each of `shown`'s files, while it waits.
+    files: Arc<Vec<Vec<u8>>>,
+    /// The owner is sending it, so nothing else may answer it.
+    sending: bool,
+}
+
+/// A message the owner is sending: [`Link::claim`] took it, and [`Link::settle`] says how it went.
+#[derive(Debug)]
+pub(crate) struct Claimed {
+    pub(crate) id: TurnId,
+    pub(crate) text: String,
+    /// Each file's name and bytes.
+    pub(crate) names: Vec<String>,
+    pub(crate) files: Arc<Vec<Vec<u8>>>,
+}
+
+impl State {
+    /// The bytes of files it holds.
+    fn held(&self) -> usize {
+        let waiting = self.messages.iter().flat_map(|m| m.files.iter());
+        let draft = self.draft.iter().flat_map(|d| d.files.iter().map(|f| &f.1));
+        waiting.chain(draft).map(Vec::len).sum()
+    }
+
+    /// The message `id`, while it waits for the owner's answer.
+    fn waiting(&mut self, id: TurnId) -> Result<&mut Message, ErrorObject> {
+        self.messages
+            .iter_mut()
+            .find(|m| m.shown.id == id && m.shown.state.is_waiting() && !m.sending)
+            .ok_or_else(|| refusal("No such message is waiting."))
+    }
+}
+
+/// Counts one more in `times`. False past `most` in the last [`READ_WINDOW`].
+fn take(times: &mut VecDeque<Instant>, most: usize) -> bool {
+    let now = Instant::now();
+    while times
+        .front()
+        .is_some_and(|at| now.duration_since(*at) >= READ_WINDOW)
+    {
+        times.pop_front();
+    }
+    if times.len() >= most {
+        return false;
+    }
+    times.push_back(now);
+    true
 }
 
 impl Link {
@@ -206,20 +348,18 @@ impl Link {
 
     /// Counts one of the guest's requests. False past [`MAX_READS`] in the last minute.
     pub(crate) fn take_read(&self) -> bool {
-        let mut state = lock(&self.state);
-        let now = Instant::now();
-        while state
-            .reads
-            .front()
-            .is_some_and(|at| now.duration_since(*at) >= READ_WINDOW)
-        {
-            state.reads.pop_front();
-        }
-        if state.reads.len() >= MAX_READS {
-            return false;
-        }
-        state.reads.push_back(now);
-        true
+        take(&mut lock(&self.state).reads, MAX_READS)
+    }
+
+    /// Counts one piece of a file, or one wait for the owner's answers. False past [`MAX_PIECES`]
+    /// in the last minute.
+    pub(crate) fn take_piece(&self) -> bool {
+        take(&mut lock(&self.state).pieces, MAX_PIECES)
+    }
+
+    /// Says its messages changed, to the guest's wait and to [`tell`].
+    fn changed(&self) {
+        self.version.send_modify(|version| *version += 1);
     }
 
     /// Binds the link to the key `thumbprint` if nothing has, and says whether it's that key's.
@@ -229,6 +369,8 @@ impl Link {
             return bound == thumbprint;
         }
         state.bound = Some((thumbprint.to_owned(), Timestamp::now()));
+        drop(state);
+        self.changed();
         true
     }
 
@@ -240,36 +382,247 @@ impl Link {
             .is_some_and(|(bound, _)| bound == thumbprint)
     }
 
-    /// Keeps the guest's message `text` until the owner sends or dismisses it.
-    pub(crate) fn suggest(&self, text: String) -> Result<GuestSuggestion, ErrorObject> {
+    /// Whether it may take something from its guest now. Checked with the state locked, so nothing
+    /// joins a link that [`Self::clear`] emptied.
+    fn takes(&self) -> Result<(), ErrorObject> {
         if !self.can_suggest {
             return Err(refusal("This guest link doesn't take suggestions."));
         }
+        if !self.live() {
+            return Err(refusal("This guest link has ended."));
+        }
+        Ok(())
+    }
+
+    /// Adds `piece` of the file `name` to the draft `draft`, or to a new one, which replaces the
+    /// last. At `offset` 0 it starts the draft's next file, and elsewhere it continues the last one.
+    /// `elsewhere` is what this computer's other links hold. Answers the draft's id.
+    pub(crate) fn attach(
+        self: &Arc<Self>,
+        draft: Option<TurnId>,
+        name: &str,
+        offset: u64,
+        piece: &[u8],
+        elsewhere: usize,
+    ) -> Result<TurnId, ErrorObject> {
+        if piece.len() as u64 > CHUNK_BYTES {
+            return Err(refusal("A piece of a file is at most 1 MiB."));
+        }
+        let Some(name) = files::safe_name(name) else {
+            return Err(refusal("Attach images, PDFs, or plain text files."));
+        };
         let mut state = lock(&self.state);
-        if state.suggestions.len() >= MAX_SUGGESTIONS {
+        self.takes()?;
+        let lost = || refusal("These files are gone. Attach them again.");
+        let starts = draft.is_none();
+        if starts && offset != 0 {
+            return Err(lost());
+        }
+        if starts {
+            state.draft = Some(Draft {
+                id: TurnId::generate(),
+                files: Vec::new(),
+                at: Instant::now(),
+            });
+        }
+        let held = state.held() + piece.len();
+        let current = state.draft.as_mut().ok_or_else(lost)?;
+        if draft.is_some_and(|id| id != current.id) {
+            return Err(lost());
+        }
+        let size: usize = current.files.iter().map(|(_, bytes)| bytes.len()).sum();
+        if size + piece.len() > files::MAX_BYTES {
+            return Err(refusal("A message's files are at most 10 MB in all."));
+        }
+        if held > files::MAX_LINK_BYTES {
+            return Err(refusal(
+                "Your waiting messages have too many files. Wait for the owner to answer them.",
+            ));
+        }
+        if held + elsewhere > files::MAX_HELD_BYTES {
+            return Err(refusal("The owner's computer can't take more files now."));
+        }
+        if offset == 0 {
+            if current.files.len() >= files::MAX_FILES {
+                return Err(refusal("A message has at most 4 files."));
+            }
+            current.files.push((name, piece.to_vec()));
+        } else {
+            let (_, bytes) = current.files.last_mut().ok_or_else(lost)?;
+            if bytes.len() as u64 != offset {
+                return Err(lost());
+            }
+            bytes.extend_from_slice(piece);
+        }
+        current.at = Instant::now();
+        let id = current.id;
+        drop(state);
+        if starts {
+            tokio::spawn(drop_idle(Arc::clone(self), id));
+        }
+        Ok(id)
+    }
+
+    /// Keeps the guest's message `text`, with the files of `draft`, until the owner sends or
+    /// dismisses it. The dismissed ones before it are forgotten: the guest has read them.
+    pub(crate) fn suggest(
+        &self,
+        text: String,
+        draft: Option<TurnId>,
+    ) -> Result<GuestSuggestion, ErrorObject> {
+        if text.len() > MAX_TEXT {
+            return Err(refusal("A message is at most 64 KB. Attach a longer text."));
+        }
+        let mut state = lock(&self.state);
+        self.takes()?;
+        let waiting = state.messages.iter().filter(|m| m.shown.state.is_waiting());
+        if waiting.count() >= MAX_SUGGESTIONS {
             return Err(refusal("Too many suggestions are waiting for the owner."));
+        }
+        let files = match draft {
+            None => Vec::new(),
+            Some(id) => match state.draft.take_if(|current| current.id == id) {
+                Some(draft) => draft.files,
+                None => return Err(refusal("These files are gone. Attach them again.")),
+            },
+        };
+        if text.trim().is_empty() && files.is_empty() {
+            return Err(ErrorObject::invalid_params("text must not be empty"));
+        }
+        if let Some((name, _)) = files
+            .iter()
+            .find(|(name, bytes)| !files::is_what_it_says(name, bytes))
+        {
+            return Err(refusal(&format!("{name} isn't the type of file it says.")));
         }
         let suggestion = GuestSuggestion {
             id: TurnId::generate(),
             text,
             at: Timestamp::now(),
+            files: files
+                .iter()
+                .map(|(name, bytes)| GuestFile {
+                    name: name.clone(),
+                    size: bytes.len() as u64,
+                })
+                .collect(),
+            state: GuestSuggestionState::Waiting,
         };
-        state.suggestions.push(suggestion.clone());
+        state
+            .messages
+            .retain(|m| m.shown.state != GuestSuggestionState::Dismissed);
+        state.messages.push(Message {
+            shown: suggestion.clone(),
+            files: Arc::new(files.into_iter().map(|(_, bytes)| bytes).collect()),
+            sending: false,
+        });
+        state.arrived = true;
+        drop(state);
+        self.changed();
         Ok(suggestion)
     }
 
-    /// The waiting suggestion `id`.
-    pub(crate) fn suggestion(&self, id: TurnId) -> Option<GuestSuggestion> {
-        let state = lock(&self.state);
-        state.suggestions.iter().find(|s| s.id == id).cloned()
+    /// At most [`CHUNK_BYTES`] from `offset` of file `file` of the waiting message `id`.
+    pub(crate) fn read_file(
+        &self,
+        id: TurnId,
+        file: u32,
+        offset: u64,
+    ) -> Result<GuestReadFileResult, ErrorObject> {
+        let files = Arc::clone(&lock(&self.state).waiting(id)?.files);
+        let bytes = files
+            .get(file as usize)
+            .ok_or_else(|| refusal("No such file is waiting."))?;
+        let size = bytes.len() as u64;
+        // Both fit: neither is past the file's length, and it's in memory.
+        let from = usize::try_from(offset.min(size)).unwrap_or(bytes.len());
+        let to = usize::try_from(offset.saturating_add(CHUNK_BYTES).min(size));
+        Ok(GuestReadFileResult {
+            data: images::encode(&bytes[from..to.unwrap_or(bytes.len())]),
+            size,
+        })
     }
 
-    /// Drops the waiting suggestion `id`, and says whether it waited.
-    pub(crate) fn drop_suggestion(&self, id: TurnId) -> bool {
+    /// Takes the waiting message `id` for the owner to send, who saw `seen` files with it, so a
+    /// second Send or a Dismiss meanwhile finds nothing. [`Self::settle`] ends it.
+    pub(crate) fn claim(&self, id: TurnId, seen: u32) -> Result<Claimed, ErrorObject> {
         let mut state = lock(&self.state);
-        let before = state.suggestions.len();
-        state.suggestions.retain(|s| s.id != id);
-        state.suggestions.len() < before
+        let message = state.waiting(id)?;
+        if message.files.len() != seen as usize {
+            return Err(refusal(
+                "This message has files this app can't show. Update Parallax to send it.",
+            ));
+        }
+        message.sending = true;
+        Ok(Claimed {
+            id,
+            text: message.shown.text.clone(),
+            names: message.shown.files.iter().map(|f| f.name.clone()).collect(),
+            files: Arc::clone(&message.files),
+        })
+    }
+
+    /// Ends the send of the message `id`: it's sent, or it waits again.
+    pub(crate) fn settle(&self, id: TurnId, sent: bool) {
+        let mut state = lock(&self.state);
+        if let Some(message) = state.messages.iter_mut().find(|m| m.shown.id == id) {
+            message.sending = false;
+            if sent {
+                message.shown.state = GuestSuggestionState::Sent;
+                message.files = Arc::default();
+            }
+        }
+        let is_sent = |m: &Message| m.shown.state == GuestSuggestionState::Sent;
+        let mut extra =
+            (state.messages.iter().filter(|m| is_sent(m)).count()).saturating_sub(MAX_SENT);
+        state.messages.retain(|m| {
+            let drops = extra > 0 && is_sent(m);
+            extra -= usize::from(drops);
+            !drops
+        });
+        drop(state);
+        self.changed();
+    }
+
+    /// Dismisses the waiting message `id` and drops its files.
+    pub(crate) fn dismiss(&self, id: TurnId) -> Result<(), ErrorObject> {
+        let mut state = lock(&self.state);
+        let message = state.waiting(id)?;
+        message.shown.state = GuestSuggestionState::Dismissed;
+        message.files = Arc::default();
+        drop(state);
+        self.changed();
+        Ok(())
+    }
+
+    /// The guest's own messages, once their version isn't `after`, or `stop` or
+    /// [`SUGGESTIONS_WAIT`] ends the wait.
+    pub(crate) async fn suggestions(
+        &self,
+        after: Option<u64>,
+        stop: &CancellationToken,
+    ) -> GuestSuggestionsResult {
+        if let Some(after) = after {
+            let mut versions = self.version.subscribe();
+            tokio::select! {
+                _ = versions.wait_for(|version| *version != after) => {}
+                () = stop.cancelled() => {}
+                () = tokio::time::sleep(SUGGESTIONS_WAIT) => {}
+            }
+        }
+        let version = *self.version.borrow();
+        let state = lock(&self.state);
+        GuestSuggestionsResult {
+            version,
+            suggestions: state.messages.iter().map(|m| m.shown.clone()).collect(),
+        }
+    }
+
+    /// Drops everything its guest sent, once it ended.
+    fn clear(&self) {
+        let mut state = lock(&self.state);
+        state.draft = None;
+        state.messages.clear();
     }
 
     fn view(&self) -> GuestLink {
@@ -281,7 +634,32 @@ impl Link {
             expires_at: self.expires_at,
             can_suggest: self.can_suggest,
             bound_at: state.bound.as_ref().map(|(_, at)| *at),
-            suggestions: state.suggestions.clone(),
+            suggestions: (state.messages.iter())
+                .filter(|m| m.shown.state.is_waiting())
+                .map(|m| m.shown.clone())
+                .collect(),
+        }
+    }
+}
+
+/// Drops `link`'s draft `id` once no piece came for [`DRAFT_IDLE`], unless its message did.
+async fn drop_idle(link: Arc<Link>, id: TurnId) {
+    loop {
+        let due = {
+            let mut state = lock(&link.state);
+            let Some(draft) = state.draft.as_ref().filter(|draft| draft.id == id) else {
+                return;
+            };
+            let due = draft.at + DRAFT_IDLE;
+            if due <= Instant::now() {
+                state.draft = None;
+                return;
+            }
+            due
+        };
+        tokio::select! {
+            () = tokio::time::sleep_until(due) => {}
+            () = link.ended.cancelled() => return,
         }
     }
 }
@@ -319,6 +697,15 @@ impl Guests {
             .collect();
         links.sort_by_key(|link| link.created_at);
         links
+    }
+
+    /// The bytes of files every link but `id` holds.
+    pub(crate) fn held_elsewhere(&self, id: &str) -> usize {
+        lock(&self.links)
+            .values()
+            .filter(|link| link.id != id)
+            .map(|link| lock(&link.state).held())
+            .sum()
     }
 
     /// Whether any link is live.
@@ -387,6 +774,7 @@ pub(crate) async fn create(
         .host_id();
     let (link, secret) = new_link(thread, can_suggest, daemon.guests.lifetime);
     keep(daemon, &link).await?;
+    tokio::spawn(tell(Arc::clone(daemon), Arc::clone(&link)));
     tokio::spawn(watch(Arc::clone(daemon), Arc::clone(&link), after));
     info!(link = %link.id, %thread, can_suggest, "made a guest link");
     let fragment = format!("{host_id}.{}.{}", link.id, remote::base64url(&secret));
@@ -415,6 +803,7 @@ fn new_link(thread: RunId, can_suggest: bool, lifetime: Duration) -> (Arc<Link>,
         pass_hash: remote::hex(&remote::sha256(&pass)),
         host_key_hash: remote::sha256(&host_key),
         state: Mutex::default(),
+        version: watch::Sender::new(0),
         ended: CancellationToken::new(),
     });
     (link, secret)
@@ -462,9 +851,11 @@ pub(crate) fn end(daemon: &Daemon, id: &str, why: &str) -> bool {
     true
 }
 
-/// Closes a forgotten `link`'s connections and relay streams.
+/// Closes a forgotten `link`'s connections and relay streams, and drops its guest's messages and
+/// files.
 fn close(daemon: &Daemon, link: &Link, why: &str) {
     link.ended.cancel();
+    link.clear();
     daemon.relay.cut_guest(&link.id);
     info!(link = %link.id, why, "ended a guest link");
 }
@@ -473,6 +864,37 @@ fn close(daemon: &Daemon, link: &Link, why: &str) {
 pub(crate) fn end_all(daemon: &Daemon, why: &str) {
     for id in daemon.guests.ids() {
         end(daemon, &id, why);
+    }
+}
+
+/// Appends a `guest.changed` when `link` was made, on each change to it, and once it ended, so the
+/// owner's apps read `guest/list` again. It names the thread and carries nothing the guest wrote.
+async fn tell(daemon: Arc<Daemon>, link: Arc<Link>) {
+    let mut versions = link.version.subscribe();
+    loop {
+        versions.mark_unchanged();
+        let ended = link.ended.is_cancelled();
+        let event = ParallaxEvent::GuestChanged {
+            run_id: link.thread,
+            suggested: std::mem::take(&mut lock(&link.state).arrived) && !ended,
+        };
+        let staged = daemon
+            .store
+            .run(&CancellationToken::new(), move |db| {
+                db.stage(Timestamp::now(), None, event);
+                Ok(())
+            })
+            .await;
+        if let Err(error) = staged {
+            warn!(link = %link.id, error = %error.message, "could not tell of a guest link's change");
+        }
+        if ended {
+            return;
+        }
+        tokio::select! {
+            () = link.ended.cancelled() => {}
+            _ = versions.changed() => {}
+        }
     }
 }
 
@@ -526,7 +948,8 @@ fn ends_thread(entry: &Entry, thread: RunId) -> bool {
 
 /// `POST /api/auth/guest` on a stream the relay marked with link `link_id`: `{"hostKey"}` in
 /// base64url and a `DPoP` proof. The first proof's key binds the link, and that key gets in again.
-/// It answers with the thread, the link's expiry, and whether it takes suggestions.
+/// It answers with the thread, the link's expiry, whether it takes suggestions, and with them what
+/// may be attached to one ([`files::limits`]).
 pub(super) fn sign_in(
     daemon: &Daemon,
     link_id: &str,
@@ -562,14 +985,15 @@ pub(super) fn sign_in(
             json!({ "error": "access_denied", "error_description": why }),
         );
     }
-    (
-        200,
-        json!({
-            "threadId": link.thread,
-            "expiresAt": link.expires_at,
-            "canSuggest": link.can_suggest,
-        }),
-    )
+    let mut answer = json!({
+        "threadId": link.thread,
+        "expiresAt": link.expires_at,
+        "canSuggest": link.can_suggest,
+    });
+    if link.can_suggest {
+        answer["canAttach"] = files::limits();
+    }
+    (200, answer)
 }
 
 /// Whether `GET /ws` on a stream the relay marked with link `link_id` opens: no ticket, and a
@@ -623,12 +1047,13 @@ pub(crate) mod fixtures {
     pub(crate) const SECRET: &str = "s3cr3t";
 
     /// Text a guest's transcript does show.
-    pub(crate) const SHOWN: [&str; 5] = [
+    pub(crate) const SHOWN: [&str; 6] = [
         "Hello from the owner",
         "The visible reply",
         "visible-tool-input",
         "visible tool output",
         "The visible result",
+        "The opening message",
     ];
 
     const TIME: &str = "2026-11-22T16:00:00Z";
@@ -638,7 +1063,7 @@ pub(crate) mod fixtures {
         json!({
             "id": thread,
             "project": "01a0d349-6e00-7c9e-80e2-0426486a8cae",
-            "prompt": "s3cr3t prompt in the run record",
+            "prompt": SHOWN[5],
             "policy": "workspaceWrite",
             "status": "running",
             "backend": "s3cr3t-backend",
@@ -759,11 +1184,15 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use parallax_protocol::{ErrorKind, RunId};
+    use parallax_protocol::jsonrpc::ErrorObject;
+    use parallax_protocol::{ErrorKind, GuestSuggestionState, RunId, TurnId};
     use tokio_util::sync::CancellationToken;
 
     use super::fixtures::{SHOWN, events, private_in};
-    use super::{LIFETIME, closes_with, derive, items, keep, new_link};
+    use super::{
+        DRAFT_IDLE, LIFETIME, Link, MAX_PIECES, MAX_READS, MAX_SENT, READ_WINDOW, closes_with,
+        derive, files, items, keep, lock, new_link, said, with_files,
+    };
     use crate::agents::store_error;
     use crate::server::Daemon;
 
@@ -817,6 +1246,7 @@ mod tests {
         assert_eq!(
             kinds,
             [
+                "turnStarted",
                 "status",
                 "turnStarted",
                 "text",
@@ -826,6 +1256,35 @@ mod tests {
             ],
             "a permission request is dropped, not shown"
         );
+        // The run record gives its opening message and nothing else.
+        let opening = serde_json::to_value(items(&events(thread, other)[0], thread)).unwrap();
+        assert_eq!(
+            opening,
+            serde_json::json!([{ "kind": "turnStarted", "text": "The opening message" }])
+        );
+    }
+
+    #[test]
+    fn a_messages_files_reach_a_guest_by_name_alone() {
+        let listed = with_files(
+            "Look",
+            &[
+                "/Users/owner/.parallax/uploads/01a0/notes.txt".to_owned(),
+                "C:\\Users\\owner\\uploads\\01a1\\a b.pdf".to_owned(),
+            ],
+        );
+        assert_eq!(
+            said(&listed),
+            "Look\n\nAttached files:\n- /notes.txt\n- /a b.pdf"
+        );
+        assert_eq!(
+            said(&with_files("", &["/Users/owner/notes.txt".to_owned()])),
+            "Attached files:\n- /notes.txt"
+        );
+        // A list the user wrote stays as it is.
+        for text in ["Attached files:\n- one\n- two", "See Attached files:\n- /x"] {
+            assert_eq!(said(text), text);
+        }
     }
 
     /// A daemon with `hostedClient` as `on` says.
@@ -872,5 +1331,171 @@ mod tests {
         );
         assert!(daemon.guests.list().is_empty());
         assert!(link.ended.is_cancelled());
+    }
+
+    /// A link that takes suggestions.
+    fn suggesting() -> Arc<Link> {
+        new_link(RunId::generate(), true, LIFETIME).0
+    }
+
+    /// The files one link holds, in bytes.
+    fn held(link: &Link) -> usize {
+        lock(&link.state).held()
+    }
+
+    fn why<T: std::fmt::Debug>(refused: Result<T, ErrorObject>) -> String {
+        refused.unwrap_err().message
+    }
+
+    /// Sends `bytes` as the file `name`, in pieces, and suggests a message with it.
+    fn suggest_with(link: &Arc<Link>, name: &str, bytes: &[u8]) -> Result<TurnId, ErrorObject> {
+        let mut draft = None;
+        let mut offset = 0;
+        for piece in bytes.chunks(1024 * 1024) {
+            draft = Some(link.attach(draft, name, offset, piece, 0)?);
+            offset += piece.len() as u64;
+        }
+        Ok(link.suggest(String::new(), draft)?.id)
+    }
+
+    #[tokio::test]
+    async fn a_file_in_pieces_waits_with_its_message_until_the_owner_answers() {
+        let link = suggesting();
+        let text = "é".repeat(1024 * 1024);
+        let id = suggest_with(&link, "../notes.txt", text.as_bytes()).unwrap();
+        let waiting = &link.view().suggestions[0];
+        assert_eq!(waiting.files[0].name, "notes.txt");
+        assert_eq!(waiting.files[0].size, text.len() as u64);
+
+        // The owner reads it in slices, and nothing outside it.
+        let mut read = Vec::new();
+        while read.len() < text.len() {
+            let slice = link.read_file(id, 0, read.len() as u64).unwrap();
+            read.extend(crate::images::decode(&slice.data).unwrap());
+        }
+        assert_eq!(read, text.as_bytes());
+        assert_eq!(link.read_file(id, 0, u64::MAX).unwrap().data, "");
+        assert!(link.read_file(id, 1, 0).is_err());
+
+        // An app that showed no files can't send it, and only one Send takes it.
+        assert!(why(link.claim(id, 0)).contains("Update Parallax"));
+        link.claim(id, 1).unwrap();
+        assert!(link.claim(id, 1).is_err() && link.dismiss(id).is_err());
+        link.settle(id, false);
+        assert_eq!(held(&link), text.len(), "a send that failed keeps it");
+
+        link.dismiss(id).unwrap();
+        assert_eq!(held(&link), 0, "dismissing deletes its files");
+        assert!(link.read_file(id, 0, 0).is_err() && link.claim(id, 1).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_guests_files_are_bounded_in_count_size_and_type() {
+        let link = suggesting();
+        let piece = vec![b'a'; 1024 * 1024];
+        assert!(why(link.attach(None, "a.html", 0, b"<p>", 0)).contains("plain text"));
+        assert!(
+            link.attach(None, "a.txt", 0, &[&piece[..], b"x"].concat(), 0)
+                .is_err()
+        );
+        assert!(why(suggest_with(&link, "a.png", b"<svg>")).contains("a.png isn't"));
+        assert_eq!(held(&link), 0, "a file that isn't what it says is dropped");
+
+        let mut draft = None;
+        for _ in 0..files::MAX_FILES {
+            draft = Some(link.attach(draft, "a.txt", 0, b"x", 0).unwrap());
+        }
+        assert!(why(link.attach(draft, "a.txt", 0, b"x", 0)).contains("at most 4"));
+        // A piece out of order, or for a draft a later one replaced.
+        assert!(link.attach(draft, "a.txt", 7, b"x", 0).is_err());
+        let next = link.attach(None, "a.txt", 0, b"x", 0).unwrap();
+        assert!(link.attach(draft, "a.txt", 1, b"x", 0).is_err());
+        assert!(link.suggest("text".to_owned(), draft).is_err());
+        link.suggest("text".to_owned(), Some(next)).unwrap();
+
+        let most = vec![b'a'; files::MAX_BYTES];
+        assert!(why(suggest_with(&link, "a.txt", &[&most[..], b"x"].concat())).contains("10 MB"));
+        for _ in 0..2 {
+            suggest_with(&link, "a.txt", &most).unwrap();
+        }
+        assert!(why(suggest_with(&link, "a.txt", &most)).contains("too many files"));
+        let full = files::MAX_HELD_BYTES;
+        assert!(
+            why(suggesting().attach(None, "a.txt", 0, &piece, full)).contains("can't take more")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_that_ends_drops_its_messages_and_files_and_takes_no_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = daemon(dir.path(), true).await;
+        let link = suggesting();
+        keep(&daemon, &link).await.unwrap();
+        let id = suggest_with(&link, "a.txt", b"waiting").unwrap();
+        let draft = link.attach(None, "b.txt", 0, b"draft", 0).unwrap();
+        assert_eq!(held(&link), "waiting".len() + "draft".len());
+        super::end(&daemon, &link.id, "a test ended it");
+        assert_eq!(held(&link), 0);
+        assert!(link.claim(id, 1).is_err());
+        assert!(link.attach(Some(draft), "b.txt", 5, b"more", 0).is_err());
+        assert!(link.suggest("late".to_owned(), None).is_err());
+        assert_eq!(held(&link), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_draft_no_message_took_is_dropped() {
+        let link = suggesting();
+        let draft = link.attach(None, "a.txt", 0, b"one", 0).unwrap();
+        tokio::time::sleep(DRAFT_IDLE / 2).await;
+        link.attach(Some(draft), "a.txt", 3, b"two", 0).unwrap();
+        tokio::time::sleep(DRAFT_IDLE * 3 / 4).await;
+        assert_eq!(held(&link), 6, "each piece starts the wait again");
+        tokio::time::sleep(DRAFT_IDLE).await;
+        assert_eq!(held(&link), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_guest_hears_what_became_of_each_message() {
+        use GuestSuggestionState::{Dismissed, Sent, Waiting};
+        let link = suggesting();
+        let stop = CancellationToken::new();
+        let mine = async |after| {
+            let result = link.suggestions(after, &stop).await;
+            let states: Vec<_> = result.suggestions.iter().map(|s| s.state).collect();
+            (result.version, states)
+        };
+        let first = link.suggest("first".to_owned(), None).unwrap().id;
+        let second = link.suggest("second".to_owned(), None).unwrap().id;
+        let (version, states) = mine(None).await;
+        assert_eq!(states, [Waiting, Waiting]);
+        // With nothing new it answers the same after a while, and at once when something is.
+        assert_eq!(mine(Some(version)).await, (version, states));
+        let (heard, ()) = tokio::join!(mine(Some(version)), async {
+            link.dismiss(first).unwrap();
+        });
+        assert_eq!(heard.1, [Dismissed, Waiting]);
+        link.claim(second, 0).unwrap();
+        link.settle(second, true);
+        assert_eq!(mine(None).await.1, [Dismissed, Sent]);
+        assert!(
+            link.view().suggestions.is_empty(),
+            "the owner has none left"
+        );
+        // The next message forgets the dismissed ones, and only the last few sent are kept.
+        for _ in 0..=MAX_SENT {
+            let id = link.suggest("more".to_owned(), None).unwrap().id;
+            link.claim(id, 0).unwrap();
+            link.settle(id, true);
+        }
+        assert_eq!(mine(None).await.1, [Sent; MAX_SENT]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pieces_of_files_have_a_limit_of_their_own() {
+        let link = suggesting();
+        assert!((0..MAX_PIECES).all(|_| link.take_piece()) && !link.take_piece());
+        assert!((0..MAX_READS).all(|_| link.take_read()) && !link.take_read());
+        tokio::time::sleep(READ_WINDOW).await;
+        assert!(link.take_piece() && link.take_read());
     }
 }

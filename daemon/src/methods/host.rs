@@ -387,6 +387,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "githubSetup",
     "githubStatus",
     "guestLinks",
+    "guestMessages",
     "hostFolders",
     "hostRemovals",
     "hostUpdate",

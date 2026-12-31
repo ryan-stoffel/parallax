@@ -4,8 +4,8 @@
 //!
 //! Both matches name every method with no wildcard, so a new method doesn't compile until someone
 //! picks its [`Level`]. A name in neither table is refused. A guest's methods are reads of its
-//! link's one thread, which [`super::guest::admits`] checks by thread id, and `guest/suggest`,
-//! which only a guest whose link allows it may send.
+//! link's one thread, which [`super::guest::admits`] checks by thread id, and `guest/suggest` and
+//! `guest/attach`, which only a guest whose link allows them may send.
 //!
 //! A read here returns data, changes nothing, and takes nothing from the client that picks what
 //! runs: a repo or run id, or a path that stays inside its folder. The methods that read but stay
@@ -103,9 +103,12 @@ fn level(method: RequestName) -> Level {
     use RequestName as M;
     match method {
         // A guest's: its thread's snapshot, live events, and older pages, and its suggestions.
-        M::GuestSubscribe | M::GuestHistory | M::EventsUnsubscribe | M::GuestSuggest => {
-            Level::Guest
-        }
+        M::GuestSubscribe
+        | M::GuestHistory
+        | M::EventsUnsubscribe
+        | M::GuestSuggest
+        | M::GuestAttach
+        | M::GuestSuggestions => Level::Guest,
 
         M::Initialize
         | M::HostHealth
@@ -170,6 +173,7 @@ fn level(method: RequestName) -> Level {
         | M::GuestRevoke
         | M::GuestSend
         | M::GuestDismiss
+        | M::GuestReadFile
         | M::HostUpdate
         | M::HostAnnounceUpdate
         | M::HostFolders
@@ -384,6 +388,8 @@ mod tests {
             [
                 "events/unsubscribe",
                 "guest/suggest",
+                "guest/attach",
+                "guest/suggestions",
                 "guest/subscribe",
                 "guest/history",
             ]

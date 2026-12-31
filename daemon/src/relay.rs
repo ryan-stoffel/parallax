@@ -2649,7 +2649,7 @@ async fn serve(
                     }
                     sink.send(Message::text(push)).await.map_err(failed)?;
                     // An immediate approval may precede a new hold in the same batch.
-                    if state != "needsYou" {
+                    if sent_state(state) != "needsYou" {
                         pushes.holds.remove(&run);
                     }
                 }
@@ -2965,6 +2965,10 @@ fn mark(set: &mut HashSet<RunId>, run: RunId, on: bool) {
 /// A push to send: the run and the state it reached.
 type Push = (RunId, &'static str);
 
+/// A push for a guest's message that waits on `run`'s thread (0108). The relay and the phone know no
+/// such state, so it goes as `needsYou` with a text of its own.
+const GUEST: &str = "guest";
+
 /// A run's `done` or `failed` push, waiting out [`HOLD`].
 struct Hold {
     /// The status it holds at: any other cancels it.
@@ -3014,7 +3018,9 @@ impl Pushes {
                 // A wait ending after re-enabling publication may finish an earlier turn.
                 e.approvals
                     || match e.kind() {
-                        "agent.background" | "pr.watches" | "agent.finished" => true,
+                        "agent.background" | "pr.watches" | "agent.finished" | "guest.changed" => {
+                            true
+                        }
                         "agent.updated" => e.run.is_some_and(|run| {
                             holds.contains_key(&run) || completed.contains(&run)
                         }),
@@ -3110,6 +3116,10 @@ impl Pushes {
                 self.holds.remove(run_id);
                 return Some((*run_id, "needsYou"));
             }
+            ParallaxEvent::GuestChanged {
+                run_id,
+                suggested: true,
+            } => return Some((*run_id, GUEST)),
             _ => {}
         }
         None
@@ -3160,13 +3170,18 @@ impl Pushes {
 /// What tells the relay that `run` reached `state`, with its title and text sealed for the phone,
 /// or with neither when they can't be read, so the phone shows the relay's fixed text.
 async fn message(daemon: &Daemon, host_id: &str, run: RunId, state: &str) -> String {
-    let mut push = json!({ "t": "push", "run": run.to_string(), "state": state });
+    let mut push = json!({ "t": "push", "run": run.to_string(), "state": sent_state(state) });
     if let Some(sealed) = sealed(daemon, host_id, run, state).await {
         push["sealed"] = sealed.into();
     } else {
         debug!(%run, "this push goes with the fixed text only");
     }
     push.to_string()
+}
+
+/// `state` as the relay takes it.
+fn sent_state(state: &str) -> &str {
+    if state == GUEST { "needsYou" } else { state }
 }
 
 /// How many of a run's newest events are searched for its last reply, as the phone does.
@@ -3202,7 +3217,14 @@ async fn sealed(daemon: &Daemon, host_id: &str, run: RunId, state: &str) -> Opti
     .await
     .ok()??;
     let text = seal::text_for(state, reply);
-    seal::seal(&key, host_id, &run.to_string(), state, &title, &text)
+    seal::seal(
+        &key,
+        host_id,
+        &run.to_string(),
+        sent_state(state),
+        &title,
+        &text,
+    )
 }
 
 #[cfg(test)]
@@ -3459,6 +3481,20 @@ mod tests {
         assert_eq!(f.see(f.completed()), NOTHING);
         assert_eq!(f.see(f.approval()), ["needsYou"]);
         assert_eq!(f.wait(HOLD), NOTHING);
+    }
+
+    #[test]
+    fn a_guests_message_pushes_at_once_and_leaves_the_hold() {
+        let mut f = Fixture::new();
+        assert_eq!(f.see(f.completed()), NOTHING);
+        let changed = |suggested| ParallaxEvent::GuestChanged {
+            run_id: f.run,
+            suggested,
+        };
+        let (arrived, answered) = (changed(true), changed(false));
+        assert_eq!(f.see(arrived), [GUEST]);
+        assert_eq!(f.see(answered), NOTHING);
+        assert_eq!(f.wait(HOLD), ["done"]);
     }
 
     #[test]
@@ -4109,10 +4145,11 @@ mod tests {
         let sealed_for = async |state: &str| -> Value {
             let push: Value =
                 serde_json::from_str(&message(&daemon, host, run, state).await).unwrap();
-            assert_eq!(push["state"], state);
+            let sent = sent_state(state);
+            assert_eq!(push["state"], sent);
             seal::open(
                 key.as_ref().unwrap(),
-                &format!("{host}:{run}:{state}"),
+                &format!("{host}:{run}:{sent}"),
                 push["sealed"].as_str().unwrap(),
             )
             .unwrap()
@@ -4124,6 +4161,10 @@ mod tests {
         assert_eq!(
             sealed_for("needsYou").await,
             json!({ "title": "Fix the bug", "text": "Needs your approval" })
+        );
+        assert_eq!(
+            sealed_for(GUEST).await,
+            json!({ "title": "Fix the bug", "text": "A guest suggested a message" })
         );
     }
 
