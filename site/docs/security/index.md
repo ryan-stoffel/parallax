@@ -32,7 +32,7 @@ You can use Parallax on one computer without an account. Then nothing goes throu
 | SSH | Your SSH server's own sign-in |
 | A guest link | One thread, for up to 24 hours |
 
-**Network access**, **Open in a browser**, the **Tailscale** switch and guest links are off until you turn them on.
+**Network access**, **Open in a browser on this network**, the **Tailscale** switch and guest links are off until you turn them on.
 
 Parallax Connect is different. Signing in puts this computer on your account and connects it to the relay, for notifications and webhooks. Your devices can't reach it until you publish it, which turns on **Network access** too. To keep it off the relay, [undo what signing in did](/docs/computers/connect#undo-what-signing-in-did).
 

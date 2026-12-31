@@ -26,7 +26,7 @@ Two more switches build on it:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Open in a browser** | Off | Serves the app to a paired web browser on your network. See [In a browser on your network](/docs/phone-and-browser/local-browser) |
+| **Open in a browser on this network** | Off | Serves the app to a paired web browser on your network. See [In a browser on your network](/docs/phone-and-browser/local-browser) |
 | **Agents can work here** | Off | Lets agents on your other computers run commands on this one, as you. See [Across computers](/docs/computers/across-computers#let-agents-work-on-another-computer) |
 
 ## Tailscale
