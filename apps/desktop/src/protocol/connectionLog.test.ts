@@ -49,6 +49,31 @@ test("reads how plxd dial said the relay ended its stream", () => {
   expect(relayEnd(`relay stream ended code=5 reason="x"\n`)["relay_code"]).toBeUndefined();
 });
 
+test("a failed try gets a line when it stopped somewhere new, and always once it had a route", () => {
+  const { log, lines } = logged();
+  const tried = (trace: string, reason: "offline" | "timeout" | undefined, dialed = false) => {
+    log.trace = trace;
+    log.failed(reason && { stage: dialed ? "session" : "stream", reason }, dialed, { exit: 4 });
+  };
+  tried("a1", undefined);
+  tried("a2", undefined);
+  tried("a3", "offline");
+  tried("a4", "offline");
+  tried("a5", "timeout", true);
+  tried("a6", "timeout", true);
+  tried("a7", "offline");
+  log.connected("1.0");
+  tried("a8", "offline");
+  expect(lines.filter((line) => line.startsWith("client_attempt"))).toEqual([
+    "client_attempt host=mini trace=a1 exit=4",
+    "client_attempt host=mini trace=a3 stage=stream reason=offline exit=4",
+    "client_attempt host=mini trace=a5 stage=session reason=timeout exit=4",
+    "client_attempt host=mini trace=a6 stage=session reason=timeout exit=4",
+    "client_attempt host=mini trace=a7 stage=stream reason=offline exit=4",
+    "client_attempt host=mini trace=a8 stage=stream reason=offline exit=4",
+  ]);
+});
+
 test("a disconnect and the reconnect after it log the reason, the route, and the downtime", async () => {
   const { log, lines, at } = logged("relay");
   log.attempt();

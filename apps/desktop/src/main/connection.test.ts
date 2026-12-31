@@ -312,7 +312,7 @@ test("logs each disconnect's reason, route, relay close, and downtime", () => {
 
 test("each try at an account computer has an id, and one that fails says where it stopped", () => {
   const lines: string[] = [];
-  const tries: string[] = [];
+  const tries = () => lines.filter((line) => line.startsWith("client_attempt"));
   const envs: Record<string, string>[] = [];
   const connection = new Connection({
     command: () => ["/bin/plxd", "dial"],
@@ -321,7 +321,6 @@ test("each try at an account computer has an id, and one that fails says where i
     env: () => ({ PLXD_RELAY_TOKEN: "token" }),
     onState: (next) => states.push(next),
     writeLog: (line) => lines.push(line.slice(25)),
-    writeAttempt: (line) => tries.push(line.slice(25)),
     spawn: (_file, _args, env) => {
       envs.push(env!);
       children.push(new FakeChild());
@@ -347,7 +346,7 @@ test("each try at an account computer has an id, and one that fails says where i
     stderr: "plxd dial: could not reach the paired computer: relay: 503",
     attempt: { id: first, stage: "stream", reason: "offline" },
   });
-  expect(tries).toEqual([
+  expect(tries()).toEqual([
     `client_attempt host=mini trace=${first} stage=stream reason=offline exit=4`,
   ]);
 
@@ -357,17 +356,23 @@ test("each try at an account computer has an id, and one that fails says where i
   child().emit("close", 4, null);
   expect(failed()).toBeDefined();
   expect(failed()!.attempt).toBeUndefined();
-  expect(tries.at(-1)).toBe(`client_attempt host=mini trace=${id()} exit=4`);
+  expect(tries().at(-1)).toBe(`client_attempt host=mini trace=${id()} exit=4`);
 
   // Once there's a route, what fails is the session.
   vi.advanceTimersByTime(2_000);
   say("connected over relay:abc123");
   child().reply({ id: child().request("initialize").id, error: incompatible });
   expect(failed()!.attempt).toEqual({ id: id(), stage: "session", reason: "incompatible" });
+  // The handshake says which side is the older one, and the log has what plxd's own can't.
+  expect(failed()!.message).toMatch(/Update (plxd|the app)\.$/);
+  expect(tries().at(-1)).toBe(
+    `client_attempt host=mini trace=${id()} stage=session reason=incompatible`,
+  );
   connection.retry();
   say("connected over relay:abc123");
   vi.advanceTimersByTime(20_000);
   expect(failed()!.attempt).toEqual({ id: id(), stage: "session", reason: "timeout" });
+  expect(failed()!.message).not.toContain("asleep");
 
   // One that came up is in the connection log by its id, and its end is no failed try.
   vi.advanceTimersByTime(1_000);
@@ -377,8 +382,63 @@ test("each try at an account computer has an id, and one that fails says where i
   child().emit("close", 1, null);
   expect(lines.at(-1)).toContain(`trace=${id()}`);
   expect(failed()!.attempt).toBeUndefined();
-  expect(tries).toHaveLength(4);
+  expect(tries()).toHaveLength(4);
+
+  // Out of time with nothing from plxd dial, so nobody knows where.
+  vi.advanceTimersByTime(1_000 + 20_000);
+  expect(failed()!.message).toContain("initialize failed");
+  expect(failed()!.attempt).toBeUndefined();
   connection.dispose();
+});
+
+test("a stop has its sentence only where that's sure to be true, and a paired computer keeps its own advice", () => {
+  let signedOut = true;
+  const say = (kind: "account" | "lan", stop: string, code = 4) => {
+    let id = "";
+    const connection = new Connection({
+      command: () => ["/bin/plxd", "dial"],
+      [kind]: "mini",
+      clientVersion: "0.0.1",
+      onState: (next) => states.push(next),
+      signedOut: () => signedOut,
+      writeLog: () => {},
+      spawn: (_file, _args, env) => {
+        id = env!["PLXD_CONNECT_TRACE"]!;
+        children.push(new FakeChild());
+        return child() as unknown as ChildProcessWithoutNullStreams;
+      },
+    });
+    connection.start();
+    child().stderr.emit("data", Buffer.from(`plxd dial: attempt ${id} stopped at ${stop}\n`));
+    child().emit("close", code, null);
+    const now = state();
+    connection.dispose();
+    return now?.status === "failed" ? now.error.message : undefined;
+  };
+  const unreachable = "Couldn't reach mini. Check that it's on, and that";
+  const lanAdvice = "Check that it's on, on the same network, and that Same network is on there.";
+
+  expect(say("account", "signIn: noToken")).toBe(
+    "You're signed out of Parallax. Sign in, then try again.",
+  );
+  // Signed in, with no fresh token yet.
+  signedOut = false;
+  expect(say("account", "signIn: noToken")).toContain(unreachable);
+  expect(say("account", "signIn: unreachable")).toContain("can't reach Clerk");
+  for (const reason of ["unreachable", "timeout"])
+    expect(say("account", `relay: ${reason}`)).toBe("This computer can't reach Parallax Connect.");
+  expect(say("account", "stream: offline")).toContain("mini may be asleep");
+  // It had answered, so it isn't asleep.
+  expect(say("account", "access: timeout")).toContain(unreachable);
+  expect(say("account", "access: notApproved", 5)).toBe("mini hasn't let this computer in yet.");
+
+  expect(say("lan", "stream: offline")).toContain(lanAdvice);
+  expect(say("lan", "stream: notFound")).toContain(lanAdvice);
+  expect(say("lan", "listener: unreachable")).toContain(lanAdvice);
+  expect(say("lan", "access: notApproved", 5)).toContain(
+    "Remove it, then pair again with a new code.",
+  );
+  expect(say("lan", "key: wrongKey")).toContain("Another computer answered in place of mini");
 });
 
 test("handshakes, then heartbeats, and reconnects when plxd goes silent", () => {

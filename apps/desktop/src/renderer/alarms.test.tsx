@@ -135,9 +135,10 @@ test("an account computer refused for want of a session raises no error, and ano
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root!.render(<Alarms />));
 
+  const attempt = { id: "f4092b4cdb1cc945", stage: "access", reason: "notApproved" } as const;
   const refused = (message: string): ConnectionState => ({
     status: "failed",
-    error: { reason: "refused", message },
+    error: { reason: "refused", message, attempt },
     retrying: false,
   });
   await act(async () =>

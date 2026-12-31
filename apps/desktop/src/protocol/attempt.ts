@@ -29,17 +29,15 @@ export type ConnectStage = (typeof CONNECT_STAGES)[number];
 
 /** Why a try stopped. The names are plxd's (`Reason`), but for `incompatible`, which only the app sees. */
 export const CONNECT_REASONS = [
-  /** The app isn't signed in. */
-  "signedOut",
+  /** The app gave no sign-in: it's signed out, or has no fresh one yet. */
+  "noToken",
   /** Parallax Connect didn't take the sign-in. */
   "refused",
-  /** This computer's clock is off. */
-  "clock",
   "rateLimited",
   "dailyLimit",
   /** The other computer has as many connections open as it may. */
   "busy",
-  /** Nothing took the connection. */
+  /** Nothing took the connection. At `signIn`, Parallax Connect couldn't reach Clerk to check it. */
   "unreachable",
   /** It took too long. */
   "timeout",
@@ -53,8 +51,6 @@ export const CONNECT_REASONS = [
   "wrongKey",
   /** The other computer hasn't let this one in yet. */
   "notApproved",
-  /** The other computer removed this one. */
-  "removed",
   /** The other computer's plxd speaks another version of the protocol. */
   "incompatible",
   /** Anything else, whose text is in the error's `stderr`. */

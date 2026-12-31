@@ -53,17 +53,17 @@ import {
   withoutStop,
   type ConnectStop,
 } from "../protocol/attempt";
+import { stopText } from "./stopText";
 import { UpdateNotice } from "../protocol/updateNotice";
 import {
   ConnectionLog,
-  logLine,
   relayEnd,
   routeKind,
   type DisconnectReason,
   type LogFields,
 } from "../protocol/connectionLog";
 import type { RelayRest } from "./accountHosts";
-import { writeAttemptLine, writeConnectionLine } from "./connectionLogFile";
+import { writeConnectionLine } from "./connectionLogFile";
 import { RpcClient } from "./rpc";
 
 // 0007's client rules.
@@ -219,6 +219,8 @@ export type ConnectionOptions = {
   ) => Promise<boolean>;
   /** More environment for plxd, asked on every attempt: a relay route's sign-in (PLX-652). */
   env?: () => Record<string, string> | undefined;
+  /** Whether the app is signed out, asked when `plxd dial` had no sign-in. */
+  signedOut?: () => boolean;
   /** Slows the relay route of a computer that doesn't answer, whose routes `command` takes from it. */
   rest?: RelayRest;
   /** Starts `plxd attach`. Tests pass a fake. */
@@ -229,8 +231,6 @@ export type ConnectionOptions = {
   ) => ChildProcessWithoutNullStreams;
   /** Takes the connection log's lines (`protocol/connectionLog.ts`). Tests pass a fake. */
   writeLog?: (line: string) => void;
-  /** Takes a line for each try of `plxd dial` that failed (`client_attempt` there). */
-  writeAttempt?: (line: string) => void;
   /** Hears each `port/*` notification (0117), which only a `second` connection gets. */
   onPort?: (method: string, params: unknown) => void;
 };
@@ -359,7 +359,7 @@ export class Connection {
   ): Pick<Connection, "start" | "dispose" | "request" | "notifyPort"> {
     const { command, destination, device, lan, account, clientVersion, env, spawn } = this.options;
     const same = { command, destination, device, lan, account, clientVersion, env, spawn };
-    return new Connection({ ...same, ...options, writeLog: ignore, writeAttempt: ignore });
+    return new Connection({ ...same, ...options, writeLog: ignore });
   }
 
   /** Sends a `port/*` notification (0117). */
@@ -997,20 +997,17 @@ export class Connection {
     this.fail(failed);
   }
 
-  /** `error` with where this try stopped, when that's known. The log of failed tries gets it too. */
+  /** `error` with where this try stopped, when that's known, and what to say of that. */
   private attemptFailed(error: ConnectionError, detail?: LogFields): ConnectionError {
     if (!this.attempt) return error;
-    const { id, name, dialed } = this.attempt;
+    const { id, name, dialed = false } = this.attempt;
     const stop: ConnectStop | undefined =
       this.attempt.stop ?? (dialed ? { stage: "session", reason: "failed" } : undefined);
-    const line = logLine(Date.now(), "client_attempt", {
-      host: name,
-      trace: id,
-      ...stop,
-      ...detail,
-    });
-    (this.options.writeAttempt ?? writeAttemptLine)(line);
-    return stop ? { ...error, attempt: { id, ...stop } } : error;
+    this.log.failed(stop, dialed, detail);
+    if (!stop) return error;
+    const { lan, signedOut } = this.options;
+    const said = stopText(stop, name, { lan: lan !== undefined, signedOut: signedOut?.() });
+    return { ...error, message: said ?? error.message, attempt: { id, ...stop } };
   }
 
   private fail(error: ConnectionError): void {
@@ -1236,12 +1233,15 @@ export function exitError(
   return error("exited", message);
 }
 
-/** Where `initialize` failing with `error` stopped a try. Without a route yet, nothing had answered. */
-function handshakeStop(error: RpcError, dialed = false): ConnectStop {
+/**
+ * Where `initialize` failing with `error` stopped a try. Nothing for one that ran out of time before
+ * `plxd dial` said it had a route, or where it stopped.
+ */
+function handshakeStop(error: RpcError, dialed = false): ConnectStop | undefined {
   if (error.data?.kind === "incompatibleProtocol")
     return { stage: "session", reason: "incompatible" };
   if (error.code !== ErrorCodes.RequestCancelled) return { stage: "session", reason: "failed" };
-  return { stage: dialed ? "session" : "listener", reason: "timeout" };
+  return dialed ? { stage: "session", reason: "timeout" } : undefined;
 }
 
 function handshakeError(error: RpcError): ConnectionError {

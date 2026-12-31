@@ -681,13 +681,10 @@ test("a card says where a connection stopped in one sentence, and keeps the try'
   expect(card().textContent).toContain("exit status 1");
   expect(id()).toBeUndefined();
 
-  // The try's stop replaces the error's own text, and its id sits beside Try again.
+  // Its id sits beside Try again, under the sentence main wrote.
   const stop = { id: "f4092b4cdb1cc945", stage: "key", reason: "wrongKey" };
-  await hear(failed({ message: "exit status 1", attempt: stop }));
-  expect(card().textContent).toContain(
-    "Another computer answered in place of mac-mini, so Parallax didn't connect.",
-  );
-  expect(card().textContent).not.toContain("exit status 1");
+  await hear(failed({ message: "Another computer answered.", attempt: stop }));
+  expect(card().textContent).toContain("Another computer answered.");
   expect(card().textContent).not.toContain("wrongKey");
   expect(id()!.textContent).toBe("ID f4092b4cdb1cc945");
   // Copy gives support the stage and the reason with it.
@@ -700,17 +697,31 @@ test("a card says where a connection stopped in one sentence, and keeps the try'
   expect(id()).toBe(line);
   expect(line.textContent).toBe("ID f4092b4cdb1cc945");
   // It stops somewhere else: the same line, with the new try's id and sentence.
-  await hear(
-    failed({ attempt: { id: "0a1b2c3d4e5f6a7b", stage: "stream", reason: "busy" } }, true),
-  );
+  const next = { id: "0a1b2c3d4e5f6a7b", stage: "stream", reason: "busy" };
+  await hear(failed({ message: "Too many connections.", attempt: next }, true));
   expect(id()).toBe(line);
   expect(line.textContent).toBe("ID 0a1b2c3d4e5f6a7b");
-  expect(card().textContent).toContain("Too many connections to mac-mini are open.");
+  expect(card().textContent).toContain("Too many connections.");
 
   // Connected, there's no try to name.
   first = connected;
   await hear(connected);
   expect(id()).toBeUndefined();
+});
+
+test("a Same network card keeps its own advice beside the try's id (PLX-1996)", async () => {
+  const lan = `lan:${"ab".repeat(32)}`;
+  const message =
+    "studio doesn't know this computer anymore. Remove it, then pair again with a new code.";
+  const attempt = { id: "f4092b4cdb1cc945", stage: "access", reason: "notApproved" } as const;
+  window.parallax.connectionState = async (id) =>
+    id === lan
+      ? { status: "failed", retrying: false, error: { reason: "refused", message, attempt } }
+      : connected;
+  await show(ConnectionSettings);
+  const said = cardOf(lan)!.textContent;
+  expect(said).toContain(message);
+  expect(said).toContain("ID f4092b4cdb1cc945");
 });
 
 test("this computer's failure is printed in its Version row, not left to a tooltip", async () => {

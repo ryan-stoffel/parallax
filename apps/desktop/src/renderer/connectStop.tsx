@@ -2,12 +2,16 @@ import { t } from "i18next";
 import { Check, Copy } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { ConnectionState } from "../preload/bridge";
-import { stopCopy, type Stop } from "./alarms";
+import type { ConnectionError, ConnectionState } from "../preload/bridge";
 import { IconButton } from "./ui";
 
 // A failed try's id in a computer's card (PLX-1996): quiet, for support, with the app's copy button.
-// The sentence above it is `stopText`'s.
+// The sentence above it is the error's own (`main/stopText.ts`).
+
+export type Stop = NonNullable<ConnectionError["attempt"]>;
+
+/** What Copy puts on the clipboard, as `plxd dial` writes it: `<id> stopped at <stage>: <reason>`. */
+export const stopCopy = (stop: Stop) => `${stop.id} stopped at ${stop.stage}: ${stop.reason}`;
 
 /**
  * The last failed try of a computer that isn't connected, kept while the app tries again, so its

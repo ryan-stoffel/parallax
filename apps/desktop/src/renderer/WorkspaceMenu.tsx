@@ -15,7 +15,6 @@ import type { Repo } from "../protocol/generated/protocol";
 import { onConnectionShown } from "./ConnectionStatus";
 import { describeError } from "./errors";
 import { isRepository } from "./threads";
-import { failureText } from "./alarms";
 import { localId, type Host } from "./hosts";
 import { GitHubLogo } from "./logos";
 import { hostIcon } from "./RunTargetMenu";
@@ -60,10 +59,7 @@ function useListings(hosts: Host[], open: boolean): Readonly<Record<string, List
     const list = async (hostId: string, state: ConnectionState) => {
       if (state.status === "connecting") return set(hostId, () => ({ status: "connecting" }));
       if (state.status === "failed")
-        return set(hostId, () => ({
-          status: "unreachable",
-          message: failureText(state.error, hosts.find((h) => h.id === hostId)?.name ?? ""),
-        }));
+        return set(hostId, () => ({ status: "unreachable", message: state.error.message }));
       // A host listed before keeps its repositories in view while it's asked again.
       set(hostId, (prev) => (prev?.status === "listed" ? prev : { status: "listing" }));
       const answer = await window.parallax.request(hostId, "thread/list", {});

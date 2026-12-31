@@ -17,9 +17,10 @@
 // `trace`, on both, is the id of the try that came up (PLX-1996, `protocol/attempt.ts`), for a
 // computer the desktop reaches with `plxd dial`.
 //
-// `client_attempt` is each such try that failed, with the `stage` it stopped at and the `reason`,
-// when they're known. A computer that's off makes one every few seconds, so the desktop keeps these
-// in a file of their own, `attempts.log`:
+// `client_attempt` is such a try that failed, with the `stage` it stopped at and the `reason`, when
+// they're known. A computer that's off fails every few seconds, so a try that stopped where the last
+// one did gets no line. One that failed once `plxd dial` had connected always does, since plxd's own
+// log (`daemon/src/attempt.rs`) says that one went well:
 //
 //   2026-11-04T19:26:00.123Z client_attempt host="mini" trace=0123456789abcdef stage=stream reason=offline exit=4
 //
@@ -29,6 +30,8 @@
 //
 // `host` is the computer's name, or for ssh its destination, which can be `user@host`. No other
 // field holds an address, and none holds a token or a relay id: a route is only its kind.
+
+import type { ConnectStop } from "./attempt";
 
 /** Why a connection that was up ended. */
 export type DisconnectReason =
@@ -97,6 +100,8 @@ export class ConnectionLog {
   private attempts = 0;
   private override?: DisconnectReason;
   private startId?: string;
+  /** Where the last failed try stopped, since the connection was last up. */
+  private stopped?: string;
 
   constructor(
     private readonly write: (line: string) => void,
@@ -129,6 +134,7 @@ export class ConnectionLog {
     };
     const { downSince, lastReason, startId: lastStartId } = this;
     this.startId = startId;
+    this.stopped = undefined;
     this.connectedAt = at;
     this.downSince = undefined;
     this.lastReason = undefined;
@@ -143,6 +149,15 @@ export class ConnectionLog {
           startId === undefined || lastStartId === undefined ? undefined : startId !== lastStartId,
       }),
     );
+  }
+
+  /** The try under way failed at `stop`, when that's known. `dialed` is once it had a route. */
+  failed(stop: ConnectStop | undefined, dialed: boolean, fields: LogFields = {}): void {
+    const where = `${stop?.stage}: ${stop?.reason}`;
+    if (where === this.stopped && !dialed) return;
+    this.stopped = where;
+    const { host, trace } = this;
+    this.write(logLine(this.now(), "client_attempt", { host, trace, ...stop, ...fields }));
   }
 
   /** The connection ended. Does nothing unless it was up, so a failed try is no disconnect. */

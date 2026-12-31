@@ -225,35 +225,3 @@ test("a route is named for the kind of address it is", () => {
   expect(routeKind("box.example.com:7400")).toBe("Direct");
   expect(routeKind("[fd00::12]:7341")).toBe("Same network");
 });
-
-test("a failed try's reason is the card's sentence, and one the app can act on keeps its button (PLX-1996)", () => {
-  const stopped = (stage: string, reason: string, more: object = {}) =>
-    computerStatus({
-      kind: "account",
-      name: "mac-mini",
-      state: failed({
-        message: "exit status 1",
-        attempt: { id: "f4092b4cdb1cc945", stage, reason },
-        ...more,
-      }),
-    });
-  // An older plxd over there is updated from here, as when the handshake itself says so.
-  expect(stopped("session", "incompatible")).toMatchObject({
-    text: "Not connected",
-    need: "updateNow",
-  });
-  expect(stopped("relay", "clock").problem).toBe(
-    "This computer's clock is wrong. Set its date and time, then try again.",
-  );
-  // What couldn't be reached depends on how far the try got.
-  expect(stopped("relay", "timeout").problem).toBe(
-    "This computer can't reach Parallax Connect. Check its internet connection.",
-  );
-  expect(stopped("stream", "timeout").problem).toBe(stopped("stream", "offline").problem);
-  expect(stopped("stream", "offline").problem).toContain("mac-mini may be asleep");
-  // A reason with no sentence of its own keeps the error's.
-  expect(stopped("session", "failed").problem).toBe("exit status 1");
-  expect(stopped("session", "failed", { message: "" }).problem).toBe(
-    "Something went wrong while connecting to mac-mini.",
-  );
-});

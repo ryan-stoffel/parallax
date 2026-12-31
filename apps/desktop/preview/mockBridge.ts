@@ -60,6 +60,7 @@ import {
   type ThreadGroup,
   type ThreadSnapshot,
 } from "../src/protocol/generated/protocol";
+import { stopText } from "../src/main/stopText";
 import type { ConnectReason, ConnectStage } from "../src/protocol/attempt";
 import { createFixtures, HOME, ids, PARALLAX_PATH, uploadSeeds, type RunEvent } from "./fixtures";
 
@@ -2812,7 +2813,7 @@ export const mockBridge: ParallaxBridge = {
             retrying: location.hash.includes("stopretry"),
             error: {
               reason: "exited",
-              message: "plxd dial exited with code 1.",
+              message: stopText(stopShown, "mac-mini") ?? "plxd dial exited with code 1.",
               attempt: { id: "f4092b4cdb1cc945", ...stopShown },
             },
           } as ConnectionState,

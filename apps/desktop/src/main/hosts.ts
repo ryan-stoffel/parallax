@@ -1048,7 +1048,15 @@ function addConnection(
   command: () => string[] | undefined,
   options: Pick<
     ConnectionOptions,
-    "destination" | "device" | "lan" | "account" | "onRoute" | "onCarried" | "env" | "rest"
+    | "destination"
+    | "device"
+    | "lan"
+    | "account"
+    | "onRoute"
+    | "onCarried"
+    | "env"
+    | "signedOut"
+    | "rest"
   > = {},
 ) {
   const { destination } = options;
@@ -2248,6 +2256,7 @@ function addAccountConnection(saved: SavedAccount): void {
         if (!env) void redialWithToken(saved.hostId);
         return env;
       },
+      signedOut: () => account?.signedOut() ?? false,
       onRoute: (route) => {
         if (route !== routes.route) localhostMoved(id);
         routes.route = route;

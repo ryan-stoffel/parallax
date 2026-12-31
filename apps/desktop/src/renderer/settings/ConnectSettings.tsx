@@ -41,17 +41,11 @@ import {
   type KeyStanding,
 } from "../../preload/bridge";
 import { msg } from "../../i18n";
+import { notReachable } from "../../main/stopText";
 import type { RelayHost } from "../../protocol/generated/protocol";
 import { NewComputerDialog } from "../AccountPrompts";
-import {
-  CONNECT_NOTICE_TEXT,
-  failureText,
-  notReachable,
-  relayCapOf,
-  setUpAgain,
-  type Stop,
-} from "../alarms";
-import { StopId, useLastStop } from "../connectStop";
+import { CONNECT_NOTICE_TEXT, relayCapOf, setUpAgain } from "../alarms";
+import { StopId, useLastStop, type Stop } from "../connectStop";
 import { statusLabel, useConnectedNow, useShownConnection } from "../ConnectionStatus";
 import { hereTroubles, routeWords, useHere, type Trouble } from "../connectHealth";
 import { accessLabel, ConnectWizard } from "../ConnectWizard";
@@ -291,13 +285,7 @@ export function computerStatus(c: {
         problem: t("Needs you to sign in"),
         need: "signIn",
       };
-    // Where the try stopped says why in one sentence, in place of the error's own text (PLX-1996).
-    const why = failureText(c.state.error, name);
-    if (
-      remote &&
-      (c.state.error.reason === "incompatibleProtocol" ||
-        c.state.error.attempt?.reason === "incompatible")
-    )
+    if (remote && c.state.error.reason === "incompatibleProtocol")
       return {
         tone: "error",
         text: t("Not connected"),
@@ -308,13 +296,13 @@ export function computerStatus(c: {
       return {
         tone: "error",
         text: t("Not connected"),
-        ...(why && { problem: why }),
+        ...(c.state.error.message && { problem: c.state.error.message }),
         need: "retry",
       };
     return {
       tone: c.state.retrying ? "warn" : "error",
       text,
-      ...(why && { problem: why }),
+      ...(c.state.error.message && { problem: c.state.error.message }),
     };
   }
   return { tone: "off", text };

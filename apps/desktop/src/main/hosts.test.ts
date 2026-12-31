@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -2331,6 +2331,35 @@ test("a network that comes back checks a connected computer, dials a waiting one
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }
+});
+
+test("removing a computer paired by code deletes its session and the log of tries at it, and no other's (PLX-1996)", async () => {
+  const [gone, kept] = ["a".repeat(64), "b".repeat(64)];
+  const data = mkdtempSync(path.join(tmpdir(), "plx1996-"));
+  vi.stubEnv("PLXD_DATA_DIR", data);
+  const tries = path.join(data, "logs", "connect");
+  mkdirSync(tries, { recursive: true });
+  const logs = [`${gone}.log`, `${gone}.log.1`, `${kept}.log`];
+  for (const log of logs) writeFileSync(path.join(tries, log), "{}\n");
+  try {
+    await start({ lan: [{ fingerprint: gone, name: "studio", routes: ["192.168.1.20:7341"] }] });
+    expect(await fake.handlers.get("parallax:removeHost")!({}, `lan:${gone}`)).toBeUndefined();
+    expect(readdirSync(tries)).toEqual([`${kept}.log`]);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(data, { recursive: true, force: true });
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("an account computer's connection asks whether the app is signed out, not whether it has a token (PLX-1996)", async () => {
+  const { account } = withoutToken();
+  await start({ accounts: [{ hostId: studio, name: "studio", routes: [] }] }, account);
+  expect(accountConnection(studio)!.options.env!()).toBeUndefined();
+  expect(accountConnection(studio)!.options.signedOut!()).toBe(false);
+  account.signedOut = () => true;
+  expect(accountConnection(studio)!.options.signedOut!()).toBe(true);
+  rmSync(fake.userData, { recursive: true, force: true });
 });
 
 test("a switch of network no window heard of is found by this computer's address, once, and not while it has none (PLX-1857)", async () => {

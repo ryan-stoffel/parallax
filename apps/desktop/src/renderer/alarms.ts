@@ -1,13 +1,8 @@
 import { t } from "i18next";
 import { useCallback, useEffect, useRef } from "react";
 
-import type {
-  AccountMove,
-  ConnectNotice,
-  ConnectionError,
-  ConnectionState,
-  Profile,
-} from "../preload/bridge";
+import { notReachable } from "../main/stopText";
+import type { AccountMove, ConnectNotice, ConnectionState, Profile } from "../preload/bridge";
 import type { AgentRun, InboxItem, RelayHost, Thread } from "../protocol/generated/protocol";
 import { attentionOf, type Attention } from "./attention";
 import { onConnectionShown, useShownConnections } from "./ConnectionStatus";
@@ -329,7 +324,7 @@ export function useConnectionAlarms(hosts: Host[]) {
           key,
           tone: "error",
           title: t("Couldn't connect to {{name}}", { name }),
-          body: failureText(state.error, name),
+          body: state.error.message,
           action: { label: t("Retry"), run: () => void window.parallax.retry(hostId) },
         });
       } else if (!state.updating && (before?.status === "connected" || before?.updating)) {
@@ -405,76 +400,6 @@ export function useHostUpdateAlarms(hosts: Host[]) {
     [],
   );
 }
-
-/**
- * Why a computer that isn't reachable might not be. From here, one that's asleep, offline, signed
- * out, or has Parallax Connect off all look the same, so its card and its toast name them all.
- */
-export const notReachable = (name: string) =>
-  t(
-    "{{name}} may be asleep, offline or signed out, or Parallax Connect is off there. It reconnects once that's fixed.",
-    { name },
-  );
-
-// Where a failed try at another computer stopped (PLX-1996), for the person: one plain sentence for
-// why. The stage is in what Copy copies, not in the sentence.
-export type Stop = NonNullable<ConnectionError["attempt"]>;
-
-/**
- * Why a try at the computer `name` stopped, and what to do about it where there is something.
- * `message` is the error's own text, which is the best there is for a reason nobody named.
- */
-export function stopText(stop: Stop, name: string, message?: string): string {
-  switch (stop.reason) {
-    case "signedOut":
-      return t("You're signed out of Parallax. Sign in, then try again.");
-    case "refused":
-      return t("Parallax Connect didn't accept your sign-in. Sign out, then sign in again.");
-    case "clock":
-      return t("This computer's clock is wrong. Set its date and time, then try again.");
-    case "rateLimited":
-      return t("Too many requests this minute. Try again shortly.");
-    case "dailyLimit":
-      return t(
-        "{{name}} reached its daily Parallax Connect limit. It connects again once the limit resets.",
-        { name },
-      );
-    case "busy":
-      return t("Too many connections to {{name}} are open. Close one, then try again.", { name });
-    case "unreachable":
-    case "timeout":
-      // Before the other computer comes into it, the trouble is on this side.
-      return stop.stage === "signIn" || stop.stage === "relay"
-        ? t("This computer can't reach Parallax Connect. Check its internet connection.")
-        : notReachable(name);
-    case "offline":
-    case "noAnswer":
-      return notReachable(name);
-    case "notFound":
-      return t("{{name}} isn't on your account anymore. Sign in to Parallax there again.", {
-        name,
-      });
-    case "wrongKey":
-      return t("Another computer answered in place of {{name}}, so Parallax didn't connect.", {
-        name,
-      });
-    case "notApproved":
-      return t("{{name}} hasn't let this computer in yet.", { name });
-    case "removed":
-      return t("{{name}} removed this computer.", { name });
-    case "incompatible":
-      return t("{{name}} needs an update to work with this version of Parallax.", { name });
-    case "failed":
-      return message || t("Something went wrong while connecting to {{name}}.", { name });
-  }
-}
-
-/** What a failed connection to `name` says: where its try stopped, or the error's own text. */
-export const failureText = (error: ConnectionError, name: string) =>
-  error.attempt ? stopText(error.attempt, name, error.message) : error.message;
-
-/** What Copy puts on the clipboard, as `plxd dial` writes it: `<id> stopped at <stage>: <reason>`. */
-export const stopCopy = (stop: Stop) => `${stop.id} stopped at ${stop.stage}: ${stop.reason}`;
 
 /**
  * What each notice says, for people: what's wrong, and what still works (PLX-1351). Each is read
