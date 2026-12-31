@@ -135,9 +135,10 @@ test("an account computer refused for want of a session raises no error, and ano
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root!.render(<Alarms />));
 
+  const attempt = { id: "f4092b4cdb1cc945", stage: "access", reason: "notApproved" } as const;
   const refused = (message: string): ConnectionState => ({
     status: "failed",
-    error: { reason: "refused", message },
+    error: { reason: "refused", message, attempt },
     retrying: false,
   });
   await act(async () =>
@@ -148,6 +149,7 @@ test("an account computer refused for want of a session raises no error, and ano
     changed(hosts[1]!.id, refused("studio doesn't know this computer anymore.")),
   );
   expect(document.body.textContent).toContain("Couldn't connect to studio");
+  expect(document.body.textContent).toContain("studio doesn't know this computer anymore.");
 });
 
 test("a computer's relay cap warns at 80%, says so again past it, and goes when it resets", async () => {

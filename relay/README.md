@@ -7,7 +7,7 @@ A Cloudflare Worker with Durable Objects that lets a user's devices reach their 
 - `src/user.ts` is one user: their hosts, the hosts that left their account, push devices, and request budget. `src/push.ts` sends pushes through APNs.
 - `src/turn.ts` gets credentials for Cloudflare's TURN server, for any account, and `src/meter.ts` stops them at their limits ([UDP relay](#udp-relay)).
 - `src/deletion.ts` takes Clerk's `user.deleted` webhook, which has the relay delete what it keeps for that account ([Deleted accounts](#deleted-accounts)).
-- `src/log.ts` writes the log lines that say why a connection closed, and how to read them. Only staging keeps them in Workers Logs: Cloudflare adds the request's URL to each line, and production's URLs carry tokens (PLX-1678).
+- `src/log.ts` writes the log lines that say why a connection closed, and how to read them, with the id of a client's try at connecting where it sent one (PLX-1996). Only staging keeps them in Workers Logs: Cloudflare adds the request's URL to each line, and production's URLs carry tokens (PLX-1678).
 - `wrangler.toml` is the deploy config: production at the top level, `[env.dev]` for `pnpm dev`, and `[env.staging]` ([Staging](#staging)).
 
 ## Local

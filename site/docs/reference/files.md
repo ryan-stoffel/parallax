@@ -49,6 +49,7 @@ With [`PLXD_DATA_DIR`](/docs/computers/data-folder#use-another-folder) only the 
 | Log | File |
 | --- | --- |
 | `plxd` | `logs/plxd.log` in the data folder |
+| Tries at connecting to your other computers | `logs/connect/<computer>.log` in the data folder, with one older part, `.1`, of 512 KB |
 | The app's connections | `~/.parallax/desktop/logs/connection.log`, with two older parts, `.1` and `.2`, of 1 MB each |
 
 [Logs](/docs/help/logs) says how to read them.

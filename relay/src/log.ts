@@ -2,6 +2,11 @@
  * The relay's log lines, one JSON object each, so Workers Logs can query them by field (PLX-1349).
  * Ids are cut to 8 characters, and no line holds a user id, token, or payload.
  *
+ * `trace` is the random id a client gave one try at connecting (PLX-1996), so its lines here can be
+ * matched with that computer's own. It's on `client_connect`, what the Worker answered; on
+ * `stream_ready`, both ends being there; and on the lines about the client's end closing. A client
+ * that sends none, as a browser or the phone does, has no `client_connect` or `stream_ready` line.
+ *
  * How a lost control socket reads:
  * - `socket_closed` with `by: "peer"`, `clean: false`: the relay saw the connection die.
  * - `socket_closed` with `by: "relay"`: the relay ended it, and a `socket_closing` line before it
@@ -17,6 +22,18 @@
 /** Writes one line. Callers pass only ids from [`short`] and text from [`scrub`]. */
 export function logEvent(event: string, fields: Record<string, unknown>) {
   console.log(JSON.stringify({ event, ...fields }));
+}
+
+/** The header a client's id for a try comes in, never the URL, which Cloudflare keeps a sample of. */
+export const TRACE_HEADER = "x-parallax-trace";
+
+/** Whether `text` is a try's id: 16 lowercase hex characters, so a client can't write a log line. */
+export const isTrace = (text: string) => /^[0-9a-f]{16}$/.test(text);
+
+/** The id `request` gives its try, or nothing for anything that isn't one. Only logged. */
+export function traceOf(request: Request): string | undefined {
+  const trace = request.headers.get(TRACE_HEADER);
+  return trace !== null && isTrace(trace) ? trace : undefined;
 }
 
 /** The first 8 characters of a host or object id. */

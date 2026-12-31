@@ -46,6 +46,14 @@ import {
   requestToLegacy,
   resultFromLegacy,
 } from "../protocol/legacyNames";
+import {
+  attemptEnv,
+  newAttemptId,
+  stopIn,
+  withoutStop,
+  type ConnectStop,
+} from "../protocol/attempt";
+import { stopText } from "./stopText";
 import { UpdateNotice } from "../protocol/updateNotice";
 import {
   ConnectionLog,
@@ -211,6 +219,8 @@ export type ConnectionOptions = {
   ) => Promise<boolean>;
   /** More environment for plxd, asked on every attempt: a relay route's sign-in (PLX-652). */
   env?: () => Record<string, string> | undefined;
+  /** Whether the app is signed out, asked when `plxd dial` had no sign-in. */
+  signedOut?: () => boolean;
   /** Slows the relay route of a computer that doesn't answer, whose routes `command` takes from it. */
   rest?: RelayRest;
   /** Starts `plxd attach`. Tests pass a fake. */
@@ -223,6 +233,16 @@ export type ConnectionOptions = {
   writeLog?: (line: string) => void;
   /** Hears each `port/*` notification (0117), which only a `second` connection gets. */
   onPort?: (method: string, params: unknown) => void;
+};
+
+/** A try at a computer `plxd dial` reaches by its key (`protocol/attempt.ts`). */
+type Attempt = {
+  id: string;
+  name: string;
+  /** `plxd dial` has a route to it, so what stops the try now is the session's. */
+  dialed?: boolean;
+  /** Where it stopped, once something said. */
+  stop?: ConnectStop;
 };
 
 /** The log's name for why a connection ended with `error`. */
@@ -287,6 +307,7 @@ export class Connection {
   private lastSent = 0;
   private preparing = false;
   private preparationError?: ConnectionError;
+  private attempt?: Attempt;
   private readonly subscriptions = new Set<Subscription>();
   private readonly watches = new Set<Watch>();
   /** The subscriptions and watches sent behind this connection's `initialize` (PLX-1480). */
@@ -623,9 +644,17 @@ export class Connection {
     const { destination } = this.options;
     this.log.attempt();
     this.log.route = this.startingRoute();
+    const name = this.options.lan ?? this.options.account;
+    const attempt: Attempt | undefined =
+      name === undefined ? undefined : { id: newAttemptId(), name };
+    this.attempt = attempt;
+    this.log.trace = attempt?.id;
     this.setState({ status: "connecting" });
 
-    const child = (this.options.spawn ?? spawnAttach)(file, args, this.options.env?.());
+    const child = (this.options.spawn ?? spawnAttach)(file, args, {
+      ...this.options.env?.(),
+      ...(attempt && attemptEnv(attempt.id, attempt.name)),
+    });
     const write = (line: string) => {
       this.lastSent = Date.now();
       child.stdin.write(line);
@@ -668,6 +697,7 @@ export class Connection {
         : /^plxd dial: connected over (\S+)\n/m.exec(stderr)?.[1];
       if (route && child === this.child) {
         routeHeard = true;
+        if (attempt) attempt.dialed = true;
         if (this.options.device === undefined) this.log.route = routeKind(route);
         this.options.onRoute?.(route);
       }
@@ -700,20 +730,21 @@ export class Connection {
       this.end({ reason: missing ? "notFound" : "exited", message });
     });
     child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
-      if (child === this.child)
-        this.end(
-          exitError(
-            code,
-            signal,
-            stderr,
-            destination,
-            process.platform,
-            this.options.device,
-            this.options.lan,
-            this.options.account,
-          ),
-          { exit: code ?? undefined, signal: signal ?? undefined, ...relayEnd(stderr) },
-        );
+      if (child !== this.child) return;
+      if (attempt) attempt.stop = stopIn(stderr, attempt.id);
+      this.end(
+        exitError(
+          code,
+          signal,
+          withoutStop(stderr),
+          destination,
+          process.platform,
+          this.options.device,
+          this.options.lan,
+          this.options.account,
+        ),
+        { exit: code ?? undefined, signal: signal ?? undefined, ...relayEnd(stderr) },
+      );
     });
 
     client.send(
@@ -729,6 +760,8 @@ export class Connection {
       (response) => {
         if (child !== this.child) return;
         const error = "error" in response ? handshakeError(response.error) : undefined;
+        if (attempt && "error" in response)
+          attempt.stop = handshakeStop(response.error, attempt.dialed);
         const version = "result" in response ? response.result.plxd : error?.plxd;
         const finish = () => {
           if ("error" in response) return this.end(error!);
@@ -958,9 +991,23 @@ export class Connection {
       this.preparationError = error;
       return;
     }
+    const failed = this.state.status === "connected" ? error : this.attemptFailed(error, detail);
     this.log.disconnected(disconnectReason[error.reason], detail);
     this.teardown();
-    this.fail(error);
+    this.fail(failed);
+  }
+
+  /** `error` with where this try stopped, when that's known, and what to say of that. */
+  private attemptFailed(error: ConnectionError, detail?: LogFields): ConnectionError {
+    if (!this.attempt) return error;
+    const { id, name, dialed = false } = this.attempt;
+    const stop: ConnectStop | undefined =
+      this.attempt.stop ?? (dialed ? { stage: "session", reason: "failed" } : undefined);
+    this.log.failed(stop, dialed, detail);
+    if (!stop) return error;
+    const { lan, signedOut } = this.options;
+    const said = stopText(stop, name, { lan: lan !== undefined, signedOut: signedOut?.() });
+    return { ...error, message: said ?? error.message, attempt: { id, ...stop } };
   }
 
   private fail(error: ConnectionError): void {
@@ -1184,6 +1231,17 @@ export function exitError(
         ? t("plxd attach rejected its arguments. Update plxd.")
         : t("plxd attach exited with {{code}}", { code: code ?? signal });
   return error("exited", message);
+}
+
+/**
+ * Where `initialize` failing with `error` stopped a try. Nothing for one that ran out of time before
+ * `plxd dial` said it had a route, or where it stopped.
+ */
+function handshakeStop(error: RpcError, dialed = false): ConnectStop | undefined {
+  if (error.data?.kind === "incompatibleProtocol")
+    return { stage: "session", reason: "incompatible" };
+  if (error.code !== ErrorCodes.RequestCancelled) return { stage: "session", reason: "failed" };
+  return dialed ? { stage: "session", reason: "timeout" } : undefined;
 }
 
 function handshakeError(error: RpcError): ConnectionError {

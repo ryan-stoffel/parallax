@@ -1685,6 +1685,9 @@ async fn send(
     for (name, value) in headers {
         let _ = write!(head, "{name}: {value}\r\n");
     }
+    if let Some(trace) = crate::attempt::trace() {
+        let _ = write!(head, "{}: {trace}\r\n", crate::attempt::HEADER);
+    }
     head.push_str("\r\n");
     tls.write_all(head.as_bytes()).await.map_err(unanswered)?;
     tls.write_all(body.as_bytes()).await.map_err(unanswered)?;
@@ -1843,9 +1846,12 @@ async fn first_connection(
     route: &str,
     pin: &Pin,
 ) -> Result<(TlsStream<crate::relay::Stream>, String), Error> {
-    tokio::time::timeout(REQUEST_TIMEOUT, open_pinned(route, pin))
-        .await
-        .map_err(|_| timed_out(route))?
+    let opening = async {
+        tokio::time::timeout(REQUEST_TIMEOUT, open_pinned(route, pin))
+            .await
+            .map_err(|_| timed_out(route))?
+    };
+    crate::attempt::on_route(route, opening).await
 }
 
 fn timed_out(route: &str) -> Error {
@@ -2003,12 +2009,14 @@ fn committed_path(data_dir: &Path, host_id: &str) -> PathBuf {
 }
 
 /// Deletes what this computer keeps for reaching the `account:` host `host_id`: its credential,
-/// its waiting request, and its requests this hour. Any being gone already is not an error.
+/// its waiting request, its requests this hour, and the tries at it. Any being gone already is not
+/// an error.
 ///
 /// # Errors
 ///
 /// If a file that's there can't be deleted.
 pub fn forget_host(data_dir: &Path, host_id: &str) -> io::Result<()> {
+    crate::attempt::forget(data_dir, host_id);
     for path in [
         credential_path(data_dir, host_id),
         committed_path(data_dir, host_id),
@@ -2566,10 +2574,11 @@ where
     let attempt = |route: String| {
         let opening = open(route.clone());
         async move {
-            let opened = tokio::time::timeout(REQUEST_TIMEOUT, opening).await;
-            let opened = opened
-                .map_err(|_| timed_out(&route))
-                .and_then(|opened| opened);
+            let opening = async {
+                let opened = tokio::time::timeout(REQUEST_TIMEOUT, opening).await;
+                opened.map_err(|_| timed_out(&route))?
+            };
+            let opened = crate::attempt::on_route(&route, opening).await;
             (route, opened)
         }
     };
@@ -3007,6 +3016,9 @@ fn upgrade_request(
             DIRECT_HEADER,
             DIRECT_VERSION.parse().expect("static header"),
         );
+    }
+    if let Some(trace) = crate::attempt::trace() {
+        headers.insert(crate::attempt::HEADER, trace.parse().expect("hex"));
     }
     let (mut flight, nonce) = generate_request(request).map_err(|e| bad(&e))?;
     flight.extend_from_slice(early);

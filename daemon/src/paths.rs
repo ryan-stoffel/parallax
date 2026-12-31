@@ -21,7 +21,8 @@
 //!   and `socat` a release plxd carries (`tools/sandbox/`, PLX-895). See [`DataDir::tools_dir`].
 //!   `tools/gh-shim/` holds the `gh` shim agents run, and `github-budget.json` the GitHub quota it
 //!   checks (PLX-1023, [`gh_shim`](crate::gh_shim)).
-//! - `logs/plxd.log`: the log.
+//! - `logs/plxd.log`: the log, and `logs/connect/`: a file for each computer this one dials, with a
+//!   line per try (PLX-1996, [`attempt`](crate::attempt)).
 //! - `ci-logs/`: failed CI jobs' log excerpts, one file per head commit and job (PLX-1019). See
 //!   [`DataDir::ci_logs_dir`].
 //!

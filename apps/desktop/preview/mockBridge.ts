@@ -60,6 +60,8 @@ import {
   type ThreadGroup,
   type ThreadSnapshot,
 } from "../src/protocol/generated/protocol";
+import { stopText } from "../src/main/stopText";
+import type { ConnectReason, ConnectStage } from "../src/protocol/attempt";
 import { createFixtures, HOME, ids, PARALLAX_PATH, uploadSeeds, type RunEvent } from "./fixtures";
 
 const LOCAL = "local";
@@ -2108,6 +2110,14 @@ const familyDevice = (name: string, icon: DeviceHost["icon"], more: Partial<Devi
   enabled: true,
   ...more,
 });
+// `stop=<stage>:<reason>`: mac-mini's last try failed there (PLX-1996). `stopretry` keeps trying.
+const stopShown = (() => {
+  const [stage, reason] = (/stop=(\w+):(\w+)/.exec(location.hash)?.slice(1) ?? []) as [
+    ConnectStage?,
+    ConnectReason?,
+  ];
+  return stage && reason ? { stage, reason } : undefined;
+})();
 const family: DeviceHost[] = [
   familyDevice("studio", "desktop", {
     routes: ["192.168.1.20:7821", "relay:studio"],
@@ -2117,6 +2127,10 @@ const family: DeviceHost[] = [
   familyDevice("mac-mini", "desktop", {
     routes: ["192.168.1.31:7821", "relay:mini"],
     route: "relay:mini",
+    // `stoplong`: a long name beside where its try stopped.
+    ...(location.hash.includes("stoplong") && {
+      name: "Maximilian's MacBook Pro in the upstairs studio",
+    }),
     // `carried=udp` or `carried=direct`: its messages left the relay for a faster way (0118).
     ...(/carried=(udp|direct)/.test(location.hash) && {
       carried: /carried=udp/.test(location.hash) ? "udp" : "direct",
@@ -2792,23 +2806,36 @@ export const mockBridge: ParallaxBridge = {
     return () => listeners.delete(entry);
   },
   connectionState: (hostId) =>
-    hostId === "account:old-thinkpad"
+    stopShown && hostId === "account:mac-mini"
       ? delay(
           {
             status: "failed",
-            retrying: false,
-            error: { reason: "incompatibleProtocol", message: "plxd 2611.1 is too old." },
+            retrying: location.hash.includes("stopretry"),
+            error: {
+              reason: "exited",
+              message: stopText(stopShown, "mac-mini") ?? "plxd dial exited with code 1.",
+              attempt: { id: "f4092b4cdb1cc945", ...stopShown },
+            },
           } as ConnectionState,
           10,
         )
-      : accounts.some((a) => a.id === hostId && a.access)
-        ? delay({ status: "connecting" }, 10)
-        : hostId === LOCAL ||
-            deviceOf(hostId) ||
-            isLanHost(hostId) ||
-            accounts.some((a) => a.id === hostId)
-          ? delay(connected, 10)
-          : Promise.reject(new Error(`no host ${hostId}`)),
+      : hostId === "account:old-thinkpad"
+        ? delay(
+            {
+              status: "failed",
+              retrying: false,
+              error: { reason: "incompatibleProtocol", message: "plxd 2611.1 is too old." },
+            } as ConnectionState,
+            10,
+          )
+        : accounts.some((a) => a.id === hostId && a.access)
+          ? delay({ status: "connecting" }, 10)
+          : hostId === LOCAL ||
+              deviceOf(hostId) ||
+              isLanHost(hostId) ||
+              accounts.some((a) => a.id === hostId)
+            ? delay(connected, 10)
+            : Promise.reject(new Error(`no host ${hostId}`)),
   onConnectionState: (listener) => {
     connectionListeners.add(listener);
     return () => connectionListeners.delete(listener);

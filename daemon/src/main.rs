@@ -9,6 +9,7 @@ use parallax_protocol::{AccountProof, CONNECT_PORT, ClientInfo, RunId};
 use plxd::attach::{
     self, DEFAULT_CONNECT_TIMEOUT, EXIT_UNAVAILABLE, MAX_CONNECT_TIMEOUT, Options, report,
 };
+use plxd::attempt::Attempt;
 use plxd::launch_agent::LaunchAgent;
 use plxd::logging::{self, DEFAULT_LOG_LEVEL, LOG_LEVEL_ENV, LogFilter};
 use plxd::paths::{DATA_DIR_ENV, DataDir};
@@ -605,7 +606,15 @@ async fn dial_remote(args: &DialArgs, report: &dyn Fn(&dyn std::fmt::Display)) -
     if let (Some(host_id), true) = (&args.account, args.sign_in) {
         let routes = &args.addresses;
         let ways = (args.compare, args.proof);
-        return match dial_sign_in(routes, host_id, name, ways, data_dir.root()).await {
+        let attempt = Attempt::from_env(true);
+        let signing_in = dial_sign_in(routes, host_id, name, ways, data_dir.root());
+        let signed_in = Box::pin(attempt.run(signing_in)).await;
+        // Not one that never started, for want of a token.
+        if !matches!(signed_in, Err(None)) {
+            let error = signed_in.as_ref().err().and_then(Option::as_ref);
+            attempt.end(data_dir.root(), host_id, error);
+        }
+        return match signed_in {
             Ok(()) => 0,
             Err(Some(error)) => {
                 report(&format!("could not sign in: {error}"));
@@ -658,26 +667,25 @@ async fn dial_session(
     let mut input = remote::Input::new(tokio::io::stdin());
     // The plxd running in this data folder dials, so its TLS sessions outlive this process and a
     // later dial resumes one with 0-RTT (PLX-1585). Without one, this dials itself.
+    let attempt = Attempt::from_env(false);
     let dial = plxd::local_dial::Dial {
         routes: &args.addresses,
         account: args.account.as_deref(),
         remote: args.remote.as_deref(),
         in_order: args.in_order,
+        attempt: Some(&attempt),
     };
     if let Some(exit) = plxd::local_dial::hand_off(data_dir, &dial, &mut input, report).await {
         return exit;
     }
-    let (routes, dir) = (&args.addresses, data_dir.root());
-    let dialed = if let Some(host_id) = &args.account {
-        remote::dial_account_with_input(routes, args.in_order, host_id, dir, &mut input).await
-    } else {
-        let fingerprint = args.remote.as_deref().unwrap_or_default();
-        remote::dial_with_input(routes, fingerprint, dir, &mut input).await
-    };
-    let dialed = match dialed {
+    let dialed = match dial.here(data_dir.root(), &mut input).await {
         Ok(dialed) => dialed,
-        Err(error) => {
+        Err((error, stopped)) => {
             report(&format!("could not reach the paired computer: {error}"));
+            // The app reads this line (attempt.ts).
+            if let Some(stopped) = stopped {
+                report(&stopped);
+            }
             return plxd::local_dial::exit_code(&error);
         }
     };
@@ -755,6 +763,7 @@ async fn dial_probe(
         account: args.account.as_deref(),
         remote: args.remote.as_deref(),
         in_order: args.in_order,
+        attempt: None,
     };
     let probed = match plxd::local_dial::hand_off_probe(data_dir, &dial).await {
         Some(probed) => probed,

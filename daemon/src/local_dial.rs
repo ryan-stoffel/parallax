@@ -47,6 +47,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
+use crate::attempt::Attempt;
 use crate::direct::Carried;
 use crate::paths::DataDir;
 use crate::remote::{self, Input};
@@ -118,6 +119,25 @@ struct Request {
     /// it and closes, having sent the computer nothing.
     #[serde(default)]
     probe: bool,
+    /// The try's id (PLX-1996), and the name the app shows for the computer. A `dial` from before
+    /// them sends neither, and plxd makes an id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+impl Request {
+    /// The computer to dial, as `attempt`.
+    fn dial<'a>(&'a self, attempt: &'a Arc<Attempt>) -> Dial<'a> {
+        Dial {
+            routes: &self.routes,
+            account: self.account.as_deref(),
+            remote: self.remote.as_deref(),
+            in_order: self.in_order,
+            attempt: Some(attempt),
+        }
+    }
 }
 
 /// A timing mark: whether it's the relay's own, its name, and its milliseconds, since the dial
@@ -140,6 +160,9 @@ enum Answer {
         exit: i32,
         error: String,
         timings: Vec<Timing>,
+        /// Where the try stopped, as `dial` prints it ([`crate::attempt::Stop`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped: Option<String>,
     },
 }
 
@@ -505,7 +528,7 @@ where
     let data_dir = daemon.data_dir.root();
     let (read, mut write) = tokio::io::split(stream);
     let mut read = BufReader::new(read);
-    let Some(request) = receive_request(data_dir, &mut read, &mut write).await else {
+    let Some(mut request) = receive_request(data_dir, &mut read, &mut write).await else {
         return;
     };
     if request.probe {
@@ -515,7 +538,8 @@ where
         return;
     }
     remote::keep_tickets();
-    let mut scope = Scope::new(request.relay, request.proxy, request.timings);
+    let proxy = std::mem::take(&mut request.proxy);
+    let mut scope = Scope::new(request.relay.take(), proxy, request.timings);
     let mut watching = None;
     if request.direct
         && !request.in_order
@@ -531,19 +555,10 @@ where
         watching = Some(access::lost_approval(daemon, host, changes));
     }
     let scope = Arc::new(scope);
-    let mut input = Input::with_waiting(read, request.lines);
-    let (routes, in_order) = (&request.routes, request.in_order);
+    let mut input = Input::with_waiting(read, std::mem::take(&mut request.lines));
+    let attempt = Attempt::new(request.trace.as_deref(), request.name.take(), false);
     let dialed = within(Some(Arc::clone(&scope)), async {
-        let dialed = match (&request.account, &request.remote) {
-            (Some(host_id), _) => {
-                remote::dial_account_with_input(routes, in_order, host_id, data_dir, &mut input)
-                    .await
-            }
-            (None, Some(fingerprint)) => {
-                remote::dial_with_input(routes, fingerprint, data_dir, &mut input).await
-            }
-            (None, None) => Err(remote::Error::Protocol("no computer to dial".to_owned())),
-        };
+        let dialed = request.dial(&attempt).here(data_dir, &mut input).await;
         if let Ok(dialed) = &dialed
             && dialed.route.starts_with(remote::RELAY_ROUTE)
         {
@@ -557,11 +572,12 @@ where
     };
     let dialed = match dialed {
         Ok(dialed) => dialed,
-        Err(error) => {
+        Err((error, stopped)) => {
             let failed = Answer::Failed {
                 exit: exit_code(&error),
                 error: error.to_string(),
                 timings: scope.take_timings(),
+                stopped,
             };
             return last_answer(&mut write, &failed).await;
         }
@@ -623,6 +639,7 @@ async fn probe(request: Request) -> Answer {
             exit: exit_code(&error),
             error: error.to_string(),
             timings,
+            stopped: None,
         },
     }
 }
@@ -638,9 +655,42 @@ pub struct Dial<'a> {
     pub remote: Option<&'a str>,
     /// Whether the routes go in the user's order.
     pub in_order: bool,
+    /// The try it is, or none for a probe.
+    pub attempt: Option<&'a Arc<Attempt>>,
 }
 
 impl Dial<'_> {
+    /// Dials from this process, and logs how [`Dial::attempt`] went.
+    ///
+    /// # Errors
+    ///
+    /// As [`remote::dial_account`], with where the try stopped, as `dial` prints it.
+    pub async fn here<R: AsyncRead + Unpin>(
+        &self,
+        data_dir: &Path,
+        input: &mut Input<R>,
+    ) -> Result<remote::Dialed, (remote::Error, Option<String>)> {
+        let (routes, in_order) = (self.routes, self.in_order);
+        let dialing = async {
+            match (self.account, self.remote) {
+                (Some(id), _) => {
+                    remote::dial_account_with_input(routes, in_order, id, data_dir, input).await
+                }
+                (None, Some(fingerprint)) => {
+                    remote::dial_with_input(routes, fingerprint, data_dir, input).await
+                }
+                (None, None) => Err(remote::Error::Protocol("no computer to dial".to_owned())),
+            }
+        };
+        let Some(attempt) = self.attempt else {
+            return dialing.await.map_err(|error| (error, None));
+        };
+        let dialed = Box::pin(attempt.run(dialing)).await;
+        let computer = self.account.or(self.remote).unwrap_or_default();
+        let stop = attempt.end(data_dir, computer, dialed.as_ref().err());
+        dialed.map_err(|error| (error, stop.map(|stop| stop.to_string())))
+    }
+
     fn request(&self, data_dir: &DataDir, lines: Vec<String>, probe: bool) -> Request {
         Request {
             routes: self.routes.to_vec(),
@@ -659,6 +709,10 @@ impl Dial<'_> {
                 .collect(),
             lines,
             probe,
+            trace: self.attempt.map(|attempt| attempt.trace().to_owned()),
+            name: self
+                .attempt
+                .and_then(|attempt| attempt.name().map(str::to_owned)),
         }
     }
 }
@@ -799,9 +853,14 @@ async fn carry<R: AsyncRead + Unpin>(
             exit,
             error,
             timings,
+            stopped,
         }) => {
             replay(timings);
             report(&format!("could not reach the paired computer: {error}"));
+            // The app reads this line (attempt.ts).
+            if let Some(stopped) = stopped {
+                report(&stopped);
+            }
             return exit;
         }
         Err(error) => {
@@ -938,6 +997,7 @@ mod tests {
             account: None,
             remote: Some("fingerprint"),
             in_order: false,
+            attempt: None,
         };
         let report = |_: &dyn Display| {};
         let mut input = Input::new(&b"{\"id\":1}\n"[..]);

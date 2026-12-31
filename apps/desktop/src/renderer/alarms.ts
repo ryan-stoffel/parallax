@@ -1,6 +1,7 @@
 import { t } from "i18next";
 import { useCallback, useEffect, useRef } from "react";
 
+import { notReachable } from "../main/stopText";
 import type { AccountMove, ConnectNotice, ConnectionState, Profile } from "../preload/bridge";
 import type { AgentRun, InboxItem, RelayHost, Thread } from "../protocol/generated/protocol";
 import { attentionOf, type Attention } from "./attention";
@@ -399,16 +400,6 @@ export function useHostUpdateAlarms(hosts: Host[]) {
     [],
   );
 }
-
-/**
- * Why a computer that isn't reachable might not be. From here, one that's asleep, offline, signed
- * out, or has Parallax Connect off all look the same, so its card and its toast name them all.
- */
-export const notReachable = (name: string) =>
-  t(
-    "{{name}} may be asleep, offline or signed out, or Parallax Connect is off there. It reconnects once that's fixed.",
-    { name },
-  );
 
 /**
  * What each notice says, for people: what's wrong, and what still works (PLX-1351). Each is read

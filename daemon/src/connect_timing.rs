@@ -26,7 +26,9 @@ pub fn enabled() -> bool {
 /// A fixed code-defined checkpoint, in milliseconds since the first instrumented entry.
 /// At most 64 lines per process, including retries and concurrent routes.
 /// Inside a plxd that dials for `plxd dial`, the mark goes back to that `dial` (PLX-1585).
+/// The try this is part of keeps it whether timings are on or not (PLX-1996).
 pub fn mark(stage: &'static str) {
+    crate::attempt::mark(stage);
     if let Some(scope) = crate::local_dial::current() {
         return scope.mark(false, stage, None);
     }

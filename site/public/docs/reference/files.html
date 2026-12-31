@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.SUVYB4R3.js"></script>
+    <script type="module" src="/assets/docs.SRNG54KH.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -121,7 +121,7 @@
 <h2 id="the-login-service"><a class="self" href="#the-login-service">The login service</a></h2>
 <table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">System</th><th role="columnheader" scope="col">File</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">macOS</td><td role="cell"><code>~/<wbr>Library/<wbr>LaunchAgents/<wbr>io.<wbr>github.<wbr>ryan-stoffel.<wbr>parallax.<wbr>plxd.<wbr>plist</code></td></tr><tr role="row"><td role="cell">Linux</td><td role="cell"><code>~/<wbr>.config/<wbr>systemd/<wbr>user/<wbr>io.<wbr>github.<wbr>ryan-stoffel.<wbr>parallax.<wbr>plxd.<wbr>service</code></td></tr><tr role="row"><td role="cell">Windows</td><td role="cell"><code>%LOCALAPPDATA%\io.<wbr>github.<wbr>ryan-stoffel.<wbr>parallax.<wbr>plxd.<wbr>xml</code>, which describes the scheduled task of the same name</td></tr></tbody></table>
 <h2 id="logs"><a class="self" href="#logs">Logs</a></h2>
-<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Log</th><th role="columnheader" scope="col">File</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell"><code class="one">plxd</code></td><td role="cell"><code>logs/plxd.log</code> in the data folder</td></tr><tr role="row"><td role="cell">The app's connections</td><td role="cell"><code>~/<wbr>.parallax/<wbr>desktop/<wbr>logs/<wbr>connection.<wbr>log</code>, with two older parts, <code>.1</code> and <code>.2</code>, of 1 MB each</td></tr></tbody></table>
+<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Log</th><th role="columnheader" scope="col">File</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell"><code class="one">plxd</code></td><td role="cell"><code>logs/plxd.log</code> in the data folder</td></tr><tr role="row"><td role="cell">Tries at connecting to your other computers</td><td role="cell"><code>logs/<wbr>connect/&lt;computer&gt;.log</code> in the data folder, with one older part, <code>.1</code>, of 512 KB</td></tr><tr role="row"><td role="cell">The app's connections</td><td role="cell"><code>~/<wbr>.parallax/<wbr>desktop/<wbr>logs/<wbr>connection.<wbr>log</code>, with two older parts, <code>.1</code> and <code>.2</code>, of 1 MB each</td></tr></tbody></table>
 <p><a href="/docs/help/logs">Logs</a> says how to read them.</p>
 <h2 id="configuration-files"><a class="self" href="#configuration-files">Configuration files</a></h2>
 <p>Parallax keeps its settings in the app and in <code>plxd</code>'s database. There's no settings file to edit. Two files are yours to make:</p>

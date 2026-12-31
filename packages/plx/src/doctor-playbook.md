@@ -79,7 +79,13 @@ Work from evidence, not assumption. In rough order of value:
   to the relay`, `relay link lost` (with its `cause`), `client disconnected` (with its `route` and
   `reason`), `refused a tailnet connection`, and any `ERROR`.
 - **The app's connection log**, `~/.parallax/desktop/logs/connection.log`, or Settings > About >
-  Connection log on the phone: `client_disconnect` and `client_connect` lines with route and reason.
+  Connection log on the phone: `client_disconnect` and `client_connect` lines with route and reason,
+  and in the app's, `client_attempt` for a try that failed.
+- **Tries at connecting to another computer.** `logs/connect/<computer>.log` in the data folder has one
+  JSON line per try, with its id (`trace`) and the `stage` and `reason` it stopped at. `npx plx-cli
+  connect status` lists the last at each computer, and `npx plx-cli connect trace <id>` shows one's
+  stages with the lines about it from the app's log and `plxd.log`. The id is the same on the other
+  computer.
 - **Connect's errors.** `npx plx-cli connect status` opens a real stream through the relay and names
   the part that failed. The page at
   https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/docs/connect/troubleshooting.md

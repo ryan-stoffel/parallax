@@ -1578,31 +1578,33 @@ async fn frames_behind_a_ws_upgrade_refused_for_its_ticket_key_or_origin_are_dro
     server.stop().await;
 }
 
-/// A dial `plxd dial` hands to the plxd at `socket`, whose data folder holds the session for
-/// `fingerprint`, with `lines` waiting from the app (PLX-1585): plxd's answer, and the
-/// connection's lines and writer.
-async fn dial_through(
-    socket: &Path,
-    route: &str,
-    fingerprint: &str,
-    lines: &[&str],
-) -> (
+/// plxd's answer to a dial, and the connection's lines and writer.
+type Dialed = (
     Value,
     tokio::io::Lines<BufReader<tokio::io::ReadHalf<plxd::transport::Stream>>>,
     tokio::io::WriteHalf<plxd::transport::Stream>,
-) {
-    let stream = plxd::transport::connect(socket).await.unwrap();
-    let (read, mut write) = tokio::io::split(stream);
-    let mut read = BufReader::new(read).lines();
-    write.write_all(b"PLXD-DIAL/1\n").await.unwrap();
-    let hello: Value = serde_json::from_str(&read.next_line().await.unwrap().unwrap()).unwrap();
-    assert_eq!(hello["dial"], 1, "{hello}");
+);
+
+/// A dial `plxd dial` hands to the plxd at `socket`, whose data folder holds the session for
+/// `fingerprint`, with `lines` waiting from the app (PLX-1585).
+async fn dial_through(socket: &Path, route: &str, fingerprint: &str, lines: &[&str]) -> Dialed {
     let request = serde_json::json!({
         "routes": [route],
         "remote": fingerprint,
         "timings": true,
         "lines": lines,
     });
+    hand_off(socket, &request).await
+}
+
+/// Hands the dial `request` to the plxd at `socket`.
+async fn hand_off(socket: &Path, request: &Value) -> Dialed {
+    let stream = plxd::transport::connect(socket).await.unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let mut read = BufReader::new(read).lines();
+    write.write_all(b"PLXD-DIAL/1\n").await.unwrap();
+    let hello: Value = serde_json::from_str(&read.next_line().await.unwrap().unwrap()).unwrap();
+    assert_eq!(hello["dial"], 1, "{hello}");
     write
         .write_all(format!("{request}\n").as_bytes())
         .await
@@ -1688,6 +1690,130 @@ async fn a_dial_through_the_local_plxd_resumes_with_early_data_until_the_host_re
     host.stop().await;
 }
 
+/// What this test's thread logs, both plxds' lines.
+#[derive(Clone, Default)]
+pub(crate) struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logged {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(line);
+        Ok(line.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Logged {
+    /// The lines since the last call.
+    pub(crate) fn take(&self) -> String {
+        String::from_utf8(std::mem::take(&mut *self.0.lock().unwrap())).unwrap()
+    }
+
+    /// Takes this thread's log lines until the guard goes.
+    pub(crate) fn start(&self) -> tracing::subscriber::DefaultGuard {
+        let writer = self.clone();
+        let output = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false);
+        tracing::subscriber::set_default(output.finish())
+    }
+}
+
+/// One id names a try in the log of the plxd that dials, in what `plxd dial` prints, and in the
+/// other computer's log (PLX-1996). What isn't one stops nothing and reaches no log.
+#[tokio::test]
+async fn a_trys_id_is_in_both_computers_logs_and_nothing_else_a_peer_sends_as_one_is() {
+    let port = free_port();
+    let dir = temp_dir();
+    let mut config = InProcess::config(dir.path());
+    config.remote_address = Some(LOOPBACK);
+    config.remote_port = port;
+    let host = InProcess::start(config);
+    let mut client = Client::ready(&host.socket).await;
+    set_remote(&mut client, true).await;
+    listening(&mut client, port).await;
+    let code = new_code(&mut client).await;
+    let route = format!("127.0.0.1:{port}");
+    let laptop = temp_dir();
+    let paired = remote::pair(std::slice::from_ref(&route), &code, "laptop", laptop.path())
+        .await
+        .unwrap();
+    let local = InProcess::start(InProcess::config(laptop.path()));
+    Client::ready(&local.socket).await;
+
+    let logged = Logged::default();
+    let _logging = logged.start();
+    let request = |fingerprint: &str, trace: &str| {
+        serde_json::json!({
+            "routes": [route],
+            "remote": fingerprint,
+            "timings": false,
+            "lines": [INITIALIZE],
+            "trace": trace,
+            "name": "studio",
+        })
+    };
+    let last = |computer: &str| -> Value {
+        let log = laptop.path().join(format!("logs/connect/{computer}.log"));
+        let log = std::fs::read_to_string(log).unwrap();
+        serde_json::from_str(log.lines().last().unwrap()).unwrap()
+    };
+
+    let connected = "0123456789abcdef";
+    let (answer, mut read, write) =
+        hand_off(&local.socket, &request(&paired.fingerprint, connected)).await;
+    assert!(answer["connected"].is_object(), "{answer}");
+    timeout(PATIENCE, read.next_line()).await.unwrap().unwrap();
+    let host_said = logged.take();
+    let accepted = host_said.lines().find(|line| line.contains("accepted"));
+    let accepted = accepted.unwrap_or_else(|| panic!("{host_said}"));
+    assert!(
+        accepted.contains(&format!("trace={connected}")),
+        "{accepted}"
+    );
+    let line = last(&paired.fingerprint);
+    assert_eq!(line["trace"], connected);
+    assert_eq!(line["name"], "studio");
+    assert_eq!(
+        (&line["ok"], &line["over"]),
+        (&true.into(), &"local".into())
+    );
+    drop((read, write));
+
+    // The same address with another computer's key pinned.
+    let other = "0".repeat(paired.fingerprint.len());
+    let saved = laptop.path().join("remote-hosts");
+    std::fs::copy(saved.join(&paired.fingerprint), saved.join(&other)).unwrap();
+    let refused = "fedcba9876543210";
+    let (answer, ..) = hand_off(&local.socket, &request(&other, refused)).await;
+    let stopped = format!("attempt {refused} stopped at key: wrongKey");
+    assert_eq!(answer["failed"]["stopped"], stopped, "{answer}");
+    let line = last(&other);
+    assert_eq!(
+        (&line["trace"], &line["stage"]),
+        (&refused.into(), &"key".into())
+    );
+
+    // From the app, plxd makes one instead. From another computer, there's none.
+    let (answer, ..) = hand_off(&local.socket, &request(&paired.fingerprint, "forged\nline")).await;
+    assert!(answer["connected"].is_object(), "{answer}");
+    let made = last(&paired.fingerprint)["trace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(made.len(), 16);
+    assert_ne!(made, connected);
+    let headers = format!("{WS_KEY}X-Parallax-Trace: forged\r\n");
+    let refused = upgrade_request(port, "/ws", &headers, &[]).await;
+    assert_eq!(refused.err().map(|(status, _)| status), Some(401));
+    let said = logged.take();
+    assert!(said.contains("refused a WebSocket"), "{said}");
+    assert!(!said.contains("forged"), "{said}");
+    local.stop().await;
+    host.stop().await;
+}
+
 /// `plxd dial --probe` asks the plxd in its data folder, which answers for the pinned key alone,
 /// with no session, sign-in, or WebSocket of its own (PLX-1942).
 #[tokio::test]
@@ -1720,6 +1846,7 @@ async fn a_probe_goes_through_the_local_plxd() {
             account: None,
             remote: Some(fingerprint),
             in_order: false,
+            attempt: None,
         };
         plxd::local_dial::hand_off_probe(&data_dir, &dial).await
     };

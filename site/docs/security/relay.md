@@ -1,7 +1,7 @@
 ---
 title: What the relay sees
 description: What Parallax Relay stores, what it can and can't see, and what notifications give away.
-sources: [site/public/privacy.html, relay/src/host.ts, relay/src/user.ts, relay/src/turn.ts, relay/src/meter.ts, relay/src/push.ts, relay/src/stream.ts, daemon/src/relay.rs, daemon/src/relay/seal.rs]
+sources: [site/public/privacy.html, relay/src/host.ts, relay/src/user.ts, relay/src/turn.ts, relay/src/meter.ts, relay/src/push.ts, relay/src/stream.ts, relay/src/log.ts, daemon/src/relay.rs, daemon/src/attempt.rs, daemon/src/relay/seal.rs]
 ---
 
 Parallax Relay is the server at `relay.parallax.codes` that carries connections between your devices when they aren't on the same network. It runs on Cloudflare. [Parallax Connect](/docs/computers/connect) is the feature that uses it.
@@ -15,6 +15,7 @@ The relay carries your threads encrypted from your device to your computer. It c
 - Which of your computers are online.
 - When a connection opens and closes, and how many bytes it carries.
 - The IP address of a device that connects. It uses it to limit how many requests one address can make, and doesn't store it.
+- A random id for each try at connecting, which lets you [match the logs on both computers](/docs/help/logs#find-out-where-a-connection-stopped). It's new each time and says nothing about you or your computers. The relay keeps it only until that connection closes.
 - What your computers tell each other about access: the key ids of the devices and computers you removed or made read-only, whether new devices need approval, and each computer's proof that it's on your account. The proof is signed by our sign-in service and holds your account's id and the key ids of the computer and its app. The relay passes these on without storing them, and can't change them.
 - The contents of a webhook, if you use one for a [schedule](/docs/automation). The service that sends it sends it to the relay, which passes it on.
 

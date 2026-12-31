@@ -82,3 +82,7 @@ When Clerk deletes a user, the relay deletes what it keeps for that account. Rya
 - **Remove changes with it.** A host's storage now goes before its streams are closed, not after, so plxd can't reconnect in between, and a connection, webhook, or report under way can't write to a removed host's object. A host's object makes one change of its registration at a time, and tells the account in that same turn, before it waits for streams to close. A registration that comes during a Remove therefore ends with the host registered and on the account's list.
 - **Two versions run at once during a deploy.** Workers and objects on either side of this change call each other, so only an explicit "full" or "deleted" from the account takes a registration back. Any other answer, or a call that failed twice, keeps the host and its slot.
 - The connect path gains no round trip and no storage read. `GET /v1/hosts` and the other signed-in routes read the flag inside the call they already make to the account's object.
+
+## Amended 2026-12-31 (PLX-1996)
+
+A client's stream upgrade can carry a random id for that try at connecting, in the `x-parallax-trace` header, so its failure can be found in the logs of both computers ([0091](0091-connect-over-relay.md)). The relay takes only 16 lowercase hex characters and drops anything else. It keeps the id as a tag on the stream's WebSocket until that closes, writes it to log lines, and decides nothing by it. Production still keeps no log lines, so the id isn't kept there. It adds no request, stored row, or timer.

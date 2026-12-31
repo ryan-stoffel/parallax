@@ -26,7 +26,7 @@ Stable and nightly versions of the app share it. An older version can't open thr
 | `cursor-sdk/` | Cursor's sign-in, and its agents' data |
 | `scratch/` | The files of threads that have no repository, one folder for each thread. This is the only copy |
 | `spaces/` | The repository that Parallax makes for each project, in a folder named after the project's id. Its threads' commits are in the hidden `.git` folder in there |
-| `logs/` | `plxd.log`. See [Logs](/docs/help/logs) |
+| `logs/` | `plxd.log`, and in `connect/`, this computer's tries at reaching your others. See [Logs](/docs/help/logs) |
 | `desktop/` | The app's own data: its settings, window state and browser data |
 | `uploads/` | Files you attached to messages |
 | `context/` | Notes shared by the threads of a project |

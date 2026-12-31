@@ -96,7 +96,9 @@ A stream is one connection through the relay. The check opens a real one, back t
 | Reach from anywhere | on, not listening: … | Look for the reason under [Listener](#listener) |
 | Routes | none | The listener isn't up. Fix that first |
 
-If a device is waiting, the last line says so. Run `npx plx-cli connect approve`.
+If a device is waiting, a line says so. Run `npx plx-cli connect approve`.
+
+Below that is the last try this computer made at each of your others, and where it stopped if it failed. [Logs](/docs/help/logs#find-out-where-a-connection-stopped) says how to look into one.
 
 ## In the desktop app
 

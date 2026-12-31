@@ -5,6 +5,7 @@
 
 import https from "node:https";
 
+import { attemptLines, PART_NAMES } from "./attempts.mjs";
 import { localOs, sshTarget, step, StepFailed } from "./install.mjs";
 import { channelOf, fetchReleases, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "./releases.mjs";
 import { localRunner, sshRunner } from "./run.mjs";
@@ -37,6 +38,8 @@ import { installScript, REMOTE_PORT } from "./scripts.mjs";
  * @property {(question: string, signal?: AbortSignal) => Promise<string>} prompt Asks the user for
  *   a line, until `signal` aborts the question.
  * @property {() => Promise<string[]>} routes This computer's routes, from its listener.
+ * @property {() => import("./attempts.mjs").Attempt[]} attempts The last try at each computer from
+ *   here (PLX-1996).
  * @property {(ms: number) => Promise<void>} sleep
  */
 
@@ -474,9 +477,6 @@ async function readCheck(plxd) {
   }
 }
 
-/** How the check reads in `plx connect status`. */
-const PART_NAMES = { signIn: "sign-in", relay: "the relay", listener: "the listener", stream: "the stream" };
-
 /**
  * The rows `plx connect status` shows for the check.
  * @param {Awaited<ReturnType<typeof readCheck>>} check
@@ -532,9 +532,9 @@ async function readStatus(plxd, deps) {
 }
 
 /**
- * `plx connect status`: the account, host id, relay state, routes, and whether a real stream
- * through the relay reaches this computer. With `json`, stdout gets only that object, and a failure
- * goes to stderr.
+ * `plx connect status`: the account, host id, relay state, routes, whether a real stream through
+ * the relay reaches this computer, and how the last try at each other computer went. With `json`,
+ * stdout gets only `readStatus`'s object, and a failure goes to stderr.
  * @param {Deps} deps
  * @param {boolean} [json]
  */
@@ -558,6 +558,7 @@ export function status(deps, json = false) {
     ];
     const width = Math.max(...rows.map(([label]) => label?.length ?? 0));
     for (const [label, value] of rows) console.log(`${(label ?? "").padEnd(width)}  ${value}`);
+    for (const line of attemptLines(deps.attempts())) console.log(line);
     if (waitingDevice) console.log(`\n${waitingDevice} is waiting for approval. Run plx connect approve.`);
   });
 }

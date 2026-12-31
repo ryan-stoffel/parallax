@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -136,8 +136,10 @@ vi.mock("node:child_process", async (actual) => {
     fake.dials.push(record);
     return { record, ...fake.dialOutput };
   };
-  const spawn = (_file: string, args: string[]) => {
+  const spawn = (_file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
     const { record, lines, afterAllow, stderr, code, ms } = run(args);
+    const trace = options?.env?.["PLXD_CONNECT_TRACE"];
+    if (trace) Object.assign(record, { trace });
     const child = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(),
       stdout: new PassThrough(),
@@ -1034,9 +1036,12 @@ test("a new computer takes its code, one run each and 5 an hour; a vouched one s
       code: 0,
     };
     const connection = accountConnection(studio)!;
-    connection.set(refused);
+    const attempt = { id: "0123456789abcdef", stage: "access", reason: "notApproved" } as const;
+    connection.set({ ...refused, error: { ...refused.error, attempt } });
     await vi.advanceTimersByTimeAsync(5);
     expect(fake.dials.at(-1)).toEqual({
+      // It goes on with the try that was refused (PLX-1996).
+      trace: attempt.id,
       args: [
         "dial",
         `--account=${studio}`,
@@ -2326,6 +2331,35 @@ test("a network that comes back checks a connected computer, dials a waiting one
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }
+});
+
+test("removing a computer paired by code deletes its session and the log of tries at it, and no other's (PLX-1996)", async () => {
+  const [gone, kept] = ["a".repeat(64), "b".repeat(64)];
+  const data = mkdtempSync(path.join(tmpdir(), "plx1996-"));
+  vi.stubEnv("PLXD_DATA_DIR", data);
+  const tries = path.join(data, "logs", "connect");
+  mkdirSync(tries, { recursive: true });
+  const logs = [`${gone}.log`, `${gone}.log.1`, `${kept}.log`];
+  for (const log of logs) writeFileSync(path.join(tries, log), "{}\n");
+  try {
+    await start({ lan: [{ fingerprint: gone, name: "studio", routes: ["192.168.1.20:7341"] }] });
+    expect(await fake.handlers.get("parallax:removeHost")!({}, `lan:${gone}`)).toBeUndefined();
+    expect(readdirSync(tries)).toEqual([`${kept}.log`]);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(data, { recursive: true, force: true });
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("an account computer's connection asks whether the app is signed out, not whether it has a token (PLX-1996)", async () => {
+  const { account } = withoutToken();
+  await start({ accounts: [{ hostId: studio, name: "studio", routes: [] }] }, account);
+  expect(accountConnection(studio)!.options.env!()).toBeUndefined();
+  expect(accountConnection(studio)!.options.signedOut!()).toBe(false);
+  account.signedOut = () => true;
+  expect(accountConnection(studio)!.options.signedOut!()).toBe(true);
+  rmSync(fake.userData, { recursive: true, force: true });
 });
 
 test("a switch of network no window heard of is found by this computer's address, once, and not while it has none (PLX-1857)", async () => {

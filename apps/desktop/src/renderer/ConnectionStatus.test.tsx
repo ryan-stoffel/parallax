@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 import type { ConnectionState, ParallaxBridge } from "../preload/bridge";
 import {
+  ConnectionStatus,
   offlineReason,
   statusLabel,
   useConnectedNow,
@@ -12,6 +13,7 @@ import {
   useShownConnections,
 } from "./ConnectionStatus";
 import { RECONNECT_GRACE_MS } from "./reconnectGrace";
+import { WorkspaceMenu } from "./WorkspaceMenu";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -58,6 +60,35 @@ test("a drop shows as connected until its grace ends, and its real state after",
   expect(shown[0]).toEqual(connected);
   await act(async () => void vi.advanceTimersByTime(1));
   expect(shown[0]).toEqual(connecting);
+});
+
+test("the footer and the workspace menu say what the computer's card says of a failed try (PLX-1996)", async () => {
+  const message = "This computer can't reach Parallax Connect.";
+  const attempt = { id: "f4092b4cdb1cc945", stage: "relay", reason: "timeout" } as const;
+  window.parallax.connectionState = async () => ({
+    status: "failed",
+    retrying: false,
+    error: { reason: "exited", message, attempt },
+  });
+  const page = document.createElement("div");
+  await act(async () => {
+    root!.unmount();
+    root = createRoot(page);
+    root.render(
+      <>
+        <ConnectionStatus hostId="mini" />
+        <WorkspaceMenu
+          hosts={[{ id: "mini", name: "mac-mini" }]}
+          onChange={() => {}}
+          onAdd={() => {}}
+        />
+      </>,
+    );
+  });
+  expect(page.querySelector('[role="status"]')!.textContent).toContain(message);
+  const opened = Object.assign(new Event("toggle"), { newState: "open" });
+  await act(async () => void page.querySelector('[popover="auto"]')!.dispatchEvent(opened));
+  expect(page.querySelector('[role="menu"]')!.textContent).toContain(`Can't connect: ${message}`);
 });
 
 test("a restart for an update shows as Updating, while the real state stays down", async () => {

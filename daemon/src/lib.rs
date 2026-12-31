@@ -54,6 +54,7 @@
 
 mod agents;
 pub mod attach;
+pub mod attempt;
 pub mod backend;
 mod board;
 mod browser;

@@ -79,6 +79,7 @@ pub mod warm;
 
 use self::proxy::Proxy;
 use self::reports::{Reports, Turn};
+use crate::attempt::{Reason, Stage};
 use crate::event_log::{Entry, EventLog};
 use crate::remote::{self, DpopKey, Error};
 use crate::server::Daemon;
@@ -676,7 +677,7 @@ fn dechunk(mut rest: &[u8]) -> Vec<u8> {
             .and_then(|line| usize::from_str_radix(line.split(';').next()?.trim(), 16).ok())
             .unwrap_or(0);
         let start = end + 2;
-        if size == 0 || rest.len() < start + size {
+        if size == 0 || rest.len() - start < size {
             break;
         }
         body.extend_from_slice(&rest[start..start + size]);
@@ -826,6 +827,7 @@ async fn upgrade_over(
                 return (None, error);
             };
             let status = response.status().as_u16();
+            crate::attempt::relay_refused(refusal(&response).as_deref());
             let error = match status {
                 404 => Error::Refused,
                 401 => match relay_clock(&response) {
@@ -845,6 +847,30 @@ async fn upgrade_over(
         crate::connect_timing::server(value);
     }
     Ok(socket)
+}
+
+/// The code in the relay's answer to an upgrade it refused, `{"error": code}`. `response` holds only
+/// what came with its head. That can be none of the body or a part, and then a 503 typed as JSON is
+/// still the relay's: `host_offline` is the only one it answers an upgrade with. It can also be more
+/// than the body, as `wrangler dev` answers a frame sent right behind the request as a second one.
+fn refusal(response: &tungstenite::http::Response<Option<Vec<u8>>>) -> Option<String> {
+    let says = |name, value: &str| {
+        let header = response.headers().get(name).and_then(|h| h.to_str().ok());
+        header.is_some_and(|header| header.starts_with(value))
+    };
+    let mut body = response.body().clone().unwrap_or_default();
+    if says("transfer-encoding", "chunked") {
+        body = dechunk(&body);
+    }
+    match serde_json::Deserializer::from_slice(&body)
+        .into_iter::<Value>()
+        .next()
+    {
+        Some(Ok(answer)) => answer["error"].as_str().map(str::to_owned),
+        Some(Err(error)) if !error.is_eof() => None,
+        _ => (response.status() == 503 && says("content-type", "application/json"))
+            .then(|| "host_offline".to_owned()),
+    }
 }
 
 /// When plxd pings the relay over its control socket, every [`PING`], and whether the relay has
@@ -1100,6 +1126,7 @@ const FIRST_BYTES: Duration = Duration::from_millis(100);
 )]
 pub async fn open_stream(host_id: &str) -> Result<ClientStream, Error> {
     let Some((url, token)) = client() else {
+        crate::attempt::stopped(Stage::SignIn, Reason::NoToken);
         return Err(Error::Protocol(
             "the relay route needs a sign-in (PLXD_RELAY_TOKEN)".to_owned(),
         ));
@@ -1121,7 +1148,7 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
     let failed = Arc::clone(&failure);
     let stopped = stop.clone();
     let (end, scope) = (client_slot(), crate::local_dial::current());
-    tokio::spawn(crate::local_dial::within(scope, async move {
+    let opening = crate::attempt::carried(async move {
         let opened = tokio::select! {
             // The caller dropped the stream, as a race does to a route that lost.
             () = stopped.cancelled() => return,
@@ -1144,7 +1171,8 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
                 *failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.to_string());
             }
         }
-    }));
+    });
+    tokio::spawn(crate::local_dial::within(scope, opening));
     ClientStream {
         inner: theirs,
         failure,
@@ -1164,7 +1192,8 @@ fn stream_at(url: &str, token: &str, host_id: &str) -> ClientStream {
 /// from before 0091 refuses the header with 401, 404, or 426, and reads nothing behind it. Then
 /// this asks it for a ticket and opens `/connect?ticket=`, as such a relay expects. The first
 /// request goes over `early`, the connection the race opened during the direct routes' head start
-/// ([`warm`]), when it has one.
+/// ([`warm`]), when it has one. Each carries the id of the try it's part of, which the relay only
+/// logs ([`crate::attempt`]).
 async fn open_client(
     url: &str,
     token: &str,
@@ -1174,7 +1203,9 @@ async fn open_client(
 ) -> Result<WebSocketStream<Stream>, Error> {
     let path = format!("/v1/hosts/{host_id}/connect");
     let authorization = format!("Bearer {token}");
-    let headers = [("authorization", authorization.as_str())];
+    let trace = crate::attempt::trace();
+    let mut headers = vec![("authorization", authorization.as_str())];
+    headers.extend(trace.as_deref().map(|id| (crate::attempt::HEADER, id)));
     let mut first = vec![0; MAX_STREAM_FRAME];
     let read = time::timeout(FIRST_BYTES, ours.read(&mut first))
         .await
@@ -1194,6 +1225,9 @@ async fn open_client(
         Ok(socket) => socket,
         Err((Some(401 | 404 | 426), _)) => {
             went_early = false;
+            // Not yet the sign-in's or the host's fault: the relay answers 401 when it can't reach
+            // Clerk too, and only what it says to the ticket's request tells them apart.
+            crate::attempt::stopped(Stage::Relay, Reason::Failed);
             ticketed(url, token, host_id).await?
         }
         Err((_, error)) => return Err(error),
@@ -1396,9 +1430,18 @@ fn masked_binary(payload: &[u8]) -> Vec<u8> {
 async fn joined(socket: &mut WebSocketStream<Stream>) -> Result<(), Error> {
     match socket.next().await {
         Some(Ok(Message::Text(text))) if text.as_str() == "ready" => Ok(()),
-        _ => Err(Error::Protocol(
-            "the host didn't join the relay's stream".to_owned(),
-        )),
+        other => {
+            // The relay's code for the host's daily limit.
+            let limit = matches!(&other, Some(Ok(Message::Close(Some(close)))) if u16::from(close.code) == 4429);
+            if limit {
+                crate::attempt::stopped(Stage::Relay, Reason::DailyLimit);
+            } else {
+                crate::attempt::stopped(Stage::Stream, Reason::NoAnswer);
+            }
+            Err(Error::Protocol(
+                "the host didn't join the relay's stream".to_owned(),
+            ))
+        }
     }
 }
 
@@ -1407,16 +1450,23 @@ async fn ticketed(url: &str, token: &str, host_id: &str) -> Result<WebSocketStre
     let path = format!("/v1/hosts/{host_id}/tickets");
     let (status, body) = http(url, "POST", &path, Some(token), None).await?;
     let Some(ticket) = body["ticket"].as_str().filter(|_| status == 200) else {
+        crate::attempt::relay_refused(body["error"].as_str());
+        let error = body["error"].as_str().unwrap_or("no ticket");
         return Err(Error::Protocol(format!(
-            "the relay answered {status}: {}",
-            body["error"].as_str().unwrap_or("no ticket")
+            "the relay answered {status}: {error}"
         )));
     };
     let path = format!("/v1/hosts/{host_id}/connect?ticket={ticket}");
-    match websocket(url, &path, &[]).await {
-        Err(Error::Refused) => Err(Error::Protocol("the relay refused the ticket".to_owned())),
-        other => other,
-    }
+    upgrade(url, &path, &[]).await.map_err(|(status, error)| {
+        if matches!(status, Some(401 | 404)) {
+            // The ticket it refused was its own, so this says nothing of the sign-in or the host.
+            crate::attempt::stopped(Stage::Relay, Reason::Failed);
+        }
+        match error {
+            Error::Refused => Error::Protocol("the relay refused the ticket".to_owned()),
+            other => other,
+        }
+    })
 }
 
 /// The relay connection's state, and the wake-up for setting changes.
@@ -4513,6 +4563,195 @@ mod tests {
                 "GET /v1/hosts/h/connect?ticket=t1 HTTP/1.1",
             ]
         );
+    }
+
+    /// Where a dial of a relay that refuses `/connect` with `connect`, and then `/tickets` with
+    /// `tickets`, stops, and the ids of the try that came with its requests. Each answer is a
+    /// status line's end, a content type, and a body.
+    async fn refused_by(
+        connect: (&'static str, &'static str, &'static str),
+        tickets: (&'static str, &'static str, &'static str),
+    ) -> (String, Vec<Option<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let ids = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let (mut tcp, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(tcp.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(request).unwrap();
+                let (status, typed, body) = if head.starts_with("GET /v1/hosts/h/connect ") {
+                    let id = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("x-parallax-trace: "));
+                    ids.lock().unwrap().push(id.map(str::to_owned));
+                    connect
+                } else {
+                    tickets
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {typed}\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                );
+                // The body comes in a packet of its own, as the real relay's does.
+                tcp.write_all(head.as_bytes()).await.unwrap();
+                time::sleep(Duration::from_millis(20)).await;
+                tcp.write_all(body.as_bytes()).await.unwrap();
+                let _ = tcp.shutdown().await;
+                let _ = tcp.read_to_end(&mut Vec::new()).await;
+            }
+        });
+        let attempt = crate::attempt::Attempt::new(Some("0123456789abcdef"), None, false);
+        let dialing = crate::attempt::on_route("relay:h", async {
+            let mut stream = stream_at(&url, "tok", "h");
+            stream.write_all(b"client hello").await?;
+            stream.read_exact(&mut [0; 1]).await?;
+            Ok(())
+        });
+        let error = attempt.run(dialing).await.unwrap_err();
+        let dir = tempfile::tempdir().unwrap();
+        let stop = attempt.end(dir.path(), "h", Some(&error)).unwrap();
+        let ids = seen.lock().unwrap().clone();
+        (stop.to_string(), ids)
+    }
+
+    #[tokio::test]
+    async fn a_refused_dial_stops_where_the_relay_says_and_nowhere_a_proxys_page_does() {
+        const JSON: &str = "application/json";
+        const PAGE: (&str, &str) = ("text/html", "<html>host_offline</html>");
+        let unasked = ("500 Internal Server Error", PAGE.0, PAGE.1);
+        let unauthorized = ("401 Unauthorized", JSON, r#"{"error":"unauthorized"}"#);
+        for (connect, tickets, expected) in [
+            (
+                (
+                    "503 Service Unavailable",
+                    JSON,
+                    r#"{"error":"host_offline"}"#,
+                ),
+                unasked,
+                "stream: offline",
+            ),
+            (
+                ("503 Service Unavailable", PAGE.0, PAGE.1),
+                unasked,
+                "relay: failed",
+            ),
+            (("403 Forbidden", PAGE.0, PAGE.1), unasked, "relay: failed"),
+            (unauthorized, unauthorized, "signIn: refused"),
+            // Clerk is down: the upgrade says only 401, and the ticket's answer says why.
+            (
+                unauthorized,
+                (
+                    "503 Service Unavailable",
+                    JSON,
+                    r#"{"error":"clerk_unreachable"}"#,
+                ),
+                "signIn: unreachable",
+            ),
+            (
+                unauthorized,
+                ("503 Service Unavailable", PAGE.0, PAGE.1),
+                "relay: failed",
+            ),
+        ] {
+            let (stop, ids) = refused_by(connect, tickets).await;
+            let expected = format!("attempt 0123456789abcdef stopped at {expected}");
+            assert_eq!(stop, expected, "{connect:?} {tickets:?}");
+            assert_eq!(ids, [Some("0123456789abcdef".to_owned())]);
+        }
+    }
+
+    #[test]
+    fn a_refusals_code_is_read_from_as_much_of_the_answer_as_came() {
+        let code = |status: u16, headers: &[(&str, &str)], body: &str| {
+            let mut response = tungstenite::http::Response::builder().status(status);
+            for (name, value) in headers {
+                response = response.header(*name, *value);
+            }
+            refusal(&response.body(Some(body.as_bytes().to_vec())).unwrap())
+        };
+        let json = ("content-type", "application/json");
+        let offline = Some("host_offline".to_owned());
+        assert_eq!(code(503, &[json], r#"{"error":"host_offline"}"#), offline);
+        let chunked = [json, ("transfer-encoding", "chunked")];
+        let body = "18\r\n{\"error\":\"host_offline\"}\r\n0\r\n\r\n";
+        assert_eq!(code(503, &chunked, body), offline);
+        // A chunk said to be longer than what came is one that's still on its way.
+        for size in ["ffffffffffffffff", "fffffffffffffff0", "1000"] {
+            let body = format!("{size}\r\n{{\"error\":\"host_offline\"}}\r\n0\r\n\r\n");
+            assert_eq!(code(503, &chunked, &body), offline, "{size}");
+            assert_eq!(code(429, &chunked, &body), None, "{size}");
+            let answer = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{body}");
+            let (status, read, _) = parse_response(answer.as_bytes(), true).unwrap().unwrap();
+            assert_eq!((status, read), (200, Value::Null), "{size}");
+        }
+        // The answer to the frame sent behind the request comes right behind it.
+        let body = "{\"error\":\"host_offline\"}HTTP/1.1 400 Bad Request\r\n";
+        assert_eq!(code(503, &[json], body), offline);
+        // The body, or its end, is still on its way.
+        assert_eq!(code(503, &[json], ""), offline);
+        assert_eq!(code(503, &[json], "{\"error\":\"host"), offline);
+        assert_eq!(code(429, &[json], ""), None);
+        assert_eq!(code(503, &[("content-type", "text/html")], ""), None);
+        assert_eq!(
+            code(503, &[json], r#"{"message":"no healthy upstream"}"#),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn the_link_tries_again_after_a_refusal_whose_chunk_is_cut_short() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        Arc::get_mut(&mut daemon).unwrap().relay.url =
+            format!("http://{}", listener.local_addr().unwrap());
+        let stop = CancellationToken::new();
+        let on = daemon.store.run(&stop, |db| {
+            db.set_relay(true)
+                .map_err(|e| crate::store::store_error(&e))
+        });
+        on.await.unwrap();
+        let link = tokio::spawn(run(Arc::clone(&daemon), stop.clone()));
+        for _ in 0..2 {
+            let accepted = time::timeout(Duration::from_secs(10), listener.accept());
+            let (mut tcp, _) = accepted.await.expect("no other try").unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(tcp.read_u8().await.unwrap());
+            }
+            let answer = b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n\
+                           Transfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n{}\r\n";
+            tcp.write_all(answer).await.unwrap();
+            // Tries again now, not after the backoff.
+            daemon.relay.changed.notify_one();
+        }
+        stop.cancel();
+        link.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stream_the_relay_closes_at_the_daily_limit_says_so() {
+        for (close, expected) in [(4429, "relay: dailyLimit"), (4408, "stream: noAnswer")] {
+            let attempt = crate::attempt::Attempt::new(None, None, false);
+            let joining = crate::attempt::on_route("relay:h", async {
+                let (mut client, mut relay) = socket().await;
+                let close = tungstenite::protocol::CloseFrame {
+                    code: close.into(),
+                    reason: "".into(),
+                };
+                relay.close(Some(close)).await.unwrap();
+                joined(&mut client).await
+            });
+            let error = attempt.run(joining).await.unwrap_err();
+            let dir = tempfile::tempdir().unwrap();
+            let stop = attempt.end(dir.path(), "h", Some(&error)).unwrap();
+            assert!(stop.to_string().ends_with(expected), "{stop}");
+        }
     }
 
     /// Accepts a WebSocket as Cloudflare does, keeping the frames a client sent right behind its

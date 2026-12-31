@@ -26,7 +26,8 @@ plx connect --channel nightly
 | `plx connect` | Signs you in, installs `plxd` with its [login service](/docs/computers/keep-running), and adds this computer to your account |
 | `plx connect add <ssh destination>` | Does the same on another computer, over SSH. You sign in here |
 | `plx connect approve` | Approves a device that's waiting. If none is, shows a [setup code](/docs/computers/connect#the-setup-code) to type on the new device |
-| `plx connect status` | Shows the account, the relay, the routes and the approved devices, and tests a real connection through the relay |
+| `plx connect status` | Shows the account, the relay, the routes and the approved devices, tests a real connection through the relay, and lists the last try at each of your other computers |
+| `plx connect trace <id>` | Shows [one try at connecting](/docs/help/logs#find-out-where-a-connection-stopped) from this computer's logs, and where it stopped |
 | `plx connect unlink` | Turns the relay off here, but keeps the computer on your account. **Network access** stays on |
 | `plx connect remove` | Signs you in, and takes this computer off your account. **Network access** and the login service stay on |
 | `plx doctor` | [Checks Parallax](/docs/help/doctor) on this computer, and offers to fix what it can |
@@ -61,14 +62,14 @@ Give `--channel` whenever you run `plx connect` or `plx connect add`:
 > [!WARNING]
 > An older `plxd` can't open threads that a newer one has saved. `plx connect` doesn't compare versions before it installs, and without `--channel` it can put an older stable release over a nightly. [What that looks like, and how to fix it](/docs/computers/updates#threads-dont-load-after-an-install).
 
-The other `connect` commands, `approve`, `status`, `unlink` and `remove`, install nothing.
+The other `connect` commands, `approve`, `status`, `trace`, `unlink` and `remove`, install nothing.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | It worked |
-| 1 | It failed. For `doctor`, a check failed. For `web verify`, a file differs |
+| 1 | It failed. For `doctor`, a check failed. For `web verify`, a file differs. For `connect trace`, no log names the id |
 | 2 | The command was wrong. It prints what, and the help |
 
 `plx connect status` exits with 0 whenever `plxd` answers, also when the computer isn't connected. In a script, read `check` or `relay.connected` from its JSON.

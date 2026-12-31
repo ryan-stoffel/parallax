@@ -14,12 +14,24 @@
 // took. `plxd_restarted` says plxd's `startId` changed since the last connection, and is absent
 // when either plxd sent none. A disconnect can't know that yet, so it's on this line.
 //
+// `trace`, on both, is the id of the try that came up (PLX-1996, `protocol/attempt.ts`), for a
+// computer the desktop reaches with `plxd dial`.
+//
+// `client_attempt` is such a try that failed, with the `stage` it stopped at and the `reason`, when
+// they're known. A computer that's off fails every few seconds, so a try gets no line when one since
+// the last connection stopped at the same place. One that failed once `plxd dial` had connected
+// always does, since plxd's own log (`daemon/src/attempt.rs`) says that one went well:
+//
+//   2026-11-04T19:26:00.123Z client_attempt host="mini" trace=0123456789abcdef stage=stream reason=offline exit=4
+//
 // `local_network`, on a Mac, is a same-network route that didn't answer, once per change (PLX-1974):
 // what the app made of it (`state`), and the OS error number and time of that probe (`lan_`) and of
 // one to this network's router (`router_`). macOS blocking Parallax is 65 from both within 1.5 s.
 //
 // `host` is the computer's name, or for ssh its destination, which can be `user@host`. No other
 // field holds an address, and none holds a token or a relay id: a route is only its kind.
+
+import type { ConnectStop } from "./attempt";
 
 /** Why a connection that was up ended. */
 export type DisconnectReason =
@@ -78,6 +90,8 @@ export function relayEnd(stderr: string): LogFields {
 export class ConnectionLog {
   /** The route's kind now. Whoever opens the connection keeps it current. */
   route: string;
+  /** The id of the try under way, which its lines then carry (`protocol/attempt.ts`). */
+  trace?: string;
   /** More fields for the next disconnect, read when it happens. */
   detail?: () => LogFields;
   private connectedAt?: number;
@@ -86,6 +100,8 @@ export class ConnectionLog {
   private attempts = 0;
   private override?: DisconnectReason;
   private startId?: string;
+  /** Where failed tries stopped, since the connection was last up. */
+  private readonly stopped = new Set<string>();
 
   constructor(
     private readonly write: (line: string) => void,
@@ -114,9 +130,11 @@ export class ConnectionLog {
       route: this.route,
       plxd,
       attempts: this.attempts,
+      trace: this.trace,
     };
     const { downSince, lastReason, startId: lastStartId } = this;
     this.startId = startId;
+    this.stopped.clear();
     this.connectedAt = at;
     this.downSince = undefined;
     this.lastReason = undefined;
@@ -133,6 +151,15 @@ export class ConnectionLog {
     );
   }
 
+  /** The try under way failed at `stop`, when that's known. `dialed` is once it had a route. */
+  failed(stop: ConnectStop | undefined, dialed: boolean, fields: LogFields = {}): void {
+    const where = `${stop?.stage}: ${stop?.reason}`;
+    if (this.stopped.has(where) && !dialed) return;
+    this.stopped.add(where);
+    const { host, trace } = this;
+    this.write(logLine(this.now(), "client_attempt", { host, trace, ...stop, ...fields }));
+  }
+
   /** The connection ended. Does nothing unless it was up, so a failed try is no disconnect. */
   disconnected(reason: DisconnectReason, fields: LogFields = {}): void {
     if (this.connectedAt === undefined) return;
@@ -144,6 +171,7 @@ export class ConnectionLog {
         route: this.route,
         reason: why,
         lived_ms: at - this.connectedAt,
+        trace: this.trace,
         ...fields,
         ...this.detail?.(),
       }),
