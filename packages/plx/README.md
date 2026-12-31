@@ -8,7 +8,7 @@ It publishes as `plx-cli`, with a `plx` command, until the `plx` name on npm is 
 npx plx-cli connect
 ```
 
-On a new computer, `plx connect` installs the newest stable release when it supports Parallax Relay, and otherwise the newest nightly. A computer that has plxd stays on that plxd's channel. An older plxd can't open the database of a newer one, so plx never installs one older than the plxd there, an app's own included: it keeps that plxd, says so, and carries on. In Windows PowerShell, use `npx.cmd`. On a computer without Node.js, use the commands in the Parallax app's Add a computer dialog, which bring it along.
+On a new computer, `plx connect` installs the newest stable release when it supports Parallax Relay, and otherwise the newest nightly. A computer that has plxd stays on that plxd's channel. A release comes out before all of its builds do, so plx takes the newest one that has the computer's build. An older plxd can't open the database of a newer one, so plx never installs one older than the plxd there, an app's own included: it keeps that plxd, says so, and carries on. In Windows PowerShell, use `npx.cmd`. On a computer without Node.js, use the commands in the Parallax app's Add a computer dialog, which bring it along.
 
 Every download is checked against the SHA-256 its GitHub release reports, and plx refuses one that doesn't match or has none. plxd goes in `~/.parallax-plxd` (`%USERPROFILE%\.parallax-plxd` on Windows), and its login service runs it from there. On Linux, `~/.local/bin/plxd` links to it.
 

@@ -155,8 +155,72 @@ test("with no terminal, connect and approve print one setup code and exit 0 with
   later.done();
 });
 
+const BUILDS = ["mac-arm64", "linux-arm64", "linux-x64", "win-arm64.exe", "win-x64.exe"];
+/** The build of the arm64 computer {@link computer} fakes, on this OS. */
+const HERE_BUILD = { darwin: "mac-arm64", win32: "win-arm64.exe" }[/** @type {string} */ (process.platform)] ?? "linux-arm64";
+
+/**
+ * A release tagged `tag` with plxd for `builds`, each with GitHub's digest.
+ * @param {string} tag
+ * @param {string[]} [builds]
+ */
+const releaseOf = (tag, builds = BUILDS) => ({
+  tag_name: tag,
+  prerelease: tag.endsWith("-nightly"),
+  assets: builds.map((build) => {
+    const name = `parallax-plxd-${tag.slice(1)}-${build}`;
+    return { name, browser_download_url: `https://dl/${name}`, digest: `sha256:${"a".repeat(64)}` };
+  }),
+});
+
+/**
+ * Finds a release in `newest`, and in `all` when none of those will do, as {@link connect.findRelease}
+ * does on GitHub.
+ * @param {import("../src/releases.mjs").Release[]} newest
+ * @param {import("../src/releases.mjs").Release[]} [all]
+ * @returns {import("../src/connect.mjs").Deps["release"]}
+ */
+const findIn = (newest, all = newest) => (channel, target) => connect.findRelease(channel, target, { newest: async () => newest, all: () => all });
+
+/** A shell command that answers as the details script does on a Linux computer. @param {import("../src/detect.mjs").Found} [plxd] */
+const details = (plxd) => `printf 'arch=x86_64\\nname=box\\n${plxd ? `plxd=${plxd.path}|plxd ${plxd.version}\\n` : ""}'`;
+
+/**
+ * Runs `body` with a shell script as the ssh plx starts.
+ * @template T
+ * @param {string} script
+ * @param {() => Promise<T>} body
+ */
+async function withSsh(script, body) {
+  const bin = mkdtempSync(path.join(tmpdir(), "plx-bin-"));
+  writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\n${script}\n`);
+  chmodSync(path.join(bin, "ssh"), 0o755);
+  const saved = process.env["PATH"];
+  process.env["PATH"] = `${bin}:${saved}`;
+  try {
+    return await body();
+  } finally {
+    process.env["PATH"] = saved;
+    rmSync(bin, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Both ways to set up a computer, with the build each one needs: here, and a Linux x64 computer over
+ * ssh, where a shell script can stand in for ssh.
+ * @type {{ name: string, build: string, run: (options: import("../src/connect.mjs").Options, deps: import("../src/connect.mjs").Deps, plxd?: import("../src/detect.mjs").Found) => Promise<number> }[]}
+ */
+const SETUPS = [{ name: "connect", build: HERE_BUILD, run: (options, deps) => connect.connect(options, deps) }];
+if (process.platform !== "win32")
+  SETUPS.push({
+    name: "add",
+    build: "linux-x64",
+    run: (options, deps, plxd) =>
+      withSsh(`for last; do :; done\ncase $last in uname*) echo 'Linux x86_64' ;; "sh -s") ${details(plxd)} ;; esac`, () => connect.add("box.local", options, deps)),
+  });
+
 test("connect and add stop before sign-in, naming the fix, when the release can't reach the relay", async () => {
-  const oldStable = { tag_name: "v2610.10118.11324", prerelease: false, assets: [] };
+  const oldStable = releaseOf("v2610.10118.11324");
   /** @type {[import("../src/releases.mjs").Release[], RegExp][]} */
   const cases = [
     [[oldStable], /✗ The newest stable release, v2610\.10118\.11324, is too old for Parallax Connect\. Run again with --channel nightly\./],
@@ -164,10 +228,9 @@ test("connect and add stop before sign-in, naming the fix, when the release can'
   ];
   for (const [list, message] of cases) {
     const fake = fakes();
-    fake.deps.release = (channel) => connect.findRelease(channel, async () => list);
-    const stable = { channel: /** @type {const} */ ("stable") };
-    for (const run of [() => connect.connect(stable, fake.deps), () => connect.add("box.local", stable, fake.deps)]) {
-      const { code, out } = await printed(run);
+    fake.deps.release = findIn(list);
+    for (const { run } of SETUPS) {
+      const { code, out } = await printed(() => run({ channel: "stable" }, fake.deps));
       assert.equal(code, 1, out);
       assert.match(out, message);
     }
@@ -178,9 +241,9 @@ test("connect and add stop before sign-in, naming the fix, when the release can'
 });
 
 test("connect with no channel installs the newest stable with the relay, else the newest nightly", async () => {
-  const nightly = { tag_name: "v2611.10423.14450-nightly", prerelease: true, assets: [] };
-  const oldStable = { tag_name: "v2610.10118.11324", prerelease: false, assets: [] };
-  const relayStable = { tag_name: "v2611.10101.10000", prerelease: false, assets: [] };
+  const nightly = releaseOf("v2611.10423.14450-nightly");
+  const oldStable = releaseOf("v2610.10118.11324");
+  const relayStable = releaseOf("v2611.10101.10000");
   /** @type {[import("../src/releases.mjs").Release[], string][]} */
   const cases = [
     [[nightly], "nightly"],
@@ -189,7 +252,7 @@ test("connect with no channel installs the newest stable with the relay, else th
   ];
   for (const [list, channel] of cases) {
     const fake = fakes();
-    fake.deps.release = (channel) => connect.findRelease(channel, async () => list);
+    fake.deps.release = findIn(list);
     const { code, out } = await printed(() => connect.connect({}, fake.deps));
     assert.equal(code, 0, out);
     assert.equal(fake.installed[0]?.split(" ").pop(), channel, list.map((r) => r.tag_name).join(" "));
@@ -198,21 +261,21 @@ test("connect with no channel installs the newest stable with the relay, else th
 });
 
 /** The releases a computer with an older or a newer plxd finds: the stable is behind the nightly. */
-const NIGHTLY = { tag_name: "v2612.13116.14406-nightly", prerelease: true, assets: [] };
-const STABLE = { tag_name: "v2611.13022.10249", prerelease: false, assets: [] };
+const NIGHTLY = releaseOf("v2612.13116.14406-nightly");
+const STABLE = releaseOf("v2611.13022.10249");
 const HERE = "/home/ryan/.parallax-plxd/plxd";
 
 /**
  * Fakes for a computer with `plxd`, whose installs record each release's tag.
- * @param {import("../src/detect.mjs").Found | undefined} plxd
+ * @param {import("../src/detect.mjs").Found} [plxd]
  * @param {object} [state]
  */
 function computer(plxd, state) {
   const fake = fakes(state);
   /** @type {string[]} */
   const tags = [];
-  fake.deps.release = (channel) => connect.findRelease(channel, async () => [NIGHTLY, STABLE]);
-  fake.deps.releaseOf = async (version) => ({ tag_name: `v${version}`, prerelease: version.endsWith("-nightly"), assets: [] });
+  fake.deps.release = findIn([NIGHTLY, STABLE]);
+  fake.deps.releaseOf = async (version) => releaseOf(`v${version}`);
   fake.deps.details = async (_runner, os) => ({ os, arch: "arm64", label: "Test", version: "1", plxd });
   fake.deps.install = async (_runner, _target, _name, release) => void tags.push(release.tag_name);
   return { ...fake, tags };
@@ -244,6 +307,78 @@ test("connect never puts an older plxd over the one there, and stays on its chan
   }
 });
 
+test("connect and add install the newest release that has the computer's build and its SHA-256", async () => {
+  const there = { path: HERE, version: "2612.12806.12350-nightly" };
+  for (const { name, build, run } of SETUPS) {
+    const others = BUILDS.filter((other) => other !== build);
+    const tag = "v2612.13120.12557-nightly";
+    const neither = releaseOf(tag, others);
+    const noDigest = releaseOf(tag);
+    for (const asset of noDigest.assets) asset.digest = "";
+    const sums = { name: `parallax-plxd-${tag.slice(1)}-${build}.sha256`, browser_download_url: "https://dl/sums", digest: "" };
+    const noBuild = { ...neither, assets: [...neither.assets, sums] };
+    const both = { ...noDigest, assets: [...noDigest.assets, sums] };
+    const newStable = releaseOf("v2612.13120.12557", others);
+    const waiting = /\n  2612\.13120\.12557-nightly is newer, but its \w+ \w+ build isn't ready\.\n✓ Parallax 2612\.13116\.14406-nightly works/;
+    const older = { path: HERE, version: "2612.13118.10000-nightly" };
+    /** @type {[string, import("../src/detect.mjs").Found | undefined, import("../src/connect.mjs").Deps["release"], string[], RegExp][]} */
+    const cases = [
+      ["neither", there, findIn([neither, NIGHTLY, STABLE]), [NIGHTLY.tag_name], waiting],
+      ["no SHA-256", there, findIn([noDigest, NIGHTLY, STABLE]), [NIGHTLY.tag_name], waiting],
+      ["no build", there, findIn([noBuild, NIGHTLY, STABLE]), [NIGHTLY.tag_name], waiting],
+      ["both, the SHA-256 in its own file", there, findIn([both, NIGHTLY, STABLE]), [tag], /✓ Parallax 2612\.13120\.12557-nightly works/],
+      ["a stable promoted just now, and a first install", undefined, findIn([newStable, NIGHTLY], [newStable, NIGHTLY, STABLE]), [STABLE.tag_name], /\n  2612\.13120\.12557 is newer, but/],
+      ["only one older than the plxd there", older, findIn([neither, NIGHTLY]), [], /✓ Kept plxd 2612\.13118\.10000-nightly\. The nightly release 2612\.13116\.14406-nightly is older/],
+    ];
+    for (const [what, plxd, release, tags, says] of cases) {
+      const fake = computer(plxd);
+      fake.deps.release = release;
+      const { code, out } = await printed(() => run({}, fake.deps, plxd));
+      assert.equal(code, 0, `${name}, ${what}: ${out}`);
+      assert.deepEqual(fake.tags, tags, `${name}, ${what}`);
+      assert.match(out, says, `${name}, ${what}`);
+      fake.done();
+    }
+  }
+});
+
+test("connect and add stop before sign-in when no release has the computer's build", async () => {
+  const none = releaseOf("v2612.13120.12557-nightly", []);
+  // One from before the relay has it, which can't be used.
+  const all = [none, releaseOf("v2610.10118.11324-nightly")];
+  const app = { path: "/Applications/Parallax (Nightly).app/Contents/Resources/plxd", version: "2612.13120.12557-nightly" };
+  /** @type {[import("../src/detect.mjs").Found | undefined, import("../src/connect.mjs").Deps["release"], RegExp][]} */
+  const cases = [
+    [undefined, findIn([none], all), /✗ No nightly release that works with Parallax Connect has a \w+ \w+ build ready\. Try again later\.$/],
+    // The app's own release, which plx installs rather than an older one.
+    [app, findIn([NIGHTLY]), /✗ plxd 2612\.13120\.12557-nightly is there, but its release has no \w+ \w+ build ready\. .* so nothing was changed\. Try again later\.$/],
+  ];
+  for (const { name, run } of SETUPS)
+    for (const [plxd, release, says] of cases) {
+      const fake = computer(plxd);
+      fake.deps.release = release;
+      fake.deps.releaseOf = async () => none;
+      const { code, out } = await printed(() => run({}, fake.deps, plxd));
+      assert.equal(code, 1, `${name}: ${out}`);
+      assert.match(out, says, name);
+      assert.equal(fake.signIns(), 0, name);
+      assert.deepEqual(fake.tags, [], name);
+      fake.done();
+    }
+});
+
+test("an Intel Mac is told there's no build for it, without reading every release", async () => {
+  const fake = computer();
+  fake.deps.details = async () => ({ os: "macos", arch: "x64", label: "Test", version: "1" });
+  fake.deps.release = (channel, target) =>
+    connect.findRelease(channel, target, { newest: async () => [NIGHTLY, STABLE], all: () => assert.fail("read every release") });
+  const { code, out } = await printed(() => connect.connect({}, fake.deps));
+  assert.equal(code, 1, out);
+  assert.match(out, /✗ Parallax has no build for Intel Macs, only Apple silicon\./);
+  assert.equal(fake.signIns(), 0);
+  fake.done();
+});
+
 test("connect changes nothing, and doesn't sign in, when the plxd there doesn't say its release", async () => {
   const fake = computer({ path: HERE });
   const { code, out } = await printed(() => connect.connect({ channel: "nightly" }, fake.deps));
@@ -264,7 +399,8 @@ test("connect stops before registering when plxd can't open its database", async
 });
 
 test("a stable behind the release list's page is still found, and a failed lookup leaves the default on nightly", async () => {
-  const nightly = { tag_name: "v2611.10423.14450-nightly", prerelease: true, assets: [] };
+  const nightly = releaseOf("v2611.10423.14450-nightly");
+  const linux = { os: /** @type {const} */ ("linux"), arch: /** @type {const} */ ("x64"), label: "box", version: "1" };
   const real = globalThis.fetch;
   const log = console.log;
   console.log = () => {};
@@ -273,13 +409,13 @@ test("a stable behind the release list's page is still found, and a failed looku
       /** @type {string[]} */
       const urls = [];
       globalThis.fetch = async (url) => (urls.push(String(url)), String(url).endsWith("/latest") ? new Response("{}", { status }) : Response.json([nightly]));
-      assert.equal((await connect.findRelease("nightly")).tag_name, nightly.tag_name);
+      assert.equal((await connect.findRelease("nightly", linux)).tag_name, nightly.tag_name);
       assert.equal(urls.length, 1, String(status));
-      assert.equal((await connect.findRelease(undefined)).tag_name, nightly.tag_name);
+      assert.equal((await connect.findRelease(undefined, linux)).tag_name, nightly.tag_name);
       assert.equal(urls.length, 3, String(status));
     }
     globalThis.fetch = async (url) => Response.json(String(url).endsWith("/latest") ? STABLE : [nightly]);
-    assert.equal((await connect.findRelease("stable")).tag_name, STABLE.tag_name);
+    assert.equal((await connect.findRelease("stable", linux)).tag_name, STABLE.tag_name);
   } finally {
     globalThis.fetch = real;
     console.log = log;
@@ -611,9 +747,6 @@ test("status reports the connection check, naming the part that failed and what 
   older.done();
 });
 
-/** A shell command that answers as the details script does on a Linux computer. @param {string} plxd Its plxd's version. */
-const details = (plxd) => `printf 'arch=x86_64\\nname=box\\nplxd=${HERE}|plxd ${plxd}\\n'`;
-
 test("add signs in here, then installs and links over ssh", { skip: process.platform === "win32" }, async () => {
   const fake = fakes();
   const home = mkdtempSync(path.join(tmpdir(), "plx-home-"));
@@ -622,7 +755,7 @@ test("add signs in here, then installs and links over ssh", { skip: process.plat
   mkdirSync(path.join(home, ".parallax-plxd"));
   // ssh runs the remote command here, in the fake home, but the details script, which would find this
   // computer's own plxd. `-O exit` ends nothing.
-  writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\necho "$*" >> "$HOME/ssh.log"\ncase " $* " in *" -O "*) exit 0 ;; esac\nfor last; do :; done\n[ "$last" != "sh -s" ] || { ${details("2611.10101.10000-nightly")}; exit; }\nexec /bin/sh -c "$last"\n`);
+  writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\necho "$*" >> "$HOME/ssh.log"\ncase " $* " in *" -O "*) exit 0 ;; esac\nfor last; do :; done\n[ "$last" != "sh -s" ] || { ${details({ path: HERE, version: "2611.10101.10000-nightly" })}; exit; }\nexec /bin/sh -c "$last"\n`);
   writeFileSync(path.join(home, ".parallax-plxd", "plxd"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)}\n`);
   chmodSync(path.join(bin, "ssh"), 0o755);
   chmodSync(path.join(home, ".parallax-plxd", "plxd"), 0o755);
@@ -650,40 +783,13 @@ test("add signs in here, then installs and links over ssh", { skip: process.plat
   }
 });
 
-test("add stays on the channel of the plxd it finds over ssh", { skip: process.platform === "win32" }, async () => {
-  const fake = computer({ path: HERE, version: "2612.12806.12350-nightly" });
-  const bin = mkdtempSync(path.join(tmpdir(), "plx-bin-"));
-  writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\nfor last; do :; done\ncase $last in uname*) echo 'Linux x86_64' ;; "sh -s") ${details("2612.12806.12350-nightly")} ;; esac\n`);
-  chmodSync(path.join(bin, "ssh"), 0o755);
-  const saved = process.env["PATH"];
-  process.env["PATH"] = `${bin}:${saved}`;
-  try {
-    const { code, out } = await printed(() => connect.add("box.local", {}, fake.deps));
-    assert.equal(code, 0, out);
-    assert.match(out, /plxd 2612\.12806\.12350-nightly is there, so it stays on the nightly channel\./);
-    assert.deepEqual(fake.tags, [NIGHTLY.tag_name]);
-  } finally {
-    process.env["PATH"] = saved;
-    rmSync(bin, { recursive: true, force: true });
-    fake.done();
-  }
-});
-
-test("add with no channel names the chosen release's channel when ssh can't connect", { skip: process.platform === "win32" }, async () => {
+test("add says what to run there, with the channel it was given, when ssh can't connect", { skip: process.platform === "win32" }, async () => {
   const fake = fakes();
-  fake.deps.release = async (channel) => (assert.equal(channel, undefined), { tag_name: "v2611.10101.10000", prerelease: false, assets: [] });
-  const bin = mkdtempSync(path.join(tmpdir(), "plx-bin-"));
-  writeFileSync(path.join(bin, "ssh"), "#!/bin/sh\nexit 255\n");
-  chmodSync(path.join(bin, "ssh"), 0o755);
-  const saved = process.env["PATH"];
-  process.env["PATH"] = `${bin}:${saved}`;
-  try {
-    const { code, out } = await printed(() => connect.add("box.local", {}, fake.deps));
+  for (const [options, command] of /** @type {const} */ ([[{}, "npx plx-cli connect"], [{ channel: "stable" }, "npx plx-cli connect --channel stable"]])) {
+    const { code, out } = await printed(() => withSsh("exit 255", () => connect.add("box.local", options, fake.deps)));
     assert.equal(code, 1, out);
-    assert.match(out, /run npx plx-cli connect --channel stable on it\./);
-  } finally {
-    process.env["PATH"] = saved;
-    rmSync(bin, { recursive: true, force: true });
-    fake.done();
+    assert.ok(out.endsWith(`or run ${command} on it.`), out);
+    assert.equal(fake.signIns(), 0);
   }
+  fake.done();
 });

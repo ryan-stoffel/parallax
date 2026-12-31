@@ -155,7 +155,7 @@ export const realDeps = (noBrowser) => {
     terminal: process.stdin.isTTY === true,
     signIn: (command) => signIn({ command, clerk, browser, open: openBrowser }),
     ...(browser && clerk.deviceClientId && { prove: (hostId) => proveComputer({ clerk, open: openBrowser }, hostId) }),
-    release: (channel) => connect.findRelease(channel),
+    release: (channel, target) => connect.findRelease(channel, target),
     releaseOf: (version) => fetchRelease(`v${version}`),
     details: readDetails,
     install: connect.install,

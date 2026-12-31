@@ -163,7 +163,9 @@ Each failure is on a line that starts with ✗.
 | Can't tell which release … is from, so nothing was changed. … | That `plxd` doesn't run, or was built on that computer. To replace it, add `--allow-older --channel nightly` |
 | GitHub answered … | GitHub refused or failed. Try again later |
 | Parallax has no build for Intel Macs, only Apple silicon. | Use another computer |
-| The newest …, has no … | That release has no build for this system. Try again when there's a newer one, or use the nightly if you asked for the stable release |
+| … is newer, but its … build isn't ready. | Nothing. `plx` carries on with the release before it. Run it again later for the newer one |
+| No … release that works with Parallax Connect has a … build ready. Try again later. | Try again later. Nothing was changed |
+| plxd … is there, but its release has no … build ready. … | The same |
 | The release has no SHA-256 for …, so plx won't install it. | The download can't be checked. Try again when there's a newer release |
 | The install failed on … | Read the lines above it |
 | plxd can't open its database. …, or the project store is unavailable | The installed `plxd` may be older than the one that saved the threads. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |

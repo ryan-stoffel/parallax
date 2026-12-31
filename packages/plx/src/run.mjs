@@ -40,8 +40,9 @@ export const remoteAttach = (os) =>
 /**
  * ssh's arguments to run `command` on `destination`. Host keys are accepted the first time,
  * since the tailnet already authenticated the node (0056). With `controlDir`, the calls share
- * one connection, so a password is asked once. Not BatchMode: the app runs this in a terminal,
- * where ssh can ask for a password.
+ * one connection, so a password is asked once. It stays open between them for 15 minutes, longer
+ * than a sign-in can take, and ssh notices within a minute when the network drops it. Not BatchMode:
+ * the app runs this in a terminal, where ssh can ask for a password.
  * @param {string} destination `[user@]host`
  * @param {{ port?: string, controlDir?: string }} options
  * @param {string[]} command
@@ -49,7 +50,8 @@ export const remoteAttach = (os) =>
 export function sshArgs(destination, options, command) {
   const args = ["-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10"];
   if (options.controlDir) {
-    args.push("-o", "ControlMaster=auto", "-o", `ControlPath=${options.controlDir}/%C`, "-o", "ControlPersist=120");
+    args.push("-o", "ControlMaster=auto", "-o", `ControlPath=${options.controlDir}/%C`);
+    args.push("-o", "ControlPersist=900", "-o", "ServerAliveInterval=15");
   }
   if (options.port) args.push("-p", options.port);
   return [...args, "--", destination, ...command];

@@ -161,7 +161,8 @@ test("ssh shares one connection and accepts a new host key", () => {
     "-o", "ConnectTimeout=10",
     "-o", "ControlMaster=auto",
     "-o", "ControlPath=/tmp/plxc-1/%C",
-    "-o", "ControlPersist=120",
+    "-o", "ControlPersist=900",
+    "-o", "ServerAliveInterval=15",
     "-p", "2222",
     "--", "ryan@100.87.92.42", "uname -sm 2>&1",
   ]);

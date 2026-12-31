@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { compareVersions, fetchReleases, isReleaseVersion, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "../src/releases.mjs";
+import { allReleases, compareVersions, fetchReleases, isReleaseVersion, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "../src/releases.mjs";
 
 /** Each asset's GitHub digest, made up from its name. @param {string} name */
 const digest = (name) => `sha256:${Buffer.from(name).toString("hex").padEnd(64, "0").slice(0, 64)}`;
@@ -77,6 +77,26 @@ test("the release list ends with the latest stable when asked and it's older tha
       });
       assert.deepEqual(await tags(true), ["v2611.10423.14450-nightly"], String(failure));
     }
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("all releases come a page at a time, only as far as they're read", async () => {
+  const pages = [Array.from({ length: 100 }, (_, i) => release(`v2609.1.${200 - i}-nightly`, true, [])), [release("v2609.1.1", false, [])]];
+  /** @type {string[]} */
+  const urls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => Response.json(pages[urls.push(String(url)) - 1]);
+  try {
+    for await (const { prerelease } of allReleases()) if (prerelease) break;
+    assert.deepEqual(urls.splice(0), ["https://api.github.com/repos/ryan-stoffel/parallax/releases?per_page=100&page=1"]);
+    const tags = [];
+    for await (const { tag_name } of allReleases()) tags.push(tag_name);
+    assert.equal(tags.length, 101);
+    assert.equal(tags.at(-1), "v2609.1.1");
+    assert.match(String(urls[1]), /page=2$/);
+    assert.equal(urls.length, 2);
   } finally {
     globalThis.fetch = real;
   }

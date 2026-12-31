@@ -80,7 +80,7 @@ These run `plx connect` and pass the option on. The command from **Add computer*
 
 If the computer has no Node.js 20 or newer, they first download Node.js into `~/.parallax-plxd/node` and check it against the SHA-256 that nodejs.org lists.
 
-The command does this, in order: finds a release, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.
+The command does this, in order: finds the newest release with a build for that computer, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.
 
 > [!WARNING]
 > Installing `plxd` replaces the one that's running, which stops any agent working on that computer.

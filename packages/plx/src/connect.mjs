@@ -8,10 +8,13 @@ import https from "node:https";
 import { attemptLines, PART_NAMES } from "./attempts.mjs";
 import { localOs, sshTarget, step, StepFailed } from "./install.mjs";
 import {
+  allReleases,
   channelOf,
   channelOfVersion,
   compareVersions,
   fetchReleases,
+  hasPlxd,
+  OS_NAMES,
   pickAsset,
   pickDefault,
   pickRelease,
@@ -32,8 +35,8 @@ import { installScript, REMOTE_PORT } from "./scripts.mjs";
 /**
  * What the commands reach outside this process, so tests can fake each.
  * @typedef {object} Deps
- * @property {(channel?: Channel) => Promise<Release>} release Finds the release to install, the
- *   default one without `channel`.
+ * @property {(channel: Channel | undefined, target: Target) => Promise<Release>} release Finds the
+ *   release to install on `target`, from the default channel without `channel`.
  * @property {(version: string) => Promise<Release>} releaseOf Finds the release of a version.
  * @property {boolean} terminal Whether stdin is a terminal. Without one, nobody is there to answer
  *   or to wait, so setup ends at a printed code, and approves no device from input.
@@ -146,9 +149,9 @@ export function connect(options, deps) {
 
 /**
  * `plx connect add <ssh destination>`: the same setup on another computer over ssh, with the
- * sign-in shown here. The only path that uses ssh, and only once. ssh comes after the sign-in so a
- * slow one doesn't outlast its shared connection and ask for the password again. So the release is
- * found first, in case there's none to sign in for, and again when the plxd there needs another.
+ * sign-in shown here. The only path that uses ssh, and only once. ssh comes before the sign-in, since
+ * the release depends on the computer, and there may be none to sign in for. Its shared connection
+ * outlasts a slow sign-in, so a password is asked once.
  * @param {string} destination `[user@]host`, as ssh takes it.
  * @param {Options} options
  * @param {Deps} deps
@@ -157,10 +160,10 @@ export function add(destination, options, deps) {
   const target = options.user ? `${options.user}@${destination}` : destination;
   const runner = sshRunner(target, { port: options.port });
   return exitCode(async () => {
-    const found = await deps.release(options.channel);
+    const instead = `npx plx-cli connect${options.channel ? ` --channel ${options.channel}` : ""}`;
+    const details = await sshTarget(runner, destination, target, instead);
+    const release = await releaseFor(details, options, deps);
     const token = await signInStep(deps, "Signed in to Parallax Connect", "add");
-    const details = await sshTarget(runner, destination, target, `npx plx-cli connect --channel ${channelOf(found)}`);
-    const release = await releaseFor(details, options, deps, found);
     if (release) await deps.install(runner, details, destination, release, channelOf(release));
     await withPlxd(
       deps,
@@ -184,17 +187,17 @@ const isInstalled = (file) => /[\\/]\.parallax-plxd[\\/]plxd(\.exe)?$/.test(file
  * @param {Target} target
  * @param {Options} options
  * @param {Deps} deps
- * @param {Release} [found] The release `options` asks for, if it's known already.
  * @returns {Promise<Release | undefined>}
  */
-async function releaseFor({ plxd }, options, deps, found) {
+async function releaseFor(target, options, deps) {
+  const { plxd } = target;
   if (plxd && !plxd.version && !options.allowOlder)
     throw new Error(
       `Can't tell which release ${plxd.path} is from, so nothing was changed. An older plxd can't open what a newer one saved. To replace it anyway, run again with --allow-older.`,
     );
   const channel = options.channel ?? (plxd?.version ? channelOfVersion(plxd.version) : undefined);
   if (plxd?.version && !options.channel) console.log(`  plxd ${plxd.version} is there, so it stays on the ${channel} channel.`);
-  const release = found && channel === options.channel ? found : await deps.release(channel);
+  const release = await deps.release(channel, target);
   if (!plxd) return release;
   const version = versionOf(release);
   if (plxd.version && compareVersions(version, plxd.version) >= 0) return release;
@@ -203,29 +206,60 @@ async function releaseFor({ plxd }, options, deps, found) {
     console.log(`! Parallax ${version} ${age}. If that one changed the database, threads won't load and your devices can't reach the computer. Nothing is deleted, and a newer plxd opens it again.`);
     return release;
   }
-  console.log(`✓ Kept plxd ${plxd.version}. The newest ${channelOf(release)} release, ${version}, is older, and may not open what it saved. To go back anyway, run again with --allow-older.`);
-  return plxd.version && !isInstalled(plxd.path) ? deps.releaseOf(plxd.version) : undefined;
+  const own = plxd.version && !isInstalled(plxd.path) ? await deps.releaseOf(plxd.version) : undefined;
+  if (own && !hasPlxd(own, target))
+    throw new Error(
+      `plxd ${plxd.version} is there, but its release has no ${build(target)} ready. The ${channelOf(release)} release ${version} is older, and may not open what it saved, so nothing was changed. Try again later.`,
+    );
+  console.log(`✓ Kept plxd ${plxd.version}. The ${channelOf(release)} release ${version} is older, and may not open what it saved. To go back anyway, run again with --allow-older.`);
+  return own;
+}
+
+/** What `target` needs from a release, for people. @param {Target} target */
+const build = ({ os, arch }) => `${OS_NAMES[os]} ${arch} build`;
+
+/**
+ * The newest release of `channel`, or without one of {@link pickDefault}'s, that has `target`'s plxd,
+ * or a failed step that names the fix when there's none or it's older than the relay. Runs before
+ * sign-in, so nobody signs in to a setup that can't finish.
+ * @param {Channel | undefined} channel
+ * @param {Target} target
+ * @param {{ newest: () => Promise<Release[]>, all: () => AsyncIterable<Release> | Iterable<Release> }} [releases]
+ *   GitHub's newest, with its latest stable unless only a nightly will do, and all of them.
+ * @returns {Promise<Release>}
+ */
+export function findRelease(channel, target, releases = { newest: () => fetchReleases(channel !== "nightly"), all: allReleases }) {
+  return step(channel ? `Finding the newest ${channel} release` : "Finding the release to install", async () => {
+    const list = await releases.newest();
+    const newest = channel ? pickRelease(list, channel) : pickDefault(list);
+    if (!supportsRelay(newest.tag_name)) {
+      const fix = channel === "stable" ? "Run again with --channel nightly." : "Try again once a newer nightly is out.";
+      throw new Error(`The newest ${channelOf(newest)} release, ${newest.tag_name}, is too old for Parallax Connect. ${fix}`);
+    }
+    const release = hasPlxd(newest, target) ? newest : await newestWithPlxd(newest, target, list, releases.all);
+    return [`Parallax ${versionOf(release)} works with Parallax Connect`, release];
+  });
 }
 
 /**
- * The newest release of `channel`, or without one {@link pickDefault}'s, or a failed step that
- * names the fix when there's none or it's older than the relay. Runs before sign-in, so nobody
- * signs in to a setup that can't finish.
- * @param {Channel | undefined} channel
- * @param {() => Promise<Release[]>} [releases] The release list. GitHub's, with its latest stable
- *   unless only a nightly will do.
+ * The newest release on `newest`'s channel that has `target`'s plxd, when `newest` doesn't. Looks in
+ * `list` first, then in `all`, since the stable before a new one is often older than those.
+ * @param {Release} newest
+ * @param {Target} target
+ * @param {Release[]} list
+ * @param {() => AsyncIterable<Release> | Iterable<Release>} all
  * @returns {Promise<Release>}
  */
-export function findRelease(channel, releases = () => fetchReleases(channel !== "nightly")) {
-  return step(channel ? `Finding the newest ${channel} release` : "Finding the release to install", async () => {
-    const list = await releases();
-    const release = channel ? pickRelease(list, channel) : pickDefault(list);
-    if (!supportsRelay(release.tag_name)) {
-      const fix = channel === "stable" ? "Run again with --channel nightly." : "Try again once a newer nightly is out.";
-      throw new Error(`The newest ${channelOf(release)} release, ${release.tag_name}, is too old for Parallax Connect. ${fix}`);
+async function newestWithPlxd(newest, target, list, all) {
+  for (const releases of [list, all()]) {
+    for await (const release of releases) {
+      if (release.draft || channelOf(release) !== channelOf(newest) || !hasPlxd(release, target)) continue;
+      if (!supportsRelay(release.tag_name)) break;
+      console.log(`  ${versionOf(newest)} is newer, but its ${build(target)} isn't ready.`);
+      return release;
     }
-    return [`Parallax ${versionOf(release)} works with Parallax Connect`, release];
-  });
+  }
+  throw new Error(`No ${channelOf(newest)} release that works with Parallax Connect has a ${build(target)} ready. Try again later.`);
 }
 
 /**
