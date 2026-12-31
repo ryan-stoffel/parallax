@@ -28,7 +28,7 @@ export function GuestFileCards({ names, files }: { names: string[]; files?: File
               disabled={!files}
               aria-label={t("Open {{name}}", { name })}
               onClick={() => setOpen(files?.[i])}
-              className="block rounded-xl enabled:cursor-zoom-in"
+              className="flex rounded-xl text-left enabled:cursor-zoom-in"
             >
               <FileCard file={files?.[i] ?? name} />
             </button>

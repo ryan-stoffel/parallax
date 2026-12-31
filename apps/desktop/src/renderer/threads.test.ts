@@ -11,6 +11,7 @@ import type {
 } from "../protocol/generated/protocol";
 import {
   addToProject,
+  approvalsOf,
   asksOf,
   emptyThreads,
   holdQuiet,
@@ -121,6 +122,9 @@ test("a scope's events keep a run current, stamp when it changed, and track what
   };
   state = threadsReducer(state, { type: "scope", events: [asked as never] });
   expect(asksOf(state, "r-1")).toBe(1);
+  // A guest's messages that wait count too (0108), but they aren't requests from the agent.
+  const shared = { ...state, guests: { "r-1": ["m-1", "m-2"] } };
+  expect([asksOf(shared, "r-1"), approvalsOf(shared, "r-1")]).toEqual([3, 1]);
   state = threadsReducer(state, { type: "scope", events: [finished as never] });
   expect(state.runs["r-1"]).toMatchObject({
     status: "completed",

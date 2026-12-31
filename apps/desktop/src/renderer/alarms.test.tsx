@@ -5,10 +5,11 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { ConnectionState, ParallaxBridge } from "../preload/bridge";
 import type { RelayHost } from "../protocol/generated/protocol";
-import { useConnectionAlarms, useRelayCapNotices } from "./alarms";
+import { useConnectionAlarms, useGuestAlarms, useRelayCapNotices } from "./alarms";
 import type { Host } from "./hosts";
 import { Notifications } from "./notifications";
 import { RECONNECT_GRACE_MS } from "./reconnectGrace";
+import type { HostThreads } from "./Sidebar";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 HTMLElement.prototype.showPopover = () => {};
@@ -165,4 +166,46 @@ test("a computer's relay cap warns at 80%, says so again past it, and goes when 
   expect(text()).not.toContain("is near its");
   await act(async () => listed([box(0)]));
   expect(text()).not.toContain("daily Parallax Connect limit");
+});
+
+test("a guest's message is news once, by its thread's name, until none of the thread's wait", async () => {
+  Object.assign(window, { parallax: {} });
+  const opened = vi.fn();
+  const threads = [{ id: "t1" }, { id: "t2", archived: true }, { id: "t3" }];
+  const titles = { t1: "Fix the build", t2: "Old", t3: "On screen" };
+  function Guests({ guests }: { guests?: Record<string, string[]> }) {
+    const view = { state: { threads, titles, guests } };
+    useGuestAlarms([{ host: hosts[1], view }] as unknown as HostThreads[], opened, [
+      "lan:studio/t3",
+    ]);
+    return <Notifications />;
+  }
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const show = (guests?: Record<string, string[]>) =>
+    act(async () => root!.render(<Guests guests={guests} />));
+  const said = () => document.body.textContent;
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+  // One already waiting when the computer first answers isn't news.
+  await show();
+  await show({ t1: ["m1"] });
+  expect(said()).not.toContain("A guest suggested a message");
+  // Neither is one on an archived thread, or on the one on screen.
+  await show({ t1: ["m1"], t2: ["m2"], t3: ["m3"] });
+  expect(said()).not.toContain("A guest suggested a message");
+
+  await show({ t1: ["m1", "m4"] });
+  expect(said()).toContain("A guest suggested a message");
+  expect(said()).toContain("Fix the build");
+  await show({ t1: ["m4"] });
+  expect(said()).toContain("A guest suggested a message");
+  await show({});
+  expect(said()).not.toContain("A guest suggested a message");
+
+  await show({ t1: ["m5"] });
+  const open = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Open thread",
+  );
+  await act(async () => open!.click());
+  expect(opened).toHaveBeenCalledWith("lan:studio", "t1");
 });

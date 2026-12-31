@@ -684,12 +684,13 @@ function SuggestBox({
             rows={1}
             value={text}
             disabled={disabled}
+            readOnly={busy}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void submit(e);
             }}
             // Safari zooms the page into a smaller box on a phone.
-            className="max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-body outline-none placeholder:text-muted-foreground pointer-coarse:text-[16px]"
+            className="field-sizing-content max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-body outline-none placeholder:text-muted-foreground pointer-coarse:text-[16px]"
           />
           {limits && FileCard && (
             <>

@@ -3,6 +3,7 @@
 // No platform code, for the test.
 import { t as translate } from "i18next";
 
+import { asksOf } from "../../desktop/src/renderer/threads";
 import { phaseOf, type Phase } from "./alerts";
 import type { Computer } from "./fleet";
 import { accountId } from "./setup";
@@ -37,9 +38,8 @@ export function threadStatus(computers: Computer[], now = Date.now()): ThreadSta
     const { state } = m.view;
     for (const t of state.threads) {
       if (t.archived) continue;
-      const asks = state.approvals[t.id]?.items.filter((i) => i.kind === "approval" && !i.resolved).length ?? 0;
       const run = state.runs[t.id];
-      const phase = phaseOf(run, asks, t.id in state.waiting);
+      const phase = phaseOf(run, asksOf(state, t.id), t.id in state.waiting);
       if (phase === "idle") continue;
       const live = phase === "needsYou" || phase === "working";
       const at = Date.parse(live ? (t.lastPromptAt ?? t.createdAt) : (run?.updatedAt ?? t.createdAt));

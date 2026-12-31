@@ -14,7 +14,7 @@ const drawn = new Map<string, Promise<Preview | undefined>>();
 
 const imageTypes = new Set(["PNG", "JPG", "JPEG", "GIF", "WEBP"]);
 const textTypes = new Set(
-  "MD TXT CSV TSV JSON YAML YML TOML XML HTML CSS JS JSX TS TSX PY RS GO RB JAVA KT SWIFT C H CPP SH SQL TEX".split(
+  "MD TXT LOG CSV TSV JSON YAML YML TOML XML HTML CSS JS JSX TS TSX PY RS GO RB JAVA KT SWIFT C H CPP SH SQL TEX".split(
     " ",
   ),
 );

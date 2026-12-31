@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { ParallaxBridge } from "../preload/bridge";
 import type { GuestLink } from "../protocol/generated/protocol";
-import { useGuestLink } from "./guestLinks";
+import { readGuestLinks, useGuestLink, useToldGuestLinks } from "./guestLinks";
 import { GuestSuggestions } from "./GuestSuggestions";
 import { ShareWithGuest } from "./ShareWithGuest";
 
@@ -25,6 +25,8 @@ const link: GuestLink = {
 // What plxd lists, whether its `hostedClient` is on, and what the bridge was asked.
 let links: GuestLink[] = [];
 let hostedClient = true;
+/** Answers `guest/readFile`. */
+let readFile = async (_params: { offset?: number }): Promise<object> => ({});
 /** Holds `guest/list`'s answers back while set, and lets them go when called. */
 let release: (() => void) | undefined;
 const request = vi.fn(async (_host: string, method: string, params: { suggestion?: string }) => {
@@ -34,6 +36,7 @@ const request = vi.fn(async (_host: string, method: string, params: { suggestion
       const before = release!;
       release = () => (before(), resolve());
     });
+  if (method === "guest/readFile") return readFile(params as { offset?: number });
   if (method === "guest/revoke") links = [];
   if (method === "guest/send" || method === "guest/dismiss")
     links = links.map((each) => ({
@@ -81,7 +84,7 @@ const click = async (element: Element) => {
 };
 const lists = () => request.mock.calls.filter(([, method]) => method === "guest/list").length;
 
-test("sharing says what a guest sees, makes a link with suggestions off, copies it once, and stops", async () => {
+test("sharing says what a guest sees, makes a link with suggestions on, copies it once, and stops", async () => {
   // Each test uses its own host, since a host's links are kept between renders.
   await render(<ShareWithGuest hostId="share" runId={thread} onClose={() => {}} />);
   const said = () => document.querySelector("dialog")!.textContent;
@@ -90,12 +93,12 @@ test("sharing says what a guest sees, makes a link with suggestions off, copies 
   );
   const suggest = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   expect(suggest.closest("label")?.textContent).toBe("Guest can suggest messages");
-  expect(suggest.checked).toBe(false);
+  expect(suggest.checked).toBe(true);
   // Cancel has the focus, not Create link.
   expect(document.activeElement).toBe(button("Cancel"));
 
   await click(button("Create link"));
-  expect(shareWithGuest).toHaveBeenCalledWith("share", thread, false);
+  expect(shareWithGuest).toHaveBeenCalledWith("share", thread, true);
   expect(said()).toContain("Expires");
   expect(said()).toContain("OpenedNot yet");
   expect(said()).toContain("Copy the link now.");
@@ -109,6 +112,13 @@ test("sharing says what a guest sees, makes a link with suggestions off, copies 
   await click(button("Stop sharing"));
   expect(request).toHaveBeenCalledWith("share", "guest/revoke", { link: link.id });
   expect(button("Create link")).toBeDefined();
+});
+
+test("with the choice turned off, the link only reads", async () => {
+  await render(<ShareWithGuest hostId="reads" runId={thread} onClose={() => {}} />);
+  await click(document.querySelector('input[type="checkbox"]')!);
+  await click(button("Create link"));
+  expect(shareWithGuest).toHaveBeenCalledWith("reads", thread, false);
 });
 
 test("nothing is offered until plxd lists the links, and a live link keeps the focus off Stop sharing", async () => {
@@ -193,6 +203,72 @@ test("a thread's links are still read on the timer after it renders again", asyn
   root = undefined;
   await vi.advanceTimersByTimeAsync(60_000);
   expect(lists()).toBe(4);
+});
+
+test("a plxd that says when its links change is read once, with no timer", async () => {
+  vi.useFakeTimers();
+  function Thread() {
+    useToldGuestLinks("told", true);
+    return <p>{useGuestLink("told", thread, true)?.id ?? "none"}</p>;
+  }
+  await render(<Thread />);
+  const before = lists();
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(lists()).toBe(before);
+  // `useThreads` reads them again on `guest.changed`.
+  links = [link];
+  await act(async () => readGuestLinks("told"));
+  expect(document.body.textContent).toBe(link.id);
+});
+
+test("a message with files can be sent only once they were read, and says how many were seen", async () => {
+  const waiting = {
+    ...link,
+    canSuggest: true,
+    suggestions: [
+      {
+        id: "t3",
+        text: "The log",
+        at: "2026-11-23T01:00:00Z",
+        files: [{ name: "a.log", size: 4 }],
+      },
+    ],
+  };
+  links = [waiting];
+  let answer = (_answer: object) => {};
+  readFile = () => new Promise((resolve) => (answer = resolve));
+  await render(<GuestSuggestions hostId="files" link={waiting} />);
+  const send = () => document.querySelector<HTMLButtonElement>('button[aria-label^="Send"]')!;
+  const card = () => document.querySelector<HTMLButtonElement>('button[aria-label="Open a.log"]')!;
+  expect([send().disabled, card().disabled]).toEqual([true, true]);
+
+  // A read that failed says so, and Send waits for one that works.
+  await act(async () => answer({ error: { message: "gone" } }));
+  expect(document.querySelector('[role="alert"]')!.textContent).toContain(
+    "Couldn't load its files.",
+  );
+  expect(send().disabled).toBe(true);
+  await click(button("Try again"));
+  // plxd answers in pieces.
+  await act(async () => answer({ result: { data: btoa("<b"), size: 4 } }));
+  expect(request).toHaveBeenLastCalledWith("files", "guest/readFile", {
+    link: link.id,
+    suggestion: "t3",
+    file: 0,
+    offset: 2,
+  });
+  await act(async () => answer({ result: { data: btoa("r>"), size: 4 } }));
+  await act(async () => {});
+  expect([send().disabled, card().disabled]).toEqual([false, false]);
+  // Its text shows as text.
+  expect(card().textContent).toContain("<br>");
+
+  await click(send());
+  expect(request).toHaveBeenLastCalledWith("files", "guest/send", {
+    link: link.id,
+    suggestion: "t3",
+    files: 1,
+  });
 });
 
 test("a guest's messages show whole, and Send or Dismiss answers each", async () => {

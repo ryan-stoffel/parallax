@@ -1,6 +1,6 @@
 // Files in a transcript as cards, as the desktop's FileCards and FileCard show them: one an agent
-// presented or linked, read from its thread's folder with `agent/file`, or one a message sent,
-// read back with `host/readUpload`. A card shows the file's type, name, and size, and a PDF its
+// presented or linked, read from its thread's folder with `agent/file`, one a message sent, read
+// back with `host/readUpload`, or one a guest's waiting message holds (0108). A card shows the file's type, name, and size, and a PDF its
 // pages. Tapping one downloads it to the app's cache, in slices as the desktop reads them, and
 // opens it in Quick Look, whose share button saves or sends it.
 import * as Haptics from "expo-haptics";
@@ -30,13 +30,15 @@ import { Icon, T, useColors } from "./ui";
 
 /**
  * Where a file is: `path` in run `runId`'s folder on `hostId`, or with no `runId`, the path
- * `host/upload` saved a sent file at.
+ * `host/upload` saved a sent file at. With `guest`, file number `file` of a message that waits on a
+ * guest link, and `path` only tells it from the others.
  */
 interface FileSource {
   hostId: string;
   runId?: string;
   path: string;
   name: string;
+  guest?: { link: string; suggestion: string; file: number; size: number };
 }
 
 /** The most bytes asked in one slice, as the desktop's `pieceBytes`: it arrives within the heartbeat's 10 s. */
@@ -47,7 +49,13 @@ async function sliceOf(
   source: FileSource,
   at?: { offset: number; length: number },
 ): Promise<{ data: string; size: number }> {
-  const { hostId, runId, path } = source;
+  const { hostId, runId, path, guest } = source;
+  if (guest) {
+    const { link, suggestion, file } = guest;
+    const answer = await window.parallax.request(hostId, "guest/readFile", { link, suggestion, file, offset: at?.offset });
+    if ("error" in answer) throw new Error(answer.error.message);
+    return answer.result;
+  }
   if (!runId) {
     const answer = await window.parallax.request(hostId, "host/readUpload", { path, ...at });
     if ("error" in answer) throw new Error(answer.error.message);
@@ -63,6 +71,7 @@ async function sliceOf(
 
 /** `source`'s size in bytes, asked without its content. */
 async function sizeOf(source: FileSource): Promise<number> {
+  if (source.guest) return source.guest.size;
   if (!source.runId) return (await sliceOf(source, { offset: 0, length: 1 })).size;
   const answer = await window.parallax.request(source.hostId, "agent/file", {
     runId: source.runId,
@@ -106,7 +115,7 @@ function download(source: FileSource, onProgress?: (share: number) => void): Pro
   saved = (async () => {
     const file = new File(Paths.cache, "files", folderOf(key), source.name.replace(/[/\\]/g, "_"));
     file.create({ intermediates: true, overwrite: true });
-    const chunk = await chunkOf(source.hostId);
+    const chunk = source.guest ? pieceBytes : await chunkOf(source.hostId);
     if (!chunk) {
       file.write((await sliceOf(source)).data, { encoding: "base64" });
       return file.uri;
@@ -122,6 +131,14 @@ function download(source: FileSource, onProgress?: (share: number) => void): Pro
   // A host that's away now may answer later.
   saved.catch(() => downloads.delete(key));
   return saved;
+}
+
+/** Takes `source`'s download off the phone, if it has one. */
+function forget(source: FileSource): void {
+  const key = keyOf(source);
+  const saved = downloads.get(key);
+  downloads.delete(key);
+  saved?.then((uri) => new File(uri).delete()).catch(() => {});
 }
 
 /** Downloads `source` and opens it in Quick Look, or says why it couldn't. */
@@ -263,6 +280,8 @@ export function FileCard({ source }: { source: FileSource }) {
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       live = false;
+      // The guest's file was never the owner's to keep.
+      if (source.guest) forget(source);
     };
   }, [keyOf(source)]);
   const type = /\.([^./]+)$/.exec(source.name)?.[1]?.toUpperCase() ?? t("File");

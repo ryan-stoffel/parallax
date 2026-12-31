@@ -27,6 +27,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { newGuestMessages } from "../../desktop/src/renderer/guestLinks";
 import { AccountProvider, SignIn, useAccount } from "./Account";
 import { AccountHosts } from "./accountHosts";
 import { AccountScreen } from "./AccountScreen";
@@ -167,16 +168,17 @@ const taps = holdTap(
 );
 
 /**
- * Posts `alert` for a thread, unless its switch is off or it's out of sight now, such as on a
- * computer that dropped during the hold, whose thread may have gone on since: plxd's push covers it.
+ * Posts `alert` for a thread, saying `text` if it's given, unless its switch is off or it's out of
+ * sight now, such as on a computer that dropped during the hold, whose thread may have gone on
+ * since: plxd's push covers it.
  */
-async function tell(computers: Computer[], hostId: string, runId: string, alert: Alert) {
+async function tell(computers: Computer[], hostId: string, runId: string, alert: Alert, text?: string) {
   const m = computers.find((c) => c.machine.id === hostId);
   if (!m || !current(m) || !getPrefs().notify[alert]) return;
   const { state } = m.view;
   if (!state.threads.some((t) => t.id === runId && !t.archived)) return;
   const title = state.titles[runId] ?? t("A thread");
-  notify(alert, hostId, runId, title, alert === "needsYou" ? undefined : await lastReply(hostId, runId));
+  notify(alert, hostId, runId, title, alert === "needsYou" ? text : await lastReply(hostId, runId));
 }
 
 /**
@@ -192,6 +194,19 @@ function Alerts() {
   const [alerts] = useState(() =>
     holdAlerts((hostId, runId, alert) => void tell(latest.current, hostId, runId, alert)),
   );
+
+  // By computer: the guests' messages (0108) already told about, once plxd has listed them.
+  const [guests] = useState(() => new Map<string, ReadonlySet<string>>());
+  useEffect(() => {
+    for (const m of computers) {
+      const { state } = m.view;
+      if (!current(m) || !state.guests) continue;
+      const { seen, threads } = newGuestMessages(guests.get(m.machine.id), state.guests);
+      guests.set(m.machine.id, seen);
+      for (const runId of threads)
+        void tell(latest.current, m.machine.id, runId, "needsYou", t("A guest suggested a message"));
+    }
+  }, [computers, guests]);
 
   for (const m of computers) {
     if (!current(m)) continue;

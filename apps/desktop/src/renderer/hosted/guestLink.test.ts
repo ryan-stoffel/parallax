@@ -147,6 +147,15 @@ test("sign-in sends the host key and a proof with no token, and words plxd's ref
   expect(decoded).toMatchObject({ htm: "POST", htu: `https://${HOST}.relay/api/auth/guest` });
   expect(decoded.ath).toBeUndefined();
 
+  // What files a message may have, from a plxd that takes them, on a link that takes messages.
+  const canAttach = { files: 4, bytes: 10, types: ["png"] };
+  const takes = async (canSuggest: boolean) => {
+    const said = { threadId: "th", expiresAt: "2026-12-01T00:00:00Z", canSuggest, canAttach };
+    return (await signIn(answering(200, said), key, HOST, hostKey)).canAttach;
+  };
+  expect(await takes(true)).toEqual(canAttach);
+  expect(await takes(false)).toBeUndefined();
+
   const refused = (status: number) => problem(signIn(answering(status, {}), key, HOST, hostKey));
   expect(await refused(403)).toEqual({ kind: "elsewhere" });
   expect(await refused(401)).toEqual({ kind: "ended" });

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import type { ParallaxBridge } from "../../preload/bridge";
+import type { GuestSuggestion } from "../../protocol/generated/protocol";
 // Loaded before the tests, so the page's own import of it is quick.
 import "../AgentChat";
 import "../markdownTest";
@@ -132,11 +133,105 @@ test("the page deletes an expired link's key and one that only ended keeps it", 
   }
 });
 
+/** A plxd that takes messages with files. `calls` is what it was asked, and `answer` changes them. */
+function taker() {
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  let messages: GuestSuggestion[] = [];
+  let version = 0;
+  let waiting: (() => void) | undefined;
+  const socket = {
+    onmessage: null as ((event: { data: string }) => void) | null,
+    onclose: null,
+    send(text: string) {
+      const { id, method, params } = JSON.parse(text);
+      calls.push({ method, params });
+      const reply = (result: object) =>
+        queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ id, result }) }));
+      const thread = { id: THREAD, title: "Shared", status: "completed", createdAt: TIME };
+      if (method === "guest/subscribe")
+        reply({ subscription: "s", snapshot: { seq: 0, thread, entries: [], more: false } });
+      if (method === "guest/attach") reply({ draft: "d1" });
+      if (method === "guest/suggest") {
+        const files = params.draft && [{ name: "shot.png", size: 3 }];
+        const suggestion = { id: "m1", text: params.text, at: TIME, ...(files && { files }) };
+        answer([suggestion]);
+        reply({ suggestion });
+      }
+      // Answered when they change, or at once for a version that isn't the newest.
+      if (method === "guest/suggestions") {
+        waiting = () => reply({ version, suggestions: messages });
+        if (params.after !== version) waiting();
+      }
+    },
+    close() {},
+  };
+  function answer(next: GuestSuggestion[]) {
+    messages = next;
+    version++;
+    waiting?.();
+  }
+  const connector: GuestConnector = {
+    signIn: async () => ({
+      threadId: THREAD,
+      expiresAt: "2099-01-01T00:00:00Z",
+      canSuggest: true,
+      canAttach: { files: 2, bytes: 1024 * 1024, types: ["png", "txt"] },
+    }),
+    socket: async () => socket as unknown as WebSocket,
+    forget: async () => {},
+  };
+  return { calls, answer, connector };
+}
+
+test("a guest attaches files, and sees their message wait and then what the owner did", async () => {
+  window.parallax = guestBridge();
+  const { calls, answer, connector } = taker();
+  const page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+  await act(async () => root!.render(<GuestPage link connector={connector} />));
+  await act(async () => page.querySelector("button")!.click());
+  // Reading a file takes a few timers.
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+  await settle();
+
+  const pick = async (...files: File[]) => {
+    const input = page.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: files, configurable: true });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  const alert = () => page.querySelector("form [role=alert]")?.textContent;
+  // What plxd would refuse isn't sent to it.
+  await pick(new File(["<script>"], "page.html"));
+  expect(alert()).toBe("page.html can't be attached. Attach images, PDFs, or plain text files.");
+  await pick(new File([new Uint8Array(1024 * 1024 + 1)], "big.png"));
+  expect(alert()).toBe("A message's files can be at most 1 MB together.");
+  await pick(new File(["1"], "1.txt"), new File(["2"], "2.txt"), new File(["3"], "3.txt"));
+  expect(alert()).toBe("A message takes at most 2 files.");
+  await pick(new File([new Uint8Array(3)], "shot.png"));
+  expect(alert()).toBeUndefined();
+  expect(calls.some((call) => call.method === "guest/attach")).toBe(false);
+
+  await act(async () => page.querySelector<HTMLButtonElement>("button[type=submit]")!.click());
+  await settle();
+  expect(calls.find((call) => call.method === "guest/suggest")!.params).toEqual({
+    threadId: THREAD,
+    text: "",
+    draft: "d1",
+  });
+  const mine = () => page.querySelector('[aria-label="Your messages"]')?.textContent;
+  expect(mine()).toBe("shot.pngPNGWaiting for the owner");
+  expect(page.querySelector("fieldset")).toBeNull();
+
+  answer([{ id: "m1", text: "", at: TIME, state: "dismissed" }]);
+  await settle();
+  expect(mine()).toBe("The owner dismissed it");
+});
+
 test("the page says it's opening the thread until the transcript's code is there", async () => {
   let arrive = (_chat: object) => {};
   const page = await openWith(() => new Promise<object>((resolve) => (arrive = resolve)));
   expect(page.textContent).toBe("Opening the thread…");
-  await act(async () => arrive({ TranscriptView: () => "the transcript" }));
+  await act(async () => arrive({ TranscriptView: () => "the transcript", FileCard: undefined }));
   expect(page.textContent).toContain("the transcript");
 });
 
@@ -161,7 +256,7 @@ test("Try again shows a transcript that threw again, without a reload", async ()
     if (broken) throw new Error("broken");
     return "the transcript";
   };
-  const page = await openWith(() => ({ TranscriptView }));
+  const page = await openWith(() => ({ TranscriptView, FileCard: undefined }));
   broken = false;
   act(() => page.querySelector<HTMLElement>("[role=alert] button")!.click());
   expect(page.textContent).toContain("the transcript");

@@ -33,6 +33,7 @@ import type {
   AgentBackgroundTask,
   AgentTodoItem,
   GuestLink,
+  GuestSuggestion,
   OrchestrationCommand,
   QueuedMessage,
 } from "../../desktop/src/protocol/generated/protocol";
@@ -61,6 +62,7 @@ import { presentWaiting } from "../../desktop/src/renderer/waiting";
 import { showAlert, showPrompt } from "./dialogStore";
 import { DiffView } from "./Diff";
 import { editRows } from "./diffLogic";
+import { FileCard } from "./FileCard";
 import { QuestionCard } from "./QuestionCard";
 import { font } from "./theme";
 import { Button, Dot, Icon, KindIcon, T, useColors, WorkingMark } from "./ui";
@@ -481,15 +483,19 @@ function QueueList({
 }
 
 /**
- * The messages the thread's guest suggested (0108), each whole, so it's read before Send makes it
- * the user's own turn. Dismiss drops it.
+ * The messages the thread's guest suggested (0108), each whole with its files, so it's read before
+ * Send makes it the user's own turn. Dismiss drops it.
  */
 function GuestList({ hostId, link, connected }: { hostId: string; link: GuestLink; connected: boolean }) {
   const [busy, setBusy] = useState(false);
   const off = busy || !connected;
-  async function answer(method: "guest/send" | "guest/dismiss", suggestion: string) {
+  async function answer(method: "guest/send" | "guest/dismiss", { id, files }: GuestSuggestion) {
     setBusy(true);
-    const done = await window.parallax.request(hostId, method, { link: link.id, suggestion });
+    const done = await window.parallax.request(hostId, method, {
+      link: link.id,
+      suggestion: id,
+      ...(files && { files: files.length }),
+    });
     setBusy(false);
     if ("error" in done) showAlert(t("Couldn't answer the guest's message"), done.error.message);
     else setGuestLinks(hostId, done.result);
@@ -498,9 +504,17 @@ function GuestList({ hostId, link, connected }: { hostId: string; link: GuestLin
     <>
       {(link.suggestions ?? []).map((s) => (
         <View key={s.id} style={[styles.line, { alignItems: "flex-start" }]}>
-          <T style={{ ...text, flex: 1 }}>{s.text}</T>
-          <Action icon={ArrowUp} label={t("Send")} disabled={off} onPress={() => void answer("guest/send", s.id)} />
-          <Action icon={X} label={t("Dismiss")} disabled={off} onPress={() => void answer("guest/dismiss", s.id)} />
+          <View style={{ flex: 1, gap: 8 }}>
+            {!!s.text && <T style={text}>{s.text}</T>}
+            {s.files?.map(({ name, size }, file) => (
+              <FileCard
+                key={file}
+                source={{ hostId, path: `${s.id}/${file}`, name, guest: { link: link.id, suggestion: s.id, file, size } }}
+              />
+            ))}
+          </View>
+          <Action icon={ArrowUp} label={t("Send")} disabled={off} onPress={() => void answer("guest/send", s)} />
+          <Action icon={X} label={t("Dismiss")} disabled={off} onPress={() => void answer("guest/dismiss", s)} />
         </View>
       ))}
     </>
