@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import type { Env } from "./index";
 import { logError, logEvent } from "./log";
-import { revokeTurn, turnCredential, type TurnCredential, turnReady, turnUsage } from "./turn";
+import { revokeTurn, timeLimit, turnCredential, type TurnCredential, turnReady, turnUsage } from "./turn";
 
 const GB = 1e9;
 const MINUTE = 60_000;
@@ -50,6 +50,11 @@ export const REUSE = 8 * MINUTE;
 /** How much of the places a day has to take at once for the relay's owner to get an email. */
 const NEARLY_FULL = 3 / 4;
 
+/** How often a day's email is tried, since one that arrived can still answer with an error, and how
+ *  long each try may take. Cloudflare documents no limit of its own. */
+const EMAIL_TRIES = 3;
+const EMAIL_LIMIT = 30_000;
+
 /** A day's first refusals are saved one by one, up to this many. Then only each one that many further
  *  is, so that a route that is always full costs nothing noticeable. The next check saves the rest. */
 const SAVED_REFUSALS = 100;
@@ -79,6 +84,9 @@ type Held = {
 /** What one UTC day saw (PLX-2052): the `most` places taken at once, and how many requests for a
  *  credential were `refused` for lack of a place. Nothing in it says whose. */
 type Count = { most: number; refused: number };
+
+/** The last UTC day with an email to send, and how many tries it has `left`: 0 once one was sent. */
+type Notice = { day: string; left: number };
 
 const reusable = (held: Held): held is Held & { password: string } =>
   held.password !== undefined && held.ends - Date.now() >= REUSE;
@@ -113,6 +121,9 @@ export class TurnMeter extends DurableObject<Env> {
 
   /** Each UTC day of the last [`DAYS`], as counted so far. */
   private counts = this.ctx.storage.kv.get<Record<string, Count>>("counts") ?? {};
+
+  /** Whether an email is on its way, so that no two are. */
+  private mailing = false;
 
   /**
    * A credential for the session on `stream` of `account`'s host `host`, whose other open streams are
@@ -219,7 +230,8 @@ export class TurnMeter extends DurableObject<Env> {
     });
     // Not JSON as the other lines are, since a person reads it, in `wrangler tail`.
     console.log(`turn_usage by day\n${this.table()}`);
-    if (reading) await this.notice(room, this.used(reading));
+    // Not awaited: only one alarm runs at a time, and an email that hangs would hold up the next.
+    if (reading) this.ctx.waitUntil(this.notice(room, this.used(reading)));
   }
 
   /** Counts the places taken now, and `more` requests that were refused for lack of one. */
@@ -250,15 +262,22 @@ export class TurnMeter extends DurableObject<Env> {
   private async notice(room: number, used: number) {
     const today = day(Date.now());
     const most = this.counts[today]?.most;
-    if (!this.env.TURN_NOTICES || !most || most < room * NEARLY_FULL) return;
-    if (this.ctx.storage.kv.get("noticed") === today) return;
-    // First, since the next check can come before this one's email is sent.
-    this.ctx.storage.kv.put("noticed", today);
+    if (!this.env.TURN_NOTICES || this.mailing || !most || most < room * NEARLY_FULL) return;
+    const last = this.ctx.storage.kv.get<Notice>("notice");
+    const left = last?.day === today ? last.left : EMAIL_TRIES;
+    if (!left) return;
+    // Before the try, so that a restart gives the day no more of them.
+    this.ctx.storage.kv.put("notice", { day: today, left: left - 1 } satisfies Notice);
+    this.mailing = true;
+    using limit = timeLimit(EMAIL_LIMIT);
     try {
-      await this.env.TURN_NOTICES.send({
+      const late = new Promise<never>((_, reject) =>
+        limit.signal.addEventListener("abort", () => reject(limit.signal.reason)),
+      );
+      const sent = this.env.TURN_NOTICES.send({
         from: "relay@parallax.codes",
         to: "support@parallax.codes",
-        subject: `Parallax Relay: the fast route had ${most} places taken, of ${room}`,
+        subject: `Parallax Relay${this.env.REQUIRE_ALLOWED_USERS ? " (staging)" : ""}: the fast route had ${most} places taken, of ${room}`,
         text: [
           `Today ${most} of the fast route's places were taken at once. It has ${room} now. The last ${DAYS} days used ${(used / GB).toFixed(0)} GB of ${this.monthly() / GB}.`,
           "Sessions that find no place stay on the relay as before, with no error.",
@@ -267,10 +286,12 @@ export class TurnMeter extends DurableObject<Env> {
           "This comes at most once a day.",
         ].join("\n\n"),
       });
+      await Promise.race([sent, late]);
+      this.ctx.storage.kv.put("notice", { day: today, left: 0 } satisfies Notice);
     } catch (error) {
-      // The next check tries again.
-      this.ctx.storage.kv.delete("noticed");
       logError("turn_notice", {}, error);
+    } finally {
+      this.mailing = false;
     }
   }
 

@@ -26,7 +26,7 @@ export const turnReady = (env: Env) =>
  * goes once the caller is done, since a pending one, as `AbortSignal.timeout` leaves, keeps the meter
  * loaded, and Cloudflare bills for that (PLX-2041).
  */
-function timeLimit(ms: number) {
+export function timeLimit(ms: number) {
   const call = new AbortController();
   const timer = setTimeout(() => call.abort(new DOMException("no answer in time", "TimeoutError")), ms);
   return { signal: call.signal, [Symbol.dispose]: () => clearTimeout(timer) };

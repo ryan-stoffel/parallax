@@ -702,33 +702,34 @@ describe("how full the route was", () => {
 
   describe("reaches the relay's owner by email", () => {
     type Email = { from: string; to: string; subject: string; text: string };
-    /** A meter that sends to `sent`, or fails while `mail.down`. */
-    const mailing = () => {
-      const mail = { sent: [] as Email[], down: false };
+    /** A meter with room for `places`, and what it tried to send. Each try ends as `answer` does. */
+    const mailing = (places = 60, vars: Record<string, string> = {}) => {
+      world.making = 0;
+      world.used = [{ hour: "2099-01-05T00:00:00Z", into: MONTHLY_GB * GB - places * UNCOUNTED }];
+      const mail = { tries: [] as Email[], answer: async () => {} };
       const send = async (email: Email) => {
-        if (mail.down) throw new Error("no email today");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        mail.sent.push(email);
+        mail.tries.push(email);
+        await mail.answer();
         return { messageId: "1" };
       };
-      return { mail, meter: fresh({ TURN_NOTICES: { send } }) };
+      return { mail, meter: fresh({ TURN_NOTICES: { send }, ...vars }) };
     };
     const take = async (meter: ReturnType<typeof fresh>, places: number) => {
-      world.making = 0;
       for (let n = 0; n < places; n++) expect(await meter.issue(`account ${crypto.randomUUID()}`)).toEqual(given);
     };
+    const fails = () => Promise.reject(new Error("no email today"));
+    const never = () => new Promise<void>(() => {});
 
     it("once a day, from 45 of 60 places", async () => {
       const { mail, meter } = mailing();
       await meter.check();
       await take(meter, 44);
       await meter.check();
-      expect(mail.sent).toEqual([]);
+      expect(mail.tries).toEqual([]);
       await take(meter, 1);
-      // Two that overlap, as when Cloudflare is slow.
-      await Promise.all([meter.check(), meter.check()]);
-      expect(mail.sent).toHaveLength(1);
-      const [{ to, subject, text }] = mail.sent as [Email];
+      await meter.check();
+      expect(mail.tries).toHaveLength(1);
+      const [{ to, subject, text }] = mail.tries as [Email];
       expect(to).toBe("support@parallax.codes");
       expect(subject).toBe("Parallax Relay: the fast route had 45 places taken, of 60");
       expect(text).toContain("The last 31 days used 0 GB of 900.");
@@ -740,33 +741,40 @@ describe("how full the route was", () => {
       await meter.unload();
       await take(meter, 5);
       await meter.check();
-      expect(mail.sent).toHaveLength(1);
+      expect(mail.tries).toHaveLength(1);
       // The next day counts from what is taken then.
       at("2099-01-06T12:00:00Z");
       await meter.check();
-      expect(mail.sent).toHaveLength(1);
+      expect(mail.tries).toHaveLength(1);
       await take(meter, 45);
       await meter.check();
-      expect(mail.sent).toHaveLength(2);
+      expect(mail.tries).toHaveLength(2);
     });
 
     it("sooner when the month leaves fewer places, and not when none was taken", async () => {
-      const { mail, meter } = mailing();
-      world.used = [{ hour: "2099-01-05T11:00:00Z", into: MONTHLY_GB * GB - 4 * UNCOUNTED }];
+      const { mail, meter } = mailing(4);
       await meter.check();
       await take(meter, 2);
       await meter.check();
-      expect(mail.sent).toEqual([]);
+      expect(mail.tries).toEqual([]);
       await take(meter, 1);
       await meter.check();
-      expect(mail.sent).toHaveLength(1);
+      expect(mail.tries).toHaveLength(1);
       // The month is used up, and nobody has a place.
       at("2099-01-06T12:00:00Z");
       world.used.push({ hour: "2099-01-05T12:00:00Z", into: 4 * UNCOUNTED });
       await meter.check();
       expect(await meter.issue("a")).toEqual({ error: "monthly_limit" });
       await meter.check();
-      expect(mail.sent).toHaveLength(1);
+      expect(mail.tries).toHaveLength(1);
+    });
+
+    it("that says so when it's staging's", async () => {
+      const { mail, meter } = mailing(1, { REQUIRE_ALLOWED_USERS: "1" });
+      await meter.check();
+      await take(meter, 1);
+      await meter.check();
+      expect(mail.tries[0]!.subject).toBe("Parallax Relay (staging): the fast route had 1 places taken, of 1");
     });
 
     it("through production's binding, which allows only that address", async () => {
@@ -775,25 +783,96 @@ describe("how full the route was", () => {
       await meter.check();
       await take(meter, 1);
       await meter.check();
-      expect(await meter.stored()).toContain('["noticed","2099-01-05"]');
+      await expect.poll(meter.stored).toContain('"notice",{"day":"2099-01-05","left":0}');
       expect(errors).not.toHaveBeenCalled();
     });
 
-    it("at the next check when it couldn't be sent, and the route carries on", async () => {
-      const { mail, meter } = mailing();
+    it("at most three tries a day when it fails, also across a restart", async () => {
+      const { mail, meter } = mailing(2);
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-      world.used = [{ hour: "2099-01-05T11:00:00Z", into: MONTHLY_GB * GB - 2 * UNCOUNTED }];
-      mail.down = true;
-      await meter.check();
+      mail.answer = fails;
+      const checks = async (times: number) => {
+        for (let n = 0; n < times; n++, now += MINUTE) await meter.check();
+      };
+      await checks(1);
       await take(meter, 2);
-      await meter.check();
+      await checks(2);
+      expect(mail.tries).toHaveLength(2);
+      await meter.unload();
+      await checks(5);
+      expect(mail.tries).toHaveLength(3);
       expect(String(errors.mock.calls)).toContain('"where":"turn_notice"');
       expect(await meter.live()).toHaveLength(2);
-      mail.down = false;
-      now += MINUTE;
+      // The next day has its own three, and stops at the first that works.
+      at("2099-01-06T12:00:00Z");
+      await checks(1);
+      await take(meter, 2);
+      await checks(1);
+      mail.answer = async () => {};
+      await checks(5);
+      expect(mail.tries).toHaveLength(5);
+    });
+
+    it.each([["fails", fails], ["is sent", async () => {}]])("once for a new day when the last day's %s after midnight", async (_, ending) => {
+      const { mail, meter } = mailing(2);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      at("2099-01-05T23:58:00Z");
+      await meter.check();
+      await take(meter, 2);
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      mail.answer = () => answered.then(ending);
+      await meter.check();
+      // None goes out while that one is on its way.
+      for (const time of ["2099-01-05T23:59:00Z", "2099-01-06T00:00:10Z"]) {
+        at(time);
+        await meter.check();
+      }
+      expect(mail.tries).toHaveLength(1);
+      mail.answer = async () => {};
+      answer();
+      await expect.poll(async () => (await meter.check(), mail.tries)).toHaveLength(2);
+      for (let n = 0; n < 3; n++, now += MINUTE) await meter.check();
+      expect(mail.tries).toHaveLength(2);
+    });
+
+    it("without holding up the meter's alarm when it gets no answer", async () => {
+      const { mail, meter } = mailing(2);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mail.answer = never;
+      await meter.check();
+      await take(meter, 2);
+      // No schedule runs. The first alarm sends the email, and the next can't read Cloudflare's count.
+      now = (await meter.due())!;
+      await meter.alarm();
+      expect(mail.tries).toHaveLength(1);
+      expect(await meter.stored()).toContain('"notice",{"day":"2099-01-05","left":2}');
+      expect(world.revoked).toEqual([]);
+      world.status.usage = 500;
+      now = (await meter.due())!;
+      await meter.alarm();
+      expect(world.revoked).toEqual(["user-1", "user-2"]);
+    });
+
+    it("again once a try got no answer for 30 s, which then no longer keeps the meter loaded", async () => {
+      const { mail, meter } = mailing(1);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      mail.answer = never;
+      await meter.check();
+      await take(meter, 1);
+      // The 30 s take 0.3 here.
+      const real = setTimeout;
+      vi.stubGlobal("setTimeout", (run: () => void, ms: number) => real(run, ms === 30_000 ? 300 : ms));
       await meter.check();
       await meter.check();
-      expect(mail.sent).toHaveLength(1);
+      expect(mail.tries).toHaveLength(1);
+      await expect.poll(() => String(errors.mock.calls)).toContain("no answer in time");
+      const asked = performance.now();
+      await meter.unload();
+      expect(performance.now() - asked).toBeLessThan(1_000);
+      mail.answer = async () => {};
+      await meter.check();
+      expect(mail.tries).toHaveLength(2);
     });
   });
 });

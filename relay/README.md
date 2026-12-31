@@ -159,7 +159,7 @@ Under it is a table of the last 31 days, the newest first. The meter keeps it, s
 - `refused` is how often a session asked for a place and there was none. The same session asks again, 8 times in its first hour, so fewer sessions than that were refused. When the relay is deployed, up to 99 of a day's refusals can be lost once it has over 100.
 - `GB` is what was used that day, both directions together.
 
-**The relay also emails `support@parallax.codes`, which reaches Ryan, before the route is regularly full.** It sends the same table on a day whose `most places` reaches three quarters of the places, 45 of 60, and at most once a day. Nothing breaks when the route is full. More places take a higher `TURN_MONTHLY_GB`. When the email can't be sent, a line with `"where":"turn_notice"` says why, and the relay tries again every minute.
+**The relay also emails `support@parallax.codes`, which reaches Ryan, before the route is regularly full.** It sends the same table on a day whose `most places` reaches three quarters of the places, 45 of 60, and at most once a day. Nothing breaks when the route is full. More places take a higher `TURN_MONTHLY_GB`. Past 1,000 that can cost money, and the 100 between the default and there are 0118's margin. When the email can't be sent, a line with `"where":"turn_notice"` says why. The relay tries three times a day at most, a minute or more apart, since an email that arrived can still answer with an error. Staging's says "(staging)" in its subject.
 
 #### Set up
 
@@ -197,7 +197,7 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    curl -s -o /dev/null -w '%{http_code}\n' https://relay.parallax.codes/v1/hosts
    ```
 
-   The last line should print `401`. Later deploys keep the secrets.
+   The last line should print `401`. Later deploys keep the secrets. If Cloudflare refuses the deploy because of its email binding, remove the first `[[send_email]]` block from `wrangler.toml` and deploy without it. The route works the same, and the relay sends no email.
 7. Run the `wrangler tail` command under [Limits](#limits). Within a minute it should show `"route":"open"`. After the first deploy with a schedule, Cloudflare can take 15 minutes to start it, and until then nobody gets the route. **From then on every account has it, so do the first [check on real use](#checks-on-real-use) now.**
 8. In the Cloudflare dashboard, open Manage Account > Billing > Billable Usage, select Create budget alert, and set it to $1, or a little over what the account's usage costs in a normal month. It only sends an email, and it doesn't depend on this code.
 9. Check that the relay's [email](#limits) can reach you. This sends one from the same address, and needs `wrangler login`:
@@ -206,7 +206,8 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    corepack pnpm exec wrangler email sending send --from relay@parallax.codes --to support@parallax.codes --subject "Parallax Relay test" --text "The relay can email you."
    ```
 
-   If it says that the domain can't send, open Compute > Email Service > Email Sending in the Cloudflare dashboard, and see that `parallax.codes` is listed there.
+   - If it says that the domain can't send, open Compute > Email Service > Email Sending in the Cloudflare dashboard. When `parallax.codes` isn't listed there, select Onboard Domain and choose it.
+   - If it says that the login isn't allowed to, run `unset CLOUDFLARE_API_TOKEN`, since the deploy token can't send, then `corepack pnpm exec wrangler login` again.
 
 #### Turn it off
 
@@ -254,7 +255,7 @@ How soon a revoked credential stops was measured on 2026-12-31: 20 to 286 s in 2
 
 #### On staging
 
-On staging the same four secrets go in with `wrangler secret put <name> --env staging`, before the deploy. Delete them there once the test is done. Staging counts the whole Cloudflare account's use, production's included, and limits only its own sessions. It sends the same email as production when its own places are nearly full. `scripts/e2e.mjs` needs none: with `PLXD_TEST_TURN` set it plays Cloudflare's API itself.
+On staging the same four secrets go in with `wrangler secret put <name> --env staging`, before the deploy. Delete them there once the test is done. Staging counts the whole Cloudflare account's use, production's included, and limits only its own sessions. It sends the same email as production, marked as staging's, when its own places are nearly full. `scripts/e2e.mjs` needs none: with `PLXD_TEST_TURN` set it plays Cloudflare's API itself.
 
 ### Deleted accounts
 
