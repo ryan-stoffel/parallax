@@ -10343,7 +10343,7 @@ export type GuestAttachParams = {
 	 */
 	offset: number,
 	/**
-	 * The piece, in standard base64 with padding: at most 1 MiB of file.
+	 * The piece, in standard base64 with padding: at most 256 KiB of file.
 	 */
 	data: string,
 };
@@ -10606,7 +10606,7 @@ export type GuestReadFileParams = {
  */
 export type GuestReadFileResult = {
 	/**
-	 * At most 1 MiB of the file from `offset`, in standard base64 with padding. Empty past the
+	 * At most 256 KiB of the file from `offset`, in standard base64 with padding. Empty past the
 	 * end.
 	 */
 	data: string,

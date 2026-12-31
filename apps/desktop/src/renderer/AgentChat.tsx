@@ -100,6 +100,8 @@ import { filePath, fileReference, unloadedImages } from "./markdownLinks";
 import { HtmlRender, pageUrl } from "./HtmlRender";
 import { imageCaps, imageUrl, loadImage } from "./images";
 import { FileCard } from "./FileCard";
+/** For the guest page's message box, which loads this module anyway (hosted/GuestPage.tsx). */
+export { FileCard };
 import { Lightbox } from "./Lightbox";
 import { fromBase64 } from "./ooxml";
 import { encodedImage, isImagePath, splitFiles, withFiles, withoutImages } from "./attachments";

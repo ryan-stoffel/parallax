@@ -167,7 +167,7 @@ pub struct GuestAttachParams {
     /// Where the piece starts, in bytes: 0 starts the draft's next file, and anything else
     /// continues its last one, from exactly where that ends.
     pub offset: u64,
-    /// The piece, in standard base64 with padding: at most 1 MiB of file.
+    /// The piece, in standard base64 with padding: at most 256 KiB of file.
     pub data: String,
 }
 
@@ -429,7 +429,7 @@ pub struct GuestReadFileParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GuestReadFileResult {
-    /// At most 1 MiB of the file from `offset`, in standard base64 with padding. Empty past the
+    /// At most 256 KiB of the file from `offset`, in standard base64 with padding. Empty past the
     /// end.
     pub data: String,
     /// The whole file's size in bytes.

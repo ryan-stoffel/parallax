@@ -21,7 +21,7 @@ const when = (at: string) =>
  * one browser for 24 hours. It says what a guest sees before anything is made. Until plxd has said
  * whether the thread has a live link, and whether its `hostedClient` is on, it offers nothing: a
  * new link ends a live one, and none can be made with the switch off, which it says. With no live
- * link it offers "can suggest messages", off, and Create link. With one, it shows when it expires
+ * link it offers "can suggest messages", on, and Create link. With one, it shows when it expires
  * and whether and when it was opened, Copy link, and Stop sharing. Done or Cancel has the focus,
  * so Enter never ends a link.
  *
@@ -45,7 +45,7 @@ export function ShareWithGuest({
   const link = links.find((each) => each.threadId === runId);
   // The computer's `hostedClient`, once it answers.
   const [hosted, setHosted] = useState<boolean>();
-  const [canSuggest, setCanSuggest] = useState(false);
+  const [canSuggest, setCanSuggest] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // The link made here whose secret main still holds, and whether it was just copied.
@@ -149,7 +149,7 @@ export function ShareWithGuest({
               {t("Guest can suggest messages")}
             </Checkbox>
             <p className="mt-1 pl-6 text-meta text-muted-foreground">
-              {t("A suggested message waits in the thread until you send or dismiss it.")}
+              {t("Each message and its files wait in the thread until you send or dismiss them.")}
             </p>
           </div>
         ) : (

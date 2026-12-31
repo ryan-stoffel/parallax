@@ -153,7 +153,7 @@ export function FileCard({
           aria-label={t("Remove {{name}}", { name })}
           title={name}
           onClick={onRemove}
-          className="absolute top-1 right-1 grid size-5 place-items-center rounded-full border border-border bg-surface text-muted-foreground opacity-0 shadow-sm group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 disabled:hidden"
+          className="absolute top-1 right-1 grid size-5 place-items-center rounded-full border border-border bg-surface text-muted-foreground opacity-0 shadow-sm group-hover:opacity-100 pointer-coarse:opacity-100 hover:text-foreground focus-visible:opacity-100 disabled:hidden"
         >
           <X className="size-3" />
         </button>

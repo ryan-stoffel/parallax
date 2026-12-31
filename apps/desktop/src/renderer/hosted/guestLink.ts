@@ -149,11 +149,23 @@ export async function askTicket(
   };
 }
 
+/** The files a guest's message takes: how many, their bytes together, and their extensions. */
+export interface GuestFileLimits {
+  files: number;
+  bytes: number;
+  types: string[];
+}
+
 /** What plxd's guest sign-in answers: the link's thread, its expiry, and whether it takes messages. */
 export interface GuestSignIn {
   threadId: string;
   expiresAt: string;
   canSuggest: boolean;
+  /**
+   * What a message's files may be. Absent on a link that takes no messages, and from a plxd too old
+   * for files, which also says nothing of what became of a message.
+   */
+  canAttach?: GuestFileLimits;
 }
 
 /** One `POST` to plxd, with `headers` and a JSON `body`, on a stream of the guest's own. */
@@ -179,9 +191,14 @@ export async function signIn(
     { DPoP: await proof(key, "POST", hostUrl(hostId, path)) },
     { hostKey: base64url(hostKey) },
   );
-  const { threadId, expiresAt, canSuggest } = answer.json;
+  const { threadId, expiresAt, canSuggest, canAttach } = answer.json;
   if (answer.status === 200 && typeof threadId === "string" && typeof expiresAt === "string")
-    return { threadId, expiresAt, canSuggest: canSuggest === true };
+    return {
+      threadId,
+      expiresAt,
+      canSuggest: canSuggest === true,
+      ...(canSuggest === true && !!canAttach && { canAttach: canAttach as GuestFileLimits }),
+    };
   if (answer.status === 403) throw new GuestRefused({ kind: "elsewhere" });
   if (answer.status === 401) throw new GuestRefused({ kind: "ended" });
   throw new GuestRefused({ kind: "failed" });

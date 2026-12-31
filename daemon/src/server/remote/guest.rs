@@ -48,7 +48,6 @@ use tracing::{info, warn};
 use super::{Request, host_key, hosted_on, lock, refused};
 use crate::agents::{convert, store_error};
 use crate::event_log::{Entry, run_of};
-use crate::methods::host::CHUNK_BYTES;
 use crate::server::Daemon;
 use crate::{images, remote};
 
@@ -61,9 +60,13 @@ const MAX_LINKS: usize = 20;
 /// The most requests one link's guest makes a minute, across its connections.
 pub(crate) const MAX_READS: usize = 10;
 
-/// The most pieces of files it sends a minute, with its waits for what became of its messages: two
-/// messages with the most files plxd takes.
-const MAX_PIECES: usize = 30;
+/// The most bytes in one piece of a file, from the guest or to its owner: as the app reads any file
+/// (`pieceBytes`), it arrives within a heartbeat's 10 s on a slow connection.
+const PIECE_BYTES: u64 = 256 * 1024;
+
+/// The most pieces of files it sends a minute, with its waits for what became of its messages: one
+/// message with the most bytes plxd takes, and half of another.
+const MAX_PIECES: usize = 60;
 
 /// The window [`MAX_READS`] and [`MAX_PIECES`] count in.
 const READ_WINDOW: Duration = Duration::from_mins(1);
@@ -405,8 +408,8 @@ impl Link {
         piece: &[u8],
         elsewhere: usize,
     ) -> Result<TurnId, ErrorObject> {
-        if piece.len() as u64 > CHUNK_BYTES {
-            return Err(refusal("A piece of a file is at most 1 MiB."));
+        if piece.len() as u64 > PIECE_BYTES {
+            return Err(refusal("A piece of a file is at most 256 KiB."));
         }
         let Some(name) = files::safe_name(name) else {
             return Err(refusal("Attach images, PDFs, or plain text files."));
@@ -522,7 +525,7 @@ impl Link {
         Ok(suggestion)
     }
 
-    /// At most [`CHUNK_BYTES`] from `offset` of file `file` of the waiting message `id`.
+    /// At most [`PIECE_BYTES`] from `offset` of file `file` of the waiting message `id`.
     pub(crate) fn read_file(
         &self,
         id: TurnId,
@@ -536,7 +539,7 @@ impl Link {
         let size = bytes.len() as u64;
         // Both fit: neither is past the file's length, and it's in memory.
         let from = usize::try_from(offset.min(size)).unwrap_or(bytes.len());
-        let to = usize::try_from(offset.saturating_add(CHUNK_BYTES).min(size));
+        let to = usize::try_from(offset.saturating_add(PIECE_BYTES).min(size));
         Ok(GuestReadFileResult {
             data: images::encode(&bytes[from..to.unwrap_or(bytes.len())]),
             size,
@@ -1351,7 +1354,7 @@ mod tests {
     fn suggest_with(link: &Arc<Link>, name: &str, bytes: &[u8]) -> Result<TurnId, ErrorObject> {
         let mut draft = None;
         let mut offset = 0;
-        for piece in bytes.chunks(1024 * 1024) {
+        for piece in bytes.chunks(256 * 1024) {
             draft = Some(link.attach(draft, name, offset, piece, 0)?);
             offset += piece.len() as u64;
         }
@@ -1392,7 +1395,7 @@ mod tests {
     #[tokio::test]
     async fn a_guests_files_are_bounded_in_count_size_and_type() {
         let link = suggesting();
-        let piece = vec![b'a'; 1024 * 1024];
+        let piece = vec![b'a'; 256 * 1024];
         assert!(why(link.attach(None, "a.html", 0, b"<p>", 0)).contains("plain text"));
         assert!(
             link.attach(None, "a.txt", 0, &[&piece[..], b"x"].concat(), 0)

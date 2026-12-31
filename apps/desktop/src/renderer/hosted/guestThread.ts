@@ -10,6 +10,7 @@ import type {
   ParallaxNotifications,
   ParallaxRequests,
 } from "../../protocol/generated/protocol";
+import { dataUrlOf } from "../images";
 
 /**
  * `entries` as thread `threadId`'s log events, one per entry. A status entry is the thread
@@ -57,7 +58,13 @@ export function latestStatus(entries: readonly GuestEntry[]): AgentStatus | unde
 }
 
 /** The methods a guest's connection may call (plxd's `allows_guest`). */
-type GuestMethod = "guest/subscribe" | "guest/history" | "guest/suggest" | "events/unsubscribe";
+type GuestMethod =
+  | "guest/subscribe"
+  | "guest/history"
+  | "guest/attach"
+  | "guest/suggest"
+  | "guest/suggestions"
+  | "events/unsubscribe";
 
 /** plxd's refusal of a call: its message, and its `kind` when it's a Parallax error. */
 export class GuestRpcError extends Error {
@@ -130,4 +137,38 @@ export class GuestRpc {
   close(): void {
     this.#socket.close();
   }
+}
+
+/** The most bytes of a file in one message, as plxd's `PIECE_BYTES` (server/remote/guest.rs). */
+const PIECE_BYTES = 256 * 1024;
+
+/**
+ * Sends `files` to plxd as one draft, a piece at a time, and resolves to it for `guest/suggest`.
+ * `onSent` hears the share of file `index` sent after each piece.
+ */
+export async function sendDraft(
+  rpc: Pick<GuestRpc, "call">,
+  threadId: string,
+  files: readonly File[],
+  onSent: (index: number, share: number) => void,
+): Promise<string | undefined> {
+  let draft: string | undefined;
+  for (const [index, file] of files.entries()) {
+    let offset = 0;
+    do {
+      const piece = file.slice(offset, offset + PIECE_BYTES);
+      const url = await dataUrlOf(piece);
+      const answer = await rpc.call("guest/attach", {
+        threadId,
+        ...(draft && { draft }),
+        name: file.name,
+        offset,
+        data: url.slice(url.indexOf(",") + 1),
+      });
+      draft = answer.draft;
+      offset += piece.size;
+      onSent(index, file.size ? offset / file.size : 1);
+    } while (offset < file.size);
+  }
+  return draft;
 }

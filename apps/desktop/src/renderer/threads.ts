@@ -29,6 +29,12 @@ import type {
   ParallaxEvent,
 } from "../protocol/generated/protocol";
 import { describeError } from "./errors";
+import {
+  guestMessagesOf,
+  readGuestLinks,
+  useToldGuestLinks,
+  type GuestMessages,
+} from "./guestLinks";
 import type { Host } from "./hosts";
 import type { Catalog, RunOptions } from "./models";
 import { slugify } from "./naming";
@@ -81,6 +87,11 @@ export interface ThreadsState {
    * `updatedAt`, a change after it stops, such as a linked pull request, doesn't move it.
    */
   stoppedAt: Readonly<Record<string, string>>;
+  /**
+   * By thread id: the messages its guest suggested that wait on Send or Dismiss (0108). Undefined
+   * until its plxd says, and always on one without `guestMessages`.
+   */
+  guests?: GuestMessages;
 }
 
 /**
@@ -185,8 +196,12 @@ export const emptyThreads: ThreadsState = {
 };
 
 /** How many permission requests run `runId` waits on. */
-export const asksOf = (state: ThreadsState, runId: string) =>
+export const approvalsOf = (state: ThreadsState, runId: string) =>
   state.approvals[runId]?.items.length ?? 0;
+
+/** How much run `runId` waits on the user for: permission requests, and its guest's messages. */
+export const asksOf = (state: ThreadsState, runId: string) =>
+  approvalsOf(state, runId) + (state.guests?.[runId]?.length ?? 0);
 
 /** What run `runId`'s agent waits on (PLX-777): a watched pull request, else work that wakes it. */
 export const waitingOf = (state: ThreadsState, runId: string) => {
@@ -901,7 +916,7 @@ export type OrchestratorOptions = Pick<
  * requests (PLX-196, 0031); with `threadLineage`, titles kept in this app move to plxd once
  * (0041); with `threadNaming`, plxd names new threads and their branches (0058). The view carries
  * them all for the sidebar and top bar. An orchestrator's new Needs you inbox item (0043) goes to
- * `onNeedsYou`.
+ * `onNeedsYou`. With `guestMessages`, the state names the messages guests suggested (0108).
  */
 export function useThreads(
   hostId: string,
@@ -919,7 +934,13 @@ export function useThreads(
   const lineage = has("threadLineage");
   const naming = has("threadNaming");
   const titleInstructions = has("threadTitleInstructions");
-  const [state, dispatch] = useReducer(threadsReducer, emptyThreads);
+  const [listed, dispatch] = useReducer(threadsReducer, emptyThreads);
+  const links = useToldGuestLinks(hostId, connected ? has("guestMessages") : undefined);
+  const state = useMemo(() => {
+    const guests = guestMessagesOf(links);
+    // Until its list loads a host's state is `emptyThreads` itself, which callers compare with.
+    return guests && listed !== emptyThreads ? { ...listed, guests } : listed;
+  }, [listed, links]);
   const [error, setError] = useState<string>();
   const [outdated, setOutdated] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -986,6 +1007,7 @@ export function useThreads(
       quiet.pass(logged.event);
       dispatch({ type: "scope", events: [logged] });
       const { event } = logged;
+      if (event.kind === "guest.changed") void readGuestLinks(hostId);
       if (event.kind === "inbox.added" && event.item.kind === "needsYou" && logged.project)
         needsYou.current(logged.project, event.item);
     });

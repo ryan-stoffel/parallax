@@ -5,12 +5,13 @@ import type { AccountMove, ConnectNotice, ConnectionState, Profile } from "../pr
 import type { AgentRun, InboxItem, RelayHost, Thread } from "../protocol/generated/protocol";
 import { attentionOf, type Attention } from "./attention";
 import { onConnectionShown, useShownConnections } from "./ConnectionStatus";
+import { newGuestMessages } from "./guestLinks";
 import type { Host } from "./hosts";
 import { locale } from "./locale";
 import { dismiss, notify, update, type Notice } from "./notifications";
 import { relayCapNotice } from "./relayCap";
 import type { HostThreads } from "./Sidebar";
-import { asksOf, waitingOf } from "./threads";
+import { approvalsOf, asksOf, waitingOf } from "./threads";
 import { clockOptions } from "./prefs";
 
 // The app's notifications about things that happen away from the screen the user is on (PLX-507).
@@ -182,7 +183,8 @@ export function useThreadAlarms(
         const mark = markOf(
           thread,
           run,
-          asksOf(view.state, thread.id),
+          // Not a guest's messages: `useGuestAlarms` says those, and answering one ends no turn.
+          approvalsOf(view.state, thread.id),
           waitingOf(view.state, thread.id),
         );
         const before = marks.current.get(key);
@@ -202,6 +204,56 @@ export function useThreadAlarms(
           system: true,
         });
       }
+    }
+  }, [hosts]);
+}
+
+/**
+ * A notification when a thread's guest suggests a message (PLX-1626), with Open thread, until none
+ * of the thread's wait. It names the thread and never says what the guest wrote. Skipped as
+ * `useThreadAlarms` skips: for a thread on screen in a focused window, and a snoozed or archived
+ * one, as `useSnoozeAlarms` covers the snoozed.
+ */
+export function useGuestAlarms(
+  hosts: HostThreads[],
+  onOpen: (hostId: string, threadId: string) => void,
+  openKeys: readonly string[],
+) {
+  // Each computer's messages already told of, once it answered.
+  const seen = useRef(new Map<string, ReadonlySet<string>>());
+  const told = useRef(new Set<string>());
+  const latest = useRef({ onOpen, openKeys });
+  useEffect(() => {
+    latest.current = { onOpen, openKeys };
+  });
+
+  useEffect(() => {
+    for (const { host, view } of hosts) {
+      const { guests, threads, titles } = view.state;
+      if (!guests) continue;
+      const news = newGuestMessages(seen.current.get(host.id), guests);
+      seen.current.set(host.id, news.seen);
+      for (const id of news.threads) {
+        const thread = threads.find((each) => each.id === id);
+        if (!thread || thread.archived) continue;
+        if (thread.snoozedUntil && Date.parse(thread.snoozedUntil) > Date.now()) continue;
+        const name = `${host.id}/${id}`;
+        if (latest.current.openKeys.includes(name) && document.hasFocus()) continue;
+        told.current.add(name);
+        notify({
+          key: `guest/${name}`,
+          tone: "attention",
+          title: t("A guest suggested a message"),
+          body: titles[id] ?? t("Thread"),
+          action: { label: t("Open thread"), run: () => latest.current.onOpen(host.id, id) },
+          system: true,
+        });
+      }
+      for (const name of told.current)
+        if (name.startsWith(`${host.id}/`) && !guests[name.slice(host.id.length + 1)]) {
+          told.current.delete(name);
+          dismiss(`guest/${name}`);
+        }
     }
   }, [hosts]);
 }

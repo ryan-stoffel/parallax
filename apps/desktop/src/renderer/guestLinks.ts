@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { msg } from "../i18n";
 import type { GuestLink, GuestListResult } from "../protocol/generated/protocol";
@@ -21,11 +21,12 @@ export const HOSTED_READ_ONLY = msg(
   "{{paired}}. It reads threads and can't change anything. For full access, revoke it, then sign in from that browser again and allow it with full control.",
 );
 
-// Each computer's live guest links (0108), as `guest/list` answers them: no secret is in one. plxd
-// doesn't say when a guest opens a link or suggests a message (PLX-1626), so while something on
-// screen reads a computer's links they're read again on a timer, often while one is live.
+// Each computer's live guest links (0108), as `guest/list` answers them: no secret is in one. A
+// plxd with `guestMessages` sends `guest.changed` when a guest opens a link or suggests a message
+// (PLX-1626), and `useThreads` reads them again then. An older one says nothing, so while something
+// on screen reads its links they're read again on a timer, often while one is live.
 
-/** How often a computer with a live link is asked again, and one with none. */
+/** How often an older plxd with a live link is asked again, and one with none. */
 const LIVE_MS = 5_000;
 const IDLE_MS = 30_000;
 
@@ -41,14 +42,21 @@ interface Store {
   /** Replaced, never changed, so a watcher can compare it. */
   shown: GuestLinks;
   watchers: Set<() => void>;
+  /** How many things on screen keep the links current: the timer runs while there's one. */
+  readers: number;
   timer?: ReturnType<typeof setTimeout>;
+  /** Its plxd says when its links change, so they aren't read on a timer. */
+  told?: boolean;
+  /** How many reads were asked for, so an answer a newer read overtook isn't kept. */
+  reads: number;
 }
 
 const stores = new Map<string, Store>();
 
 function storeOf(hostId: string): Store {
   let store = stores.get(hostId);
-  if (!store) stores.set(hostId, (store = { shown: unread, watchers: new Set() }));
+  if (!store)
+    stores.set(hostId, (store = { shown: unread, watchers: new Set(), readers: 0, reads: 0 }));
   return store;
 }
 
@@ -63,32 +71,94 @@ export function setGuestLinks(hostId: string, { links }: GuestListResult): void 
 /** `hostId`'s links as last read, without asking. */
 export const guestLinksOf = (hostId: string): GuestLinks => storeOf(hostId).shown;
 
-/** Reads `hostId`'s links now, and again later while anything watches them. */
+/**
+ * Reads `hostId`'s links now, and again later while anything on screen needs them current, unless
+ * its plxd says when they change and this read worked.
+ */
 export async function readGuestLinks(hostId: string): Promise<void> {
   const store = storeOf(hostId);
+  const read = ++store.reads;
   clearTimeout(store.timer);
   const answer = await window.parallax.request(hostId, "guest/list", {});
+  if (read !== store.reads) return;
   if ("result" in answer) setGuestLinks(hostId, answer.result);
-  clearTimeout(store.timer);
-  if (store.watchers.size)
+  if (store.readers && !(store.told && "result" in answer))
     store.timer = setTimeout(
       () => void readGuestLinks(hostId),
       store.shown.links.length ? LIVE_MS : IDLE_MS,
     );
 }
 
-/** Watches `hostId`'s links: the first watcher starts the reads, and the last one out ends them. */
+/** Calls `watcher` when `hostId`'s links change. */
 function watch(hostId: string, watcher: () => void): () => void {
+  const { watchers } = storeOf(hostId);
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+}
+
+/** `watch`, keeping the links current: the first one starts the reads, and the last ends them. */
+function watchRead(hostId: string, watcher: () => void): () => void {
   const store = storeOf(hostId);
-  store.watchers.add(watcher);
-  if (store.watchers.size === 1) void readGuestLinks(hostId);
+  const stop = watch(hostId, watcher);
+  if (++store.readers === 1) void readGuestLinks(hostId);
   return () => {
-    store.watchers.delete(watcher);
-    if (!store.watchers.size) clearTimeout(store.timer);
+    stop();
+    if (!--store.readers) clearTimeout(store.timer);
   };
 }
 
 const unwatched = () => () => {};
+
+/**
+ * `hostId`'s links as last read, even while it's away, if its plxd says when they change (`told`,
+ * from `guestMessages`, or undefined while it isn't connected). They're read on each connection,
+ * and the caller, `useThreads`, reads them again on `guest.changed`.
+ */
+export function useToldGuestLinks(hostId: string, told: boolean | undefined): GuestLinks {
+  useEffect(() => {
+    if (told === undefined) return;
+    storeOf(hostId).told = told;
+    if (told) void readGuestLinks(hostId);
+  }, [hostId, told]);
+  return useSyncExternalStore(
+    useCallback((watcher: () => void) => watch(hostId, watcher), [hostId]),
+    () => {
+      const store = storeOf(hostId);
+      return store.told ? store.shown : unread;
+    },
+  );
+}
+
+/** By thread id: the messages a guest suggested that wait on the owner. Undefined until read. */
+export type GuestMessages = Readonly<Record<string, readonly string[]>>;
+
+/** The messages waiting in `links`. */
+export const guestMessagesOf = ({ links, read }: GuestLinks): GuestMessages | undefined =>
+  read
+    ? Object.fromEntries(
+        links.flatMap((link) =>
+          link.suggestions?.length
+            ? [[link.threadId, link.suggestions.map((s) => s.id)] as const]
+            : [],
+        ),
+      )
+    : undefined;
+
+/**
+ * The threads with a guest's message in `messages` that `seen` doesn't hold yet, and `seen` with
+ * them in it, for a notification of each. A computer's first answer is never news: `seen` is
+ * undefined until then.
+ */
+export function newGuestMessages(
+  seen: ReadonlySet<string> | undefined,
+  messages: GuestMessages,
+): { seen: ReadonlySet<string>; threads: string[] } {
+  const ids = new Set(Object.values(messages).flat());
+  const threads = seen
+    ? Object.keys(messages).filter((thread) => messages[thread]!.some((id) => !seen.has(id)))
+    : [];
+  return { seen: ids, threads };
+}
 
 /**
  * `hostId`'s live guest links, kept current while mounted, and whether they've been read. Not read
@@ -97,7 +167,7 @@ const unwatched = () => () => {};
 export function useGuestLinks(hostId: string, enabled: boolean): GuestLinks {
   // Stable between renders: a new one each render would unsubscribe, which ends the reads.
   const subscribe = useCallback(
-    (watcher: () => void) => (enabled ? watch(hostId, watcher) : unwatched()),
+    (watcher: () => void) => (enabled ? watchRead(hostId, watcher) : unwatched()),
     [hostId, enabled],
   );
   const shown = useSyncExternalStore(subscribe, () => storeOf(hostId).shown);

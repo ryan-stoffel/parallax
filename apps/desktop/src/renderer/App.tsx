@@ -117,6 +117,7 @@ import {
   useNeedsYouAlarm,
   useSnoozeAlarms,
   useThreadAlarms,
+  useGuestAlarms,
 } from "./alarms";
 import {
   ProjectIcon,
@@ -132,6 +133,7 @@ import type { OtherComputer, ThreadLinks } from "./threadContext";
 import { currentAppearance, setAppearance, uiSizes, useAppearanceEffects } from "./appearance";
 import { folderOf, runInDrawer, TerminalDrawer, TerminalPool, useDeleted } from "./ThreadTerminal";
 import {
+  approvalsOf,
   asksOf,
   groupOf,
   groupThreads,
@@ -776,7 +778,7 @@ export function App() {
           .filter((id) => {
             const t = threads.state.threads.find((t) => t.id === id);
             const attention =
-              t && attentionOf(t, threads.state.runs[id], asksOf(threads.state, id));
+              t && attentionOf(t, threads.state.runs[id], approvalsOf(threads.state, id));
             return attention === "done" || attention === "failed";
           })
           .join(" ")
@@ -831,7 +833,9 @@ export function App() {
   };
 
   useSnoozeAlarms(listed, openHostThread);
-  useThreadAlarms(listed, openHostThread, settings ? [] : panes.map((id) => `${host.id}/${id}`));
+  const onScreen = settings ? [] : panes.map((id) => `${host.id}/${id}`);
+  useThreadAlarms(listed, openHostThread, onScreen);
+  useGuestAlarms(listed, openHostThread, onScreen);
   useConnectionAlarms(hosts);
   useForgetRemoved(hosts);
   useOutdatedAlarms(listed);
