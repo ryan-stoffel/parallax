@@ -146,7 +146,7 @@ Files Git ignores, such as `.env`, stay behind, and the window lists the new fil
 
 The apps warn at 80% of the daily traffic limit. LAN and Tailscale traffic doesn't count toward it, and neither does what goes over a [direct connection or the fast route](README.md#direct-connections-over-the-internet).
 
-The fast route is on for a few accounts so far. It also has a monthly limit for all accounts together. Past any of its limits, connections use the relay instead, with no error, and the fast route comes back by itself once there's room.
+All accounts together also share a monthly limit on the fast route, and a number of connections at a time. Past any of its limits, connections use the relay instead, with no error, and the fast route comes back by itself once there's room.
 
 ## Read-only devices
 

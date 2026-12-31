@@ -175,10 +175,5 @@ export async function sharedJwks(
  */
 export function allowedUser(env: Env, user: string): boolean {
   if (!env.REQUIRE_ALLOWED_USERS) return true;
-  return listed(env.ALLOWED_USERS, user);
-}
-
-/** Whether `ids`, Clerk user ids separated by commas, has the account `user` (from [`verifySession`]). */
-export function listed(ids: string | undefined, user: string): boolean {
-  return list(ids).includes(user.slice(user.lastIndexOf("|") + 1));
+  return list(env.ALLOWED_USERS).includes(user.slice(user.lastIndexOf("|") + 1));
 }

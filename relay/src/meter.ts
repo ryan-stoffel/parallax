@@ -26,13 +26,13 @@ export const STALE = 150_000;
 export const TAIL = 6 * MINUTE;
 
 /**
- * What each credential holds back of the month, at 100 Mbit/s each way, past which Cloudflare drops
- * a TURN client's packets. It's enough twice over:
+ * What each credential holds back of the month, for a session at 100 Mbit/s each way, about where
+ * Cloudflare starts to drop its packets. It's enough twice over:
  * - For both ways in 600 s. The relay needs 560: 30 until the bytes are in Cloudflare's analytics,
  *   [`STALE`] until a reading is too old, 20 to revoke, and [`TAIL`].
  * - For the one way that Cloudflare charges for in 1,200 s, longer than a credential's whole life
- *   (`TURN_TTL`) and what still passes after its end. So the monthly limit holds for the bill even if
- *   nothing is ever revoked.
+ *   (`TURN_TTL`) and what still passes after its end. So with the app as it ships, the bill
+ *   stays inside the monthly limit even if nothing is ever revoked.
  */
 export const UNCOUNTED = 15 * GB;
 
@@ -191,7 +191,8 @@ export class TurnMeter extends DurableObject<Env> {
       day_limit_gb: this.daily() / GB,
       accounts_past_day: over.length,
       credentials: left.length,
-      credentials_room: room,
+      places_used: this.held().length,
+      places: room,
       revoked,
     });
   }
@@ -259,7 +260,8 @@ export class TurnMeter extends DurableObject<Env> {
     return Object.values(days).reduce((sum, bytes) => sum + bytes, 0);
   }
 
-  /** How many credentials may work at once, so that all of them together stay inside the month. */
+  /** How many places there are, one for each credential that still counts, so that all of them
+   *  together stay inside the month. */
   private room(reading: Reading) {
     return this.daily() ? Math.max(0, Math.floor((this.monthly() - this.used(reading)) / UNCOUNTED)) : 0;
   }

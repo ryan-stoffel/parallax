@@ -1,4 +1,4 @@
-// What stops the UDP relay before it costs anything (0118, PLX-2008).
+// What stops the UDP relay at its limits (0118, PLX-2008).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import worker from "../src/index";
@@ -109,7 +109,7 @@ describe("the monthly limit", () => {
     expect(await meter.issue("b")).toEqual({ error: "monthly_limit" });
   });
 
-  it("holds back enough for each credential, at the 100 Mbit/s each way that Cloudflare lets through", () => {
+  it("holds back enough for each credential, for a session at 100 Mbit/s each way", () => {
     const oneWay = 100e6 / 8;
     // Both ways, until its bytes are counted, a reading is too old, it's revoked, and packets stop.
     expect(UNCOUNTED).toBeGreaterThanOrEqual(2 * oneWay * (30 + STALE / 1000 + 20 + TAIL / 1000));
@@ -318,6 +318,7 @@ describe("without the schedule", () => {
     await meter.deploy({ TURN_USAGE_TOKEN: undefined });
     world.queries = [];
     world.status.revoke = 500;
+    expect(await meter.due()).toBe(now + STALE + 1);
     now += STALE + 1;
     await meter.alarm();
     expect(await meter.due()).toBe(now + MINUTE);
@@ -599,7 +600,8 @@ it("says every minute what was used and whether the route is open, with no id or
   const meter = fresh();
   const account = "0123456789abcdef".repeat(4);
   await meter.check();
-  await meter.issue(account);
+  for (const holder of [account, "another"]) await meter.issue(holder);
+  await meter.check();
   world.used = [{ hour: "2099-01-05T12:00:00Z", account, into: MONTHLY_GB * GB }];
   now += MINUTE;
   await meter.check();
@@ -608,8 +610,9 @@ it("says every minute what was used and whether the route is open, with no id or
   await meter.check();
   const said = lines.map((line) => JSON.parse(line)).filter(({ event }) => event === "turn_usage");
   expect(said).toMatchObject([
-    { route: "open", month_gb: 0, month_limit_gb: MONTHLY_GB, credentials: 0 },
-    { route: "closed", why: "monthly_limit", month_gb: MONTHLY_GB, accounts_past_day: 1, credentials: 0, revoked: 1 },
+    { route: "open", month_gb: 0, month_limit_gb: MONTHLY_GB, credentials: 0, places_used: 0, places: 60 },
+    { route: "open", credentials: 2, places_used: 2, places: 60 },
+    { route: "closed", why: "monthly_limit", month_gb: MONTHLY_GB, accounts_past_day: 1, credentials: 0, places_used: 2, places: 0, revoked: 2 },
     { route: "closed", why: "unread" },
   ]);
   expect(lines.join("\n")).toContain("Cloudflare refused: no access to [cut]");

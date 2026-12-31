@@ -117,9 +117,6 @@ export interface Env {
    *  is told there's no UDP relay, and sessions with no direct path stay on their WebSocket. */
   TURN_KEY_ID?: string;
   TURN_KEY_API_TOKEN?: string;
-  /** The Clerk user ids whose computers get TURN credentials, separated by commas, as a secret.
-   *  Missing or empty, nobody's do. */
-  TURN_USERS?: string;
   /** The Cloudflare account's id and an API token that may only read its analytics, as secrets, for
    *  what the UDP relay has used (PLX-2008). Without both, there's no UDP relay either. */
   TURN_ACCOUNT_ID?: string;

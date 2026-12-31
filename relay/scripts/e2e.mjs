@@ -65,7 +65,7 @@ const envFile = join(scratch, ".env");
 const removals = `${issuer}/removals`;
 // Only for the tests that PLXD_TEST_TURN turns on.
 const turn = process.env.PLXD_TEST_TURN
-  ? `TURN_API=${production}\nTURN_KEY_ID=e2e\nTURN_KEY_API_TOKEN=e2e\nTURN_ACCOUNT_ID=e2e\nTURN_USAGE_TOKEN=e2e\nTURN_USERS=user_e2e\n`
+  ? `TURN_API=${production}\nTURN_KEY_ID=e2e\nTURN_KEY_API_TOKEN=e2e\nTURN_ACCOUNT_ID=e2e\nTURN_USAGE_TOKEN=e2e\n`
   : "";
 writeFileSync(envFile, `CLERK_ISSUER=${issuer},${production},${removals}\nCLERK_JWKS='${JSON.stringify(jwks)}'\n${turn}`);
 

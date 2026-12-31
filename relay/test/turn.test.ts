@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { type HostRelay, LIMITS, type Mark } from "../src/host";
-import { DAILY_GB, turnMeter } from "../src/meter";
+import { DAILY_GB, MAX_LIVE, MONTHLY_GB, turnMeter, UNCOUNTED } from "../src/meter";
 import { TURN_TTL } from "../src/turn";
 import type { UserAccount } from "../src/user";
 import { connectHost, newHost, opened, register, session, type Socket, socket, testEnv } from "./helpers";
@@ -21,8 +21,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 const next = async (control: Socket) => JSON.parse((await control.next()) as string);
 
-/** A connected host with a client's stream, on a relay with the UDP relay's secrets that lists the
- *  host's account, but for `secrets`. */
+/** A connected host of an account made just now, with a client's stream, on a relay with the UDP
+ *  relay's secrets, but for `secrets`. */
 async function online(secrets: Record<string, string | undefined> = {}) {
   const user = `turn_${crypto.randomUUID()}`;
   const host = await newHost();
@@ -31,7 +31,7 @@ async function online(secrets: Record<string, string | undefined> = {}) {
   const relay = testEnv.HOSTS.get(testEnv.HOSTS.idFromName(host.id));
   const owner = await runInDurableObject(relay, async (instance: HostRelay, state) => {
     const held = instance as unknown as { env: object };
-    held.env = { ...held.env, ...TURN_SECRETS, TURN_USERS: `user_other, ${user}`, ...secrets };
+    held.env = { ...held.env, ...TURN_SECRETS, ...secrets };
     return (await state.storage.get<{ user: string }>("owner"))!.user;
   });
   const account = testEnv.USERS.idFromName(owner).toString();
@@ -39,7 +39,13 @@ async function online(secrets: Record<string, string | undefined> = {}) {
   const ready = await next(control);
   const connect = async () => opened(await socket(`/v1/hosts/${host.id}/connect`, { authorization: `Bearer ${token}` }));
   const client = await connect();
-  const { stream } = (await next(control)) as { stream: string };
+  const { stream, token: join } = (await next(control)) as { stream: string; token: string };
+  /** plxd's end of the stream of `app`, which it joins with the token it was told. */
+  const joined = async (app: Socket, id = stream, secret = join) => {
+    const plxd = opened(await socket(`/v1/hosts/${host.id}/streams/${id}?token=${secret}`));
+    for (const end of [app, plxd]) expect(await end.next()).toBe("ready");
+    return plxd;
+  };
   const ask = async (id: string = stream) => {
     control.ws.send(JSON.stringify({ t: "turn", stream: id }));
     return next(control);
@@ -52,10 +58,10 @@ async function online(secrets: Record<string, string | undefined> = {}) {
     await connect();
     return ((await next(control)) as { stream: string }).stream;
   };
-  return { user, ready, stream, ask, relay, owner, account, control, reconnect };
+  return { user, ready, stream, ask, relay, owner, account, control, connect, client, joined, reconnect };
 }
 
-it("gives plxd a short-lived credential for its own client's stream", async () => {
+it("gives any account's plxd, also a new one's, a short-lived credential for its own client's stream", async () => {
   const { user, account, ready, stream, ask } = await online();
   expect(ready).toEqual({ t: "ready", check: true, turn: true });
   expect(await ask()).toEqual({ t: "turn", stream, ...ISSUED, ttl: TURN_TTL });
@@ -74,12 +80,8 @@ it.each([
   { TURN_KEY_API_TOKEN: undefined },
   { TURN_ACCOUNT_ID: undefined },
   { TURN_USAGE_TOKEN: undefined },
-  { TURN_USERS: undefined },
-  { TURN_USERS: "" },
-  { TURN_USERS: " , " },
-  { TURN_USERS: "user_other" },
 ])(
-  "has no UDP relay to offer an account with %o",
+  "has no UDP relay to offer anyone with %o",
   async (secrets) => {
     const { ready, stream, ask } = await online(secrets);
     expect(ready).toEqual({ t: "ready", check: true });
@@ -107,6 +109,48 @@ it("gives none to an account whose hosts together used its day, by Cloudflare's 
   await turnMeter(testEnv).check();
   expect(await ask()).toEqual({ t: "turn", stream, error: "daily_limit" });
   expect(world.issued).toEqual([]);
+});
+
+it("opens sessions and carries them over the WebSocket at once when every place is taken", async () => {
+  const meter = turnMeter(testEnv);
+  const places = (MONTHLY_GB * 1e9) / UNCOUNTED;
+  const streams = Array.from({ length: MAX_LIVE }, (_, n) => `stream ${n}`);
+  world.making = 0;
+  for (let n = 0; n < places / MAX_LIVE; n++)
+    for (const stream of streams) expect(await meter.issue(`${n}`, `host ${n}`, stream, streams)).toHaveProperty("username");
+  const { stream, relay, control, connect, client, joined } = await online();
+  // The meter's answer waits until the end, so that nothing below can have waited for it.
+  let [asked, answers] = [0, false];
+  await runInDurableObject(relay, (instance: HostRelay) => {
+    const held = instance as unknown as { env: typeof testEnv };
+    const { env } = held;
+    const issue = async (...request: Parameters<typeof meter.issue>) => {
+      asked++;
+      while (!answers) await scheduler.wait(10);
+      return turnMeter(env).issue(...request);
+    };
+    const slow = { idFromName: () => "all", get: () => ({ issue }) };
+    held.env = { ...env, TURN_METER: slow as unknown as typeof env.TURN_METER };
+  });
+  control.ws.send(JSON.stringify({ t: "turn", stream }));
+  await expect.poll(() => asked).toBe(1);
+  const talk = async (app: Socket, plxd: Socket) => {
+    for (const [from, to] of [[app, plxd], [plxd, app]] as const) {
+      const sent = crypto.getRandomValues(new Uint8Array(64));
+      from.ws.send(sent);
+      expect(new Uint8Array((await to.next()) as ArrayBuffer)).toEqual(sent);
+    }
+  };
+  const plxd = await joined(client);
+  await talk(client, plxd);
+  const another = await connect();
+  const open = (await next(control)) as { stream: string; token: string };
+  await talk(another, await joined(another, open.stream, open.token));
+  expect(asked).toBe(1);
+  answers = true;
+  expect(await next(control)).toEqual({ t: "turn", stream, error: "monthly_limit" });
+  await talk(client, plxd);
+  expect(world.issued).toHaveLength(places);
 });
 
 it("gives none to a deleted account, not even the one its session has", async () => {

@@ -23,7 +23,7 @@ At 80% the app shows a notice with the time it resets. Past the limit, the relay
 
 What goes over a [direct connection](/docs/computers/routes#direct-connections-over-the-internet) or the [fast route](/docs/computers/routes#when-theres-no-direct-path) doesn't count either. Both need the connection through the relay, so past the limit they stop with it.
 
-The fast route has limits of its own: 0.5 GB a day and 6 connections at once, for all of an account's computers together. The day resets at 00:00 UTC. It also has a monthly limit for all accounts together. Past any of these, connections use the relay, with no error, and the fast route comes back by itself once there's room.
+The fast route has limits of its own: 0.5 GB a day and 6 connections at once, for all of an account's computers together. The day resets at 00:00 UTC. All accounts together also share a monthly limit, and a number of connections at a time. Past any of these, connections use the relay, with no error, and the fast route comes back by itself once there's room.
 
 ## Connections
 

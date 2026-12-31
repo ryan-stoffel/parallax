@@ -1,4 +1,3 @@
-import { listed } from "./clerk";
 import type { Env } from "./index";
 import { logEvent } from "./log";
 
@@ -17,16 +16,10 @@ export const MAX_ROWS = 10_000;
 /** What plxd signs in to Cloudflare's TURN server with, for `ttl` seconds. */
 export type TurnCredential = { username: string; credential: string; ttl: number };
 
-/** Whether this relay can give out TURN credentials and count what they carry: only with the TURN
- *  key's two secrets and the two that read its usage. */
+/** Whether this relay gives out TURN credentials, which it then does to every account alike: only with
+ *  the TURN key's two secrets and the two that read its usage. */
 export const turnReady = (env: Env) =>
   !!env.TURN_KEY_ID && !!env.TURN_KEY_API_TOKEN && !!env.TURN_ACCOUNT_ID && !!env.TURN_USAGE_TOKEN;
-
-/**
- * Whether this relay gives the account `user`'s hosts TURN credentials: only when it's ready to,
- * and only to an account `TURN_USERS` lists. A missing or empty list is nobody.
- */
-export const turnOn = (env: Env, user: string) => turnReady(env) && listed(env.TURN_USERS, user);
 
 /**
  * A call's `signal`, which ends it after `ms`, also while its body is read. With `using`, the timer
