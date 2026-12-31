@@ -76,16 +76,26 @@ function Pages({ file, onClose }: { file: File; onClose: () => void }) {
   const [page, setPage] = useState<{ index: number; src: string }>();
   const [failed, setFailed] = useState(false);
   const wanted = useRef(0);
+  const drawing = useRef(false);
+  // One page at a time, so turning fast doesn't draw each page passed.
   const show = async (from: PDFDocumentProxy, index: number) => {
     wanted.current = index;
-    const { width, height } = (await from.getPage(index + 1)).getViewport({ scale: 1 });
-    const canvas = await drawPdfPage(
-      from,
-      index + 1,
-      Math.min(PAGE.width, (PAGE.height * width) / height),
-    );
-    // A later turn may have been drawn first.
-    if (wanted.current === index) setPage({ index, src: canvas.toDataURL() });
+    if (drawing.current) return;
+    drawing.current = true;
+    for (let at = -1; at !== wanted.current;) {
+      at = wanted.current;
+      const sheet = await from.getPage(at + 1);
+      const { width, height } = sheet.getViewport({ scale: 1 });
+      const canvas = await drawPdfPage(
+        from,
+        at + 1,
+        Math.min(PAGE.width, (PAGE.height * width) / height),
+      );
+      // Drops the page's own images, which pdf.js would keep until the PDF closes.
+      sheet.cleanup();
+      if (at === wanted.current) setPage({ index: at, src: canvas.toDataURL() });
+    }
+    drawing.current = false;
   };
   useEffect(() => {
     let live = true;

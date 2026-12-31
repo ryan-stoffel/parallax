@@ -15,9 +15,13 @@ HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
 const pages = 2 ** 32;
 const opened = vi.fn(async (_bytes: unknown, _maxImageSize?: number) => ({
   numPages: pages,
-  getPage: async () => ({ getViewport: () => ({ width: 100, height: 100 }) }),
+  getPage: async (n: number) => ({
+    getViewport: () => ({ width: 100, height: 100 }),
+    cleanup: () => dropped(n),
+  }),
   loadingTask: { destroy: async () => {} },
 }));
+const dropped = vi.fn();
 const drawn = vi.fn(async (_pdf: unknown, n: number) => ({ toDataURL: () => `data:page-${n}` }));
 vi.mock("./documents", () => ({
   openPdf: (bytes: unknown, maxImageSize?: number) => opened(bytes, maxImageSize),
@@ -49,6 +53,28 @@ test("a PDF is drawn only once it's opened, at its first page, however many it s
   await click("Next");
   await until(() => expect(large()?.textContent).toContain(`2 / ${pages}`));
   expect(large()!.querySelector("img")!.getAttribute("src")).toBe("data:page-2");
+});
+
+test("turning fast draws one page at a time, skips those passed, and drops each once drawn", async () => {
+  drawn.mockClear();
+  dropped.mockClear();
+  await render(<GuestFileCards names={["a.pdf"]} files={[new File(["%PDF-"], "a.pdf")]} />);
+  const click = (label: string) =>
+    act(async () => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click());
+  await click("Open a.pdf");
+  await until(() => expect(document.querySelector("dialog")).not.toBeNull());
+  let finish = () => {};
+  drawn.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    return { toDataURL: () => "data:page-2" };
+  });
+  for (const label of ["Next", "Next", "Previous", "Next", "Previous"]) await click(label);
+  expect(drawn.mock.calls.map(([, n]) => n)).toEqual([1, 2]);
+  expect(dropped.mock.calls).toEqual([[1]]);
+  await act(async () => finish());
+  await until(() => expect(document.querySelector("dialog")!.textContent).toContain(`${pages} /`));
+  expect(drawn.mock.calls.map(([, n]) => n)).toEqual([1, 2, pages]);
+  expect(dropped.mock.calls).toEqual([[1], [2], [pages]]);
 });
 
 test("a text file marks each character that shows nothing, and none its text needs", async () => {

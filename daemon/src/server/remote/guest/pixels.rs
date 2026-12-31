@@ -169,7 +169,7 @@ pub(super) mod tests {
         bytes
     }
 
-    fn webp(chunk: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    fn webp(chunk: [u8; 4], body: &[u8]) -> Vec<u8> {
         [b"RIFF\0\0\0\0WEBP", &chunk[..], b"\0\0\0\0", body].concat()
     }
 
@@ -181,12 +181,12 @@ pub(super) mod tests {
         assert_eq!(pixels(Jpeg, jpeg), Some(60_000));
         assert_eq!(pixels(Gif, &gif(10, 10, 1)), Some(100));
         let extended = [0, 0, 0, 0, 99, 0, 0, 49, 0, 0];
-        assert_eq!(pixels(Webp, &webp(b"VP8X", &extended)), Some(5_000));
+        assert_eq!(pixels(Webp, &webp(*b"VP8X", &extended)), Some(5_000));
         let lossy = [0, 0, 0, 0x9d, 1, 0x2a, 100, 0, 50, 0];
-        assert_eq!(pixels(Webp, &webp(b"VP8 ", &lossy)), Some(5_000));
-        let bits: u32 = 99 | (49 << 14);
+        assert_eq!(pixels(Webp, &webp(*b"VP8 ", &lossy)), Some(5_000));
+        let bits: u32 = 0x63 | (0x31 << 14);
         let lossless = [&[0x2f][..], &bits.to_le_bytes()].concat();
-        assert_eq!(pixels(Webp, &webp(b"VP8L", &lossless)), Some(5_000));
+        assert_eq!(pixels(Webp, &webp(*b"VP8L", &lossless)), Some(5_000));
     }
 
     #[test]
@@ -196,7 +196,7 @@ pub(super) mod tests {
         let moves = b"\0\0\0\x08acTL\0\0\0\x02\0\0\0\0\0\0\0\0";
         assert_eq!(pixels(Png, &png(10, 10, moves)), Some(1_000));
         let moves = [0x02, 0, 0, 0, 99, 0, 0, 49, 0, 0];
-        assert_eq!(pixels(Webp, &webp(b"VP8X", &moves)), Some(50_000));
+        assert_eq!(pixels(Webp, &webp(*b"VP8X", &moves)), Some(50_000));
     }
 
     #[test]
@@ -207,6 +207,6 @@ pub(super) mod tests {
         assert_eq!(pixels(Jpeg, b"\xff\xd8\xff\xe0\0"), None);
         assert_eq!(pixels(Gif, b"GIF89a"), None);
         assert_eq!(pixels(Gif, &gif(10, 10, 0)), None);
-        assert_eq!(pixels(Webp, &webp(b"ALPH", &[0; 16])), None);
+        assert_eq!(pixels(Webp, &webp(*b"ALPH", &[0; 16])), None);
     }
 }
