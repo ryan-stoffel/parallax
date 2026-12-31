@@ -273,11 +273,12 @@ pub use remote::{
     AccessApproveParams, AccessForgetHostParams, AccessGetParams, AccessMergeParams,
     AccessRemoveParams, AccessRequest, AccessRequestParams, AccessSetReadOnlyParams,
     AccessSetupCodeParams, AccessSetupCodeResult, AccessSignOutParams, AccessState, AccountProof,
-    JoinedClient, RelayCheckParams, RelayCheckPart, RelayCheckResult, RelayHost, RelayHostsParams,
-    RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult,
-    RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams,
-    RelaySignParams, RelaySignResult, RelayStatus, RelayUsage, RemotePairParams, RemotePairResult,
-    RemoteRevokeParams, RemoteSession, RemoteSessionsParams, RemoteSessionsResult, SignedChallenge,
+    JoinedClient, RelayCheckParams, RelayCheckPart, RelayCheckResult, RelayHost,
+    RelayHostsChangedParams, RelayHostsChangedResult, RelayHostsParams, RelayHostsResult,
+    RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult, RelayPushKeyParams,
+    RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams, RelaySignParams, RelaySignResult,
+    RelayStatus, RelayUsage, RemotePairParams, RemotePairResult, RemoteRevokeParams, RemoteSession,
+    RemoteSessionsParams, RemoteSessionsResult, SignedChallenge,
 };
 pub use remote_control::{
     RemoteControlOrigin, RemoteControlSession, RemoteControlState, ThreadRemoteControlOriginParams,

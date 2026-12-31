@@ -1,18 +1,19 @@
 //! `remote/pair`, `remote/sessions`, and `remote/revoke` (PLX-641, 0065): pairing codes and the
 //! sessions of clients paired with this host. And `relay/register`, `relay/sign` (PLX-1146),
-//! `relay/hosts`, `relay/remove` (PLX-652, 0068), `relay/check` (PLX-1356), `relay/pushKey`
-//! (0100), and `relay/move` (PLX-1465). And `relay/id` and `access/*` (0091): who may sign in with
-//! the account.
+//! `relay/hosts`, `relay/remove` (PLX-652, 0068), `relay/hostsChanged` (PLX-2016), `relay/check`
+//! (PLX-1356), `relay/pushKey` (0100), and `relay/move` (PLX-1465). And `relay/id` and `access/*`
+//! (0091): who may sign in with the account.
 
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     AccessApproveParams, AccessForgetHostParams, AccessGetParams, AccessMergeParams,
     AccessRemoveParams, AccessRequestParams, AccessSetReadOnlyParams, AccessSetupCodeParams,
     AccessSetupCodeResult, AccessState, AccountProof, RelayCheckParams, RelayCheckResult,
-    RelayHostsParams, RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams,
-    RelayMoveResult, RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams,
-    RelayRemoveParams, RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult,
-    RemoteRevokeParams, RemoteSessionsParams, RemoteSessionsResult,
+    RelayHostsChangedParams, RelayHostsChangedResult, RelayHostsParams, RelayHostsResult,
+    RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult, RelayPushKeyParams,
+    RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams, RelaySignParams, RelaySignResult,
+    RemotePairParams, RemotePairResult, RemoteRevokeParams, RemoteSessionsParams,
+    RemoteSessionsResult,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -254,6 +255,20 @@ pub(crate) async fn relay_hosts(
     params: RelayHostsParams,
 ) -> Result<RelayHostsResult, ErrorObject> {
     crate::relay::hosts(&context.daemon, &params.token).await
+}
+
+/// `relay/hostsChanged`: answers once the relay said the list changed, or the link it says so on was
+/// lost, since the list with version `after`. Cancelled as [`access_get`] is.
+pub(crate) async fn relay_hosts_changed(
+    context: &Context,
+    params: RelayHostsChangedParams,
+) -> Result<RelayHostsChangedResult, ErrorObject> {
+    let mut versions = context.daemon.relay.hosts_version.subscribe();
+    tokio::select! {
+        () = context.cancel.cancelled() => Err(ErrorObject::request_cancelled()),
+        () = context.stopped_reading.cancelled() => Ok(RelayHostsChangedResult {}),
+        _ = versions.wait_for(|version| *version != params.after) => Ok(RelayHostsChangedResult {}),
+    }
 }
 
 /// `relay/check`: a real stream through the relay back to this host, and what failed if it didn't

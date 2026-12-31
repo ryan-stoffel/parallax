@@ -291,6 +291,7 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
         RelaySign => |p| remote::relay_sign(context, p),
         RelayMove => |p| remote::relay_move(context, p),
         RelayHosts => |p| remote::relay_hosts(context, p),
+        RelayHostsChanged => |p| remote::relay_hosts_changed(context, p),
         RelayCheck => |p| remote::relay_check(context, p),
         PeerComputers => |_| crate::linked::computers(context),
         PeerCall => |p| crate::linked::call(context, p),

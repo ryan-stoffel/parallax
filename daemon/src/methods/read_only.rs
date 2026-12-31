@@ -303,6 +303,7 @@ fn level(method: RequestName) -> Level {
         | M::RelaySign
         | M::RelayMove
         | M::RelayHosts
+        | M::RelayHostsChanged
         | M::RelayCheck
         | M::RelayRemove
         | M::AccessMerge

@@ -761,6 +761,12 @@ export type ParallaxRequests = {
 	 */
 	"relay/hosts": { params: RelayHostsParams, result: RelayHostsResult },
 	/**
+	 * `relay/hostsChanged`: waits until the list `relay/hosts` answered with a `version` may
+	 * have changed (PLX-2016). An older plxd, which sends no `version`, answers it as an
+	 * unknown method.
+	 */
+	"relay/hostsChanged": { params: RelayHostsChangedParams, result: RelayHostsChangedResult },
+	/**
 	 * `relay/check`: opens a real stream through the relay back to this host's listener, and
 	 * says which part failed and what to do about it (PLX-1356). An older plxd answers it as
 	 * an unknown method.
@@ -1518,6 +1524,7 @@ export const REQUEST_METHODS = [
 	"relay/sign",
 	"relay/move",
 	"relay/hosts",
+	"relay/hostsChanged",
 	"relay/check",
 	"relay/remove",
 	"peer/computers",
@@ -9867,6 +9874,12 @@ export type RelayHostsResult = {
 	 * leaves it out, which says nothing either way.
 	 */
 	removed?: Array<string>,
+	/**
+	 * For `relay/hostsChanged`, when the relay tells this host as the list changes (PLX-2016).
+	 * Absent when nothing does, so the caller has to ask again to know: while this host isn't
+	 * connected to the relay or isn't on the account, and from an older relay or plxd.
+	 */
+	version?: number,
 };
 
 /**
@@ -9912,6 +9925,22 @@ export type RelayUsage = {
 	 */
 	resetsAt: number,
 };
+
+/**
+ * Params of `relay/hostsChanged` (PLX-2016).
+ */
+export type RelayHostsChangedParams = {
+	/**
+	 * The `version` that came with the list the caller has. The answer waits until the list may
+	 * have changed since, the request is cancelled, or the connection closes.
+	 */
+	after: number,
+};
+
+/**
+ * Result of `relay/hostsChanged`. It says nothing of what changed: `relay/hosts` does.
+ */
+export type RelayHostsChangedResult = Record<symbol, never>;
 
 /**
  * Params of `relay/check` (PLX-1356).
