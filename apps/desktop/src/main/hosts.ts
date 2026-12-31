@@ -62,6 +62,7 @@ import { connectLink, guestLink } from "../preload/hostedClient";
 import { addedBack, isRemoved, removalsOf } from "../preload/hostRemovals";
 import { editRoutes, routeList, type RouteEdit } from "../preload/routeList";
 import { logLine } from "../protocol/connectionLog";
+import { NEAR_CAP } from "../protocol/relayCap";
 import {
   accountId,
   coalesced,
@@ -2332,8 +2333,11 @@ function dropAccountConnection(id: string): void {
   setAccess(id, undefined);
 }
 
-/** How often the account's computers are asked for while a window shows and someone is here. */
+/** How often the account's computers are asked for while a window shows and someone is here, unless
+ *  plxd says when that changes (`listRests`). */
 const LOOK_MS = 15_000;
+/** The longest a list stands with no word of a change, which may have been lost (PLX-2016). */
+const LIST_REST_MS = 5 * 60_000;
 
 /**
  * Whether someone is at this computer: its screen isn't locked, and it was used in the last 15
@@ -2359,6 +2363,58 @@ let relayUsage: RelayHost[] = [];
 /** Reads of the account's list started, and the newest whose answer was shown. */
 let listReads = 0;
 let shownRead = 0;
+/** The account's list as the last read answered, and when, while the last read did. */
+let lastRead: { list: RelayHostsResult; at: number } | undefined;
+/** The `relay/hostsChanged` that waits: on which plxd, for a change of which version of the list. */
+let listWait: { local: Connection; version: number } | undefined;
+/** Each look a list at rest saves can be spent on looking at once when it changes. With none left, the
+ *  next look sees the change, so computers that come and go cost no more than the timer alone. */
+const MAX_SAVED_LOOKS = 3;
+let savedLooks = MAX_SAVED_LOOKS;
+
+/**
+ * Whether the account's list still stands, so a look needn't ask the relay for it (PLX-2016). plxd
+ * must be waiting for word of a change. The relay only knows of a computer that left, not of one
+ * that fell asleep, so each computer it lists as online must be connected here too, or turned off.
+ * One near its daily limit shows how much it used, which changes with no word.
+ */
+function listRests(): boolean {
+  if (!lastRead || !listWait || lastRead.list.version !== listWait.version) return false;
+  return (
+    Date.now() - lastRead.at < LIST_REST_MS &&
+    lastRead.list.hosts.every(({ hostId, online, thisComputer, usage }) => {
+      const id = accountId(hostId);
+      const connected = connections.get(id)?.state.status === "connected";
+      const near = !!usage && usage.bytes >= usage.limit * NEAR_CAP;
+      return !near && (!online || thisComputer || connected || !!accountOf(id)?.off);
+    })
+  );
+}
+
+/**
+ * Looks at the account's computers once `local` says that its list changed since `version`. Until
+ * then the timer's looks rest. An older plxd, or one the relay tells nothing, sends no version.
+ */
+async function waitForChange(local: Connection, version: number): Promise<void> {
+  if (listWait?.local === local && listWait.version === version) return;
+  const wait = (listWait = { local, version });
+  const ask = () => local.request("relay/hostsChanged", { after: version }, ACCESS_WAIT_MS);
+  let answer = await ask();
+  // Only a wait that ran out is asked again, as in `watchAccess`.
+  while (
+    listWait === wait &&
+    "error" in answer &&
+    answer.error.code === ErrorCodes.RequestCancelled &&
+    local.state.status === "connected"
+  )
+    answer = await ask();
+  if (listWait !== wait) return;
+  listWait = undefined;
+  if ("error" in answer || !savedLooks || !anyWindowVisible() || !someoneHere()) return;
+  savedLooks--;
+  void discoverAccounts();
+}
+
 /**
  * Tells the windows what read `read` of the account's list says of each computer's cap, when that
  * changed. Discovery and the timer can read at once, and an older answer that lands last would
@@ -2376,11 +2432,14 @@ function showRelayUsage(read: number, hosts: RelayHost[]) {
 /**
  * The account's list from the local plxd, or undefined when it can't be read. A failure here never
  * changes anything saved, and direct routes keep being dialed. It only says what's down. With no
- * network at all, nothing is. Only reads with a plxd to ask count as reads.
+ * network at all, nothing is. Only reads with a plxd to ask count as reads. With `rests`, the last
+ * answer stands, and only the sign-in is checked.
  */
-async function readAccountList(): Promise<RelayHostsResult | undefined> {
+async function readAccountList(rests = false): Promise<RelayHostsResult | undefined> {
   const read = ++listReads;
   const token = await account?.accessToken();
+  if (token && rests) return undefined;
+  lastRead = undefined;
   if (!token) {
     const unreachable = account?.clerkUnreachable();
     outageWatch.read(net.isOnline() && unreachable ? "clerk" : undefined);
@@ -2402,6 +2461,12 @@ async function readAccountList(): Promise<RelayHostsResult | undefined> {
   outageWatch.read(undefined);
   if (outage) for (const id of accountRoutes.keys()) redial(id);
   showRelayUsage(read, answer.result.hosts);
+  // A newer read knows better, and an older version would only leave a wait behind.
+  if (read === listReads) {
+    lastRead = { list: answer.result, at: Date.now() };
+    const { version } = answer.result;
+    if (version !== undefined) void waitForChange(local, version);
+  }
   notListedWatch.read(
     joinedNotListed(answer.result, settings.joinedRelay, tokenSubject(token))
       ? "notListed"
@@ -2540,14 +2605,16 @@ let lastListed: string | undefined;
 /**
  * A computer set up elsewhere changes nothing here, so its code prompt would wait for a focus
  * change. This reads the list every `LOOK_MS` while someone can see a window, well within the
- * relay's 120 requests a minute per user, and runs discovery, with its dials, only when the list
- * changed. The only other dials are the probe of a new computer that's online but hasn't answered
- * yet, every `LOOK_MS` for a minute and then once a minute (`silent`), and the sign-in of one the
- * relay refused as offline that the list says is online.
+ * relay's 120 requests a minute per user, unless plxd says when it changes (`listRests`), and runs
+ * discovery, with its dials, only when the list changed. The only other dials are the probe of a new
+ * computer that's online but hasn't answered yet, every `LOOK_MS` for a minute and then once a minute
+ * (`silent`), and the sign-in of one the relay refused as offline that the list says is online.
  */
 async function lookForNewComputers(): Promise<void> {
   moveSoon();
-  const list = await readAccountList();
+  const rests = listRests();
+  if (rests) savedLooks = Math.min(savedLooks + 1, MAX_SAVED_LOOKS);
+  const list = await readAccountList(rests);
   if (list && listedKey(list) !== lastListed) return void discoverAccounts();
   // Online on the relay can come before its listener answers, and nothing changes in the list when
   // it starts to, so a computer waiting for that is probed again.

@@ -1,9 +1,7 @@
 import { t } from "i18next";
 
 import type { RelayUsage } from "../protocol/generated/protocol";
-
-/** The share of its daily cap a computer has used when the apps start to warn (PLX-1357). */
-const WARN_AT = 0.8;
+import { NEAR_CAP } from "../protocol/relayCap";
 
 export type RelayCapNotice = { reached: boolean; title: string; body: string };
 
@@ -18,7 +16,7 @@ export function relayCapNotice(
   usage: RelayUsage | undefined,
   clock: (at: number) => string,
 ): RelayCapNotice | undefined {
-  if (!usage || usage.bytes < usage.limit * WARN_AT) return undefined;
+  if (!usage || usage.bytes < usage.limit * NEAR_CAP) return undefined;
   const resets = clock(usage.resetsAt);
   if (usage.bytes > usage.limit)
     return {

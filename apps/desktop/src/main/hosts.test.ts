@@ -6,7 +6,7 @@ import path from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
 import type { ConnectionState, DeviceHost, JoinedDevice } from "../preload/bridge";
-import type { AccessState, AccountProof } from "../protocol/generated/protocol";
+import type { AccessState, AccountProof, RelayHost } from "../protocol/generated/protocol";
 import type { ConnectionOptions } from "./connection";
 
 // Electron as hosts.ts uses it, and connections the test drives: each answers from `answers`,
@@ -275,6 +275,12 @@ const refused: ConnectionState = {
   error: { reason: "refused", message: "studio hasn't let this computer in yet." },
   retrying: false,
 };
+/** What a request that waited gets when its connection drops, and one the relay can't be reached for. */
+const lost = {
+  error: { code: -32000, message: "unreachable", data: { kind: "relayUnreachable" } },
+};
+/** `percent` of a daily limit of 100 bytes. */
+const used = (percent: number) => ({ bytes: percent, limit: 100, resetsAt: 0 });
 /** `access/get` as plxd answers it at once, vouching for `approvedHosts`; a wait never answers. */
 const accessState = (approvedHosts: string[]) => (params: { after?: number }) =>
   params.after === undefined
@@ -581,6 +587,162 @@ test("the account's computers are asked for on sign-in, focus, the network, Sett
     expect(listed(studio)).toBeUndefined();
   } finally {
     fake.idle = 0;
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+/**
+ * An app whose window shows, on a plxd that says when the account's list changes (PLX-2016), with
+ * studio connected. `change` edits the list and says so, and `asked` counts the reads.
+ */
+async function followed() {
+  const relay = {
+    asked: 0,
+    version: 7 as number | undefined,
+    hosts: [
+      { hostId: studio, name: "studio", online: true, thisComputer: false },
+      { hostId: buildBox, name: "macbook", online: true, thisComputer: true },
+    ] as RelayHost[],
+    /** Ends each `relay/hostsChanged` that waits. */
+    waits: [] as ((answer: unknown) => void)[],
+    answer: undefined as unknown,
+    change(answer: unknown = { result: {} }) {
+      if (relay.version !== undefined) relay.version++;
+      for (const end of relay.waits.splice(0)) end(answer);
+      return vi.advanceTimersByTimeAsync(0);
+    },
+  };
+  fake.answers.clear();
+  fake.answers.set("relay/hosts", () => {
+    relay.asked++;
+    const { hosts, version } = relay;
+    return (
+      relay.answer ?? { result: { hosts, removed: [], ...(version !== undefined && { version }) } }
+    );
+  });
+  fake.answers.set("relay/hostsChanged", ({ after }: { after: number }) =>
+    after === relay.version ? new Promise((resolve) => relay.waits.push(resolve)) : { result: {} },
+  );
+  const { account } = signedIn();
+  const local = await start({}, account);
+  fake.visible = true;
+  local.set(connected());
+  await vi.advanceTimersByTimeAsync(0);
+  accountConnection(studio)!.set(connected());
+  relay.asked = 0;
+  /** The reads in the next `minutes`. */
+  const reads = async (minutes: number) => {
+    const before = relay.asked;
+    await vi.advanceTimersByTimeAsync(minutes * 60_000);
+    return relay.asked - before;
+  };
+  return { relay, account, reads };
+}
+
+test("the account's list is read every 5 minutes while plxd says when it changes, and at once when it does (PLX-2016)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { relay, reads } = await followed();
+    expect(await reads(4)).toBe(0);
+    expect(await reads(60)).toBe(12);
+    expect(relay.waits).toHaveLength(1);
+
+    relay.hosts.push({ hostId: newBox, name: "new-box", online: false, thisComputer: false });
+    await relay.change();
+    expect(listed(newBox)).toMatchObject({ name: "new-box", offline: true });
+    relay.hosts[2]!.online = true;
+    await relay.change();
+    expect(listed(newBox)?.offline).toBeUndefined();
+    accountConnection(newBox)!.set(connected());
+
+    // A computer that comes and goes every 5 seconds costs no more than with the timer alone, but
+    // for the 3 looks that were saved.
+    const flapping = async () => {
+      const before = relay.asked;
+      for (let i = 0; i < 120; i++) {
+        relay.hosts[2]!.online = !relay.hosts[2]!.online;
+        await relay.change();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      return relay.asked - before;
+    };
+    const told = await flapping();
+    const { version } = relay;
+    relay.version = undefined;
+    expect(told).toBeLessThanOrEqual((await flapping()) + 3);
+    relay.version = version;
+
+    // With no window on screen, word of a change waits for the next look once one is.
+    await reads(1);
+    fake.visible = false;
+    const seen = relay.asked;
+    relay.hosts.pop();
+    await relay.change();
+    await reads(60);
+    expect(relay.asked).toBe(seen);
+    fake.visible = true;
+    expect(await reads(0.25)).toBeGreaterThan(0);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["plxd, or the relay, is older", (f) => ((f.relay.version = undefined), f.relay.change())],
+  ["its plxd lost the wait", (f) => ((f.relay.version = undefined), f.relay.change(lost))],
+  ["a computer listed as online doesn't answer", () => accountConnection(studio)!.set(refused)],
+  [
+    "a computer nears its daily limit",
+    (f) => ((f.relay.hosts[1]!.usage = used(80)), f.relay.change()),
+  ],
+  ["the last read failed", (f) => ((f.relay.answer = lost), f.relay.change())],
+  [
+    "computers wait to move to production",
+    (f) => {
+      f.account.move.pending = () => ({ hosts: [studio], signedIn: true });
+      f.account.move.developmentToken = async () => relayToken;
+      return fake.handlers.get("parallax:discoverAccount")!();
+    },
+  ],
+] satisfies [string, (f: Awaited<ReturnType<typeof followed>>) => unknown][])(
+  "the account's list is still read every 15 seconds when %s (PLX-2016)",
+  async (_why, happens) => {
+    vi.useFakeTimers();
+    try {
+      const all = await followed();
+      expect(await all.reads(1)).toBe(0);
+      await happens(all);
+      expect(await all.reads(1)).toBeGreaterThanOrEqual(4);
+    } finally {
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
+
+test("the account's list rests with a computer that's offline or turned off here, and Clerk going down still shows (PLX-2016)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { relay, account, reads } = await followed();
+    await reads(1);
+    accountConnection(studio)!.set(refused);
+    fake.handlers.get("parallax:setDeviceEnabled")!({}, `account:${studio}`, false);
+    relay.hosts.push({ hostId: newBox, name: "new-box", online: false, thisComputer: false });
+    await relay.change();
+    expect(await reads(4)).toBe(0);
+
+    account.accessToken = async () => undefined;
+    fake.clerkDown = true;
+    await reads(0.5);
+    expect(fake.sent.get("parallax:connectNotice")).toBe("clerk");
+    account.accessToken = async () => relayToken;
+    fake.clerkDown = false;
+    await reads(0.25);
+    expect(fake.sent.get("parallax:connectNotice")).toBeNull();
+  } finally {
+    fake.clerkDown = false;
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }
