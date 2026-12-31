@@ -10,7 +10,7 @@
 // closes a silent connection), `noCheck` (it has no `relay/check`, as an older plxd), `store` (whether
 // it opened its database), and
 // `requireApproval` and `proven` (0116), which an older plxd leaves out, with `joinsInMs` (how long
-// after the first code a device lets itself in).
+// after the first code a device lets itself in, 0 for before plx gets that code).
 
 import { appendFileSync } from "node:fs";
 
@@ -113,11 +113,14 @@ const methods = {
     codes++;
     setupApproved = undefined;
     changed();
-    if (state.joinsInMs !== undefined && codes === 1)
-      setTimeout(() => {
+    if (state.joinsInMs !== undefined && codes === 1) {
+      const join = () => {
         joined.push({ thumbprint: "new", name: "iPhone", joinedAt: "2026-12-27T00:00:00Z" });
         changed();
-      }, state.joinsInMs);
+      };
+      if (state.joinsInMs) setTimeout(join, state.joinsInMs);
+      else join();
+    }
     if (state.asks) {
       // A device's request waits, and then, as its own Allow or a typed code does, it joins.
       setTimeout(() => {

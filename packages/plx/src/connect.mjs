@@ -348,6 +348,9 @@ async function finish(plxd, deps, others, device) {
   await approveNewDevice(plxd, deps, state, others, device);
 }
 
+/** The devices that let themselves in (0116), from `access/get`'s answer. An older plxd lists none. @param {any} access @returns {{ thumbprint: string, name: string }[]} */
+const joinedDevices = (access) => access.joinedClients ?? [];
+
 /** 6 digits as every screen shows them. @param {string} code */
 const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
 
@@ -360,13 +363,14 @@ const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
  * them that this computer is the user's.
  * @param {Plxd} plxd
  * @param {Deps} deps
- * @param {any} state `access/get`'s answer.
+ * @param {any} state `access/get`'s answer. A device that isn't in it yet is new.
  * @param {string[]} [others] The account's other computers, to say where to look.
  * @param {string} [device] The thumbprint of the device whose Allow is enough.
  */
 async function approveNewDevice(plxd, deps, state, others = [], device) {
   // An older plxd leaves it out, and asks about every device.
   const joins = state.requireApproval === false;
+  const before = joinedDevices(state).map(({ thumbprint }) => thumbprint);
   // plxd keeps the code and the device it names after plx exits, so a script ends here rather than
   // waiting on a person.
   if (!deps.terminal) {
@@ -390,7 +394,7 @@ async function approveNewDevice(plxd, deps, state, others = [], device) {
     );
     console.log("Waiting for a device (Ctrl-C to stop; plx connect approve picks this up later).");
     const lapses = deps.sleep(Math.max(0, Date.parse(expiresAt) - Date.now())).then(() => undefined);
-    const name = await waitForDevice(plxd, deps, device, lapses);
+    const name = await waitForDevice(plxd, deps, device, before, lapses);
     if (name) {
       console.log(`✓ Added to Parallax from ${name}. You're done, and you can close this terminal.`);
       return;
@@ -405,14 +409,12 @@ async function approveNewDevice(plxd, deps, state, others = [], device) {
  * @param {Plxd} plxd
  * @param {Deps} deps
  * @param {string | undefined} device
+ * @param {string[]} before The thumbprints of the devices that had joined before the first code.
  * @param {Promise<undefined>} lapses
  * @returns {Promise<string | undefined>}
  */
-async function waitForDevice(plxd, deps, device, lapses) {
+async function waitForDevice(plxd, deps, device, before, lapses) {
   let state = await plxd.call("access/get");
-  /** @type {(access: any) => { thumbprint: string, name: string }[]} */
-  const joined = (access) => access.joinedClients ?? [];
-  const before = joined(state).map(({ thumbprint }) => thumbprint);
   /** @type {string | undefined} The request shown. */
   let shown;
   /** @type {{ name: string, thumbprint: string } | undefined} Whose request was shown last. */
@@ -426,7 +428,7 @@ async function waitForDevice(plxd, deps, device, lapses) {
       if (state.setupApproved) return state.setupApproved;
       // An approved device, or this computer's own app, allowed it.
       if (asker && state.approvedClients.includes(asker.thumbprint)) return asker.name;
-      const late = joined(state).find(({ thumbprint }) => !before.includes(thumbprint));
+      const late = joinedDevices(state).find(({ thumbprint }) => !before.includes(thumbprint));
       if (late) return late.name;
       const pending = state.pending?.code ? state.pending : undefined;
       if (pending?.id !== shown) {
