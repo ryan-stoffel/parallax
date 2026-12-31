@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.SXT5C577.js"></script>
+    <script type="module" src="/assets/docs.AHTFMWS3.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -133,7 +133,7 @@
 <div class="code"><pre><code class="sh">npx plx-cli connect <span class="t-k">--channel</span> nightly</code></pre></div>
 <p>If your computers run the stable release, read <a href="/docs/reference/plx#which-channel-to-use">which channel to use</a> first.</p>
 <h2 id="threads-dont-load-after-an-install"><a class="self" href="#threads-dont-load-after-an-install">Threads don't load after an install</a></h2>
-<p>An older <code>plxd</code> can't open threads that a newer one has saved. This can happen when an older stable release is installed on a computer that ran a nightly. You then see one or more of these:</p>
+<p>An older <code>plxd</code> can't open threads that a newer one has saved. This can happen when you open an older stable app on a computer that ran a nightly, or use <code>plx connect --allow-older</code>. You then see one or more of these:</p>
 <ul><li>Threads on that computer don't load, or something you do there fails with &quot;the project store is unavailable&quot;.</li><li>The computer is no longer reachable through Parallax Connect.</li><li><a href="/docs/help/logs"><code>plxd.log</code></a> says &quot;could not open the project store&quot;, and that the database is newer than this build supports.</li></ul>
 <p>Your threads are still there. The older <code>plxd</code> leaves the database as it was. Install the nightly again:</p>
 <ul><li>If the computer has the Parallax app, install the <a href="/docs/start/install">nightly app</a> and open it. On Windows, <a href="/docs/computers/keep-running#stop-plxd">stop <code>plxd</code></a> before you open it.</li><li>If it has only <code>plxd</code>, run this on it:</li></ul>

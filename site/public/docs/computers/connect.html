@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.SXT5C577.js"></script>
+    <script type="module" src="/assets/docs.AHTFMWS3.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -136,10 +136,10 @@
 <p>Without the app's command, run one of these instead:</p>
 <div class="code"><pre><code class="sh">curl <span class="t-k">-fsSL</span> https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.sh | sh <span class="t-k">-s</span> -- <span class="t-k">--channel</span> nightly</code></pre></div>
 <div class="code"><pre><code class="powershell">irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax --channel nightly</code></pre></div>
-<p>These run <code>plx connect</code> and pass the option on. The command from <strong>Add computer</strong> uses your app's channel. If your app is a stable release, read <a href="/docs/reference/plx#which-channel-to-use">which channel to use</a> first.</p>
+<p>These run <code>plx connect</code> and pass the option on. The command from <strong>Add computer</strong> uses your app's channel. A computer that already has a newer <code>plxd</code> <a href="/docs/reference/plx#which-channel-to-use">keeps it</a>.</p>
 <p>If the computer has no Node.js 20 or newer, they first download Node.js into <code>~/.parallax-plxd/node</code> and check it against the SHA-256 that nodejs.org lists.</p>
-<p>The command does this, in order: finds a release, signs you in, installs <code>plxd</code> and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.</p>
-<div class="callout warning" role="note"><p class="kind">Warning</p><p>Installing <code>plxd</code> replaces the one that's running, which stops any agent working on that computer.</p></div>
+<p>The command does this, in order: finds the newest release with a build for that computer, signs you in, installs <code>plxd</code> and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.</p>
+<div class="callout warning" role="note"><p class="kind">Warning</p><p>Installing <code>plxd</code> or its login service restarts the one that's running, which stops any agent working on that computer.</p></div>
 <h3 id="over-ssh-from-a-terminal"><a class="self" href="#over-ssh-from-a-terminal">Over SSH from a terminal</a></h3>
 <p>To set up a computer you can already <code>ssh</code> to, and sign in on the one in front of you:</p>
 <div class="code"><pre><code class="sh">npx plx-cli connect add <!--email_off-->dev@build-box<!--/email_off--> <span class="t-k">--channel</span> nightly</code></pre></div>
