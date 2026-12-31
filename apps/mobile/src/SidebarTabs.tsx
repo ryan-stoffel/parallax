@@ -64,7 +64,7 @@ function TabPage({
   const root = useNavigation();
   const openIn = useOpenIn();
   const insets = useSafeAreaInsets();
-  const { shown, rail } = useContext(SidebarControl);
+  const { shown } = useContext(SidebarControl);
   const [right, setRight] = useState<() => ReactNode>();
   const navigation = useMemo(
     () =>
@@ -85,8 +85,8 @@ function TabPage({
         </T>
         {action ?? right?.()}
       </View>
-      {/* A tab bar under the page, not the page, keeps clear of the home indicator. */}
-      <SafeAreaInsetsContext value={{ ...insets, top: 0, bottom: rail ? insets.bottom : 0, right: 0 }}>
+      {/* The tab bar under the page keeps clear of the home indicator, or beside a rail, iOS's own scroll inset. */}
+      <SafeAreaInsetsContext value={{ ...insets, top: 0, bottom: 0, right: 0 }}>
         <View style={{ flex: 1 }}>{children(navigation)}</View>
       </SafeAreaInsetsContext>
     </NavigationContext>

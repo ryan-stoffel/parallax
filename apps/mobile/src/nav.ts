@@ -104,12 +104,12 @@ export const SidebarControl = createContext<{
 /** The narrowest window, in points, that keeps the sidebar beside the main view. */
 const WIDE = 700;
 /** The narrowest right inset, in points, with room for buttons: a folded iPhone Duo's, under its clock. */
-const RAIL = 60;
+const RAIL = 70;
 
 /**
- * The sidebar's place in a window `width` points wide, with a `right` inset: a column on an iPad and an unfolded iPhone
- * Duo, else a screen of its own. It goes by the window alone, since an iPad's can be narrow and an
- * iPhone Duo changes its own as it folds.
+ * The sidebar's place in a window `width` points wide, with a `right` inset: a column on an iPad and
+ * an unfolded iPhone Duo, else a screen of its own. It goes by the window, not the device, since an
+ * iPad's can be narrow and an iPhone Duo changes its own as it folds.
  */
 export const sidebarLayout = (width: number, right: number) =>
   width >= WIDE ? { wide: true, rail: false, width: 340 } : { wide: false, rail: right >= RAIL, width };
