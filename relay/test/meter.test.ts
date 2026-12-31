@@ -311,6 +311,17 @@ describe("without the schedule", () => {
     expect(await meter.due()).toBeNull();
   });
 
+  it("gives out none once the usage token is gone, though the last reading is recent", async () => {
+    const meter = fresh();
+    await meter.check();
+    await meter.issue("a", "one", []);
+    await meter.deploy({ TURN_USAGE_TOKEN: undefined });
+    expect(await meter.issue("b")).toEqual({ error: "unavailable" });
+    // Nor the one whose session is over.
+    expect(await meter.issue("a", "two", [])).toEqual({ error: "unavailable" });
+    expect(world.issued).toHaveLength(1);
+  });
+
   it("revokes every credential once the usage token is gone, and keeps trying", async () => {
     const meter = fresh();
     await meter.check();

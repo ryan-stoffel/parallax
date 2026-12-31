@@ -282,6 +282,17 @@ test("Windows attaches directly on a long temp path, while Unix waits for the sh
   }
 });
 
+test("only --routes lets a session leave the relay's WebSocket", () => {
+  const plxdEnv = section("    const env = {", "\n\n    // attach starts another");
+  for (const routes of [false, true]) {
+    const env = vm.runInNewContext(`${plxdEnv}; env`, {
+      process: { env: { PATH: "/bin" }, pid: 1 }, plxdTrusts: () => ({}), clerk: {}, scratch: "scratch", fakes: "fakes",
+      relay: "https://relay.invalid", options: { routes },
+    });
+    assert.equal(env.PLXD_DISABLE_DIRECT, routes ? undefined : "1");
+  }
+});
+
 test("split roles reject account collisions and a different host before starting plxd", async () => {
   const signIn = section("async function checkSignedIn(", "  // Keep plxd.sock");
   const probe = { name: "relay-probe", hostId: "expected", online: true };

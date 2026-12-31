@@ -31,8 +31,8 @@ export const TAIL = 6 * MINUTE;
  * - For both ways in 600 s. The relay needs 560: 30 until the bytes are in Cloudflare's analytics,
  *   [`STALE`] until a reading is too old, 20 to revoke, and [`TAIL`].
  * - For the one way that Cloudflare charges for in 1,200 s, longer than a credential's whole life
- *   (`TURN_TTL`) and what still passes after its end. So with the app as it ships, the bill
- *   stays inside the monthly limit even if nothing is ever revoked.
+ *   (`TURN_TTL`) and what still passes after its end. So the app as it ships should stay inside the
+ *   monthly limit on the bill, even if nothing is ever revoked.
  */
 export const UNCOUNTED = 15 * GB;
 
@@ -99,9 +99,10 @@ export class TurnMeter extends DurableObject<Env> {
 
   /**
    * A credential for the session on `stream` of `account`'s host `host`, whose other open streams are
-   * `others`. Or why there is none: `unavailable` without a recent reading, `daily_limit` once the
-   * account used its day, `monthly_limit` when the month has no room for one more, and `rate_limited`
-   * when the account has [`MAX_LIVE`] or [`MAX_HELD`]. Answers within the 6 s that plxd waits.
+   * `others`. Or why there is none: `unavailable` without the secrets or a recent reading,
+   * `daily_limit` once the account used its day, `monthly_limit` when the month has no room for one
+   * more, and `rate_limited` when the account has [`MAX_LIVE`] or [`MAX_HELD`]. Answers within the
+   * 6 s that plxd waits.
    *
    * A session on a computer whose last one is over gets that one's credential while it can, so that
    * connections that drop often don't use up the account's share (PLX-2036).
@@ -136,9 +137,10 @@ export class TurnMeter extends DurableObject<Env> {
     }
   }
 
-  /** Why the account gets no credential at all, not even one that already counts. */
+  /** Why the account gets no credential at all, not even one that already counts. A host's object can
+   *  run the last deploy's version for a while and still ask, so this checks the secrets too. */
   private closed(account: string): string | null {
-    const reading = this.recent();
+    const reading = turnReady(this.env) ? this.recent() : undefined;
     if (!reading) return "unavailable";
     return this.over(reading).includes(account) ? "daily_limit" : null;
   }

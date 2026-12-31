@@ -142,7 +142,7 @@ corepack pnpm exec wrangler tail --env="" --search turn_usage
 - `route` is `open`, or `closed` with `why`: `monthly_limit`, or `unread` when Cloudflare's count couldn't be read. A line with `"where":"turn_usage"` then says why in `message`.
 - `month_gb` is what was used in 31 days, and `month_limit_gb` its limit.
 - `accounts_past_day` is how many accounts are past `day_limit_gb` today.
-- `places_used` is how many of the `places` are taken, 60 when most of the month is left. A credential takes one until 6 minutes after its end, or after it was due to end when it's revoked. While `places_used` is at `places`, sessions are turned away and stay on the relay.
+- `places_used` is how many of the `places` are taken, 60 when most of the month is left. A credential takes one until 6 minutes after its end, or after it was due to end when it's revoked. While `places_used` is at or above `places`, sessions are turned away and stay on the relay. It can be above, since `places` falls as the month fills up.
 - `credentials` is how many work now, and `revoked` how many this reading ended.
 
 #### Set up
@@ -193,7 +193,7 @@ This turns the route off for everyone:
 corepack pnpm exec wrangler secret delete TURN_USAGE_TOKEN --env=""
 ```
 
-It asks for a `y`. Like a deploy, it drops every connection, and the sessions come back without the route. The relay gives out no more credentials from then on, and revokes the ones that still work within about 3 minutes, which is why the TURN key's own two secrets have to stay. To turn the route on again, run `corepack pnpm exec wrangler secret put TURN_USAGE_TOKEN --env=""` and paste the analytics token from your password manager.
+It asks for a `y`. Like a deploy, it drops every connection, and the sessions come back without the route. Once that version runs, the relay gives out no more credentials, and it revokes the ones that still work within about 3 minutes, which is why the TURN key's own two secrets have to stay. To turn the route on again, run `corepack pnpm exec wrangler secret put TURN_USAGE_TOKEN --env=""` and paste the analytics token from your password manager.
 
 Two other ways:
 
@@ -206,7 +206,7 @@ Two other ways:
 
 Nobody has done these yet, since they need the analytics token. The limits rest on both, so do them right after the route is turned on, and [turn it off](#turn-it-off) when one says so:
 
-1. **How far behind the count runs, at once.** Follow the `wrangler tail` command under [Limits](#limits) and note `month_gb`, which also counts other accounts and what staging's tests used. In the app, open a thread on another computer that has no direct path to this one, and wait until the app shows "Fast route through Parallax Connect". Attach a file of about 100 MB to a message, send it, and note when the upload is done.
+1. **How far behind the count runs, at once.** Follow the `wrangler tail` command under [Limits](#limits) and note `month_gb`, which also counts other accounts and what staging's tests used. In the app, open a thread on another computer that has no direct path to this one, and wait until the app shows "Fast route through Parallax Connect". Attach a file of about 100 MB to a message, send it, and note when the upload is done. If the app doesn't show the fast route any more then, part of the file went over the relay and isn't in `month_gb`, so start again.
    - `month_gb` should be at least 0.1 higher within about 2 minutes: 30 s until Cloudflare counts it, and the minute between readings.
    - **Turn the route off if it isn't after 3 minutes, or never rises.** Then the relay sees use too late to stop it where 0118 says, or not at all. Put what you saw in a Linear issue. Before the route goes on again, `UNCOUNTED` in `src/meter.ts` has to hold back more for each credential, or the count has to be mended.
 2. **Which direction Cloudflare charges for, after a day.** Compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. `egressBytes` is what the TURN server sent to the hosts, and `ingressBytes` what it got from them.
