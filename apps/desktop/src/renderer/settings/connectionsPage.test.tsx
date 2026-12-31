@@ -461,7 +461,6 @@ test("every setting a search finds on Computers or Sharing & access is on that p
             ? ["SSH hosts", "Add computer", "Load Balancer"]
             : [
                 "Parallax Connect",
-                "Reach from anywhere",
                 "SSH",
                 "Same network",
                 "Devices with access",

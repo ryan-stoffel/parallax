@@ -294,7 +294,7 @@ async function approveNewDevice(plxd, deps, state, others = [], device) {
     const { code, expiresAt } = await plxd.call("access/setupCode", device ? { device } : {});
     console.log(
       joins
-        ? `\nTo let agents on your other computers work here too, type ${spaced(code)} for this one in Settings > Connections there.`
+        ? `\nTo let agents on your other computers work here too, type ${spaced(code)} for this one in Settings > Computers there.`
         : `\nNo device at hand? Type ${spaced(code)} in Parallax on any signed-in device.`,
     );
     console.log("Waiting for a device (Ctrl-C to stop; plx connect approve picks this up later).");

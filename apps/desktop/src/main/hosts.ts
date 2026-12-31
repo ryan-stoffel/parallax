@@ -2086,7 +2086,7 @@ async function leaveRelay(relayId: string): Promise<string | undefined> {
     return t("Parallax isn't connected to this computer's plxd.");
   if (await isThisComputer(local, relayId))
     return t(
-      "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+      "This is the computer you're on. Remove it from another one, or turn off Parallax Connect.",
     );
   const answer = await local.request("relay/remove", { token, hostId: relayId });
   if ("error" in answer) return answer.error.message;
@@ -3843,7 +3843,7 @@ async function removeJoined(joinedId: unknown): Promise<RemovedJoined | string> 
   for (const computer of computers)
     if (await isThisComputer(local, computer))
       return t(
-        "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+        "This is the computer you're on. Remove it from another one, or turn off Parallax Connect.",
       );
   // Trying again after a failure takes the same ones.
   if (open) Object.assign(open, { computers, removing: true });
@@ -4224,7 +4224,7 @@ async function revokeDevice(id: unknown, also: unknown): Promise<RevokedDevice |
     return t("Parallax isn't connected to this computer's plxd.");
   if (computer !== undefined && (await isThisComputer(local, computer)))
     return t(
-      "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+      "This is the computer you're on. Remove it from another one, or turn off Parallax Connect.",
     );
   const before = await removedKeys(local);
   let answer = await local.request("remote/revoke", { id });

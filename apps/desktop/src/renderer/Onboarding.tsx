@@ -240,8 +240,8 @@ function Hero() {
 }
 
 /**
- * Step one: create a Parallax account, or sign in, on Clerk's page in the browser (0067). Signing
- * in here moves on by itself once the profile arrives.
+ * Step one: create a Parallax account, or sign in, on Clerk's page in the browser (0067). Signed
+ * in, it lists the account's computers (`YourComputers`) and waits for Continue.
  */
 function AccountStep({
   titleId,

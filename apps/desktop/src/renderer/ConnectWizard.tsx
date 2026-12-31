@@ -274,20 +274,17 @@ function Finished() {
 /** A new computer's code in the dialog, to allow or to type. */
 export function CodeStep({
   computer,
-  manual,
   onCancel,
   onPaired,
 }: {
   computer: DeviceHost;
-  /** The discovery list also uses this choice to keep the form open after a rejected code. */
-  manual?: { active: boolean; enter: () => void };
   onCancel: () => void;
   onPaired: () => void;
 }) {
   const form = useSetupCode(computer, onPaired);
   const [typing, setTyping] = useState(false);
   const step = computer.access?.step;
-  if (!(manual?.active ?? typing) && (step === "compare" || step === "confirm"))
+  if (!typing && (step === "compare" || step === "confirm"))
     return (
       <div className="px-5 pb-4">
         <h3 className="flex items-center gap-2 text-body font-medium">
@@ -298,7 +295,7 @@ export function CodeStep({
           computer={computer}
           onDone={onPaired}
           onClosed={onCancel}
-          onType={manual?.enter ?? (() => setTyping(true))}
+          onType={() => setTyping(true)}
         />
       </div>
     );
@@ -310,12 +307,7 @@ export function CodeStep({
       </h3>
       <SetupCodeField id={computer.id} name={computer.name} form={form} />
       <div className="mt-4 flex justify-end gap-2">
-        <button
-          type="button"
-          className={quietButton}
-          disabled={!!manual && form.busy}
-          onClick={onCancel}
-        >
+        <button type="button" className={quietButton} onClick={onCancel}>
           {t("Not now")}
         </button>
         <button type="submit" className={primaryButton} disabled={!form.ready}>
@@ -563,7 +555,7 @@ export function SetupCodeDialog({
           </p>
           <p className="mt-2 text-meta text-faint-foreground">
             {t(
-              "Works once, for 10 minutes. This keeps Reach from anywhere and pairing on, so your signed-in computers can reach {{name}}.",
+              "Works once, for 10 minutes. This keeps Parallax Connect and pairing on, so your signed-in computers can reach {{name}}.",
               { name },
             )}
           </p>

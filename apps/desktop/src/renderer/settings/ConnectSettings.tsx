@@ -256,7 +256,12 @@ export function computerStatus(c: {
     if (c.kind === "account" && c.here?.cuts === "in")
       return {
         tone: "warn",
-        text: how ? `${t("You can use it from here")} · ${how}` : t("You can use it from here"),
+        // The map's card is narrow, so it gets words that fit there whole.
+        text: c.brief
+          ? t("From here only")
+          : how
+            ? `${t("You can use it from here")} · ${how}`
+            : t("You can use it from here"),
         problem: t("{{name}} can reach this computer only on the same network.", { name }),
       };
     return { tone: "on", text };
@@ -809,7 +814,7 @@ export function VersionRow() {
 /**
  * An account computer or a Tailscale device in Settings > Computers: whether this app uses it; its
  * sign-in while it needs the user (0091), with Enter code or Ask again; a Tailscale-only device's
- * Reach from anywhere; and, opened, its routes, which an account computer's can be moved, added to
+ * Parallax Connect; and, opened, its routes, which an account computer's can be moved, added to
  * and removed in this app, and its facts. Its menu changes its icon, renames it on its own plxd, or
  * removes it.
  */

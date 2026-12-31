@@ -176,10 +176,9 @@ function JoinedNotices() {
               rows.length > ROWS_SHOWN
                 ? t("New on your account ({{total}})", { total: rows.length })
                 : t("New on your account"),
-            body: t(
-              "Each has full control of your computers. Remove cuts one off from all of them.",
-              { count: fresh },
-            ),
+            body: t("Each can use your computers. Remove cuts one off from all of them.", {
+              count: fresh,
+            }),
             rows,
           }
         : left.length === 1
@@ -230,7 +229,7 @@ function JoinedNotices() {
     // Computers that couldn't say whether they let it in, as one that's offline can't.
     if (result.unheard.length)
       return notify({
-        tone: "success",
+        tone: "attention",
         title: t("Removed {{name}} here", { name: removing.name || t("A new device") }),
         body: t("Not confirmed yet by {{computers}}, so it may still have access there.", {
           computers: new Intl.ListFormat(locale(), { type: "conjunction" }).format(result.unheard),
@@ -275,8 +274,7 @@ const ROWS_SHOWN = 5;
 /**
  * Require approval for new devices (PLX-1798) across this computer and every connected account
  * computer with the setting. Each keeps its own, and an update can turn it on for some, so this
- * says how many have it on, why this one does when a read-only device is the reason, and sets
- * them all at once. This computer's is `here`, which `useLocalAccess` keeps reading until plxd has
+ * says how many have it on and sets them all at once. This computer's is `here`, which `useLocalAccess` keeps reading until plxd has
  * heard of a sign-in or sign-out in the app: plxd leaves it out while its user is signed out.
  */
 function useApproval(name: string, here: boolean | undefined, reload: () => void) {
@@ -300,7 +298,6 @@ function useApproval(name: string, here: boolean | undefined, reload: () => void
   const unknown = account
     .map((d) => d.id)
     .filter((id) => !connected.includes(id) || unread.includes(id));
-  const [readOnly, setReadOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [read, setRead] = useState(0);
   useEffect(() => {
@@ -325,11 +322,6 @@ function useApproval(name: string, here: boolean | undefined, reload: () => void
         ),
       );
     });
-    if (key.split("\n").includes(localId))
-      void window.parallax.request(localId, "remote/sessions", {}).then((answer) => {
-        if (current && "result" in answer)
-          setReadOnly(answer.result.sessions.some((session) => session.readOnly));
-      });
     return () => {
       current = false;
     };
@@ -354,10 +346,6 @@ function useApproval(name: string, here: boolean | undefined, reload: () => void
               on,
               total,
             }),
-    why:
-      values[localId] && readOnly
-        ? t("On because {{name}} has a read-only device.", { name })
-        : undefined,
     set: async (next: boolean) => {
       setBusy(true);
       const failed: string[] = [];
@@ -436,18 +424,25 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
           title={here.name}
           description={t("This computer")}
           status={
-            known &&
-            access.connectedNow && (
+            !access.connectedNow ? (
+              // plxd is down or restarting, which is why the switch can't be used.
               <span role="status" className="mt-1 flex items-center gap-2 text-meta">
-                <StatusDot tone={linked ? "on" : on && trouble ? "warn" : "off"} />
-                {linked
-                  ? t("Connected. Your other devices can reach it.")
-                  : !on
-                    ? t("Off. Your other devices can't reach it from other networks.")
-                    : trouble
-                      ? t("On, but out of reach")
-                      : t("Connecting…")}
+                <StatusDot tone="off" />
+                {t("Not connected")}
               </span>
+            ) : (
+              known && (
+                <span role="status" className="mt-1 flex items-center gap-2 text-meta">
+                  <StatusDot tone={linked ? "on" : on && trouble ? "warn" : "off"} />
+                  {linked
+                    ? t("Connected. Your other devices can reach it.")
+                    : !on
+                      ? t("Off. Your other devices can't reach it from other networks.")
+                      : trouble
+                        ? t("On, but out of reach")
+                        : t("Connecting…")}
+                </span>
+              )
             )
           }
         >
@@ -458,6 +453,19 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
             onChange={(next) => void toggle(next)}
           />
         </AccessRow>
+        {/* The link alone, kept for notifications and webhooks: off above, and this turns it off too. */}
+        {access.relay && access.on === false && (
+          <AccessRow title={`${t("Notifications")} · ${t("Webhooks")}`} description={t("On")}>
+            <button
+              type="button"
+              className={outlineButton}
+              disabled={busy || !access.connectedNow}
+              onClick={() => void toggle(false)}
+            >
+              {t("Turn off")}
+            </button>
+          </AccessRow>
+        )}
         {/* plxd leaves it out once signed out: nothing joins by itself, so there's nothing to require. */}
         {approval.total > 0 && (
           <AccessRow
@@ -465,9 +473,9 @@ export function ParallaxConnectSettings({ onComputers }: { onComputers: () => vo
             anchor="require-approval"
             description={approval.summary}
             status={
-              (approval.why || approval.unknown) && (
+              approval.unknown && (
                 <span className="mt-1 block text-meta text-muted-foreground">
-                  {[approval.why, approval.unknown].filter(Boolean).join(" ")}
+                  {approval.unknown}
                 </span>
               )
             }

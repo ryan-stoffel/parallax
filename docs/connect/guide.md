@@ -23,7 +23,7 @@ Every route is TLS from your device to `plxd`, pinned to that computer's key. Th
 
 **With the app.** On the new computer, install Parallax and sign in to the same account. Your computers and it then connect by themselves.
 
-**In a terminal.** Run `npx plx-cli connect` on the new computer. Or, in the desktop app or on the phone, go to Settings > Connections > Add computer and copy the command for its system, which needs nothing installed. With a browser on that computer, sign in there and you're done.
+**In a terminal.** Run `npx plx-cli connect` on the new computer. Or go to Settings > Computers > Add computer in the desktop app, or Settings > Connections > Add computer on the phone, and copy the command for its system, which needs nothing installed. With a browser on that computer, sign in there and you're done.
 
 **A server with no browser.** Over SSH, plx signs in with a link you open on another device. Your devices connect to the server by themselves, and you can use everything on it. The one thing left is agents that work across the server and your other computers, since nothing yet shows those computers that the server is yours. If the desktop app also has it as an SSH host, the app takes care of that. It doesn't ask first, even with Require approval for new devices on, so add only servers you trust as SSH hosts. Otherwise, in the desktop app, type the 6-digit code the terminal shows, for that server in Settings > Connections. A code lasts 10 minutes and works once. `plx connect approve` shows a new one.
 
@@ -61,7 +61,7 @@ With it on, a new device asks the first computer that answers, and a device that
 
 With no other device at hand, run `plx connect approve` on one of your computers. It shows the waiting request's code. Enter approves and `n` denies. A request lasts 10 minutes. A denied or lapsed request doesn't try again until you choose Ask again.
 
-Pairing with a code still works for a computer that isn't on your account, or on a LAN with no internet. Use Pair a device and Pair computer in Settings > Connections.
+Pairing with a code still works for a computer that isn't on your account, or on a LAN with no internet. On the desktop, use Pair a device in Settings > Sharing & access, and Add computer, On this network, in Settings > Computers. On the phone, use Settings > Connections.
 
 ## Use a web browser
 
@@ -118,7 +118,7 @@ The phone and app.parallax.codes can't open them yet.
 
 You can add a direct address to a computer and change the order of its routes. Both stay on that device and don't sync.
 
-- Desktop: Settings > Connections, the computer's menu, Routes.
+- Desktop: Settings > Computers, the computer's menu, Routes.
 - Phone: Settings > Connections, the computer's page, Routes.
 
 An added route is an IP address or DNS name, with a port if it isn't 7341. The phone takes only IP addresses and `.local` names. The relay can move in the list, but you can't remove it. Only a route you added can be removed.
@@ -160,17 +160,17 @@ All accounts together also share a monthly limit on the fast route, and a number
 
 A device has full access or is read-only. A read-only device can read threads, their files and diffs, and pull requests. It can't start or message agents, approve anything, open a terminal, change settings, or manage devices.
 
-To mark a device, choose Make read-only beside it in Settings > Connections on the desktop, or Read-only on a computer's page on the phone. Its connections close and come back read-only, and the mark spreads to your other computers.
+To mark a device, choose Make read-only beside it in Settings > Sharing & access on the desktop, or Read-only on a computer's page on the phone. Its connections close and come back read-only, and the mark spreads to your other computers.
 
-You can't undo this for that device's key. To get full access back, choose Start over with a new key on that device, in Settings > Connections. That device then asks as a new device, and you have to allow it. Making a device read-only also turns on [Require approval](#require-approval-for-new-devices), or it could get full access back by itself.
+You can't undo this for that device's key. To get full access back, choose Start over with a new key on that device, in Settings > Computers on the desktop or Settings > Connections on the phone. That device then asks as a new device, and you have to allow it. Making a device read-only also turns on [Require approval](#require-approval-for-new-devices), or it could get full access back by itself.
 
 Read-only limits that key only. It doesn't limit Tailscale on port 7340, `plxd attach` over SSH, or a shell on the computer.
 
 ## Remove a computer or a device
 
-**A computer.** In Settings > Connections, open the computer's menu and choose Remove. It leaves your account and your devices stop reaching it. Your computers ask you before letting in a new device from then on. You can't remove the computer you're on from its own app. To do that, run `plx connect remove` there, which signs in again. To add a computer back, run the setup on it again.
+**A computer.** In Settings > Computers, open the computer's menu and choose Remove. It leaves your account and your devices stop reaching it. Your computers ask you before letting in a new device from then on. You can't remove the computer you're on from its own app. To do that, run `plx connect remove` there, which signs in again. To add a computer back, run the setup on it again.
 
-**A device.** Choose Revoke beside it in Settings > Connections. Your computer signs a removal and the relay passes it to your other online computers, which end that device's sessions right away. A computer that's offline catches up when it's back and another of your computers is online, or when one of your devices reaches it. Until then the session there still works. A removed key can't come back, and your computers [ask you](#require-approval-for-new-devices) before letting in a new one. That device can choose Start over with a new key, and you have to allow it again.
+**A device.** Choose Revoke beside it in Settings > Sharing & access. Your computer signs a removal and the relay passes it to your other online computers, which end that device's sessions right away. A computer that's offline catches up when it's back and another of your computers is online, or when one of your devices reaches it. Until then the session there still works. A removed key can't come back, and your computers [ask you](#require-approval-for-new-devices) before letting in a new one. That device can choose Start over with a new key, and you have to allow it again.
 
 Removing a device doesn't sign it out of your account. Until a computer hears of the removal, whoever has the device may get into it, even with a new key, and can do anything there. Turn on your other computers while one that knows of the removal is on.
 
@@ -178,7 +178,7 @@ Removing a device doesn't sign it out of your account. Until a computer hears of
 
 ## Tailscale
 
-Tailscale is optional. A computer with Tailscale reports its address as one more direct route, and a desktop on the same tailnet uses it with no relay traffic. The phone doesn't use Tailscale. The Tailscale switch in Settings > Connections also finds computers on your tailnet, and `plx devices`, `plx add <device>`, and `plx setup` keep working until a later release removes that path.
+Tailscale is optional. A computer with Tailscale reports its address as one more direct route, and a desktop on the same tailnet uses it with no relay traffic. The phone doesn't use Tailscale. The Tailscale switch in Settings > Sharing & access also finds computers on your tailnet, and `plx devices`, `plx add <device>`, and `plx setup` keep working until a later release removes that path.
 
 ## Proxies
 
@@ -192,7 +192,7 @@ Tailscale is optional. A computer with Tailscale reports its address as one more
 ## Check a connection
 
 - `plx connect status` prints the account, host id, relay state, and routes, then opens a real stream through the relay back to the computer. Each run spends one of its 30 new streams a minute. `--json` prints the same as one object.
-- Check connection in Settings > Connections does the same, and also checks your sign-in. Copy diagnostics copies a report with no token or user id in it, for a bug report.
+- Check connection in Settings > Sharing & access does the same, and also checks your sign-in. Copy diagnostics copies a report with no token or user id in it, for a bug report.
 - `npx plx-cli doctor` checks Parallax on this computer. It can fix some problems and hand the rest to Claude Code or Codex. In the app, it's Diagnose a problem in the command menu.
 
 Older copies of plx, including plx-cli 0.7.0 on npm, print no connection check. Older apps have no Check connection.

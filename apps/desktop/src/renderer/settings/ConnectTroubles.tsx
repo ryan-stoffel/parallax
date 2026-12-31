@@ -48,7 +48,10 @@ export function ConnectTroubles({
   onComputers?: () => void;
   className?: string;
 }) {
-  const troubles = hereTroubles(here);
+  // plxd's own web client can't sign in to an account, so it offers no row whose button would.
+  const troubles = hereTroubles(here).filter(
+    (trouble) => !(window.parallax.web && trouble.fix === "signIn"),
+  );
   if (!troubles.length) return null;
   return (
     <div className={`${card} ${className}`}>
@@ -99,6 +102,11 @@ function TroubleRow({
           await window.parallax.retry(localId);
           await window.parallax.discoverAccount();
           hereChanged();
+          // Whether what this row names is over, so a click always has an answer.
+          if (!navigator.onLine) return trouble.title;
+          if (trouble.id !== "notOnline") return;
+          const answer = await window.parallax.request(localId, "remote/sessions", {});
+          return "result" in answer && answer.result.relay?.connected ? undefined : trouble.title;
         });
       case "startService":
         return setAsking(true);

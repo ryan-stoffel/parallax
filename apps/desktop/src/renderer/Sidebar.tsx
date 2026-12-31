@@ -4484,7 +4484,12 @@ export function SettingsNav({
   const [active, setActive] = useState(0);
   const box = useRef<HTMLInputElement>(null);
   const visible = (id: SettingsSection) => id !== "parallaxConnect" || showConnect;
-  const results = query.trim() ? searchSettings(query).filter((r) => visible(r.section)) : [];
+  // One on a hidden page shows where it is then, if anywhere.
+  const results = query.trim()
+    ? searchSettings(query).flatMap((r) =>
+        visible(r.section) ? [r] : r.otherwise ? [{ ...r, ...r.otherwise }] : [],
+      )
+    : [];
   const chosen = results[Math.min(active, results.length - 1)];
   const list = useId();
   const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];

@@ -35,6 +35,7 @@ let profile: Profile | null;
 let devices: DeviceHost[];
 let holdSessions: Promise<void> | undefined;
 let relayOnline: boolean;
+let hear: (hostId: string, state: unknown) => void;
 const request = vi.fn(async (_host: string, method: string, params: Partial<typeof settings>) => {
   if (method === "host/settings/set") Object.assign(settings, params);
   if (method === "remote/sessions" && holdSessions) await holdSessions;
@@ -82,7 +83,7 @@ beforeEach(() => {
       plxd: "1",
       protocol: 1,
     }),
-    onConnectionState: () => () => {},
+    onConnectionState: (listener) => ((hear = listener as typeof hear), () => {}),
     relayHosts: async () => [],
     discoverAccount: discover,
     onDevices: (listener) => (listener(devices), () => {}),
@@ -139,6 +140,102 @@ test("the switch turns Parallax Connect on in place, and the row says both direc
   expect(document.body.textContent).not.toContain("Parallax Connect is off");
 });
 
+const status = () => document.querySelector('span[role="status"]')?.textContent;
+const connectedText = "Connected. Your other devices can reach it.";
+
+test("a link kept only for notifications and webhooks can be turned off without turning Connect on", async () => {
+  await showPage();
+  expect(document.body.textContent).toContain("Notifications · Webhooks");
+  await click("Turn off");
+  expect(writes()).toEqual([["local", "host/settings/set", { relay: false }]]);
+  expect(register).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("Notifications · Webhooks");
+});
+
+test("a failed registration on Turn on says why and changes nothing", async () => {
+  const seen = vi.spyOn(notifications, "notify");
+  register.mockResolvedValueOnce("The relay didn't accept this sign-in.");
+  await showPage();
+  await click("Turn on");
+  expect(seen.mock.calls.at(-1)![0]).toMatchObject({
+    tone: "error",
+    title: "Couldn't turn on Parallax Connect",
+    body: "The relay didn't accept this sign-in.",
+  });
+  expect(writes()).toEqual([]);
+  expect(status()).toBe("Off. Your other devices can't reach it from other networks.");
+  seen.mockRestore();
+});
+
+test("the page follows a link that drops and returns while plxd stays up", async () => {
+  vi.useFakeTimers();
+  settings.remote = true;
+  await showPage();
+  expect(status()).toBe(connectedText);
+  relayOnline = false;
+  await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+  expect(status()).toBe("Connecting…");
+  relayOnline = true;
+  await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+  expect(status()).toBe(connectedText);
+});
+
+test("with plxd down the page says Not connected, and its switch can't be used", async () => {
+  settings.remote = true;
+  await showPage();
+  expect(status()).toBe(connectedText);
+  act(() => hear("local", { status: "connecting" }));
+  expect(status()).toBe("Not connected");
+  expect(
+    document.querySelector<HTMLButtonElement>('[aria-label="Parallax Connect"]')?.disabled,
+  ).toBe(true);
+});
+
+test("a late answer from an earlier connection can't mark the new one connected", async () => {
+  function Refresh() {
+    const access = useLocalAccess();
+    return <button onClick={access.reload}>Refresh</button>;
+  }
+  settings.remote = true;
+  await act(async () =>
+    root.render(
+      <>
+        <Refresh />
+        <ParallaxConnectSettings onComputers={() => {}} />
+      </>,
+    ),
+  );
+  expect(status()).toBe(connectedText);
+  let finishOld!: () => void;
+  holdSessions = new Promise<void>((resolve) => {
+    finishOld = resolve;
+  });
+  await click("Refresh");
+  act(() => hear("local", { status: "connecting" }));
+  expect(status()).toBe("Not connected");
+  let finishNew!: () => void;
+  holdSessions = new Promise<void>((resolve) => {
+    finishNew = resolve;
+  });
+  await act(async () => hear("local", await window.parallax.connectionState("local")));
+  expect(status()).toBe("Connecting…");
+  await act(async () => finishOld());
+  expect(status()).toBe("Connecting…");
+  await act(async () => finishNew());
+  expect(status()).toBe(connectedText);
+});
+
+test("an older plxd without the publishing switches still turns on, and shows none of them", async () => {
+  supportsPublishing = false;
+  await showPage();
+  await click("Turn on");
+  expect(register).toHaveBeenCalledOnce();
+  expect(settings).toMatchObject({ relay: true, remote: true });
+  await act(async () => root.render(<Sharing />));
+  expect(toggle("Publish agent activity")).toBeNull();
+  expect(toggle("Webhooks")).toBeNull();
+});
+
 test("no code is mentioned unless a computer requires approval", async () => {
   settings.remote = true;
   await showPage();
@@ -147,7 +244,7 @@ test("no code is mentioned unless a computer requires approval", async () => {
   expect(document.querySelector('[aria-label="Require approval for new devices"]')).toBeNull();
 });
 
-test("Require approval says how many computers have it on, why, and sets them all at once", async () => {
+test("Require approval says how many computers have it on and sets them all at once", async () => {
   settings.remote = true;
   const approval: Record<string, boolean> = { local: true, "account:studio": false };
   const readOnly = { id: "s", name: "Old laptop", createdAt: "", readOnly: true };
@@ -168,7 +265,8 @@ test("Require approval says how many computers have it on, why, and sets them al
   devices = [{ id: "account:studio", name: "studio", enabled: true } as DeviceHost];
   await showPage();
   expect(document.body.textContent).toContain("On for 1 of 2 computers.");
-  expect(document.body.textContent).toContain("On because MacBook has a read-only device.");
+  // A read-only device may be why, or the user, or a removal: the app can't tell, so it doesn't say.
+  expect(document.body.textContent).not.toContain("On because");
   expect(document.body.textContent).toContain("Show setup code");
   // On for one and off for the other: the switch shows neither, and a click turns it on for both.
   const approve = () => document.querySelector('[aria-label="Require approval for new devices"]')!;
@@ -277,7 +375,7 @@ test("a device that joins shows a notice, and its Remove asks before removing it
   await act(async () => hearJoin([{ id: "key-1", name: "ryans-air", host: "MacBook" }]));
   const notice = seen.mock.calls.at(-1)![0];
   // It says what the device can do, and what Remove does.
-  expect(notice.body).toContain("full control of your computers");
+  expect(notice.body).toContain("can use your computers");
   expect(notice.rows!.map((row) => row.text)).toEqual(["ryans-air"]);
   // And which computer it signed in to.
   expect(notice.rows![0]!.detail).toBe("Joined MacBook");
@@ -385,16 +483,14 @@ test("the open notice keeps its lines in place: a newer device goes below, whate
   expect(seen).toHaveBeenCalledTimes(1);
   // One device has its own words.
   expect(seen.mock.calls[0]![0].body).toBe(
-    "It has full control of your computers. Remove cuts it off from all of them.",
+    "It can use your computers. Remove cuts it off from all of them.",
   );
   // The newer one is reported first, and still goes below the line that's there.
   await act(async () => hearJoin([mini, pixel]));
   expect(seen).toHaveBeenCalledTimes(1);
   const notice = inPlace.mock.calls.at(-1)![0];
   expect(notice.rows!.map((row) => row.text)).toEqual(["Pixel 9", "mini"]);
-  expect(notice.body).toBe(
-    "Each has full control of your computers. Remove cuts one off from all of them.",
-  );
+  expect(notice.body).toBe("Each can use your computers. Remove cuts one off from all of them.");
   // The count shows once there are more than fit.
   const many = Array.from({ length: 50 }, (_, i) => ({ id: `d${i}`, name: `d${i}`, host: "" }));
   await act(async () => hearJoin([pixel, mini, ...many]));
@@ -438,6 +534,21 @@ test("Connect appears before Computers when available and disappears from search
   onSection.mockClear();
   enter();
   expect(onSection.mock.calls.at(-1)?.[0]).not.toBe("parallaxConnect");
+  // Signed out, Require approval is in Sharing & access, and search leads there.
+  const search = (showConnect: boolean) => {
+    render(showConnect);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        document.querySelector("input")!,
+        "Require approval",
+      );
+      document.querySelector("input")!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    enter();
+    return onSection.mock.calls.at(-1);
+  };
+  expect(search(false)).toEqual(["sharing", "require-approval"]);
+  expect(search(true)).toEqual(["parallaxConnect", "require-approval"]);
 });
 
 function Sharing() {

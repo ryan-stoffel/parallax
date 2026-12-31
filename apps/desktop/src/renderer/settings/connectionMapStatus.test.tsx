@@ -113,7 +113,7 @@ test("with Parallax Connect off here, a connected computer says what works on bo
   await show();
   expect(cardText()).toContain("You can use it from here · Same network");
   expect(cardText()).toContain("build-box can reach this computer only on the same network.");
-  expect(mapText()).toContain("You can use it from here");
+  expect(mapText()).toContain("From here only");
   // Off cuts only the way in from other networks.
   expect(document.body.textContent).toContain(
     "can't reach MacBook from other networks until it's on. Ones already signed in still can on the same network.",

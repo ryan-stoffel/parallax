@@ -4,7 +4,7 @@
 
 Start here:
 
-1. Run `npx plx-cli connect status` on the computer you can't reach, or choose Check connection in Settings > Connections there. Both name the first part that failed.
+1. Run `npx plx-cli connect status` on the computer you can't reach, or choose Check connection in Settings > Sharing & access there. Both name the first part that failed.
 2. Find the message below. `<reason>` stands for text that varies.
 3. If it isn't here, run `npx plx-cli doctor`, then check [the logs](#logs).
 
@@ -25,15 +25,15 @@ Each result names a part: `signIn`, `relay`, `listener`, or `stream` in `check.f
 | --- | --- |
 | `The relay didn't accept this sign-in.` | Sign in again from Profile in the sidebar. |
 | `The relay can't reach Clerk to check this sign-in.` | Clerk, the sign-in service, is out of reach. Try again in a few minutes. |
-| `This computer isn't on the account you're signed in to.` | Run `npx plx-cli connect` on this computer, or turn Reach from anywhere off and on in Settings, to register it. |
-| `The relay doesn't know this computer.` | Run `npx plx-cli connect` on this computer, or turn Reach from anywhere off and on in Settings, to register it. |
+| `This computer isn't on the account you're signed in to.` | Run `npx plx-cli connect` on this computer, or turn Parallax Connect off and on in Settings, to register it. |
+| `The relay doesn't know this computer.` | Run `npx plx-cli connect` on this computer, or turn Parallax Connect off and on in Settings, to register it. |
 
 ### Relay (`relay`)
 
 | Message | What to do |
 | --- | --- |
-| `This computer's connection to the relay is off.` | Turn on Reach from anywhere in Settings, or run `npx plx-cli connect`. |
-| `plxd can't read its host key: <reason>` | Run `npx plx-cli connect` on this computer, or turn Reach from anywhere off and on in Settings. |
+| `This computer's connection to the relay is off.` | Turn on Parallax Connect in Settings, or run `npx plx-cli connect`. |
+| `plxd can't read its host key: <reason>` | Run `npx plx-cli connect` on this computer, or turn Parallax Connect off and on in Settings. |
 | `The relay is limiting this account's requests for now.` | Wait a minute, then check again. |
 | `The relay answered <status>.` | Check this computer's internet connection and clock, then check again. If both are fine, the relay may be down, so try again in a few minutes. |
 | `Parallax couldn't reach the relay: <reason>` | The same. Also check any proxy or firewall for `relay.parallax.codes`. See [Proxies](guide.md#proxies). |
@@ -88,10 +88,10 @@ The relay's streams end at `plxd`'s listener on this computer, TCP port 7341.
 | What it shows | What to do |
 | --- | --- |
 | `Account`: `not signed in (run plx connect)` | Run `npx plx-cli connect` on this computer. |
-| `Relay`: `off` | Turn on Reach from anywhere in Settings, or run `npx plx-cli connect`. |
+| `Relay`: `off` | Turn on Parallax Connect in Settings, or run `npx plx-cli connect`. |
 | `Relay`: `on, not connected: <reason>` | See the reason under [Relay](#relay-relay). |
 | `This computer isn't registered with the relay yet. Sign in to Parallax to register it.` | Run `npx plx-cli connect` here, or sign in to the app here. |
-| `Reach from anywhere`: `off` | This row is the setting the app calls Pair computers on this network. Turn that on, or run `npx plx-cli connect`. The app's Reach from anywhere switch is the `Relay` row. |
+| `Reach from anywhere`: `off` | This row is the setting the app calls Pair computers on this network. Turn that on, or run `npx plx-cli connect`. The app's Parallax Connect switch turns on this row and the `Relay` row. |
 | `Reach from anywhere`: `on, not listening: <reason>` | See the reason under [Listener](#listener-listener). |
 | `Routes`: `none` | The listener isn't up. Fix that first. |
 | `<device> is waiting for approval. Run plx connect approve.` | Run `npx plx-cli connect approve`, compare the codes, then press Enter, or `n` to deny. |
@@ -118,7 +118,7 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `Couldn't start plxd: <reason>` | Run `npx plx-cli doctor`. |
 | `plxd stopped answering: <reason>` | Run `npx plx-cli doctor`. |
 | `The relay didn't accept this sign-in.` | Run `npx plx-cli connect` again and sign in. |
-| `The relay answered 403: too_many_hosts` | The account has its 10 computers. Remove one in Settings > Connections. |
+| `The relay answered 403: too_many_hosts` | The account has its 10 computers. Remove one in Settings > Computers. |
 | `The relay answered <status>: <reason>` | Try again in a few minutes. |
 | `Parallax couldn't reach the relay: <reason>` | Check this computer's network, proxy, and firewall for `relay.parallax.codes`. plx ignores proxy settings, but plxd doesn't. See [Proxies](guide.md#proxies). |
 | `It isn't online: it didn't connect in time` | `plxd` didn't reach the relay and start listening within 60 seconds. Run `npx plx-cli connect status`. |
@@ -152,7 +152,7 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `Can't reach Clerk sign-in` | Wait. Computers on this network keep working. New Parallax Connect connections and sign-ins wait until it's back. |
 | `This computer isn't on your account` | If you didn't remove it, choose Set up again, which registers it with one click. |
 | `Finish signing in` | Choose it, and allow Parallax once more in your browser. Your computers then trust this one with no code. Everything it reached before keeps working meanwhile. |
-| `This computer was removed` | Choose Start over with a new key in Settings > Connections, then allow this computer on another device. |
+| `This computer was removed` | Choose Start over with a new key in Settings > Computers, then allow this computer on another device. |
 | `This computer is read-only` | It stays that way. For full access, choose Start over with a new key, then allow this computer on another device. |
 | `<computer> is near its daily relay limit` | Nothing yet. It still works over the LAN, which doesn't count. |
 | `<computer> reached its daily relay limit` | The relay won't connect to it until the time shown. It still works over the LAN. |
@@ -163,12 +163,12 @@ Settings > Computers and Settings > Parallax Connect list what stops this comput
 
 | Message | What to do |
 | --- | --- |
-| `No internet` | Check this computer's network. Computers on the same network still work. |
+| `No internet` | Check this computer's network. No other computer is in reach until it's back. |
 | `Sign in to connect your computers` | Sign in. Your browser asks you to choose Allow twice, once for your account and once for this computer. |
 | `Your sign-in expired` | Choose Sign in again. Your computers reconnect by themselves. |
 | `Your account is full` | An account holds 10 computers. Choose one to remove. |
 | `Parallax Connect is off on <computer>` | Choose Turn on. Until then you can use your other computers from here, and their status reads `You can use it from here`. They and your phone can't reach this one from other networks. Ones already signed in still can on the same network. |
-| `<computer> can't get to Parallax Connect` | Choose Try again, and check this computer's network. |
+| `<computer> can't get to Parallax Connect` | Choose Try again, and check this computer's network. If that didn't help, a notice says `Still out of reach`. |
 | `macOS is keeping Parallax off your local network` with Fix now | Parallax's background service isn't the one running. Fix now moves Parallax to it, which stops the agents running on this computer. The service keeps running after you quit Parallax. |
 | `macOS is keeping Parallax off your local network` with Open System Settings | In System Settings, go to Privacy & Security > Local Network and turn on `plxd`, which is Parallax's background service. Until then, computers in the same room connect through Parallax Connect, which is slower. |
 
@@ -191,9 +191,9 @@ If a new device still has to wait for an Allow after that, check Require approva
 
 | Message | What to do |
 | --- | --- |
-| `Needs its setup code` | Type the code from its terminal, or from Show setup code in its Settings > Connections. On that computer, `npx plx-cli connect approve` shows a new one. |
+| `Needs its setup code` | Type the code from its terminal, or from Show setup code in its Settings > Parallax Connect. On that computer, `npx plx-cli connect approve` shows a new one. |
 | `Not reachable` | That computer may be asleep or offline, or Parallax Connect is off there. Wake it, or open Parallax on it and check that it's signed in with Parallax Connect on. It reconnects by itself. Try again checks now. |
-| `You can use it from here` | You can use that computer from here. It can reach this one only on the same network. The fix is in the list above the computers. |
+| `You can use it from here`, or `From here only` on the connection map | You can use that computer from here. It can reach this one only on the same network. The fix is in the list above the computers. |
 | `<computer> needs an update to work with this version of Parallax.` | Choose Update. |
 | `Allow it if it shows <code>` | Compare with that computer's screen. Allow only if they match. Another code, or none, means something else is answering. |
 | `Confirm it there · <code>` | Press Enter in that computer's terminal, or Allow in its Parallax. |
@@ -221,10 +221,10 @@ If a new device still has to wait for an Allow after that, check Require approva
 
 | Message | What to do |
 | --- | --- |
-| `This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.` | Do what it says, or run `npx plx-cli connect remove` here. |
+| `This is the computer you're on. Remove it from another one, or turn off Parallax Connect.` | Do what it says, or run `npx plx-cli connect remove` here. |
 | `That computer isn't on your account anymore.` | Nothing to do. Add it again if you want it back. |
-| `Couldn't turn Reach from anywhere on` with `The relay answered 403: too_many_hosts` | The account has its 10 computers. Remove one. |
-| `Couldn't turn Reach from anywhere on` with `The relay didn't accept this sign-in.` | Sign in again from Profile in the sidebar. |
+| `Couldn't turn on Parallax Connect` with `The relay answered 403: too_many_hosts` | The account has its 10 computers. Remove one. |
+| `Couldn't turn on Parallax Connect` with `The relay didn't accept this sign-in.` | Sign in again from Profile in the sidebar. |
 | `Enter an address, with a port if it isn't 7341.` | Enter an address. |
 | `Enter only the address and port, with no https:// or path.` | Remove the scheme and path. |
 | `That isn't an address. Add a port only if it isn't 7341.` | Check what you typed. |

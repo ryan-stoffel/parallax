@@ -767,7 +767,7 @@ const guestFiles = (() => {
   ];
 })();
 const lan = {
-  on: location.hash.includes("family") && !/here=(off|full)/.test(location.hash),
+  on: location.hash.includes("family") && !/here=(off|full|notify)/.test(location.hash),
   relay: guestShown || (location.hash.includes("family") && !/here=(off|full)/.test(location.hash)),
   approval: false,
   sessions: (guestShown
@@ -2076,7 +2076,8 @@ function hostOf(runId: string): string {
 const accountsShown = location.hash.includes("accounts");
 // `#family` (PLX-1995): the same-account rule, where signed-in computers arrive connected with no
 // code. With `#onboarding` they arrive after the sign-in. Its switches, joined with `&`:
-// `here=off|signedout|expired|full|outage|dropped|unlinked` for this computer's trouble,
+// `here=off|notify|signedout|expired|full|outage|dropped|unlinked` for this computer's trouble,
+// where `notify` keeps the link on for notifications and webhooks alone,
 // `lan=service|denied` for macOS's Local Network block, `old` for a computer that needs an update,
 // `approval` for Require approval on, with a computer that asks for its code, and `joins` for a
 // device that joins a few seconds in, `finish` for a computer that waits on Finish signing in, and

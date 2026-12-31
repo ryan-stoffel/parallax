@@ -92,7 +92,7 @@ export function hereTroubles(h: HereFacts): Trouble[] {
         id: "noInternet",
         title: t("No internet"),
         body: t(
-          "{{name}} is offline, so only computers on the same network are in reach. The rest come back by themselves.",
+          "{{name}} isn't on any network, so your other computers are out of reach. They come back by themselves.",
           { name: h.name },
         ),
         fix: "retry",

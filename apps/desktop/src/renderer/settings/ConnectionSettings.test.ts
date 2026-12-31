@@ -146,7 +146,7 @@ test("a computer's card says how it's connected, and under that the one thing wr
   // The connection map shows the same status without the route.
   expect(
     computerStatus({ ...studio, state: up, route: "relay:abc", here: off, brief: true }).text,
-  ).toBe("You can use it from here");
+  ).toBe("From here only");
   expect(computerStatus({ kind: "tailnet", state: up, brief: true }).text).toBe("Connected");
   // Nothing on the account works from here: the card names this computer's trouble.
   const signedOut = { title: "Sign in to connect your computers", cuts: "both" } as const;

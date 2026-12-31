@@ -205,3 +205,10 @@ The fourth row is what this decision costs, and 0091 chose against it. Until now
 - The account's password now matters as much as the computers do. The [guide](../connect/guide.md) says so and points to Require approval.
 - Clerk's dashboard has three switches this depends on: PKCE, the device grant, and the consent page, all on "Parallax Devices". The first two are checked before each release. The consent page can't be checked from outside.
 - A new Clerk signing key has to ship in a release before Clerk signs with it.
+
+Amended 2026-12-31 (PLX-1995). **What the desktop app shows changed, and none of the rules above did.**
+
+- **One notice for everything that joined.** It lists each new device or computer by its whole name with the computer it joined, and each line has its own Remove, which asks first. It says each can use the user's computers, which holds for a computer added with `plx connect` too. A removal that a computer hasn't confirmed says so with a warning, and never with a check mark.
+- **One Require approval switch.** Settings > Parallax Connect has one switch for this computer and every connected computer on the account. Each computer still keeps its own setting. When some have it on, the switch shows a mixed state and a click turns it on everywhere. It names the computers it couldn't change and the ones it can't read, and gives no reason for the setting being on, since the app can't know one. While the app is signed out and `plxd` is signed in, the switch is in Sharing & access.
+- **Finish signing in is offered once**, above the list in Settings > Computers and on Parallax Connect, and not on each computer's card. A computer that waits on it reads "Not connected" and offers Use a code instead.
+- **An Allow question says why it was asked** only when the computer that asked is known to have Require approval on.
