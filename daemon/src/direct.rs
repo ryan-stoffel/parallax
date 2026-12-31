@@ -888,6 +888,7 @@ mod tests {
     use super::*;
     use std::future::poll_fn;
     use std::net::Ipv4Addr;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{DuplexStream, duplex};
     use tokio::time::timeout;
 
@@ -1204,6 +1205,78 @@ mod tests {
         assert_eq!(routes, [Route::Relay, Route::Udp, Route::Relay]);
         assert_eq!(why, Some(Why::SameNetwork));
         assert!(server.relayed() > 100);
+    }
+
+    /// A session busy both ways, with no direct path, whose TURN server then goes silent. Every
+    /// message arrives once, whole and in order, across the move to it and the move back, and a
+    /// request sent before both gets its answer after them.
+    #[tokio::test]
+    async fn a_running_call_and_a_large_transfer_survive_a_udp_relay_that_dies() {
+        /// The messages, of 32 KiB each, that cross on each route before the next step.
+        const PARTS: usize = 500;
+        let part = |n: usize| Message::text(format!("{n:08}").repeat(4096));
+        let [call, answer, end] = ["call", "answer", "end"].map(Message::text);
+        let mut server = Some(turn_server().await);
+        let ask = credentials(Duration::from_hours(1));
+        let (mut a, mut b, handshake) = pair_on(server.as_ref().unwrap(), false, ask).await;
+        handshake.finish();
+        a.send(call.clone()).await.unwrap();
+        assert_eq!(b.next().await.unwrap().unwrap(), call);
+        let carried = a.progress.carried.subscribe();
+        let ((mut a_send, mut a_read), (mut b_send, mut b_read)) = (a.split(), b.split());
+        let done = AtomicBool::new(false);
+        let sending = async |to: &mut futures_util::stream::SplitSink<Peer, Message>, last| {
+            for n in 0.. {
+                if done.load(Ordering::SeqCst) {
+                    break;
+                }
+                to.send(part(n)).await.unwrap();
+            }
+            to.send(last).await.unwrap();
+        };
+        let upload = async {
+            for n in 0.. {
+                let message = b_read.next().await.unwrap().unwrap();
+                if message == end {
+                    break;
+                }
+                assert!(message == part(n), "part {n} of the upload");
+            }
+        };
+        let download = async {
+            let mut routes = vec![(Route::Relay, 0)];
+            for n in 0.. {
+                let message = a_read.next().await.unwrap().unwrap();
+                if message == answer {
+                    break;
+                }
+                assert!(message == part(n), "part {n} of the download");
+                let route = carried.borrow().route;
+                if routes.last().unwrap().0 != route {
+                    routes.push((route, 0));
+                }
+                let step = routes.len();
+                let parts = &mut routes.last_mut().unwrap().1;
+                *parts += 1;
+                match (step, *parts) {
+                    (2, PARTS) => drop(server.take()),
+                    (3, PARTS) => done.store(true, Ordering::SeqCst),
+                    _ => {}
+                }
+            }
+            routes
+        };
+        let all = async {
+            tokio::join!(
+                sending(&mut a_send, end.clone()),
+                sending(&mut b_send, answer.clone()),
+                upload,
+                download
+            )
+        };
+        let ((), (), (), routes) = timeout(Duration::from_mins(1), all).await.unwrap();
+        let ways: Vec<_> = routes.iter().map(|&(route, _)| route).collect();
+        assert_eq!(ways, [Route::Relay, Route::Udp, Route::Relay]);
     }
 
     #[tokio::test]

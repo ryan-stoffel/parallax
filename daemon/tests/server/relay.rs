@@ -53,6 +53,10 @@ use crate::you_sync::{TABS, body, list, until, write};
 mod host_proof;
 mod moving;
 mod proxied;
+#[cfg(feature = "fake-backend")]
+#[path = "../common/turn_server.rs"]
+#[expect(dead_code, reason = "these tests choose the server's address")]
+mod turn_server;
 
 async fn set_relay(client: &mut Client, on: bool) {
     client
@@ -1926,79 +1930,230 @@ async fn pipeline_upload_reads(
         .unwrap_or_else(|_| panic!("{} upload reads still pending", pending.len()));
 }
 
-/// Run under `relay/scripts/e2e.mjs` with `--features fake-backend` and `PLXD_TEST_DIRECT_LOOPBACK=1`.
+/// The STUN and TURN server's address in `PLXD_TEST_TURN`, when that keeps two computers from
+/// reaching each other without it, by a `!` ahead of the address, just as `apart` says.
+#[cfg(feature = "fake-backend")]
+fn lab(apart: bool) -> Option<std::net::SocketAddr> {
+    let server = std::env::var("PLXD_TEST_TURN").ok()?;
+    let address = server.strip_prefix('!');
+    (address.is_some() == apart).then(|| address.unwrap_or(&server).parse().unwrap())
+}
+
+/// A dial through a client plxd to a host that both ends approved, once its `initialize` answered.
+#[cfg(feature = "fake-backend")]
+struct Dialed {
+    host: InProcess,
+    client: Client,
+    local: InProcess,
+    proxy: Proxy,
+    lines: tokio_util::codec::Framed<plxd::transport::Stream, tokio_util::codec::LinesCodec>,
+    laptop: tempfile::TempDir,
+    _dir: tempfile::TempDir,
+}
+
+#[cfg(feature = "fake-backend")]
+impl Dialed {
+    /// With `moves`, the dial also says each way the session's messages go.
+    async fn start(url: &str, token: &str, moves: bool) -> Self {
+        use tokio_util::codec::{Framed, LinesCodec};
+
+        let proxy = Proxy::start(url).await;
+        let (dir, laptop) = (temp_dir(), temp_dir());
+        let (host, mut client, id) = online_through(dir.path(), &proxy, token).await;
+        let route = format!("relay:{id}");
+        relay::sign_in(url.to_owned(), token.to_owned());
+        pair_through(&mut client, &route, &id, laptop.path()).await;
+        let local = InProcess::start(InProcess::config(laptop.path()));
+        Client::ready(&local.socket)
+            .await
+            .call::<AccessMerge>(AccessMergeParams {
+                approved_hosts: vec![id.clone()],
+                ..AccessMergeParams::default()
+            })
+            .await
+            .unwrap();
+
+        let before = proxy.shared.bytes.load(Ordering::SeqCst);
+        let stream = plxd::transport::connect(&local.socket).await.unwrap();
+        let lines = Framed::new(stream, LinesCodec::new());
+        let mut dialed = Self {
+            host,
+            client,
+            local,
+            proxy,
+            lines,
+            laptop,
+            _dir: dir,
+        };
+        dialed.lines.send("PLXD-DIAL/1".to_owned()).await.unwrap();
+        assert_eq!(dialed.answer().await["dial"], 1);
+        let request = json!({
+            "routes": [route], "account": id, "direct": true, "moves": moves,
+            "relay": [url, token], "lines": [INITIALIZE],
+        });
+        dialed.lines.send(request.to_string()).await.unwrap();
+        let answer = dialed.answer().await;
+        assert_eq!(answer["connected"]["route"], route, "{answer}");
+        let initialized = dialed.answer().await;
+        assert!(initialized["result"].is_object(), "{initialized}");
+        let after = dialed.proxy.shared.bytes.load(Ordering::SeqCst);
+        assert!(after > before, "the dial started through the relay");
+        dialed
+    }
+
+    async fn line(&mut self) -> String {
+        next_line(&mut self.lines).await
+    }
+
+    async fn answer(&mut self) -> Value {
+        serde_json::from_str(&self.line().await).unwrap()
+    }
+
+    async fn stop(self) {
+        self.local.stop().await;
+        self.host.stop().await;
+    }
+}
+
+#[cfg(feature = "fake-backend")]
+async fn next_line(
+    lines: &mut (
+             impl futures_util::Stream<Item = Result<String, tokio_util::codec::LinesCodecError>> + Unpin
+         ),
+) -> String {
+    tokio::time::timeout(PATIENCE, lines.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+}
+
+/// Run under `relay/scripts/e2e.mjs` with `--features fake-backend` and a free loopback address in
+/// `PLXD_TEST_TURN`.
 #[cfg(feature = "fake-backend")]
 #[tokio::test]
 async fn an_approved_dial_goes_direct_until_the_host_revokes_it() {
-    use tokio::time::timeout;
-    use tokio_util::codec::{Framed, LinesCodec};
-
-    let (Ok(url), Ok(token), Ok("1")) = (
+    let (Ok(url), Ok(token), Some(address)) = (
         std::env::var("PLXD_TEST_RELAY_URL"),
         std::env::var("PLXD_TEST_RELAY_TOKEN"),
-        std::env::var("PLXD_TEST_DIRECT_LOOPBACK").as_deref(),
+        lab(false),
     ) else {
         return;
     };
-    let proxy = Proxy::start(&url).await;
-    let (dir, laptop) = (temp_dir(), temp_dir());
-    let (host, mut client, id) = online_through(dir.path(), &proxy, &token).await;
-    let route = format!("relay:{id}");
-    relay::sign_in(url.clone(), token.clone());
-    pair_through(&mut client, &route, &id, laptop.path()).await;
-    let local = InProcess::start(InProcess::config(laptop.path()));
-    Client::ready(&local.socket)
-        .await
-        .call::<AccessMerge>(AccessMergeParams {
-            approved_hosts: vec![id.clone()],
-            ..AccessMergeParams::default()
-        })
-        .await
-        .unwrap();
-
-    let bytes = || proxy.shared.bytes.load(Ordering::SeqCst);
-    let before = bytes();
-    let stream = plxd::transport::connect(&local.socket).await.unwrap();
-    let (mut write, mut read) = Framed::new(stream, LinesCodec::new()).split();
-    let mut next = async || {
-        timeout(PATIENCE, read.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap()
-    };
-    write.send("PLXD-DIAL/1".to_owned()).await.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&next().await).unwrap()["dial"],
-        1
-    );
-    let request = json!({
-        "routes": [route], "account": id, "direct": true,
-        "relay": [url, token], "lines": [INITIALIZE],
-    });
-    write.send(request.to_string()).await.unwrap();
-    let answer: Value = serde_json::from_str(&next().await).unwrap();
-    assert_eq!(answer["connected"]["route"], route, "{answer}");
-    let initialized: Value = serde_json::from_str(&next().await).unwrap();
-    assert!(initialized["result"].is_object(), "{initialized}");
-    assert!(bytes() > before, "the dial started through the relay");
-
+    let _stun = turn_server::TurnServer::start(address).await;
+    let mut dialed = Dialed::start(&url, &token, false).await;
+    let bytes = || dialed.proxy.shared.bytes.load(Ordering::SeqCst);
+    let (mut write, mut read) = (&mut dialed.lines).split();
+    let mut next = async || next_line(&mut read).await;
     assert_direct(&mut write, &mut next, bytes, 2).await;
     pipeline_upload_reads(&mut write, &mut next).await;
     assert_direct(&mut write, &mut next, bytes, 2000).await;
 
-    client
+    dialed
+        .client
         .call::<AccessRemove>(AccessRemoveParams {
-            thumbprint: crate::account::thumbprint(laptop.path()),
+            thumbprint: crate::account::thumbprint(dialed.laptop.path()),
         })
         .await
         .unwrap();
-    let end = timeout(REMOVAL_ARRIVES, next())
+    let end = tokio::time::timeout(REMOVAL_ARRIVES, next())
         .await
         .expect("revocation ends the dial");
     assert!(end.starts_with('\x01'), "{end}");
-    local.stop().await;
-    host.stop().await;
+    drop((write, read));
+    dialed.stop().await;
+}
+
+/// Two computers that can't reach each other move their session to the TURN server, and back to
+/// the relay when that dies, with a call running and a transfer under way. The call was sent
+/// before the first move and answers after the second, and every read arrives once, whole.
+///
+/// Run under `relay/scripts/e2e.mjs` with `--features fake-backend` and `!` and a free loopback
+/// address in `PLXD_TEST_TURN`.
+#[cfg(feature = "fake-backend")]
+#[tokio::test]
+async fn a_running_call_and_a_transfer_survive_a_udp_relay_that_dies() {
+    /// The reads answered on each route before the next step, 128 KiB each.
+    const READS: usize = 200;
+    const AHEAD: u64 = 16;
+    let (Ok(url), Ok(token), Some(address)) = (
+        std::env::var("PLXD_TEST_RELAY_URL"),
+        std::env::var("PLXD_TEST_RELAY_TOKEN"),
+        lab(true),
+    ) else {
+        return;
+    };
+    let mut turn = Some(turn_server::TurnServer::start(address).await);
+    let mut dialed = Dialed::start(&url, &token, true).await;
+    let request = |id: u64, method: &str, params: Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+    };
+
+    let access = request(2, "access/get", json!({}));
+    dialed.lines.send(access).await.unwrap();
+    let version = dialed.answer().await["result"]["version"].clone();
+    let running = request(3, "access/get", json!({"after": version}));
+    dialed.lines.send(running).await.unwrap();
+
+    let data = "A".repeat(128 * 1024);
+    let upload = request(4, "host/upload", json!({"name": "test.bin", "data": data}));
+    dialed.lines.send(upload).await.unwrap();
+    // The session may move from here on.
+    let mut routes = vec![("relay".to_owned(), 0)];
+    let mut path = Value::Null;
+    let mut pending = std::collections::HashSet::from([4]);
+    let mut ids = 1000..;
+    while !pending.is_empty() {
+        let line = dialed.line().await;
+        if let Some(moved) = line.strip_prefix('\x02') {
+            let moved: Value = serde_json::from_str(moved).unwrap();
+            let route = moved["route"].as_str().unwrap();
+            // It repeats a route once it knows why there's no direct one.
+            if routes.last().unwrap().0 != route {
+                routes.push((route.to_owned(), 0));
+            }
+            continue;
+        }
+        let mut reply: Value = serde_json::from_str(&line).unwrap();
+        let id = reply["id"].as_u64().unwrap();
+        assert!(pending.remove(&id), "unexpected or second reply {id}");
+        if id == 4 {
+            path = reply["result"]["path"].take();
+        } else {
+            assert!(reply["result"]["data"] == data, "wrong data for {id}");
+            routes.last_mut().unwrap().1 += 1;
+        }
+        match (routes.len(), routes.last().unwrap().1) {
+            (2, READS) => {
+                let turn = turn.take().expect("one server");
+                assert!(turn.relayed() > READS, "only {} packets", turn.relayed());
+            }
+            (3, READS..) => continue,
+            _ => {}
+        }
+        while pending.len() < usize::try_from(AHEAD).unwrap() {
+            let id = ids.next().unwrap();
+            pending.insert(id);
+            let read = request(id, "host/readUpload", json!({"path": path}));
+            dialed.lines.send(read).await.unwrap();
+        }
+    }
+    let ways: Vec<_> = routes.iter().map(|(route, _)| route.as_str()).collect();
+    assert_eq!(ways, ["relay", "udp", "relay"]);
+
+    // Nothing changed who may sign in until now, so the first call is still running.
+    dialed
+        .client
+        .call::<AccessMerge>(AccessMergeParams {
+            approved_hosts: vec!["B".repeat(43)],
+            ..AccessMergeParams::default()
+        })
+        .await
+        .unwrap();
+    let answer = dialed.answer().await;
+    assert_eq!(answer["id"], 3, "{answer}");
+    assert_ne!(answer["result"]["version"], version);
+    dialed.stop().await;
 }
 
 /// How long plxd's control connection may take to notice a silent link (PLX-1547): two of its 4 s

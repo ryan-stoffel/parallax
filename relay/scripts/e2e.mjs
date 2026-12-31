@@ -47,9 +47,11 @@ const port = Number(process.env.PLX_E2E_PORT) || await new Promise((resolve) => 
     server.close(() => resolve(port));
   });
 });
-const keys = createHttpServer((_, res) => {
+const keys = createHttpServer((req, res) => {
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify(jwks));
+  // In Cloudflare's place, for the test server in daemon/tests/common/turn_server.rs (0118).
+  const turn = { iceServers: [{ urls: [], username: "user", credential: "credential" }] };
+  res.end(JSON.stringify(req.url.startsWith("/v1/turn/") ? turn : jwks));
 });
 await new Promise((resolve) => keys.listen(0, "127.0.0.1", resolve));
 keys.unref();
@@ -59,7 +61,11 @@ const envFile = join(scratch, ".env");
 // A third issuer gives the removal test its own relay account for the same user id, since the
 // tests together register more computers than one account holds.
 const removals = `${issuer}/removals`;
-writeFileSync(envFile, `CLERK_ISSUER=${issuer},${production},${removals}\nCLERK_JWKS='${JSON.stringify(jwks)}'\n`);
+// Only for the tests that PLXD_TEST_TURN turns on.
+const turn = process.env.PLXD_TEST_TURN
+  ? `TURN_API=${production}\nTURN_KEY_ID=e2e\nTURN_KEY_API_TOKEN=e2e\nTURN_USERS=user_e2e\n`
+  : "";
+writeFileSync(envFile, `CLERK_ISSUER=${issuer},${production},${removals}\nCLERK_JWKS='${JSON.stringify(jwks)}'\n${turn}`);
 
 const wrangler = spawn(
   join(relayDir, "node_modules", ".bin", "wrangler"),
