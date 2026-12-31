@@ -32,7 +32,9 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::connect::free_port;
-use crate::remote::{LOOPBACK, https, listening, open_account, refusal, set_remote, try_listening};
+use crate::remote::{
+    LOOPBACK, Logged, https, listening, open_account, refusal, set_remote, try_listening,
+};
 use crate::support::{Client, InProcess, kind, temp_dir};
 
 pub(crate) const USER: &str = "user_1";
@@ -849,6 +851,29 @@ async fn a_refused_sign_in_closes_its_connection_and_a_waiting_one_stays() {
     assert_eq!(refused, (401, "close".to_owned()));
     let waiting = ask(&token(&issuer, USER)).await;
     assert_eq!(waiting, (202, "keep-alive".to_owned()));
+    server.stop().await;
+}
+
+/// A sign-in is part of the try that led to it, so its requests carry that try's id (PLX-1996).
+#[tokio::test]
+async fn a_sign_ins_requests_carry_its_trys_id() {
+    let issuer = clerk().await;
+    let dir = temp_dir();
+    let (server, mut client, route, host_id) = host(dir.path(), &issuer).await;
+    set_relay(&mut client, true).await;
+    let phone = temp_dir();
+    let logged = Logged::default();
+    let logging = logged.start();
+    let attempt = plxd::attempt::Attempt::new(Some("0123456789abcdef"), None, true);
+    let routes = [route];
+    let refused = sign_in(&issuer, &routes, &host_id, "user_2", "phone", phone.path());
+    let refused = Box::pin(attempt.run(refused)).await;
+    assert!(matches!(refused, Err(remote::Error::Refused)));
+    drop(logging);
+    let said = logged.take();
+    let line = said.lines().find(|line| line.contains("/api/auth/account"));
+    let line = line.unwrap_or_else(|| panic!("{said}"));
+    assert!(line.contains("trace=0123456789abcdef"), "{line}");
     server.stop().await;
 }
 

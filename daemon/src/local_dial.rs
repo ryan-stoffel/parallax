@@ -45,7 +45,7 @@ use tokio::io::{
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
-use tracing::{Instrument as _, debug, info_span};
+use tracing::debug;
 
 use crate::attempt::Attempt;
 use crate::direct::Carried;
@@ -600,14 +600,11 @@ where
             revoked.await;
         }
     };
-    // Names the try in the lines on the way its packets go ([`crate::direct`]).
-    let bridging = remote::bridge(socket, input, output)
-        .instrument(info_span!("dial", trace = %attempt.trace()));
     let bridged = tokio::select! {
         biased;
         () = stop.cancelled() => Err(io::Error::other("this computer's plxd is stopping")),
         () = revoked, if dialed.direct => Err(io::Error::other("this computer no longer trusts the host")),
-        bridged = within(Some(Arc::clone(&scope)), bridging) => bridged,
+        bridged = within(Some(Arc::clone(&scope)), remote::bridge(socket, input, output)) => bridged,
     };
     let ended = Ended {
         exit: i32::from(bridged.is_err()),

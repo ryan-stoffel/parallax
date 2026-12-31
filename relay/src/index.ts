@@ -504,7 +504,7 @@ const routes = {
       if (kind !== "hooks") {
         const response = await relayed(env, request, id, action!, parts[4] ?? "", limit, ctx);
         const trace = action === "connect" ? traceOf(request) : undefined;
-        // One past the anonymous limit gets no line, or anyone could write them without end.
+        // One past the anonymous limit gets no line.
         if (trace && (await limit).success) logEvent("client_connect", { host: short(id), trace, ...(await outcome(response)) });
         return response;
       }

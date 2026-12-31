@@ -65,7 +65,7 @@ pub(crate) enum Stage {
     Listener,
     /// The other computer's key.
     Key,
-    /// Whether the other computer lets this one in.
+    /// Whether the other computer lets this one in, by the session this one keeps for it.
     Access,
     /// The session after it did.
     Session,
@@ -75,17 +75,15 @@ pub(crate) enum Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Reason {
-    /// The app isn't signed in, so there was no token to send.
-    SignedOut,
+    /// The app gave no token to send: it isn't signed in, or it has no fresh one yet.
+    NoToken,
     /// The relay didn't take the sign-in.
     Refused,
-    /// This computer's clock is off.
-    Clock,
     RateLimited,
     DailyLimit,
     /// The other computer has too many streams open.
     Busy,
-    /// Nothing took the connection.
+    /// Nothing took the connection. At the sign-in, the relay couldn't reach Clerk to check it.
     Unreachable,
     /// It took more than its time.
     Timeout,
@@ -172,7 +170,6 @@ impl Tried {
             Error::WrongHost => (Stage::Key, Reason::WrongKey),
             Error::Removed => (Stage::Access, Reason::Removed),
             Error::Refused => (Stage::Access, Reason::NotApproved),
-            Error::Clock(_) => (Stage::SignIn, Reason::Clock),
             _ if self.passed("pinned_tls_ready") => (after, or_timeout(Reason::Failed)),
             _ if relay && !self.reached_relay() => (Stage::Relay, or_timeout(Reason::Unreachable)),
             _ if relay && !self.passed("relay_upgrade_ready") => {
@@ -284,15 +281,12 @@ impl Attempt {
                     Some(((tried.route == "relay", stop.stage), stop))
                 });
                 let furthest = failed.max_by_key(|(rank, _)| *rank).map(|(_, stop)| stop);
-                // It stopped before any route, as with no session saved for that computer.
-                furthest.unwrap_or(match error {
-                    Error::Refused => Stopped {
-                        stage: Stage::Access,
-                        reason: Reason::NotApproved,
-                    },
-                    _ => Stopped {
-                        stage: self.after_tls(),
-                        reason: Reason::Failed,
+                // It dialed nothing: there's no session saved for that computer, or a damaged one.
+                furthest.unwrap_or(Stopped {
+                    stage: Stage::Access,
+                    reason: match error {
+                        Error::Refused => Reason::NotApproved,
+                        _ => Reason::Failed,
                     },
                 })
             }
@@ -461,10 +455,13 @@ fn on_this_route(change: impl FnOnce(&Attempt, &mut Tried)) {
 }
 
 /// Keeps that this task's route passed the checkpoint `stage`. What stopped it before didn't, as
-/// when the relay's stream opened on a second try.
+/// when the relay's stream opened on a second try. The marks about a kept connection to the relay
+/// say nothing of that: one can come after the refusal the route ends with ([`crate::relay::warm`]).
 pub(crate) fn mark(stage: &'static str) {
     on_this_route(|attempt, tried| {
-        tried.stop = None;
+        if !matches!(stage, "kept_raced" | "kept_gave_way") {
+            tried.stop = None;
+        }
         if tried.stages.len() < MAX_MARKS {
             tried.stages.push((stage, attempt.elapsed_ms()));
         }
@@ -477,17 +474,17 @@ pub(crate) fn stopped(stage: Stage, reason: Reason) {
     on_this_route(|_, tried| tried.stop = Some(Stopped { stage, reason }));
 }
 
-/// [`stopped`], for the relay refusing a stream with `status` and as much of its answer as came.
-pub(crate) fn relay_refused(status: u16, answer: &str) {
-    let (stage, reason) = match status {
-        401 if answer.contains("clock_skew") => (Stage::SignIn, Reason::Clock),
-        401 | 403 => (Stage::SignIn, Reason::Refused),
-        404 => (Stage::Stream, Reason::NotFound),
-        429 if answer.contains("daily_limit") => (Stage::Relay, Reason::DailyLimit),
-        429 if answer.contains("too_many_streams") => (Stage::Stream, Reason::Busy),
-        429 => (Stage::Relay, Reason::RateLimited),
-        // The app reads this status the same way (`relayOffline` in accountHosts.ts).
-        503 => (Stage::Stream, Reason::Offline),
+/// [`stopped`], for the relay refusing a stream with the error `code`. There's none when the answer
+/// isn't the relay's, as a proxy's or Cloudflare's page isn't, whatever its status says.
+pub(crate) fn relay_refused(code: Option<&str>) {
+    let (stage, reason) = match code {
+        Some("unauthorized" | "user_not_allowed") => (Stage::SignIn, Reason::Refused),
+        Some("clerk_unreachable") => (Stage::SignIn, Reason::Unreachable),
+        Some("not_found") => (Stage::Stream, Reason::NotFound),
+        Some("rate_limited") => (Stage::Relay, Reason::RateLimited),
+        Some("daily_limit") => (Stage::Relay, Reason::DailyLimit),
+        Some("too_many_streams") => (Stage::Stream, Reason::Busy),
+        Some("host_offline") => (Stage::Stream, Reason::Offline),
         _ => (Stage::Relay, Reason::Failed),
     };
     stopped(stage, reason);
@@ -566,7 +563,9 @@ mod tests {
                     // In the task the stream opens in, as `relay::stream_at` starts it.
                     let opening = carried(async {
                         mark("outer_tls_ready");
-                        relay_refused(503, "{\"error\":\"host_offline\"}");
+                        relay_refused(Some("host_offline"));
+                        // The kept connection asked beside a new one, and never answered.
+                        mark("kept_gave_way");
                     });
                     tokio::spawn(opening).await.unwrap();
                     Err::<(), _>(unreachable())
@@ -596,7 +595,7 @@ mod tests {
             )
         };
         assert_eq!(route(0), ("lan", vec!["pinned_tls_start"], "key"));
-        let relay = vec!["relay_route_start", "outer_tls_ready"];
+        let relay = vec!["relay_route_start", "outer_tls_ready", "kept_gave_way"];
         assert_eq!(route(1), ("relay", relay, "stream"));
         assert!(!line.to_string().contains("192.168"), "{line}");
     }
@@ -625,6 +624,57 @@ mod tests {
         );
         let line = &lines(dir.path(), "computer")[0];
         assert_eq!(line["routes"][0]["stages"][1][0], "ws_upgrade_start");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_read_from_the_relays_own_code() {
+        for (code, expected) in [
+            (Some("unauthorized"), (Stage::SignIn, Reason::Refused)),
+            (Some("user_not_allowed"), (Stage::SignIn, Reason::Refused)),
+            (
+                Some("clerk_unreachable"),
+                (Stage::SignIn, Reason::Unreachable),
+            ),
+            (Some("not_found"), (Stage::Stream, Reason::NotFound)),
+            (Some("rate_limited"), (Stage::Relay, Reason::RateLimited)),
+            (Some("daily_limit"), (Stage::Relay, Reason::DailyLimit)),
+            (Some("too_many_streams"), (Stage::Stream, Reason::Busy)),
+            (Some("host_offline"), (Stage::Stream, Reason::Offline)),
+            (Some("a_newer_one"), (Stage::Relay, Reason::Failed)),
+            (None, (Stage::Relay, Reason::Failed)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let attempt = Attempt::new(None, None, false);
+            let refused = on_route("relay:abc", async {
+                mark("outer_tls_ready");
+                relay_refused(code);
+                Err::<(), _>(unreachable())
+            });
+            let error = attempt.run(refused).await.unwrap_err();
+            let stop = attempt.end(dir.path(), "computer", Some(&error)).unwrap();
+            assert_eq!((stop.stage, stop.reason), expected, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn a_try_that_dialed_nothing_stops_at_the_saved_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let damaged = Error::Protocol("the saved DPoP key is damaged".to_owned());
+        for (error, expected) in [
+            (Error::Refused, Reason::NotApproved),
+            (damaged, Reason::Failed),
+        ] {
+            let attempt = Attempt::new(None, None, false);
+            let stop = attempt.end(dir.path(), "computer", Some(&error)).unwrap();
+            assert_eq!((stop.stage, stop.reason), (Stage::Access, expected));
+        }
+    }
+
+    #[test]
+    fn a_computers_name_is_cut_to_100_characters() {
+        // By characters: a byte too many would split one, and panic.
+        let attempt = Attempt::new(None, Some("é".repeat(101)), false);
+        assert_eq!(attempt.name(), Some("é".repeat(100).as_str()));
     }
 
     #[test]

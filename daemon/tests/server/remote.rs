@@ -1692,7 +1692,7 @@ async fn a_dial_through_the_local_plxd_resumes_with_early_data_until_the_host_re
 
 /// What this test's thread logs, both plxds' lines.
 #[derive(Clone, Default)]
-struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+pub(crate) struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for Logged {
     fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
@@ -1706,8 +1706,17 @@ impl std::io::Write for Logged {
 
 impl Logged {
     /// The lines since the last call.
-    fn take(&self) -> String {
+    pub(crate) fn take(&self) -> String {
         String::from_utf8(std::mem::take(&mut *self.0.lock().unwrap())).unwrap()
+    }
+
+    /// Takes this thread's log lines until the guard goes.
+    pub(crate) fn start(&self) -> tracing::subscriber::DefaultGuard {
+        let writer = self.clone();
+        let output = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false);
+        tracing::subscriber::set_default(output.finish())
     }
 }
 
@@ -1734,11 +1743,7 @@ async fn a_trys_id_is_in_both_computers_logs_and_nothing_else_a_peer_sends_as_on
     Client::ready(&local.socket).await;
 
     let logged = Logged::default();
-    let writer = logged.clone();
-    let output = tracing_subscriber::fmt()
-        .with_writer(move || writer.clone())
-        .with_ansi(false);
-    let _logging = tracing::subscriber::set_default(output.finish());
+    let _logging = logged.start();
     let request = |fingerprint: &str, trace: &str| {
         serde_json::json!({
             "routes": [route],
