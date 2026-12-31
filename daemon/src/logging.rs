@@ -166,7 +166,10 @@ fn log_metadata(metadata: &tracing::Metadata<'_>) -> bool {
             "quinn"
                 | "quinn_udp"
                 | "quinn_proto"
+                | "stun_proto"
                 | "stun_types"
+                | "turn_client_proto"
+                | "turn_types"
                 | "tungstenite"
                 | "tokio_tungstenite"
         )
@@ -192,6 +195,9 @@ mod tests {
             assert!(!enabled!(target: "quinn_udp", Level::WARN));
             assert!(!enabled!(target: "quinn_proto::connection", Level::TRACE));
             assert!(!enabled!(target: "stun_types::message", Level::TRACE));
+            assert!(!enabled!(target: "stun_proto::agent", Level::TRACE));
+            assert!(!enabled!(target: "turn_types", Level::TRACE));
+            assert!(!enabled!(target: "turn_client_proto::protocol", Level::WARN));
             assert!(!enabled!(target: "tungstenite::protocol", Level::TRACE));
             assert!(!enabled!(target: "tungstenite::protocol::frame", Level::TRACE));
             assert!(!enabled!(target: "tokio_tungstenite", Level::TRACE));

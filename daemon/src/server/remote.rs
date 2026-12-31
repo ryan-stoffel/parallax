@@ -1615,7 +1615,7 @@ async fn serve_socket(
         && mark == Mark::None
         && request.query("wsTicket").is_none()
         && request.header("origin").is_none()
-        && request.header(remote::DIRECT_HEADER) == Some("1")
+        && request.header(remote::DIRECT_HEADER) == Some(remote::DIRECT_VERSION)
         && remote::direct_enabled(daemon.data_dir.root())
         && crate::relay::unproxied(&daemon.relay.url);
     let key = key.to_owned();
@@ -1669,9 +1669,9 @@ async fn open_socket(
     } = level;
     let accept = derive_accept_key(key.as_bytes());
     let capability = if direct {
-        "X-Parallax-Direct: 1\r\n"
+        format!("X-Parallax-Direct: {}\r\n", remote::DIRECT_VERSION)
     } else {
-        ""
+        String::new()
     };
     let switching = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{capability}\r\n"
@@ -1682,9 +1682,15 @@ async fn open_socket(
     info!(%peer, "accepted a remote WebSocket");
     // Before the client's Finished, what the socket reads came as early data (PLX-1585).
     let handshake = stream.handshake();
+    let stream_id = relay_stream.as_ref().map(|stream| &stream.id);
     let on_direct = Arc::<AtomicBool>::default();
-    let role =
-        direct.then(|| crate::direct::Role::Host(Arc::clone(&handshake), Arc::clone(&on_direct)));
+    let role = stream_id
+        .filter(|_| direct)
+        .map(|id| crate::direct::Role::Host {
+            handshake: Arc::clone(&handshake),
+            ask: crate::relay::turn::ask(&daemon, id),
+            on_direct: Arc::clone(&on_direct),
+        });
     let reader = Arc::new(SocketRead {
         early: (!handshake.done()).then_some(handshake),
     });
@@ -2448,6 +2454,7 @@ mod tests {
                 stop.cancel();
             }
             RelayStream {
+                id: String::new(),
                 stop,
                 end: Arc::new(std::sync::Mutex::new(end)),
                 mark: crate::relay::Mark::None,

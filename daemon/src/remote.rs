@@ -2349,6 +2349,10 @@ pub async fn probe(routes: &[String], in_order: bool, pin: &Pin) -> Result<Strin
 /// Negotiated only on the pinned WebSocket, never on the outer relay connection.
 pub(crate) const DIRECT_HEADER: &str = "x-parallax-direct";
 
+/// The direct transport both ends must speak. Version 1 had no path through a TURN server (0118),
+/// and a session with it stays on the relay.
+pub(crate) const DIRECT_VERSION: &str = "2";
+
 /// Both the calling dial and plxd can opt out. An unreadable setting is a refusal.
 pub(crate) fn direct_enabled(data_dir: &Path) -> bool {
     std::env::var_os("PLXD_DISABLE_DIRECT").is_none()
@@ -2713,7 +2717,7 @@ fn upgrade_request(
         headers.insert(name, value.parse().map_err(|_| bad(&"a bad header"))?);
     }
     if wants_direct(route) {
-        headers.insert(DIRECT_HEADER, "1".parse().expect("static header"));
+        headers.insert(DIRECT_HEADER, DIRECT_VERSION.parse().expect("static header"));
     }
     let (mut flight, nonce) = generate_request(request).map_err(|e| bad(&e))?;
     flight.extend_from_slice(early);
@@ -2747,7 +2751,8 @@ async fn read_upgrade(
                 match response.code {
                     Some(101) if accepted => {
                         let direct = response.headers.iter().any(|header| {
-                            header.name.eq_ignore_ascii_case(DIRECT_HEADER) && header.value == b"1"
+                            header.name.eq_ignore_ascii_case(DIRECT_HEADER)
+                                && header.value == DIRECT_VERSION.as_bytes()
                         });
                         break (length, direct);
                     }
