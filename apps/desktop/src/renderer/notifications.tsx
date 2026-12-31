@@ -54,16 +54,18 @@ export type Notice = {
    * it shows here even with these notices turned off in Settings.
    */
   onClose?: () => void;
+  /**
+   * When it was first shown, as `performance.now()`. It takes no click for `UNREAD_MS` from then: a
+   * second click on the one before it would close it unread.
+   */
+  since?: number | undefined;
 };
 
 type Shown = Notice & { id: number };
 
 /** How long a notice that isn't sticky stays. */
 export const NOTICE_MS = 8000;
-/**
- * How long a notice with an `onClose` takes no click after it shows or changes: a second click on
- * the one before it would close it unread.
- */
+/** How long a notice with a `since` takes no click. */
 const UNREAD_MS = 500;
 /** The most notices on screen; a newer one pushes out the oldest, but none with an `onClose`. */
 const MAX_SHOWN = 4;
@@ -278,11 +280,7 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
     return () => window.clearTimeout(timer);
     // A notice that replaces this one gets its own time.
   }, [sticky, held, notice]);
-  const changed = useRef(0);
-  useEffect(() => {
-    changed.current = performance.now();
-  }, [notice]);
-  const unread = () => !!notice.onClose && performance.now() - changed.current < UNREAD_MS;
+  const unread = () => notice.since !== undefined && performance.now() - notice.since < UNREAD_MS;
   return (
     <div
       ref={leaveOnRemoval}

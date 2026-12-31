@@ -3722,10 +3722,10 @@ test("a device that joined is told of until the user closes that, or removes its
 
     // Remove takes only what this computer knows to belong to it.
     removed.length = 0;
-    expect(await call("removeJoined", stranger.thumbprint)).toBeUndefined();
+    expect(await call("removeJoined", stranger.thumbprint)).toEqual({ unheard: [] });
     expect(removed).toContainEqual([true, { thumbprint: stranger.thumbprint }]);
     expect(listed(studio)).toBeDefined();
-    expect(await call("removeJoined", old.thumbprint)).toBeUndefined();
+    expect(await call("removeJoined", old.thumbprint)).toEqual({ unheard: [] });
     expect(removed).toContainEqual([true, { thumbprint: old.thumbprint }]);
     expect(removed).toContainEqual([false, { thumbprint: old.thumbprint }]);
     expect(listed(laptop)).toBeUndefined();
@@ -3796,8 +3796,8 @@ test("a joined device is told of while it has access, whatever a computer that j
     );
     expect(told()).toHaveLength(20);
 
-    // Nor does it end with its computer's removal, on another computer's word, or while a computer
-    // still lets it in.
+    // Nor does it end with its computer's removal, or on another computer's word. Once it's removed
+    // here, it says who still lets it in.
     lists.buildBox = { ...open, removedClients: [thumbprint] };
     Object.assign(own, { hostRemovals: { [thumbprint]: 1 } });
     lists.studio = open;
@@ -3805,23 +3805,23 @@ test("a joined device is told of while it has access, whatever a computer that j
     lists.studio = { ...open, joinedClients: [stranger] };
     expect(await heard(first)).toBeUndefined();
     Object.assign(own, { hostRemovals: {}, removedClients: [thumbprint] });
-    expect(await heard(local)).toBeUndefined();
+    const still = { ...notice, still: ["studio"] };
+    expect(await heard(local)).toEqual([still]);
     lists.studio = { ...open, removedClients: [thumbprint] };
     expect(await heard(first)).toEqual([]);
-    // Nobody saw that, so it's news if it gets in again.
     expect(told()).not.toContain(thumbprint);
     lists.studio = { ...open, joinedClients: [stranger] };
-    expect(await heard(first)).toEqual([notice]);
+    expect(await heard(first)).toEqual([still]);
 
     // So with a computer.
     const computer = { id: `account:${phone}`, name: "", host: "studio" };
     lists.studio = { ...open, joinedClients: [stranger], joinedHosts: [phone] };
-    expect(await heard(first)).toEqual([notice, computer]);
+    expect(await heard(first)).toEqual([still, computer]);
     lists.studio = { ...open, joinedClients: [stranger] };
     lists.buildBox = { ...open, hostRemovals: { [phone]: 1 } };
     expect(await heard(first, second)).toBeUndefined();
     Object.assign(own, { hostRemovals: { [phone]: 1 } });
-    expect(await heard(local)).toEqual([notice]);
+    expect(await heard(local)).toEqual([still]);
   } finally {
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
@@ -3864,10 +3864,11 @@ test("a device whose key is also a computer's is told of, and Remove takes both 
     expect(await call("removeJoined", computer.id)).toBe("The relay answered 500.");
     expect(removed).toEqual(both);
     expect(cut).toEqual([buildBox]);
+    lists.studio = { ...open, approvedHosts: [buildBox] };
     await heard(local, first);
     expect(call("devicesJoined")).toEqual([computer]);
     relay = { result: { hosts: [] } };
-    expect(await call("removeJoined", computer.id)).toBeUndefined();
+    expect(await call("removeJoined", computer.id)).toEqual({ unheard: [] });
     expect(cut).toEqual([buildBox, buildBox]);
     expect(call("devicesJoined")).toEqual([]);
   } finally {
@@ -3891,12 +3892,12 @@ test("removing a joined device takes the computer with its key off the account, 
       return relay;
     });
     await connect();
-    for (const why of ["The relay answered 500.", undefined]) {
-      expect(await call("removeJoined", buildBox)).toBe(why);
+    for (const why of ["The relay answered 500.", { unheard: [] }]) {
+      expect(await call("removeJoined", buildBox)).toEqual(why);
       expect(removed).toContainEqual([true, { thumbprint: buildBox }]);
       expect(listed(buildBox)).toBeUndefined();
       await heard(local);
-      expect((call("devicesJoined") as unknown[]).length).toBe(why ? 1 : 0);
+      expect((call("devicesJoined") as unknown[]).length).toBe(typeof why === "string" ? 1 : 0);
       relay = { result: { hosts: [] } };
     }
     expect(left).toEqual([buildBox, buildBox]);
@@ -3905,7 +3906,7 @@ test("removing a joined device takes the computer with its key off the account, 
     Object.assign(own, { joinedHosts: [studio, laptop] });
     expect(await heard(local)).toHaveLength(1);
     removed.length = 0;
-    expect(await call("removeJoined", `account:${laptop}`)).toBeUndefined();
+    expect(await call("removeJoined", `account:${laptop}`)).toEqual({ unheard: [] });
     expect(removed).toEqual([]);
     expect(call("devicesJoined")).toEqual([]);
   } finally {
@@ -3936,7 +3937,7 @@ test("a removed device is told of until each computer that let it in heard of th
     fake.answers.set("access/remove", (params: object, c: unknown) =>
       c === second ? { error: { code: -32000, message: "The disk is full." } } : remove(params, c),
     );
-    expect(await call("removeJoined", thumbprint)).toBeUndefined();
+    expect(await call("removeJoined", thumbprint)).toEqual({ unheard: [] });
     expect(removed).toEqual([[true, { thumbprint }]]);
     expect(call("devicesJoined")).toEqual([{ ...notice, still: ["studio", "build-box"] }]);
     // It isn't done for good with that, so an app started anew tells of it too.
@@ -3953,6 +3954,58 @@ test("a removed device is told of until each computer that let it in heard of th
     expect(await heard(first)).toBeUndefined();
     lists.studio = { ...open, removedClients: [thumbprint] };
     expect(await heard(first)).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a computer that didn't say it heard of a removal is named after Remove, and told of once it lists the device (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const device = joinedAt("L", "A phone", undefined, 1);
+    const { thumbprint } = device;
+    const inside = { ...open, joinedClients: [device] };
+    const own: object = { ...inside, approvedHosts: [studio, buildBox] };
+    const lists: { studio: object; buildBox: object } = { studio: inside, buildBox: open };
+    const { local, first, second, heard, call, told } = await hearingOfJoined(own, lists);
+
+    // The app just started, and studio is off.
+    local.set(connected(takesProofs));
+    second.set(connected(takesProofs));
+    first.set(offline);
+    const notice = tells(device, "macbook");
+    expect(await heard()).toEqual([notice]);
+    expect(await call("removeJoined", thumbprint)).toEqual({ unheard: ["studio"] });
+    expect(call("devicesJoined")).toEqual([]);
+    expect(told()).toContain(thumbprint);
+
+    // Back on, it lets the device in until it hears of that, whichever way that got in there. The
+    // user can close what says so, until the app starts anew.
+    const still = { ...tells(device, "studio"), still: ["studio"] };
+    first.set(connected(takesProofs));
+    expect(await heard()).toEqual([still]);
+    lists.studio = { ...open, removedClients: [thumbprint] };
+    expect(await heard(first)).toEqual([]);
+    lists.studio = { ...open, approvedClients: [thumbprint] };
+    expect(await heard(first)).toEqual([{ ...still, name: "" }]);
+    call("closeJoined", [thumbprint]);
+    expect(call("devicesJoined")).toEqual([]);
+    lists.studio = inside;
+    expect(await heard(first)).toBeUndefined();
+
+    // Build-box is told, but has an older Parallax and refuses. It's named too, while on.
+    const other = joinedAt("O", "A tablet", undefined, 1);
+    Object.assign(own, { joinedClients: [other] });
+    lists.studio = open;
+    lists.buildBox = { account: "user_1", approvedClients: [other.thumbprint] };
+    const remove = fake.answers.get("access/remove") as (params: object, c: unknown) => unknown;
+    fake.answers.set("access/remove", (params: object, c: unknown) =>
+      c === second ? { error: { code: -32000, message: "The disk is full." } } : remove(params, c),
+    );
+    expect(await heard(local, first, second)).toEqual([tells(other, "macbook")]);
+    expect(await call("removeJoined", other.thumbprint)).toEqual({ unheard: ["build-box"] });
   } finally {
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
@@ -3982,15 +4035,13 @@ test("a removed computer is told of until each that let it in heard of that, or 
     lists.buildBox = { ...open, joinedClients: [shared] };
     expect(await heard(second)).toBeUndefined();
     first.set(offline);
-    for (const { id } of both) expect(await call("removeJoined", id)).toBeUndefined();
-    const waits = both.map((each) => ({ ...each, still: ["studio"] }));
-    expect(call("devicesJoined")).toEqual(waits);
-    expect(removed).toEqual([]);
-
+    for (const { id } of both) expect(await call("removeJoined", id)).toEqual({ unheard: [] });
     // That device is told of now, and Remove takes it.
+    const waits = both.map((each) => ({ ...each, still: ["studio"] }));
     const device = { id: phone, name: "A phone", host: "build-box" };
-    expect(await heard(local, second)).toEqual([...waits, device]);
-    expect(await call("removeJoined", phone)).toBeUndefined();
+    expect(call("devicesJoined")).toEqual([...waits, device]);
+    expect(removed).toEqual([]);
+    expect(await call("removeJoined", phone)).toEqual({ unheard: ["studio"] });
     expect(removed).toContainEqual([false, { thumbprint: phone }]);
     expect(call("devicesJoined")).toEqual(waits);
 
@@ -3999,6 +4050,11 @@ test("a removed computer is told of until each that let it in heard of that, or 
     expect(await heard(local)).toEqual([waits[1]]);
     expect(await call("removeDevice", `account:${studio}`)).toBeUndefined();
     expect(call("devicesJoined")).toEqual([]);
+
+    // Nor is one told of that was set up again at build-box since, or build-box itself.
+    Object.assign(own, { hostRemovals: { [phone]: 1, [buildBox]: 1 } });
+    lists.buildBox = { ...open, approvedHosts: [phone, buildBox], hostRemovals: { [phone]: 2 } };
+    expect(await heard(local, second)).toBeUndefined();
   } finally {
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });

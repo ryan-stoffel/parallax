@@ -537,9 +537,9 @@ export interface ParallaxBridge {
   /**
    * Removes a device `onDeviceJoined` told of from every computer this app reaches, and the
    * computer it runs on from the account. New devices need approval from then on. Resolves to an
-   * error for people, or undefined. One that a computer still lets in stays, with `still`.
+   * error for people, or to who hasn't confirmed. One known to be let in still stays, with `still`.
    */
-  removeJoined(id: string): Promise<string | undefined>;
+  removeJoined(id: string): Promise<RemovedJoined | string>;
   /**
    * The link a browser takes this computer from at the hosted client (0108): its relay id in the
    * fragment, and no secret. Resolves to an error for people when plxd can't say its id.
@@ -931,15 +931,24 @@ export type DeviceHost = {
 export type JoinedDevice = {
   /** What `removeJoined` takes. */
   id: string;
-  /** The name it gave. */
+  /** The name it gave, or empty. */
   name: string;
   /** The computer it got into, by name. */
   host: string;
   /**
-   * The user removed it (`removeJoined`), and these computers, by name, haven't said that they heard
-   * of it, so it can still use them. It goes by itself once each has.
+   * It's removed on this computer, and these computers, by name, still let it in. It goes by itself
+   * once each has heard of the removal. One the user closed can come back this way.
    */
   still?: string[];
+};
+
+/** What `removeJoined` did. */
+export type RemovedJoined = {
+  /**
+   * The account's other computers, by name, that couldn't say whether they let it in, as one that's
+   * offline can't. Those known to are in its `still`. Empty once all the rest confirmed.
+   */
+  unheard: string[];
 };
 
 /** What else `revokeDevice` cuts off, for a lost computer (0115). */

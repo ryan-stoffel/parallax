@@ -155,6 +155,7 @@ test("a notice that waits to be closed is shown whatever Settings says, and none
       system: true,
       action: { label: "Remove", run },
       onClose,
+      since: performance.now(),
     }),
   );
   for (const title of ["a", "b", "c", "d"]) act(() => notify({ tone: "error", title }));

@@ -548,36 +548,58 @@ export function useFinishSignInNotice() {
  * stays until closed, as someone else's would be the one sign that they have the user's account.
  *
  * There's one at a time, and which device it's about never changes under the pointer: a newer one
- * waits behind it, in the order the app has them, with an OS notification at once. After Remove it
- * stays, without that, until each computer that let the device in has heard of it.
+ * waits behind it, in the order the app has them, with an OS notification at once. One that's removed
+ * stays, without Remove, until each computer that still lets the device in has heard of that.
  */
 export function useJoinedNotices() {
   useEffect(() => {
     let shown: string | undefined;
     let devices: JoinedDevice[] = [];
     const heard = new Set<string>();
+    // When each was first shown as joined, and as removed. One that comes and goes doesn't start over.
+    const since = new Map<string, number>();
+    let pressed = 0;
+    const seen = (device: JoinedDevice) => {
+      const form = `${device.id} ${!!device.still}`;
+      if (!since.has(form)) since.set(form, performance.now());
+      // A second click on the one before it closes nothing either.
+      return { ...notice(device), since: Math.max(since.get(form)!, pressed) };
+    };
     const notice = (device: JoinedDevice): Notice & { key: string } => {
       const { id, host, still } = device;
-      const name = device.name || t("A new device");
+      const name = device.name || (still ? t("A removed device") : t("A new device"));
+      const list = (computers: string[]) =>
+        new Intl.ListFormat(locale(), { type: "conjunction" }).format(computers);
       const remove = async () => {
-        const failed = await window.parallax.removeJoined(id);
+        pressed = performance.now();
+        const result = await window.parallax.removeJoined(id);
+        // Its action closed it, and the device is still in, if only on a computer that's offline.
         const left = devices.find((each) => each.id === id);
-        if (!failed && !left)
-          return notify({
+        if (left && shown === id) notify(seen(left));
+        if (typeof result === "string")
+          notify({ tone: "error", title: t("Couldn't remove {{name}}", { name }), body: result });
+        else if (result.unheard.length)
+          notify({
+            tone: "success",
+            title: t("Removed {{name}} here", { name }),
+            body: t("{{computers}} will remove it too once online.", {
+              computers: list(result.unheard),
+            }),
+          });
+        else if (!left)
+          notify({
             tone: "success",
             title: t("Removed {{name}}", { name }),
             body: t("Your computers now ask you before letting in a new device."),
           });
-        // Its action closed it, and the device is still in, if only on a computer that's offline.
-        if (shown === id) notify(notice(left ?? device));
-        if (failed)
-          notify({ tone: "error", title: t("Couldn't remove {{name}}", { name }), body: failed });
       };
       const always = {
         key: "joined",
         sticky: true,
-        system: true,
-        onClose: () => void window.parallax.closeJoined([id]),
+        onClose: () => {
+          pressed = performance.now();
+          void window.parallax.closeJoined([id]);
+        },
       };
       if (still)
         return {
@@ -586,14 +608,13 @@ export function useJoinedNotices() {
           title: t("{{name}} still has access", { name }),
           body: t(
             "It can still use {{computers}} until Parallax there is online and hears that you removed it.",
-            {
-              computers: new Intl.ListFormat(locale(), { type: "conjunction" }).format(still),
-            },
+            { computers: list(still) },
           ),
         };
       return {
         ...always,
         tone: "info",
+        system: true,
         title: host
           ? t("{{name}} joined {{host}}", { name, host })
           : t("{{name}} joined", { name }),
@@ -602,19 +623,22 @@ export function useJoinedNotices() {
       };
     };
     return window.parallax.onDeviceJoined((list) => {
-      const news = list.find(({ id }) => !heard.has(id));
-      for (const { id } of list) heard.add(id);
+      // One that's removed may be gone in a moment, once that computer heard of it.
+      const joined = list.filter(({ still }) => !still);
+      const news = joined.find(({ id }) => !heard.has(id));
+      for (const { id } of joined) heard.add(id);
       const [before, open] = [devices, list].map((all) => all.find(({ id }) => id === shown));
       devices = list;
       if (open) {
-        if (JSON.stringify(open) !== JSON.stringify(before)) update(notice(open));
+        if (JSON.stringify(open) !== JSON.stringify(before)) update(seen(open));
         if (news) notifySystem(notice(news));
         return;
       }
       const [first] = list;
       shown = first?.id;
-      if (first) notify(notice(first));
-      else dismiss("joined");
+      if (!first) return dismiss("joined");
+      notify(seen(first));
+      if (news && first.still) notifySystem(notice(news));
     });
   }, []);
 }

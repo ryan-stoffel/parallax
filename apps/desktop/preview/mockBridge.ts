@@ -2854,7 +2854,7 @@ export const mockBridge: ParallaxBridge = {
   removeJoined: async () => {
     await delay(undefined, 400);
     tellJoined([{ ...joinedPhone, still: ["MacBook Pro"] }]);
-    return undefined;
+    return { unheard: ["studio"] };
   },
   finishSignIn: async () => {
     await delay(undefined, 1500);

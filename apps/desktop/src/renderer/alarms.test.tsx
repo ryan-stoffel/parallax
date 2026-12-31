@@ -12,7 +12,7 @@ import {
   useRelayCapNotices,
 } from "./alarms";
 import type { Host } from "./hosts";
-import { Notifications } from "./notifications";
+import { NOTICE_MS, Notifications } from "./notifications";
 import { RECONNECT_GRACE_MS } from "./reconnectGrace";
 import type { HostThreads } from "./Sidebar";
 
@@ -24,6 +24,8 @@ afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const hosts: Host[] = [
@@ -215,14 +217,14 @@ test("a guest's message is news once, by its thread's name, until none of the th
   expect(opened).toHaveBeenCalledWith("lan:studio", "t1");
 });
 
-test("a device that joined by itself is told of until the user closes it or removes the device", async () => {
-  vi.useFakeTimers();
-  let tell: (devices: JoinedDevice[]) => void = () => {};
+/** The window with `useJoinedNotices`, unfocused, so what's told of outside it goes to `alerts`. */
+async function joinedNotices() {
+  let listener: (devices: JoinedDevice[]) => void = () => {};
   const closeJoined = vi.fn(async () => {});
   const removeJoined = vi.fn<ParallaxBridge["removeJoined"]>(async () => "mini can't be reached");
   Object.assign(window, {
     parallax: {
-      onDeviceJoined: (listener) => ((tell = listener), () => {}),
+      onDeviceJoined: (each) => ((listener = each), () => {}),
       closeJoined,
       removeJoined,
     } satisfies Partial<ParallaxBridge>,
@@ -233,19 +235,6 @@ test("a device that joined by itself is told of until the user closes it or remo
   }
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root!.render(<Joined />));
-  const phone = { id: "phone", name: "iPhone", host: "mini" };
-  const pad = { id: "pad", name: "iPad", host: "mini" };
-  const text = () => document.body.textContent;
-  const button = (label: string) =>
-    [...document.querySelectorAll("button")].find(
-      (b) => b.textContent === label || b.getAttribute("aria-label") === label,
-    );
-  const press = (label: string) => act(async () => button(label)!.click());
-  const read = () => vi.advanceTimersByTime(500);
-
-  // One notice for all of them. A newer device never takes the open one's place under the pointer,
-  // whatever comes first by then. It's told of at once outside the window, and here once the open
-  // one is closed.
   const alerts: string[] = [];
   vi.stubGlobal(
     "Notification",
@@ -255,12 +244,35 @@ test("a device that joined by itself is told of until the user closes it or remo
       }
     },
   );
-  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const button = (label: string) =>
+    [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === label || b.getAttribute("aria-label") === label,
+    );
+  return {
+    tell: (devices: JoinedDevice[]) => listener(devices),
+    closeJoined,
+    removeJoined,
+    alerts,
+    text: () => document.body.textContent,
+    button,
+    press: (label: string) => act(async () => button(label)!.click()),
+  };
+}
+
+test("a device that joined by itself is told of until the user closes it or removes the device", async () => {
+  vi.useFakeTimers();
+  const { tell, closeJoined, removeJoined, alerts, text, button, press } = await joinedNotices();
+  const phone = { id: "phone", name: "iPhone", host: "mini" };
+  const pad = { id: "pad", name: "iPad", host: "mini" };
+  const read = () => vi.advanceTimersByTime(500);
+
+  // One notice for all of them. A newer device never takes the open one's place under the pointer,
+  // whatever comes first by then. It's told of at once outside the window, and here once the open
+  // one is closed.
   await act(async () => tell([pad]));
   await act(async () => tell([phone, pad]));
   await act(async () => tell([phone, pad]));
-  focus.mockRestore();
-  vi.unstubAllGlobals();
   expect(alerts).toEqual(["iPad joined mini", "iPhone joined mini"]);
   expect(text()).toContain("iPad joined mini");
   expect(text()).not.toContain("iPhone");
@@ -289,7 +301,7 @@ test("a device that joined by itself is told of until the user closes it or remo
   // but Close. Once each computer heard, it goes.
   removeJoined.mockImplementation(async () => {
     tell([{ ...phone, still: ["mini", "studio"] }]);
-    return undefined;
+    return { unheard: [] };
   });
   read();
   await press("Remove");
@@ -303,11 +315,77 @@ test("a device that joined by itself is told of until the user closes it or remo
   expect(text()).not.toContain("iPhone still has access");
 
   // Out everywhere.
-  removeJoined.mockImplementation(async () => (tell([]), undefined));
+  removeJoined.mockImplementation(async () => (tell([]), { unheard: [] }));
   await act(async () => tell([pad]));
   read();
   await press("Remove");
-  expect(text()).toContain("Removed iPad");
+  expect(text()).toContain("Removed iPadYour computers now ask you");
   expect(text()).not.toContain("iPad joined mini");
+  await act(async () => vi.advanceTimersByTime(NOTICE_MS));
+
+  // Out here, with two computers that didn't say. That doesn't wait for them.
+  removeJoined.mockImplementation(async () => (tell([]), { unheard: ["mini", "studio"] }));
+  await act(async () => tell([pad]));
+  read();
+  await press("Remove");
+  expect(text()).toContain("Removed iPad heremini and studio will remove it too once online.");
+  await act(async () => vi.advanceTimersByTime(NOTICE_MS));
+  expect(text()).not.toContain("iPad");
+  vi.useRealTimers();
+});
+
+test("a removed device that a computer still lets in can be closed, however often it comes and goes", async () => {
+  vi.useFakeTimers();
+  const { tell, closeJoined, removeJoined, alerts, text, press } = await joinedNotices();
+  const lost = { id: "lost", name: "", host: "studio", still: ["studio"] };
+  const phone = { id: "phone", name: "iPhone", host: "mini" };
+  const wait = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+
+  // Only a device that joined is told of outside the window, also while it waits behind this one.
+  await act(async () => tell([lost]));
+  expect(text()).toContain("A removed device still has access");
+  expect(alerts).toEqual([]);
+  await act(async () => tell([]));
+  await act(async () => tell([lost, phone]));
+  expect(alerts).toEqual(["iPhone joined mini"]);
+
+  for (let round = 0; round < 3; round++) {
+    await wait(200);
+    await act(async () => tell([]));
+    await wait(200);
+    await act(async () => tell([lost]));
+  }
+  await press("Close");
+  expect(closeJoined.mock.calls).toEqual([[["lost"]]]);
+
+  // The next one was on screen before. A second click still doesn't close it.
+  await act(async () => tell([phone]));
+  await wait(500);
+  await act(async () => tell([]));
+  await act(async () => tell([lost]));
+  await press("Close");
+  await act(async () => tell([phone]));
+  await press("Close");
+  expect(closeJoined).toHaveBeenCalledTimes(2);
+  expect(text()).toContain("iPhone joined mini");
+  await press("Remove");
+  expect(removeJoined).not.toHaveBeenCalled();
+
+  // Nor does a click meant for what the notice said before.
+  await wait(500);
+  await act(async () => tell([{ ...phone, still: ["mini"] }]));
+  await press("Close");
+  expect(closeJoined).toHaveBeenCalledTimes(2);
+  await wait(500);
+  await press("Close");
+  expect(closeJoined).toHaveBeenLastCalledWith(["phone"]);
+
+  // The same after Remove.
+  await act(async () => tell([{ id: "pad", name: "iPad", host: "mini" }]));
+  await wait(500);
+  await press("Remove");
+  await act(async () => tell([lost]));
+  await press("Close");
+  expect(closeJoined).toHaveBeenCalledTimes(3);
   vi.useRealTimers();
 });
