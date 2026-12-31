@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fetchReleases, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "../src/releases.mjs";
+import { allReleases, compareVersions, fetchReleases, isReleaseVersion, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "../src/releases.mjs";
 
 /** Each asset's GitHub digest, made up from its name. @param {string} name */
 const digest = (name) => `sha256:${Buffer.from(name).toString("hex").padEnd(64, "0").slice(0, 64)}`;
@@ -82,11 +82,40 @@ test("the release list ends with the latest stable when asked and it's older tha
   }
 });
 
+test("all releases come a page at a time, only as far as they're read", async () => {
+  const pages = [Array.from({ length: 100 }, (_, i) => release(`v2609.1.${200 - i}-nightly`, true, [])), [release("v2609.1.1", false, [])]];
+  /** @type {string[]} */
+  const urls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => Response.json(pages[urls.push(String(url)) - 1]);
+  try {
+    for await (const { prerelease } of allReleases()) if (prerelease) break;
+    assert.deepEqual(urls.splice(0), ["https://api.github.com/repos/ryan-stoffel/parallax/releases?per_page=100&page=1"]);
+    const tags = [];
+    for await (const { tag_name } of allReleases()) tags.push(tag_name);
+    assert.equal(tags.length, 101);
+    assert.equal(tags.at(-1), "v2609.1.1");
+    assert.match(String(urls[1]), /page=2$/);
+    assert.equal(urls.length, 2);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("a release supports the relay from the first build that has it", () => {
   for (const tag of ["v2610.13019.13940-nightly", "v2610.13019.13940", "v2610.13019.13941-nightly", "v2611.10423.14450-nightly", "v2611.10423.14450"])
     assert.equal(supportsRelay(tag), true, tag);
   for (const tag of ["v2610.13015.14706-nightly", "v2610.10118.11324", "v2609.3017.503-nightly", "v0.6.1"])
     assert.equal(supportsRelay(tag), false, tag);
+});
+
+test("versions order by their numbers, and a nightly is the same as the stable promoted from it", () => {
+  assert.ok(compareVersions("2611.13022.10249", "2612.13116.14406-nightly") < 0);
+  assert.ok(compareVersions("2612.13116.14406-nightly", "2611.13022.10249") > 0);
+  assert.ok(compareVersions("2610.10118.11324", "2609.13022.15132-nightly") > 0);
+  assert.equal(compareVersions("2612.13116.14406", "2612.13116.14406-nightly"), 0);
+  for (const version of ["2612.13116.14406", "2612.13116.14406-nightly"]) assert.equal(isReleaseVersion(version), true, version);
+  for (const version of ["", "0.1.0", "2612.13116.14406-dev", "v24.1.0", "2612.13116"]) assert.equal(isReleaseVersion(version), false, version);
 });
 
 test("picks each OS's installer, or plxd alone when headless", () => {

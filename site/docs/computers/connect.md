@@ -76,14 +76,14 @@ curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scrip
 irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax --channel nightly
 ```
 
-These run `plx connect` and pass the option on. The command from **Add computer** uses your app's channel. If your app is a stable release, read [which channel to use](/docs/reference/plx#which-channel-to-use) first.
+These run `plx connect` and pass the option on. The command from **Add computer** uses your app's channel. A computer that already has a newer `plxd` [keeps it](/docs/reference/plx#which-channel-to-use).
 
 If the computer has no Node.js 20 or newer, they first download Node.js into `~/.parallax-plxd/node` and check it against the SHA-256 that nodejs.org lists.
 
-The command does this, in order: finds a release, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.
+The command does this, in order: finds the newest release with a build for that computer, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.
 
 > [!WARNING]
-> Installing `plxd` replaces the one that's running, which stops any agent working on that computer.
+> Installing `plxd` restarts the one that's running, which stops any agent working on that computer. If only the login service is missing, `plx` leaves it for later while agents are working.
 
 ### Over SSH from a terminal
 

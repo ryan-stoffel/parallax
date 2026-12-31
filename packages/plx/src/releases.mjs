@@ -38,24 +38,43 @@
 
 const RELEASES_URL = "https://api.github.com/repos/ryan-stoffel/parallax/releases";
 
-const OS_NAMES = { macos: "macOS", linux: "Linux", windows: "Windows" };
+export const OS_NAMES = { macos: "macOS", linux: "Linux", windows: "Windows" };
 
 /** The app's name for a channel: a nightly build is "Parallax (Nightly)" (PLX-286). @param {Channel} channel */
 export const appName = (channel) => (channel === "nightly" ? "Parallax (Nightly)" : "Parallax");
 
 /**
  * The newest 30 releases, newest first, from GitHub's API. With `latestStable`, then the newest
- * stable when it's older than those, for {@link pickDefault}: 30 is about two weeks of nightlies,
- * and a stable is promoted less often.
+ * stable when it's older than those: 30 is about two weeks of nightlies, and a stable is promoted
+ * less often. When GitHub can't say what the newest stable is, the list has none, which leaves the
+ * default on nightly, or with `needed`, that's an error, unless there's one among the newest 30.
  * @param {boolean} [latestStable]
+ * @param {boolean} [needed] Only a stable will do.
  */
-export async function fetchReleases(latestStable = false) {
+export async function fetchReleases(latestStable = false, needed = false) {
   const releases = /** @type {Release[]} */ (await getJson(`${RELEASES_URL}?per_page=30`, "the release list"));
   if (!latestStable) return releases;
-  // A failure, or GitHub's 404 when there's no stable, means no stable: the default is nightly then.
-  const latest = /** @type {Release | undefined} */ (await getJson(`${RELEASES_URL}/latest`, "the latest release").catch(() => undefined));
+  const latest = /** @type {Release | undefined} */ (
+    await getJson(`${RELEASES_URL}/latest`, "the latest release").catch((error) => {
+      // GitHub's 404 says there's no stable.
+      if (needed && error.status !== 404 && !releases.some((r) => !r.draft && !r.prerelease)) throw error;
+    })
+  );
   if (latest && !releases.some((r) => r.tag_name === latest.tag_name)) releases.push(latest);
   return releases;
+}
+
+/**
+ * Every release, newest first, from GitHub's API, a page at a time as they're asked for. For when
+ * none of {@link fetchReleases}'s will do.
+ * @returns {AsyncGenerator<Release>}
+ */
+export async function* allReleases() {
+  for (let page = 1; ; page++) {
+    const releases = /** @type {Release[]} */ (await getJson(`${RELEASES_URL}?per_page=100&page=${page}`, "the release list"));
+    yield* releases;
+    if (releases.length < 100) return;
+  }
 }
 
 /**
@@ -78,7 +97,8 @@ async function getJson(url, what) {
     headers: { accept: "application/vnd.github+json", "user-agent": "plx-cli" },
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok) throw new Error(`GitHub answered ${response.status} ${response.statusText} for ${what}.`);
+  if (!response.ok)
+    throw Object.assign(new Error(`GitHub answered ${response.status} ${response.statusText} for ${what}.`), { status: response.status });
   return response.json();
 }
 
@@ -108,9 +128,35 @@ const RELAY_SINCE = "v2610.13019.13940";
  */
 export const supportsRelay = (tag) => tag.localeCompare(RELAY_SINCE, "en", { numeric: true }) >= 0;
 
+/** A release's version, as its plxd reports it: its tag without the `v`. @param {Release} release */
+export const versionOf = (release) => release.tag_name.replace(/^v/, "");
+
 /**
- * The release `plx connect` installs with no `--channel`: the newest stable when it supports the
- * relay, else the newest nightly.
+ * Whether `version` is a release's (0030). A local build says `0.1.0`, as does a release's plxd
+ * without its `plxd.version`, which tells nothing about its age.
+ * @param {string} version
+ */
+export const isReleaseVersion = (version) => /^\d{4}\.\d+\.\d+(-nightly)?$/.test(version);
+
+/**
+ * Orders two releases' versions by their numbers, as `host/update` does: they rise with commit time
+ * on both channels (0030). A nightly and the stable promoted from it are the same commit (0051), so
+ * the channel doesn't count.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number} Negative when `a` is older.
+ */
+export function compareVersions(a, b) {
+  const numbers = (/** @type {string} */ version) => version.replace(/-nightly$/, "");
+  return numbers(a).localeCompare(numbers(b), "en", { numeric: true });
+}
+
+/** The channel a release's version is on. @param {string} version @returns {Channel} */
+export const channelOfVersion = (version) => (version.endsWith("-nightly") ? "nightly" : "stable");
+
+/**
+ * The release `plx connect` installs with no `--channel` where there's no plxd: the newest stable
+ * when it supports the relay, else the newest nightly.
  * @param {Release[]} releases
  */
 export function pickDefault(releases) {
@@ -134,19 +180,32 @@ export const channelOf = (release) => (release.prerelease ? "nightly" : "stable"
  * @returns {Found}
  */
 export function pickAsset(release, os, arch, headless = false) {
-  const version = release.tag_name.replace(/^v/, "");
-  if (os === "macos" && arch !== "arm64") throw new Error("Parallax has no build for Intel Macs, only Apple silicon.");
   const plxdOnly = os === "linux" || headless;
+  const found = findAsset(release, os, arch, plxdOnly);
+  if (found) return found;
+  const kind = release.prerelease ? "nightly" : "release";
+  const what = plxdOnly && os !== "linux" ? "plxd" : "build";
+  throw new Error(`The newest ${kind}, ${release.tag_name}, has no ${OS_NAMES[os]} ${arch} ${what}.`);
+}
+
+/**
+ * {@link pickAsset}'s asset, or undefined when the release has none. Throws for an Intel Mac, which
+ * no release has one for.
+ * @param {Release} release
+ * @param {Os} os
+ * @param {Arch} arch
+ * @param {boolean} plxdOnly
+ * @returns {Found | undefined}
+ */
+function findAsset(release, os, arch, plxdOnly) {
+  if (os === "macos" && arch !== "arm64") throw new Error("Parallax has no build for Intel Macs, only Apple silicon.");
+  const version = versionOf(release);
   const tag = { macos: "mac", windows: "win", linux: "linux" }[os];
   const name = plxdOnly
     ? `parallax-plxd-${version}-${tag}-${arch}${os === "windows" ? ".exe" : ""}`
     : `parallax-${version}-${tag}-${arch}.${os === "macos" ? "dmg" : "exe"}`;
   const asset = release.assets.find((a) => a.name === name);
-  if (!asset) {
-    const kind = release.prerelease ? "nightly" : "release";
-    const what = plxdOnly && os !== "linux" ? "plxd" : "build";
-    throw new Error(`The newest ${kind}, ${release.tag_name}, has no ${OS_NAMES[os]} ${arch} ${what}.`);
-  }
+  if (!asset) return undefined;
   const digest = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest ?? "")?.[1]?.toLowerCase();
   const sums = release.assets.find((a) => a.name === `${name}.sha256`);
   return {
@@ -155,6 +214,18 @@ export function pickAsset(release, os, arch, headless = false) {
     url: asset.browser_download_url,
     ...(digest ? { sha256: digest } : sums && { sha256Url: sums.browser_download_url }),
   };
+}
+
+/**
+ * Whether `release` has plxd by itself for `os` and `arch`, with a SHA-256 to check it against. A
+ * release is out as soon as its first build is, so the newest may not have this one yet (0051).
+ * Throws for an Intel Mac.
+ * @param {Release} release
+ * @param {{ os: Os, arch: Arch }} target
+ */
+export function hasPlxd(release, { os, arch }) {
+  const found = findAsset(release, os, arch, true);
+  return !!(found?.sha256 ?? found?.sha256Url);
 }
 
 /**

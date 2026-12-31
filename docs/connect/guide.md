@@ -43,7 +43,9 @@ plx gives its sign-in to `plxd` once to register the computer, and nothing keeps
 
 ### Releases
 
-plx installs the newest stable release when it supports Parallax Relay, from `v2610.13019.13940` on, and otherwise the newest nightly. `--channel stable` or `--channel nightly` picks one.
+On a new computer, plx installs the newest stable release when it supports Parallax Relay, from `v2610.13019.13940` on, and otherwise the newest nightly. A computer that already has `plxd` stays on its channel. `--channel stable` or `--channel nightly` picks one. A release comes out before all of its builds do, so plx takes the newest one that has the computer's build and its SHA-256.
+
+plx never puts an older `plxd` over a newer one, which counts the `plxd` inside a Parallax app too, since an older one can't open threads that a newer one saved. It keeps the newer one, says so, gives it its login service if it had none, and connects the computer with it. Setting up that service restarts `plxd`, so plx leaves it for later while agents are working there, or when it can't tell, and names the command to run once they're done. When only an app has the newer one, plx installs that version, which restarts `plxd` either way. `--allow-older` goes back anyway. If threads don't load after that, `plx connect --channel nightly` brings them back.
 
 ## Add a phone or another device
 

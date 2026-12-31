@@ -158,13 +158,19 @@ Each failure is on a line that starts with ✗.
 
 | Message | What to do |
 | --- | --- |
-| Parallax has no stable release yet. Run again with --channel nightly. | `plx` found no stable release among the newest 30. Run it with `--channel nightly` |
+| Parallax has no stable release yet. Run again with --channel nightly. | `plx` found no stable release. Run it with `--channel nightly` |
+| Kept plxd … | Nothing. The computer's `plxd` is newer than the release you asked for, so [it stays](/docs/reference/plx#which-channel-to-use) |
+| Can't tell which release … is from, so nothing was changed. … | That `plxd` doesn't run, or was built on that computer. To replace it, add `--allow-older --channel nightly` |
 | GitHub answered … | GitHub refused or failed. Try again later |
 | Parallax has no build for Intel Macs, only Apple silicon. | Use another computer |
-| The newest …, has no … | That release has no build for this system. Try again when there's a newer one, or use the nightly if you asked for the stable release |
+| … is newer, but its … build isn't ready. | Nothing. `plx` carries on with the release before it. Run it again later for the newer one |
+| No … release that works with Parallax Connect has a … build ready. Try again later. | Try again later. Nothing was changed |
+| plxd … is there, but its release has no … build ready. … | Try again later. Nothing was changed. To install the older release anyway, add `--allow-older` and the channel it names |
 | The release has no SHA-256 for …, so plx won't install it. | The download can't be checked. Try again when there's a newer release |
-| The install failed on … | Read the lines above it |
-| the project store is unavailable | The installed `plxd` may be older than the one that saved the threads. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |
+| The install failed on …, or plxd didn't start on … | Read the lines above it |
+| … is online until it restarts or you sign out there, since … | The computer works for now, but `plxd` won't start by itself. [Set up its login service](/docs/computers/keep-running#set-it-up) on that computer, which says why it can't |
+| … is online until it restarts or you sign out there. Once no agent is working there, … | The computer works for now. Setting up the login service would stop its agents, so run the command it names once they're done |
+| plxd can't open its database. …, or the project store is unavailable | The installed `plxd` may be older than the one that saved the threads. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |
 | Couldn't start plxd: … | Run the [doctor](/docs/help/doctor) |
 | plxd stopped answering: … | The same |
 | The relay answered 403: too_many_hosts | Your account already has 10 computers. Remove one |

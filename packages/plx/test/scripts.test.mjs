@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { sshArgs } from "../src/run.mjs";
-import { installScript, linuxScript, macScript, psQuote, shQuote, windowsScript } from "../src/scripts.mjs";
+import { installScript, linuxScript, macScript, NO_SERVICE, POWERSHELL_ARGS, psQuote, SERVICE_WAITS, serviceScript, shQuote, windowsScript } from "../src/scripts.mjs";
 
 const SHA256 = "5f".repeat(32);
 const installer = (/** @type {string} */ name, sha256 = SHA256) => ({
@@ -110,6 +110,75 @@ test("a checked plxd goes in ~/.parallax-plxd, and the service is installed from
   assert.doesNotMatch(noPlxd.log, /npm install/);
 });
 
+/**
+ * Runs a {@link serviceScript} in a temporary home with an executable `~/.parallax-plxd/<file>`, whose
+ * service is `service`'s state. Returns the run, the service commands it logged, and whether that file
+ * was left as it was. `$HOME` in `service` is that home. Its `attach` reads its input to the end, as
+ * plxd's does.
+ * @param {string} script
+ * @param {{ file: string, service?: string, installs?: boolean, env?: Record<string, string> }} plxd
+ * @param {[string, ...string[]]} shell
+ */
+function runService(script, { file, service = "installed: false", installs = true, env = {} }, [command, ...args] = ["/bin/sh", "-s"]) {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "plx-service-")));
+  const bin = path.join(home, "bin");
+  const dir = path.join(home, ".parallax-plxd");
+  for (const each of [bin, dir]) mkdirSync(each);
+  const body = `#!/bin/sh
+echo "$*" >> "$HOME/log"
+case "$*" in "service status") printf '%s\\n' "${service}" ;; "service install --replace") ${installs ? "" : "echo refused >&2; exit 1"} ;; attach) cat >/dev/null ;; esac
+`;
+  writeFileSync(path.join(dir, file), body, { mode: 0o755 });
+  writeFileSync(path.join(bin, "loginctl"), `#!/bin/sh\necho "loginctl $1" >> "$HOME/log"\n`, { mode: 0o755 });
+  const run = spawnSync(command, args, { input: script, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, USERPROFILE: home, TMPDIR: tmpdir(), ...env } });
+  const log = readFileSync(path.join(home, "log"), "utf8").trim().split("\n").filter((line) => line !== "service status");
+  const same = readFileSync(path.join(dir, file), "utf8") === body && readdirSync(dir).length === 1;
+  rmSync(home, { recursive: true, force: true });
+  return { run, log, same };
+}
+
+test("a kept plxd gets its login service from where it is, and one that runs it already isn't restarted", { skip: !hasSh }, (t) => {
+  const pwsh = spawnSync("sh", ["-c", "command -v pwsh"], { encoding: "utf8" }).stdout.trim();
+  /** @type {[string, string, string, [string, ...string[]]][]} */
+  const shells = [
+    ["macos", "plxd", "warning: plxd's login service didn't install, so plxd won't start at login. Starting it now.", ["/bin/sh", "-s"]],
+    ["linux", "plxd", "warning: plxd's login service didn't install, so plxd won't start at login. Starting it now.", ["/bin/sh", "-s"]],
+  ];
+  // PowerShell runs a sh script named plxd.exe here, which Windows wouldn't.
+  if (hasPwsh) shells.push(["windows", "plxd.exe", "warning: plxd's login service didn't install, so plxd runs until you sign out.", [pwsh, ...POWERSHELL_ARGS]]);
+  for (const [os, file, warning, shell] of shells) {
+    const script = (/** @type {boolean} */ busy) => serviceScript(/** @type {import("../src/releases.mjs").Os} */ (os), busy);
+    const lingers = os === "linux" ? ["loginctl enable-linger"] : [];
+    const runs = (/** @type {string} */ program) => `label: plxd\nprogram: ${program}\ninstalled: true\nloaded: true\nrunning: true`;
+    const own = `$HOME/.parallax-plxd/${file}`;
+    /** @type {[string, Parameters<typeof runService>[1], string[]][]} */
+    const cases = [
+      ["none", { file }, ["service install --replace"]],
+      ["its own", { file, service: runs(own) }, []],
+      ["its own, stopped", { file, service: runs(own).replace("running: true", "running: false") }, ["service install --replace"]],
+      ["another plxd's", { file, service: runs("/bin/sh") }, ["service install --replace"]],
+      ["another data folder's", { file, service: runs(own), env: { PLXD_DATA_DIR: "/elsewhere" } }, ["service install --replace"]],
+      ["one that can't be installed", { file, installs: false }, ["service install --replace", "attach"]],
+    ];
+    for (const [name, plxd, expected] of cases) {
+      const { run, log, same } = runService(script(false), plxd, shell);
+      const what = `${os}, ${name}: ${run.stdout}${run.stderr}`;
+      assert.equal(run.status, 0, what);
+      assert.deepEqual(log, [...lingers, ...expected], what);
+      assert.ok(same, what);
+      const warned = run.stdout.split(/\r?\n/).filter((line) => line.startsWith(NO_SERVICE));
+      assert.deepEqual(warned, plxd.installs === false ? [warning] : [], what);
+      // While agents work, nothing that restarts plxd runs, and it says so unless the service runs plxd.
+      const busy = runService(script(true), plxd, shell);
+      assert.equal(busy.run.status, 0, what);
+      assert.deepEqual(busy.log, lingers, `busy, ${what}`);
+      assert.ok(busy.same, what);
+      assert.equal(busy.run.stdout.includes(SERVICE_WAITS), expected.length > 0, `busy, ${what}`);
+    }
+  }
+  if (!hasPwsh) t.skip("no pwsh for the Windows script");
+});
+
 test("macOS and Linux turn Connect on, install the service and plx-cli, and Linux lingers", () => {
   for (const script of [mac, macPlxd, linux]) {
     assert.match(script, /^"\$plxd" connect on$/m);
@@ -146,12 +215,12 @@ test("plx connect's scripts leave Tailscale Connect off, and Windows opens the r
 
 test("every install script parses", { skip: !hasSh }, (t) => {
   const relayed = installScript("linux", installer("parallax-plxd-1-linux-x64"), "nightly", true, false);
-  for (const script of [mac, macPlxd, linux, relayed]) execFileSync("sh", ["-n"], { input: script });
+  for (const script of [mac, macPlxd, linux, relayed, ...[true, false].flatMap((busy) => [serviceScript("macos", busy), serviceScript("linux", busy)])]) execFileSync("sh", ["-n"], { input: script });
   if (!hasPwsh) return t.skip("no pwsh for the Windows scripts");
   const parse =
     "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }";
   const windowsRelayed = installScript("windows", installer("parallax-plxd-1-win-x64.exe"), "nightly", true, false);
-  for (const script of [windows, windowsPlxd, windowsRelayed])
+  for (const script of [windows, windowsPlxd, windowsRelayed, serviceScript("windows", true), serviceScript("windows", false)])
     assert.equal(execFileSync("pwsh", ["-NoProfile", "-Command", parse], { input: script, encoding: "utf8" }).trim(), "");
 });
 
@@ -161,7 +230,8 @@ test("ssh shares one connection and accepts a new host key", () => {
     "-o", "ConnectTimeout=10",
     "-o", "ControlMaster=auto",
     "-o", "ControlPath=/tmp/plxc-1/%C",
-    "-o", "ControlPersist=120",
+    "-o", "ControlPersist=900",
+    "-o", "ServerAliveInterval=15",
     "-p", "2222",
     "--", "ryan@100.87.92.42", "uname -sm 2>&1",
   ]);

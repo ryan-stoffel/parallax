@@ -148,15 +148,22 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | Message | What to do |
 | --- | --- |
 | `Parallax has no stable release yet. Run again with --channel nightly.` | Run it again with `--channel nightly`. |
+| `Kept plxd <version>. The <channel> release <version> is older, and may not open what it saved. To go back anyway, run again with --allow-older --channel <channel>.` | Nothing: this starts with `✓`, and setup carries on with the newer `plxd`. See [Releases](guide.md#releases). |
+| `Can't tell which release <path> is from, so nothing was changed. An older plxd can't open what a newer one saved. To replace it anyway, run again with --allow-older --channel nightly.` | That `plxd` doesn't run, or is a local build. If it's yours to replace, do what it says: the newest nightly opens every older database. |
+| `plxd can't open its database. If a newer plxd ran on <computer>, <command> --channel nightly brings everything back. Otherwise, run npx plx-cli doctor on <computer>.` | Do what it says. Nothing was deleted. |
+| `<computer> is online until it restarts or you sign out there, since plxd's login service didn't install. After that, <command> brings it back.` | This starts with `✓`, and the computer works for now. On it, `~/.parallax-plxd/plxd service install --replace` tries again and prints why it can't. The service serves only the default data folder, so it can't install while `PLXD_DATA_DIR` names another. |
+| `<computer> is online until it restarts or you sign out there. Once no agent is working there, run <command> to set up plxd's login service.` | This starts with `✓`, and the computer works for now. Setting up the service restarts `plxd`, which stops its agents, so plx left it for later. Run the command it names once they're done. |
 | `The newest stable release, <tag>, is too old for Parallax Relay. Run again with --channel nightly.` | Run it again with `--channel nightly`. |
 | `The newest nightly release, <tag>, is too old for Parallax Relay. Try again once a newer nightly is out.` | Try again later. |
 | `Parallax has no nightly release.` | Try again later, or check the [releases page](https://github.com/ryan-stoffel/parallax/releases). |
-| `GitHub answered <status> <text> for the release list.` | GitHub refused or failed. Try again later. |
+| `GitHub answered <status> <text> for the release list.`, or `for the latest release.` | GitHub refused or failed. Try again later. |
 | `Parallax doesn't run on <platform>.` | Use macOS, Windows, or Linux. |
 | `Parallax has no build for Intel Macs, only Apple silicon.` | Use another computer. |
-| `The newest nightly, <tag>, has no <OS> <arch> plxd.` (or `build`) | That build failed on this nightly. Try again once a newer one is out. |
+| `<version> is newer, but its <OS> <arch> build isn't ready.` | Nothing: plx carries on with the release before it. Run it again later for the newer one. |
+| `No <channel> release that works with Parallax Connect has a <OS> <arch> build ready. Try again later.` | Do what it says. You haven't signed in yet, and nothing was changed. |
+| `plxd <version> is there, but its release has no <OS> <arch> build ready. The <channel> release <version> is older, and may not open what it saved, so nothing was changed. Try again later. To go back anyway, run again with --allow-older --channel <channel>.` | Do what it says. That `plxd` comes from the Parallax app, and plx needs its release to set it up. |
 | `The release has no SHA-256 for <file>, so plx won't install it.` | plx won't install a download it can't check. Try again once a newer nightly is out. |
-| `The install failed on <computer> (exit <code>).` | Read the lines above it. |
+| `The install failed on <computer> (exit <code>).`, or `plxd didn't start on <computer> (exit <code>).` | Read the lines above it. |
 | `Couldn't read the computer's details (exit <code>).` | Check that the computer's shell runs commands normally, then run it again. |
 | `Couldn't start plxd: <reason>` | Run `npx plx-cli doctor`. |
 | `plxd stopped answering: <reason>` | Run `npx plx-cli doctor`. |
@@ -166,7 +173,7 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `Parallax couldn't reach the relay: <reason>` | Check this computer's network, proxy, and firewall for `relay.parallax.codes`. plx ignores proxy settings, but plxd doesn't. See [Proxies](guide.md#proxies). |
 | `It isn't online: it didn't connect in time` | `plxd` didn't reach the relay and start listening within 60 seconds. Run `npx plx-cli connect status`. |
 | `It isn't online: <reason>` | See the reason under [Relay](#relay-relay) or [Listener](#listener-listener). |
-| `SSH couldn't connect to <destination>. Turn on Remote Login (macOS), OpenSSH Server (Windows), or sshd (Linux) there, or run npx plx-cli connect --channel nightly on it.` | For `plx connect add`. Do what it says. |
+| `SSH couldn't connect to <destination>. Turn on Remote Login (macOS), OpenSSH Server (Windows), or sshd (Linux) there, or run npx plx-cli connect on it.` | For `plx connect add`. Do what it says. |
 
 `Input ended before an answer.` means `plx connect approve` had no terminal to read Enter or `n` from, so it neither approved nor denied. Run it in a terminal.
 

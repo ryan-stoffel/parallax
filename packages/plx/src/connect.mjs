@@ -7,9 +7,23 @@ import https from "node:https";
 
 import { attemptLines, PART_NAMES } from "./attempts.mjs";
 import { localOs, sshTarget, step, StepFailed } from "./install.mjs";
-import { channelOf, fetchReleases, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "./releases.mjs";
+import {
+  allReleases,
+  channelOf,
+  channelOfVersion,
+  compareVersions,
+  fetchReleases,
+  hasPlxd,
+  OS_NAMES,
+  pickAsset,
+  pickDefault,
+  pickRelease,
+  supportsRelay,
+  versionOf,
+  withSha256,
+} from "./releases.mjs";
 import { localRunner, sshRunner } from "./run.mjs";
-import { installScript, REMOTE_PORT } from "./scripts.mjs";
+import { installScript, NO_SERVICE, REMOTE_PORT, SERVICE_WAITS, serviceScript } from "./scripts.mjs";
 
 /** @typedef {import("./plxd.mjs").Plxd} Plxd */
 /** @typedef {import("./releases.mjs").Channel} Channel */
@@ -19,10 +33,16 @@ import { installScript, REMOTE_PORT } from "./scripts.mjs";
 /** @typedef {import("./detect.mjs").Target} Target */
 
 /**
+ * @typedef {"on" | "failed" | "waiting"} Service Whether plxd's login service starts it again after a
+ *   restart: it does, it didn't install, or it's left for later, since agents are, or may be, working.
+ */
+
+/**
  * What the commands reach outside this process, so tests can fake each.
  * @typedef {object} Deps
- * @property {(channel?: Channel) => Promise<Release>} release Finds the release to install, the
- *   default one without `channel`.
+ * @property {(channel: Channel | undefined, target: Target) => Promise<Release>} release Finds the
+ *   release to install on `target`, from the default channel without `channel`.
+ * @property {(version: string) => Promise<Release>} releaseOf Finds the release of a version.
  * @property {boolean} terminal Whether stdin is a terminal. Without one, nobody is there to answer
  *   or to wait, so setup ends at a printed code, and approves no device from input.
  * @property {(command: import("./signin.mjs").SignInCommand) => Promise<string>} signIn Signs in for
@@ -30,9 +50,12 @@ import { installScript, REMOTE_PORT } from "./scripts.mjs";
  * @property {(hostId: string) => Promise<{ idToken: string, computer: string }>} [prove] Has the
  *   account vouch for a computer's key in the browser here (0116). Missing with no browser.
  * @property {(runner: Runner, os: Os) => Promise<Target>} details Finds the OS details of the
- *   computer `runner` reaches.
- * @property {(runner: Runner, target: Target, name: string, release: Release, channel: Channel) => Promise<void>} install
+ *   computer `runner` reaches, and the plxd on it.
+ * @property {(runner: Runner, target: Target, name: string, release: Release, channel: Channel) => Promise<Service>} install
  *   Installs `release`'s plxd with its login service on `target` through `runner`.
+ * @property {(runner: Runner, target: Target, name: string, working: number | undefined) => Promise<Service>} keep
+ *   The same for the plxd that's installed there already, which it doesn't replace, or restart while
+ *   agents are `working`.
  * @property {(runner: Runner, os: Os) => Promise<Plxd>} plxd Opens `plxd attach` through
  *   `runner` on an `os` computer.
  * @property {(question: string, signal?: AbortSignal) => Promise<string>} prompt Asks the user for
@@ -45,11 +68,19 @@ import { installScript, REMOTE_PORT } from "./scripts.mjs";
 
 /**
  * @typedef {object} Options
- * @property {Channel} [channel] The release's channel. Without it, {@link pickDefault} chooses.
+ * @property {Channel} [channel] The release's channel. Without it, the one the computer's plxd is
+ *   on, or where there's none, {@link pickDefault} chooses.
+ * @property {boolean} [allowOlder] Install the release even over a newer plxd.
  * @property {string} [user] The SSH user for `add`.
  * @property {string} [port] The SSH port for `add`.
  * @property {string} [device] The `DPoP` key thumbprint of the device whose Allow is enough, from
  *   its Add computer's command, which never crosses the relay (0091).
+ */
+
+/**
+ * @typedef {object} Place The computer being set up, for messages.
+ * @property {string} name
+ * @property {string} again The command that sets it up again from here.
  */
 
 /** How long setup waits for plxd to reach the relay and listen. */
@@ -102,8 +133,8 @@ async function withPlxd(deps, body, runner = localRunner(), os = localOs() ?? "l
 }
 
 /**
- * `plx connect`: finds the release, signs in, installs plxd with its login service here, and links
- * it. Resolves to the exit code.
+ * `plx connect`: finds the release for this computer, signs in, installs plxd with its login service
+ * here, and links it. Resolves to the exit code.
  * @param {Options} options
  * @param {Deps} deps
  */
@@ -112,28 +143,60 @@ export function connect(options, deps) {
   return exitCode(async () => {
     const os = localOs();
     if (!os) throw new Error(`Parallax doesn't run on ${process.platform}.`);
-    const release = await deps.release(options.channel);
-    const token = await signInStep(deps, "Signed in to Parallax Connect", "connect");
     const target = await step("Finding this computer's OS", async () => {
       const target = await deps.details(runner, os);
       return [`${target.label}: ${target.version} (${target.arch})`, target];
     });
-    await deps.install(runner, target, "this computer", release, channelOf(release));
-    await withPlxd(
-      deps,
-      async (plxd) => {
-        await finish(plxd, deps, await link(plxd, token, deps), options.device);
-      },
-      runner,
-      os,
-    );
+    await setUp(runner, target, { name: "this computer", again: "npx plx-cli connect" }, options, deps, "connect");
   });
 }
 
 /**
+ * What `connect` and `connect add` share once they know the computer: finds the release for it, signs
+ * in, installs that plxd, or keeps the one there, with its login service, and links it. Setting up the
+ * service restarts plxd, so for one it keeps, it asks first how many agents are working.
+ * @param {Runner} runner
+ * @param {Target} target
+ * @param {Place} place
+ * @param {Options} options
+ * @param {Deps} deps
+ * @param {import("./signin.mjs").SignInCommand} command
+ */
+async function setUp(runner, target, place, options, deps, command) {
+  const release = await releaseFor(target, options, deps);
+  const token = await signInStep(deps, "Signed in to Parallax Connect", command);
+  const service = release
+    ? await deps.install(runner, target, place.name, release, channelOf(release))
+    : await deps.keep(runner, target, place.name, await workingAgents(runner, target.os, deps));
+  await withPlxd(
+    deps,
+    async (plxd) => finish(plxd, deps, await link(plxd, token, place, service, deps), options.device),
+    runner,
+    target.os,
+  );
+}
+
+/**
+ * How many agents are working on the plxd `runner` reaches, or undefined when it doesn't say.
+ * @param {Runner} runner
+ * @param {Os} os
+ * @param {Deps} deps
+ * @returns {Promise<number | undefined>}
+ */
+async function workingAgents(runner, os, deps) {
+  try {
+    const { runningAgents } = await withPlxd(deps, (plxd) => plxd.call("host/health"), runner, os);
+    return Number.isInteger(runningAgents) ? runningAgents : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * `plx connect add <ssh destination>`: the same setup on another computer over ssh, with the
- * sign-in shown here. The only path that uses ssh, and only once. ssh comes after the sign-in so a
- * slow one doesn't outlast its shared connection and ask for the password again.
+ * sign-in shown here. The only path that uses ssh, and only once. ssh comes before the sign-in, since
+ * the release depends on the computer, and there may be none to sign in for. Its shared connection
+ * outlasts a slow sign-in, so a password is asked once.
  * @param {string} destination `[user@]host`, as ssh takes it.
  * @param {Options} options
  * @param {Deps} deps
@@ -142,41 +205,97 @@ export function add(destination, options, deps) {
   const target = options.user ? `${options.user}@${destination}` : destination;
   const runner = sshRunner(target, { port: options.port });
   return exitCode(async () => {
-    const release = await deps.release(options.channel);
-    const token = await signInStep(deps, "Signed in to Parallax Connect", "add");
-    const channel = channelOf(release);
-    const details = await sshTarget(runner, destination, target, `npx plx-cli connect --channel ${channel}`);
-    await deps.install(runner, details, destination, release, channel);
-    await withPlxd(
-      deps,
-      async (plxd) => {
-        await finish(plxd, deps, await link(plxd, token, deps), options.device);
-      },
-      runner,
-      details.os,
-    );
+    const instead = `npx plx-cli connect${options.channel ? ` --channel ${options.channel}` : ""}`;
+    const details = await sshTarget(runner, destination, target, instead);
+    const ssh = `${options.user ? `--user ${options.user} ` : ""}${options.port ? `--port ${options.port} ` : ""}${destination}`;
+    await setUp(runner, details, { name: destination, again: `npx plx-cli connect add ${ssh}` }, options, deps, "add");
   }).finally(() => runner.close());
 }
 
+/** Where the install puts plxd (0072), on any OS. @param {string} file */
+const isInstalled = (file) => /[\\/]\.parallax-plxd[\\/]plxd(\.exe)?$/.test(file);
+
 /**
- * The newest release of `channel`, or without one {@link pickDefault}'s, or a failed step that
- * names the fix when there's none or it's older than the relay. Runs before sign-in, so nobody
- * signs in to a setup that can't finish.
+ * The release to install on `target`, or undefined to keep the plxd there. Never one older than
+ * that plxd without `allowOlder`: an older plxd can't open a database a newer one changed, so no
+ * thread loads and the computer goes offline (PLX-1965). Where only an app has the newer plxd, it's
+ * that plxd's own release. Throws, with nothing changed, when that plxd's version is unknown.
+ * @param {Target} target
+ * @param {Options} options
+ * @param {Deps} deps
+ * @returns {Promise<Release | undefined>}
+ */
+async function releaseFor(target, options, deps) {
+  const { plxd } = target;
+  if (plxd && !plxd.version && !options.allowOlder)
+    throw new Error(
+      `Can't tell which release ${plxd.path} is from, so nothing was changed. An older plxd can't open what a newer one saved. To replace it anyway, run again with --allow-older --channel ${options.channel ?? "nightly"}.`,
+    );
+  const channel = options.channel ?? (plxd?.version ? channelOfVersion(plxd.version) : undefined);
+  if (plxd?.version && !options.channel) console.log(`  plxd ${plxd.version} is there, so it stays on the ${channel} channel.`);
+  const release = await deps.release(channel, target);
+  if (!plxd) return release;
+  const version = versionOf(release);
+  if (plxd.version && compareVersions(version, plxd.version) >= 0) return release;
+  if (options.allowOlder) {
+    const age = plxd.version ? `is older than the plxd there, ${plxd.version}` : "may be older than the plxd there";
+    console.log(`! Parallax ${version} ${age}. If that one changed the database, threads won't load and your devices can't reach the computer. Nothing is deleted, and a newer plxd opens it again.`);
+    return release;
+  }
+  const own = plxd.version && !isInstalled(plxd.path) ? await deps.releaseOf(plxd.version) : undefined;
+  if (own && !hasPlxd(own, target))
+    throw new Error(
+      `plxd ${plxd.version} is there, but its release has no ${build(target)} ready. The ${channelOf(release)} release ${version} is older, and may not open what it saved, so nothing was changed. Try again later. To go back anyway, run again with --allow-older --channel ${channelOf(release)}.`,
+    );
+  console.log(`✓ Kept plxd ${plxd.version}. The ${channelOf(release)} release ${version} is older, and may not open what it saved. To go back anyway, run again with --allow-older --channel ${channelOf(release)}.`);
+  return own;
+}
+
+/** What `target` needs from a release, for people. @param {Target} target */
+const build = ({ os, arch }) => `${OS_NAMES[os]} ${arch} build`;
+
+/**
+ * The newest release of `channel`, or without one of {@link pickDefault}'s, that has `target`'s plxd,
+ * or a failed step that names the fix when there's none or it's older than the relay. Runs before
+ * sign-in, so nobody signs in to a setup that can't finish.
  * @param {Channel | undefined} channel
- * @param {() => Promise<Release[]>} [releases] The release list. GitHub's, with its latest stable
- *   only for the default.
+ * @param {Target} target
+ * @param {{ newest: () => Promise<Release[]>, all: () => AsyncIterable<Release> | Iterable<Release> }} [releases]
+ *   GitHub's newest, with its latest stable unless only a nightly will do, and all of them.
  * @returns {Promise<Release>}
  */
-export function findRelease(channel, releases = () => fetchReleases(channel === undefined)) {
+export function findRelease(channel, target, releases = { newest: () => fetchReleases(channel !== "nightly", channel === "stable"), all: allReleases }) {
   return step(channel ? `Finding the newest ${channel} release` : "Finding the release to install", async () => {
-    const list = await releases();
-    const release = channel ? pickRelease(list, channel) : pickDefault(list);
-    if (!supportsRelay(release.tag_name)) {
+    const list = await releases.newest();
+    const newest = channel ? pickRelease(list, channel) : pickDefault(list);
+    if (!supportsRelay(newest.tag_name)) {
       const fix = channel === "stable" ? "Run again with --channel nightly." : "Try again once a newer nightly is out.";
-      throw new Error(`The newest ${channelOf(release)} release, ${release.tag_name}, is too old for Parallax Connect. ${fix}`);
+      throw new Error(`The newest ${channelOf(newest)} release, ${newest.tag_name}, is too old for Parallax Connect. ${fix}`);
     }
-    return [`Parallax ${release.tag_name.replace(/^v/, "")} works with Parallax Connect`, release];
+    const release = hasPlxd(newest, target) ? newest : await newestWithPlxd(newest, target, list, releases.all);
+    return [`Parallax ${versionOf(release)} works with Parallax Connect`, release];
   });
+}
+
+/**
+ * The newest release on `newest`'s channel that has `target`'s plxd, when `newest` doesn't. Looks in
+ * `list` first, then in `all`, since the stable before a new one is often older than those.
+ * @param {Release} newest
+ * @param {Target} target
+ * @param {Release[]} list
+ * @param {() => AsyncIterable<Release> | Iterable<Release>} all
+ * @returns {Promise<Release>}
+ */
+async function newestWithPlxd(newest, target, list, all) {
+  for (const releases of [list, all()]) {
+    for await (const release of releases) {
+      if (release.draft || channelOf(release) !== channelOf(newest) || !hasPlxd(release, target)) continue;
+      if (!supportsRelay(release.tag_name)) break;
+      console.log(`  ${versionOf(newest)} is newer, but its ${build(target)} isn't ready.`);
+      return release;
+    }
+  }
+  throw new Error(`No ${channelOf(newest)} release that works with Parallax Connect has a ${build(target)} ready. Try again later.`);
 }
 
 /**
@@ -186,34 +305,79 @@ export function findRelease(channel, releases = () => fetchReleases(channel === 
  * @param {string} name
  * @param {Release} release
  * @param {Channel} channel
+ * @returns {Promise<Service>}
  */
-export async function install(runner, target, name, release, channel) {
-  await step(`Installing Parallax on ${name}`, async () => {
+export function install(runner, target, name, release, channel) {
+  return step(`Installing Parallax on ${name}`, async () => {
     const installer = await withSha256(pickAsset(release, target.os, target.arch, true));
-    const script = installScript(target.os, installer, channel, true, false);
-    const { code, stdout } = await runner.script(target.os === "windows" ? "powershell" : "sh", script, true);
-    // Its steps only matter when it fails, or when it warns.
-    for (const line of stdout.split(/\r?\n/))
-      if (line && (code !== 0 || line.startsWith("warning:"))) console.log(`  ${line}`);
+    const { code, service } = await runScript(runner, target, installScript(target.os, installer, channel, true, false));
     if (code !== 0) throw new Error(`The install failed on ${name} (exit ${code}).`);
-    return [`Installed Parallax ${installer.version}`, undefined];
+    return [`Installed Parallax ${installer.version}`, service];
   });
+}
+
+/**
+ * Installs the login service of the plxd already in `~/.parallax-plxd` through `runner`, without
+ * replacing that plxd (0072). Leaves the service for later when agents are `working`, or may be.
+ * @param {Runner} runner
+ * @param {Target} target
+ * @param {string} name
+ * @param {number | undefined} working
+ * @returns {Promise<Service>}
+ */
+export function keep(runner, target, name, working) {
+  return step(`Setting up plxd's login service on ${name}`, async () => {
+    const { code, service } = await runScript(runner, target, serviceScript(target.os, working !== 0));
+    if (code !== 0) throw new Error(`plxd didn't start on ${name} (exit ${code}).`);
+    const agents = working === undefined ? "plx can't tell whether agents are working" : `${working} ${working === 1 ? "agent is" : "agents are"} working`;
+    const done = {
+      on: "plxd starts at login",
+      failed: "Started plxd",
+      waiting: `Left plxd's login service for later, since setting it up restarts plxd and ${agents}`,
+    };
+    return [done[service], service];
+  });
+}
+
+/**
+ * Runs an install or service script. Its steps only matter when it fails, or when it warns.
+ * @param {Runner} runner
+ * @param {Target} target
+ * @param {string} script
+ * @returns {Promise<{ code: number, service: Service }>}
+ */
+async function runScript(runner, target, script) {
+  const { code, stdout } = await runner.script(target.os === "windows" ? "powershell" : "sh", script, true);
+  const lines = stdout.split(/\r?\n/);
+  for (const line of lines) if (line && (code !== 0 || line.startsWith("warning:"))) console.log(`  ${line}`);
+  const said = (/** @type {string} */ start) => lines.some((line) => line.startsWith(start));
+  return { code, service: said(NO_SERVICE) ? "failed" : said(SERVICE_WAITS) ? "waiting" : "on" };
 }
 
 /**
  * Registers the host with the relay under the token's account, turns on `relay` and `remote`,
  * and waits until plxd is connected to the relay and listening. Prints its name as the relay
- * lists it, and resolves to the names of the account's other computers.
+ * lists it, and that it's ready, or unless `service` is on, that a restart ends it. Resolves to the names
+ * of the account's other computers, and the devices that had joined before any could reach it. A plxd
+ * that can't open its database can't keep the settings, so that stops it first.
  * @param {Plxd} plxd
  * @param {string} token
+ * @param {Place} place
+ * @param {Service} service
  * @param {Deps} deps
- * @returns {Promise<string[]>}
+ * @returns {Promise<Linked>}
  */
-async function link(plxd, token, deps) {
-  await step("Adding this computer to your account", async () => {
+async function link(plxd, token, { name, again }, service, deps) {
+  const joined = await step("Adding this computer to your account", async () => {
+    if ((await plxd.call("host/health")).store === "unavailable")
+      throw new Error(
+        `plxd can't open its database. If a newer plxd ran on ${name}, ${again} --channel nightly brings everything back. Otherwise, run npx plx-cli doctor on ${name}.`,
+      );
+    // Registering with another account forgets the devices that joined, so they're read after it.
     await plxd.call("relay/register", { token });
+    const joined = joinedDevices(await plxd.call("access/get"));
     await plxd.call("host/settings/set", { relay: true, remote: true });
-    return ["Added to your account", undefined];
+    return ["Added to your account", joined];
   });
   return step("Connecting it", async () => {
     for (let waited = 0; ; waited += 1000) {
@@ -230,9 +394,23 @@ async function link(plxd, token, deps) {
     const hosts = listed?.hosts ?? [];
     const self = hosts.find((host) => host.thisComputer);
     const others = hosts.filter((host) => !host.thisComputer && host.name).map((host) => host.name);
-    return [`${self?.name ?? "This computer"} is ready. It shows up in Parallax on your other devices.`, others];
+    const shown = self?.name ?? "This computer";
+    const done = {
+      on: `${shown} is ready. It shows up in Parallax on your other devices.`,
+      failed: `${shown} is online until it restarts or you sign out there, since plxd's login service didn't install. After that, ${again} brings it back.`,
+      waiting: `${shown} is online until it restarts or you sign out there. Once no agent is working there, run ${again} to set up plxd's login service.`,
+    };
+    return [done[service], { others, joined }];
   });
 }
+
+/**
+ * @typedef {object} Linked
+ * @property {string[]} [others] The account's other computers, to say where to look.
+ * @property {Joined[]} [joined] The devices that had joined. Any other is new.
+ */
+
+/** @typedef {{ thumbprint: string, name: string }} Joined A device that let itself in (0116). */
 
 /**
  * What's left once the computer is online: the account vouches for it, in a browser here, and its
@@ -240,10 +418,10 @@ async function link(plxd, token, deps) {
  * the account connect by themselves (0116), and there's nothing to wait for.
  * @param {Plxd} plxd
  * @param {Deps} deps
- * @param {string[]} others
+ * @param {Linked} linked
  * @param {string} [device]
  */
-async function finish(plxd, deps, others, device) {
+async function finish(plxd, deps, linked, device) {
   let state = await plxd.call("access/get");
   // An older plxd leaves `proven` out, and takes no proof.
   if (deps.prove && state.proven === false) {
@@ -257,8 +435,11 @@ async function finish(plxd, deps, others, device) {
   }
   if (deps.terminal && state.proven && state.requireApproval === false)
     return console.log("✓ Devices signed in to your account connect to it by themselves. You're done, and you can close this terminal. If one shows a code instead, run plx connect approve here.");
-  await approveNewDevice(plxd, deps, state, others, device);
+  await approveNewDevice(plxd, deps, state, linked, device);
 }
+
+/** The devices that joined, from `access/get`'s answer. An older plxd lists none. @param {any} access @returns {Joined[]} */
+const joinedDevices = (access) => access.joinedClients ?? [];
 
 /** 6 digits as every screen shows them. @param {string} code */
 const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
@@ -273,12 +454,13 @@ const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
  * @param {Plxd} plxd
  * @param {Deps} deps
  * @param {any} state `access/get`'s answer.
- * @param {string[]} [others] The account's other computers, to say where to look.
+ * @param {Linked} [linked] Without `joined`, the devices in `state`.
  * @param {string} [device] The thumbprint of the device whose Allow is enough.
  */
-async function approveNewDevice(plxd, deps, state, others = [], device) {
+async function approveNewDevice(plxd, deps, state, { others = [], joined = joinedDevices(state) } = {}, device) {
   // An older plxd leaves it out, and asks about every device.
   const joins = state.requireApproval === false;
+  const before = joined.map(({ thumbprint }) => thumbprint);
   // plxd keeps the code and the device it names after plx exits, so a script ends here rather than
   // waiting on a person.
   if (!deps.terminal) {
@@ -302,7 +484,7 @@ async function approveNewDevice(plxd, deps, state, others = [], device) {
     );
     console.log("Waiting for a device (Ctrl-C to stop; plx connect approve picks this up later).");
     const lapses = deps.sleep(Math.max(0, Date.parse(expiresAt) - Date.now())).then(() => undefined);
-    const name = await waitForDevice(plxd, deps, device, lapses);
+    const name = await waitForDevice(plxd, deps, device, before, lapses);
     if (name) {
       console.log(`✓ Added to Parallax from ${name}. You're done, and you can close this terminal.`);
       return;
@@ -317,14 +499,12 @@ async function approveNewDevice(plxd, deps, state, others = [], device) {
  * @param {Plxd} plxd
  * @param {Deps} deps
  * @param {string | undefined} device
+ * @param {string[]} before The thumbprints of the devices that had joined already.
  * @param {Promise<undefined>} lapses
  * @returns {Promise<string | undefined>}
  */
-async function waitForDevice(plxd, deps, device, lapses) {
+async function waitForDevice(plxd, deps, device, before, lapses) {
   let state = await plxd.call("access/get");
-  /** @type {(access: any) => { thumbprint: string, name: string }[]} */
-  const joined = (access) => access.joinedClients ?? [];
-  const before = joined(state).map(({ thumbprint }) => thumbprint);
   /** @type {string | undefined} The request shown. */
   let shown;
   /** @type {{ name: string, thumbprint: string } | undefined} Whose request was shown last. */
@@ -338,7 +518,7 @@ async function waitForDevice(plxd, deps, device, lapses) {
       if (state.setupApproved) return state.setupApproved;
       // An approved device, or this computer's own app, allowed it.
       if (asker && state.approvedClients.includes(asker.thumbprint)) return asker.name;
-      const late = joined(state).find(({ thumbprint }) => !before.includes(thumbprint));
+      const late = joinedDevices(state).find(({ thumbprint }) => !before.includes(thumbprint));
       if (late) return late.name;
       const pending = state.pending?.code ? state.pending : undefined;
       if (pending?.id !== shown) {

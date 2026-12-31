@@ -7,9 +7,11 @@
 // unreachable), `pending` (a new device's request), `pairAfterCodes` (the setup code count after
 // which a device pairs), `pairInMs` (how long after that code it pairs), `expiresInMs` (each
 // setup code's life), `idleMs` (when set, it exits after that long without a request, as plxd
-// closes a silent connection), `noCheck` (it has no `relay/check`, as an older plxd), and
+// closes a silent connection), `noCheck` (it has no `relay/check`, as an older plxd), `store` (whether
+// it opened its database), `runningAgents` (null for a plxd that doesn't say), and
 // `requireApproval` and `proven` (0116), which an older plxd leaves out, with `joinsInMs` (how long
-// after the first code a device lets itself in).
+// after the first code a device lets itself in, 0 for before plx gets that code) or `joinsOnline` (one
+// does as soon as the computer can be reached).
 
 import { appendFileSync } from "node:fs";
 
@@ -27,12 +29,16 @@ const state = {
   /** @type {number | undefined} */
   idleMs: undefined,
   noCheck: false,
+  store: "ok",
+  /** @type {number | null} */
+  runningAgents: 0,
   /** @type {boolean | undefined} */
   requireApproval: undefined,
   /** @type {boolean | undefined} */
   proven: undefined,
   /** @type {number | undefined} */
   joinsInMs: undefined,
+  joinsOnline: false,
   ...JSON.parse(process.env["FAKE_PLXD"] ?? "{}"),
 };
 let version = 1;
@@ -46,6 +52,11 @@ const changed = () => {
   version++;
   for (const wake of waiters) wake();
   waiters = [];
+};
+
+const join = () => {
+  joined.push({ thumbprint: "new", name: "iPhone", joinedAt: "2026-12-27T00:00:00Z" });
+  changed();
 };
 
 const access = () => ({
@@ -66,7 +77,7 @@ const access = () => ({
 /** @type {Record<string, (params: any) => unknown>} */
 const methods = {
   initialize: () => ({ plxd: "0.0.0-test", protocol: 1 }),
-  "host/health": () => ({ uptimeSecs: 1 }),
+  "host/health": () => ({ uptimeSecs: 1, store: state.store, runningAgents: state.runningAgents }),
   "relay/register": ({ token }) => {
     if (token !== "good-token") throw new Error("The relay refused the sign-in. Sign in again.");
     state.registered = true;
@@ -75,6 +86,7 @@ const methods = {
   "host/settings/set": (params) => {
     if (params.relay !== undefined) state.relay = params.relay;
     if (params.remote !== undefined) state.remote = params.remote;
+    if (state.joinsOnline && state.relay && state.remote) join();
     return { autoResume: true, relay: state.relay, remote: state.remote };
   },
   "host/settings/get": () => ({ autoResume: true, relay: state.relay, remote: state.remote }),
@@ -111,11 +123,10 @@ const methods = {
     codes++;
     setupApproved = undefined;
     changed();
-    if (state.joinsInMs !== undefined && codes === 1)
-      setTimeout(() => {
-        joined.push({ thumbprint: "new", name: "iPhone", joinedAt: "2026-12-27T00:00:00Z" });
-        changed();
-      }, state.joinsInMs);
+    if (state.joinsInMs !== undefined && codes === 1) {
+      if (state.joinsInMs) setTimeout(join, state.joinsInMs);
+      else join();
+    }
     if (state.asks) {
       // A device's request waits, and then, as its own Allow or a typed code does, it joins.
       setTimeout(() => {

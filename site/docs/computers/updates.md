@@ -63,7 +63,7 @@ If your computers run the stable release, read [which channel to use](/docs/refe
 
 ## Threads don't load after an install
 
-An older `plxd` can't open threads that a newer one has saved. This can happen when an older stable release is installed on a computer that ran a nightly. You then see one or more of these:
+An older `plxd` can't open threads that a newer one has saved. This can happen when you open an older stable app on a computer that ran a nightly, or use `plx connect --allow-older`. You then see one or more of these:
 
 - Threads on that computer don't load, or something you do there fails with "the project store is unavailable".
 - The computer is no longer reachable through Parallax Connect.

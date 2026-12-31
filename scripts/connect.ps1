@@ -51,7 +51,7 @@ function Connect-Parallax {
 
   # npm's upgrade notice would read as something to do.
   $env:NPM_CONFIG_UPDATE_NOTIFIER = 'false'
-  # No --channel, so plx picks one: the newest stable with Parallax Relay, else the newest nightly.
+  # No --channel, so plx picks one: that of the plxd here, else the newest stable with Parallax Relay.
   # A plx-cli older than that default installs the nightly. A --channel given to Connect-Parallax
   # wins.
   # Found first, under 'Stop': past here a missing npx would leave nothing to fail the exit code.

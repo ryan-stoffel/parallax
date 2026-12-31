@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { lineReader, main } from "../src/cli.mjs";
+import { lineReader, main, realDeps } from "../src/cli.mjs";
 
 /**
  * Runs `argv` with deps that only record what `connect` would reach, and resolves to the exit
@@ -40,14 +40,17 @@ test("connect's subcommands dispatch, with --no-browser passed through", async (
   assert.equal((await run(["connect"])).noBrowser, false);
 });
 
-test("connect gets no channel unless --channel names one", async () => {
+test("connect gets no channel unless --channel names one, and replaces an unknown plxd only with --allow-older", async () => {
   /** @type {(string | undefined)[]} */
   const channels = [];
+  /** @type {{ path: string } | undefined} */
+  let plxd;
+  const details = async () => ({ plxd });
   const release = async (/** @type {string | undefined} */ channel) => {
     channels.push(channel);
     throw new Error("stop");
   };
-  const deps = () => /** @type {import("../src/connect.mjs").Deps} */ (/** @type {unknown} */ ({ release }));
+  const deps = () => /** @type {import("../src/connect.mjs").Deps} */ (/** @type {unknown} */ ({ details, release }));
   const log = console.log;
   console.log = () => {};
   try {
@@ -55,10 +58,26 @@ test("connect gets no channel unless --channel names one", async () => {
     await main(["connect", "--channel", "stable"], deps);
     // The last --channel wins.
     await main(["connect", "--channel", "nightly", "--channel", "stable"], deps);
+    plxd = { path: "/home/ryan/.parallax-plxd/plxd" };
+    await main(["connect"], deps);
+    await main(["connect", "--allow-older", "--channel", "nightly"], deps);
   } finally {
     console.log = log;
   }
-  assert.deepEqual(channels, [undefined, "stable", "stable"]);
+  assert.deepEqual(channels, [undefined, "stable", "stable", "nightly"]);
+});
+
+test("the release of a version is the one tagged with a v before it", async () => {
+  const real = globalThis.fetch;
+  /** @type {string[]} */
+  const urls = [];
+  globalThis.fetch = async (url) => (urls.push(String(url)), Response.json({}));
+  try {
+    await realDeps(true).releaseOf("2612.13116.14406-nightly");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(urls, ["https://api.github.com/repos/ryan-stoffel/parallax/releases/tags/v2612.13116.14406-nightly"]);
 });
 
 test("bad command lines get a usage error and exit 2", async () => {
@@ -156,7 +175,7 @@ function connectScript(clerk) {
     const clerk = ${clerk};
     globalThis.fetch = async (url) => Response.json(clerk(String(url)));
     const never = async () => { throw new Error("got past sign-in"); };
-    const deps = (noBrowser) => ({ ...realDeps(noBrowser), release: async () => ({ tag_name: "v1", prerelease: true, assets: [] }), details: never, install: never, plxd: never });
+    const deps = (noBrowser) => ({ ...realDeps(noBrowser), release: async () => ({ tag_name: "v1", prerelease: true, assets: [] }), details: async () => ({}), install: never, plxd: never });
     main(["connect"], deps).then((code) => { process.exitCode = code; });`;
 }
 
