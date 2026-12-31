@@ -43,7 +43,15 @@ import {
 import { msg } from "../../i18n";
 import type { RelayHost } from "../../protocol/generated/protocol";
 import { NewComputerDialog } from "../AccountPrompts";
-import { CONNECT_NOTICE_TEXT, notReachable, relayCapOf, setUpAgain } from "../alarms";
+import {
+  CONNECT_NOTICE_TEXT,
+  failureText,
+  notReachable,
+  relayCapOf,
+  setUpAgain,
+  type Stop,
+} from "../alarms";
+import { StopId, useLastStop } from "../connectStop";
 import { statusLabel, useConnectedNow, useShownConnection } from "../ConnectionStatus";
 import { hereTroubles, routeWords, useHere, type Trouble } from "../connectHealth";
 import { accessLabel, ConnectWizard } from "../ConnectWizard";
@@ -283,7 +291,13 @@ export function computerStatus(c: {
         problem: t("Needs you to sign in"),
         need: "signIn",
       };
-    if (remote && c.state.error.reason === "incompatibleProtocol")
+    // Where the try stopped says why in one sentence, in place of the error's own text (PLX-1996).
+    const why = failureText(c.state.error, name);
+    if (
+      remote &&
+      (c.state.error.reason === "incompatibleProtocol" ||
+        c.state.error.attempt?.reason === "incompatible")
+    )
       return {
         tone: "error",
         text: t("Not connected"),
@@ -294,13 +308,13 @@ export function computerStatus(c: {
       return {
         tone: "error",
         text: t("Not connected"),
-        ...(c.state.error.message && { problem: c.state.error.message }),
+        ...(why && { problem: why }),
         need: "retry",
       };
     return {
       tone: c.state.retrying ? "warn" : "error",
       text,
-      ...(c.state.error.message && { problem: c.state.error.message }),
+      ...(why && { problem: why }),
     };
   }
   return { tone: "off", text };
@@ -444,6 +458,7 @@ function ComputerCard({
   toggle,
   menu,
   children,
+  stop,
   after,
 }: {
   id: string;
@@ -464,6 +479,8 @@ function ComputerCard({
   /** Its options menu's items, with the menu they close. */
   menu: { state: ReturnType<typeof useRowMenu>; items: ReactNode };
   children?: ReactNode;
+  /** Its last failed try, whose id goes under what's wrong, one line that stays while it retries. */
+  stop?: Stop;
   /** What follows the header at full width, such as a sign-in terminal, and its dialogs. */
   after?: ReactNode;
 }) {
@@ -547,7 +564,7 @@ function ComputerCard({
               </>
             )}
           </p>
-          {(status.problem || action) && (
+          {(status.problem || action || stop) && (
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
               {status.problem && (
                 // Never cut short: it can hold a code to compare. Remounted as an alert, so it's read.
@@ -560,6 +577,7 @@ function ComputerCard({
                 </p>
               )}
               {action}
+              {stop && <StopId stop={stop} />}
             </div>
           )}
         </div>
@@ -844,6 +862,7 @@ function DeviceCard({
   const { enabled, access } = device;
   const kind: Kind = device.id.startsWith("account:") ? "account" : "tailnet";
   const state = useShownConnection(device.id);
+  const stop = useLastStop(state);
   const connected = enabled && state?.status === "connected";
   const [open, setOpen] = useState(false);
   const health = useHealth(device.id, connected && open);
@@ -894,6 +913,7 @@ function DeviceCard({
       dim={!enabled}
       renaming={look.form}
       status={status}
+      {...(stop && { stop })}
       routes={device.routes?.length ?? (device.ip ? 1 : 0)}
       open={open}
       onToggle={() => setOpen((o) => !o)}
@@ -1028,6 +1048,7 @@ function SavedHostCard({
 }) {
   const kind: Kind = host.destination ? "ssh" : "lan";
   const state = useShownConnection(host.id);
+  const stop = useLastStop(state);
   const connected = state?.status === "connected";
   const [open, setOpen] = useState(false);
   const health = useHealth(host.id, connected && open);
@@ -1076,6 +1097,7 @@ function SavedHostCard({
       id={host.id}
       name={host.name}
       icon={hostIcon(host)}
+      {...(stop && { stop })}
       status={
         confirming
           ? {

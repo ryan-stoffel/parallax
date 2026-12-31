@@ -664,6 +664,55 @@ test("Update asks first, says what it stops, and stops asking once it isn't need
   expect(installPlxd).toHaveBeenCalledWith("ssh-1");
 });
 
+test("a card says where a connection stopped in one sentence, and keeps the try's id on one line while it retries (PLX-1996)", async () => {
+  const failed = (error: object, retrying = false): ConnectionState =>
+    ({ status: "failed", retrying, error: { reason: "exited", message: "", ...error } }) as never;
+  const hear = (state: ConnectionState) =>
+    act(async () => stateListeners.forEach((listener) => listener("account:mini", state)));
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  let first: ConnectionState = failed({ message: "exit status 1" });
+  window.parallax.connectionState = async (id) => (id === "local" ? connected : first);
+  devices = [device("account:mini", "mac-mini")];
+  await show(ConnectionSettings);
+  const card = () => cardOf("account:mini")!;
+  const id = () => card().querySelector("code")?.parentElement?.parentElement;
+
+  // With nothing known of the try, as with an older plxd, the card is as it was.
+  expect(card().textContent).toContain("exit status 1");
+  expect(id()).toBeUndefined();
+
+  // The try's stop replaces the error's own text, and its id sits beside Try again.
+  const stop = { id: "f4092b4cdb1cc945", stage: "key", reason: "wrongKey" };
+  await hear(failed({ message: "exit status 1", attempt: stop }));
+  expect(card().textContent).toContain(
+    "Another computer answered in place of mac-mini, so Parallax didn't connect.",
+  );
+  expect(card().textContent).not.toContain("exit status 1");
+  expect(card().textContent).not.toContain("wrongKey");
+  expect(id()!.textContent).toBe("ID f4092b4cdb1cc945");
+  // Copy gives support the stage and the reason with it.
+  await click(card().querySelector(`[aria-label="Copy connection ID"]`)!);
+  expect(writeText).toHaveBeenCalledWith("f4092b4cdb1cc945 stopped at key: wrongKey");
+
+  // The next try is under way: the line stays, the same element with the same id.
+  const line = id()!;
+  await hear({ status: "connecting" });
+  expect(id()).toBe(line);
+  expect(line.textContent).toBe("ID f4092b4cdb1cc945");
+  // It stops somewhere else: the same line, with the new try's id and sentence.
+  await hear(
+    failed({ attempt: { id: "0a1b2c3d4e5f6a7b", stage: "stream", reason: "busy" } }, true),
+  );
+  expect(id()).toBe(line);
+  expect(line.textContent).toBe("ID 0a1b2c3d4e5f6a7b");
+  expect(card().textContent).toContain("Too many connections to mac-mini are open.");
+
+  // Connected, there's no try to name.
+  first = connected;
+  await hear(connected);
+  expect(id()).toBeUndefined();
+});
+
 test("this computer's failure is printed in its Version row, not left to a tooltip", async () => {
   window.parallax.connectionState = async () => ({
     status: "failed",

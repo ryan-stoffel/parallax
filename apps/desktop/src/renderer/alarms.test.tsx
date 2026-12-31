@@ -148,6 +148,7 @@ test("an account computer refused for want of a session raises no error, and ano
     changed(hosts[1]!.id, refused("studio doesn't know this computer anymore.")),
   );
   expect(document.body.textContent).toContain("Couldn't connect to studio");
+  expect(document.body.textContent).toContain("studio doesn't know this computer anymore.");
 });
 
 test("a computer's relay cap warns at 80%, says so again past it, and goes when it resets", async () => {
