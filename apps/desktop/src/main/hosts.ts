@@ -61,6 +61,7 @@ import {
 import { connectLink, guestLink } from "../preload/hostedClient";
 import { addedBack, isRemoved, removalsOf } from "../preload/hostRemovals";
 import { editRoutes, routeList, type RouteEdit } from "../preload/routeList";
+import { attemptEnv } from "../protocol/attempt";
 import { logLine } from "../protocol/connectionLog";
 import { NEAR_CAP } from "../protocol/relayCap";
 import {
@@ -1167,6 +1168,9 @@ function removeHost(id: unknown): string | undefined {
     const fingerprint = id.slice("lan:".length);
     const dir = dataDir(process.env, process.platform, homedir());
     rmSync(path.join(dir, "remote-hosts", fingerprint), { force: true });
+    // So do the tries at it (`daemon/src/attempt.rs`).
+    for (const log of [`${fingerprint}.log`, `${fingerprint}.log.1`])
+      rmSync(path.join(dir, "logs", "connect", log), { force: true });
   }
   return undefined;
 }
@@ -3052,7 +3056,7 @@ async function compareCodes(id: string): Promise<void> {
     ],
     {
       windowsHide: true,
-      env: { ...process.env, ...(relayToken && { PLXD_RELAY_TOKEN: relayToken }) },
+      env: signInEnv(id, relayToken),
     },
   );
   child.stdin.on("error", () => {});
@@ -3107,6 +3111,21 @@ async function compareCodes(id: string): Promise<void> {
   const name = accountOf(id)?.name ?? "";
   showJoined(() => tellJoined(id, name, "local", 0));
   done?.(undefined);
+}
+
+/**
+ * The environment of a sign-in to account computer `id`. The try that computer refused goes on with
+ * it, so both have one id in the logs (PLX-1996).
+ */
+function signInEnv(id: string, relayToken?: string): NodeJS.ProcessEnv {
+  const state = connections.get(id)?.state;
+  const refused = state?.status === "failed" ? state.error.attempt : undefined;
+  const name = accountOf(id)?.name ?? "";
+  return {
+    ...process.env,
+    ...(refused && attemptEnv(refused.id, name)),
+    ...(relayToken && { PLXD_RELAY_TOKEN: relayToken }),
+  };
 }
 
 /** What `plxd dial --sign-in` reads: the token, then this device's `proof`, a line each. */
@@ -3401,7 +3420,7 @@ async function signIn(id: string): Promise<number | null | undefined> {
     ],
     {
       windowsHide: true,
-      env: { ...process.env, ...(relayToken && { PLXD_RELAY_TOKEN: relayToken }) },
+      env: signInEnv(id, relayToken),
     },
   );
   signIns.set(id, child);

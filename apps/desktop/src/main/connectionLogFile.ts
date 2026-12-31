@@ -3,23 +3,31 @@ import path from "node:path";
 
 // The desktop's connection log, `connection.log` in the user data folder's `logs`
 // (`~/.parallax/desktop/logs/` unless `--user-data-dir` moves it), whose lines
-// `protocol/connectionLog.ts` documents. Past 1 MiB it moves to `connection.log.1`, and the older
-// one to `.2`. Logging never gets in a connection's way, so a failed write is dropped.
+// `protocol/connectionLog.ts` documents, and beside it `attempts.log`, with each try that failed
+// (PLX-1996). Past 1 MiB a file moves to `.1`, and the older one to `.2`. Logging never gets in a
+// connection's way, so a failed write is dropped.
 
 const MAX_BYTES = 1024 * 1024;
 const KEPT = 2;
 
-let file: string | undefined;
+let folder: string | undefined;
 
 /** Starts writing to `dir`. Until this runs, as in tests, lines go nowhere. */
 export function startConnectionLog(dir: string): void {
   mkdirSync(dir, { recursive: true });
-  file = path.join(dir, "connection.log");
+  folder = dir;
 }
 
-/** Appends `line`, first rotating a full file. */
-export function writeConnectionLine(line: string): void {
-  if (!file) return;
+/** Appends a line to `connection.log`. */
+export const writeConnectionLine = (line: string) => write("connection.log", line);
+
+/** Appends a failed try's line to `attempts.log`. */
+export const writeAttemptLine = (line: string) => write("attempts.log", line);
+
+/** Appends `line` to the file called `name`, first rotating a full one. */
+function write(name: string, line: string): void {
+  if (!folder) return;
+  const file = path.join(folder, name);
   try {
     if (size(file) >= MAX_BYTES) rotate(file);
     appendFileSync(file, `${line}\n`, { mode: 0o600 });

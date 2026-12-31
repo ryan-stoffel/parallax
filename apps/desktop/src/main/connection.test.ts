@@ -243,24 +243,29 @@ test("the local upgrade asks a compatible plxd for its running agents", async ()
 
 test("logs each disconnect's reason, route, relay close, and downtime", () => {
   const lines: string[] = [];
+  let dialed: Record<string, string> | undefined;
   const connection = new Connection({
     command: () => ["/bin/plxd", "dial"],
     account: "mini",
     clientVersion: "0.0.1",
     onState: (next) => states.push(next),
     writeLog: (line) => lines.push(line.slice(25)),
-    spawn: () => {
+    spawn: (_file, _args, env) => {
+      dialed = env;
       children.push(new FakeChild());
       return child() as unknown as ChildProcessWithoutNullStreams;
     },
   });
+  const trace = () => dialed?.["PLXD_CONNECT_TRACE"];
   const up = (route: string, startId = "run-1") => {
     child().stderr.emit("data", Buffer.from(`plxd dial: connected over ${route}\n`));
     child().handshake("log-1", startId);
   };
   connection.start();
   up("relay:abc123");
-  expect(lines.at(-1)).toBe(`client_connect host=mini route=relay plxd=0.1.0 attempts=1`);
+  expect(lines.at(-1)).toBe(
+    `client_connect host=mini route=relay plxd=0.1.0 attempts=1 trace=${trace()}`,
+  );
 
   // The relay closed the stream, and plxd dial said so before it exited.
   vi.advanceTimersByTime(5_000);
@@ -268,14 +273,14 @@ test("logs each disconnect's reason, route, relay close, and downtime", () => {
   child().stderr.emit("data", Buffer.from(ended));
   child().emit("close", 1, null);
   expect(lines.at(-1)).toBe(
-    `client_disconnect host=mini route=relay reason=transport_closed lived_ms=5000 exit=1 relay_code=4409 relay_reason=replaced`,
+    `client_disconnect host=mini route=relay reason=transport_closed lived_ms=5000 trace=${trace()} exit=1 relay_code=4409 relay_reason=replaced`,
   );
 
   // Back on the LAN a second later, to a plxd that restarted meanwhile.
   vi.advanceTimersByTime(1_000);
   up("192.168.1.5:7341", "run-2");
   expect(lines.at(-1)).toBe(
-    `client_connect host=mini route=lan plxd=0.1.0 attempts=1 down_ms=1000 last_reason=transport_closed plxd_restarted=true`,
+    `client_connect host=mini route=lan plxd=0.1.0 attempts=1 trace=${trace()} down_ms=1000 last_reason=transport_closed plxd_restarted=true`,
   );
 
   // A close reason that reads like a route is no route.
@@ -303,6 +308,77 @@ test("logs each disconnect's reason, route, relay close, and downtime", () => {
   connection.dispose();
   expect(lines.at(-1)).toContain("reason=app_closed");
   expect(lines.filter((line) => line.startsWith("client_disconnect"))).toHaveLength(5);
+});
+
+test("each try at an account computer has an id, and one that fails says where it stopped", () => {
+  const lines: string[] = [];
+  const tries: string[] = [];
+  const envs: Record<string, string>[] = [];
+  const connection = new Connection({
+    command: () => ["/bin/plxd", "dial"],
+    account: "mini",
+    clientVersion: "0.0.1",
+    env: () => ({ PLXD_RELAY_TOKEN: "token" }),
+    onState: (next) => states.push(next),
+    writeLog: (line) => lines.push(line.slice(25)),
+    writeAttempt: (line) => tries.push(line.slice(25)),
+    spawn: (_file, _args, env) => {
+      envs.push(env!);
+      children.push(new FakeChild());
+      return child() as unknown as ChildProcessWithoutNullStreams;
+    },
+  });
+  const id = () => envs.at(-1)!["PLXD_CONNECT_TRACE"]!;
+  const say = (line: string) => child().stderr.emit("data", Buffer.from(`plxd dial: ${line}\n`));
+  const failed = () => {
+    const now = state();
+    return now?.status === "failed" ? now.error : undefined;
+  };
+
+  // plxd dial said where, in a line the tooltip leaves out.
+  connection.start();
+  expect(envs[0]).toMatchObject({ PLXD_RELAY_TOKEN: "token", PLXD_CONNECT_NAME: "mini" });
+  const first = id();
+  say("could not reach the paired computer: relay: 503");
+  say(`attempt ${first} stopped at stream: offline`);
+  child().emit("close", 4, null);
+  expect(failed()).toMatchObject({
+    reason: "exited",
+    stderr: "plxd dial: could not reach the paired computer: relay: 503",
+    attempt: { id: first, stage: "stream", reason: "offline" },
+  });
+  expect(tries).toEqual([
+    `client_attempt host=mini trace=${first} stage=stream reason=offline exit=4`,
+  ]);
+
+  // An older one doesn't, so the renderer gets nothing, and the log still has the id.
+  vi.advanceTimersByTime(1_000);
+  expect(id()).not.toBe(first);
+  child().emit("close", 4, null);
+  expect(failed()).toBeDefined();
+  expect(failed()!.attempt).toBeUndefined();
+  expect(tries.at(-1)).toBe(`client_attempt host=mini trace=${id()} exit=4`);
+
+  // Once there's a route, what fails is the session.
+  vi.advanceTimersByTime(2_000);
+  say("connected over relay:abc123");
+  child().reply({ id: child().request("initialize").id, error: incompatible });
+  expect(failed()!.attempt).toEqual({ id: id(), stage: "session", reason: "incompatible" });
+  connection.retry();
+  say("connected over relay:abc123");
+  vi.advanceTimersByTime(20_000);
+  expect(failed()!.attempt).toEqual({ id: id(), stage: "session", reason: "timeout" });
+
+  // One that came up is in the connection log by its id, and its end is no failed try.
+  vi.advanceTimersByTime(1_000);
+  child().handshake();
+  expect(lines.at(-1)).toContain(`client_connect host=mini`);
+  expect(lines.at(-1)).toContain(`trace=${id()}`);
+  child().emit("close", 1, null);
+  expect(lines.at(-1)).toContain(`trace=${id()}`);
+  expect(failed()!.attempt).toBeUndefined();
+  expect(tries).toHaveLength(4);
+  connection.dispose();
 });
 
 test("handshakes, then heartbeats, and reconnects when plxd goes silent", () => {

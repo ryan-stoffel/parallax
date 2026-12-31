@@ -14,6 +14,15 @@
 // took. `plxd_restarted` says plxd's `startId` changed since the last connection, and is absent
 // when either plxd sent none. A disconnect can't know that yet, so it's on this line.
 //
+// `trace`, on both, is the id of the try that came up (PLX-1996, `protocol/attempt.ts`), for a
+// computer the desktop reaches with `plxd dial`.
+//
+// `client_attempt` is each such try that failed, with the `stage` it stopped at and the `reason`,
+// when they're known. A computer that's off makes one every few seconds, so the desktop keeps these
+// in a file of their own, `attempts.log`:
+//
+//   2026-11-04T19:26:00.123Z client_attempt host="mini" trace=0123456789abcdef stage=stream reason=offline exit=4
+//
 // `local_network`, on a Mac, is a same-network route that didn't answer, once per change (PLX-1974):
 // what the app made of it (`state`), and the OS error number and time of that probe (`lan_`) and of
 // one to this network's router (`router_`). macOS blocking Parallax is 65 from both within 1.5 s.
@@ -78,6 +87,8 @@ export function relayEnd(stderr: string): LogFields {
 export class ConnectionLog {
   /** The route's kind now. Whoever opens the connection keeps it current. */
   route: string;
+  /** The id of the try under way, which its lines then carry (`protocol/attempt.ts`). */
+  trace?: string;
   /** More fields for the next disconnect, read when it happens. */
   detail?: () => LogFields;
   private connectedAt?: number;
@@ -114,6 +125,7 @@ export class ConnectionLog {
       route: this.route,
       plxd,
       attempts: this.attempts,
+      trace: this.trace,
     };
     const { downSince, lastReason, startId: lastStartId } = this;
     this.startId = startId;
@@ -144,6 +156,7 @@ export class ConnectionLog {
         route: this.route,
         reason: why,
         lived_ms: at - this.connectedAt,
+        trace: this.trace,
         ...fields,
         ...this.detail?.(),
       }),

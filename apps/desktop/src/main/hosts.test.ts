@@ -136,8 +136,10 @@ vi.mock("node:child_process", async (actual) => {
     fake.dials.push(record);
     return { record, ...fake.dialOutput };
   };
-  const spawn = (_file: string, args: string[]) => {
+  const spawn = (_file: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
     const { record, lines, afterAllow, stderr, code, ms } = run(args);
+    const trace = options?.env?.["PLXD_CONNECT_TRACE"];
+    if (trace) Object.assign(record, { trace });
     const child = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(),
       stdout: new PassThrough(),
@@ -1034,9 +1036,12 @@ test("a new computer takes its code, one run each and 5 an hour; a vouched one s
       code: 0,
     };
     const connection = accountConnection(studio)!;
-    connection.set(refused);
+    const attempt = { id: "0123456789abcdef", stage: "access", reason: "notApproved" } as const;
+    connection.set({ ...refused, error: { ...refused.error, attempt } });
     await vi.advanceTimersByTimeAsync(5);
     expect(fake.dials.at(-1)).toEqual({
+      // It goes on with the try that was refused (PLX-1996).
+      trace: attempt.id,
       args: [
         "dial",
         `--account=${studio}`,

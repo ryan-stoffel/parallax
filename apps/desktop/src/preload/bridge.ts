@@ -18,6 +18,7 @@ import type {
   RelayHost,
   RemoteSessionsResult,
 } from "../protocol/generated/protocol";
+import type { ConnectStop } from "../protocol/attempt";
 import type { RouteEdit } from "./routeList";
 
 /** The Appearance setting: follow the OS, or force a theme. */
@@ -1210,6 +1211,13 @@ export type ConnectionError = {
   exitCode?: number | null;
   /** The end of attach's stderr, and ssh's for a host, if they wrote any. */
   stderr?: string;
+  /**
+   * Where the try stopped, why, and its random id, which the logs on both computers and
+   * `plx connect trace` know it by (PLX-1996). Only for a computer `plxd dial` reaches (Same
+   * network, or the account's), and only when it's known: not from an older plxd, nor for a
+   * connection that was up and ended.
+   */
+  attempt?: { id: string } & ConnectStop;
 };
 
 /**
