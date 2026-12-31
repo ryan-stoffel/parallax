@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.I32VDOVZ.js"></script>
+    <script type="module" src="/assets/docs.SUVYB4R3.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -114,7 +114,7 @@
 <p>Routes are for computers on your Parallax account. Every route leads to the same key, which your device checks before it sends anything, so a wrong address can't pose as your computer.</p>
 <h2 id="kinds-of-route"><a class="self" href="#kinds-of-route">Kinds of route</a></h2>
 <p>Open a computer's card in <strong>Settings &gt; Computers</strong> to see its routes.</p>
-<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Kind</th><th role="columnheader" scope="col">What it is</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">Same network</td><td role="cell">An address on a private network, which the computer reports itself</td></tr><tr role="row"><td role="cell">Tailscale</td><td role="cell">The computer's Tailscale address, also reported by the computer</td></tr><tr role="row"><td role="cell">Direct</td><td role="cell">An address you added that is neither of those</td></tr><tr role="row"><td role="cell">Parallax Connect</td><td role="cell">Through the relay, from anywhere</td></tr></tbody></table>
+<table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Kind</th><th role="columnheader" scope="col">What it is</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">Same network</td><td role="cell">An address on a private network, which the computer reports itself</td></tr><tr role="row"><td role="cell">Tailscale</td><td role="cell">The computer's Tailscale address, also reported by the computer</td></tr><tr role="row"><td role="cell">Direct</td><td role="cell">An address you added that is neither of those, or a connection that left Parallax Connect for a direct path</td></tr><tr role="row"><td role="cell">Parallax Connect</td><td role="cell">Through the relay, from anywhere</td></tr></tbody></table>
 <h2 id="the-order-parallax-tries-them"><a class="self" href="#the-order-parallax-tries-them">The order Parallax tries them</a></h2>
 <ol><li>It tries every address route at once.</li><li>It starts Parallax Connect 200 milliseconds later. On macOS and Linux it starts right away when none of the addresses could be on a network you're connected to, as when you're away from home.</li><li>The first route that answers with the right key wins, and the others are dropped.</li></ol>
 <p>While you're connected through Parallax Connect, Parallax checks the address routes again every 60 seconds, when your network changes, and when you return to the app. If one answers, the connection moves to it. A route that worked and then failed is left alone for 5 minutes.</p>

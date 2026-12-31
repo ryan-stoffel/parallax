@@ -113,3 +113,15 @@ test("first launch says the other computers are ready only once they're connecte
   connected = ["account:studio", "account:mini"];
   expect(await show()).toContain(ready);
 });
+
+test("first launch says Direct for a direct connection, and keeps the fast route's words short", async () => {
+  devices = [
+    { ...dev("studio"), route: "relay:studio", carried: "direct" },
+    { ...dev("mini"), route: "relay:mini", carried: "udp" },
+  ];
+  connected = ["account:studio", "account:mini"];
+  const text = await show();
+  expect(text).toContain("Direct");
+  expect(text).toContain("Through Parallax Connect");
+  expect(text).not.toContain("Fast route");
+});

@@ -120,3 +120,26 @@ test("with Parallax Connect off here, a connected computer says what works on bo
     "can't reach MacBook from other networks until it's on. Ones already signed in still can on the same network.",
   );
 });
+
+test("a faster route shows on the card, and the map says Direct but keeps the fast route short", async () => {
+  const up = { status: "connected", capabilities: {}, plxd: "1", protocol: 1 };
+  const devices = (carried: "udp" | "direct") => ({
+    connectionState: async () => up,
+    onDevices: (l: (d: DeviceHost[]) => void) => (
+      l([box({ route: "relay:box", routes: ["relay:box"], carried })]),
+      () => {}
+    ),
+  });
+  over = devices("direct");
+  await show();
+  expect(cardText()).toContain("Connected · Direct");
+  expect(mapText()).toContain("Connected · Direct");
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+
+  // The fast route's words don't fit the map's label, so it keeps the route's own.
+  over = devices("udp");
+  await show();
+  expect(cardText()).toContain("Connected · Fast route through Parallax Connect");
+  expect(mapText()).toContain("Connected · Through Parallax Connect");
+});

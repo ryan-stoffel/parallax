@@ -1415,8 +1415,8 @@ export function Computers({
       name: d.name,
       icon: <DeviceIcon icon={d.icon} />,
       ...(d.route
-        ? // Without the faster way a card names (0118): its words don't fit the line's label.
-          { route: routeWords(d.route)! }
+        ? // "Direct" as on its card, but not the fast route's words (0118): those don't fit the label.
+          { route: routeWords(d.route, d.carried === "direct" ? "direct" : undefined)! }
         : d.id.startsWith("tailnet:") && { route: "Tailscale" }),
       // The card's own status, so the two can't say different things.
       ...(d.enabled

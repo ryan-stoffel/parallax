@@ -391,7 +391,10 @@ export function ComputerRow({
   const status = !device.enabled
     ? t("Off")
     : (accessLabel(device) ?? (state ? statusLabel(state) : t("Connecting…")));
-  const route = up ? routeWords(device.route) : undefined;
+  // "Direct" as on its card, but not the fast route's words (0118): those cut off its name.
+  const route = up
+    ? routeWords(device.route, device.carried === "direct" ? "direct" : undefined)
+    : undefined;
   return (
     <li className="flex items-center gap-3 border-border px-3 py-2.5 not-last:border-b">
       <DeviceIcon icon={device.icon} className="size-5 shrink-0 text-muted-foreground" />

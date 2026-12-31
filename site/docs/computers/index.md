@@ -23,13 +23,14 @@ To add one, open **Settings > Computers** and choose **Add computer**. The menu 
 
 ## Read a computer's card
 
-The line under the name says whether it's connected and how, such as "Over your network" or "Over Parallax Connect". When something is wrong, the next line says what, with one button for the fix.
+The line under the name says whether it's connected and how, such as "Same network", "Through Parallax Connect", "Fast route through Parallax Connect" or "Direct". When something is wrong, the next line says what, with one button for the fix.
 
 | You see | What it means | The button |
 | --- | --- | --- |
 | Needs its setup code | The computer is on your account but hasn't let this one in | **Enter code** |
-| plxd isn't installed | SSH works, but `plxd` isn't there | **Install plxd** |
-| plxd needs updating | The `plxd` there is older than this app | **Update plxd** |
+| Parallax isn't installed there yet | SSH works, but `plxd` isn't there | **Install** |
+| It needs an update to work with this version of Parallax | The `plxd` there is older than this app | **Update** |
+| Not reachable | It may be asleep, offline or signed out, or Parallax Connect is off there. It reconnects once that's fixed | **Try again** |
 | Needs you to sign in | SSH needs a password or a second factor | **Sign in** |
 | Only on Tailscale | It's reachable over Tailscale and not through your account | **Turn on Parallax Connect** |
 | Off, with no connection or threads here | You turned the computer off in this app | None. Use its switch |
