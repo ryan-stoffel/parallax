@@ -42,7 +42,17 @@
 // The manual workflow's PROBE_SIX_SOCKETS=true times 50 calls on each of six relay-only
 // connections, preserving unrounded durations for the 100 ms threshold (PLX-1936).
 //
-// That part runs only on the account PROBE_CLERK_USER_ID names, a repo variable holding the test
+// --routes times today's relay, the UDP relay (0118) and plain STUN, which is the network's floor,
+// in turn in one window (routes.mjs, PLX-1994): 300 calls each, over six connections, with each
+// one's first call discarded. Both ends run here, through a client plxd, as the app dials. It needs
+// a network whose router doesn't connect the two directly, a relay that gives the test account TURN
+// credentials, and a plxd with that route:
+//
+//     PROBE_ROTATED_FILE=<token file> PROBE_CLERK_REFRESH_TOKEN="$(cat <token file>)" \
+//       PROBE_CLERK_USER_ID=<id> node scripts/bench/relay-probe.mjs --routes --plxd <path> \
+//       --relay <staging's URL> --network wifi --out <dir>
+//
+// The signed-in part runs only on the account PROBE_CLERK_USER_ID names, a repo variable holding the test
 // account's Clerk user id. It fails before registering anything when the variable is unset or the
 // token is another account's, or when the account lists a computer this test didn't make. It first
 // removes what an earlier run left, only hosts with this test's names, and fails before registering
@@ -58,6 +68,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash, getRandomValues, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { resolve4 } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { createServer } from "node:net";
@@ -68,6 +79,7 @@ import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { openStun, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
 import { count, slowestGap, summary } from "./timing-summary.mjs";
 import { attach } from "../../packages/plx/src/plxd.mjs";
 import { pickAsset, pickRelease, withSha256 } from "../../packages/plx/src/releases.mjs";
@@ -82,6 +94,7 @@ const { values: options } = parseArgs({
     "gap-ms": { type: "string", default: "2200" },
     timings: { type: "boolean", default: false },
     "client-daemon": { type: "boolean" },
+    routes: { type: "boolean", default: false },
     role: { type: "string" },
     "host-id": { type: "string" },
     "token-file": { type: "string" },
@@ -96,7 +109,8 @@ const production = "https://relay.parallax.codes";
 const staging = "https://parallax-relay-staging.stoffel-thomas-ryan.workers.dev";
 const relay = (options.relay ?? production).replace(/\/+$/, "");
 const { role, network } = options;
-const clientDaemon = role === "client" || Boolean(options["client-daemon"]);
+// Only a client plxd takes a session off the relay's WebSocket.
+const clientDaemon = role === "client" || Boolean(options["client-daemon"]) || options.routes;
 const REPO = "ryan-stoffel/parallax";
 const SETUP_ISSUE = "PLX-1385";
 /** What this test names the hosts it makes, which it alone may remove. */
@@ -157,6 +171,9 @@ if (role !== undefined || options["host-id"] !== undefined || options["token-fil
 }
 if (network !== undefined && !["loopback", "wifi", "ethernet", "hotspot", "cellular", "simulated"].includes(network))
   throw new Error("Use --network loopback|wifi|ethernet|hotspot|cellular|simulated.");
+
+if (options.routes && (role || sixSockets || !options.plxd || !refreshToken))
+  throw new Error("Use --routes with --plxd and PROBE_CLERK_REFRESH_TOKEN, and with no --role or PROBE_SIX_SOCKETS.");
 
 if (!["now", "later", "only"].includes(options.files)) throw new Error("Use --files now|later|only.");
 
@@ -464,18 +481,22 @@ function stderrOf(child) {
 
 /**
  * One new stream: `dial`, a plxd dial over the relay, timed from its start. Each stage row names the
- * dial, `relay` or `app`. Answers the open connection, and whether the dial opened the relay's
- * connection during the head start.
+ * dial, `relay` or `app`. Answers the open connection, whether the dial opened the relay's
+ * connection during the head start, and `carried`, each route the session has moved to so far.
  */
 async function openStream(dial, token, stages = [], kind = "relay") {
   const started = performance.now();
   const child = dial(token);
   let diagnostic = "";
+  const carried = [];
   child.stderr.on("data", (chunk) => {
     diagnostic = (diagnostic + chunk).slice(-8192);
     const lines = diagnostic.split("\n");
     diagnostic = lines.pop();
     for (const line of lines) {
+      const moved = /^plxd dial: carried over (relay|udp|direct)\b/.exec(line);
+      // The same route again only adds why there's no direct one.
+      if (moved && moved[1] !== carried.at(-1)) carried.push(moved[1]);
       const match = /^(connect-(?:server-)?timing) ([a-z_]{1,40}) (\d{1,6}\.\d{3})$/.exec(line);
       if (match && stages.length < 64) stages.push({ dial: kind, kind: match[1], stage: match[2], ms: Number(match[3]), observedMs: ms(performance.now() - started) });
     }
@@ -509,17 +530,71 @@ async function openStream(dial, token, stages = [], kind = "relay") {
   let app;
   try {
     // The first subscription goes behind `initialize`, as the apps send it (PLX-1480).
-    // Keep attach's own health calls out of the six-socket run, even on a slow connection.
-    const keepaliveMs = sixSockets ? 15 * 60_000 : undefined;
+    // Keep attach's own health calls out of the runs that time every call, even on a slow connection.
+    const keepaliveMs = sixSockets || options.routes ? 15 * 60_000 : undefined;
     app = await within(30_000, "the stream's first answer", Promise.race([attach(child, { subscribe: { after: 0 }, keepaliveMs }), exited]));
     const connectMs = await within(30_000, "connecting", Promise.race([connected, exited]));
     await app.subscribed;
     const firstEventMs = await within(30_000, "the first event", Promise.race([firstEvent, exited]));
-    return { app, connectMs, firstEventMs, stages, early, kept, started };
+    return { app, connectMs, firstEventMs, stages, early, kept, started, carried };
   } catch (error) {
     if (app) app.close();
     else child.kill();
     throw error;
+  }
+}
+
+/** How long a session has to move to the UDP relay, which plxd starts once it's connected. */
+const MOVE_MS = 30_000;
+
+/**
+ * `--routes`: opens each of the three ways a call can go, for [`timeRoutes`]. `dial` starts a dial
+ * with more environment.
+ */
+async function openers(dial, token, onLost) {
+  const [stunAddress] = await resolve4("turn.cloudflare.com");
+  const connection = ({ app, carried }, expected) => ({
+    call: () => within(15_000, "a round trip", app.call("host/health")),
+    close: () => app.close(),
+    left: () => (carried.join() === expected ? undefined : `the session went to ${carried.join(", ")}`),
+  });
+  return {
+    stun: async () => {
+      const { call, close } = await openStun(stunAddress, 3478, onLost);
+      return { call: () => within(15_000, "a STUN round trip", call()), close };
+    },
+    relay: async () => {
+      await sleep(GAP_MS);
+      return connection(await openStream((relayToken) => dial(relayToken, { PLXD_DISABLE_DIRECT: "1" }), token), "");
+    },
+    udp: async () => {
+      await sleep(GAP_MS);
+      const opened = await openStream((relayToken) => dial(relayToken), token);
+      const { app, carried } = opened;
+      try {
+        // plxd names the new route ahead of the next message, so this keeps asking.
+        for (const deadline = Date.now() + MOVE_MS; carried.at(-1) !== "udp"; await sleep(250)) {
+          if (carried.at(-1) === "direct") throw new Error("the two ends reached each other directly, so the UDP relay can't be timed here");
+          if (Date.now() > deadline) throw new Error(`the session didn't move to the UDP relay in ${MOVE_MS / 1000} s. Does ${relay} give this account TURN credentials?`);
+          await within(15_000, "a round trip", app.call("host/health"));
+        }
+      } catch (error) {
+        app.close();
+        throw error;
+      }
+      return connection(opened, carried.join());
+    },
+  };
+}
+
+/** This Mac's Wi-Fi signal and noise, such as `-60 dBm / -89 dBm`, or undefined with neither. */
+function wifi() {
+  if (process.platform !== "darwin") return undefined;
+  try {
+    const said = execFileSync("system_profiler", ["SPAirPortDataType"], { encoding: "utf8", timeout: 30_000 });
+    return /Current Network Information:[^]*?Signal \/ Noise: ([-\d]+ dBm \/ [-\d]+ dBm)/.exec(said)?.[1];
+  } catch {
+    return undefined;
   }
 }
 
@@ -596,6 +671,7 @@ async function checkSignedIn(release, signal) {
     const env = {
       ...process.env, ...plxdTrusts(clerk), HOME: scratch, PATH: `${fakes}:${process.env.PATH}`,
       ...(sixSockets && { PLXD_DISABLE_DIRECT: "1" }),
+      ...(options.routes && { PLXD_DISABLE_DIRECT: undefined }),
       PLXD_RELAY_URL: relay, PLXD_RELAY_TOKEN: undefined, PLXD_REMOTE_ADDRESS: "127.0.0.1", PLXD_EXIT_WITH: String(process.pid),
     };
 
@@ -652,10 +728,10 @@ async function checkSignedIn(release, signal) {
 
     secrets.add(hostId);
     const route = `relay:${hostId}`;
-    const dial = (args, relayToken, routes = [route]) =>
+    const dial = (args, relayToken, routes = [route], more = {}) =>
       spawn(plxd, ["dial", `--account=${hostId}`, "--data-dir", clientDir, ...args, "--", ...routes], {
         stdio: "pipe",
-        env: { ...env, PLXD_RELAY_TOKEN: relayToken, PLXD_CONNECT_TIMINGS: options.timings ? "1" : undefined },
+        env: { ...env, PLXD_RELAY_TOKEN: relayToken, PLXD_CONNECT_TIMINGS: options.timings ? "1" : undefined, ...more },
       });
     const dialRelay = (relayToken) => dial([], relayToken);
 
@@ -686,6 +762,29 @@ async function checkSignedIn(release, signal) {
       }
     });
     if (!approved) return true;
+
+    if (options.routes) {
+      await check("Routes: today's relay, the UDP relay and plain STUN, in turn", async () => {
+        await createEvent();
+        // As the app does once the codes match. plxd takes only a host approved here off the WebSocket.
+        await client.call("access/merge", { approvedHosts: [hostId] });
+        const samples = [];
+        const result = (metrics.routes = { stunLost: 0, wifiBefore: wifi() });
+        metrics.samples = { routes: samples };
+        try {
+          const open = await openers((relayToken, more) => dial([], relayToken, undefined, more), await clerkToken(), () => result.stunLost++);
+          await timeRoutes(open, samples);
+        } finally {
+          result.wifiAfter = wifi();
+          for (const name of ROUTES) {
+            const values = samples.filter((sample) => sample.route === name).map((sample) => sample.ms);
+            if (values.length) result[name] = exactRoundTrips(values);
+          }
+        }
+        return ROUTES.map((name) => `${name} ${result[name].n}`).join(", ") + " calls";
+      });
+      return true;
+    }
 
     await check("Stream: connect, first event, and round trip through the relay", async () => {
       // Checked before any dial, so a computer on every stand-in's network says so (PLX-1571).
@@ -920,11 +1019,20 @@ function report(release, signedIn) {
     appDial.early > 0 && `the relay's connection opened early on ${appDial.early} of ${appDial.of}`,
   );
 
+  const routeNames = { relay: "Today's relay", stun: "Plain STUN, two round trips", udp: "UDP relay" };
+  const routeLines = Object.entries(routeNames).filter(([name]) => metrics.routes?.[name]).map(([name, title]) => {
+    const { n, medianMs, p95Ms, maxMs, over100Ms } = metrics.routes[name];
+    return `- ${title}: median ${medianMs.toFixed(3)} ms, p95 ${p95Ms.toFixed(3)} ms, max ${maxMs.toFixed(3)} ms, ${over100Ms} of ${n} over 100 ms`;
+  });
+  const { wifiBefore, wifiAfter, stunLost } = metrics.routes ?? {};
+  if (routeLines.length) routeLines.push(`- STUN requests lost: ${stunLost}. Wi-Fi signal and noise: ${wifiBefore ?? "unknown"} before, ${wifiAfter ?? "unknown"} after`);
+
   const notes = [
     ...headline(verdict),
     relayLine && `- Relay: ${relayLine}`,
     signedIn ? accountLine && `- Signed in: ${accountLine}` : `- Signed-in test skipped: ${skipped}`,
     signedIn && appLine && `- App dial away from home (a LAN route off this computer's networks, then the relay): ${appLine}`,
+    ...routeLines,
   ].filter((text, index) => text || index === 1);
 
   const table = [
@@ -949,7 +1057,7 @@ function report(release, signedIn) {
   ];
 
   const device = { role: role ?? "combined", os: process.platform, arch: process.arch, network, clientDaemon, plxdSha256 };
-  const sampling = role === "host" ? undefined : {
+  const sampling = role === "host" ? undefined : options.routes ? { ...SAMPLING, discardedPerConnection: 1 } : {
     connects: STREAMS, trips: sixSockets ? STREAMS * ROUND_TRIPS : ROUND_TRIPS, gapMs: GAP_MS,
     warmups: 1, ...(sixSockets && { tripsPerSocket: ROUND_TRIPS, rpcWarmupsPerSocket: 1 }),
   };
@@ -966,7 +1074,7 @@ function report(release, signedIn) {
 }
 
 let release;
-if (role) {
+if (role || options.routes) {
   const controller = new AbortController();
   if (role === "host") {
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => controller.abort());
