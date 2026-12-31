@@ -244,7 +244,7 @@ impl Agents {
         task: impl Future<Output = Result<T, ErrorObject>> + Send + 'static,
     ) -> Result<T, ErrorObject> {
         self.tracker.spawn(task).await.map_err(|error| {
-            ErrorObject::internal_error(format!("the run's task failed: {error}"))
+            ErrorObject::internal_error(format!("the request failed unexpectedly: {error}"))
         })?
     }
 
@@ -2427,6 +2427,20 @@ mod tests {
     use super::{record, store, store_error};
 
     use crate::server::Daemon;
+
+    /// Much of it has no run, such as a change of the host's settings.
+    #[tokio::test]
+    async fn detached_work_that_panics_answers_for_any_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        let work = async { panic!("on purpose") };
+        let failed = daemon.agents.detached::<()>(work).await.unwrap_err();
+        let message = failed.message;
+        assert!(
+            message.contains("the request failed unexpectedly"),
+            "{message}"
+        );
+    }
 
     /// An orchestrator's fields, for a test that stores one.
     pub(super) fn orchestrator_fields() -> OrchestratorFields {
