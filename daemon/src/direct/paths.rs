@@ -335,6 +335,10 @@ impl State {
             let Some(to) = path.proven().or(path.target) else {
                 continue;
             };
+            // One that just took the session over was last checked as an idle one.
+            if way == Way::Direct && using == Some(way) {
+                path.due = path.due.min(now + LIVE_EVERY);
+            }
             if path.due <= now {
                 path.left = path.left.saturating_sub(1);
                 path.due = now

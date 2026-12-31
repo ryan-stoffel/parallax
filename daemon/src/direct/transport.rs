@@ -870,6 +870,11 @@ mod tests {
             for carried in [&mut host.2, &mut client.2] {
                 assert_eq!(becomes(carried, Route::Direct).await.why, None);
             }
+            // It keeps being checked, so it's still in use later.
+            sleep(Duration::from_secs(3)).await;
+            for carried in [&host.2, &client.2] {
+                assert_eq!(carried.borrow().route, Route::Direct);
+            }
             let before = server.relayed();
             echo(&mut a.0, &mut b.0).await;
             assert!(
