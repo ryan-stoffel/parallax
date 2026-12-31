@@ -805,7 +805,7 @@ export const settingsIndex: SettingEntry[] = [
       msg("hosted web browser guest share link qr code"),
     ],
     [
-      msg("Browser link"),
+      msg("Open in a browser from anywhere"),
       msg("A link and QR code that open this computer in a browser"),
       msg("open in a browser web link qr code hosted"),
     ],
@@ -820,7 +820,7 @@ export const settingsIndex: SettingEntry[] = [
       msg("lan pair wifi same network local pair computers"),
     ],
     [
-      msg("Open in a browser"),
+      msg("Open in a browser on this network"),
       msg("Use Parallax from a browser on this network"),
       msg("web phone mobile certificate"),
     ],
@@ -853,7 +853,7 @@ export const settingsIndex: SettingEntry[] = [
     anchor: "parallax-connect",
   },
   {
-    section: "sharing",
+    section: "parallaxConnect",
     title: msg("Require approval for new devices"),
     description: msg("Whether a new device on your account waits for you"),
     keywords: msg("allow approve join account trust"),

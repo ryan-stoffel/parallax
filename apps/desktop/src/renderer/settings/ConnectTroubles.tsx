@@ -1,0 +1,171 @@
+import { t } from "i18next";
+import { CloudOff, LogIn, MonitorX, Network, Power, UserRoundCheck, WifiOff } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { setUpAgain } from "../alarms";
+import {
+  hereChanged,
+  hereTroubles,
+  turnOnConnect,
+  type HereFacts,
+  type Trouble,
+} from "../connectHealth";
+import { localId } from "../hosts";
+import { notify } from "../notifications";
+import { finishSignIn } from "../profile";
+import { card } from "./connectionParts";
+import { ConfirmRemove, outlineButton } from "./parts";
+
+const ICONS: Record<Trouble["id"], ReactNode> = {
+  noInternet: <WifiOff aria-hidden />,
+  signedOut: <LogIn aria-hidden />,
+  signInExpired: <LogIn aria-hidden />,
+  outage: <CloudOff aria-hidden />,
+  tooMany: <MonitorX aria-hidden />,
+  connectOff: <Power aria-hidden />,
+  notListed: <CloudOff aria-hidden />,
+  notOnline: <CloudOff aria-hidden />,
+  localNetwork: <Network aria-hidden />,
+  finishSignIn: <UserRoundCheck aria-hidden />,
+};
+
+/**
+ * What's wrong with this computer's side of Parallax Connect (`hereTroubles`), as a card of rows:
+ * an icon, what's wrong, and the one button that fixes it. Nothing while all is well. The same
+ * card heads Settings > Computers and Parallax Connect, and sits in onboarding and Add a computer.
+ */
+export function ConnectTroubles({
+  here,
+  signingIn,
+  onSignIn,
+  onComputers,
+  className = "mb-4",
+}: {
+  here: HereFacts;
+  signingIn?: boolean;
+  onSignIn: () => void;
+  /** Opens the list of computers, to remove one from a full account. Without it, no button. */
+  onComputers?: () => void;
+  className?: string;
+}) {
+  const troubles = hereTroubles(here);
+  if (!troubles.length) return null;
+  return (
+    <div className={`${card} ${className}`}>
+      {troubles.map((trouble) => (
+        <TroubleRow
+          key={trouble.id}
+          trouble={trouble}
+          name={here.name}
+          signingIn={signingIn}
+          onSignIn={onSignIn}
+          onComputers={onComputers}
+        />
+      ))}
+    </div>
+  );
+}
+
+function TroubleRow({
+  trouble,
+  name,
+  signingIn,
+  onSignIn,
+  onComputers,
+}: {
+  trouble: Trouble;
+  name: string;
+  signingIn?: boolean | undefined;
+  onSignIn: () => void;
+  onComputers?: (() => void) | undefined;
+}) {
+  const [busy, setBusy] = useState(false);
+  // Fix now ends running agents, so it asks first, in place.
+  const [asking, setAsking] = useState(false);
+  const during = async (title: string, work: () => Promise<string | undefined | void>) => {
+    setBusy(true);
+    const failed = await work();
+    setBusy(false);
+    if (failed) notify({ key: "connect-fix", tone: "error", title, body: failed });
+  };
+  const run = () => {
+    switch (trouble.fix) {
+      case "signIn":
+        return onSignIn();
+      case "turnOn":
+        return void during(t("Couldn't turn on Parallax Connect"), turnOnConnect);
+      case "retry":
+        return void during(t("Still out of reach"), async () => {
+          await window.parallax.retry(localId);
+          await window.parallax.discoverAccount();
+          hereChanged();
+        });
+      case "startService":
+        return setAsking(true);
+      case "networkSettings":
+        return void window.parallax.openLocalNetworkSettings();
+      case "removeComputer":
+        return onComputers?.();
+      case "setUpAgain":
+        return void setUpAgain().then(hereChanged);
+      case "finishSignIn":
+        // It says itself why it couldn't.
+        return void during("", finishSignIn);
+      case undefined:
+        return;
+    }
+  };
+  const waiting = busy || (trouble.fix === "signIn" && signingIn);
+  const offered = trouble.fix && (trouble.fix !== "removeComputer" || onComputers);
+  return (
+    <div
+      role="status"
+      data-trouble={trouble.id}
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 border-border/40 px-4 py-3 not-last:border-b"
+    >
+      <div className="flex min-w-[min(16rem,100%)] flex-1 gap-3">
+        <span
+          className={`mt-0.5 shrink-0 [&_svg]:size-4 ${trouble.cuts === "slow" || trouble.cuts === "some" ? "text-muted-foreground" : "text-warning"}`}
+        >
+          {ICONS[trouble.id]}
+        </span>
+        <div className="min-w-0">
+          <p className="text-body font-medium">{trouble.title}</p>
+          <p className="text-meta text-muted-foreground">
+            {asking
+              ? t("This restarts Parallax's service and stops the agents running on {{name}}.", {
+                  name,
+                })
+              : trouble.body}
+          </p>
+        </div>
+      </div>
+      {offered && (
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {asking ? (
+            <ConfirmRemove
+              label={t("Stop them and fix")}
+              disabled={busy}
+              onCancel={() => setAsking(false)}
+              onRemove={() =>
+                void during(t("Couldn't fix the local network"), async () => {
+                  const failed = await window.parallax.startServiceNow();
+                  if (!failed) setAsking(false);
+                  return failed;
+                })
+              }
+            />
+          ) : (
+            <button type="button" disabled={!!waiting} onClick={run} className={outlineButton}>
+              {trouble.fix === "signIn" && signingIn
+                ? t("Waiting for your browser… Choose Allow both times.")
+                : trouble.fix === "finishSignIn" && busy
+                  ? t("Waiting for your browser… Choose Allow.")
+                  : trouble.action}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

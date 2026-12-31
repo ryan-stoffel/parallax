@@ -1,4 +1,5 @@
 import { t } from "i18next";
+import { onConnectSettingsAsked } from "./connectHealth";
 import {
   ChevronLeft,
   Cloud,
@@ -111,7 +112,6 @@ import {
   useAccountMoveNotices,
   useConnectNotices,
   useFinishSignInNotice,
-  useJoinedNotices,
   useRelayCapNotices,
   useConnectionAlarms,
   useOutdatedAlarms,
@@ -348,6 +348,8 @@ export function App() {
     setSettingsHost(hostId);
     setSettingsFocus(undefined);
   };
+  // Settings › Parallax Connect, from a code or Allow question (`ApprovalHint`).
+  useEffect(() => onConnectSettingsAsked(() => setSettings("parallaxConnect")), []);
   // Settings › Browser, from the browser's menus (Browser.tsx).
   const askedSettings = browserSettingsAsked.use();
   useEffect(() => {
@@ -842,11 +844,10 @@ export function App() {
   useForgetRemoved(hosts);
   useOutdatedAlarms(listed);
   useHostUpdateAlarms(hosts);
-  useAccountAlarms();
+  useAccountAlarms(onboarding);
   useAccountMoveNotices();
   useConnectNotices();
-  useFinishSignInNotice();
-  useJoinedNotices();
+  useFinishSignInNotice(settings === "connections" || settings === "parallaxConnect");
   useRelayCapNotices();
   useUpdateAlarms();
   const needsYou = useNeedsYouAlarm(listed, (hostId, orchestratorId) =>
@@ -1797,9 +1798,7 @@ export function App() {
       ))}
       <Notifications />
       {!onboarding && <AccountPrompts />}
-      {!window.parallax.web && !window.parallax.computers && (
-        <ConnectAfterSignIn onboarding={onboarding} />
-      )}
+      {!window.parallax.web && !window.parallax.computers && <ConnectAfterSignIn />}
       {onboarding && <Onboarding onStart={() => picker.current?.open()} />}
       {moveDialog && (
         <MoveRemoteControl

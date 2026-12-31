@@ -180,6 +180,8 @@ beforeEach(() => {
       return () => deviceListeners.delete(listener);
     },
     onLocalName: () => () => {},
+    onLocalNetwork: () => () => {},
+    onDeviceJoined: () => () => {},
     onProfile: (listener) => {
       profileListeners.add(listener);
       listener(profile);
@@ -194,7 +196,6 @@ beforeEach(() => {
     onKeyStanding: () => () => {},
     onAccountMove: () => () => {},
     onConnectNotice: () => () => {},
-    onDeviceJoined: () => () => {},
     onRelayUsage: () => () => {},
     connectionState: async () => connected,
     onConnectionState: (listener) => {
@@ -338,7 +339,7 @@ test("an account computer this app has no device for has a card, and its Remove 
   await show(ConnectionSettings);
   // It's listed once, and its menu's Remove frees its place on the account.
   const card = cardOf("relay:b")!;
-  expect(card.textContent).toContain("On your account");
+  expect(card.textContent).toMatch(/Online|Offline or asleep/);
   await click(card.querySelector('[role="menuitem"]')!);
   // It asks first, and Cancel keeps the computer.
   const dialog = card.querySelector("dialog")!;
@@ -613,34 +614,32 @@ test("removing an SSH host or a paired computer asks first", async () => {
   }
 });
 
-test("Update plxd asks first, says what it stops, and stops asking once it isn't needed", async () => {
+test("Update asks first, says what it stops, and stops asking once it isn't needed", async () => {
   hosts = [{ id: "ssh-1", name: "devbox", destination: "ryan@devbox" }];
   const older = { ...connected, plxd: "0.3.0" };
   window.parallax.connectionState = async (id) => (id === "ssh-1" ? older : connected);
   await show(ConnectionSettings);
   const warning = () => cardOf("ssh-1")!.querySelector('[role="alert"]');
-  await click(inCard("ssh-1", "Update plxd"));
+  await click(inCard("ssh-1", "Update"));
   expect(installPlxd).not.toHaveBeenCalled();
-  expect(warning()!.textContent).toBe(
-    "Updating restarts plxd there, which stops its running agents.",
-  );
+  expect(warning()!.textContent).toBe("Updating stops the agents running there.");
   await click(inCard("ssh-1", "Cancel"));
   expect(warning()).toBeNull();
   expect(installPlxd).not.toHaveBeenCalled();
 
   // It updates by itself while the question is up: nothing is left to confirm.
-  await click(inCard("ssh-1", "Update plxd"));
+  await click(inCard("ssh-1", "Update"));
   await act(async () => {
     for (const listener of stateListeners) listener("ssh-1", connected);
   });
   expect(warning()).toBeNull();
-  expect(inCard("ssh-1", "Update plxd")).toBeUndefined();
+  expect(inCard("ssh-1", "Update")).toBeUndefined();
 
   await act(async () => {
     for (const listener of stateListeners) listener("ssh-1", older);
   });
-  await click(inCard("ssh-1", "Update plxd"));
-  await click(inCard("ssh-1", "Update plxd"));
+  await click(inCard("ssh-1", "Update"));
+  await click(inCard("ssh-1", "Update"));
   expect(installPlxd).toHaveBeenCalledWith("ssh-1");
 });
 
@@ -834,13 +833,15 @@ test("Parallax on the web says what its publisher could read, and Browser link s
   );
   // Off, there's no link to show.
   expect((button("Show link") as HTMLButtonElement).disabled).toBe(true);
-  expect(searchSettings("browser link").map((r) => r.title)).toContain("Browser link");
+  expect(searchSettings("open in a browser from anywhere").map((r) => r.title)).toContain(
+    "Open in a browser from anywhere",
+  );
 
   await click(toggle()!);
   expect(request).toHaveBeenCalledWith("local", "host/settings/set", { hostedClient: true });
   await click(button("Show link"));
   const dialog = document.querySelector("dialog[open]")!;
-  expect(dialog.textContent).toContain("Browser link");
+  expect(dialog.textContent).toContain("Open in a browser from anywhere");
   expect(dialog.textContent).toContain("Allow it here only if all six digits match.");
   expect(dialog.textContent).toContain(link);
   expect(dialog.querySelector('svg[aria-label="QR code for the link"] path')).not.toBeNull();
@@ -941,7 +942,7 @@ test("revoking a lost laptop offers to cut off its computer and agents in the sa
   expect(revokeDevice).toHaveBeenLastCalledWith("s3");
 });
 
-test("Require approval is one switch, off lets devices in by themselves, and revoking one turns it on (0116)", async () => {
+test("Sharing says whether new devices get in by themselves, and revoking one makes them ask (0116)", async () => {
   relay = true;
   requireApproval = false;
   sessions = [{ id: "s1", name: "phone", createdAt: "2026-11-03T00:00:00Z" }];
@@ -951,18 +952,11 @@ test("Require approval is one switch, off lets devices in by themselves, and rev
     return { sessions: [], listening: true, pairing: false } as RevokedDevice;
   };
   await show(SharingSettings);
-  const toggle = () =>
-    document.querySelector<HTMLButtonElement>(
-      '[role="switch"][aria-label="Require approval for new devices"]',
-    )!;
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  // The switch is on the Parallax Connect page, for every computer at once.
+  expect(
+    document.querySelector('[role="switch"][aria-label="Require approval for new devices"]'),
+  ).toBeNull();
   expect(document.body.textContent).toContain("reach this one by themselves");
-  await click(toggle());
-  expect(request).toHaveBeenCalledWith("local", "host/settings/set", { requireApproval: true });
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  expect(document.body.textContent).toContain("New devices need approval");
-  await click(toggle());
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
 
   await click(button("Revoke"));
   const dialog = document.querySelector("dialog[open]")!;
@@ -970,59 +964,60 @@ test("Require approval is one switch, off lets devices in by themselves, and rev
   expect(dialog.textContent).toContain("they ask you before letting in another new device");
   expect(dialog.textContent).toContain("To add it again");
   await click([...dialog.querySelectorAll("button")].find((b) => b.textContent === "Revoke")!);
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  unmount();
-
-  // Signed out in the app, it goes by plxd, which `plx connect` may have signed in.
-  requireApproval = false;
-  profile = null;
-  await show(SharingSettings);
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
-  expect(document.body.textContent).toContain("reach this one by themselves");
-  unmount();
-  // With no account there, nothing joins by itself, so there's nothing to switch.
-  relay = false;
-  await show(SharingSettings);
-  expect(toggle()).toBeNull();
-  expect(document.body.textContent).toContain("New devices need approval");
-  unmount();
-  relay = true;
-  profile = signedIn;
-
-  // An older plxd asks for every device, with nothing to switch.
-  requireApproval = undefined;
-  await show(SharingSettings);
-  expect(toggle()).toBeNull();
   expect(document.body.textContent).toContain("New devices need approval");
 });
 
-test("Require approval goes once plxd heard of the sign-out in the app, and is back once it heard of the next sign-in (0116)", async () => {
+test("with the app signed out and plxd signed in, as after plx connect, Sharing has the Require approval switch", async () => {
+  const toggle = () =>
+    document.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="Require approval for new devices"]',
+    );
+  // The Parallax Connect page, where the switch is otherwise, isn't there while signed out.
+  profile = null;
+  relay = true;
+  requireApproval = false;
+  await show(SharingSettings);
+  expect(toggle()!.getAttribute("aria-checked")).toBe("false");
+  expect(document.body.textContent).toContain("reach this one by themselves");
+  await click(toggle()!);
+  expect(requireApproval).toBe(true);
+  expect(toggle()!.getAttribute("aria-checked")).toBe("true");
+  unmount();
+  // With no account in plxd either, nothing joins by itself, so there's nothing to switch.
+  relay = false;
+  requireApproval = undefined;
+  await show(SharingSettings);
+  expect(toggle()).toBeNull();
+  unmount();
+  profile = signedIn;
+});
+
+test("Sharing says new devices get in by themselves until plxd heard of the sign-out in the app, and again once it heard of the next sign-in (0116)", async () => {
   vi.useFakeTimers();
   try {
     relay = true;
     requireApproval = false;
     await show(SharingSettings);
-    const toggle = () =>
-      document.querySelector('[role="switch"][aria-label="Require approval for new devices"]');
-    expect(toggle()).not.toBeNull();
+    // Its switch is on the Parallax Connect page.
+    const themselves = () => document.body.textContent!.includes("reach this one by themselves");
+    expect(themselves()).toBe(true);
     const tell = (next: Profile | null) =>
       act(async () => {
         for (const listener of profileListeners) listener(next);
       });
     await tell(null);
-    expect(toggle()).not.toBeNull();
+    expect(themselves()).toBe(true);
     requireApproval = undefined;
     await pass(2000);
-    expect(toggle()).toBeNull();
+    expect(themselves()).toBe(false);
     expect(document.body.textContent).toContain("New devices need approval");
 
     await tell(signedIn);
     await pass(5000);
-    expect(toggle()).toBeNull();
+    expect(themselves()).toBe(false);
     requireApproval = false;
     await pass(2000);
-    expect(toggle()).not.toBeNull();
-    expect(document.body.textContent).toContain("reach this one by themselves");
+    expect(themselves()).toBe(true);
     const reads = settingsReads();
     await pass(10_000);
     expect(settingsReads()).toBe(reads);
@@ -1044,8 +1039,15 @@ test("a sign-in with its second step left offers it on Computers (0116)", async 
   const offers = [...document.querySelectorAll("button")].filter(
     (b) => b.textContent === "Finish signing in",
   );
-  // Once for this computer, and once on the one that waits for it.
-  expect(offers).toHaveLength(2);
-  for (const offer of offers) await click(offer);
-  expect(finishSignIn).toHaveBeenCalledTimes(2);
+  // Once, above the list. The computer that waits for it says so.
+  expect(offers).toHaveLength(1);
+  // Once: on its card, while the map has room only for the short status.
+  expect(document.body.textContent!.split("Waiting for you to finish signing in")).toHaveLength(2);
+  await click(offers[0]!);
+  expect(finishSignIn).toHaveBeenCalledTimes(1);
+  // One computer can take a code instead, quietly.
+  const askAgain = vi.fn(async () => {});
+  window.parallax.askAgain = askAgain;
+  await click(button("Use a code instead"));
+  expect(askAgain).toHaveBeenCalledWith("account:b");
 });

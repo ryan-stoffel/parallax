@@ -1,4 +1,4 @@
-import { app, clipboard, ipcMain, net, powerMonitor, type WebContents } from "electron";
+import { app, clipboard, ipcMain, net, powerMonitor, shell, type WebContents } from "electron";
 import { t } from "i18next";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
@@ -23,6 +23,14 @@ import {
   type RemoteSessionsResult,
 } from "../protocol/generated/protocol";
 import {
+  gatewayIn,
+  isLocalRoute,
+  LOCAL_NETWORK_SETTINGS,
+  localNetworkOf,
+  stderrOf,
+  type Probe,
+} from "./localNetwork";
+import {
   HOME_VARS,
   NPM_INSTALLS,
   type AccessPrompt,
@@ -35,6 +43,7 @@ import {
   iconFor,
   type JoinedDevice,
   type KeyStanding,
+  type LocalNetwork,
   withheldMethods,
   type RendererMethod,
   type RevokeAlso,
@@ -364,6 +373,11 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:deviceKey", () => deviceKey());
   ipcMain.handle("parallax:keyStanding", () => keyStanding());
   ipcMain.handle("parallax:startOver", () => startOver());
+  ipcMain.handle("parallax:localNetwork", () => localNetwork);
+  ipcMain.handle("parallax:startServiceNow", () => startServiceNow());
+  ipcMain.handle("parallax:openLocalNetworkSettings", () =>
+    shell.openExternal(LOCAL_NETWORK_SETTINGS),
+  );
   ipcMain.handle("parallax:accessRequests", () => accessRequests());
   ipcMain.handle("parallax:devicesJoined", () => joinedDevices());
   ipcMain.handle("parallax:closeJoined", (_event, ids: unknown) => {
@@ -1623,6 +1637,7 @@ function deviceHosts(): DeviceHost[] {
         carried: accountRoutes.get(accountId(a.hostId))?.carried,
         ...(unproven(a.hostId) && { addedWithAllow: true }),
         ...(access && { access }),
+        ...(offlineAccounts.has(accountId(a.hostId)) && { offline: true }),
       };
     });
   const tailnet = connectOn
@@ -1690,6 +1705,95 @@ let serviceState: ServiceState = "check";
 /** `keepServing`'s failures in a row, and when it may try again. */
 let serviceFailures = 0;
 let serviceRetryAt = 0;
+
+/** Whether plxd runs under its login service, as `keepServing` last found. Undefined until it has. */
+let underService: boolean | undefined;
+/** Set by `startServiceNow`: the next `keepServing` installs the service even with agents running. */
+let serviceNow = false;
+
+/**
+ * `window.parallax.startServiceNow` (PLX-1974): moves plxd to its login service without waiting
+ * for agents to finish, which ends their runs. The user chose that, with a warning.
+ */
+async function startServiceNow(): Promise<string | undefined> {
+  serviceNow = true;
+  serviceRetryAt = 0;
+  if (serviceState === "done") serviceState = "check";
+  await keepServing();
+  return serviceState === "installed" ? undefined : "Parallax couldn't start its service.";
+}
+
+/** Whether macOS lets plxd use the local network, as the last probe found (`noteLocalNetwork`). */
+let localNetwork: LocalNetwork = "unknown";
+/** The last `local_network` line's fields, so the log gets one line per change. */
+let localNetworkLogged = "";
+/** The OS error number a failed probe ended with, such as 65 for "No route to host". */
+const osError = (probe: Probe) =>
+  probe.ok ? undefined : /\(os error (\d+)\)/.exec(probe.stderr)?.[1];
+
+/**
+ * Reads what a probe of `routes` says about macOS's Local Network permission (PLX-1974), and tells
+ * the windows when that changes. A probe that failed over a same-network route is checked against
+ * this network's router, through the same plxd, before anything is called a block
+ * (`localNetworkOf`).
+ */
+async function noteLocalNetwork(
+  plxd: string,
+  relayId: string,
+  routes: string[],
+  lan: Probe,
+  answered?: string,
+): Promise<void> {
+  if (process.platform !== "darwin") return;
+  if (lan.ok ? !isLocalRoute(answered ?? "") : !routes.some(isLocalRoute)) return;
+  let router: Probe | undefined;
+  if (!lan.ok) {
+    try {
+      const { stdout } = await promisify(execFile)("route", ["-n", "get", "default"]);
+      const gateway = gatewayIn(stdout);
+      if (gateway) router = await timedProbe(plxd, relayId, [`${gateway}:443`]);
+    } catch {
+      // No default route: nothing to compare with.
+    }
+  }
+  const next = localNetworkOf({
+    platform: process.platform,
+    lan,
+    ...(router && { router }),
+    ...(underService !== undefined && { underService }),
+  });
+  if (!lan.ok) {
+    // What the two probes said, once per change, so a wrong reading can be found in the log.
+    const said = {
+      state: next,
+      lan_os_error: osError(lan),
+      router_os_error: router && osError(router),
+    };
+    const key = JSON.stringify(said);
+    if (key !== localNetworkLogged) {
+      localNetworkLogged = key;
+      const ms = (probe?: Probe) => (probe && !probe.ok ? probe.ms : undefined);
+      writeConnectionLine(
+        logLine(Date.now(), "local_network", { ...said, lan_ms: lan.ms, router_ms: ms(router) }),
+      );
+    }
+  }
+  if (next === localNetwork) return;
+  localNetwork = next;
+  broadcast("parallax:localNetwork", next);
+}
+
+/** One `plxd dial --probe` of `routes`, as a `Probe`. Its answer is the running plxd's. */
+async function timedProbe(plxd: string, relayId: string, routes: string[]): Promise<Probe> {
+  const started = Date.now();
+  try {
+    await dialPlxd(plxd, ["--probe", `--account=${relayId}`, "--", ...routes]);
+    return { ok: true };
+  } catch (error) {
+    const stderr = stderrOf(error);
+    return { ok: false, stderr, ms: Date.now() - started };
+  }
+}
 
 /** Runs the local plxd with `args`, for its `service` commands. */
 const runPlxd = (plxd: string, ...args: string[]) =>
@@ -1760,7 +1864,9 @@ async function keepServing(): Promise<void> {
       (await serviceRuns(status, copy.plxd, (file) => readFile(file, "utf8")));
     const health = await connections.get("local")?.request("host/health", {});
     const agents = health && "result" in health ? health.result.runningAgents : undefined;
-    const step = serviceStep(status, runsCopy, agents, installed);
+    const step = serviceStep(status, runsCopy, serviceNow ? 0 : agents, installed);
+    serviceNow = false;
+    underService = step === "done";
     if (step === "failed")
       throw new Error(`it still isn't running ${copy.plxd} ${copy.version}:\n${status}`);
     if (step === "install") {
@@ -2535,13 +2641,18 @@ async function probeRoutes(
 ): Promise<string | undefined> {
   const plxd = localPlxd();
   if (!plxd) return undefined;
+  const started = Date.now();
   try {
     const order = inOrder ? ["--in-order"] : [];
     const args = ["--probe", `--account=${relayId}`, ...order, "--", ...routes];
     const { stdout } = await dialPlxd(plxd, args, await account?.accessToken(relayId));
     const { route } = JSON.parse(stdout) as { route?: unknown };
-    return typeof route === "string" ? route : undefined;
-  } catch {
+    const answered = typeof route === "string" ? route : undefined;
+    if (answered) void noteLocalNetwork(plxd, relayId, routes, { ok: true }, answered);
+    return answered;
+  } catch (error) {
+    const stderr = stderrOf(error);
+    void noteLocalNetwork(plxd, relayId, routes, { ok: false, stderr, ms: Date.now() - started });
     return undefined;
   }
 }

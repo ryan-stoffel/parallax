@@ -148,14 +148,31 @@ plx prints each failure on a line starting `✗`, and exits 1.
 
 | Message | What to do |
 | --- | --- |
-| `Can't reach Parallax Relay` | Wait. Computers on this network keep working, and the rest reconnect when the relay is back. If only this computer sees it, check its network. |
-| `Can't reach Clerk sign-in` | Wait. Computers on this network keep working. New relay connections and sign-ins wait until it's back. |
+| `Can't reach Parallax Connect` | Wait. Computers on this network keep working, and the rest reconnect when Parallax Connect is back. If only this computer sees it, check its network. |
+| `Can't reach Clerk sign-in` | Wait. Computers on this network keep working. New Parallax Connect connections and sign-ins wait until it's back. |
 | `This computer isn't on your account` | If you didn't remove it, choose Set up again, which registers it with one click. |
 | `Finish signing in` | Choose it, and allow Parallax once more in your browser. Your computers then trust this one with no code. Everything it reached before keeps working meanwhile. |
 | `This computer was removed` | Choose Start over with a new key in Settings > Connections, then allow this computer on another device. |
 | `This computer is read-only` | It stays that way. For full access, choose Start over with a new key, then allow this computer on another device. |
 | `<computer> is near its daily relay limit` | Nothing yet. It still works over the LAN, which doesn't count. |
 | `<computer> reached its daily relay limit` | The relay won't connect to it until the time shown. It still works over the LAN. |
+
+### What's wrong on this computer
+
+Settings > Computers and Settings > Parallax Connect list what stops this computer from reaching the others, or the others from reaching it, each with the one button that fixes it.
+
+| Message | What to do |
+| --- | --- |
+| `No internet` | Check this computer's network. Computers on the same network still work. |
+| `Sign in to connect your computers` | Sign in. Your browser asks you to choose Allow twice, once for your account and once for this computer. |
+| `Your sign-in expired` | Choose Sign in again. Your computers reconnect by themselves. |
+| `Your account is full` | An account holds 10 computers. Choose one to remove. |
+| `Parallax Connect is off on <computer>` | Choose Turn on. Until then you can use your other computers from here, but they can't reach this one, and their status reads `Connected one way`. |
+| `<computer> can't get to Parallax Connect` | Choose Try again, and check this computer's network. |
+| `macOS is keeping Parallax off your local network` with Fix now | Parallax's service isn't the one running yet, because agents are still working. It fixes itself once they finish. Fix now restarts the service and stops them. |
+| `macOS is keeping Parallax off your local network` with Open System Settings | Turn on Parallax under Privacy & Security > Local Network. Until then, computers in the same room connect through Parallax Connect, which is slower. |
+
+Parallax shows the local network rows only when a computer on this network and this network's router both refused at once. Anything less certain shows nothing.
 
 ### Finishing the sign-in
 
@@ -168,14 +185,16 @@ plx prints each failure on a line starting `✗`, and exits 1.
 
 `No answer from <computer>, so this takes a code. If Parallax is old there, update it.` means that a computer of yours is online and didn't say whether you removed something. Update Parallax there, or turn that computer off, and choose Ask again. Or allow the code.
 
-If a new device still has to wait for an Allow after that, check Require approval for new devices in Settings > Sharing & access on that computer, and that Parallax is signed in there. `plxd.log` says why a device couldn't join by itself.
+If a new device still has to wait for an Allow after that, check Require approval for new devices in Settings > Parallax Connect, which says how many of your computers have it on, and that Parallax is signed in on that computer. `plxd.log` says why a device couldn't join by itself.
 
 ### A computer's status
 
 | Message | What to do |
 | --- | --- |
 | `Needs its setup code` | Type the code from its terminal, or from Show setup code in its Settings > Connections. On that computer, `npx plx-cli connect approve` shows a new one. |
-| `Waiting for it to come online` | Start that computer, or check its network. |
+| `Offline or asleep` | Wake that computer, or open Parallax on it. It reconnects by itself. Try again checks now. |
+| `Connected one way` | You can use that computer from here, but it can't reach this one. The fix is in the list above the computers. |
+| `<computer> needs an update to work with this version of Parallax.` | Choose Update. |
 | `Allow it if it shows <code>` | Compare with that computer's screen. Allow only if they match. Another code, or none, means something else is answering. |
 | `Confirm it there · <code>` | Press Enter in that computer's terminal, or Allow in its Parallax. |
 | `Allow this computer on another device · <code>` | Allow it on a device that already uses that computer, or run `npx plx-cli connect approve` there. |

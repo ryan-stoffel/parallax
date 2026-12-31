@@ -90,10 +90,10 @@ beforeEach(() => {
     "orchestrator/list": () => ({ result: { orchestrators: [], seq: 7 } }),
   };
   window.parallax = {
+    onDeviceJoined: () => () => {},
     onProfile: () => () => {},
     onAccountMove: () => () => {},
     onConnectNotice: () => () => {},
-    onDeviceJoined: () => () => {},
     onRelayUsage: () => () => {},
     platform: "darwin",
     setThemeSource: vi.fn(),

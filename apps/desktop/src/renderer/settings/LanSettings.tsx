@@ -1,4 +1,5 @@
 import { t } from "i18next";
+import { onHereChanged } from "../connectHealth";
 import {
   Activity,
   Copy,
@@ -170,7 +171,12 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   useEffect(() => {
     const refresh = () => setRead((n) => n + 1);
     localAccess.addEventListener("reload", refresh);
-    return () => localAccess.removeEventListener("reload", refresh);
+    // A fix made elsewhere, such as Turn on in the card of what's wrong (connectHealth).
+    const stop = onHereChanged(refresh);
+    return () => {
+      localAccess.removeEventListener("reload", refresh);
+      stop();
+    };
   }, []);
   // Bumped to read the account's computers again, after one joined or left.
   const [listRead, setListRead] = useState(0);
@@ -301,7 +307,11 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     agentWork,
     /** `localhostSites`: undefined until plxd answers, and on one that doesn't have it. */
     sites,
-    /** `requireApproval`: undefined until plxd answers, and where a new device always asks (0116). */
+    /**
+     * `requireApproval`: undefined until plxd answers, and on one that always asks (0116). Its
+     * switch is on the Parallax Connect page, for every computer at once, and on this card while
+     * the app is signed out.
+     */
     approval,
     status,
     sessions,
@@ -342,6 +352,18 @@ export function useLocalAccess({ watchSessions = true } = {}) {
       setOn(answer.result.remote);
       void readSessions();
     },
+    toggleApproval: async (next: boolean) => {
+      retry();
+      const answer = await window.parallax.request(localId, "host/settings/set", {
+        requireApproval: next,
+      });
+      if ("error" in answer)
+        return failed(
+          t("Couldn't save the setting on {{host}}", { host: t("This computer") }),
+          answer.error.message,
+        );
+      setApproval(answer.result.requireApproval);
+    },
     // Off, plxd ends every connection to a port here at once (0117).
     toggleSites: async (next: boolean) => {
       retry();
@@ -366,19 +388,6 @@ export function useLocalAccess({ watchSessions = true } = {}) {
           answer.error.message,
         );
       setWeb(answer.result.remoteWeb);
-    },
-    // On, a new device or computer on the account asks here first (0116).
-    toggleApproval: async (next: boolean) => {
-      retry();
-      const answer = await window.parallax.request(localId, "host/settings/set", {
-        requireApproval: next,
-      });
-      if ("error" in answer)
-        return failed(
-          t("Couldn't save the setting on {{host}}", { host: t("This computer") }),
-          answer.error.message,
-        );
-      setApproval(answer.result.requireApproval);
     },
     // Off, plxd ends every browser and guest on this computer at once (0108).
     toggleHosted: async (next: boolean) => {
@@ -658,7 +667,10 @@ export function ConnectCard({
         </div>
       )}
       <div className="border-t border-border/40">
-        {approval !== undefined && (
+        {/* Signed in, its switch is on the Parallax Connect page, for every computer at once. That
+            page isn't there while the app is signed out, and plxd can be signed in all the same,
+            by `plx connect`, so then it's here. */}
+        {signedOut && approval !== undefined && (
           <AccessRow
             title={t("Require approval for new devices")}
             anchor="require-approval"
@@ -759,10 +771,14 @@ export function ConnectCard({
         )}
         {access.hosted !== undefined && (
           <AccessRow
-            title={t("Browser link")}
-            description={t(
-              "Shows a link and a QR code that open this computer in a browser. They hold no secret: you allow the browser here before it gets in.",
-            )}
+            title={t("Open in a browser from anywhere")}
+            description={
+              access.hosted
+                ? t(
+                    "Shows a link and a QR code that open this computer in a browser. They hold no secret: you allow the browser here before it gets in.",
+                  )
+                : t("Turn on Parallax on the web first.")
+            }
           >
             <button
               type="button"
@@ -800,7 +816,7 @@ export function BrowserLinkDialog({ onClose }: { onClose: () => void }) {
       <form method="dialog" className="flex flex-col gap-3 px-5 pt-4 pb-4">
         <div>
           <h2 id={titleId} className="text-reading font-semibold">
-            {t("Browser link")}
+            {t("Open in a browser from anywhere")}
           </h2>
           <p className="mt-1.5 text-body text-muted-foreground">
             {t(
@@ -969,7 +985,7 @@ export function NetworkAccess({
         </AccessRow>
         {web !== undefined && (
           <AccessRow
-            title={t("Open in a browser")}
+            title={t("Open in a browser on this network")}
             description={
               on && web
                 ? t(
@@ -997,7 +1013,7 @@ export function NetworkAccess({
             }
           >
             <Switch
-              label={t("Open in a browser")}
+              label={t("Open in a browser on this network")}
               checked={!!on && web}
               disabled={!access.connectedNow || !on}
               onChange={(next) => void access.toggleWeb(next)}

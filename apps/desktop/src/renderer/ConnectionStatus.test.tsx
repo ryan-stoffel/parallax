@@ -63,7 +63,7 @@ test("a drop shows as connected until its grace ends, and its real state after",
 test("a restart for an update shows as Updating, while the real state stays down", async () => {
   await act(async () => changed("a", { status: "connecting", updating: true }));
   expect(statusLabel(shown[0]!)).toBe("Updating…");
-  expect(offlineReason(shown[0])).toBe("plxd is restarting for an update…");
+  expect(offlineReason(shown[0])).toBe("Parallax is restarting for an update…");
   expect(real).toBe(false);
   await act(async () => changed("a", connected));
   expect(shown[0]).toEqual(connected);

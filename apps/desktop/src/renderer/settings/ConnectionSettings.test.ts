@@ -44,10 +44,10 @@ test("a computer's card says how it's connected, and under that the one thing wr
   // Connected, with how it's reached.
   expect(computerStatus({ kind: "account", state: up, route: "192.168.1.20:7341" })).toEqual({
     tone: "on",
-    text: "Connected · Over your network",
+    text: "Connected · Same network",
   });
   expect(computerStatus({ kind: "account", state: up, route: "relay:abc" }).text).toBe(
-    "Connected · Over Parallax Connect",
+    "Connected · Through Parallax Connect",
   );
   // Its messages left the relay for a faster way (0118).
   const faster = { kind: "account", state: up, route: "relay:abc" } as const;
@@ -63,11 +63,29 @@ test("a computer's card says how it's connected, and under that the one thing wr
     "Connected · Tailscale",
   );
   expect(computerStatus({ kind: "lan", state: up, route: "relay:abc" }).text).toBe(
-    "Connected · Parallax Connect",
+    "Connected · Through Parallax Connect",
+  );
+  expect(computerStatus({ kind: "account", state: up, route: "203.0.113.9:7341" }).text).toBe(
+    "Connected · Direct",
   );
   expect(computerStatus({ kind: "ssh", state: up, destination: "ryan@devbox" }).text).toBe(
     "Connected · SSH · ryan@devbox",
   );
+  // One that was connected and went to sleep says so, not Connecting… for as long as it's off.
+  expect(
+    computerStatus({
+      kind: "account",
+      state: { status: "connecting" },
+      offline: true,
+      name: "mini",
+    }),
+  ).toEqual({
+    tone: "off",
+    text: "Offline or asleep",
+    problem: "Wake mini, or open Parallax on it. It reconnects by itself.",
+    need: "retry",
+  });
+  expect(computerStatus({ kind: "account", state: up, offline: true }).tone).toBe("on");
   // Off in this app, whatever else is true of it.
   expect(computerStatus({ kind: "tailnet", enabled: false, state: up })).toEqual({
     tone: "off",
@@ -87,26 +105,60 @@ test("a computer's card says how it's connected, and under that the one thing wr
   expect(
     computerStatus({ kind: "account", access: { step: "ask", why: "Denied on studio" } }),
   ).toMatchObject({ tone: "error", problem: "Denied on studio", need: "askAgain" });
-  // One that only waits says so quietly, and still takes its code.
-  expect(computerStatus({ kind: "account", access: { step: "needsCode", offline: true } })).toEqual(
-    { tone: "off", text: "Not connected", problem: "Waiting for it to come online", need: "code" },
-  );
-  expect(computerStatus({ kind: "account", state: down, access: { step: "offline" } })).toEqual({
+  // Offline or asleep look the same from here: it says how to bring it back, with Try again.
+  const asleep = {
     tone: "off",
-    text: "Offline",
+    text: "Offline or asleep",
+    problem: "Wake studio, or open Parallax on it. It reconnects by itself.",
+    need: "retry",
+  };
+  const studio = { kind: "account", name: "studio" } as const;
+  expect(computerStatus({ ...studio, access: { step: "needsCode", offline: true } })).toEqual(
+    asleep,
+  );
+  expect(computerStatus({ ...studio, state: down, access: { step: "offline" } })).toEqual(asleep);
+  // Waiting on this computer's sign-in, which is offered once above the list. Its own action is
+  // the quiet way around it, a code.
+  expect(computerStatus({ ...studio, access: { step: "finishSignIn" } })).toEqual({
+    tone: "off",
+    text: "Not connected",
+    problem: "Waiting for you to finish signing in",
+    need: "useCode",
+  });
+  // One that needs an update says so, with the update as its action.
+  const old = failed({ reason: "incompatibleProtocol", message: "plxd 2611.1 is too old." });
+  expect(computerStatus({ ...studio, state: old })).toEqual({
+    tone: "error",
+    text: "Not connected",
+    problem: "studio needs an update to work with this version of Parallax.",
+    need: "updateNow",
+  });
+  // Only one direction works: this app reaches it, and it can't reach this computer back.
+  const off = { title: "Parallax Connect is off on macbook", cuts: "in" } as const;
+  expect(computerStatus({ ...studio, state: up, route: "relay:abc", here: off })).toEqual({
+    tone: "warn",
+    text: "Connected one way · Through Parallax Connect",
+    problem: "You can use studio from here, but it can't reach this computer.",
+  });
+  // Nothing on the account works from here: the card names this computer's trouble.
+  const signedOut = { title: "Sign in to connect your computers", cuts: "both" } as const;
+  expect(computerStatus({ ...studio, state: down, here: signedOut })).toEqual({
+    tone: "off",
+    text: "Not connected",
+    problem: "Sign in to connect your computers",
   });
   // An SSH host: no plxd or a login to give, in red, and an older plxd that still works, in amber.
   const ssh = { kind: "ssh", destination: "ryan@devbox" } as const;
   expect(computerStatus({ ...ssh, state: down, fix: "install" })).toEqual({
     tone: "error",
     text: "Disconnected · SSH · ryan@devbox",
-    problem: "plxd isn't installed",
+    problem: "Parallax isn't installed there yet",
     need: "install",
   });
   expect(computerStatus({ ...ssh, state: up, fix: "update" })).toEqual({
     tone: "warn",
     text: "Connected · SSH · ryan@devbox",
-    problem: "plxd needs updating",
+    problem: "It needs an update to work with this version of Parallax",
     need: "update",
   });
   expect(computerStatus({ ...ssh, state: down, fix: "update" }).tone).toBe("error");

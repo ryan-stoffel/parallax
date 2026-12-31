@@ -504,6 +504,18 @@ export interface ParallaxBridge {
    */
   onKeyStanding(listener: (standing: KeyStanding | null) => void): () => void;
   /**
+   * Calls `listener` with whether macOS lets Parallax use the local network, now and on every
+   * change (PLX-1974). Returns the unsubscribe function.
+   */
+  onLocalNetwork(listener: (state: LocalNetwork) => void): () => void;
+  /**
+   * Moves plxd to its login service now, without waiting for running agents to finish, which
+   * ends their runs. Resolves to why it couldn't.
+   */
+  startServiceNow(): Promise<string | undefined>;
+  /** Opens System Settings at Privacy & Security > Local Network. */
+  openLocalNetworkSettings(): Promise<void>;
+  /**
    * Replaces this computer's account key, deleting the old one's sessions, and asks for approval as
    * a new device (0091). Resolves to an error for people, or undefined.
    */
@@ -756,6 +768,13 @@ export type AccountMove = {
   done: boolean;
 };
 
+/**
+ * Whether macOS lets Parallax use the local network (PLX-1974). `service`: blocked because plxd
+ * still runs as the app's child, which its login service fixes. `denied`: macOS blocks plxd itself,
+ * which System Settings fixes. `unknown` anywhere else, and whenever a block isn't certain.
+ */
+export type LocalNetwork = "unknown" | "allowed" | "service" | "denied";
+
 /** Why this computer's account key needs replacing: a verified computer says so (0091). */
 export type KeyStanding = "removed" | "readOnly";
 
@@ -910,6 +929,8 @@ export type DeviceHost = {
   enabled: boolean;
   /** An account computer's sign-in, while it needs the user or is under way. */
   access?: AccountAccess;
+  /** Parallax Connect lists this account computer as offline, so its plxd isn't running or awake. */
+  offline?: true;
   /** An account computer's routes in the order this app tries them, the relay's included. */
   routes?: string[];
   /** Which of `routes` the user added in this app. */

@@ -15,19 +15,24 @@ type Computer = {
   /** An account listing alone isn't a connection. A card can also be off or waiting for approval. */
   idle?: string;
   route?: string;
+  /** It can't reach this computer back, so its connection only works from here. */
+  oneWay?: boolean;
+  /** Parallax Connect lists it as offline, which it says while it isn't connected, as its card does. */
+  offline?: boolean;
 };
 
 export function waitingForAccess(access: AccountAccess): string {
   switch (access.step) {
     case "offline":
-      return t("Offline");
+      return t("Offline or asleep");
     case "needsCode":
-      return access.offline ? t("Offline") : t("Needs its setup code");
+      return access.offline ? t("Offline or asleep") : t("Needs its setup code");
     case "signingIn":
     case "pairing":
       return t("Connecting…");
     case "finishSignIn":
-      return t("Waiting for you to finish signing in");
+      // The card's short status. Why is on the card.
+      return t("Not connected");
     default:
       return t("Needs approval");
   }
@@ -57,8 +62,17 @@ export function ConnectionMap({
   const nodes = visible.map((computer) => {
     const state = states[ids.indexOf(computer.id)];
     const connected = state?.status === "connected";
-    const label = computer.idle ?? (state ? statusLabel(state) : t("Connecting…"));
-    return { ...computer, connected, label };
+    const oneWay = connected && !!computer.oneWay;
+    const label =
+      computer.idle ??
+      (oneWay
+        ? t("Connected one way")
+        : !connected && computer.offline
+          ? t("Offline or asleep")
+          : state
+            ? statusLabel(state)
+            : t("Connecting…"));
+    return { ...computer, connected, oneWay, label };
   });
   return (
     <section className={`${card} @container mb-4`}>
@@ -128,7 +142,7 @@ export function ConnectionMap({
               viewBox={`0 0 100 ${nodes.length * 100}`}
               preserveAspectRatio="none"
             >
-              {nodes.map(({ id, connected }, i) => {
+              {nodes.map(({ id, connected, oneWay }, i) => {
                 const center = nodes.length * 50;
                 const y = i * 100 + 50;
                 return (
@@ -140,7 +154,13 @@ export function ConnectionMap({
                     vectorEffect="non-scaling-stroke"
                     strokeWidth="1.5"
                     strokeDasharray={connected ? undefined : "4 4"}
-                    className={connected ? "text-added" : "text-faint-foreground/60"}
+                    className={
+                      oneWay
+                        ? "text-warning"
+                        : connected
+                          ? "text-added"
+                          : "text-faint-foreground/60"
+                    }
                   />
                 );
               })}
@@ -158,7 +178,7 @@ export function ConnectionMap({
             </div>
           </div>
           <div>
-            {nodes.map(({ id, name, icon, connected, label, route }, i) => (
+            {nodes.map(({ id, name, icon, connected, oneWay, label, route }, i) => (
               <div key={id} className="flex h-18 items-center">
                 <button
                   type="button"
@@ -175,7 +195,7 @@ export function ConnectionMap({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium">{name}</span>
                     <span className="flex items-center gap-1.5 text-meta text-muted-foreground">
-                      <StatusDot tone={connected ? "on" : "off"} />
+                      <StatusDot tone={oneWay ? "warn" : connected ? "on" : "off"} />
                       <span className="truncate">
                         {label}
                         {connected && route && <span className="@xl:sr-only"> · {route}</span>}

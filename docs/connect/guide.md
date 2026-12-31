@@ -55,7 +55,7 @@ Before something new joins, each of your computers that's online has to answer t
 
 ### Require approval for new devices
 
-Anyone who can sign in to your account can reach your computers, so keep that account safe. To be asked about each new device first, turn on Require approval for new devices in Settings > Sharing & access. It's a setting of each computer, so turn it on for all of them. Removing a device or a computer, or making a device read-only, turns it on by itself, because someone holding a lost device may still be signed in.
+Anyone who can sign in to your account can reach your computers, so keep that account safe. To be asked about each new device first, turn on Require approval for new devices in Settings > Parallax Connect. Each computer keeps its own setting, and that one switch sets it on every computer that's connected. Removing a device or a computer, or making a device read-only, turns it on by itself, because someone holding a lost device may still be signed in.
 
 With it on, a new device asks the first computer that answers, and a device that already uses that computer shows Allow with a code. Check that both show the same code, then allow it. Allow it on a device that also reaches your other computers, and they let it in too. A new computer shows the same kind of code. For one you set up with a bare `npx plx-cli connect`, also press Enter in its terminal.
 
@@ -68,16 +68,16 @@ Pairing with a code still works for a computer that isn't on your account, or on
 [app.parallax.codes](https://app.parallax.codes) runs Parallax in a browser, with nothing to install.
 
 1. On each computer you want to reach, turn on Parallax on the web in Settings > Sharing & access. It's off until you do, and it needs Parallax Connect.
-2. Beside Browser link, choose Show link. Open that link in the browser, or scan its QR code, and sign in to the same account.
+2. Beside Open in a browser from anywhere, choose Show link. Open that link in the browser, or scan its QR code, and sign in to the same account.
 3. The browser and a device you already use show six digits. If they all match, choose Allow on the device and All six digits match in the browser.
 
-The desktop's Allow has Read-only ticked, so the browser can read threads and can't change anything. Untick it to give the browser full control. On the phone, choose Allow Read-Only or Allow Full Control. To give a read-only browser full control later, choose Sign out in the page's profile menu, then connect it again from Browser link and untick Read-only. If you revoked it first, clear the browser's data for app.parallax.codes instead.
+The desktop's Allow has Read-only ticked, so the browser can read threads and can't change anything. Untick it to give the browser full control. On the phone, choose Allow Read-Only or Allow Full Control. To give a read-only browser full control later, choose Sign out in the page's profile menu, then connect it again from Open in a browser from anywhere and untick Read-only. If you revoked it first, clear the browser's data for app.parallax.codes instead.
 
 The browser shows one computer at a time. The others are in Settings > Computers on the page. Each asks you to sign in the first time you open it, and a sign-in lasts a day.
 
 The connection is encrypted between the browser and your computer, as on every other device. But a browser loads the app from the website each time, so whoever publishes that site could read anything the browser can read. If you gave the browser full control, they could also control your computers. Leave the setting off on a computer where that matters.
 
-On your own network, Open in a browser in Settings > Sharing & access serves the app from your computer instead, and uses neither the website nor the relay. It needs Network access on, and the browser pairs with a code from Pair a device.
+On your own network, Open in a browser on this network in Settings > Sharing & access serves the app from your computer instead, and uses neither the website nor the relay. It needs Network access on, and the browser pairs with a code from Pair a device.
 
 ## Share a thread with a guest
 

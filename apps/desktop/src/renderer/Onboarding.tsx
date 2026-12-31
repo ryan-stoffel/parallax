@@ -26,7 +26,10 @@ import {
 } from "react";
 
 import { msg } from "../i18n";
-import { NPM_INSTALLS, type Profile } from "../preload/bridge";
+import { NPM_INSTALLS, type DeviceHost, type Profile } from "../preload/bridge";
+import { hereTroubles, useHere } from "./connectHealth";
+import { ComputerRow } from "./ConnectWizard";
+import { ConnectTroubles } from "./settings/ConnectTroubles";
 import type { ProviderInfo } from "../protocol/generated/protocol";
 import { SecuredByClerk } from "./Account";
 import { useShownConnection } from "./ConnectionStatus";
@@ -142,7 +145,7 @@ export function Onboarding({ onStart }: { onStart: () => void }) {
 
         <div key={step} className="onboard-step min-h-0 flex-1 overflow-y-auto px-12 pt-6 pb-4">
           {step === 0 ? (
-            <AccountStep titleId={titleId} profile={profile} onSignedIn={next} />
+            <AccountStep titleId={titleId} profile={profile} />
           ) : step === 1 ? (
             <AgentsStep titleId={titleId} hostName={host.name} />
           ) : step === 2 ? (
@@ -243,20 +246,16 @@ function Hero() {
 function AccountStep({
   titleId,
   profile,
-  onSignedIn,
 }: {
   titleId: string;
   profile: Profile | null | undefined;
-  onSignedIn: () => void;
 }) {
   const [waiting, setWaiting] = useState(false);
-  const [asked, setAsked] = useState(false);
   const [note, setNote] = useState<string>();
   // Only the latest sign-in's answer shows: a replaced one answers "cancelled" late.
   const latest = useRef(0);
   const signIn = async (create: boolean) => {
     const n = ++latest.current;
-    setAsked(true);
     setWaiting(true);
     setNote(undefined);
     const answer = await window.parallax.signIn(create);
@@ -264,17 +263,11 @@ function AccountStep({
     setWaiting(false);
     setNote(answer);
   };
-  // Signed in from here: a moment to see the welcome, then on.
-  const signedIn = !!profile && asked;
-  useEffect(() => {
-    if (!signedIn) return;
-    const timer = setTimeout(onSignedIn, 1400);
-    return () => clearTimeout(timer);
-  }, [signedIn, onSignedIn]);
 
   return (
     <div className="flex flex-col items-center pt-4 text-center">
-      <Hero />
+      {/* Signed in, the logo makes room for the computers. */}
+      {!profile && <Hero />}
       <h1 id={titleId} className="text-display font-semibold tracking-tight">
         {t("Welcome to Parallax")}
       </h1>
@@ -282,7 +275,7 @@ function AccountStep({
         {t("Run Claude Code, Codex, Cursor, and more side by side, on every computer you use.")}
       </p>
       {profile ? (
-        <div className="onboard-rise mt-9 flex items-center gap-3 rounded-xl border border-border bg-surface py-3 pr-5 pl-3 text-left">
+        <div className="onboard-rise mt-6 flex items-center gap-3 rounded-xl border border-border bg-surface py-3 pr-5 pl-3 text-left">
           <Avatar profile={profile} size={40} />
           <div className="min-w-0">
             <p className="truncate text-reading font-medium">
@@ -294,6 +287,9 @@ function AccountStep({
           </div>
           <Check aria-hidden className="ml-2 size-5 text-added" />
         </div>
+      ) : null}
+      {profile ? (
+        <YourComputers />
       ) : (
         <div className="mt-9 flex w-80 flex-col gap-2">
           <button type="button" data-first onClick={() => void signIn(true)} className={bigPrimary}>
@@ -304,15 +300,61 @@ function AccountStep({
           </button>
           <p role="status" className="mt-2 min-h-10 text-body text-muted-foreground">
             {waiting
-              ? t("Finish in your browser, then come back here.")
+              ? t("Waiting for your browser… Choose Allow both times.")
               : (note ??
-                `${t("Your account links your computers and your phone to Parallax.")} ${signInSteps()}`)}
+                `${t("Signing in connects this computer to your others.")} ${signInSteps()}`)}
           </p>
         </div>
       )}
       <div className="mt-auto pt-6">
         <SecuredByClerk />
       </div>
+    </div>
+  );
+}
+
+/**
+ * What signing in did (PLX-1995): this computer and the account's others, each with its status,
+ * as they connect. Nothing to answer. On a Mac, a line says what macOS's Local Network question
+ * is for before it's asked, and anything wrong on this computer shows with its fix.
+ */
+function YourComputers() {
+  const here = useHere();
+  const [devices, setDevices] = useState<DeviceHost[]>([]);
+  useEffect(() => window.parallax.onDevices(setDevices), []);
+  useEffect(() => {
+    void window.parallax.discoverAccount();
+    const timer = setInterval(() => void window.parallax.discoverAccount(), 5_000);
+    return () => clearInterval(timer);
+  }, []);
+  const computers = devices.filter((d) => d.id.startsWith("account:"));
+  const trouble = hereTroubles(here).find((each) => each.cuts !== "slow" && each.cuts !== "some");
+  return (
+    <div className="onboard-rise mt-5 w-full max-w-md text-left">
+      <ConnectTroubles here={here} onSignIn={() => {}} className="mb-3" />
+      <ul aria-label={t("Your computers")} className="rounded-xl border border-border bg-surface">
+        <li className="flex items-center gap-3 border-border px-3 py-2.5 not-last:border-b">
+          <Laptop aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+          <p className="min-w-0 flex-1 truncate text-body font-medium">{here.name}</p>
+          <span className="text-body text-muted-foreground">
+            {trouble || here.connect === false
+              ? t("This computer")
+              : here.linked
+                ? t("This computer · Connected")
+                : t("This computer · Connecting…")}
+          </span>
+        </li>
+        {computers.map((device) => (
+          <ComputerRow key={device.id} device={device} onEnterCode={() => {}} />
+        ))}
+      </ul>
+      <p className="mt-3 text-center text-body text-muted-foreground">
+        {computers.length
+          ? t("Your other computers are ready. Pick one under Runs on when you start a thread.")
+          : t("Sign in to Parallax on your other computers and they show up here by themselves.")}
+        {window.parallax.platform === "darwin" &&
+          ` ${t("If macOS asks to let Parallax find devices on your local network, choose Allow, so computers in the same room connect directly.")}`}
+      </p>
     </div>
   );
 }

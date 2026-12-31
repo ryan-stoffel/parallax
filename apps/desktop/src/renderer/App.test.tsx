@@ -34,10 +34,10 @@ const bridge: Partial<ParallaxBridge> = {
   openTargets: async () => [],
   terminalApps: async () => [],
   terminalApp: async () => null,
+  onDeviceJoined: () => () => {},
   onProfile: () => () => {},
   onAccountMove: () => () => {},
   onConnectNotice: () => () => {},
-  onDeviceJoined: () => () => {},
   onRelayUsage: () => () => {},
 };
 window.parallax = bridge as ParallaxBridge;

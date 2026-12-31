@@ -18,6 +18,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { signOut } from "./connectHealth";
 import { t } from "i18next";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -774,11 +775,7 @@ function AccountRows({ profile }: { profile: Profile }) {
         <RowText title={t("Sign out")}>
           {t("Only on this computer. Your other devices stay signed in.")}
         </RowText>
-        <button
-          type="button"
-          onClick={() => void window.parallax.signOut()}
-          className={quietButton}
-        >
+        <button type="button" onClick={() => void signOut()} className={quietButton}>
           {t("Sign out")}
         </button>
       </div>

@@ -8,6 +8,8 @@
 //   #thread=Rework the updater            a plain thread, by its title
 //   #settings                             Settings; #usage, the Usage page; #issues, Issues (#issues=none, with no tracker)
 //   #connect                              with Parallax Connect set up on three computers
+//   #family                               computers on one account, connected with no code; its switches
+//                                         for each thing that can be wrong are listed in mockBridge.ts
 //   #signedout                            signed out of Parallax, without onboarding
 //   #moved                                signed out at launch by the move to production Clerk
 //   #accountmove=moving                   the move to production accounts at a step (mockBridge.ts)
@@ -60,7 +62,9 @@ export function openFromHash() {
   if (!hash) return;
   const params = new URLSearchParams(hash);
   const steps: Step[] = [];
-  if (params.has("settings")) steps.push(() => byLabel("Settings"));
+  // The profile menu's Settings, as with Issues below.
+  if (params.has("settings"))
+    steps.push(() => byText(document, '[role="menuitem"]', t("Settings")));
   if (params.has("usage")) steps.push(() => byLabel("Usage"));
   // The profile menu's Issues, which a click reaches while the menu is shut.
   if (params.has("issues")) steps.push(() => byText(document, '[role="menuitem"]', t("Issues")));

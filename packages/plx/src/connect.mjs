@@ -170,9 +170,9 @@ export function findRelease(channel, releases = () => fetchReleases(channel === 
     const release = channel ? pickRelease(list, channel) : pickDefault(list);
     if (!supportsRelay(release.tag_name)) {
       const fix = channel === "stable" ? "Run again with --channel nightly." : "Try again once a newer nightly is out.";
-      throw new Error(`The newest ${channelOf(release)} release, ${release.tag_name}, is too old for Parallax Relay. ${fix}`);
+      throw new Error(`The newest ${channelOf(release)} release, ${release.tag_name}, is too old for Parallax Connect. ${fix}`);
     }
-    return [`Parallax ${release.tag_name.replace(/^v/, "")} supports Parallax Relay`, release];
+    return [`Parallax ${release.tag_name.replace(/^v/, "")} works with Parallax Connect`, release];
   });
 }
 
@@ -185,7 +185,7 @@ export function findRelease(channel, releases = () => fetchReleases(channel === 
  * @param {Channel} channel
  */
 export async function install(runner, target, name, release, channel) {
-  await step(`Installing plxd on ${name}`, async () => {
+  await step(`Installing Parallax on ${name}`, async () => {
     const installer = await withSha256(pickAsset(release, target.os, target.arch, true));
     const script = installScript(target.os, installer, channel, true, false);
     const { code, stdout } = await runner.script(target.os === "windows" ? "powershell" : "sh", script, true);
@@ -193,7 +193,7 @@ export async function install(runner, target, name, release, channel) {
     for (const line of stdout.split(/\r?\n/))
       if (line && (code !== 0 || line.startsWith("warning:"))) console.log(`  ${line}`);
     if (code !== 0) throw new Error(`The install failed on ${name} (exit ${code}).`);
-    return [`Installed plxd ${installer.version}`, undefined];
+    return [`Installed Parallax ${installer.version}`, undefined];
   });
 }
 
@@ -207,12 +207,12 @@ export async function install(runner, target, name, release, channel) {
  * @returns {Promise<string[]>}
  */
 async function link(plxd, token, deps) {
-  await step("Registering this computer with Parallax Relay", async () => {
+  await step("Adding this computer to your account", async () => {
     await plxd.call("relay/register", { token });
     await plxd.call("host/settings/set", { relay: true, remote: true });
-    return ["Registered, with Reach from anywhere on", undefined];
+    return ["Added to your account", undefined];
   });
-  return step("Waiting for it to come online", async () => {
+  return step("Connecting it", async () => {
     for (let waited = 0; ; waited += 1000) {
       const status = await plxd.call("remote/sessions");
       if (status.relay?.connected && status.listening) break;
@@ -227,7 +227,7 @@ async function link(plxd, token, deps) {
     const hosts = listed?.hosts ?? [];
     const self = hosts.find((host) => host.thisComputer);
     const others = hosts.filter((host) => !host.thisComputer && host.name).map((host) => host.name);
-    return [`${self?.name ?? "This computer"} is online on Parallax Connect`, others];
+    return [`${self?.name ?? "This computer"} is ready. It shows up in Parallax on your other devices.`, others];
   });
 }
 
@@ -413,7 +413,7 @@ export function unlink(deps) {
   return exitCode(() =>
     withPlxd(deps, async (plxd) => {
       await plxd.call("host/settings/set", { relay: false });
-      console.log("✓ This computer is off Parallax Relay. It stays registered, so plx connect brings it back with the same id.");
+      console.log("✓ This computer is off Parallax Connect. It stays on your account, so plx connect brings it back.");
       console.log("  Devices already signed in keep their sessions until you remove them in Settings.");
     }),
   );
@@ -434,7 +434,7 @@ export function remove(deps) {
         await plxd.call("relay/remove", { token, hostId });
         await plxd.call("access/signOut").catch(() => undefined);
         await plxd.call("host/settings/set", { relay: false });
-        return [`Removed ${hostId} from Parallax Relay`, undefined];
+        return [`Removed ${hostId} from your account`, undefined];
       });
     }),
   );

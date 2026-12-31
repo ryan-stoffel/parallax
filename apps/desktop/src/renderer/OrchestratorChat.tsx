@@ -243,7 +243,7 @@ export function OrchestratorChat({
           answers={answers}
           onAnswer={(a, choice, message, filled) => void answer(a, choice, message, filled)}
           onDismiss={dismiss}
-          disabledReason={connected ? undefined : t("Connecting to plxd…")}
+          disabledReason={connected ? undefined : t("Connecting…")}
         />
         {/* In the same place while it starts, so a failed start puts the message back. */}
         <Composer

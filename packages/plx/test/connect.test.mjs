@@ -88,7 +88,7 @@ test("connect signs in, installs, registers, turns relay and remote on, and ends
     'host/settings/set {"relay":true,"remote":true}',
     "remote/sessions {}",
   ]);
-  assert.match(out, /✓ studio is online on Parallax Connect/);
+  assert.match(out, /✓ studio is ready\. It shows up in Parallax on your other devices\./);
   assert.match(out, /Type 482 911 in Parallax/);
   assert.match(out, /✓ Added to Parallax from MacBook Air\./);
   fake.done();
@@ -141,7 +141,7 @@ test("with no terminal, connect and approve print one setup code and exit 0 with
   fake.deps.terminal = false;
   const setup = await printed(() => connect.connect(options, fake.deps));
   assert.equal(setup.code, 0, setup.out);
-  assert.match(setup.out, /✓ studio is online on Parallax Connect/);
+  assert.match(setup.out, /✓ studio is ready\. It shows up in Parallax on your other devices\./);
   assert.match(setup.out, /^Setup code: 482911 \(works until \S+\)\./m);
   const later = fakes({ remote: true, pairAfterCodes: 99 });
   later.deps.terminal = false;
@@ -156,7 +156,7 @@ test("connect and add stop before sign-in, naming the fix, when the release can'
   const oldStable = { tag_name: "v2610.10118.11324", prerelease: false, assets: [] };
   /** @type {[import("../src/releases.mjs").Release[], RegExp][]} */
   const cases = [
-    [[oldStable], /✗ The newest stable release, v2610\.10118\.11324, is too old for Parallax Relay\. Run again with --channel nightly\./],
+    [[oldStable], /✗ The newest stable release, v2610\.10118\.11324, is too old for Parallax Connect\. Run again with --channel nightly\./],
     [[], /✗ Parallax has no stable release yet\. Run again with --channel nightly\./],
   ];
   for (const [list, message] of cases) {
@@ -226,7 +226,7 @@ test("install downloads the given release's plxd, and fails when it has none for
   );
   const target = (/** @type {"linux" | "windows"} */ os) => ({ os, arch: /** @type {const} */ ("x64"), label: os, version: "1" });
   const found = await printed(async () => (await connect.install(runner, target("linux"), "box", release, "nightly"), 0));
-  assert.match(found.out, /✓ Installed plxd 1\.0\.0-nightly/);
+  assert.match(found.out, /✓ Installed Parallax 1\.0\.0-nightly/);
   assert.match(scripts[0] ?? "", /https:\/\/dl\/parallax-plxd-1\.0\.0-nightly-linux-x64/);
   await printed(async () => {
     await assert.rejects(connect.install(runner, target("windows"), "box", release, "nightly"));
@@ -427,7 +427,7 @@ test("unlink turns relay off and nothing else", async () => {
   const { code, out } = await printed(() => connect.unlink(fake.deps));
   assert.equal(code, 0, out);
   assert.deepEqual(fake.calls(), ['host/settings/set {"relay":false}']);
-  assert.match(out, /stays registered/);
+  assert.match(out, /stays on your account/);
   fake.done();
 });
 

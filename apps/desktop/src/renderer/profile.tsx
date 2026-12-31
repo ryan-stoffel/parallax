@@ -15,14 +15,12 @@ export function useProfile(): Profile | null | undefined {
 
 /** What a sign-in is about to ask in the browser (0116), said beside its button. */
 export const signInSteps = () =>
-  t(
-    "Your browser asks you to allow Parallax twice: once to sign in, and once so your computers trust this one.",
-  );
+  t("Your browser asks you to choose Allow twice: once for your account, once for this computer.");
 
 /** What the step left of an `unfinished` sign-in is for, said beside its button (0116). */
 export const finishStep = () =>
   t(
-    "Allow Parallax once more in your browser, so your computers trust this one without asking for a code.",
+    "One step connects the rest of your computers. Your browser opens and asks you to choose Allow.",
   );
 
 /** Does the step left of an `unfinished` sign-in, and says why it couldn't. */
