@@ -211,7 +211,7 @@ Nobody has done these yet, since they need the analytics token. The limits rest 
    - **Turn the route off if it isn't after 3 minutes, or never rises.** Then the relay sees use too late to stop it where 0118 says, or not at all. Put what you saw in a Linear issue. Before the route goes on again, `UNCOUNTED` in `src/meter.ts` has to hold back more for each credential, or the count has to be mended.
 2. **Which direction Cloudflare charges for, after a day.** Compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. `egressBytes` is what the TURN server sent to the hosts, and `ingressBytes` what it got from them.
    - If the line is `egressBytes` alone, all is as 0118 has it, and a later change can count only that.
-   - If it's both together, the route can stay on, since the limits already count both. Write it in 0118, because the most that can pass when no revoke works is then 1,530 GB, about $27.
+   - If it's both together, the route can stay on, since the limits already count both. Write it in 0118, because the most that the app as it ships can send when no revoke works is then 1,530 GB, about $27.
    - **Turn the route off if the line is more than both together, or shows a charge.** Then Cloudflare charges for something that the relay doesn't count.
 
    In a new shell, first do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines, which sets the account id. Then run this line alone, and paste the analytics token from your password manager:
