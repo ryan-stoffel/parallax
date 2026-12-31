@@ -73,13 +73,13 @@ import { GlassButton } from "./Glass";
 import { openLightbox } from "./Lightbox";
 import { ProviderLogo } from "./logos";
 import { MentionRows, useMentions, type MentionMenu } from "./MentionMenu";
-import { outgoing, relinked, type Named } from "./mentions";
+import { draftLink, outgoing, relinked, tokenMention, type Named } from "./mentions";
 import { allAccess, useOffers, type Offer } from "./offers";
 import { getPrefs, usePrefs } from "./prefs";
 import { byName, slashAt } from "./slash";
 import { SendButton } from "./SendButton";
 import { Sheet, sheetTitle } from "./Sheet";
-import { Icon, T, useColors } from "./ui";
+import { chipLooks, Icon, T, useColors } from "./ui";
 import { useVoice } from "./useVoice";
 import { VoicePill } from "./VoicePill";
 
@@ -167,7 +167,7 @@ const maxCommands = 8;
 const commandLists = new Map<string, Promise<AgentCommand[]>>();
 
 /** The commands `agent/commands` lists for a thread on `backend`, once per computer and folder. */
-function listCommands(hostId: string, backend: string, repo?: string, runId?: string) {
+export function listCommands(hostId: string, backend: string, repo?: string, runId?: string) {
   const key = `${hostId}/${backend}/${runId ?? repo ?? ""}`;
   let list = commandLists.get(key);
   if (!list) {
@@ -729,7 +729,7 @@ export function Composer({
     if (!slash || to === undefined) return;
     void Haptics.selectionAsync();
     input.current?.setSelection(slash.from, to);
-    input.current?.insertText(`${command.text} `);
+    input.current?.insertText(`${draftLink(tokenMention(command.text))} `);
   };
   const { takes, menu: mentions } = useMentions({
     computer,
@@ -877,6 +877,7 @@ export function Composer({
             strong: { color: c.foreground },
             em: { color: c.foreground },
             link: { color: c.accent, underline: false },
+            linkVariants: chipLooks(c),
             h1: { fontSize: 22, fontWeight: "600", color: c.foreground },
             h2: { fontSize: 20, fontWeight: "600", color: c.foreground },
             h3: { fontSize: 18, fontWeight: "600", color: c.foreground },
@@ -1072,7 +1073,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  input: { fontSize: 17, minHeight: 44, maxHeight: 160, paddingHorizontal: 16, paddingTop: 10 },
+  // Taller lines than the text's own, so chips on two of them don't touch.
+  input: { fontSize: 17, lineHeight: 26, minHeight: 44, maxHeight: 160, paddingHorizontal: 16, paddingTop: 10 },
   bar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingTop: 6 },
   sheetHead: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingBottom: 14 },
   card: { borderRadius: 20, borderCurve: "continuous", overflow: "hidden" },

@@ -1,0 +1,594 @@
+diff --git a/android/generated/jni/react/renderer/components/EnrichedMarkdownTextSpec/Props.h b/android/generated/jni/react/renderer/components/EnrichedMarkdownTextSpec/Props.h
+index a26b71d87048c9caacff99cc133215dca463b262..6cf457a504a751dbe0861f6560e0f64f7c383e84 100644
+--- a/android/generated/jni/react/renderer/components/EnrichedMarkdownTextSpec/Props.h
++++ b/android/generated/jni/react/renderer/components/EnrichedMarkdownTextSpec/Props.h
+@@ -3935,6 +3935,9 @@ struct EnrichedMarkdownTextInputMarkdownStyleLinkVariantsStruct {
+   SharedColor color{};
+   bool underline{false};
+   SharedColor backgroundColor{};
++  SharedColor borderColor{};
++  std::string iconUri{};
++  SharedColor iconTintColor{};
+ 
+ 
+ #ifdef RN_SERIALIZABLE_STATE
+@@ -3946,6 +3949,9 @@ struct EnrichedMarkdownTextInputMarkdownStyleLinkVariantsStruct {
+     result["color"] = ::facebook::react::toDynamic(color);
+     result["underline"] = underline;
+     result["backgroundColor"] = ::facebook::react::toDynamic(backgroundColor);
++    result["borderColor"] = ::facebook::react::toDynamic(borderColor);
++    result["iconUri"] = iconUri;
++    result["iconTintColor"] = ::facebook::react::toDynamic(iconTintColor);
+     return result;
+   }
+ #endif
+@@ -3970,6 +3976,18 @@ static inline void fromRawValue(const PropsParserContext& context, const RawValu
+   if (tmp_backgroundColor != map.end()) {
+     fromRawValue(context, tmp_backgroundColor->second, result.backgroundColor);
+   }
++  auto tmp_borderColor = map.find("borderColor");
++  if (tmp_borderColor != map.end()) {
++    fromRawValue(context, tmp_borderColor->second, result.borderColor);
++  }
++  auto tmp_iconUri = map.find("iconUri");
++  if (tmp_iconUri != map.end()) {
++    fromRawValue(context, tmp_iconUri->second, result.iconUri);
++  }
++  auto tmp_iconTintColor = map.find("iconTintColor");
++  if (tmp_iconTintColor != map.end()) {
++    fromRawValue(context, tmp_iconTintColor->second, result.iconTintColor);
++  }
+ }
+ 
+ static inline std::string toString(const EnrichedMarkdownTextInputMarkdownStyleLinkVariantsStruct &value) {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/input/EnrichedMarkdownTextInputView.kt b/android/src/main/java/com/swmansion/enriched/markdown/input/EnrichedMarkdownTextInputView.kt
+index a721899495eba2a30fb062fc9ae91c9157293c9a..1c1dcac41069581dbaed12b2c3bce233f37a3b9c 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/input/EnrichedMarkdownTextInputView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/input/EnrichedMarkdownTextInputView.kt
+@@ -4,6 +4,7 @@ import android.content.ClipboardManager
+ import android.content.Context
+ import android.graphics.BlendMode
+ import android.graphics.BlendModeColorFilter
++import android.graphics.Canvas
+ import android.graphics.Color
+ import android.os.Build
+ import android.text.Editable
+@@ -55,6 +56,7 @@ import com.swmansion.enriched.markdown.input.model.BlockType
+ import com.swmansion.enriched.markdown.input.model.FormattingRange
+ import com.swmansion.enriched.markdown.input.model.InputFormatterStyle
+ import com.swmansion.enriched.markdown.input.model.StyleType
++import com.swmansion.enriched.markdown.input.spans.LinkChipSpan
+ import com.swmansion.enriched.markdown.input.spans.applyBodyLineHeightSpan
+ import com.swmansion.enriched.markdown.input.spans.bodyLineMinimumFontMetrics
+ import com.swmansion.enriched.markdown.input.toolbar.InputContextMenu
+@@ -173,6 +175,11 @@ class EnrichedMarkdownTextInputView(
+     isComponentReady = true
+   }
+ 
++  override fun onDraw(canvas: Canvas) {
++    LinkChipSpan.drawAll(canvas, this)
++    super.onDraw(canvas)
++  }
++
+   private fun setupDetectorPipeline() {
+     autoLinkDetector.onLinkDetected = { text, url, start, end ->
+       eventEmitter.emitLinkDetected(text, url, start, end)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/input/model/InputFormatterStyle.kt b/android/src/main/java/com/swmansion/enriched/markdown/input/model/InputFormatterStyle.kt
+index a961e675a0b0e4358675f9de6d8c75e83dd34bae..a28d9d95b4a8bd804c51597af0a3074d58af5ead 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/input/model/InputFormatterStyle.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/input/model/InputFormatterStyle.kt
+@@ -45,6 +45,10 @@ data class InputLinkVariantStyle(
+   val color: Int,
+   val underline: Boolean,
+   val backgroundColor: Int,
++  // Set on one drawn as a chip (LinkChipSpan).
++  val iconUri: String? = null,
++  val borderColor: Int = 0,
++  val iconTintColor: Int = 0,
+ ) {
+   val compiledRegex: Regex? =
+     try {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/input/spans/LinkChipSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/input/spans/LinkChipSpan.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd4de2ebb7a8b44705cd79412bde3619931ab588
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/enriched/markdown/input/spans/LinkChipSpan.kt
+@@ -0,0 +1,106 @@
++package com.swmansion.enriched.markdown.input.spans
++
++import android.graphics.Canvas
++import android.graphics.Paint
++import android.graphics.PorterDuff
++import android.graphics.PorterDuffColorFilter
++import android.graphics.RectF
++import android.text.Spanned
++import android.text.TextPaint
++import android.text.style.CharacterStyle
++import android.widget.TextView
++import com.swmansion.enriched.markdown.input.formatting.MarkdownSpan
++import com.swmansion.enriched.markdown.input.model.InputLinkVariantStyle
++import com.swmansion.enriched.markdown.spans.LinkPillIconCache
++import kotlin.math.abs
++import kotlin.math.max
++import kotlin.math.min
++
++/**
++ * Marks a link drawn as a chip: a rounded fill and outline behind its text, with its icon in the
++ * no-break spaces its text opens with, which leave the room for it. The view draws it, since a
++ * background span isn't told where its text starts on the line.
++ */
++class LinkChipSpan(
++  private val variant: InputLinkVariantStyle,
++) : CharacterStyle(),
++  MarkdownSpan {
++  override fun updateDrawState(tp: TextPaint) = Unit
++
++  private fun draw(
++    canvas: Canvas,
++    view: TextView,
++    text: Spanned,
++  ) {
++    val layout = view.layout
++    val start = text.getSpanStart(this)
++    val end = text.getSpanEnd(this)
++    val density = view.resources.displayMetrics.density
++    val size = view.textSize
++    val height = size * 1.3f
++    val radius = size * 0.3f
++    for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end)) {
++      val from = max(start, layout.getLineStart(line))
++      val to = min(end, layout.getLineEnd(line))
++      if (from >= to) continue
++      val left = layout.getPrimaryHorizontal(from)
++      // The end of a wrapped line is the start of the next one.
++      val right = if (to == layout.getLineEnd(line)) layout.getLineRight(line) else layout.getPrimaryHorizontal(to)
++      view.paint.getFontMetrics(metrics)
++      val middle = layout.getLineBaseline(line) + (metrics.ascent + metrics.descent) / 2
++      val inset = density / 2
++      box.set(min(left, right) + inset, middle - height / 2 + inset, max(left, right) - inset, middle + height / 2 - inset)
++      shape.style = Paint.Style.FILL
++      shape.color = variant.backgroundColor
++      canvas.drawRoundRect(box, radius, radius, shape)
++      shape.style = Paint.Style.STROKE
++      shape.strokeWidth = density
++      shape.color = variant.borderColor
++      canvas.drawRoundRect(box, radius, radius, shape)
++
++      if (from != start) continue
++      var nameStart = start
++      while (nameStart < end && text[nameStart] == '\u00A0') nameStart++
++      if (nameStart == start || nameStart >= layout.getLineEnd(line)) continue
++      val icon = LinkPillIconCache.load(view.context, variant.iconUri ?: continue) ?: continue
++      val nameLeft = layout.getPrimaryHorizontal(nameStart)
++      val side = min(abs(nameLeft - left) * 0.7f, size)
++      val center = (left + nameLeft) / 2
++      box.set(center - side / 2, middle - side / 2, center + side / 2, middle + side / 2)
++      image.colorFilter =
++        variant.iconTintColor.takeIf { it != 0 }?.let { PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN) }
++      canvas.drawBitmap(icon, null, box, image)
++    }
++  }
++
++  companion object {
++    // Drawn on the main thread only.
++    private val shape = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val image = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
++    private val metrics = Paint.FontMetrics()
++    private val box = RectF()
++
++    /** Draws every chip in [view]'s text, before the text itself. */
++    fun drawAll(
++      canvas: Canvas,
++      view: TextView,
++    ) {
++      val text = view.text as? Spanned ?: return
++      if (view.layout == null) return
++      val chips = text.getSpans(0, text.length, LinkChipSpan::class.java)
++      if (chips.isEmpty()) return
++      val save = canvas.save()
++      // The text's own area, so a chip scrolled off is cut where the text is.
++      val top = if (view.scrollY == 0) 0 else view.extendedPaddingTop
++      canvas.clipRect(
++        view.scrollX,
++        view.scrollY + top,
++        view.scrollX + view.width,
++        view.scrollY + view.height - view.extendedPaddingBottom,
++      )
++      canvas.translate(view.totalPaddingLeft.toFloat(), view.totalPaddingTop.toFloat())
++      chips.forEach { it.draw(canvas, view, text) }
++      canvas.restoreToCount(save)
++    }
++  }
++}
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/input/styles/LinkStyleHandler.kt b/android/src/main/java/com/swmansion/enriched/markdown/input/styles/LinkStyleHandler.kt
+index 8b90a875c766338d7ab036812ae7295c1c752368..8aa6a3fb9e59aebc8401067712c2acfdb079a34f 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/input/styles/LinkStyleHandler.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/input/styles/LinkStyleHandler.kt
+@@ -7,7 +7,9 @@ import android.text.style.UnderlineSpan
+ import com.swmansion.enriched.markdown.input.formatting.MarkdownSpan
+ import com.swmansion.enriched.markdown.input.model.FormattingRange
+ import com.swmansion.enriched.markdown.input.model.InputFormatterStyle
++import com.swmansion.enriched.markdown.input.model.InputLinkVariantStyle
+ import com.swmansion.enriched.markdown.input.model.StyleType
++import com.swmansion.enriched.markdown.input.spans.LinkChipSpan
+ 
+ private class MarkdownLinkColorSpan(
+   color: Int,
+@@ -31,7 +33,9 @@ class LinkStyleHandler : StyleHandler {
+     if (linkStyle.underline) {
+       spans.add(MarkdownLinkUnderlineSpan())
+     }
+-    if (linkStyle.backgroundColor != 0) {
++    if (linkStyle.chip != null) {
++      spans.add(LinkChipSpan(linkStyle.chip))
++    } else if (linkStyle.backgroundColor != 0) {
+       spans.add(MarkdownLinkBackgroundColorSpan(linkStyle.backgroundColor))
+     }
+     return spans
+@@ -42,6 +46,7 @@ class LinkStyleHandler : StyleHandler {
+       MarkdownLinkColorSpan::class.java,
+       MarkdownLinkUnderlineSpan::class.java,
+       MarkdownLinkBackgroundColorSpan::class.java,
++      LinkChipSpan::class.java,
+     )
+ 
+   private fun resolveLinkStyle(
+@@ -59,6 +64,7 @@ class LinkStyleHandler : StyleHandler {
+       color = variant?.color ?: style.linkColor,
+       underline = variant?.underline ?: style.linkUnderline,
+       backgroundColor = variant?.backgroundColor ?: style.linkBackgroundColor,
++      chip = variant?.takeIf { it.iconUri != null },
+     )
+   }
+ 
+@@ -66,6 +72,7 @@ class LinkStyleHandler : StyleHandler {
+     val color: Int,
+     val underline: Boolean,
+     val backgroundColor: Int,
++    val chip: InputLinkVariantStyle?,
+   )
+ }
+ 
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/input/MarkdownStyleParser.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/input/MarkdownStyleParser.kt
+index 9ff71ede7eb3ec58eb6e0547d553839e1acbb977..9c1b304d2ea087e44413b72558764a00ba51cb0f 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/input/MarkdownStyleParser.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/input/MarkdownStyleParser.kt
+@@ -64,6 +64,9 @@ object MarkdownStyleParser {
+         color = variant.getInt("color"),
+         underline = variant.getBoolean("underline"),
+         backgroundColor = variant.getInt("backgroundColor"),
++        iconUri = if (variant.hasKey("iconUri")) variant.getString("iconUri")?.takeIf { it.isNotEmpty() } else null,
++        borderColor = if (variant.hasKey("borderColor")) variant.getInt("borderColor") else 0,
++        iconTintColor = if (variant.hasKey("iconTintColor")) variant.getInt("iconTintColor") else 0,
+       )
+     }
+   }
+diff --git a/ios/generated/ReactCodegen/EnrichedMarkdownTextSpec/Props.h b/ios/generated/ReactCodegen/EnrichedMarkdownTextSpec/Props.h
+index a26b71d87048c9caacff99cc133215dca463b262..6cf457a504a751dbe0861f6560e0f64f7c383e84 100644
+--- a/ios/generated/ReactCodegen/EnrichedMarkdownTextSpec/Props.h
++++ b/ios/generated/ReactCodegen/EnrichedMarkdownTextSpec/Props.h
+@@ -3935,6 +3935,9 @@ struct EnrichedMarkdownTextInputMarkdownStyleLinkVariantsStruct {
+   SharedColor color{};
+   bool underline{false};
+   SharedColor backgroundColor{};
++  SharedColor borderColor{};
++  std::string iconUri{};
++  SharedColor iconTintColor{};
+ 
+ 
+ #ifdef RN_SERIALIZABLE_STATE
+@@ -3946,6 +3949,9 @@ struct EnrichedMarkdownTextInputMarkdownStyleLinkVariantsStruct {
+     result["color"] = ::facebook::react::toDynamic(color);
+     result["underline"] = underline;
+     result["backgroundColor"] = ::facebook::react::toDynamic(backgroundColor);
++    result["borderColor"] = ::facebook::react::toDynamic(borderColor);
++    result["iconUri"] = iconUri;
++    result["iconTintColor"] = ::facebook::react::toDynamic(iconTintColor);
+     return result;
+   }
+ #endif
+@@ -3970,6 +3976,18 @@ static inline void fromRawValue(const PropsParserContext& context, const RawValu
+   if (tmp_backgroundColor != map.end()) {
+     fromRawValue(context, tmp_backgroundColor->second, result.backgroundColor);
+   }
++  auto tmp_borderColor = map.find("borderColor");
++  if (tmp_borderColor != map.end()) {
++    fromRawValue(context, tmp_borderColor->second, result.borderColor);
++  }
++  auto tmp_iconUri = map.find("iconUri");
++  if (tmp_iconUri != map.end()) {
++    fromRawValue(context, tmp_iconUri->second, result.iconUri);
++  }
++  auto tmp_iconTintColor = map.find("iconTintColor");
++  if (tmp_iconTintColor != map.end()) {
++    fromRawValue(context, tmp_iconTintColor->second, result.iconTintColor);
++  }
+ }
+ 
+ static inline std::string toString(const EnrichedMarkdownTextInputMarkdownStyleLinkVariantsStruct &value) {
+diff --git a/ios/input/ENRMInputFormatter.mm b/ios/input/ENRMInputFormatter.mm
+index 237e123118b2b28d1c65532d97d8de57516feeda..6983c1900293fae97f030b228647b9808cd2a33c 100644
+--- a/ios/input/ENRMInputFormatter.mm
++++ b/ios/input/ENRMInputFormatter.mm
+@@ -3,6 +3,7 @@
+ #import "ENRMBoldStyleHandler.h"
+ #import "ENRMHeadingBlockHandler.h"
+ #import "ENRMInputBlockType.h"
++#import "ENRMInputLinkChipDrawer.h"
+ #import "ENRMItalicStyleHandler.h"
+ #import "ENRMLinkStyleHandler.h"
+ #import "ENRMOrderedListBlockHandler.h"
+@@ -146,6 +147,7 @@ - (void)applyFormattingRanges:(NSArray<ENRMFormattingRange *> *)ranges
+   ENRMRemoveAttributeIfPresent(textStorage, NSUnderlineStyleAttributeName, scopeRange, changed);
+   ENRMRemoveAttributeIfPresent(textStorage, NSStrikethroughStyleAttributeName, scopeRange, changed);
+   ENRMRemoveAttributeIfPresent(textStorage, NSBackgroundColorAttributeName, scopeRange, changed);
++  ENRMRemoveAttributeIfPresent(textStorage, ENRMInputLinkChipAttributeName, scopeRange, changed);
+ 
+   UIFontDescriptorSymbolicTraits *traitMap =
+       (UIFontDescriptorSymbolicTraits *)calloc(scopeLength, sizeof(UIFontDescriptorSymbolicTraits));
+diff --git a/ios/input/ENRMInputFormatterStyle.h b/ios/input/ENRMInputFormatterStyle.h
+index bc4eb686ccf4a19daad102c2c48132a3c637b5d6..44e6b5eb7e67b18458ef0cb69273878e98987e36 100644
+--- a/ios/input/ENRMInputFormatterStyle.h
++++ b/ios/input/ENRMInputFormatterStyle.h
+@@ -12,6 +12,10 @@ NS_ASSUME_NONNULL_BEGIN
+ @property (nonatomic, assign) BOOL underline;
+ @property (nonatomic, strong, nullable) RCTUIColor *backgroundColor;
+ @property (nonatomic, strong, nullable) NSRegularExpression *regex;
++/// Set on one drawn as a chip (ENRMInputLinkChipDrawer.h).
++@property (nonatomic, copy, nullable) NSString *iconUri;
++@property (nonatomic, strong, nullable) RCTUIColor *borderColor;
++@property (nonatomic, strong, nullable) RCTUIColor *iconTintColor;
+ 
+ @end
+ 
+diff --git a/ios/input/ENRMInputLayoutManager.mm b/ios/input/ENRMInputLayoutManager.mm
+index 218bff515f20411b5b64054da721f994d9d6afb7..d64220e0aa56263e68cc50fe8d86a706824ad9cd 100644
+--- a/ios/input/ENRMInputLayoutManager.mm
++++ b/ios/input/ENRMInputLayoutManager.mm
+@@ -1,4 +1,5 @@
+ #import "ENRMInputLayoutManager.h"
++#import "ENRMInputLinkChipDrawer.h"
+ #import "ENRMInputListMarkerDrawer.h"
+ 
+ @implementation ENRMInputLayoutManager
+@@ -14,6 +15,12 @@ - (instancetype)init
+ 
+ #pragma mark - NSLayoutManager Overrides
+ 
++- (void)drawBackgroundForGlyphRange:(NSRange)glyphsToShow atPoint:(CGPoint)origin
++{
++  ENRMDrawInputLinkChips(self, glyphsToShow, origin);
++  [super drawBackgroundForGlyphRange:glyphsToShow atPoint:origin];
++}
++
+ - (void)drawGlyphsForGlyphRange:(NSRange)glyphsToShow atPoint:(CGPoint)origin
+ {
+   [super drawGlyphsForGlyphRange:glyphsToShow atPoint:origin];
+diff --git a/ios/input/ENRMInputLinkChipDrawer.h b/ios/input/ENRMInputLinkChipDrawer.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f330063057ab269ecd9ad5a4085b339175a9dd1
+--- /dev/null
++++ b/ios/input/ENRMInputLinkChipDrawer.h
+@@ -0,0 +1,20 @@
++#pragma once
++
++#import "ENRMInputFormatterStyle.h"
++#import "ENRMUIKit.h"
++
++NS_ASSUME_NONNULL_BEGIN
++
++/// A link drawn as a chip. Its own object per link, so chips side by side stay apart.
++@interface ENRMInputLinkChip : NSObject
++@property (nonatomic, strong, readonly) ENRMInputLinkVariantStyle *variant;
++- (instancetype)initWithVariant:(ENRMInputLinkVariantStyle *)variant;
++@end
++
++FOUNDATION_EXPORT NSAttributedStringKey const ENRMInputLinkChipAttributeName;
++
++/// Draws each chip's rounded fill and outline behind its text, and its icon in the no-break spaces
++/// its text opens with, which leave the room for it.
++FOUNDATION_EXPORT void ENRMDrawInputLinkChips(NSLayoutManager *layoutManager, NSRange glyphRange, CGPoint origin);
++
++NS_ASSUME_NONNULL_END
+diff --git a/ios/input/ENRMInputLinkChipDrawer.mm b/ios/input/ENRMInputLinkChipDrawer.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..74915497ec796590deef444c325cbe7583d56c89
+--- /dev/null
++++ b/ios/input/ENRMInputLinkChipDrawer.mm
+@@ -0,0 +1,98 @@
++#import "ENRMInputLinkChipDrawer.h"
++#if !TARGET_OS_OSX
++#import "ENRMLinkPillIconCache.h"
++#endif
++
++NSAttributedStringKey const ENRMInputLinkChipAttributeName = @"ENRMInputLinkChip";
++
++@implementation ENRMInputLinkChip
++
++- (instancetype)initWithVariant:(ENRMInputLinkVariantStyle *)variant
++{
++  if (self = [super init]) {
++    _variant = variant;
++  }
++  return self;
++}
++
++@end
++
++#if !TARGET_OS_OSX
++
++static void ENRMDrawInputLinkChip(ENRMInputLinkChip *chip, NSRange range, NSLayoutManager *layoutManager,
++                                  CGPoint origin)
++{
++  NSTextStorage *storage = layoutManager.textStorage;
++  ENRMInputLinkVariantStyle *variant = chip.variant;
++  UIFont *font = [storage attribute:NSFontAttributeName atIndex:range.location effectiveRange:NULL];
++  if (!font) {
++    return;
++  }
++  NSRange glyphs = [layoutManager glyphRangeForCharacterRange:range actualCharacterRange:NULL];
++  NSUInteger nameStart = range.location;
++  while (nameStart < NSMaxRange(range) && [storage.string characterAtIndex:nameStart] == 0x00A0) {
++    nameStart++;
++  }
++  NSRange slot = [layoutManager glyphRangeForCharacterRange:NSMakeRange(range.location, nameStart - range.location)
++                                       actualCharacterRange:NULL];
++
++  [layoutManager
++      enumerateLineFragmentsForGlyphRange:glyphs
++                               usingBlock:^(CGRect rect, CGRect usedRect, NSTextContainer *container,
++                                            NSRange lineGlyphs, BOOL *stop) {
++                                 NSRange part = NSIntersectionRange(glyphs, lineGlyphs);
++                                 if (part.length == 0) {
++                                   return;
++                                 }
++                                 CGRect bounds = [layoutManager boundingRectForGlyphRange:part inTextContainer:container];
++                                 // A glyph's location already has its baseline offset in it.
++                                 CGFloat baseline = origin.y + rect.origin.y +
++                                                    [layoutManager locationForGlyphAtIndex:part.location].y;
++                                 CGFloat middle = baseline - font.capHeight / 2;
++                                 CGFloat height = round(font.pointSize * 1.3);
++                                 CGRect box = CGRectMake(origin.x + bounds.origin.x, round(middle - height / 2),
++                                                         bounds.size.width, height);
++                                 // Inside its edge, as the outline's half would otherwise be outside it.
++                                 UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(box, 0.5, 0.5)
++                                                                                cornerRadius:font.pointSize * 0.3];
++                                 [variant.backgroundColor setFill];
++                                 [path fill];
++                                 [variant.borderColor setStroke];
++                                 [path stroke];
++
++                                 if (part.location != glyphs.location || slot.length == 0) {
++                                   return;
++                                 }
++                                 UIImage *icon = ENRMLoadLinkPillIcon(variant.iconUri);
++                                 if (variant.iconTintColor) {
++                                   icon = [icon imageWithTintColor:variant.iconTintColor];
++                                 }
++                                 CGRect room = [layoutManager boundingRectForGlyphRange:slot inTextContainer:container];
++                                 CGFloat size = MIN(room.size.width * 0.7, font.pointSize);
++                                 [icon drawInRect:CGRectMake(origin.x + CGRectGetMidX(room) - size / 2,
++                                                             middle - size / 2, size, size)];
++                               }];
++}
++
++#endif
++
++void ENRMDrawInputLinkChips(NSLayoutManager *layoutManager, NSRange glyphRange, CGPoint origin)
++{
++#if !TARGET_OS_OSX
++  NSTextStorage *storage = layoutManager.textStorage;
++  NSRange all = NSMakeRange(0, storage.length);
++  NSRange shown = NSIntersectionRange([layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL], all);
++  NSUInteger at = shown.location;
++  while (at < NSMaxRange(shown)) {
++    NSRange range;
++    ENRMInputLinkChip *chip = [storage attribute:ENRMInputLinkChipAttributeName
++                                         atIndex:at
++                           longestEffectiveRange:&range
++                                         inRange:all];
++    if (chip) {
++      ENRMDrawInputLinkChip(chip, range, layoutManager, origin);
++    }
++    at = NSMaxRange(range);
++  }
++#endif
++}
+diff --git a/ios/input/InputStylePropsUtils.h b/ios/input/InputStylePropsUtils.h
+index 18a6ba45d20b259c9175736fa3f128747ab9d361..3deada93e9536940781d5721b0cf7ca68715372c 100644
+--- a/ios/input/InputStylePropsUtils.h
++++ b/ios/input/InputStylePropsUtils.h
+@@ -149,7 +149,9 @@ BOOL applyInputStyleProps(ENRMInputFormatterStyle *style, const InputProps &newP
+         const auto &newVariant = newProps.markdownStyle.linkVariants[i];
+         const auto &oldVariant = oldProps.markdownStyle.linkVariants[i];
+         if (newVariant.pattern != oldVariant.pattern || newVariant.color != oldVariant.color ||
+-            newVariant.underline != oldVariant.underline || newVariant.backgroundColor != oldVariant.backgroundColor) {
++            newVariant.underline != oldVariant.underline || newVariant.backgroundColor != oldVariant.backgroundColor ||
++            newVariant.borderColor != oldVariant.borderColor || newVariant.iconUri != oldVariant.iconUri ||
++            newVariant.iconTintColor != oldVariant.iconTintColor) {
+           linkVariantsChanged = YES;
+           break;
+         }
+@@ -165,6 +167,12 @@ BOOL applyInputStyleProps(ENRMInputFormatterStyle *style, const InputProps &newP
+         variant.underline = entry.underline;
+         RCTUIColor *backgroundColor = RCTUIColorFromSharedColor(entry.backgroundColor);
+         variant.backgroundColor = CGColorGetAlpha(backgroundColor.CGColor) > 0 ? backgroundColor : nil;
++        if (!entry.iconUri.empty()) {
++          variant.iconUri = [[NSString alloc] initWithUTF8String:entry.iconUri.c_str()];
++          variant.borderColor = RCTUIColorFromSharedColor(entry.borderColor);
++          RCTUIColor *tint = RCTUIColorFromSharedColor(entry.iconTintColor);
++          variant.iconTintColor = CGColorGetAlpha(tint.CGColor) > 0 ? tint : nil;
++        }
+         variant.regex = [NSRegularExpression regularExpressionWithPattern:variant.pattern options:0 error:nil];
+         if (variant.regex != nil) {
+           [variants addObject:variant];
+diff --git a/ios/input/styles/ENRMLinkStyleHandler.mm b/ios/input/styles/ENRMLinkStyleHandler.mm
+index f0f678af51a9d9878b4ce3946a8e9c455c8d1967..7d5ae3b38f41d75d0983496c45bcdb0c3a5e61d0 100644
+--- a/ios/input/styles/ENRMLinkStyleHandler.mm
++++ b/ios/input/styles/ENRMLinkStyleHandler.mm
+@@ -1,4 +1,5 @@
+ #import "ENRMLinkStyleHandler.h"
++#import "ENRMInputLinkChipDrawer.h"
+ 
+ static ENRMInputLinkVariantStyle *ENRMResolveInputLinkVariant(ENRMInputFormatterStyle *style, NSString *url)
+ {
+@@ -44,7 +45,11 @@ - (void)applyNonFontAttributesToTextStorage:(NSTextStorage *)storage
+   if (linkUnderline) {
+     [storage addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:range];
+   }
+-  if (backgroundColor != nil) {
++  if (variant.iconUri != nil) {
++    [storage addAttribute:ENRMInputLinkChipAttributeName
++                    value:[[ENRMInputLinkChip alloc] initWithVariant:variant]
++                    range:range];
++  } else if (backgroundColor != nil) {
+     [storage addAttribute:NSBackgroundColorAttributeName value:backgroundColor range:range];
+   }
+ }
+diff --git a/lib/module/EnrichedMarkdownTextInputNativeComponent.ts b/lib/module/EnrichedMarkdownTextInputNativeComponent.ts
+index 59035f70310060029376ddd079aab5f3d6845d0d..5befb58798f3b6562b4505baa4470e4e246de659 100644
+--- a/lib/module/EnrichedMarkdownTextInputNativeComponent.ts
++++ b/lib/module/EnrichedMarkdownTextInputNativeComponent.ts
+@@ -32,6 +32,9 @@ interface MarkdownTextInputStyleInternal {
+       color: ColorValue;
+       underline: boolean;
+       backgroundColor: ColorValue;
++      borderColor: ColorValue;
++      iconUri: string;
++      iconTintColor: ColorValue;
+     }>
+   >;
+   spoiler: {
+diff --git a/lib/module/normalizeMarkdownTextInputStyle.js b/lib/module/normalizeMarkdownTextInputStyle.js
+index 75f2cb3a07fabcca5fd7db85a212e2917afc77d6..f297218927e8a80aa2ea5bcd085e76da9cba7448 100644
+--- a/lib/module/normalizeMarkdownTextInputStyle.js
++++ b/lib/module/normalizeMarkdownTextInputStyle.js
+@@ -79,7 +79,10 @@ export const normalizeMarkdownTextInputStyle = style => {
+       pattern,
+       color: normalizeColor(override.color) ?? linkBase.color,
+       underline: override.underline ?? linkBase.underline,
+-      backgroundColor: normalizeColor(override.backgroundColor) ?? defaultInternal.link.backgroundColor
++      backgroundColor: normalizeColor(override.backgroundColor) ?? defaultInternal.link.backgroundColor,
++      borderColor: normalizeColor(override.pill?.borderColor) ?? processColor('transparent'),
++      iconUri: override.pill?.iconUri ?? '',
++      iconTintColor: normalizeColor(override.pill?.iconTintColor) ?? processColor('transparent')
+     })),
+     spoiler: {
+       color: normalizeColor(style.spoiler?.color) ?? defaultInternal.spoiler.color,
+diff --git a/lib/typescript/src/types/MarkdownTextInputStyle.d.ts b/lib/typescript/src/types/MarkdownTextInputStyle.d.ts
+index 28fde8d24ccc13e04ca29fa6e7465ded5f2e5ec7..cfafe1583e793ea15442bbafcb221d25c9f864b9 100644
+--- a/lib/typescript/src/types/MarkdownTextInputStyle.d.ts
++++ b/lib/typescript/src/types/MarkdownTextInputStyle.d.ts
+@@ -2,6 +2,12 @@ export interface LinkStyle {
+     color?: string;
+     underline?: boolean;
+     backgroundColor?: string;
++    /** Draws the link as a rounded chip, its icon in the no-break spaces its text opens with. */
++    pill?: {
++        borderColor?: string;
++        iconUri?: string;
++        iconTintColor?: string;
++    };
+ }
+ export interface HeadingStyle {
+     fontSize?: number;

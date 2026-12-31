@@ -87,3 +87,9 @@ export function rankThreads(
     .map((m) => m.t.id);
   return [...new Set([...matched, ...found])];
 }
+
+/** `/name`, `@path`, and pull request URL tokens in sent text: a slash command or skill (no further
+ * `/`), a path ending in an extension, so `/usr/bin`, `@someone`, and `@types/node` stay text, or
+ * a pull request's GitHub URL. Any may end a sentence or clause. */
+export const sentTokens =
+  /(?<=^|\s)(\/[\w:-]+|@[\w./-]*\.\w+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)(?=$|\s|[,;:!?)]|\.(?:\s|$))/g;

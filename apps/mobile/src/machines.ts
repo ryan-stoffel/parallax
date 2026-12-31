@@ -19,7 +19,7 @@ import { loadSaved, pairedSocket } from "./host";
 import { ordered, RECHECK_MS } from "./routes";
 import { pairedId, upgraded, type Machine, type Setup } from "./setup";
 
-export { accountId, pairedId, withListed, type Machine, type Setup } from "./setup";
+export { accountId, deviceKind, pairedId, withListed, type Machine, type Setup } from "./setup";
 
 const setupFile = new File(privateFile("machines.json"));
 
@@ -253,15 +253,4 @@ export class Fleet {
     }
     for (const id of this.links.keys()) void this.recheck(id);
   }
-}
-
-/**
- * A computer's icon, from its name as the desktop's DeviceIcon derives one when none is set
- * (0056): a mini PC, a PC, a server, or else a laptop.
- */
-export function deviceKind(name: string): "laptop" | "desktop" | "mini" | "server" {
-  const n = name.toLowerCase();
-  if (n.includes("mini")) return "mini";
-  if (/desktop|pc|tower/.test(n)) return "desktop";
-  return n.includes("server") ? "server" : "laptop";
 }

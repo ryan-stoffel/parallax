@@ -20,7 +20,7 @@ import { isRemoteControl } from "../../desktop/src/renderer/remoteControl";
 import type { ThreadsState } from "../../desktop/src/renderer/threads";
 import { useFleet, type Computer } from "./fleet";
 import { ProviderLogo } from "./logos";
-import { linkOf, literal, mentionsIn, type Mention, type Takes } from "./mentions";
+import { draftLink, mentionsIn, tokenMention, type Mention, type Takes } from "./mentions";
 import { ago } from "./nav";
 import { mentionCatalog, type Offer } from "./offers";
 import { RepoIcon, useSharedIcons } from "./RepoIcon";
@@ -198,7 +198,7 @@ export function useMentions({
           count("computer") >= maxMentions
             ? t("A message names at most {{max}} computers.", { max: maxMentions })
             : undefined,
-        markdown: linkOf({ at: "computer", computer: relayId, name: machine.name }),
+        markdown: draftLink({ at: "computer", computer: relayId, name: machine.name }),
       };
     });
 
@@ -213,7 +213,7 @@ export function useMentions({
       where: account ? { name: account } : undefined,
       over:
         others.length >= maxMentions ? t("A message names at most {{max}} models.", { max: maxMentions }) : undefined,
-      markdown: linkOf({ at: "model", ...nameModel(catalog, m, others) }),
+      markdown: draftLink({ at: "model", ...nameModel(catalog, m, others) }),
     };
   });
 
@@ -235,7 +235,7 @@ export function useMentions({
       where,
       age: thread && ago(lastPrompt(thread)),
       over,
-      markdown: linkOf(as(label)),
+      markdown: draftLink(as(label)),
     };
   };
   const threads =
@@ -282,7 +282,7 @@ export function useMentions({
       icon: <Icon icon={FileText} size={17} color={gray} />,
       label: path.slice(slash + 1),
       note: slash > 0 ? path.slice(0, slash) : undefined,
-      markdown: literal(`@${path}`),
+      markdown: draftLink(tokenMention(`@${path}`)),
     };
   });
 

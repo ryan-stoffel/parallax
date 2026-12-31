@@ -1,9 +1,9 @@
-// What a message on the phone names with `@`: threads, other computers and their threads (0101),
-// and models (0110). The message box edits Markdown, so each is a link in the draft whose URL holds
-// what it names, drawn as a chip. Sent, it's `@"Name"` in the text with its id beside it, as the
-// desktop sends it. Pure, for the test.
+// What a message on the phone names: threads, other computers and their threads (0101), models
+// (0110), files, and skills. The message box edits Markdown, so each is a link in the draft whose
+// URL holds what it names, drawn as a chip. Sent, a file or a skill is its text, and the others are
+// `@"Name"` in the text with its id beside it, as the desktop sends them. Pure, for the test.
 import type { ModelRef, RemoteThreadRef } from "../../desktop/src/protocol/generated/protocol";
-import { maxMentions } from "../../desktop/src/renderer/mentionMenu";
+import { maxMentions, sentTokens } from "../../desktop/src/renderer/mentionMenu";
 import {
   refKey,
   refsOf,
@@ -11,12 +11,15 @@ import {
   type Catalog,
   type NamedModel,
 } from "../../desktop/src/renderer/modelMentions";
+import { deviceKind } from "./setup";
 
 export type Mention =
   | { at: "thread"; runId: string; name: string }
   | { at: "computer"; computer: string; name: string }
   | { at: "remote"; computer: string; runId: string; name: string }
-  | ({ at: "model" } & NamedModel);
+  | ({ at: "model" } & NamedModel)
+  /** A file, `@path`, or a skill, `/name` or Codex's `$name`: `token` is what's sent. */
+  | { at: "token"; token: string; name: string };
 
 /** What a message names beside its text, as plxd takes it. */
 export interface Named {
@@ -28,23 +31,65 @@ export interface Named {
 
 const scheme = "plx-mention:";
 
-/** Matches a mention's link, for the look Markdown gives it. */
-export const mentionUrl = `^${scheme}`;
+/** The kinds of provider with a mark of their own, as logos.tsx has them. */
+const marks = ["claude", "codex", "cursor", "opencode", "pi", "grokBuild"] as const;
 
-const links = new RegExp(`\\[[^\\]]*\\]\\((${scheme}[^)\\s]+)\\)`, "g");
+/** Each icon a chip can have, by its name in assets/chips. */
+export type ChipIcon =
+  | (typeof marks)[number]
+  | "agent" | "thread" | "file" | "skill"
+  | ReturnType<typeof deviceKind>;
+
+/** Matches the link of a mention with `icon`, for its chip's look (ui.tsx). */
+export const chipUrl = (icon: ChipIcon) => `^${scheme}${icon}:`;
+
+function iconOf(mention: Mention): ChipIcon {
+  switch (mention.at) {
+    case "thread":
+    case "remote":
+      return "thread";
+    case "computer":
+      return deviceKind(mention.name);
+    case "model":
+      return marks.find((kind) => kind === mention.kind) ?? "agent";
+    case "token":
+      return mention.token[0] === "@" ? "file" : "skill";
+  }
+}
+
+/** A file's or a skill's text as a mention: a file by its name, and a skill without its `/`. */
+export const tokenMention = (token: string): Mention => ({
+  at: "token",
+  token,
+  name: token.slice(token[0] === "@" ? token.lastIndexOf("/") + 1 || 1 : 1),
+});
+
+// The message box writes the space a chip's label starts and ends with outside the link.
+const links = new RegExp(`\\u00a0*\\[[^\\]]*\\]\\((${scheme}[^)\\s]+)\\)\\u00a0*`, "g");
 
 /** `text` as Markdown that reads as just that. */
-export const literal = (text: string) => text.replace(/[\\`*_{}[\]<>~|!&#$]/g, "\\$&");
+const literal = (text: string) => text.replace(/[\\`*_{}[\]<>~|!&#$]/g, "\\$&");
 
 /** The longest a chip's label gets: an untitled thread's name is its whole prompt. */
-const maxLabel = 40;
+const maxLabel = 32;
+
+// The room at a chip's start that the message box draws its icon in, and the room at its end: it
+// has no padding of its own for a link. Its spaces don't break, so the chip stays on one line.
+const nbsp = "\u00a0";
+const iconRoom = nbsp.repeat(6);
+
+/** `mention` as a link in the draft, with room for the chip the message box draws around it. */
+export const draftLink = (mention: Mention) => link(mention, (label) => `${iconRoom}${label.replace(/ /g, nbsp)}${nbsp}`);
+
+/** `mention` as a link in a sent message. */
+export const sentLink = (mention: Mention) => link(mention, (label) => label);
 
 /**
- * `mention` as a link in the draft. The label loses what can't be in one: the message box writes
- * brackets unescaped, an `@` would open the menu again, and a web address would be a link of its
- * own. The URL keeps the whole name.
+ * `mention` as a link. The label loses what can't be in one: the message box writes brackets
+ * unescaped, an `@` would open the menu again, and a web address would be a link of its own. The
+ * URL keeps the whole name.
  */
-export function linkOf(mention: Mention): string {
+function link(mention: Mention, shown: (label: string) => string): string {
   const plain = mention.name
     .replace(/\[/g, "(")
     .replace(/\]/g, ")")
@@ -57,13 +102,13 @@ export function linkOf(mention: Mention): string {
     /[!'()*_~]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return `[${literal(label || "…")}](${scheme}${held})`;
+  return `[${shown(literal(label || "…"))}](${scheme}${iconOf(mention)}:${held})`;
 }
 
 /** What a mention's link names, or undefined for one that was typed or cut short. */
 function mentionOf(url: string): Mention | undefined {
   try {
-    const held = JSON.parse(decodeURIComponent(url.slice(scheme.length))) as Mention;
+    const held = JSON.parse(decodeURIComponent(url.slice(url.indexOf(":", scheme.length) + 1))) as Mention;
     return typeof held?.name === "string" ? held : undefined;
   } catch {
     return undefined;
@@ -88,7 +133,7 @@ export function mentionsIn(draft: string): Mention[] {
 }
 
 /** `draft` with its links written again, for the message box, which doesn't escape the ones it writes. */
-export const relinked = (draft: string) => replaced(draft, linkOf);
+export const relinked = (draft: string) => replaced(draft, draftLink);
 
 /** What the computer a message goes to can take. */
 export interface Takes {
@@ -119,6 +164,7 @@ export function outgoing(draft: string, takes: Takes): { text: string } & Named 
       remote.set(`${m.computer}/${m.runId}`, { computer: m.computer, runId: m.runId, title: m.name });
   }
   const text = replaced(draft, (m) => {
+    if (m.at === "token") return m.token;
     const name =
       m.at === "thread" ? takes.title(m.runId) : m.at === "model" ? models.get(refKey(m))?.name : undefined;
     return `@"${name ?? m.name}"`;
@@ -139,20 +185,37 @@ function take<T>(list: T[], is: (item: T) => boolean): T | undefined {
   return at < 0 ? undefined : list.splice(at, 1)[0];
 }
 
+/** What a sent message's chips are called and drawn as, on the computer its thread is on. */
+export interface Names {
+  /** Another computer's name, by its relay id. */
+  computer: (id: string) => string | undefined;
+  /** A thread's title there. */
+  title: (runId: string) => string | undefined;
+  /** A provider instance's kind, such as `claude`. */
+  kind: (instance: string) => string;
+  /** Whether `/name` or `@path` is one of the thread's skills or files. */
+  known: (token: string) => boolean;
+}
+
+/** `text` with its `known` files and skills as links, other than in code. */
+const tokensLinked = (text: string, known: (token: string) => boolean) =>
+  text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) =>
+      i % 2 ? part : part.replace(sentTokens, (token) => (known(token) ? sentLink(tokenMention(token)) : token)),
+    )
+    .join("");
+
 /**
  * A sent message's text with what it names as links again, to show as chips and to edit, by the
  * rules of the desktop's `SentText`: each `@"Name"` takes the next of that name, one left over the
- * next thread here, renamed since, and what none took leads the text. `computer` names one by its
- * relay id, and `title` a thread here.
+ * next thread here, renamed since, and what none took leads the text. Its files and skills are
+ * chips too.
  */
-export function linked(
-  text: string,
-  named: Named,
-  computer: (id: string) => string | undefined,
-  title: (runId: string) => string | undefined,
-): string {
+export function linked(text: string, named: Named, { computer, title, kind, known }: Names): string {
   const { threads = [], computers = [], remoteThreads = [], models = [] } = named;
-  if (!threads.length && !computers.length && !remoteThreads.length && !models.length) return text;
+  if (!threads.length && !computers.length && !remoteThreads.length && !models.length)
+    return tokensLinked(text, known);
   const here: Mention[] = threads.map((runId) => ({ at: "thread", runId, name: title(runId) ?? "" }));
   const others: Mention[] = [
     ...computers.flatMap((id): Mention[] => {
@@ -163,7 +226,7 @@ export function linked(
       (r): Mention => ({ at: "remote", computer: r.computer, runId: r.runId, name: r.title }),
     ),
   ];
-  const asked = models.map((m): Mention => ({ at: "model", ...m, kind: "" }));
+  const asked = models.map((m): Mention => ({ at: "model", ...m, kind: kind(m.backend) }));
   const drawn = new Set<Mention>();
   // Their own names first, longest first, since one may hold a `"`.
   const names = [...others, ...here, ...asked]
@@ -184,7 +247,7 @@ export function linked(
   }
   const left = [...others, ...here, ...asked.filter((m) => !drawn.has(m))].filter((m) => m.name);
   return [
-    ...left.map((m) => `${linkOf(m)} `),
-    ...pieces.map((piece, i) => (chips[i] ? linkOf(chips[i]) : piece)),
+    ...left.map((m) => `${sentLink(m)} `),
+    ...pieces.map((piece, i) => (chips[i] ? sentLink(chips[i]) : tokensLinked(piece, known))),
   ].join("");
 }

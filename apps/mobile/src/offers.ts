@@ -6,6 +6,7 @@ import type { AgentPermission, ProvidersListResult } from "../../desktop/src/pro
 import { instanceModels, models as builtIn, type Model } from "../../desktop/src/renderer/catalog";
 import { canRun, type Catalog } from "../../desktop/src/renderer/modelMentions";
 import { accountLabel } from "../../desktop/src/renderer/providerKinds";
+import { memory } from "../../desktop/src/renderer/stored";
 import type { Computer } from "./fleet";
 
 /**
@@ -55,6 +56,9 @@ export function mentionCatalog(hostId: string, shown: Offer[]): Catalog {
 
 export const allAccess: AgentPermission[] = ["manual", "edit", "auto", "plan", "bypass"];
 
+/** Each provider instance's kind, by `computer/instance`, as last listed, for a model's mark. */
+export const instanceKinds = memory<Readonly<Record<string, string>>>({});
+
 /** The provider instances on `computer` (`providers/list`), or on an older plxd, the built-in three. */
 export function useOffers(computer: Computer | undefined): Offer[] {
   const [listed, setListed] = useState<{ id: string; providers: ProvidersListResult["providers"] }>();
@@ -64,7 +68,13 @@ export function useOffers(computer: Computer | undefined): Offer[] {
     if (!id || !providers) return;
     let live = true;
     void window.parallax.request(id, "providers/list", { refresh: false }).then((answer) => {
-      if (live && !("error" in answer)) setListed({ id, providers: answer.result.providers });
+      if ("error" in answer) return;
+      const { providers } = answer.result;
+      instanceKinds.set({
+        ...instanceKinds.get(),
+        ...Object.fromEntries(providers.map((p) => [`${id}/${p.instance.id}`, p.instance.kind])),
+      });
+      if (live) setListed({ id, providers });
     });
     return () => {
       live = false;

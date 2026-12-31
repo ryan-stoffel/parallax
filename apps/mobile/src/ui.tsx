@@ -74,7 +74,7 @@ import type { Kind } from "../../desktop/src/renderer/steps";
 import { openLightbox } from "./Lightbox";
 import { deviceKind } from "./machines";
 import { linkedPath } from "./markdown";
-import { mentionUrl } from "./mentions";
+import { chipUrl, type ChipIcon } from "./mentions";
 import { dark, font, light, type Colors } from "./theme";
 
 export const useColors = (): Colors => (useColorScheme() === "dark" ? dark : light);
@@ -670,6 +670,53 @@ const linkIcons = {
   web: linkIcon(require("../assets/links/globe.png")),
 };
 
+const chipIcon: Record<ChipIcon, string> = {
+  claude: linkIcon(require("../assets/chips/claude.png")),
+  codex: linkIcon(require("../assets/chips/codex.png")),
+  cursor: linkIcon(require("../assets/chips/cursor.png")),
+  opencode: linkIcon(require("../assets/chips/opencode.png")),
+  pi: linkIcon(require("../assets/chips/pi.png")),
+  grokBuild: linkIcon(require("../assets/chips/grokBuild.png")),
+  agent: linkIcon(require("../assets/chips/agent.png")),
+  thread: linkIcon(require("../assets/chips/thread.png")),
+  file: linkIcon(require("../assets/chips/file.png")),
+  skill: linkIcon(require("../assets/chips/skill.png")),
+  laptop: linkIcon(require("../assets/chips/laptop.png")),
+  desktop: linkIcon(require("../assets/chips/desktop.png")),
+  mini: linkIcon(require("../assets/chips/mini.png")),
+  server: linkIcon(require("../assets/chips/server.png")),
+};
+
+/**
+ * What a message names, as the desktop's `Chip` draws it: a skill in violet, a file in the accent,
+ * and the rest faintly filled and outlined, a model's mark in its brand's color or the text's. For
+ * the message box and sent messages alike.
+ */
+export function chipLooks(c: Colors) {
+  const tint = (color: string, alpha: string) => `${color}${alpha}`;
+  const look = (icon: ChipIcon) => {
+    const skill = icon === "skill";
+    const file = icon === "file";
+    const brand = icon === "claude" || icon === "pi";
+    const model = icon === "codex" || icon === "cursor" || icon === "opencode" || icon === "grokBuild" || icon === "agent";
+    return {
+      color: skill ? c.projectViolet : c.foreground,
+      underline: false,
+      backgroundColor: skill ? tint(c.projectViolet, "1f") : file ? tint(c.accent, "1a") : tint(c.foreground, "0f"),
+      pill: {
+        borderColor: skill || file ? "transparent" : tint(c.foreground, "1a"),
+        borderWidth: 1,
+        borderRadius: 5,
+        paddingHorizontal: 4,
+        paddingVertical: 0,
+        iconUri: chipIcon[icon],
+        iconTintColor: brand ? undefined : skill ? c.projectViolet : model ? c.foreground : c.mutedForeground,
+      },
+    };
+  };
+  return Object.fromEntries((Object.keys(chipIcon) as ChipIcon[]).map((icon) => [chipUrl(icon), look(icon)]));
+}
+
 /**
  * Markdown's look on the phone, as the desktop's transcript and T3 Code's mobile app draw it: the
  * system's font at 15, headings in weight, code in JetBrains Mono on the code fill, tables and code
@@ -707,13 +754,8 @@ function markdownStyle(c: Colors, isDark: boolean): MarkdownStyle {
       "^https?://([^/?#]*\\.)?github\\.com([/?#:]|$)": site(linkIcons.github),
       "^https?://([^/?#]*\\.)?linear\\.app([/?#:]|$)": site(linkIcons.linear),
       "^https?://": site(linkIcons.web),
-      // What a sent message names with `@`.
-      [mentionUrl]: {
-        color: c.accent,
-        underline: false,
-        pill: { borderRadius: 5, borderWidth: 0, paddingHorizontal: 5, paddingVertical: 1 },
-        backgroundColor: c.surface,
-      },
+      // What a sent message names.
+      ...chipLooks(c),
       // A file in the thread's folder: a relative or absolute path, or a `file:` URL.
       "^(file:|[a-zA-Z]:[\\\\/]|(?![a-zA-Z][a-zA-Z0-9+.-]*:))": {
         color: c.accent,
