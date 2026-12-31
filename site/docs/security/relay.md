@@ -1,7 +1,7 @@
 ---
 title: What the relay sees
 description: What Parallax Relay stores, what it can and can't see, and what notifications give away.
-sources: [site/public/privacy.html, relay/src/host.ts, relay/src/user.ts, relay/src/push.ts, relay/src/stream.ts, daemon/src/relay.rs, daemon/src/relay/seal.rs]
+sources: [site/public/privacy.html, relay/src/host.ts, relay/src/user.ts, relay/src/turn.ts, relay/src/push.ts, relay/src/stream.ts, daemon/src/relay.rs, daemon/src/relay/seal.rs]
 ---
 
 Parallax Relay is the server at `relay.parallax.codes` that carries connections between your devices when they aren't on the same network. It runs on Cloudflare. [Parallax Connect](/docs/computers/connect) is the feature that uses it.
@@ -21,7 +21,7 @@ The relay carries your threads encrypted from your device to your computer. It c
 
 | For | What | How long |
 | --- | --- | --- |
-| Your account | Its id, the ids of up to 10 computers, and the ids of up to 100 you removed | Until you delete the account. A removed computer's id goes sooner if you set it up again or remove 100 more after it |
+| Your account | Its id, the ids of up to 10 computers, the ids of up to 100 you removed, and how often your computers got the route for when [there's no direct path](#direct-connections-between-computers) on the last day they did | Until you delete the account. A removed computer's id goes sooner if you set it up again or remove 100 more after it |
 | Each phone | The push token Apple or Google gave the app, up to 20 | Until it stops working, newer ones replace it, or you delete the account |
 | Each computer | Its id, public key, name, account, when it last connected, and the bytes it sent on the last day it sent any | Until you remove it or delete the account |
 | Open connections | Random ids | Until each closes |
@@ -48,7 +48,11 @@ The connection is encrypted in the same way, but the page's code comes from `app
 
 ## Direct connections between computers
 
-Two of your computers that are connected through the relay also try to [connect directly](/docs/computers/routes#direct-connections-over-the-internet). For that, each asks Cloudflare's address service, `stun.cloudflare.com`, for its own public IP address, and they tell each other their addresses inside the encrypted connection. Cloudflare sees that a computer at that address asked. The relay doesn't see the addresses they exchange. You can [turn this off](/docs/computers/routes#turn-direct-connections-off).
+Two of your computers that are connected through the relay also try to [connect directly](/docs/computers/routes#direct-connections-over-the-internet). For that, each asks Cloudflare's server `turn.cloudflare.com` for its own public IP address, and they tell each other their addresses inside the encrypted connection. Cloudflare sees that a computer at that address asked. The relay doesn't see the addresses they exchange.
+
+For a few accounts so far, two computers with [no direct path](/docs/computers/routes#when-theres-no-direct-path) send their data through that same Cloudflare server. Cloudflare then sees both computers' public addresses, when data passes and how much. It can't read or change the data, which is encrypted between the two computers. To allow the route, the relay asks Cloudflare for a password that works for an hour. It sends Cloudflare a random-looking id for your account, not your name or email address, and counts how many passwords your account got that day.
+
+You can [turn both off](/docs/computers/routes#turn-direct-connections-off).
 
 ## Use Parallax without the relay
 

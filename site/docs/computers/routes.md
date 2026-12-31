@@ -62,7 +62,15 @@ A direct connection is tried only when all of these hold:
 - Neither end reaches the relay through a proxy.
 - Neither end has turned direct connections off.
 
-To set it up, each computer asks `stun.cloudflare.com` for its own public address. The two then tell each other their addresses inside the encrypted connection. Some networks and routers block this, and then the relay is used.
+To set it up, each computer asks `turn.cloudflare.com` for its own public address. The two then tell each other their addresses inside the encrypted connection. Some networks and routers block this, and then the relay is used.
+
+### When there's no direct path
+
+This is on for a few accounts so far. When their computers can't connect directly, the data goes through Cloudflare's servers in a faster way than through the relay. The app shows **Fast route through Parallax Connect**. The same rules as above apply, and both computers need a Parallax version that has it.
+
+The data stays encrypted between the two computers. [What the relay sees](/docs/security/relay#direct-connections-between-computers) says what Cloudflare can see.
+
+You have nothing to set up. If this route stops working, the connection goes back to the relay by itself. A request sent at that moment can take about 5 seconds longer.
 
 ### Turn direct connections off
 
@@ -76,4 +84,4 @@ touch ~/.parallax/disable-direct
 New-Item "$env:USERPROFILE\.parallax\disable-direct"
 ```
 
-Either computer can refuse, so one file is enough for any connection to that computer. Delete the file and reconnect to allow them again. Your network, Tailscale and relay routes aren't affected.
+This also turns off the route for when there's no direct path. Either computer can refuse, so one file is enough for any connection to that computer. Delete the file and reconnect to allow them again. Your network, Tailscale and relay routes aren't affected.

@@ -32,7 +32,8 @@ Allow these for Parallax Connect. They use HTTPS and WebSockets on port 443.
 
 | Address | Used by | For |
 | --- | --- | --- |
-| `stun.cloudflare.com`, UDP port 3478 | `plxd` | Finding a computer's public address for a direct connection |
+| `turn.cloudflare.com`, UDP port 3478, or 443 if that one doesn't answer | `plxd` | Finding a computer's public address for a [direct connection](/docs/computers/routes#direct-connections-over-the-internet), and carrying the data of a few accounts when [there's no direct path](/docs/computers/routes#when-theres-no-direct-path) |
+| Cloudflare's relay addresses, any UDP port | `plxd` on the computer that connects | The same route when there's no direct path |
 | `github.com`, `api.github.com`, and the address GitHub sends downloads from | The apps, `plxd`, `plx`, the install scripts | Releases, updates, the `gh` tool, and your repositories, pull requests, and issues |
 | `raw.githubusercontent.com` | Your terminal | The install scripts |
 | `registry.npmjs.org` | `npx`, `npm`, `plxd` | `plx-cli`, agents and their updates, the packages that run Claude Code and Cursor, and the tool that counts your usage |
