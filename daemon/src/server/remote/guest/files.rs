@@ -137,7 +137,7 @@ pub(super) fn check(files: &[(String, Vec<u8>)]) -> Result<(), String> {
 }
 
 /// The flags of England, Scotland, and Wales: a black flag, and their letters as tags.
-const FLAGS: [&str; 3] = [
+pub(super) const FLAGS: [&str; 3] = [
     "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
     "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
     "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",

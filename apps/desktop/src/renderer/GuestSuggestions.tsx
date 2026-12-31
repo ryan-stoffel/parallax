@@ -1,6 +1,6 @@
 import { t } from "i18next";
-import { ArrowUp, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { ArrowUp, ChevronDown, X } from "lucide-react";
+import { Children, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import type { GuestLink, GuestSuggestion } from "../protocol/generated/protocol";
 import { guestFiles } from "./guestFiles";
@@ -15,8 +15,9 @@ const action =
 /**
  * The messages a thread's guest suggested (0108), as a tab over the composer like the queue's.
  * Each waits in plxd until the owner sends it, as their own turn with the thread's permissions, or
- * dismisses it. So each is shown whole, its files too, to be read before it's sent. `compact` shows
- * only how many wait, opening the list above itself, for a place beside other tabs.
+ * dismisses it. So each is shown whole, its files too, with Send at its end, to be read before it's
+ * sent. `compact` shows only how many wait, opening the list above itself, for a place beside other
+ * tabs.
  */
 export function GuestSuggestions({
   hostId,
@@ -58,9 +59,7 @@ export function GuestSuggestions({
           {suggestions.length}
         </span>
       </div>
-      <ol
-        className={`${suggestions.some((s) => s.files) ? "max-h-72" : "max-h-48"} overflow-y-auto`}
-      >
+      <Scroller className={suggestions.some((s) => s.files) ? "max-h-72" : "max-h-48"}>
         {suggestions.map((s) => (
           <Suggestion
             key={s.id}
@@ -72,7 +71,7 @@ export function GuestSuggestions({
             onDismiss={() => void answer("guest/dismiss", s)}
           />
         ))}
-      </ol>
+      </Scroller>
     </section>
   );
   if (!compact) return list;
@@ -100,7 +99,53 @@ export function GuestSuggestions({
   );
 }
 
-/** One message: its text and its files, with Send, once its files show, and Dismiss. */
+/**
+ * The messages, as tall as `className` lets them be. While there's more below, a row under them says
+ * so, and a click on it scrolls on. Once one is answered they show from the top again, so the next
+ * is read from its start.
+ */
+function Scroller({ className, children }: { className: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const count = Children.count(children);
+  const last = useRef(count);
+  useEffect(() => {
+    if (count < last.current) box.current!.scrollTop = 0;
+    last.current = count;
+  }, [count]);
+  useEffect(() => {
+    const seen = new IntersectionObserver((entries) => setMore(!entries.at(-1)!.isIntersecting), {
+      root: box.current,
+    });
+    seen.observe(end.current!);
+    return () => seen.disconnect();
+  }, []);
+  const scrollOn = () => {
+    const { current } = box;
+    current?.scrollBy({ top: current.clientHeight * 0.9, behavior: "smooth" });
+  };
+  return (
+    <>
+      <div ref={box} className={`${className} overflow-y-auto`}>
+        <ol>{children}</ol>
+        <div ref={end} className="h-px" />
+      </div>
+      {more && (
+        <button
+          type="button"
+          onClick={scrollOn}
+          className="flex w-full items-center justify-center gap-1 border-t border-border py-1.5 text-meta text-muted-foreground hover:bg-hover hover:text-foreground"
+        >
+          {t("Show more")}
+          <ChevronDown aria-hidden className="size-3" />
+        </button>
+      )}
+    </>
+  );
+}
+
+/** One message: its text and its files, then Send, once its files show, and Dismiss. */
 function Suggestion({
   hostId,
   link,
@@ -120,9 +165,14 @@ function Suggestion({
   const unseen = !!suggestion.files && !files;
   const send = unseen ? t("Send, once its files load") : t("Send");
   return (
-    <li className="flex items-start gap-1 border-t border-border px-2.5 py-1.5">
+    <li className="flex items-end gap-1 border-t border-border px-2.5 py-1.5">
       <div className="min-w-0 flex-1 py-0.5 pl-1.5">
-        {suggestion.text && <p className="break-words whitespace-pre-wrap">{suggestion.text}</p>}
+        {suggestion.text && (
+          // Each line reads in its own direction, so right-to-left text keeps its order.
+          <p className="break-words whitespace-pre-wrap [unicode-bidi:plaintext]">
+            {suggestion.text}
+          </p>
+        )}
         {suggestion.files && (
           <GuestFileCards names={suggestion.files.map((f) => f.name)} files={files} />
         )}
