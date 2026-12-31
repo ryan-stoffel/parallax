@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.LMC6PMFO.js"></script>
+    <script type="module" src="/assets/docs.YWQXLAZP.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -106,7 +106,7 @@
           <nav class="contents" aria-label="On this page">
             <p aria-hidden="true">On this page</p>
             <details><summary>On this page</summary>
-              <ul><li><a href="#kinds-of-route">Kinds of route</a></li><li><a href="#the-order-parallax-tries-them">The order Parallax tries them</a></li><li><a href="#change-the-order">Change the order</a></li><li><a href="#add-a-route">Add a route</a></li><li><a href="#remove-a-route">Remove a route</a></li><li><a href="#direct-connections-over-the-internet">Direct connections over the internet</a></li><li class="in"><a href="#turn-direct-connections-off">Turn direct connections off</a></li></ul>
+              <ul><li><a href="#kinds-of-route">Kinds of route</a></li><li><a href="#the-order-parallax-tries-them">The order Parallax tries them</a></li><li><a href="#change-the-order">Change the order</a></li><li><a href="#add-a-route">Add a route</a></li><li><a href="#remove-a-route">Remove a route</a></li><li><a href="#direct-connections-over-the-internet">Direct connections over the internet</a></li><li class="in"><a href="#when-theres-no-direct-path">When there's no direct path</a></li><li class="in"><a href="#turn-direct-connections-off">Turn direct connections off</a></li></ul>
             </details>
           </nav>
           <div class="text prose">
@@ -133,11 +133,15 @@
 <p>A direct connection is tried only when all of these hold:</p>
 <ul><li>Both ends are computers. Phones, web browsers and guests never use one.</li><li>The device is approved for full access, and it trusts the other computer. A computer added with <strong>Allow</strong> alone, without typing its setup code, <a href="/docs/computers/connect#compare-a-code-or-type-one">doesn't qualify</a>.</li><li>You haven't set your own route order.</li><li>Neither end reaches the relay through a proxy.</li><li>Neither end has turned direct connections off.</li></ul>
 <p>To set it up, each computer asks <code>stun.cloudflare.com</code> for its own public address. The two then tell each other their addresses inside the encrypted connection. Some networks and routers block this, and then the relay is used.</p>
+<h3 id="when-theres-no-direct-path"><a class="self" href="#when-theres-no-direct-path">When there's no direct path</a></h3>
+<p>This is on for a few accounts so far. When their computers can't connect directly, the data goes through Cloudflare's servers in a faster way than through the relay. The app shows <strong>Fast route through Parallax Connect</strong>. The same rules as above apply, and both computers need a Parallax version that has it.</p>
+<p>The data stays encrypted between the two computers. <a href="/docs/security/relay#direct-connections-between-computers">What the relay sees</a> says what Cloudflare can see.</p>
+<p>You have nothing to set up. If this route stops working, the connection goes back to the relay by itself. A request sent at that moment can take about 5 seconds longer.</p>
 <h3 id="turn-direct-connections-off"><a class="self" href="#turn-direct-connections-off">Turn direct connections off</a></h3>
 <p>Create an empty file named <code>disable-direct</code> in the computer's <a href="/docs/computers/data-folder">data folder</a>, then reconnect.</p>
 <div class="code"><pre><code class="sh">touch ~/.parallax/disable-direct</code></pre></div>
 <div class="code"><pre><code class="powershell">New-Item <span class="t-s">&quot;$env:USERPROFILE\.parallax\disable-direct&quot;</span></code></pre></div>
-<p>Either computer can refuse, so one file is enough for any connection to that computer. Delete the file and reconnect to allow them again. Your network, Tailscale and relay routes aren't affected.</p>
+<p>This also turns off the route for when there's no direct path. Either computer can refuse, so one file is enough for any connection to that computer. Delete the file and reconnect to allow them again. Your network, Tailscale and relay routes aren't affected.</p>
           </div>
           <p class="edit"><a href="https://github.com/ryan-stoffel/parallax/edit/develop/site/docs/computers/routes.md"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Edit this page on GitHub</a></p>
         </article>

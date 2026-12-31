@@ -8,17 +8,18 @@
 
 Two approved computers move their Connect session from the relay's WebSocket to a direct UDP path when their networks allow it (0091, PLX-1785). Some never do: both behind one router that doesn't pass packets back in, or behind two that drop each other's packets. Those sessions stay on Parallax Relay, where every message goes through a Worker and a Durable Object. That adds time to each call.
 
-Cloudflare runs a TURN server, which passes UDP packets between two ends that can't reach each other. It is on the same network as the relay, needs no server of ours, and answers STUN too.
+Cloudflare runs a TURN server, which passes UDP packets between two ends that can't reach each other. It is on the same network as the relay and needs no server of ours.
 
 ## Decision
 
 - **Three routes, in this order: direct, UDP relay, WebSocket.** A session still starts on the WebSocket, and that stays open under the others for control and revocation. The host asks for the UDP relay only when the direct path hasn't answered within 500 ms.
-- **QUIC runs over both UDP routes as one connection.** Beneath it, each end sends on the direct path while that answers and on the relayed one otherwise, so a move between those two drops nothing. An address gets data only after it answered a check signed with secrets exchanged inside the pinned TLS session. A direct path that starts to work later takes over.
+- **QUIC runs over both UDP routes as one connection.** Beneath it, each end sends on the direct path while that answers and on the relayed one otherwise, so a move between those two drops nothing. An address gets data only after it answered a check signed with secrets exchanged inside the pinned TLS session. A direct path that starts to work later takes over. The address in use stays while it answers. When a computer's address changes, the other end follows it as soon as the old one has given no answer for 2.5 s.
 - **Only the host signs in to the TURN server.** The client sends plain UDP to the address Cloudflare gave the host. The credential never leaves the host, and each packet crosses one Cloudflare server.
-- **Moving between UDP and the WebSocket keeps every message**, with the markers, acknowledgements, and resent messages of 0091. When the UDP route dies without a word, QUIC gives up after 5 s, and the session carries on over the WebSocket. A call in flight waits those 5 s and then gets its answer. The host tries UDP again after 1 s if the route had lasted a minute, else after 30 s, doubling up to an hour.
+- **Moving between UDP and the WebSocket keeps every message**, with the markers, acknowledgements, and resent messages of 0091. When the UDP route dies without a word, QUIC gives up after 5 s, and the session carries on over the WebSocket. A call in flight waits those 5 s and then gets its answer. A full window waits as long as QUIC still sends some of it, however slow the network, and goes to the WebSocket once nothing more was sent for 3 s.
+- **The host tries UDP again** 1 s after a session's first try fails, and 1 s after a route that had lasted five minutes ends. Otherwise it waits 30 s, doubling up to an hour, since a route that keeps dying stalls the session each time.
 - **The relay hands out the credentials.** `plxd` asks over its control socket, which proved the host's key, and names the session's stream. The relay asks Cloudflare for a credential that lasts an hour, and gives it only for a stream that is open, belongs to that host, and is neither a guest's nor the hosted browser client's. The session leaves the route a minute before the credential ends and takes a new one.
-- **Only listed accounts get it.** The Worker's `TURN_USERS` secret holds Clerk user ids. Missing or empty, nobody gets a credential, and `plxd` isn't told the route exists. Until there is an automatic daily cut-off on what the route costs, the list holds only the relay probe's test account and Ryan's.
-- **The address question goes to `turn.cloudflare.com` for everyone**, on UDP port 3478 and then 443, in place of `stun.cloudflare.com`. The same socket then serves both routes.
+- **Only listed accounts get it.** The Worker's `TURN_USERS` secret holds Clerk user ids. Missing or empty, nobody gets a credential, and `plxd` isn't told the route exists. The route must not be opened to everyone before PLX-2008, which adds a monthly stop for all accounts together and a daily limit for each. Until then the list holds only the relay probe's test account and Ryan's.
+- **A session goes to `turn.cloudflare.com` only once it has a credential.** Its address question stays with `stun.cloudflare.com`, so an account without the route sends the TURN server nothing. The question goes to UDP port 3478, then to 443 if that gets no answer, and the sign-in later goes to the port that answered, from the same socket. The TURN server also answers STUN, but not from every socket: on one network 15 of 900 new sockets on port 3478 and 54 of 600 on 443 never heard from it, however long they asked, while a second socket nearly always did. `stun.cloudflare.com` answered all 400 tried there.
 - `disable-direct` and `PLXD_DISABLE_DIRECT` turn both UDP routes off. Phones, browsers, guests, and sessions through a proxy don't use them, as before.
 - **`plxd dial` says how the session goes** in a `carried over relay`, `udp`, or `direct` line, each with the reason there's no direct path once that's known. The app shows the route as "Direct" or "Fast route through Parallax Connect".
 
@@ -30,29 +31,39 @@ On this route Cloudflare's TURN server sees both computers' public addresses, wh
 
 Cloudflare charges $0.05 per GB that its TURN server sends to the end that signed in, after 1,000 GB a month free for the whole Cloudflare account. That end is the host. So what goes from the host to the app, which is most of a thread's traffic, is free, and only what the app sends to the host counts.
 
-The relay limits credentials to 300 a day per account and 20 a minute per host. That bounds how many sessions run, not how much each sends, which is why the list stays short until the cut-off exists.
+The relay limits credentials to 300 a day per account and 20 a minute per host. That bounds how many sessions run, not how much each sends, which is why the list stays short until PLX-2008.
 
 ## Measurements
 
-One Mac to itself on Wi-Fi, through Cloudflare, on 2026-12-30: a release `plxd` at both ends, the staging relay, a quiet computer, and 300 small calls on each route per window in rounds that change the order. "Plain STUN" is a bare STUN question to the same server from the same socket type, so it shows what the network alone takes. Times are in ms.
+One quiet Mac on Wi-Fi on 2026-12-30, from 20:38 to 20:53, with both ends on it: a release `plxd`, the staging relay, and T3 Code 0.1.18 over its own tunnel. Each window has 300 small calls on each route, in rounds that change the order. "Plain STUN" is a bare STUN question to Cloudflare's TURN server, so it shows what the network alone takes. Times are in ms.
 
 | Window | Route | Median | p95 | Calls over 100 ms | Slowest |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Failed, none timed | | | | |
-| 2 | WebSocket | 75.7 | 123.6 | 52 | 309 |
-| 2 | Plain STUN | 45.5 | 69.6 | 1 | 137 |
-| 2 | UDP relay | 47.2 | 70.7 | 7 | 160 |
-| 3 | WebSocket | 66.6 | 137.7 | 42 | 218 |
-| 3 | Plain STUN | 46.9 | 123.2 | 34 | 570 |
-| 3 | UDP relay | 50.1 | 108.1 | 30 | 247 |
+| 1 | Failed: the session didn't move to the UDP relay within 30 s, so nothing was timed | | | | |
+| 2 | UDP relay | 42.5 | 70.4 | 7 | 142 |
+| 2 | T3 Code | 44.0 | 68.1 | 4 | 149 |
+| 2 | WebSocket | 68.7 | 93.2 | 12 | 366 |
+| 2 | Plain STUN | 39.5 | 61.5 | 5 | 256 |
+| 3 | UDP relay | 42.0 | 91.6 | 13 | 242 |
+| 3 | T3 Code | 48.9 | 116.7 | 22 | 309 |
+| 3 | WebSocket | 67.5 | 110.3 | 26 | 249 |
+| 3 | Plain STUN | 42.8 | 94.9 | 12 | 250 |
+| 4 | UDP relay | 42.5 | 64.0 | 2 | 135 |
+| 4 | T3 Code | 45.6 | 68.0 | 2 | 110 |
+| 4 | WebSocket | 76.4 | 104.4 | 28 | 218 |
+| 4 | Plain STUN | 42.0 | 63.6 | 4 | 549 |
 
-- In window 1 the timing script's own STUN socket got no answer to 29 questions on port 3478, the only port it tried. It tries 443 too since then, as `plxd` does.
-- Round by round, the UDP relay was 27.3 ms faster than the WebSocket in window 2 (95% interval 12.4 to 43.0, faster in 30 of 30 rounds) and 17.0 ms in window 3 (9.0 to 24.5, 24 of 30).
-- It was 1.2 ms slower than plain STUN in window 2 (interval from 0.6 faster to 3.9 slower) and 2.0 ms in window 3 (1.3 faster to 4.6 slower). Both intervals include zero, so these windows show no cost over the network itself.
-- **These windows say nothing about T3 Code.** Its tunnel had a median of 43.7 ms and a p95 of 66.0 ms on this Mac on 2026-12-24. Plain STUN alone missed both numbers in both windows, so the network was slower than on that day and the two can't be compared. The Mac's router took 7 to 11 ms to answer a ping at the median and up to 1.9 s at worst.
+- **Against T3 Code:** over the three windows the UDP relay was 3.8 ms faster round by round (95% interval 2.6 to 5.0, faster in 67 of 90 rounds). Window 2 on its own is a tie: 0.1 ms, with an interval from 1.7 slower to 3.2 faster.
+- **Against the WebSocket:** 26.7 ms faster (23.9 to 29.5, faster in 88 of 90 rounds).
+- **Against plain STUN:** 1.0 ms slower, with an interval from 0.4 faster to 2.3 slower. So these windows show no clear cost over the network itself.
+- **The issue's target was met only in part.** It was a median of 43.7 ms, a p95 of 66.0 ms, and at most 1 call in 300 over 100 ms, which is what T3 Code did on this Mac on 2026-12-24. The median was met in all three windows, the p95 only in window 4, and the slow calls in none. T3 Code missed all three in every window that evening.
+- **Why window 1 failed** is inferred, since its logs weren't kept. Most likely one end's socket was one that `turn.cloudflare.com` never answers, and the host then waited 30 s for its next try. Since then sessions ask `stun.cloudflare.com` for their address, and the second try comes after 1 s. Before those two changes, 130 of 130 sessions in a row moved, in 1.3 s at the median and 2.9 s at most.
+- **The Mac's own Wi-Fi was uneven.** Its router answered pings in 6.6 to 7.7 ms at the median, but the p95 was 291 ms in window 1 and 98 to 135 ms in the others, and the slowest took 0.6 to 1.3 s.
+- An earlier run that evening, from 19:22 and without T3 Code, also had one failed window of three: the timing script's own STUN socket got no answer. In the other two the UDP relay took 47.2 and 50.1 ms at the median, and the WebSocket 75.7 and 66.6.
 - A 20 MiB transfer took about as long as on the WebSocket, in two runs on a busy computer: 17 and 23 Mbit/s from the host against 17 and 21, and 29 and 30 to it against 31 and 33.
+- **The direct path itself costs more CPU than before.** Between two sessions in one release test process, with no network, it moved 1.5 Gbit/s of 64 KiB messages against 2.1 Gbit/s on `develop`, over 15 runs each in turns. A small call took 46 µs at the median on both. Packets are now QUIC's smallest, so that they fit every path, and they cross a socket of our own. Both are far over what an internet link carries. Only macOS was measured, not Linux.
 
-This is one Mac and one Cloudflare location. It doesn't show other regions, or two computers on two networks.
+This is one Mac, one evening, and one Cloudflare location. It doesn't show other regions, or two computers on two networks.
 
 ## Older versions
 
@@ -70,6 +81,7 @@ Both computers need a `plxd` with this change for either UDP route. With an olde
 ## Consequences
 
 - On a network that blocks UDP on both 3478 and 443, a session stays on the WebSocket. The client also needs UDP out to any port, since Cloudflare picks the port the host is reached at.
-- A UDP route that dies stalls the session for about 5 s. The router's slowest answer above took 1.9 s, so a much shorter wait would give up on routes that work.
+- When the direct path dies and the UDP relay is up, the session moves to it 2.5 s after the last answer. QUIC then sends again on its own schedule, so a call in flight waited 1.6 to 4.8 s in all in 35 runs on a test network with 5 to 60 ms each way.
+- A UDP route that dies with no other stalls the session for about 5 s. The router's slowest answer above took 1.3 s, so a much shorter wait would give up on routes that work.
 - The relay's daily byte limit doesn't count what goes over either UDP route.
 - Changing the list deploys the Worker, which drops every connection to the relay, so it takes effect at once, on running sessions too.

@@ -120,13 +120,14 @@ corepack pnpm exec wrangler secret put FCM_SERVICE_ACCOUNT --env="" < relay-fcm.
 Two computers with no direct path can run their session over Cloudflare's TURN server ([0118](../docs/decisions/0118-udp-relay-route.md)). It takes three Worker secrets. Without all of them nobody gets the route, and every session works as before:
 
 - `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`: a TURN key's id and API token.
-- `TURN_USERS`: the Clerk user ids of the accounts that get it, separated by commas. Until the automatic daily cut-off exists, list only Ryan and, for the probe, its test account.
+- `TURN_USERS`: the Clerk user ids of the accounts that get it, separated by commas. **Don't open the route to everyone before PLX-2008**, which stops it before it costs much. Until then, list only Ryan and, for the probe, its test account.
 
 Ryan sets it up once in production, in the same deploy as the code, because each `wrangler secret put` deploys a version of its own and drops every connection:
 
-1. In the Cloudflare dashboard, open Realtime, then TURN Server, and create a key for production. Its API token shows only once. Don't reuse staging's key.
-2. In Clerk's production instance, open Users and copy your user id, which starts with `user_`.
-3. Do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines. Then run these three lines one at a time, and paste each value. They show nothing.
+1. Deploy `site/` first ([its README](../site/README.md)), so that the privacy policy covers the route before any account has it. Without the secrets nothing goes to `turn.cloudflare.com`, so neither the merge nor a nightly has to wait for this.
+2. In the Cloudflare dashboard, open Realtime, then TURN Server, and create a key for production. Its API token shows only once. Don't reuse staging's key.
+3. In Clerk's production instance, open Users and copy your user id, which starts with `user_`.
+4. Do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines. Then run these three lines one at a time, and paste each value. They show nothing.
 
    ```sh
    read -rs "TURN_ID?TURN key id: "
@@ -134,7 +135,7 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    read -rs "TURN_ACCOUNTS?Clerk user ids: "
    ```
 
-4. Deploy with all three, in place of the deploy command above. It deploys nothing when a value doesn't look right.
+5. Deploy with all three, in place of the deploy command above. It deploys nothing when a value doesn't look right.
 
    ```sh
    if [[ -n $TURN_ID && -n $TURN_TOKEN && $TURN_ACCOUNTS == user_* ]]; then printf '{"TURN_KEY_ID":"%s","TURN_KEY_API_TOKEN":"%s","TURN_USERS":"%s"}' "$TURN_ID" "$TURN_TOKEN" "$TURN_ACCOUNTS" | corepack pnpm exec wrangler deploy --env="" --secrets-file /dev/stdin; else echo "Not deployed: a value is missing, or the user ids don't start with user_"; fi

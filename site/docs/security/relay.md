@@ -48,9 +48,9 @@ The connection is encrypted in the same way, but the page's code comes from `app
 
 ## Direct connections between computers
 
-Two of your computers that are connected through the relay also try to [connect directly](/docs/computers/routes#direct-connections-over-the-internet). For that, each asks Cloudflare's server `turn.cloudflare.com` for its own public IP address, and they tell each other their addresses inside the encrypted connection. Cloudflare sees that a computer at that address asked. The relay doesn't see the addresses they exchange.
+Two of your computers that are connected through the relay also try to [connect directly](/docs/computers/routes#direct-connections-over-the-internet). For that, each asks Cloudflare's address service, `stun.cloudflare.com`, for its own public IP address, and they tell each other their addresses inside the encrypted connection. Cloudflare sees that a computer at that address asked. The relay doesn't see the addresses they exchange.
 
-For a few accounts so far, two computers with [no direct path](/docs/computers/routes#when-theres-no-direct-path) send their data through that same Cloudflare server. Cloudflare then sees both computers' public addresses, when data passes and how much. It can't read or change the data, which is encrypted between the two computers. To allow the route, the relay asks Cloudflare for a password that works for an hour. It sends Cloudflare a random-looking id for your account, not your name or email address, and counts how many passwords your account got that day.
+For a few accounts so far, two computers with [no direct path](/docs/computers/routes#when-theres-no-direct-path) send their data through another Cloudflare server, `turn.cloudflare.com`. Cloudflare then sees both computers' public addresses, when data passes and how much. It can't read or change the data, which is encrypted between the two computers. To allow the route, the relay asks Cloudflare for a password that works for an hour. It sends Cloudflare a random-looking id for your account, not your name or email address, and counts how many passwords your account got that day.
 
 You can [turn both off](/docs/computers/routes#turn-direct-connections-off).
 

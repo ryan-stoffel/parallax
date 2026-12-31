@@ -62,7 +62,7 @@ A direct connection is tried only when all of these hold:
 - Neither end reaches the relay through a proxy.
 - Neither end has turned direct connections off.
 
-To set it up, each computer asks `turn.cloudflare.com` for its own public address. The two then tell each other their addresses inside the encrypted connection. Some networks and routers block this, and then the relay is used.
+To set it up, each computer asks `stun.cloudflare.com` for its own public address. The two then tell each other their addresses inside the encrypted connection. Some networks and routers block this, and then the relay is used.
 
 ### When there's no direct path
 
