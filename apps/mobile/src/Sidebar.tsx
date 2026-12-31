@@ -656,6 +656,7 @@ export function ThreadList() {
   const c = useColors();
   const nav = useNav();
   const show = useShow();
+  const { close } = useContext(SidebarControl);
   const insets = useSafeAreaInsets();
   const { computers } = useFleet();
   const [hostId, setHostId] = useState<string>();
@@ -789,10 +790,12 @@ export function ThreadList() {
       if (!next.delete(title)) next.add(title);
       return next;
     });
-  // The mark starts a new thread where the last one started, as Claude's starts a new chat.
+  // The mark starts a new thread where the last one started, as Claude's starts a new chat. A new
+  // thread's page already open is gone back to as it was, with what's typed in it.
   const fresh = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    show({ name: "StartThread", params: getPrefs().lastStart });
+    if (nav.getState()?.routes[0]?.name === "StartThread") close();
+    else show({ name: "StartThread", params: getPrefs().lastStart });
   };
 
   return (

@@ -1,4 +1,4 @@
-// Settings, a sheet from the sidebar's profile picture, laid out as the desktop's: the account's
+// Settings, a sheet from the sidebar's Settings tab, laid out as the desktop's: the account's
 // row, which opens Account (AccountScreen.tsx), then the desktop's sections with its plain icons,
 // each a page pushed inside the sheet. General and Appearance are this phone's own: its
 // notifications, by kind with a test, its dictation, and its theme. The others are a computer's, with a picker
