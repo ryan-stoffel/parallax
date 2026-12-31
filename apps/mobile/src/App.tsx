@@ -4,8 +4,7 @@
 // in from the left, pushing the main view along; a wide window keeps the sidebar beside it. Search,
 // Settings, the pull requests, and the Projects rise as sheets up to just below the notch that drag
 // away. Settings, the pull requests, and the Projects each hold their own stack, so what they open
-// changes the sheet's content in place, with
-// a back chevron.
+// changes the sheet's content in place, with a back chevron.
 // The connections, thread lists, and transcripts are the desktop renderer's (fleet.tsx).
 import {
   CommonActions,
@@ -361,7 +360,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <SidebarControl
       value={{ open: () => toggle(true), close: () => toggle(false), shown: open || wide, wide, width: drawerWidth, runId }}
     >
-      <StatusBar barStyle="default" />
+      <StatusBar barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
       <Drawer
         open={open}
         onOpen={() => toggle(true)}

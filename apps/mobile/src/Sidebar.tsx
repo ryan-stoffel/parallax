@@ -558,8 +558,7 @@ function Drawer({
       <DrawerHeader title={title} count={entries.length} open={open} onPress={onToggle} />
       {open && (
         <FlatList
-          // At most a third of the screen, and less on a short one, so the list above keeps a few rows.
-          style={{ flexGrow: 0, flexShrink: 1, maxHeight: Math.round(Math.max(120, Math.min(height * 0.36, height - 500))) }}
+          style={{ flexGrow: 0, flexShrink: 1, maxHeight: Math.round(height * 0.36) }}
           data={entries}
           keyExtractor={(e) => `${e.computer.machine.id}:${e.thread.id}`}
           renderItem={({ item }) => <ThreadRow entry={item} shared={shared} compact={compact} />}
@@ -741,12 +740,13 @@ export function ThreadList() {
       {all.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.chips}>
           {many && chip("computer", !!hostId)}
-          {(repos.size > 1 || !!repoId) && chip("repo", !!repoId)}
+          {(repos.size > 0 || !!repoId) && chip("repo", !!repoId)}
           {chip("group", false)}
         </ScrollView>
       )}
       <SectionList
-        style={{ flex: 1 }}
+        // Open drawers shrink before this does, so a short window still shows a few rows.
+        style={{ flex: 1, minHeight: "20%" }}
         contentInsetAdjustmentBehavior="never"
         sections={sections}
         keyExtractor={(r) =>
