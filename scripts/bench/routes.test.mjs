@@ -6,11 +6,11 @@ import { test } from "node:test";
 import { openStun, paired, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
 
 /** Openers that log each connection's calls. `left` answers for a route's sessions. */
-function fakes(left = {}) {
+function fakes(left = {}, routes = ROUTES) {
   const log = [];
   let open = 0;
   const openers = Object.fromEntries(
-    ROUTES.map((route) => [
+    routes.map((route) => [
       route,
       async () => {
         open++;
@@ -39,6 +39,21 @@ test("300 calls on each route over six connections, in blocks of ten, after one 
     assert.equal(samples.filter((sample) => sample.route === route).length, 300);
   }
   assert.ok(samples.every(({ ms }) => Number.isFinite(ms) && ms >= 0));
+});
+
+test("T3 as a fourth route has as many calls, and each route is as often before the UDP relay as after it", async () => {
+  const routes = [...ROUTES, "t3"];
+  const samples = [];
+  await timeRoutes(fakes({}, routes).openers, samples, { ...SAMPLING, pauseMs: 0 });
+  assert.equal(samples.length, 4 * 300);
+  const rounds = [...Map.groupBy(samples, ({ connection, block }) => `${connection} ${block}`).values()];
+  const before = Object.fromEntries(routes.map((route) => [route, 0]));
+  for (const round of rounds) {
+    const order = [0, 10, 20, 30].map((at) => round[at].route);
+    assert.deepEqual(order.toSorted(), routes.toSorted());
+    for (const route of order.slice(0, order.indexOf("udp"))) before[route]++;
+  }
+  assert.deepEqual(before, { relay: 15, stun: 15, udp: 0, t3: 15 });
 });
 
 test("a session that leaves its route fails the run, which keeps its samples and closes everything", async () => {

@@ -52,6 +52,9 @@
 //       PROBE_CLERK_USER_ID=<id> node scripts/bench/relay-probe.mjs --routes --plxd <path> \
 //       --relay <staging's URL> --network wifi --out <dir>
 //
+// --t3 <file> adds T3's `server.probe` through its tunnel to each round, for a T3 that
+// `t3-compare.mjs --serve <file>` keeps linked. Both of its ends are on this computer too.
+//
 // The signed-in part runs only on the account PROBE_CLERK_USER_ID names, a repo variable holding the test
 // account's Clerk user id. It fails before registering anything when the variable is unset or the
 // token is another account's, or when the account lists a computer this test didn't make. It first
@@ -80,6 +83,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { openStun, paired, ROUTES, SAMPLING, timeRoutes } from "./routes.mjs";
+import { openSocket, probe, ticket } from "./t3-socket.mjs";
 import { count, slowestGap, summary } from "./timing-summary.mjs";
 import { attach } from "../../packages/plx/src/plxd.mjs";
 import { pickAsset, pickRelease, withSha256 } from "../../packages/plx/src/releases.mjs";
@@ -95,6 +99,7 @@ const { values: options } = parseArgs({
     timings: { type: "boolean", default: false },
     "client-daemon": { type: "boolean" },
     routes: { type: "boolean", default: false },
+    t3: { type: "string" },
     role: { type: "string" },
     "host-id": { type: "string" },
     "token-file": { type: "string" },
@@ -174,6 +179,7 @@ if (network !== undefined && !["loopback", "wifi", "ethernet", "hotspot", "cellu
 
 if (options.routes && (role || sixSockets || !options.plxd || !refreshToken))
   throw new Error("Use --routes with --plxd and PROBE_CLERK_REFRESH_TOKEN, and with no --role or PROBE_SIX_SOCKETS.");
+if (options.t3 && !options.routes) throw new Error("Use --t3 with --routes.");
 
 if (!["now", "later", "only"].includes(options.files)) throw new Error("Use --files now|later|only.");
 
@@ -548,10 +554,10 @@ async function openStream(dial, token, stages = [], kind = "relay") {
 const MOVE_MS = 30_000;
 
 /**
- * `--routes`: opens each of the three ways a call can go, for [`timeRoutes`]. `dial` starts a dial
- * with more environment.
+ * `--routes`: opens each of the ways a call can go, for [`timeRoutes`]. `dial` starts a dial with
+ * more environment, and `t3` is what `t3-compare.mjs --serve` wrote.
  */
-async function openers(dial, token, onLost) {
+async function openers(dial, token, onLost, t3) {
   const [stunAddress] = await resolve4("turn.cloudflare.com");
   const connection = ({ app, carried }, expected) => ({
     call: () => within(15_000, "a round trip", app.call("host/health")),
@@ -584,6 +590,13 @@ async function openers(dial, token, onLost) {
       }
       return connection(opened, carried.join());
     },
+    ...(t3 && {
+      t3: async () => {
+        const session = openSocket(t3.base, await within(30_000, "T3's ticket", ticket(t3.base, t3.token)));
+        await within(30_000, "T3's socket", session.opened);
+        return { call: () => within(15_000, "a T3 round trip", probe(session)), close: () => session.socket.close() };
+      },
+    }),
   };
 }
 
@@ -764,26 +777,30 @@ async function checkSignedIn(release, signal) {
     if (!approved) return true;
 
     if (options.routes) {
-      await check("Routes: today's relay, the UDP relay and plain STUN, in turn", async () => {
+      await check(`Routes: today's relay, the UDP relay${options.t3 ? ", T3's tunnel" : ""} and plain STUN, in turn`, async () => {
         await createEvent();
         // As the app does once the codes match. plxd takes only a host approved here off the WebSocket.
         await client.call("access/merge", { approvedHosts: [hostId] });
+        const t3 = options.t3 && JSON.parse(readFileSync(options.t3, "utf8"));
+        if (t3) for (const secret of [t3.token, new URL(t3.base).hostname]) secrets.add(secret);
+        const names = t3 ? [...ROUTES, "t3"] : ROUTES;
         const samples = [];
-        const result = (metrics.routes = { stunLost: 0, wifiBefore: wifi() });
+        const result = (metrics.routes = { stunLost: 0, wifiBefore: wifi(), ...(t3 && { t3Version: t3.version }) });
         metrics.samples = { routes: samples };
         try {
-          const open = await openers((relayToken, more) => dial([], relayToken, undefined, more), await clerkToken(), () => result.stunLost++);
+          const open = await openers((relayToken, more) => dial([], relayToken, undefined, more), await clerkToken(), () => result.stunLost++, t3);
           await timeRoutes(open, samples);
         } finally {
           result.wifiAfter = wifi();
-          for (const name of ROUTES) {
+          for (const name of names) {
             const values = samples.filter((sample) => sample.route === name).map((sample) => sample.ms);
             if (values.length) result[name] = exactRoundTrips(values);
           }
           result.udpOverStun = paired(samples, "udp", "stun");
           result.udpOverRelay = paired(samples, "udp", "relay");
+          result.udpOverT3 = paired(samples, "udp", "t3");
         }
-        return ROUTES.map((name) => `${name} ${result[name].n}`).join(", ") + " calls";
+        return names.map((name) => `${name} ${result[name].n}`).join(", ") + " calls";
       });
       return true;
     }
@@ -1021,12 +1038,12 @@ function report(release, signedIn) {
     appDial.early > 0 && `the relay's connection opened early on ${appDial.early} of ${appDial.of}`,
   );
 
-  const routeNames = { relay: "Today's relay", stun: "Plain STUN, two round trips", udp: "UDP relay" };
+  const routeNames = { relay: "Today's relay", stun: "Plain STUN, two round trips", udp: "UDP relay", t3: "T3's tunnel" };
   const routeLines = Object.entries(routeNames).filter(([name]) => metrics.routes?.[name]).map(([name, title]) => {
     const { n, medianMs, p95Ms, maxMs, over100Ms } = metrics.routes[name];
     return `- ${title}: median ${medianMs.toFixed(3)} ms, p95 ${p95Ms.toFixed(3)} ms, max ${maxMs.toFixed(3)} ms, ${over100Ms} of ${n} over 100 ms`;
   });
-  for (const [name, title] of [["udpOverStun", "plain STUN"], ["udpOverRelay", "today's relay"]]) {
+  for (const [name, title] of [["udpOverStun", "plain STUN"], ["udpOverRelay", "today's relay"], ["udpOverT3", "T3's tunnel"]]) {
     const difference = metrics.routes?.[name];
     if (!difference) continue;
     const { rounds, medianMs, p25Ms, p75Ms, faster } = difference;

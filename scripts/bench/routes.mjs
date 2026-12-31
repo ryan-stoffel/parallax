@@ -1,10 +1,11 @@
 // What `relay-probe.mjs --routes` times (PLX-1994): calls over today's relay and over the UDP relay
-// (0118), and plain STUN to the same Cloudflare server, which is the least this network allows.
+// (0118), and plain STUN to the same Cloudflare server, which is the least this network allows. With
+// `--t3`, also T3's `server.probe` through its tunnel.
 import dgram from "node:dgram";
 import { randomBytes } from "node:crypto";
 
 export const ROUTES = ["relay", "stun", "udp"];
-/** Each route goes first, second and last equally often. */
+/** Each route goes first, second and last equally often. `t3` joins at each place in turn. */
 const ORDERS = [
   ["relay", "stun", "udp"],
   ["udp", "stun", "relay"],
@@ -16,21 +17,24 @@ const ORDERS = [
 export const SAMPLING = { connections: 6, blocks: 5, calls: 10, pauseMs: 100 };
 
 /**
- * Times each route in blocks of `calls`, one block on each before the next, so all three share one
- * window. `open` has a function per route that opens a connection: `call` makes one call, `close`
+ * Times each route in blocks of `calls`, one block on each before the next, so they all share one
+ * window. `open` has a function per route that opens a connection, `t3` being optional: `call` makes one call, `close`
  * ends it, and `left`, if it has one, says what's wrong once its calls stopped going that way. Each
  * connection's first call is discarded. Samples go into `samples` as they come, so a failure keeps
  * the ones before it.
  */
 export async function timeRoutes(open, samples, { connections, blocks, calls, pauseMs } = SAMPLING) {
   const zero = performance.now();
+  const routes = Object.keys(open);
   for (let connection = 0; connection < connections; connection++) {
     const opened = {};
     try {
-      for (const route of ROUTES) opened[route] = await open[route]();
-      for (const route of ROUTES) await opened[route].call();
+      for (const route of routes) opened[route] = await open[route]();
+      for (const route of routes) await opened[route].call();
       for (let block = 0; block < blocks; block++) {
-        for (const route of ORDERS[(connection * blocks + block) % ORDERS.length]) {
+        const round = connection * blocks + block;
+        const order = ORDERS[round % ORDERS.length];
+        for (const route of open.t3 ? order.toSpliced(round % 4, 0, "t3") : order) {
           for (let call = 0; call < calls; call++) {
             await new Promise((resolve) => setTimeout(resolve, pauseMs));
             const sent = performance.now();
@@ -49,7 +53,7 @@ export async function timeRoutes(open, samples, { connections, blocks, calls, pa
 
 /**
  * How much longer `route` took than `other`, in ms: the difference between the two blocks' medians
- * in each round of three blocks, so what the network does during the window counts on both sides.
+ * in each round of blocks, so what the network does during the window counts on both sides.
  * Answers the median round, the middle half's ends, and the rounds in which `route` was faster.
  */
 export function paired(samples, route, other) {
