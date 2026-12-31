@@ -155,7 +155,7 @@
         For a few accounts so far, computers that can't connect directly send their data through another Cloudflare
         server (<code>turn.cloudflare.com</code>) instead of the relay. Cloudflare sees both computers' public IP
         addresses, when data passes, and how much. It can't read the data. The relay asks Cloudflare for a password
-        for each such connection, which works for an hour, and gives Cloudflare an id for your account that doesn't
+        for each such connection, which works for 15 minutes, and gives Cloudflare an id for your account that doesn't
         contain your name, email address, or Clerk id. Cloudflare counts how much data passes under that id, and the
         relay reads that count to cap cost.
       </p>
@@ -181,10 +181,10 @@
             </td>
           </tr>
           <tr>
-            <td>One-hour passwords</td>
+            <td>Passwords for Cloudflare's server</td>
             <td>
               For each password from Cloudflare described above, its name, the same id for your account, which computer
-              and connection it is for, and when it ends, for about an hour. Whether your account used the most this
+              and connection it is for, and when it ends, for up to about 25 minutes. Whether your account used the most this
               route allows in a day, until the next day. Both are kept to cap cost.
             </td>
           </tr>

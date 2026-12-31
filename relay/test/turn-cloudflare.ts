@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { vi } from "vitest";
 
 import type { TurnMeter } from "../src/meter";
@@ -18,7 +18,8 @@ type Row = { dimensions: Record<string, string>; sum: { egressBytes: number; ing
 /**
  * Stands in for Cloudflare: its TURN key's API, which names credentials `user-1`, `user-2`, and so
  * on, and its analytics, which answer `used` for the days a query asks for. `status` is each API's
- * answer, and `usage` replaces the whole body of the analytics' one.
+ * answer, or 0 for none before the request's own timeout. `usage` replaces the whole body of the
+ * analytics' one.
  */
 export function cloudflare() {
   const world = {
@@ -41,6 +42,9 @@ export function cloudflare() {
         sum: { egressBytes: used.out ?? 0, ingressBytes: used.into ?? 0 },
       }));
   };
+  /** What a request that gets no answer does: it fails once its time is up. */
+  const silence = ({ signal }: RequestInit) =>
+    new Promise<never>((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     world.requests.push({ url, init });
     if (url.endsWith("/graphql")) {
@@ -59,9 +63,13 @@ export function cloudflare() {
       world.revoking.most = Math.max(world.revoking.most, ++world.revoking.now);
       await Promise.resolve();
       world.revoking.now--;
+      if (!world.status.revoke) return silence(init);
       if (world.status.revoke === 204) world.revoked.push(revoked);
       return new Response(null, { status: world.status.revoke });
     }
+    if (!world.status.issue) return silence(init);
+    // As long as Cloudflare may take, so that requests made together overlap.
+    await new Promise((resolve) => setTimeout(resolve, 50));
     if (world.status.issue !== 201) return Response.json({}, { status: world.status.issue });
     const n = world.issued.length + 1;
     const username = `user-${n}`;
@@ -74,12 +82,17 @@ export function cloudflare() {
 
 /** The meter `stub`, emptied and on a relay with the UDP relay's secrets and `vars`. */
 export function metering(stub: DurableObjectStub<TurnMeter>, vars: Record<string, string> = {}) {
-  const ready = runInDurableObject(stub, (instance: TurnMeter, state) => {
-    const held = instance as unknown as { env: object };
-    held.env = { ...held.env, ...TURN_SECRETS, ...vars };
-    return state.storage.deleteAll();
-  });
+  /** Gives the meter these vars, as a deploy does. */
+  const deploy = (changed: Record<string, string | undefined>) =>
+    runInDurableObject(stub, (instance: TurnMeter) => {
+      const held = instance as unknown as { env: object };
+      held.env = { ...held.env, ...changed };
+    });
+  const ready = deploy({ ...TURN_SECRETS, ...vars }).then(() =>
+    runInDurableObject(stub, (_: TurnMeter, state) => state.storage.deleteAll()),
+  );
   return {
+    deploy,
     /** What the Worker's schedule asks for every minute. */
     check: async () => {
       await ready;
@@ -91,11 +104,17 @@ export function metering(stub: DurableObjectStub<TurnMeter>, vars: Record<string
       return stub.issue(account, `host of ${account}`, stream, others ?? [...(await live(stub))]);
     },
     live: () => live(stub),
+    /** When the meter's own alarm is due, if it set one. */
+    due: () => runInDurableObject(stub, (_: TurnMeter, state) => state.storage.getAlarm()),
+    /** Runs that alarm. False when there's none. */
+    alarm: () => runDurableObjectAlarm(stub),
   };
 }
 
-/** The streams that hold a credential. */
+/** The streams whose credential works. */
 const live = (stub: DurableObjectStub<TurnMeter>) =>
   runInDurableObject(stub, (_: TurnMeter, state) =>
-    (state.storage.kv.get<{ stream: string }[]>("live") ?? []).map(({ stream }) => stream),
+    (state.storage.kv.get<{ stream: string; ends: number }[]>("held") ?? [])
+      .filter(({ ends }) => ends > Date.now())
+      .map(({ stream }) => stream),
   );

@@ -22,7 +22,7 @@ The relay carries your threads encrypted from your device to your computer. It c
 | For | What | How long |
 | --- | --- | --- |
 | Your account | Its id, the ids of up to 10 computers, and the ids of up to 100 you removed | Until you delete the account. A removed computer's id goes sooner if you set it up again or remove 100 more after it |
-| The route for when [there's no direct path](#direct-connections-between-computers) | For each password, its name, your account's random-looking id, the computer and connection it's for, and when it ends. And whether your account used its share of the day | A password, about an hour. The day's share, until the next day |
+| The route for when [there's no direct path](#direct-connections-between-computers) | For each password, its name, your account's random-looking id, the computer and connection it's for, and when it ends. And whether your account used its share of the day | A password, for up to about 25 minutes. The day's share, until the next day |
 | Each phone | The push token Apple or Google gave the app, up to 20 | Until it stops working, newer ones replace it, or you delete the account |
 | Each computer | Its id, public key, name, account, when it last connected, and the bytes it sent on the last day it sent any | Until you remove it or delete the account |
 | Open connections | Random ids | Until each closes |
@@ -51,7 +51,7 @@ The connection is encrypted in the same way, but the page's code comes from `app
 
 Two of your computers that are connected through the relay also try to [connect directly](/docs/computers/routes#direct-connections-over-the-internet). For that, each asks Cloudflare's address service, `stun.cloudflare.com`, for its own public IP address, and they tell each other their addresses inside the encrypted connection. Cloudflare sees that a computer at that address asked. The relay doesn't see the addresses they exchange.
 
-For a few accounts so far, two computers with [no direct path](/docs/computers/routes#when-theres-no-direct-path) send their data through another Cloudflare server, `turn.cloudflare.com`. Cloudflare then sees both computers' public addresses, when data passes and how much. It can't read or change the data, which is encrypted between the two computers. To allow the route, the relay asks Cloudflare for a password that works for an hour. It sends Cloudflare a random-looking id for your account, not your name or email address. Cloudflare counts how much data passes under that id, and the relay reads that count to keep the route inside [its limits](/docs/computers/limits#traffic).
+For a few accounts so far, two computers with [no direct path](/docs/computers/routes#when-theres-no-direct-path) send their data through another Cloudflare server, `turn.cloudflare.com`. Cloudflare then sees both computers' public addresses, when data passes and how much. It can't read or change the data, which is encrypted between the two computers. To allow the route, the relay asks Cloudflare for a password that works for 15 minutes, and for another as long as the connection uses the route. It sends Cloudflare a random-looking id for your account, not your name or email address. Cloudflare counts how much data passes under that id, and the relay reads that count to keep the route inside [its limits](/docs/computers/limits#traffic).
 
 You can [turn both off](/docs/computers/routes#turn-direct-connections-off).
 

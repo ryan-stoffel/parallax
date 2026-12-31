@@ -2,9 +2,10 @@ import { DurableObject } from "cloudflare:workers";
 
 import type { Env } from "./index";
 import { logError, logEvent } from "./log";
-import { revokeTurn, turnCredential, type TurnCredential, turnUsage } from "./turn";
+import { revokeTurn, turnCredential, type TurnCredential, turnReady, turnUsage } from "./turn";
 
 const GB = 1e9;
+const MINUTE = 60_000;
 const DAY = 24 * 60 * 60 * 1000;
 
 /** The limits when the Worker's vars don't set them, in GB: all accounts together in [`DAYS`], and
@@ -19,18 +20,25 @@ const DAYS = 31;
 /** How old the last good reading may be. One is due every minute, so two may fail. */
 export const STALE = 150_000;
 
+/** How long packets may still pass once a credential ended or was revoked, which Cloudflare doesn't
+ *  document. Measured, it took up to 115 s after an end and 286 s after a revoke (0118). */
+export const TAIL = 6 * MINUTE;
+
 /**
- * What one credential may use before the relay has counted it and stopped it: 100 Mbit/s each way,
- * past which Cloudflare drops a TURN client's packets, for 240 s. That is 30 s until its bytes are
- * in Cloudflare's analytics, 180 s until the third reading in a row fails, and 30 s to end it. Each
- * credential that works holds this much of the month back.
+ * What each credential holds back of the month, at 100 Mbit/s each way, past which Cloudflare drops
+ * a TURN client's packets. It's enough twice over:
+ * - For both ways in 600 s. The relay needs 560: 30 until the bytes are in Cloudflare's analytics,
+ *   [`STALE`] until a reading is too old, 20 to revoke, and [`TAIL`].
+ * - For the one way that Cloudflare charges for in 1,200 s, longer than a credential's whole life
+ *   (`TURN_TTL`) and what still passes after its end. So the monthly limit holds for the bill even if
+ *   nothing is ever revoked.
  */
-export const UNCOUNTED = 6 * GB;
+export const UNCOUNTED = 15 * GB;
 
 /** How many credentials that work an account may have, for all its hosts together. */
 export const MAX_LIVE = 6;
 
-/** How many credentials to end at once. A Worker's seventh open request waits for one of the others,
+/** How many credentials to revoke at once. A Worker's seventh open request waits for one of the others,
  *  and its time to answer runs meanwhile. */
 const REVOKES = 6;
 
@@ -38,8 +46,9 @@ const REVOKES = 6;
  *  accounts past their limit on the day of `at`. */
 type Reading = { at: number; days: Record<string, number>; over: string[] };
 
-/** A credential that works until `ends`, for the session on host `host`'s stream `stream`. */
-type Live = { username: string; account: string; host: string; stream: string; ends: number };
+/** A credential that Cloudflare takes until `ends`, for the session on host `host`'s stream
+ *  `stream`. Revoking it moves `ends` to that time. */
+type Held = { username: string; account: string; host: string; stream: string; ends: number };
 
 /** The UTC day of a time, as `2026-12-31`. */
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -59,8 +68,8 @@ export const turnMeter = (env: Env) =>
 /**
  * Counts what the UDP relay uses, and alone gives out its credentials, so that it stays inside what
  * Cloudflare gives free (0118, PLX-2008). Cloudflare has no limit of its own for its TURN server. The
- * Worker's schedule has this read Cloudflare's figures every minute, and without a recent reading it
- * gives out none.
+ * Worker's schedule has this read Cloudflare's figures every minute. Without a recent reading it
+ * gives out none and revokes the rest, by its own alarm when the schedule doesn't run.
  */
 export class TurnMeter extends DurableObject<Env> {
   /** The accounts whose credential Cloudflare is making now, so that a burst counts too. */
@@ -70,39 +79,49 @@ export class TurnMeter extends DurableObject<Env> {
    * A credential for the session on `stream` of `account`'s host `host`, whose other open streams are
    * `others`. Or why there is none: `unavailable` without a recent reading, `daily_limit` once the
    * account used its day, `monthly_limit` when the month has no room for one more, and `rate_limited`
-   * when the account has [`MAX_LIVE`].
+   * when the account has [`MAX_LIVE`]. Answers within the 6 s that plxd waits.
    */
   async issue(account: string, host: string, stream: string, others: string[]): Promise<TurnCredential | { error: string }> {
     // A session asks again only once it left its last route, and a closed one is on none.
-    const unused = this.live().filter((held) => held.host === host && !others.includes(held.stream));
-    this.ctx.waitUntil(this.revoke(unused));
-    const error = this.refusal(account, unused);
+    await this.revoke(this.working().filter((held) => held.host === host && !others.includes(held.stream)));
+    const error = this.refusal(account);
     if (error) return { error };
     this.asking.push(account);
     try {
       const credential = await turnCredential(this.env, account);
       if (!credential) return { error: "failed" };
       const ends = Date.now() + credential.ttl * 1000;
-      this.save([...this.live(), { username: credential.username, account, host, stream, ends }]);
+      this.save([...this.held(), { username: credential.username, account, host, stream, ends }]);
+      await this.watch();
       return credential;
     } finally {
       this.asking.splice(this.asking.indexOf(account), 1);
     }
   }
 
-  private refusal(account: string, unused: Live[]): string | null {
+  private refusal(account: string): string | null {
     const reading = this.recent();
     if (!reading) return "unavailable";
     if (this.over(reading).includes(account)) return "daily_limit";
-    const freed = new Set(unused.map(({ username }) => username));
-    const held = this.live().filter(({ username }) => !freed.has(username));
-    const holders = [...held.map((credential) => credential.account), ...this.asking];
-    if (holders.length >= this.room(reading)) return "monthly_limit";
+    if (this.held().length + this.asking.length >= this.room(reading)) return "monthly_limit";
+    const holders = [...this.working().map((credential) => credential.account), ...this.asking];
     return holders.filter((holder) => holder === account).length >= MAX_LIVE ? "rate_limited" : null;
   }
 
+  /** Has [`check`] run without the Worker's schedule: when the last reading gets too old, or in a
+   *  minute if it is. Only while a credential works, so a meter at rest sets none. */
+  private watch() {
+    const reading = this.recent();
+    return this.ctx.storage.setAlarm(reading ? reading.at + STALE + 1 : Date.now() + MINUTE);
+  }
+
+  /** Only when Cloudflare skipped the schedule for [`STALE`], or the usage token is gone. */
+  alarm() {
+    return this.check();
+  }
+
   /**
-   * Reads Cloudflare's figures, then ends the credentials there's no longer room for: those of an
+   * Reads Cloudflare's figures, then revokes the credentials there's no longer room for: those of an
    * account past its day, then the soonest to end, and every one without a recent reading. Logs one
    * `turn_usage` line, which is how the relay's owner sees a limit reached (README.md).
    */
@@ -111,13 +130,14 @@ export class TurnMeter extends DurableObject<Env> {
     const reading = this.recent();
     const room = reading ? this.room(reading) : 0;
     const over = reading ? this.over(reading) : [];
-    const live = this.live();
-    const past = live.filter(({ account }) => over.includes(account));
-    const within = live.filter(({ account }) => !over.includes(account));
+    const working = this.working();
+    const past = working.filter(({ account }) => over.includes(account));
+    const within = working.filter(({ account }) => !over.includes(account));
     const revoked = await this.revoke([...past, ...within.slice(0, Math.max(0, within.length - room))]);
-    const left = this.live();
-    // Without those that ended by themselves.
-    this.save(left);
+    const left = this.working();
+    // Without those whose [`TAIL`] is over.
+    this.save(this.held());
+    if (left.length) await this.watch();
     logEvent("turn_usage", {
       route: room ? "open" : "closed",
       ...(!room && { why: reading ? "monthly_limit" : "unread" }),
@@ -133,13 +153,14 @@ export class TurnMeter extends DurableObject<Env> {
 
   /** Saves Cloudflare's figures. When they can't be read, the last ones stay and grow old. */
   private async read() {
+    if (!turnReady(this.env)) return;
     const at = Date.now();
     const saved = this.ctx.storage.kv.get<Reading>("reading");
     const oldest = day(at - (DAYS - 1) * DAY);
-    // From the day before the last reading, since a day's last bytes come after it ends.
-    const since = saved && saved.at <= at ? day(saved.at - DAY) : oldest;
+    // Every day on the first reading of each, for figures that came late. Then the last two.
+    const since = saved && day(saved.at) === day(at) ? day(at - DAY) : oldest;
     try {
-      const usage = await turnUsage(this.env, since > oldest ? since : oldest, day(at));
+      const usage = await turnUsage(this.env, since, day(at));
       const days: Reading["days"] = {};
       // A day's figure never goes down, so one that Cloudflare lost makes no room.
       for (const [date, bytes] of [...Object.entries(saved?.days ?? {}), ...usage.days])
@@ -152,15 +173,16 @@ export class TurnMeter extends DurableObject<Env> {
     }
   }
 
-  /** Ends `credentials` before their time, and answers how many. One that Cloudflare couldn't end
-   *  still counts, and the next check tries again if there's still no room for it. */
-  private async revoke(credentials: Live[]): Promise<number> {
+  /** Revokes `credentials`, and answers how many it could. One that it couldn't still works, and the
+   *  next check tries again if there's still no room for it. */
+  private async revoke(credentials: Held[]): Promise<number> {
     if (!credentials.length) return 0;
     const ended = new Set<string>();
-    const end = async ({ username }: Live) => void ((await revokeTurn(this.env, username)) && ended.add(username));
+    const end = async ({ username }: Held) => void ((await revokeTurn(this.env, username)) && ended.add(username));
     for (let at = 0; at < credentials.length; at += REVOKES)
       await Promise.all(credentials.slice(at, at + REVOKES).map(end));
-    this.save(this.live().filter(({ username }) => !ended.has(username)));
+    const now = Date.now();
+    this.save(this.held().map((held) => (ended.has(held.username) ? { ...held, ends: Math.min(held.ends, now) } : held)));
     return ended.size;
   }
 
@@ -192,12 +214,17 @@ export class TurnMeter extends DurableObject<Env> {
     return this.daily() ? Math.max(0, Math.floor((this.monthly() - this.used(reading)) / UNCOUNTED)) : 0;
   }
 
-  /** The credentials that still work, the soonest to end first. */
-  private live(): Live[] {
-    return (this.ctx.storage.kv.get<Live[]>("live") ?? []).filter(({ ends }) => ends > Date.now());
+  /** The credentials that may still carry packets, the first given first. */
+  private held(): Held[] {
+    return (this.ctx.storage.kv.get<Held[]>("held") ?? []).filter(({ ends }) => ends + TAIL > Date.now());
   }
 
-  private save(live: Live[]) {
-    this.ctx.storage.kv.put("live", live);
+  /** Those of them that Cloudflare still takes. */
+  private working(): Held[] {
+    return this.held().filter(({ ends }) => ends > Date.now());
+  }
+
+  private save(held: Held[]) {
+    this.ctx.storage.kv.put("held", held);
   }
 }

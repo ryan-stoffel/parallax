@@ -3,11 +3,13 @@ import type { Env } from "./index";
 import { logEvent } from "./log";
 
 /** How long a credential works, in seconds, unless it's revoked. plxd leaves the relayed path a
- *  minute before that, and asks for another. */
-export const TURN_TTL = 60 * 60;
+ *  minute before that, and has the next one about 2 s later. Short, since a credential's own end is
+ *  the one stop that needs nothing else to work (0118). */
+export const TURN_TTL = 15 * 60;
 
-/** How long Cloudflare has to answer. plxd waits a little longer than this. */
-const TIMEOUT = 5_000;
+/** How long Cloudflare has to answer each call. plxd waits 6 s for a credential, and the relay may
+ *  have to end its host's last one before it asks for another. */
+const TIMEOUT = { usage: 5_000, issue: 3_000, revoke: 2_000 };
 
 /** The most rows a usage query asks for, which is the most Cloudflare answers with. */
 export const MAX_ROWS = 10_000;
@@ -27,12 +29,12 @@ export const turnReady = (env: Env) =>
 export const turnOn = (env: Env, user: string) => turnReady(env) && listed(env.TURN_USERS, user);
 
 /** A call to the TURN key's API, for its credentials. */
-const keyApi = (env: Env, path: string, body?: object) =>
+const keyApi = (env: Env, path: string, timeout: number, body?: object) =>
   fetch(`${env.TURN_API ?? "https://rtc.live.cloudflare.com"}/v1/turn/keys/${env.TURN_KEY_ID}/credentials/${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "content-type": "application/json" },
     body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT),
+    signal: AbortSignal.timeout(timeout),
   });
 
 /** An error's name alone: its message can hold the request's URL, which has the key's id. */
@@ -44,7 +46,10 @@ const named = (error: unknown) => (error instanceof Error ? error.name : typeof 
  */
 export async function turnCredential(env: Env, account: string): Promise<TurnCredential | null> {
   try {
-    const response = await keyApi(env, "generate-ice-servers", { ttl: TURN_TTL, customIdentifier: account });
+    const response = await keyApi(env, "generate-ice-servers", TIMEOUT.issue, {
+      ttl: TURN_TTL,
+      customIdentifier: account,
+    });
     if (!response.ok) {
       await response.body?.cancel();
       logEvent("turn_failed", { status: response.status });
@@ -61,10 +66,11 @@ export async function turnCredential(env: Env, account: string): Promise<TurnCre
   return null;
 }
 
-/** Ends a credential before its time. False when Cloudflare didn't say it has. */
+/** Has Cloudflare refuse a credential before its time. False when it didn't say it will. What the
+ *  credential already carries goes on for a while (meter.ts). */
 export async function revokeTurn(env: Env, username: string): Promise<boolean> {
   try {
-    const response = await keyApi(env, `${encodeURIComponent(username)}/revoke`);
+    const response = await keyApi(env, `${encodeURIComponent(username)}/revoke`, TIMEOUT.revoke);
     await response.body?.cancel();
     if (response.ok) return true;
     logEvent("turn_revoke_failed", { status: response.status });
@@ -109,7 +115,7 @@ export async function turnUsage(env: Env, from: string, today: string): Promise<
     method: "POST",
     headers: { authorization: `Bearer ${env.TURN_USAGE_TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({ query }),
-    signal: AbortSignal.timeout(TIMEOUT),
+    signal: AbortSignal.timeout(TIMEOUT.usage),
   });
   if (!response.ok) {
     await response.body?.cancel();

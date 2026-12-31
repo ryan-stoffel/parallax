@@ -125,14 +125,14 @@ Two computers with no direct path can run their session over Cloudflare's TURN s
 
 #### Limits
 
-Once a minute the Worker reads what Cloudflare counted, and stops the route at either limit until there's room again (0118 has how). Sessions then use the relay as before, with no error. Two optional vars set the limits, in GB of 1,000,000,000 bytes, counting both directions:
+Once a minute the Worker reads what Cloudflare counted, and stops the route at either limit until there's room again (0118 has how). When the schedule doesn't run, the meter's own alarm does the same. New sessions then use the relay as before, and those on the route are back on it within about 5 minutes, with no error. Two optional vars set the limits, in GB of 1,000,000,000 bytes, counting both directions:
 
 | Var | Default | Covers |
 | --- | --- | --- |
 | `TURN_MONTHLY_GB` | 900 | All accounts together, in any 31 days in a row. Cloudflare gives 1,000 GB a month free |
 | `TURN_DAILY_GB` | 0.5 | One account's computers together, in a UTC day |
 
-To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each session on the route holds 6 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have it at once: 150 by default, and none under 6. A value that isn't a number above 0 turns the route off. Raising it past 1,000 can cost money.
+To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each credential holds 15 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have the route at once: 60 credentials by default, which is about 40 lasting sessions, and none under 15. A raised `TURN_DAILY_GB` counts for an account already past it from the next day. A value that isn't a number above 0 turns the route off. Raising it past 1,000 can cost money.
 
 To see where it stands, run this and wait up to a minute. Production keeps no logs, so it shows only lines from now on. It needs `wrangler login`, since the deploy token above can't do it:
 
@@ -143,7 +143,7 @@ corepack pnpm exec wrangler tail --env="" --search turn_usage
 - `route` is `open`, or `closed` with `why`: `monthly_limit`, or `unread` when Cloudflare's count couldn't be read. A line with `"where":"turn_usage"` then says why in `message`.
 - `month_gb` is what was used in 31 days, and `month_limit_gb` its limit.
 - `accounts_past_day` is how many accounts are past `day_limit_gb` today.
-- `credentials` is how many are in use, `credentials_room` how many there's room for, and `revoked` how many this reading ended.
+- `credentials` is how many work, `credentials_room` how many there's room for, and `revoked` how many this reading ended.
 
 #### Set up
 
@@ -159,7 +159,7 @@ Ryan sets it up once in production, in the same deploy as the code, because each
 
    Its value shows only once. It can read all of the account's analytics and change nothing.
 4. In Clerk's production instance, open Users and copy your user id, which starts with `user_`.
-5. Do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines. Its last line also sets the account id for the next step. Then run these four lines one at a time, and paste each value. They show nothing.
+5. Do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines. Its last line also sets the account id for the next steps. Then run these four lines one at a time, and paste each value. They show nothing.
 
    ```sh
    read -rs "TURN_ID?TURN key id: "
@@ -168,7 +168,14 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    read -rs "TURN_ACCOUNTS?Your Clerk user id: "
    ```
 
-6. Deploy with all of them, in place of the deploy command above. It deploys nothing when a value doesn't look right.
+6. Check that the token can read what the relay asks for, before a deploy drops every connection:
+
+   ```sh
+   printf 'header = "Authorization: Bearer %s"' "$TURN_USAGE" | curl -s -K - https://api.cloudflare.com/client/v4/graphql --json '{"query":"{ viewer { accounts(filter: { accountTag: \"'$CLOUDFLARE_ACCOUNT_ID'\" }) { settings { callsTurnUsageAdaptiveGroups { enabled maxDuration notOlderThan maxPageSize } } } } }"}'
+   ```
+
+   Deploy only if it says `"enabled":true`, `maxDuration` and `notOlderThan` of at least 2678400 (31 days, in seconds), and `maxPageSize` of at least 10000. With less, every reading fails and the route never opens, so the code has to ask for less at a time first. An error means the token or its permission is wrong.
+7. Deploy with all of them, in place of the deploy command above. It deploys nothing when a value doesn't look right. If it fails, run step 5's four lines again first.
 
    ```sh
    if [[ -n $TURN_ID && -n $TURN_TOKEN && -n $TURN_USAGE && -n $CLOUDFLARE_ACCOUNT_ID && $TURN_ACCOUNTS == user_* ]]; then printf '{"TURN_KEY_ID":"%s","TURN_KEY_API_TOKEN":"%s","TURN_ACCOUNT_ID":"%s","TURN_USAGE_TOKEN":"%s","TURN_USERS":"%s"}' "$TURN_ID" "$TURN_TOKEN" "$CLOUDFLARE_ACCOUNT_ID" "$TURN_USAGE" "$TURN_ACCOUNTS" | corepack pnpm exec wrangler deploy --env="" --secrets-file /dev/stdin; else echo "Not deployed: a value is missing, or the user id doesn't start with user_"; fi
@@ -177,28 +184,28 @@ Ryan sets it up once in production, in the same deploy as the code, because each
    ```
 
    The last line should print `401`. Later deploys keep the secrets.
-7. Run the `wrangler tail` command under [Limits](#limits). Within a minute it should show `"route":"open"`. After the first deploy with a schedule, Cloudflare can take 15 minutes to start it, and until then nobody gets the route.
-8. In the Cloudflare dashboard, open Manage Account > Billing > Billable Usage, select Create budget alert, and set it to $1, or a little over what the account's usage costs in a normal month. It only sends an email, and it doesn't depend on this code.
+8. Check that it counts. Run the `wrangler tail` command under [Limits](#limits). Within a minute it should show `"route":"open"`. After the first deploy with a schedule, Cloudflare can take 15 minutes to start it, and until then nobody gets the route. Then use the route: open a thread on another computer, and wait until the app shows "Fast route through Parallax Connect". Within about 2 minutes `month_gb` has to go above 0 and keep rising. **If it stays at 0, the count doesn't work, and nothing would stop the route at its limits.** Turn it off as below.
+9. In the Cloudflare dashboard, open Manage Account > Billing > Billable Usage, select Create budget alert, and set it to $1, or a little over what the account's usage costs in a normal month. It only sends an email, and it doesn't depend on this code.
 
-To turn the route off for everyone, run `corepack pnpm exec wrangler secret delete TURN_USERS --env=""`. Like a deploy, that drops every connection, and the sessions come back without the route. To also end the credentials in use within about a minute, deploy with `--var TURN_MONTHLY_GB:0` instead. The next deploy without it turns the route on again. Use one of these rather than `wrangler rollback`: Cloudflare can't roll a Worker back past the deploy that first added the count, since that adds a Durable Object class.
+To turn the route off for everyone, run `corepack pnpm exec wrangler secret delete TURN_USERS --env=""`. Like a deploy, that drops every connection, and the sessions come back without the route. Two other ways:
+
+- `corepack pnpm exec wrangler deploy --env="" --var TURN_MONTHLY_GB:0`, on the commit that is deployed, also revokes the credentials in use. The next deploy without it turns the route on again.
+- Deleting the TURN key in the dashboard needs none of this code. Its credentials stop working [soon after, though not at once](https://developers.cloudflare.com/realtime/turn/generate-credentials/#replace-a-hexadecimal-turn-key).
+
+**When a deploy of the relay goes wrong**, for any reason, `wrangler rollback` can't go back past the first deploy that has `TurnMeter`, since [Cloudflare refuses that](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) once a Durable Object class was added. Don't deploy an older commit either. Deploy a fix that keeps `wrangler.toml`'s `v3` migration, the `TURN_METER` binding, and the `TurnMeter` class: revert the change that broke it on top of the current commit.
 
 #### Checks on real use
 
-Do these on staging before `TURN_USERS` lists anyone else in production. They need the analytics token, so nobody has done them yet:
+Do these before `TURN_USERS` lists anyone else in production. They need the analytics token, so nobody has done them yet:
 
-1. **How far behind the count runs, and how soon a revoked credential stops.** Set `TURN_DAILY_GB = "0.1"` under `[env.staging.vars]` without committing it, and run `pnpm deploy:staging`. Send steady traffic between two computers on the route, and follow `wrangler tail --env staging --search turn_usage`. Note three times: when 0.1 GB had been sent, when a line says `"revoked":1`, and when the session leaves the route. From the first to the second should take under 30 s plus the minute between readings. From the second to the third should take under 30 s, or `UNCOUNTED` in `src/meter.ts` has to grow.
-2. **What the count may ask for.** This should say `enabled` is true, `maxDuration` is at least 2,678,400 (31 days, in seconds), and `maxPageSize` is at least 10,000. Paste the token when it asks. `CLOUDFLARE_ACCOUNT_ID` is set as in step 5 above.
-
-   ```sh
-   read -rs "TURN_USAGE?Analytics token: "
-   printf 'header = "Authorization: Bearer %s"' "$TURN_USAGE" | curl -s -K - https://api.cloudflare.com/client/v4/graphql --json '{"query":"{ viewer { accounts(filter: { accountTag: \"'$CLOUDFLARE_ACCOUNT_ID'\" }) { settings { callsTurnUsageAdaptiveGroups { enabled maxDuration notOlderThan maxPageSize } } } } }"}'
-   ```
-
-3. **Which direction Cloudflare charges for.** After a day of real use, compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. If only one is there, a later change can count that one alone.
+1. **How far behind the count runs.** On staging, send 100 MB between two computers on the route at a known time, and follow `corepack pnpm exec wrangler tail --env staging --search turn_usage`. `month_gb` should show it in under 30 s plus the minute between readings.
+2. **Which direction Cloudflare charges for.** After a day of real use, compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. If only one is there, a later change can count that one alone. The two values are set as in steps 5 and 6 above.
 
    ```sh
    printf 'header = "Authorization: Bearer %s"' "$TURN_USAGE" | curl -s -K - https://api.cloudflare.com/client/v4/graphql --json '{"query":"{ viewer { accounts(filter: { accountTag: \"'$CLOUDFLARE_ACCOUNT_ID'\" }) { callsTurnUsageAdaptiveGroups(limit: 1, filter: { date_geq: \"<YYYY-MM-DD>\", date_leq: \"<YYYY-MM-DD>\" }) { sum { egressBytes ingressBytes } } } } }"}'
    ```
+
+How soon a revoked credential stops was measured on 2026-12-31: 20 to 286 s in 28 tries, and 10 to 115 s after a credential's own end (0118). `TAIL` in `src/meter.ts` allows 6 minutes for either.
 
 #### On staging
 
