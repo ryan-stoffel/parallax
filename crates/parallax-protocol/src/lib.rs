@@ -163,10 +163,12 @@ pub use git::{
     AgentCommitParams, AgentGitStatusParams, AgentPushParams, GitStatus, RepoGitStatusParams,
 };
 pub use guest::{
-    GuestCreateParams, GuestCreateResult, GuestEntry, GuestEventParams, GuestHistoryParams,
-    GuestHistoryResult, GuestItem, GuestLink, GuestListParams, GuestListResult, GuestRevokeParams,
+    GuestAttachParams, GuestAttachResult, GuestCreateParams, GuestCreateResult, GuestEntry,
+    GuestEventParams, GuestFile, GuestHistoryParams, GuestHistoryResult, GuestItem, GuestLink,
+    GuestListParams, GuestListResult, GuestReadFileParams, GuestReadFileResult, GuestRevokeParams,
     GuestSnapshot, GuestSubscribeParams, GuestSubscribeResult, GuestSuggestParams,
-    GuestSuggestResult, GuestSuggestion, GuestSuggestionParams, GuestThread,
+    GuestSuggestResult, GuestSuggestion, GuestSuggestionParams, GuestSuggestionState,
+    GuestSuggestionsParams, GuestSuggestionsResult, GuestThread,
 };
 pub use handshake::{
     Capabilities, ClientInfo, InitializeParams, InitializeProtocol, InitializeResult, ProtocolRange,

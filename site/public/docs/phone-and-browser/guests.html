@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.3HOIDMSC.js"></script>
+    <script type="module" src="/assets/docs.J3BKIVZO.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -106,24 +106,28 @@
           <nav class="contents" aria-label="On this page">
             <p aria-hidden="true">On this page</p>
             <details><summary>On this page</summary>
-              <ul><li><a href="#share-a-thread">Share a thread</a></li><li><a href="#what-the-guest-sees">What the guest sees</a></li><li><a href="#suggested-messages">Suggested messages</a></li><li><a href="#stop-sharing">Stop sharing</a></li><li><a href="#messages-a-guest-may-see">Messages a guest may see</a></li><li><a href="#what-you-trust">What you trust</a></li></ul>
+              <ul><li><a href="#share-a-thread">Share a thread</a></li><li><a href="#what-the-guest-sees">What the guest sees</a></li><li><a href="#suggested-messages">Suggested messages</a></li><li class="in"><a href="#files-with-a-message">Files with a message</a></li><li><a href="#stop-sharing">Stop sharing</a></li><li><a href="#messages-a-guest-may-see">Messages a guest may see</a></li><li><a href="#what-you-trust">What you trust</a></li></ul>
             </details>
           </nav>
           <div class="text prose">
 <p>A guest link shows one thread, live, to one person in one browser. It's read-only and ends after 24 hours. The guest doesn't need a Parallax account.</p>
 <h2 id="share-a-thread"><a class="self" href="#share-a-thread">Share a thread</a></h2>
 <p>The thread's computer needs <a href="/docs/computers/connect">Parallax Connect</a> and <strong>Parallax on the web</strong> turned on.</p>
-<ol><li>Open the thread's menu and choose <strong>Share with guest…</strong>.</li><li>Choose whether the <strong>Guest can suggest messages</strong>. It's off by default.</li><li>Choose <strong>Create link</strong>, then <strong>Copy link</strong>.</li><li>Send the link to one person.</li></ol>
+<ol><li>Open the thread's menu and choose <strong>Share with guest…</strong>.</li><li>Choose whether the <strong>Guest can suggest messages</strong>. It's on by default.</li><li>Choose <strong>Create link</strong>, then <strong>Copy link</strong>.</li><li>Send the link to one person.</li></ol>
 <div class="callout warning" role="note"><p class="kind">Warning</p><p>The guest sees the whole thread, including everything the agent read or printed, such as file contents and command output. Read it through before you share it.</p></div>
 <p>Copy the link before you close the window. Parallax doesn't keep it. If you lose it, stop sharing and create another.</p>
 <p>The phone app has <strong>Share with guest</strong> in a thread's menu too. A read-only device can't make links.</p>
 <h2 id="what-the-guest-sees"><a class="self" href="#what-the-guest-sees">What the guest sees</a></h2>
 <p>The page opens only when the guest chooses <strong>Open</strong>, and then works only in that browser. Anyone else who has the link is refused.</p>
 <table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">The guest sees</th><th role="columnheader" scope="col">The guest doesn't see</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">The thread's title, status and when it was made</td><td role="cell">Any other thread, project or computer</td></tr><tr role="row"><td role="cell">Your messages and the agent's replies</td><td role="cell">Files, diffs, terminals and settings</td></tr><tr role="row"><td role="cell">The agent's tool calls and their output</td><td role="cell">Images in messages</td></tr><tr role="row"><td role="cell">New messages as they come</td><td role="cell">Your account or your devices</td></tr></tbody></table>
-<p>Files and diffs aren't open to the guest, but a tool call's output can contain parts of them.</p>
+<p>Files and diffs aren't open to the guest, but a tool call's output can contain parts of them. A file you attached to a message shows by its name.</p>
 <h2 id="suggested-messages"><a class="self" href="#suggested-messages">Suggested messages</a></h2>
-<p>If you allowed it, the guest can write messages for you to consider. Each waits at the end of the thread until you send or dismiss it. One you send runs as your own message. Up to 5 can wait at once.</p>
-<p>A suggestion comes from someone else. Read it as carefully as you'd read a command you were asked to run.</p>
+<p>Unless you turned it off, the guest can write messages for you to consider. Each waits at the end of the thread until you send or dismiss it. One you send runs as your own message. Up to 5 can wait at once.</p>
+<p>The thread shows <strong>Needs you</strong>, and your computers and <a href="/docs/phone-and-browser/notifications">phone</a> notify you. The notification names the thread and never says what the guest wrote. The guest's page says whether a message is waiting, was sent or was dismissed.</p>
+<h3 id="files-with-a-message"><a class="self" href="#files-with-a-message">Files with a message</a></h3>
+<p>A message can carry up to 4 files, 10 MB together. They can be images, PDFs or plain text files. The images can be 50 megapixels together. Choose a file to look at it before you send the message. An agent can read more in a PDF than its pages show, such as white text.</p>
+<p>Until you choose <strong>Send</strong>, the files are only in the memory of your computer's <code>plxd</code>, and no agent can read them. <strong>Send</strong> saves them on the computer, as if you had attached them. <strong>Dismiss</strong> and the end of the link delete them.</p>
+<div class="callout warning" role="note"><p class="kind">Warning</p><p>A suggestion and its files come from someone else. Read them as carefully as you'd read a command you were asked to run.</p></div>
 <h2 id="stop-sharing"><a class="self" href="#stop-sharing">Stop sharing</a></h2>
 <p>Open the same window and choose <strong>Stop sharing</strong>. The guest is cut off at once. The window also shows when the link expires, and whether and when it was opened. If it was opened before you sent it, stop sharing and make a new one.</p>
 <p>A link also ends when:</p>

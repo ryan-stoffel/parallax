@@ -51,6 +51,12 @@ test("it keeps live threads however old and recently ended ones, with a time a b
   expect(seen[2]!.at).toBe(NOW - 2 * 3_600_000);
 });
 
+test("a thread whose guest's message waits needs the user", () => {
+  const shared = computer();
+  shared.view.state.guests = { ended: ["m1"] };
+  expect(threadStatus([shared], NOW).seen.map((e) => [e.run, e.state])).toContainEqual(["ended", "needsYou"]);
+});
+
 test("a computer not known now says nothing, so what's kept for it stays", () => {
   expect(threadStatus([computer({ connectedNow: false })], NOW)).toEqual({ seen: [], connected: [] });
   expect(threadStatus([computer({ loading: true })], NOW)).toEqual({ seen: [], connected: [] });

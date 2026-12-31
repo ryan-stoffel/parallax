@@ -1,8 +1,9 @@
+// @vitest-environment happy-dom
 import { expect, test } from "vite-plus/test";
 
 import type { GuestEntry } from "../../protocol/generated/protocol";
 import { applyEvents, emptyTranscript } from "../transcript";
-import { latestStatus, loggedEvents } from "./guestThread";
+import { latestStatus, loggedEvents, sendDraft, type GuestRpc } from "./guestThread";
 
 const THREAD = "01a0d349-6e00-7c9e-80e2-0426486a8cae";
 const TURN = "01a0f1c2-3d4e-7f50-8a61-7b8c9d0e1f21";
@@ -70,4 +71,32 @@ test("a kind this version doesn't know is skipped", () => {
   const unknown = { seq: 2, time: TIME, items: [{ kind: "future" }] } as unknown as GuestEntry;
   expect(loggedEvents([unknown], THREAD)).toEqual([]);
   expect(latestStatus([unknown])).toBeUndefined();
+});
+
+test("files go to plxd as one draft, a piece at a time, an empty one too", async () => {
+  const calls: { draft?: string; name: string; offset: number; bytes: number }[] = [];
+  const rpc = {
+    call: async (_method: string, params: { draft?: string; data: string } & object) => {
+      const { data, threadId: _thread, ...rest } = params as never as Record<string, string>;
+      calls.push({ ...(rest as never as (typeof calls)[number]), bytes: atob(data!).length });
+      return { draft: "d1" };
+    },
+  } as unknown as Pick<GuestRpc, "call">;
+  const shares: [number, number][] = [];
+  const big = new File([new Uint8Array(256 * 1024 + 10)], "big.png");
+  const draft = await sendDraft(rpc, THREAD, [big, new File([], "empty.txt")], (index, share) =>
+    shares.push([index, share]),
+  );
+  expect(draft).toBe("d1");
+  expect(calls).toEqual([
+    { name: "big.png", offset: 0, bytes: 256 * 1024 },
+    { draft: "d1", name: "big.png", offset: 256 * 1024, bytes: 10 },
+    { draft: "d1", name: "empty.txt", offset: 0, bytes: 0 },
+  ]);
+  expect(shares.at(0)![1]).toBeLessThan(1);
+  expect(shares.slice(1)).toEqual([
+    [0, 1],
+    [1, 1],
+  ]);
+  expect(await sendDraft(rpc, THREAD, [], () => {})).toBeUndefined();
 });

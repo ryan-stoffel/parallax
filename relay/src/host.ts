@@ -1146,7 +1146,7 @@ export class HostRelay extends DurableObject<Env> {
       }
       await this.ctx.storage.put("guests", guests);
     } else if (parsed?.t === "push") {
-      const { run, state, sealed } = parsed;
+      const { run, state, sealed, guest } = parsed;
       const valid =
         typeof run === "string" &&
         run.length <= 64 &&
@@ -1157,7 +1157,7 @@ export class HostRelay extends DurableObject<Env> {
       const account = this.env.USERS.get(this.env.USERS.idFromName(owner.user));
       // A `sealed` past the cap is dropped, and the push goes with the fixed text.
       const carried = typeof sealed === "string" && sealed.length <= MAX_SEALED ? sealed : undefined;
-      await account.push(owner.hostId, run, state as Notification["state"], carried);
+      await account.push(owner.hostId, run, state as Notification["state"], carried, guest === true);
     } else if (parsed?.t === "spare") {
       // plxd asks once its spare was taken or ended, so a spare still listed is no longer offered.
       // One whose claim was lost in a reset has its client (PLX-1506), and stays counted until it

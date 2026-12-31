@@ -73,6 +73,9 @@ pub fn secret_files_dir(data_dir: &Path, run: RunId) -> PathBuf {
 
 /// The data folder's [`DataDir::uploads_dir`], by name.
 pub const UPLOADS_DIR: &str = "uploads";
+/// How the folder of a guest's file (0108) in `uploads/` starts, before its id. The app's
+/// `isGuestFile` knows it, and draws no preview of a PDF there by itself.
+pub const GUEST_UPLOAD: &str = "guest-";
 
 /// Where in the data folder a Linux plxd built with its own `bwrap` and `socat` puts them for
 /// Claude Code's worker sandbox (PLX-895, `linux_sandbox::bundled_dir`).

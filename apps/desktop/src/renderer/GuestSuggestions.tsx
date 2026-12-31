@@ -1,8 +1,10 @@
 import { t } from "i18next";
 import { ArrowUp, X } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
-import type { GuestLink } from "../protocol/generated/protocol";
+import type { GuestLink, GuestSuggestion } from "../protocol/generated/protocol";
+import { guestFiles } from "./guestFiles";
+import { GuestFileCards } from "./GuestFileCards";
 import { setGuestLinks } from "./guestLinks";
 import { notify } from "./notifications";
 import { popoverBeside } from "./ui";
@@ -13,8 +15,8 @@ const action =
 /**
  * The messages a thread's guest suggested (0108), as a tab over the composer like the queue's.
  * Each waits in plxd until the owner sends it, as their own turn with the thread's permissions, or
- * dismisses it. So each is shown whole, to be read before it's sent. `compact` shows only how many
- * wait, opening the list above itself, for a place beside other tabs.
+ * dismisses it. So each is shown whole, its files too, to be read before it's sent. `compact` shows
+ * only how many wait, opening the list above itself, for a place beside other tabs.
  */
 export function GuestSuggestions({
   hostId,
@@ -29,9 +31,14 @@ export function GuestSuggestions({
   const [busy, setBusy] = useState(false);
   const suggestions = link.suggestions ?? [];
 
-  async function answer(method: "guest/send" | "guest/dismiss", suggestion: string) {
+  async function answer(method: "guest/send" | "guest/dismiss", suggestion: GuestSuggestion) {
     setBusy(true);
-    const done = await window.parallax.request(hostId, method, { link: link.id, suggestion });
+    const done = await window.parallax.request(hostId, method, {
+      link: link.id,
+      suggestion: suggestion.id,
+      // plxd sends one with files only from an app that showed them.
+      ...(suggestion.files && { files: suggestion.files.length }),
+    });
     setBusy(false);
     if ("error" in done)
       return notify({
@@ -51,33 +58,19 @@ export function GuestSuggestions({
           {suggestions.length}
         </span>
       </div>
-      <ol className="max-h-48 overflow-y-auto">
+      <ol
+        className={`${suggestions.some((s) => s.files) ? "max-h-72" : "max-h-48"} overflow-y-auto`}
+      >
         {suggestions.map((s) => (
-          <li key={s.id} className="flex items-start gap-1 border-t border-border px-2.5 py-1.5">
-            <span className="min-w-0 flex-1 py-0.5 pl-1.5 break-words whitespace-pre-wrap">
-              {s.text}
-            </span>
-            <button
-              type="button"
-              className={action}
-              disabled={busy}
-              aria-label={t("Send")}
-              title={t("Send")}
-              onClick={() => void answer("guest/send", s.id)}
-            >
-              <ArrowUp aria-hidden />
-            </button>
-            <button
-              type="button"
-              className={action}
-              disabled={busy}
-              aria-label={t("Dismiss")}
-              title={t("Dismiss")}
-              onClick={() => void answer("guest/dismiss", s.id)}
-            >
-              <X aria-hidden />
-            </button>
-          </li>
+          <Suggestion
+            key={s.id}
+            hostId={hostId}
+            link={link.id}
+            suggestion={s}
+            busy={busy}
+            onSend={() => void answer("guest/send", s)}
+            onDismiss={() => void answer("guest/dismiss", s)}
+          />
         ))}
       </ol>
     </section>
@@ -105,4 +98,89 @@ export function GuestSuggestions({
       </div>
     </>
   );
+}
+
+/** One message: its text and its files, with Send, once its files show, and Dismiss. */
+function Suggestion({
+  hostId,
+  link,
+  suggestion,
+  busy,
+  onSend,
+  onDismiss,
+}: {
+  hostId: string;
+  link: string;
+  suggestion: GuestSuggestion;
+  busy: boolean;
+  onSend: () => void;
+  onDismiss: () => void;
+}) {
+  const { files, error, retry } = useGuestFiles(hostId, link, suggestion);
+  const unseen = !!suggestion.files && !files;
+  const send = unseen ? t("Send, once its files load") : t("Send");
+  return (
+    <li className="flex items-start gap-1 border-t border-border px-2.5 py-1.5">
+      <div className="min-w-0 flex-1 py-0.5 pl-1.5">
+        {suggestion.text && <p className="break-words whitespace-pre-wrap">{suggestion.text}</p>}
+        {suggestion.files && (
+          <GuestFileCards names={suggestion.files.map((f) => f.name)} files={files} />
+        )}
+        {error && (
+          <p role="alert" className="text-danger">
+            {t("Couldn't load its files.")}{" "}
+            <button type="button" className="underline underline-offset-4" onClick={retry}>
+              {t("Try again")}
+            </button>
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        className={action}
+        disabled={busy || unseen}
+        aria-label={send}
+        title={send}
+        onClick={onSend}
+      >
+        <ArrowUp aria-hidden />
+      </button>
+      <button
+        type="button"
+        className={action}
+        disabled={busy}
+        aria-label={t("Dismiss")}
+        title={t("Dismiss")}
+        onClick={onDismiss}
+      >
+        <X aria-hidden />
+      </button>
+    </li>
+  );
+}
+
+/** `suggestion`'s files, once read, or that they couldn't be, with a way to try again. */
+function useGuestFiles(hostId: string, link: string, suggestion: GuestSuggestion) {
+  const [files, setFiles] = useState<File[]>();
+  const [error, setError] = useState(false);
+  const [tries, setTries] = useState(0);
+  const { id } = suggestion;
+  useEffect(() => {
+    if (!suggestion.files) return;
+    let live = true;
+    guestFiles(hostId, link, suggestion).then(
+      (read) => live && setFiles(read),
+      () => live && setError(true),
+    );
+    return () => {
+      live = false;
+    };
+    // Its files never change once it waits, though each read of the links makes it anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostId, link, id, tries]);
+  const retry = () => {
+    setError(false);
+    setTries((n) => n + 1);
+  };
+  return { files, error, retry };
 }

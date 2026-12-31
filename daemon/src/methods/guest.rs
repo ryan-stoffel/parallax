@@ -2,33 +2,45 @@
 //!
 //! The owner, from a full-access session, makes a link with `guest/create`, reads them with
 //! `guest/list`, ends one with `guest/revoke`, and sends or drops a guest's waiting message with
-//! `guest/send` and `guest/dismiss`. A guest sends one with `guest/suggest` while its link allows
-//! it. Links themselves live in [`crate::server::remote::guest`].
+//! `guest/send` and `guest/dismiss`, reading the files with it first with `guest/readFile`. A guest
+//! sends one with `guest/suggest` while its link allows it, its files before it with
+//! `guest/attach`, and reads what became of it with `guest/suggestions`. Links themselves live in
+//! [`crate::server::remote::guest`].
 //!
 //! [`admits`] runs before any method a guest's connection calls: a method its level allows
-//! ([`read_only::allows_guest`]), on a live link, within [`guest::MAX_READS`] a minute, for the
-//! link's own thread id.
+//! ([`read_only::allows_guest`]), on a live link, within its limits a minute, for the link's own
+//! thread id.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use parallax_protocol::jsonrpc::{ErrorObject, Request};
 use parallax_protocol::methods::RequestName;
 use parallax_protocol::{
-    ClientInfo, ErrorKind, GuestCreateParams, GuestCreateResult, GuestEntry, GuestHistoryParams,
-    GuestHistoryResult, GuestListParams, GuestListResult, GuestRevokeParams, GuestSnapshot,
+    ClientInfo, ErrorKind, GuestAttachParams, GuestAttachResult, GuestCreateParams,
+    GuestCreateResult, GuestEntry, GuestHistoryParams, GuestHistoryResult, GuestListParams,
+    GuestListResult, GuestReadFileParams, GuestReadFileResult, GuestRevokeParams, GuestSnapshot,
     GuestSubscribeParams, GuestSubscribeResult, GuestSuggestParams, GuestSuggestResult,
-    GuestSuggestionParams, GuestThread, LoggedEvent, PROTOCOL_VERSION, RunId,
-    SubscribeThreadParams, ThreadHistoryParams, ThreadSnapshot,
+    GuestSuggestionParams, GuestSuggestionsParams, GuestSuggestionsResult, GuestThread,
+    LoggedEvent, PROTOCOL_VERSION, RunId, SubscribeThreadParams, ThreadHistoryParams,
+    ThreadSnapshot,
 };
+use uuid::Uuid;
 
-use super::agent::{check_message, plain_message};
+use super::agent::plain_message;
 use super::{Context, Cursor, Session, read_only};
-use crate::server::remote::guest::{self, Link, refusal};
+use crate::paths::GUEST_UPLOAD;
+use crate::server::Daemon;
+use crate::server::remote::guest::{self, Claimed, Link, refusal};
 use crate::store::store_error;
+use crate::{agents, images};
 
 /// What a guest hears for a method outside its list, another thread, or an ended link.
 const OUTSIDE: &str = "A guest link shows one thread and can't call this.";
 
 /// Whether guest `link`'s connection may make `request`: a guest method, on a live link, within its
-/// reads a minute, naming the link's thread wherever the method names one.
+/// limits a minute, naming the link's thread wherever the method names one.
 pub(super) fn admits(link: &Link, request: &Request) -> Result<(), ErrorObject> {
     let Some(method) =
         RequestName::from_name(&request.method).filter(|method| read_only::allows_guest(*method))
@@ -38,11 +50,19 @@ pub(super) fn admits(link: &Link, request: &Request) -> Result<(), ErrorObject> 
     if !link.live() {
         return Err(refusal("This guest link has ended."));
     }
-    if !link.take_read() {
-        return Err(ErrorObject::parallax(
-            ErrorKind::GuestRateLimited,
+    let (within, limit) = match method {
+        // A file goes in pieces, and a wait for the owner's answer ends about every minute.
+        RequestName::GuestAttach | RequestName::GuestSuggestions => (
+            link.take_piece(),
+            "A guest gets 60 pieces of files a minute. Try again shortly.",
+        ),
+        _ => (
+            link.take_read(),
             "A guest gets 10 reads a minute. Try again shortly.",
-        ));
+        ),
+    };
+    if !within {
+        return Err(ErrorObject::parallax(ErrorKind::GuestRateLimited, limit));
     }
     let thread: Option<RunId> = match method {
         RequestName::GuestSubscribe => request
@@ -55,6 +75,14 @@ pub(super) fn admits(link: &Link, request: &Request) -> Result<(), ErrorObject> 
             .map(|p| p.thread_id),
         RequestName::GuestSuggest => request
             .params::<GuestSuggestParams>()
+            .ok()
+            .map(|p| p.thread_id),
+        RequestName::GuestAttach => request
+            .params::<GuestAttachParams>()
+            .ok()
+            .map(|p| p.thread_id),
+        RequestName::GuestSuggestions => request
+            .params::<GuestSuggestionsParams>()
             .ok()
             .map(|p| p.thread_id),
         // Ends one of the connection's own subscriptions, which name no thread.
@@ -196,53 +224,144 @@ pub(super) fn revoke(context: &Context, params: &GuestRevokeParams) -> GuestList
     list(context, GuestListParams {})
 }
 
-/// `guest/suggest`: only from a guest, whose link [`admits`] checked.
+/// The link of the guest that calls, which [`admits`] checked.
+fn own(context: &Context) -> Result<&Arc<Link>, ErrorObject> {
+    let link = context.guest.as_ref();
+    link.ok_or_else(|| refusal("Only a guest suggests a message."))
+}
+
+/// The live link `id`, for its owner.
+fn live(context: &Context, id: &str) -> Result<Arc<Link>, ErrorObject> {
+    let link = context.daemon.guests.get(id);
+    link.ok_or_else(|| refusal("This guest link has ended."))
+}
+
+/// `guest/suggest`: only from a guest.
 pub(super) fn suggest(
     context: &Context,
     params: GuestSuggestParams,
 ) -> Result<GuestSuggestResult, ErrorObject> {
-    let Some(link) = &context.guest else {
-        return Err(refusal("Only a guest suggests a message."));
-    };
-    check_message("text", &params.text, &[])?;
-    let suggestion = link.suggest(params.text)?;
+    let suggestion = own(context)?.suggest(params.text, params.draft)?;
     Ok(GuestSuggestResult { suggestion })
 }
 
-/// `guest/send`: sends a guest's waiting message to its thread as the owner's own, then drops it.
+/// `guest/attach`: only from a guest.
+pub(super) fn attach(
+    context: &Context,
+    params: &GuestAttachParams,
+) -> Result<GuestAttachResult, ErrorObject> {
+    let link = own(context)?;
+    let piece = images::decode(&params.data)
+        .ok_or_else(|| ErrorObject::invalid_params("data is not standard base64 with padding"))?;
+    let elsewhere = context.daemon.guests.held_elsewhere(&link.id);
+    let draft = link.attach(params.draft, &params.name, params.offset, &piece, elsewhere)?;
+    Ok(GuestAttachResult { draft })
+}
+
+/// `guest/suggestions`: only from a guest. A cancelled request ends its wait.
+pub(super) async fn suggestions(
+    context: &Context,
+    params: GuestSuggestionsParams,
+) -> Result<GuestSuggestionsResult, ErrorObject> {
+    let link = own(context)?;
+    tokio::select! {
+        () = context.cancel.cancelled() => Err(ErrorObject::request_cancelled()),
+        result = link.suggestions(params.after, &context.stopped_reading) => Ok(result),
+    }
+}
+
+/// `guest/readFile`.
+pub(super) fn read_file(
+    context: &Context,
+    params: &GuestReadFileParams,
+) -> Result<GuestReadFileResult, ErrorObject> {
+    live(context, &params.link)?.read_file(
+        params.suggestion,
+        params.file,
+        params.offset.unwrap_or(0),
+    )
+}
+
+/// `guest/send`: sends a guest's waiting message to its thread as the owner's own, with its files
+/// saved to `uploads/`, the first time anything of it reaches the disk or an agent. One that can't
+/// be sent waits again.
 pub(super) async fn send(
     context: &Context,
     params: GuestSuggestionParams,
 ) -> Result<GuestListResult, ErrorObject> {
-    let GuestSuggestionParams { link, suggestion } = params;
-    let link = context
-        .daemon
-        .guests
-        .get(&link)
-        .ok_or_else(|| refusal("This guest link has ended."))?;
-    let waiting = link
-        .suggestion(suggestion)
-        .ok_or_else(|| refusal("No such message is waiting."))?;
-    let message = plain_message(link.thread, waiting.id, waiting.text, None);
-    super::agent::send(context, message).await?;
-    link.drop_suggestion(suggestion);
+    let link = live(context, &params.link)?;
+    let claimed = link.claim(params.suggestion, params.files.unwrap_or(0))?;
+    context
+        .detached(|daemon| async move {
+            let id = claimed.id;
+            let sent = deliver(daemon, link.thread, claimed).await;
+            link.settle(id, sent.is_ok());
+            sent
+        })
+        .await?;
     Ok(list(context, GuestListParams {}))
+}
+
+/// Saves `claimed`'s files, then sends it to `thread` with them listed after its text (0071).
+async fn deliver(daemon: Arc<Daemon>, thread: RunId, claimed: Claimed) -> Result<(), ErrorObject> {
+    let uploads = daemon.data_dir.uploads_dir();
+    let Claimed {
+        id,
+        text,
+        names,
+        files,
+    } = claimed;
+    let (text, folders) = super::context::run_blocking(move || {
+        let (paths, folders) = save(&uploads, &names, &files)?;
+        Ok((guest::with_files(&text, &paths), folders))
+    })
+    .await?;
+    let sent = agents::send(daemon, plain_message(thread, id, text, None)).await;
+    if sent.is_err() && !folders.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || remove(&folders)).await;
+    }
+    sent.map(|_| ())
+}
+
+/// Writes each of `files` as `<uploads>/guest-<new id>/<its name>`, which `host/readUpload` serves as
+/// it does the owner's own. The paths, and the folders made for them. The names are plxd's own
+/// (`safe_name`), so none leaves its folder. If one can't be written, none stays.
+fn save(
+    uploads: &std::path::Path,
+    names: &[String],
+    files: &[Vec<u8>],
+) -> Result<(Vec<String>, Vec<PathBuf>), ErrorObject> {
+    let (mut paths, mut folders) = (Vec::new(), Vec::new());
+    for (name, bytes) in names.iter().zip(files) {
+        let folder = uploads.join(format!("{GUEST_UPLOAD}{}", Uuid::now_v7()));
+        folders.push(folder.clone());
+        let path = folder.join(name);
+        if let Err(error) = fs::create_dir_all(&folder).and_then(|()| fs::write(&path, bytes)) {
+            remove(&folders);
+            return Err(ErrorObject::internal_error(format!(
+                "could not save the file: {error}"
+            )));
+        }
+        paths.push(path.to_string_lossy().into_owned());
+    }
+    Ok((paths, folders))
+}
+
+/// Removes folders [`save`] made.
+fn remove(folders: &[PathBuf]) {
+    for folder in folders {
+        if let Err(error) = fs::remove_dir_all(folder) {
+            tracing::warn!(%error, "could not remove a guest's unsent file");
+        }
+    }
 }
 
 /// `guest/dismiss`.
 pub(super) fn dismiss(
     context: &Context,
-    params: GuestSuggestionParams,
+    params: &GuestSuggestionParams,
 ) -> Result<GuestListResult, ErrorObject> {
-    let GuestSuggestionParams { link, suggestion } = params;
-    let link = context
-        .daemon
-        .guests
-        .get(&link)
-        .ok_or_else(|| refusal("This guest link has ended."))?;
-    if !link.drop_suggestion(suggestion) {
-        return Err(refusal("No such message is waiting."));
-    }
+    live(context, &params.link)?.dismiss(params.suggestion)?;
     Ok(list(context, GuestListParams {}))
 }
 

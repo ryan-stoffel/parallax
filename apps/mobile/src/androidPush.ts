@@ -83,10 +83,11 @@ if (Platform.OS === "android") {
       sound: null,
       enableVibrate: false,
     });
+    // The id the relay gave the fixed text (`idOf` in relay/src/push.ts), so this replaces it.
     // The push's own data, so tapping opens the thread, and the app in front hides it as it hid
     // the fixed text (push.ts's handler).
     await Notifications.scheduleNotificationAsync({
-      identifier: `${push.run}:${push.state}`,
+      identifier: `${push.run}:${push.guest ? "guest" : push.state}`,
       content: { title: opened.title, body: opened.text, data: push },
       trigger: { channelId: OPENED },
     });

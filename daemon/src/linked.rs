@@ -88,6 +88,26 @@ const STARTING_PAUSE: Duration = Duration::from_secs(5);
 /// How much of a remote run's last output its row keeps.
 const SUMMARY_BYTES: usize = 8 * 1024;
 
+const STARTED: &str = "This thread was started by an agent on ";
+const IN_THREAD: &str = ", in its thread ";
+
+/// The first message of a thread an agent on the computer `here` starts on another one, from its
+/// thread `parent`: `prompt` after a line that says so.
+pub(crate) fn with_opening(here: &str, parent: RunId, prompt: &str) -> String {
+    format!("{STARTED}{here}{IN_THREAD}{parent}.\n\n{prompt}")
+}
+
+/// The first message `prompt` without [`with_opening`]'s line, or `None` when the line can't be told
+/// from the message. The text is all there is to go by: the other computer's plxd wrote it, and the
+/// thread here is stored as any its user starts.
+pub(crate) fn without_opening(prompt: &str) -> Option<&str> {
+    let Some(line) = prompt.strip_prefix(STARTED) else {
+        return Some(prompt);
+    };
+    let (_, rest) = line.split_once(IN_THREAD)?;
+    rest.split_once(".\n\n").map(|(_, message)| message)
+}
+
 fn refused(why: impl Into<String>) -> ErrorObject {
     ErrorObject::invalid_params(why.into())
 }
@@ -376,10 +396,7 @@ async fn start_thread(
 
     let here = crate::server::remote::host_name(&daemon).await;
     let parent = params.parent;
-    let opened = format!(
-        "This thread was started by an agent on {here}, in its thread {parent}.\n\n{}",
-        params.prompt
-    );
+    let opened = with_opening(&here, parent, &params.prompt);
     let row = RemoteRun {
         id: params.run_id.into(),
         host_id: computer.id.clone(),

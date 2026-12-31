@@ -11,11 +11,12 @@ use crate::remote::base64url;
 /// The most characters of a title or a text, as the phone cuts a reply (`REPLY_CHARS`).
 const MAX_CHARS: usize = 140;
 
-/// `state`'s text: "Needs your approval", or the start of the run's reply, or what the state means
-/// when it has none. As the phone's own notification says it (`apps/mobile/src/push.ts`).
+/// `state`'s text: "Needs your approval", or that a guest wrote, never what, or the start of the
+/// run's reply, or what the state means when it has none. As the phone's own notification says it (`apps/mobile/src/push.ts`).
 pub(super) fn text_for(state: &str, reply: Option<String>) -> String {
     match state {
         "needsYou" => "Needs your approval".to_owned(),
+        super::GUEST => "A guest suggested a message".to_owned(),
         "failed" => reply.unwrap_or_else(|| "Failed".to_owned()),
         _ => reply.unwrap_or_else(|| "Finished".to_owned()),
     }

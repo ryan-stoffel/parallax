@@ -367,6 +367,18 @@ pub enum ParallaxEvent {
         /// Every group as it stands, in order.
         groups: Vec<ThreadGroup>,
     },
+    /// A thread's guest link was made, opened, or ended, or its guest's messages changed (0108):
+    /// read `guest/list` again. Host-level, and it never carries what the guest wrote. A guest's
+    /// connection never gets it.
+    #[serde(rename = "guest.changed")]
+    GuestChanged {
+        /// The thread the link shows: its run id.
+        run_id: RunId,
+        /// The guest just suggested a message, which waits for the owner.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        suggested: bool,
+    },
     /// A kind this version does not know yet.
     #[serde(other)]
     #[ts(skip)]

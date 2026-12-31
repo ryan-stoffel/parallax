@@ -12,7 +12,7 @@ Choose **Turn on notifications** when you first set up the app, or later in **Se
 
 | Kind | When it comes |
 | --- | --- |
-| **Needs you** | An agent asks for approval or an answer |
+| **Needs you** | An agent asks for approval or an answer, or a [guest](/docs/phone-and-browser/guests#suggested-messages) suggests a message |
 | **Finished** | A thread finishes and stays finished for 30 seconds |
 | **Failed** | A thread stops on an error and stays stopped for 30 seconds |
 

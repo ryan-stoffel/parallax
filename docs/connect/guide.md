@@ -76,12 +76,16 @@ On your own network, Open in a browser in Settings > Sharing & access serves the
 A guest link opens one thread in a browser, for someone with no Parallax account. The thread's computer needs Parallax on the web turned on.
 
 1. In the thread's menu, choose Share with guest.
-2. Tick Guest can suggest messages if you want to hear from them.
+2. Untick Guest can suggest messages if the guest should only read.
 3. Choose Create link, then Copy link, and send it. Copy it before you close the window, because Parallax doesn't keep it.
 
-The link works in the first browser that opens it, until 24 hours after you create it. The guest sees the thread's title, your messages after the first one, the agent's replies, and its tool calls with their output, live. That includes anything the agent read, printed, or edited, so check the thread first. A guest can't open files, the thread's changes, images, or other threads, and can't start, stop, or approve anything.
+The link works in the first browser that opens it, until 24 hours after you create it. The guest sees the thread's title, your messages, the agent's replies, and its tool calls with their output, live. That includes anything the agent read, printed, or edited, so check the thread first. A file you attached to a message shows by its name. A guest can't open files, the thread's changes, images, or other threads, and can't start, stop, or approve anything.
 
-A message a guest suggests waits in the thread until you choose Send or Dismiss. Up to 5 can wait at once, and they're gone when the link ends.
+A message a guest suggests waits in the thread until you choose Send or Dismiss. Up to 5 can wait at once. The thread shows Needs you, and your apps notify you with the thread's name and never the message. On the phone, the Needs you switch turns that off.
+
+A message can carry up to 4 files, 10 MB together: images, PDFs, and plain text. The images can be 50 megapixels together. Look at the files before you choose Send. An agent can read more in a PDF than its pages show, such as white text. Until you send them they're only in `plxd`'s memory. Send saves them on the computer and gives them to the agent, as if you had attached them. Dismiss, Stop sharing, and the link's end delete them. An older app shows a message without its files and can't send it, so update it.
+
+The guest's page says whether each message is waiting, was sent, or was dismissed.
 
 Choose Stop sharing to end the link at once. These end it too:
 

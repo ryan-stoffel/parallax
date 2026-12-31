@@ -87,7 +87,7 @@ fn check_data(what: &str, image: &PromptImage) -> Result<(), ErrorObject> {
 }
 
 /// Whether `bytes` start the way a file of `media_type` does.
-fn is_type(media_type: ImageMediaType, bytes: &[u8]) -> bool {
+pub(crate) fn is_type(media_type: ImageMediaType, bytes: &[u8]) -> bool {
     match media_type {
         ImageMediaType::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         ImageMediaType::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),

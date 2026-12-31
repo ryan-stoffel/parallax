@@ -64,5 +64,7 @@ The two hourly counts and a waiting request survive a restart of `plxd`. Codes d
 | How long a link works | 24 hours |
 | Open connections for each link, and for all links on a computer | 2 and 4 |
 | Traffic a day for each link, and for all links on a computer | 128 MiB and 256 MiB |
+| Messages waiting on each link | 5 |
+| Files with a message | 4, and 10 MB together |
 
 [Guest links](/docs/phone-and-browser/guests) explains what they're for.

@@ -110,7 +110,7 @@ const when = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle:
  * Share with guest, for thread `runId` on `computer`. It says what a guest sees before anything is
  * made. Until plxd has said whether the thread has a live link and whether its `hostedClient` is
  * on, it offers nothing: a new link ends a live one, and none can be made with the switch off,
- * which it says. With no live link it offers "can suggest messages", off, and Create link. With one, it
+ * which it says. With no live link it offers "can suggest messages", on, and Create link. With one, it
  * shows when it expires and whether and when it was opened, Copy link and Share, and Stop sharing.
  *
  * The link's secret isn't in this sheet's state. `guestShare` holds it from Create link until Copy
@@ -142,7 +142,7 @@ export function GuestShareSheet({
     );
   }, [open, id, computer.connectedNow]);
   const known = read && hosted !== undefined;
-  const [canSuggest, setCanSuggest] = useState(false);
+  const [canSuggest, setCanSuggest] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // The link made here whose secret `guestShare` still holds, and whether it was handed over.
@@ -259,7 +259,7 @@ export function GuestShareSheet({
             <Section>
               <SwitchRow
                 title={t("Guest can suggest messages")}
-                detail={t("A suggested message waits in the thread until you send or dismiss it.")}
+                detail={t("Each message and its files wait in the thread until you send or dismiss them.")}
                 value={canSuggest}
                 onChange={setCanSuggest}
                 last

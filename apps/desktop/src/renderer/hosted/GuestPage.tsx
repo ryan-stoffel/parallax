@@ -1,4 +1,5 @@
 import { t } from "i18next";
+import { Paperclip } from "lucide-react";
 import {
   Component,
   useEffect,
@@ -27,8 +28,13 @@ import {
 } from "../transcript";
 import { Button } from "../ui/controls";
 import { Spinner } from "../ui/marks";
-import { GuestRefused, type GuestProblem, type GuestSignIn } from "./guestLink";
-import { GuestRpc, GuestRpcError, latestStatus, loggedEvents } from "./guestThread";
+import {
+  GuestRefused,
+  type GuestFileLimits,
+  type GuestProblem,
+  type GuestSignIn,
+} from "./guestLink";
+import { GuestRpc, GuestRpcError, latestStatus, loggedEvents, sendDraft } from "./guestThread";
 
 /** How the page reaches its link's thread: guest.ts's, or a fake one in tests. */
 export interface GuestConnector {
@@ -126,6 +132,8 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
   const [thread, setThread] = useState<GuestThread>();
   const [transcript, setTranscript] = useState<Transcript>(emptyTranscript);
   const [more, setMore] = useState(false);
+  /** The guest's own messages, and what became of each, until its turn shows in the transcript. */
+  const [messages, setMessages] = useState<readonly GuestSuggestion[]>([]);
   // Whether the socket is down: reconnecting on its own, or stopped with why.
   const [down, setDown] = useState<{ problem?: GuestProblem }>();
   const rpc = useRef<GuestRpc>(undefined);
@@ -206,6 +214,40 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
     subscribed = true;
     add(held, signed.threadId);
     setDown(undefined);
+    // A plxd that takes files also says what became of a message.
+    if (signed.canAttach) void follow(next, signed.threadId);
+  };
+
+  // Keeps `messages` as plxd has them, those from before a reload included, while `from` is open:
+  // each call waits there for the next change.
+  const follow = async (from: GuestRpc, id: string) => {
+    let after: number | undefined;
+    while (rpc.current === from)
+      try {
+        const answer = await from.call("guest/suggestions", {
+          threadId: id,
+          ...(after !== undefined && { after }),
+        });
+        after = answer.version;
+        setMessages(answer.suggestions);
+      } catch {
+        // Past the link's requests a minute, plxd refuses for a while. A closed socket ends this.
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+      }
+  };
+
+  const suggest = async (text: string, files: readonly File[], onSent: Sent) => {
+    const to = rpc.current;
+    if (!to || !threadId) throw new GuestRpcError("closed");
+    const draft = await sendDraft(to, threadId, files, onSent);
+    const { suggestion } = await to.call("guest/suggest", {
+      threadId,
+      text,
+      ...(draft && { draft }),
+    });
+    setMessages((before) =>
+      before.some((s) => s.id === suggestion.id) ? before : [...before, suggestion],
+    );
   };
 
   const reconnect = async (signed: GuestSignIn): Promise<void> => {
@@ -318,11 +360,8 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
           down={down}
           onRetry={retry}
           onNearTop={more ? older : undefined}
-          suggest={async (text) => {
-            if (!rpc.current) throw new GuestRpcError("closed");
-            return (await rpc.current.call("guest/suggest", { threadId: threadId!, text }))
-              .suggestion;
-          }}
+          messages={messages}
+          suggest={suggest}
         />
       );
   }
@@ -407,15 +446,28 @@ function Opening() {
 
 const noSent = new Map();
 
+/** Hears the share of file `index` sent so far, from 0 to 1. */
+type Sent = (index: number, share: number) => void;
+type Suggest = (text: string, files: readonly File[], onSent: Sent) => Promise<void>;
+
+/** What became of a guest's message, or for a plxd that doesn't tell (`told`), what happens to it. */
+function fateOf({ state }: GuestSuggestion, told: boolean): string {
+  if (!told) return t("Sent to the owner. They choose whether to send it.");
+  if (state === "sent") return t("The owner sent it");
+  if (state === "dismissed") return t("The owner dismissed it");
+  return t("Waiting for the owner");
+}
+
 /** The thread: its header, its transcript, and the message box when the link takes suggestions. */
 function ThreadView({
-  chat: { TranscriptView },
+  chat: { TranscriptView, FileCard },
   thread,
   signedIn,
   transcript,
   down,
   onRetry,
   onNearTop,
+  messages,
   suggest,
 }: {
   chat: Chat;
@@ -425,16 +477,16 @@ function ThreadView({
   down?: { problem?: GuestProblem };
   onRetry: () => void;
   onNearTop?: () => void;
-  suggest: (text: string) => Promise<GuestSuggestion>;
+  messages: readonly GuestSuggestion[];
+  suggest: Suggest;
 }) {
-  const [waiting, setWaiting] = useState<GuestSuggestion[]>([]);
   // A suggestion the owner sent shows as the turn it started, under its own id.
   const started = useMemo(
     () =>
       new Set(transcript.items.flatMap((i) => (i.kind === "user" && i.turnId ? [i.turnId] : []))),
     [transcript.items],
   );
-  const shown = waiting.filter((s) => !started.has(s.id));
+  const shown = messages.filter((s) => !started.has(s.id));
   const until = new Date(signedIn.expiresAt).toLocaleTimeString(undefined, {
     hour: "numeric",
     minute: "2-digit",
@@ -490,15 +542,27 @@ function ThreadView({
               {...(onNearTop && { onNearTop })}
               end={
                 shown.length > 0 && (
-                  <ul className="flex flex-col items-end gap-3" aria-label={t("Your messages")}>
+                  <ul
+                    className="flex flex-col items-end gap-3"
+                    aria-label={t("Your messages")}
+                    aria-live="polite"
+                  >
                     {shown.map((s) => (
                       <li key={s.id} className="flex max-w-[85%] flex-col items-end gap-1">
-                        <p className="rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap opacity-70">
-                          {s.text}
-                        </p>
+                        {FileCard && s.files && (
+                          <span className="flex flex-wrap justify-end gap-2 opacity-70">
+                            {s.files.map((f, i) => (
+                              <FileCard key={i} file={f.name} />
+                            ))}
+                          </span>
+                        )}
+                        {s.text && (
+                          <p className="rounded-xl bg-selected px-3.5 py-2 text-reading leading-relaxed wrap-break-word whitespace-pre-wrap opacity-70">
+                            {s.text}
+                          </p>
+                        )}
                         <span className="text-caption text-muted-foreground">
-                          {/* plxd tells a guest nothing when the owner dismisses one. */}
-                          {t("Sent to the owner. They choose whether to send it.")}
+                          {fateOf(s, !!signedIn.canAttach)}
                         </span>
                       </li>
                     ))}
@@ -512,64 +576,155 @@ function ThreadView({
       {signedIn.canSuggest && (
         <SuggestBox
           disabled={!!down}
-          send={async (text) => {
-            const suggestion = await suggest(text);
-            setWaiting((before) => [...before, suggestion]);
-          }}
+          limits={signedIn.canAttach}
+          FileCard={FileCard}
+          send={suggest}
         />
       )}
     </main>
   );
 }
 
-/** The guest's message box: each message waits until the owner sends or dismisses it. */
+/** What's wrong with `files` for one message, or undefined when plxd would take them. */
+function refusedFiles(files: readonly File[], limits: GuestFileLimits): string | undefined {
+  const odd = files.find((f) => !limits.types.includes(f.name.split(".").pop()!.toLowerCase()));
+  if (odd)
+    return t("{{name}} can't be attached. Attach images, PDFs, or plain text files.", {
+      name: odd.name,
+    });
+  if (files.length > limits.files)
+    return t("A message takes at most {{max}} files.", { max: limits.files });
+  if (files.reduce((sum, f) => sum + f.size, 0) > limits.bytes)
+    return t("A message's files can be at most {{size}} MB together.", {
+      size: limits.bytes / 1024 / 1024,
+    });
+  return undefined;
+}
+
+/**
+ * The guest's message box: each message waits until the owner sends or dismisses it. With `limits`
+ * it takes files too, which go to the owner's computer with Send.
+ */
 function SuggestBox({
   send,
   disabled,
+  limits,
+  FileCard,
 }: {
-  send: (text: string) => Promise<void>;
+  send: Suggest;
   disabled: boolean;
+  limits?: GuestFileLimits;
+  FileCard: Chat["FileCard"];
 }) {
   const [text, setText] = useState("");
+  const [files, setFiles] = useState<readonly File[]>([]);
   const [busy, setBusy] = useState(false);
+  // How far the files being sent are.
+  const [sent, setSent] = useState<{ index: number; share: number }>();
   const [error, setError] = useState<string>();
+  const picker = useRef<HTMLInputElement>(null);
+  const attach = (added: readonly File[]) => {
+    if (!limits || !added.length) return;
+    const next = [...files, ...added];
+    const refused = refusedFiles(next, limits);
+    setError(refused);
+    if (!refused) setFiles(next);
+  };
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const message = text.trim();
-    if (!message || busy) return;
+    if ((!message && !files.length) || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      await send(message);
+      await send(message, files, (index, share) => setSent({ index, share }));
       setText("");
+      setFiles([]);
     } catch (error) {
+      const { kind, message = "" } = error instanceof GuestRpcError ? error : {};
       setError(
-        error instanceof GuestRpcError && error.kind === "guestRateLimited"
+        kind === "guestRateLimited"
           ? t("Too many requests this minute. Try again shortly.")
-          : t("The owner's computer didn't take that message."),
+          : kind === "guestRefused"
+            ? message
+            : t("The owner's computer didn't take that message."),
       );
     } finally {
       setBusy(false);
+      setSent(undefined);
     }
   };
+  /** The share of file `index` sent, while the message goes. */
+  const shareOf = (index: number) =>
+    !sent || index > sent.index ? 0 : index < sent.index ? 1 : sent.share;
   return (
     <form onSubmit={(e) => void submit(e)} className="mx-auto w-full max-w-3xl px-5 pb-4">
-      <div className="flex items-end gap-2 rounded-prompt border border-border bg-surface py-1.5 pr-1.5 pl-3.5 shadow-composer transition-colors focus-within:border-foreground/20">
-        <textarea
-          aria-label={t("Message to the owner")}
-          placeholder={t("Suggest a message")}
-          rows={1}
-          value={text}
-          disabled={disabled}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void submit(e);
-          }}
-          className="max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-body outline-none placeholder:text-muted-foreground"
-        />
-        <Button type="submit" variant="primary" disabled={disabled || busy || !text.trim()}>
-          {t("Send")}
-        </Button>
+      <div className="rounded-prompt border border-border bg-surface shadow-composer transition-colors focus-within:border-foreground/20">
+        {FileCard && files.length > 0 && (
+          // Locked while they're sent: what's there now is what goes.
+          <fieldset
+            aria-label={t("Attached files")}
+            disabled={busy}
+            className="m-0 flex min-w-0 gap-2 overflow-x-auto border-0 px-3.5 pt-3.5"
+          >
+            {files.map((file, i) => (
+              <FileCard
+                key={`${file.name}-${file.lastModified}-${i}`}
+                file={file}
+                {...(busy && { progress: shareOf(i) })}
+                onRemove={() => setFiles(files.filter((_, j) => j !== i))}
+              />
+            ))}
+          </fieldset>
+        )}
+        <div className="flex items-end gap-1.5 py-1.5 pr-1.5 pl-3.5">
+          <textarea
+            aria-label={t("Message to the owner")}
+            placeholder={t("Suggest a message")}
+            rows={1}
+            value={text}
+            disabled={disabled}
+            readOnly={busy}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void submit(e);
+            }}
+            // Safari zooms the page into a smaller box on a phone.
+            className="field-sizing-content max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-body outline-none placeholder:text-muted-foreground pointer-coarse:text-[16px]"
+          />
+          {limits && FileCard && (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                accept={limits.types.map((type) => `.${type}`).join(",")}
+                onChange={(e) => {
+                  attach(Array.from(e.target.files ?? []));
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                aria-label={t("Attach files")}
+                title={t("Attach files")}
+                disabled={disabled || busy}
+                onClick={() => picker.current?.click()}
+                className="composer-action composer-attach shrink-0"
+              >
+                <Paperclip aria-hidden />
+              </button>
+            </>
+          )}
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={disabled || busy || (!text.trim() && !files.length)}
+          >
+            {t("Send")}
+          </Button>
+        </div>
       </div>
       <p
         role={error ? "alert" : undefined}

@@ -218,6 +218,7 @@ const capabilities: Capabilities = Object.fromEntries(
     "githubSetup",
     "githubStatus",
     "guestLinks",
+    "guestMessages",
     "hostedClient",
     "hostFolders",
     "inbox",
@@ -737,8 +738,31 @@ const threadResult = (runId: string, change: Partial<Thread> = {}) => {
 // and the computers this app paired with.
 // The hosted browser client (0108): this computer's switch and its guest links. `#guest` starts
 // with the switch and Parallax Connect on, a web browser signed in and another asking, and a link
-// to Rework the updater whose guest suggested two messages.
+// to Rework the updater whose guest suggested two messages, one with files.
 const guestShown = location.hash.includes("guest");
+/** The files with the guest's second message, as base64: a picture and a log. */
+const guestFiles = (() => {
+  const canvas = document.createElement("canvas");
+  Object.assign(canvas, { width: 640, height: 480 });
+  const draw = canvas.getContext("2d");
+  if (draw) {
+    draw.fillStyle = "#e8ecf4";
+    draw.fillRect(0, 0, 640, 480);
+    draw.fillStyle = "#1c2333";
+    draw.font = "600 44px sans-serif";
+    draw.fillText("Parallax 2612.110", 60, 200);
+    draw.font = "32px sans-serif";
+    draw.fillText("You're up to date", 60, 260);
+  }
+  const log = Array.from(
+    { length: 60 },
+    (_, i) => `12:04:${String(i).padStart(2, "0")} updater: checked nightly, newest is 2612.110`,
+  ).join("\n");
+  return [
+    { name: "about-window.png", data: canvas.toDataURL("image/png").split(",")[1] ?? "" },
+    { name: "updater.log", data: btoa(log) },
+  ];
+})();
 const lan = {
   on: false,
   relay: guestShown,
@@ -777,6 +801,7 @@ const hosted = {
               id: "019ab000-0000-7000-8000-000000000002",
               text: "Please add a test for a nightly that sees a newer stable.",
               at: new Date(Date.now() - 120_000).toISOString(),
+              files: guestFiles.map(({ name, data }) => ({ name, size: atob(data).length })),
             },
           ],
         },
@@ -1059,6 +1084,10 @@ const handlers: { [M in Method]?: Handler<M> } = {
   "guest/revoke": (p) => {
     hosted.links = hosted.links.filter((link) => link.id !== p.link);
     return { links: hosted.links };
+  },
+  "guest/readFile": (p) => {
+    const data = p.offset ? "" : guestFiles[p.file]!.data;
+    return { data, size: atob(guestFiles[p.file]!.data).length };
   },
   "guest/send": answerGuest,
   "guest/dismiss": answerGuest,
