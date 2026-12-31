@@ -361,7 +361,6 @@ impl Browser {
         loopback: bool,
     ) -> Result<Self, String> {
         let proxy = crate::public_proxy::start(loopback)
-            .await
             .map_err(|error| format!("Couldn't start the browser's proxy: {error}."))?;
         args.extend([
             format!("--proxy-server=socks5://127.0.0.1:{}", proxy.port),

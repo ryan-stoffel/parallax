@@ -1,0 +1,75 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "host/settings/set",
+    "params": { "localhostSites": true }
+  },
+  { "jsonrpc": "2.0", "id": 1, "result": { "autoResume": false, "localhostSites": true } },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "port/list",
+    "params": { "folder": "/Users/ryan/Developer/shop" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": { "on": true, "ports": [{ "port": 5173, "process": "node" }] }
+  },
+  { "jsonrpc": "2.0", "id": 3, "method": "port/open", "params": { "stream": 1, "port": 5173 } },
+  { "jsonrpc": "2.0", "id": 3, "result": {} },
+  {
+    "jsonrpc": "2.0",
+    "method": "port/data",
+    "params": { "stream": 1, "data": "R0VUIC8gSFRUUC8xLjENCg0K" }
+  },
+  { "jsonrpc": "2.0", "method": "port/ack", "params": { "stream": 1, "bytes": 65536 } },
+  { "jsonrpc": "2.0", "method": "port/end", "params": { "stream": 1 } },
+  { "jsonrpc": "2.0", "method": "port/close", "params": { "stream": 1 } },
+  {
+    "jsonrpc": "2.0",
+    "method": "port/close",
+    "params": { "stream": 2, "error": "Connection reset by peer (os error 54)" }
+  },
+  { "jsonrpc": "2.0", "id": 4, "method": "port/open", "params": { "stream": 3, "port": 5174 } },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "error": {
+      "code": -32000,
+      "message": "Nothing answers on port 5174: Connection refused (os error 61)",
+      "data": { "kind": "portClosed" }
+    }
+  },
+  { "jsonrpc": "2.0", "id": 5, "method": "port/open", "params": { "stream": 4, "port": 5173 } },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "error": {
+      "code": -32000,
+      "message": "Opening this computer's localhost sites is off in its settings.",
+      "data": { "kind": "localhostSitesOff" }
+    }
+  },
+  { "jsonrpc": "2.0", "id": 6, "method": "port/open", "params": { "stream": 5, "port": 5173 } },
+  {
+    "jsonrpc": "2.0",
+    "id": 6,
+    "error": {
+      "code": -32000,
+      "message": "localhost sites used their share of the day's Parallax Connect traffic",
+      "data": { "kind": "localhostSitesLimit" }
+    }
+  },
+  { "jsonrpc": "2.0", "id": 7, "method": "port/open", "params": { "stream": 6, "port": 5173 } },
+  {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "error": {
+      "code": -32000,
+      "message": "a connection has at most 256 localhost streams open",
+      "data": { "kind": "localhostSitesFull" }
+    }
+  }
+]

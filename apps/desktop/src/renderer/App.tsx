@@ -2308,7 +2308,16 @@ export function App() {
           onExpandedChange={setPanelExpanded}
           leading={expanded && showSidebar}
           topBarClassName={expanded && !sidebarOpen ? "traffic-light-inset" : ""}
-          remoteHost={host.id === localId ? undefined : host.name}
+          remote={
+            host.id === localId
+              ? undefined
+              : // The home folder's servers aren't any thread's.
+                {
+                  hostId: host.id,
+                  name: host.name,
+                  ...(folder && folder.path !== "~" && { folder: folder.path }),
+                }
+          }
           browse={browse}
           changes={showChanges}
           agentTabs={

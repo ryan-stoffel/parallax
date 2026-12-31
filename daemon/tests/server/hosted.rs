@@ -576,11 +576,16 @@ async fn hosted_and_guest_streams_are_refused_while_off_and_a_hosted_browser_sta
         .unwrap();
     app.initialize().await;
     assert_eq!(refusal(&mut app, 2, "thread/list", "{}").await, None);
-    assert_eq!(
-        refusal(&mut app, 3, "host/settings/set", r#"{"autoResume":false}"#).await,
-        Some("readOnly".to_owned()),
-        "read-only by default"
-    );
+    for (id, method, params) in [
+        (3, "host/settings/set", r#"{"autoResume":false}"#),
+        (4, "port/open", r#"{"stream":1,"port":5173}"#),
+    ] {
+        assert_eq!(
+            refusal(&mut app, id, method, params).await,
+            Some("readOnly".to_owned()),
+            "{method}: read-only by default"
+        );
+    }
 
     // Off again cuts the stream, and its key can't get back in. Its session stays for later.
     set_hosted(&mut client, false).await;

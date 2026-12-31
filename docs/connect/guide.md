@@ -94,6 +94,18 @@ Choose Stop sharing to end the link at once. These end it too:
 - turning off Parallax on the web
 - `plxd` restarting, as it does for an app update
 
+## Open another computer's localhost sites
+
+When a thread on another computer starts a dev server, you can open it from the desktop app here. Open the thread, then Browser in the side panel. A new tab lists the servers running from the thread's folder, and a click opens one. You can also type its address, such as `localhost:5173`. The page is the other computer's, with its scripts, WebSockets, hot reload, and forms, whatever runs on that port here. It can load from the internet, but not from this computer or its local networks.
+
+Each device needs full access. Read-only devices, guests, and read-only browsers can't open these sites. Only the other computer's own localhost can be reached, not its network, and not ports below 1024.
+
+To turn this off, use Localhost sites in Settings > Sharing & access on the computer that runs the sites. It's on by default, and turning it off also ends any that are open.
+
+While a site is in use through the relay, it takes one of the computer's open streams, and its traffic counts toward the daily limit. All of a computer's sites together can use 1 GiB of the 2 GiB a day, so that chat keeps the rest. Each message counts as at least 16 KiB, so a page that sends many small ones uses it faster. After that, they open again at 00:00 UTC. LAN and Tailscale have no such limit.
+
+The phone and app.parallax.codes can't open them yet.
+
 ## Routes
 
 You can add a direct address to a computer and change the order of its routes. Both stay on that device and don't sync.
@@ -121,6 +133,7 @@ If the relay or Clerk, the sign-in service, is down, the app says so. Computers 
 | Open streams per computer | 16 |
 | New streams per computer | 30 a minute |
 | Traffic through the relay per computer | 2 GiB a day, resetting at 00:00 UTC |
+| Of that, for localhost sites | 1 GiB a day |
 | Waiting device requests per computer | 1 at a time, 5 an hour |
 
 The apps warn at 80% of the daily traffic limit. LAN and Tailscale traffic doesn't count toward it.

@@ -46,6 +46,7 @@ import type { DocRef } from "./documents";
 import { PanelResize } from "./PanelResize";
 import { numberOf } from "./github";
 import { lookOf, type PullRequests } from "./PullRequests";
+import type { Remote } from "./RemoteSites";
 import { isMedia } from "./transcript";
 import { IconButton, TopBar } from "./ui";
 import { threadTabs } from "./tabState";
@@ -218,8 +219,8 @@ function firstPanel(scope: string, orchestrated: boolean): Scoped {
  * the hide button where the main pane shows it while the panel is closed. Expanded, it fills
  * everything right of the sidebar, and `leading` and `topBarClassName` stand in for the hidden main
  * pane's top-left corner. `agents`, `knowledge`, `files`, and `changesView` are those views, such as
- * an orchestrator's, in place of their empty states. `remoteHost` is the open host's name when it's
- * an SSH host. `terminal` draws the Terminal view, told whether it's shown and given its empty
+ * an orchestrator's, in place of their empty states. `remote` is the open host when it's another
+ * computer. `terminal` draws the Terminal view, told whether it's shown and given its empty
  * state. Each new `browse` shows one of `agentTabs`, opens its url in a browser tab, or with neither
  * shows the last browser tab or a new one. `pullRequests` are the open thread's linked pull requests
  * (PLX-319): its URLs, each one's read, the Pull requests view, and each one's view, shown in a `#n`
@@ -296,7 +297,7 @@ export function SidePanel({
   topBarClassName = "",
   agents,
   knowledge,
-  remoteHost,
+  remote,
   terminal,
   files,
   changesView,
@@ -324,7 +325,7 @@ export function SidePanel({
   topBarClassName?: string;
   agents?: ReactNode;
   knowledge?: ReactNode;
-  remoteHost?: string;
+  remote?: Remote;
   terminal?: (shown: boolean, empty: ReactNode) => ReactNode;
   files?: ReactNode;
   /** Draws the Files view's tab and its open files. */
@@ -383,8 +384,12 @@ export function SidePanel({
   const threadIn = (key: string, panel: Scoped) =>
     key === scope ? thread : panel.recent.at(-1)?.[1];
 
+  // Each scope's computer, as a hidden scope's pages stay on theirs.
+  const remotes = useRef<Record<string, Remote | undefined>>({});
+  remotes.current[scope] = remote;
+
   const browserStyle = useBrowserTheme();
-  const agentFace = useAgentFace(agentTabs, remoteHost);
+  const agentFace = useAgentFace(agentTabs, !!remote);
   const agentTabOf = (s: Surface) =>
     s.agent?.runId === agentTabs?.runId
       ? agentTabs?.tabs.find((t) => t.tabId === s.agent?.tabId)
@@ -747,7 +752,7 @@ export function SidePanel({
                 lastPage={panel.recent.findLast(([s]) => s.page !== undefined)?.[0].page}
                 agentTab={front?.agent?.tabId}
                 visible={key === scope && open}
-                remoteHost={remoteHost}
+                remote={remotes.current[key]}
                 agent={key === scope ? agentTabs : undefined}
                 onChange={(id, patch) => changePage(key, id, patch)}
                 onAsk={(from, action) => pageAsked(key, from, action)}

@@ -82,7 +82,7 @@ use serde_json::json;
 use tokio::io::{
     AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _,
 };
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::Notify;
 use tokio::time;
 use tokio_tungstenite::WebSocketStream;
@@ -96,6 +96,7 @@ use super::connection::{Closed, Reason, Route};
 use super::tailnet::{Check, Checks, Serving};
 use super::{ACCEPT_BACKOFF, Daemon, connection};
 use crate::agents::store_error;
+use crate::ports::OwnListener;
 use crate::relay::{Mark, RelayStream, StreamEnd};
 use crate::remote::{self, Descriptor, HostKey};
 
@@ -545,7 +546,7 @@ fn advertise(name: &str, port: u16) -> Option<mdns_sd::ServiceDaemon> {
 }
 
 struct Bound {
-    listener: TcpListener,
+    listener: OwnListener,
     key: Arc<HostKey>,
     tls: Arc<rustls::ServerConfig>,
     /// Closes every connection this listener accepted. A child of the server's abort token.
@@ -681,7 +682,7 @@ async fn bind(serving: &Serving) -> Option<Bound> {
         remote.address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
         remote.port,
     );
-    match TcpListener::bind(address).await {
+    match OwnListener::bind(address) {
         Ok(listener) => {
             info!(%address, fingerprint = %key.fingerprint, "listening for remote clients");
             *lock(&remote.fingerprint) = Some(key.fingerprint.clone());
@@ -1681,7 +1682,9 @@ async fn open_socket(
     info!(%peer, "accepted a remote WebSocket");
     // Before the client's Finished, what the socket reads came as early data (PLX-1585).
     let handshake = stream.handshake();
-    let role = direct.then(|| crate::direct::Role::Host(Arc::clone(&handshake)));
+    let on_direct = Arc::<AtomicBool>::default();
+    let role =
+        direct.then(|| crate::direct::Role::Host(Arc::clone(&handshake), Arc::clone(&on_direct)));
     let reader = Arc::new(SocketRead {
         early: (!handshake.done()).then_some(handshake),
     });
@@ -1706,6 +1709,7 @@ async fn open_socket(
         computer,
         read_only,
         over_relay,
+        on_direct,
         true,
         guest,
     );

@@ -21,7 +21,8 @@
 //! `thread/mergeBack` in `crate::delegation`; PLX-648 `secrets`: `secret/request` and
 //! `secret/answer` in `crate::secrets`; PLX-746 `providerUpdates`: `provider_updates.rs`; 0057
 //! `peerGit`: `bundle/*` and `git/startMerge` in `bundle.rs`; 0101 `agentWork`: `peer/*` in
-//! `crate::linked`; 0108 `guestLinks`: `guest/*` in `guest.rs`), and `host.rs` advertises the
+//! `crate::linked`; 0108 `guestLinks`: `guest/*` in `guest.rs`; 0117 `localhostSites`:
+//! `port/*` in `crate::ports`), and `host.rs` advertises the
 //! capability in `initialize`.
 
 mod accounts;
@@ -115,6 +116,8 @@ pub(crate) struct Context {
     /// [`guest::admits`] does: reads of the link's one thread, and suggestions if the link takes
     /// them.
     pub guest: Option<Arc<crate::server::remote::guest::Link>>,
+    /// The connection's `port/open` streams (0117).
+    pub ports: Arc<crate::ports::Streams>,
 }
 
 impl Context {
@@ -523,6 +526,8 @@ async fn route(context: &Context, request: &Request) -> Result<Value, ErrorObjec
                 )
                 .map(|()| TerminalResult {})
         ),
+        PortList => |p| crate::ports::list(context, p),
+        PortOpen => |p| crate::ports::open(context, p),
         TerminalClose => |p| {
             daemon.terminals.close(p.thread_id, p.terminal_id);
             ready(Ok(TerminalResult {}))
@@ -672,6 +677,7 @@ mod tests {
             over_relay: false,
             over_remote: false,
             guest: None,
+            ports: Arc::default(),
         };
         let request = Request {
             id: 1.into(),

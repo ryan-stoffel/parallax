@@ -399,6 +399,7 @@ const PLAIN_CAPABILITIES: &[&str] = &[
     "issues",
     "landList",
     "landing",
+    "localhostSites",
     "memory",
     "modelMentions",
     "openPr",
@@ -886,6 +887,7 @@ pub(crate) async fn set_settings(
         remote,
         remote_web,
         hosted_client,
+        localhost_sites,
         relay,
         relay_push,
         relay_webhooks,
@@ -1007,6 +1009,13 @@ pub(crate) async fn set_settings(
                     "changed the host's hosted client setting"
                 );
             }
+            if let Some(on) = localhost_sites {
+                db.set_localhost_sites(on).map_err(|e| store_error(&e))?;
+                info!(
+                    localhost_sites = on,
+                    "changed whether other devices open this host's localhost sites"
+                );
+            }
             if let Some(on) = relay_push {
                 db.set_relay_push(on).map_err(|e| store_error(&e))?;
             }
@@ -1036,8 +1045,12 @@ pub(crate) async fn set_settings(
                 || relay_webhooks.is_some()
                 || remote.is_some()
                 || relay.is_some()
+                || localhost_sites.is_some()
             {
                 db.after_commit(move || {
+                    if let Some(on) = localhost_sites {
+                        daemon.localhost_sites.set(on);
+                    }
                     if let Some(on) = relay_push {
                         daemon.relay.set_push(on, &daemon.log);
                     }
@@ -1143,6 +1156,7 @@ fn read_settings(db: &parallax_store::Store) -> Result<HostSettings, ErrorObject
         remote: Some(db.remote().map_err(|e| store_error(&e))?),
         remote_web: Some(db.remote_web().map_err(|e| store_error(&e))?),
         hosted_client: Some(db.hosted_client().map_err(|e| store_error(&e))?),
+        localhost_sites: Some(db.localhost_sites().map_err(|e| store_error(&e))?),
         relay: Some(db.relay().map_err(|e| store_error(&e))?),
         relay_push: Some(db.relay_push().map_err(|e| store_error(&e))?),
         relay_webhooks: Some(db.relay_webhooks().map_err(|e| store_error(&e))?),

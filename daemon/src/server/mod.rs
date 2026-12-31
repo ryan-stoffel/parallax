@@ -356,6 +356,10 @@ pub(crate) struct Daemon {
     pub previews: crate::preview::Previews,
     /// The Device panel's simulators, emulators, and device hub (PLX-886).
     pub devices: crate::devices::Devices,
+    /// Whether other devices reach this host's loopback ports (0117).
+    pub(crate) localhost_sites: crate::ports::Switch,
+    /// What those sites used of the day's relay traffic.
+    pub(crate) localhost_relay_day: Arc<crate::ports::RelayDay>,
     /// The scheduled tasks' timer and webhook rate limits (0063).
     pub schedules: crate::schedules::Schedules,
     /// The pull request watches' sweep (0063).
@@ -524,6 +528,8 @@ impl Server {
             cursor: crate::backend::cursor_sdk::CursorAuth::new(launcher.clone()),
             previews: crate::preview::Previews::new(launcher.clone()),
             devices: crate::devices::Devices::new(launcher.clone()),
+            localhost_sites: crate::ports::Switch::default(),
+            localhost_relay_day: Arc::default(),
             providers,
             commands: crate::commands::Commands::new(),
             dispatcher: crate::dispatcher::Dispatcher::default(),
@@ -618,19 +624,22 @@ impl Server {
         } = self;
         // Kept alive to the end of `run`, so the watch lasts exactly as long as the server does.
         let _context_watcher = context_watcher;
-        // Apply publishing preferences before accepting settings changes or opening a relay.
-        let (push, hooks) = daemon
+        // Apply publishing preferences, and whether localhost sites open, before accepting settings
+        // changes or opening a relay.
+        let (push, hooks, sites) = daemon
             .reader
             .run(&CancellationToken::new(), |db| {
                 Ok((
                     db.relay_push().unwrap_or(false),
                     db.relay_webhooks().unwrap_or(false),
+                    db.localhost_sites().unwrap_or(false),
                 ))
             })
             .await
             .unwrap_or_default();
         daemon.relay.set_push(push, &daemon.log);
         daemon.relay.set_webhooks(hooks);
+        daemon.localhost_sites.set(sites);
         // New threads' branches start with the saved prefix. Unreadable, the default stands.
         if let Ok(Some(prefix)) = daemon
             .reader
@@ -898,6 +907,7 @@ impl Accepted<'_> {
                         false,
                         false,
                         false,
+                        Arc::default(),
                         false,
                         None,
                     )
@@ -982,6 +992,8 @@ impl Daemon {
             dispatcher: crate::dispatcher::Dispatcher::default(),
             previews: crate::preview::Previews::new(launcher.clone()),
             devices: crate::devices::Devices::new(launcher.clone()),
+            localhost_sites: crate::ports::Switch::default(),
+            localhost_relay_day: Arc::default(),
             cursor: crate::backend::cursor_sdk::CursorAuth::new(launcher.clone()),
             connect: tailnet::Connect::new(
                 Arc::new(crate::tailnet::Absent),

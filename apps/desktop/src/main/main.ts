@@ -24,9 +24,11 @@ import path from "node:path";
 
 import {
   THEME_PREFERENCES,
+  awayPartition,
   blurSupported,
   type BrowserAction,
   type CommandStatus,
+  isLoopback,
   needsTransparentWindow,
   type OpenApp,
   type OpenTarget,
@@ -72,6 +74,7 @@ import {
   sshProgram,
   startHosts,
   streamFile,
+  remoteConnection,
 } from "./hosts";
 import { selfDeletingScript, sshShellCommand } from "./remoteOpen";
 import {
@@ -97,6 +100,12 @@ import {
   mayNavigate,
   shownFilePath,
 } from "./links";
+import {
+  isLocalhostPartition,
+  localhostPartitions,
+  showsLocalhost,
+  startLocalhost,
+} from "./localhost";
 import { appDataDir, dataDir } from "./plxd";
 import { createRepo, listFolders } from "./repos";
 import {
@@ -274,6 +283,10 @@ function createWindow() {
 // The side panel's browser's session: persistent, and apart from the app's.
 const browserPartition = "persist:browser";
 
+// Whether the webview being attached is for a web page of a thread on another computer. Electron
+// makes its contents right after `will-attach-webview`, before anything else runs.
+let attachingAway = false;
+
 // No page of the app's may navigate, except to reload itself, or open windows. Https links go to
 // the system browser. `webContents.reload()` (the menu's Reload) never emits `will-navigate`. The
 // side panel's browser, a webview, may go to any http or https page, and the windows its pages
@@ -281,11 +294,25 @@ const browserPartition = "persist:browser";
 app.on("web-contents-created", (_event, contents) => {
   const inBrowser = contents.getType() === "webview";
   const tell = (action: BrowserAction) => tellTab(contents, action);
-  // Each page's webview is a tab to the extensions (extensions.ts).
+  // There, localhost is that computer's, so its tab opens such a page (Browser.tsx). This is before
+  // any request for it, which would go to this computer.
+  if (inBrowser && attachingAway) {
+    const leave = (event: Electron.Event<{ url: string; isMainFrame: boolean }>) => {
+      if (!event.isMainFrame || !isLoopback(URL.parse(event.url)?.hostname ?? "")) return;
+      event.preventDefault();
+      tell({ kind: "localhost", url: event.url });
+    };
+    contents.on("will-navigate", leave);
+    contents.on("will-redirect", leave);
+  }
+  // WebRTC would go around the proxy that is that session's only way out.
+  if (showsLocalhost(contents)) contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  // Each page's webview is a tab to the extensions (extensions.ts), which are in the browser's
+  // session, so not one of another computer's localhost sites.
   if (!inBrowser)
     contents.on("did-attach-webview", (_event, tab) => {
       const window = BrowserWindow.fromWebContents(contents);
-      if (window) addTab(tab, window);
+      if (window && !showsLocalhost(tab)) addTab(tab, window);
     });
   contents.on("will-navigate", (event) => {
     if (mayNavigate(event.url, contents.getURL(), inBrowser)) return;
@@ -299,18 +326,20 @@ app.on("web-contents-created", (_event, contents) => {
     return { action: "deny" };
   });
   // A webview may show only an http or https page, or an extension's own page such as its options,
-  // in the browser's session, with no preload or Node, so its pages never reach `window.parallax`.
+  // in the browser's session or that of another computer's localhost sites (localhost.ts), with no
+  // preload or Node, so its pages never reach `window.parallax`.
   contents.on("will-attach-webview", (event, webPreferences, params) => {
     const src = params["src"] ?? "";
     if (!isBrowsable(src) && !isExtensionPage(src)) return event.preventDefault();
     delete webPreferences.preload;
+    attachingAway = params["partition"] === awayPartition;
     Object.assign(webPreferences, {
       nodeIntegration: false,
       nodeIntegrationInSubFrames: false,
       contextIsolation: true,
       sandbox: true,
       webSecurity: true,
-      partition: browserPartition,
+      partition: isLocalhostPartition(params["partition"]) ? params["partition"] : browserPartition,
     });
   });
   // Chrome's page shortcuts, which also keep the default menu's Cmd+R and Cmd+W from reloading
@@ -341,7 +370,11 @@ app.on("web-contents-created", (_event, contents) => {
   // the image inline.
   if (inBrowser)
     contents.on("page-favicon-updated", (_event, favicons) => {
-      void favicon(favicons.find(isBrowsable)).then((url) => url && tell({ kind: "icon", url }));
+      // A localhost site's comes from its own computer, through its session.
+      const from = showsLocalhost(contents) ? contents.session : undefined;
+      void favicon(favicons.find(isBrowsable), from).then(
+        (url) => url && tell({ kind: "icon", url }),
+      );
     });
   // Electron has no context menu of its own. Right-click offers the Edit menu's actions: all of
   // them in a text box, Copy on selected text. A browser page's menu is Chrome's: a link's, the
@@ -372,7 +405,7 @@ app.on("web-contents-created", (_event, contents) => {
     Menu.buildFromTemplate([
       ...link,
       ...(edit.length ? [...edit, separator] : link.length ? [] : page),
-      ...extensionMenuItems(contents, params),
+      ...(showsLocalhost(contents) ? [] : extensionMenuItems(contents, params)),
       { label: t("Inspect"), click: () => contents.inspectElement(x, y) },
     ]).popup();
   });
@@ -382,11 +415,11 @@ app.on("web-contents-created", (_event, contents) => {
  * A favicon as a data url, or undefined for none, an error, an answer that isn't an image, or one
  * over 256 KB, which it stops reading there, so a page can't make main buffer an endless body.
  */
-async function favicon(url: string | undefined) {
+async function favicon(url: string | undefined, from?: Electron.Session) {
   if (!url) return undefined;
   try {
-    // In the app's own session, which extensions' request hooks can't break.
-    const answer = await net.fetch(url);
+    // By default in the app's own session, which extensions' request hooks can't break.
+    const answer = await (from ?? net).fetch(url);
     const type = answer.headers.get("content-type") ?? "";
     if (!answer.ok || !type.startsWith("image/") || !answer.body) return undefined;
     const chunks: Uint8Array[] = [];
@@ -469,8 +502,8 @@ function tellTab(tab: Electron.WebContents, action: BrowserAction) {
 const browserSession = () => session.fromPartition(browserPartition);
 ipcMain.on("parallax:selectBrowserTab", (_event, id: unknown) => {
   const tab = typeof id === "number" ? webContents.fromId(id) : undefined;
-  // Every webview is in the browser's session (will-attach-webview below).
-  if (tab && tab.getType() === "webview") selectTab(tab);
+  // The other webviews are all in the browser's session (will-attach-webview above).
+  if (tab && tab.getType() === "webview" && !showsLocalhost(tab)) selectTab(tab);
 });
 ipcMain.handle("parallax:extensions", () => listExtensions(browserSession()));
 ipcMain.handle("parallax:installExtension", (_event, text: unknown) =>
@@ -517,8 +550,10 @@ ipcMain.handle("parallax:clearBrowsingData", async (_event, what: unknown) => {
       : []),
     ...(cache === true ? (["cache"] as const) : []),
   ];
-  if (dataTypes.length)
-    await ses.clearData({ dataTypes: [...dataTypes], excludeOrigins: extensions });
+  if (!dataTypes.length) return;
+  await ses.clearData({ dataTypes: [...dataTypes], excludeOrigins: extensions });
+  for (const name of localhostPartitions())
+    await session.fromPartition(`persist:${name}`).clearData({ dataTypes: [...dataTypes] });
 });
 // The Chrome Web Store page's install calls (webStore.ts), from its own origin only.
 ipcMain.handle("parallax:webStore", (event, method: unknown, ...args: unknown[]) =>
@@ -963,8 +998,6 @@ void app.whenReady().then(async () => {
   protocol.handle("plx-file", (request) => streamFile(request.url, request.headers.get("range")));
   // Pages in the side panel's browser get no camera, microphone, notifications, and the like.
   const browserSession = session.fromPartition(browserPartition);
-  browserSession.setPermissionRequestHandler((_c, _p, grant) => grant(false));
-  browserSession.setPermissionCheckHandler(() => false);
   // Its user agent is Electron's, without the app's token: Cloudflare's Turnstile and Google's
   // sign-in refuse one that claims plain Chrome (PLX-981). The Chrome Web Store's pages read
   // Chrome's from their preload, which enables Add to Chrome (webStore.ts); a request hook would
@@ -973,18 +1006,24 @@ void app.whenReady().then(async () => {
   // as before the app shipped only Chromium's en-US locale (PLX-613). Its pages'
   // `navigator.language` is en-US all the same.
   const languages = app.getPreferredSystemLanguages().filter((tag) => validLocale(tag));
-  browserSession.setUserAgent(
-    browserUserAgent(browserSession.getUserAgent()),
-    languages.length > 0 ? languages.join(",") : undefined,
-  );
+  const setUp = (ses: Electron.Session) => {
+    ses.setPermissionRequestHandler((_c, _p, grant) => grant(false));
+    ses.setPermissionCheckHandler(() => false);
+    ses.setUserAgent(
+      browserUserAgent(ses.getUserAgent()),
+      languages.length > 0 ? languages.join(",") : undefined,
+    );
+    startDownloads(ses);
+  };
+  setUp(browserSession);
   // Google's signed-in account, for the browser's profile button (googleAccount.ts).
   watchGoogleAccounts(browserSession, favicon);
   // Before any window, so a page's content scripts are there when it loads.
   startExtensions(browserSession, tellTab);
-  startDownloads(browserSession);
   await loadExtensions(browserSession);
   const account = startAccount();
   startHosts(account, () => updateState.available?.version ?? app.getVersion());
+  startLocalhost(remoteConnection, setUp);
   startStorage();
   startTelemetry(account, hostUsage);
   // Under `pnpm dev`, Update follows main (scripts/channels.mjs). Nightly and stable are tags on it.

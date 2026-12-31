@@ -8,7 +8,7 @@ import { t } from "i18next";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { BrowserAction } from "../preload/bridge";
+import { awayPartition, type BrowserAction } from "../preload/bridge";
 import type { PreviewTab } from "../protocol/generated/protocol";
 import { AgentBrowser, type Driver } from "./AgentBrowser";
 import {
@@ -38,6 +38,14 @@ import { fitSize, MONITOR, PageFrame, type Fit, type Size } from "./PageFrame";
 import { backendLogo } from "./Sidebar";
 import { instanceName } from "./providers";
 import { askSiteIcon, siteIcons, siteOf } from "./siteIcons";
+import {
+  isLocalSite,
+  portOf,
+  RemoteSites,
+  siteProblem,
+  WhenBack,
+  type Remote,
+} from "./RemoteSites";
 import { stored } from "./stored";
 import {
   Add,
@@ -142,13 +150,24 @@ export const pageFit = stored<Fit>("parallax.pageFit", "panel", (raw, f) =>
 // Each tab's handler for what its page asks (main.ts), by its webview's webContents id, behind one
 // listener however many tabs there are.
 const asks = new Map<number, (action: BrowserAction) => void>();
+// The way to localhost of a page that went there before its tab knew the webview's id, which it
+// learns once that attaches.
+const early = new Map<number, BrowserAction>();
 let listening = false;
+function listen() {
+  if (listening) return;
+  listening = true;
+  window.parallax.onBrowser((from, action) => {
+    const handler = asks.get(from);
+    if (handler) handler(action);
+    else if (action.kind === "localhost") early.set(from, action);
+  });
+}
 function onAsk(id: number, handler: (action: BrowserAction) => void) {
-  if (!listening) {
-    listening = true;
-    window.parallax.onBrowser((from, action) => asks.get(from)?.(action));
-  }
   asks.set(id, handler);
+  const missed = early.get(id);
+  early.delete(id);
+  if (missed) handler(missed);
   return () => {
     if (asks.get(id) === handler) asks.delete(id);
   };
@@ -260,8 +279,8 @@ export interface AgentTabs {
  * and `onAsk` what it asks of the tab list. `frontPage` or `agentTab` is the tab in front, if one is.
  * The first time a restored tab is in front while `visible`, it opens its page. Its own tabs are
  * saved under `scope`, with `lastPage` as the one in front, and come back after a restart (PLX-964).
- * `remoteHost`, the open host's name when it's an SSH host, notes that localhost is this computer
- * (PLX-1013).
+ * `remote` is the scope's computer when it's another one, whose localhost its pages then open
+ * (PLX-1993).
  */
 export function Browser({
   scope,
@@ -270,7 +289,7 @@ export function Browser({
   lastPage,
   agentTab,
   visible,
-  remoteHost,
+  remote,
   agent,
   onChange,
   onAsk,
@@ -281,7 +300,7 @@ export function Browser({
   lastPage?: number;
   agentTab?: string;
   visible: boolean;
-  remoteHost?: string;
+  remote?: Remote;
   agent?: AgentTabs;
   onChange: (id: number, patch: Partial<OwnTab>) => void;
   /** `from` is the tab asking, or undefined for an agent's tab in front. */
@@ -344,11 +363,12 @@ export function Browser({
         <Tab
           key={t.id}
           shown={t.id === frontPage}
+          visible={visible}
           page={t.url ? { url: t.url, title: t.title, icon: t.icon } : undefined}
           load={t.load}
           focusOnLoad={!!t.focus}
           focusAsked={t.focusAsked}
-          remoteHost={remoteHost}
+          remote={remote}
           onChange={(patch) => onChange(t.id, patch)}
           onAsk={(action) =>
             action.kind === "history" ? history.current?.showModal() : onAsk(t.id, action)
@@ -391,14 +411,11 @@ export const pageFace = (tab: OwnTab): BrowserTabFace => ({
 
 /**
  * How the panel draws an agent's tabs, which show their sites' favicons, which plxd doesn't report.
- * An SSH host's localhost isn't this computer's, which main fetches from, so it gets none.
+ * Another computer's localhost isn't this one's, which main fetches from, so it gets none.
  */
-export function useAgentFace(agent: AgentTabs | undefined, remoteHost: string | undefined) {
+export function useAgentFace(agent: AgentTabs | undefined, isRemote: boolean) {
   const icons = siteIcons.use();
-  const iconSite = (url: string) =>
-    remoteHost && /^(localhost|127\.|\[::1\])/.test(URL.parse(url)?.hostname ?? "")
-      ? ""
-      : siteOf(url);
+  const iconSite = (url: string) => (isRemote && isLocalSite(url) ? "" : siteOf(url));
   const urls = (agent?.tabs ?? []).map((t) => t.url).join(" ");
   useEffect(() => {
     for (const url of urls.split(" ")) askSiteIcon(iconSite(url));
@@ -413,27 +430,31 @@ export function useAgentFace(agent: AgentTabs | undefined, remoteHost: string | 
 
 /**
  * One of the user's own tabs: back, forward, reload or stop, a loading bar, and an address bar
- * that opens a page or searches Google, over its webview. Each new `load` opens its url, even the
+ * that opens a page or searches Google, over its webview. Another computer's localhost pages have a
+ * webview of their own, in a session whose loopback leads there (`localhostPartition`), so going to
+ * one from a web page, or back, starts its history anew. Each new `load` opens its url, even the
  * one already shown. It reports its page's url, title, and favicon, and passes on what its page
  * asks of the tab list, such as opening a tab.
  */
 function Tab({
   shown,
+  visible,
   focusOnLoad,
   focusAsked,
   page,
   load,
-  remoteHost,
+  remote,
   onChange,
   onAsk: ask,
 }: {
   shown: boolean;
+  visible: boolean;
   focusOnLoad?: boolean;
   focusAsked?: object;
   /** The page it shows, for its bookmark star (Bookmarks.tsx). */
   page?: { url: string; title?: string; icon?: string };
   load?: { url: string };
-  remoteHost?: string;
+  remote?: Remote;
   onChange: (patch: Partial<OwnTab>) => void;
   onAsk: (action: BrowserAction) => void;
 }) {
@@ -442,11 +463,13 @@ function Tab({
   // The url the tab last showed, so a reload keeps its title.
   const shownUrl = useRef(page?.url);
   // The first page, which mounts the webview; later pages load in it. A new tab has none, so it's
-  // blank until the user opens a page.
-  const [src, setSrc] = useState<string>();
+  // blank until the user opens a page. One in another session mounts another webview.
+  // `site` is the session of the other computer's localhost sites.
+  const [src, setSrc] = useState<{ url: string; site?: string; away: boolean }>();
   const [address, setAddress] = useState("");
   const [history, setHistory] = useState({ back: false, forward: false });
-  const [error, setError] = useState<{ url: string; description: string }>();
+  // `offline` is a page of a computer that isn't connected, which loads again once it is.
+  const [error, setError] = useState<{ title: string; description: string; offline?: string }>();
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState(false);
   // The webview's webContents id, which extensions know the tab by, once it attaches.
@@ -531,8 +554,8 @@ function Tab({
     return true;
   };
   // The latest callbacks, for the webview's listeners, which mount once per page.
-  const latest = useRef({ onChange, ask, local, shown, focusOnLoad });
-  latest.current = { onChange, ask, local, shown, focusOnLoad };
+  const latest = useRef({ onChange, ask, local, shown, focusOnLoad, src, remote });
+  latest.current = { onChange, ask, local, shown, focusOnLoad, src, remote };
   // Whether the page has taken the focus it's due on load: its first, and again after each page
   // the user opens from the toolbar (`open`), as in Chrome.
   const focused = useRef(false);
@@ -551,14 +574,33 @@ function Tab({
     if (shown && contentsId !== undefined) window.parallax.selectBrowserTab(contentsId);
   }, [shown, contentsId]);
 
+  // Counts the pages asked for, and the loads, so an answer about an earlier one is dropped.
+  const asks = useRef(0);
+  const loads = useRef(0);
+  const cantOpen = (url: string, description: string) =>
+    setError({ title: t("Can't open {{url}}", { url }), description });
+  // Says why a page of the other computer's didn't load, once that computer answers.
+  const explain = async (url: string, description: string) => {
+    const { remote } = latest.current;
+    if (!remote) return cantOpen(url, description);
+    const load = ++loads.current;
+    const state = await window.parallax.localhostState(remote.hostId, portOf(url));
+    if (load !== loads.current) return;
+    if (state === "open") return cantOpen(url, description);
+    const { title, hint } = siteProblem(state, remote.name, url);
+    setError({ title, description: hint, ...(state === "offline" && { offline: url }) });
+  };
+
   const open = (text: string) => {
     // An extension's own pages, such as its options, open as they are.
     const next = text.startsWith("chrome-extension://") ? text : browserUrl(text);
     if (!next) {
-      if (text.trim())
-        setError({ url: text, description: t("Only http and https pages open here.") });
+      if (text.trim()) cantOpen(text, t("Only http and https pages open here."));
       return;
     }
+    listen();
+    const asked = ++asks.current;
+    loads.current++;
     setError(undefined);
     focused.current = false;
     setAddress(next);
@@ -566,13 +608,27 @@ function Tab({
     // The view shows a load's error, so the rejection needs no handling here. A webview that
     // hasn't finished attaching throws instead, and would still load
     // its first page: a new webview opens this one (its key is its src).
-    try {
-      if (!view.current) throw new Error("no webview yet");
-      view.current.loadURL(next).catch(() => {});
-    } catch {
-      setSrc(next);
-    }
+    const show = (site?: string) => {
+      try {
+        if (!view.current || latest.current.src?.site !== site) throw new Error("no webview yet");
+        view.current.loadURL(next).catch(() => {});
+      } catch {
+        setSrc({ url: next, away: !!remote, ...(site && { site }) });
+      }
+    };
+    if (!remote || !isLocalSite(next)) return show();
+    window.parallax.localhostPartition(remote.hostId).then(
+      (partition) => {
+        if (asked !== asks.current) return;
+        if (partition) show(partition);
+        else void explain(next, "");
+      },
+      (reason: unknown) => cantOpen(next, String(reason)),
+    );
   };
+  // For the webview's listeners, which mount once per page.
+  const openLatest = useRef(open);
+  openLatest.current = open;
 
   useEffect(() => {
     if (load) open(load.url);
@@ -590,6 +646,7 @@ function Tab({
       stopAsking = onAsk(el.getWebContentsId(), (action) => {
         if (action.kind === "address") addressBar.current?.focus();
         else if (action.kind === "icon") latest.current.onChange({ icon: action.url });
+        else if (action.kind === "localhost") openLatest.current(action.url);
         else if (!latest.current.local(action)) latest.current.ask(action);
       });
     };
@@ -609,14 +666,17 @@ function Tab({
     const found = (e: FoundInPageEvent) =>
       setMatches({ active: e.result.activeMatchOrdinal ?? 0, total: e.result.matches ?? 0 });
     const started = () => {
+      loads.current++;
       setError(undefined);
       setLoading(true);
     };
     const stopped = () => setLoading(false);
     // -3 is a load another one replaced.
     const failed = (e: DidFailLoadEvent) => {
-      if (e.isMainFrame && e.errorCode !== -3)
-        setError({ url: e.validatedURL, description: e.errorDescription });
+      if (!e.isMainFrame || e.errorCode === -3) return;
+      if (src?.site && isLocalSite(e.validatedURL))
+        void explain(e.validatedURL, e.errorDescription);
+      else cantOpen(e.validatedURL, e.errorDescription);
     };
     const titled = (e: PageTitleUpdatedEvent) => {
       latest.current.onChange({ title: e.title });
@@ -636,6 +696,9 @@ function Tab({
       // Not attached yet: getWebContentsId throws until it is.
     }
     el.addEventListener("did-attach", ready);
+    // A page that main turned away to localhost has no `dom-ready`, and attaching can come before
+    // the webview knows its id.
+    el.addEventListener("did-stop-loading", ready);
     el.addEventListener("dom-ready", ready);
     const firstLoad = () => {
       // Once per page the tab opens, shown or not, so the page's own later loads don't take it.
@@ -658,6 +721,7 @@ function Tab({
     return () => {
       stopAsking();
       el.removeEventListener("did-attach", ready);
+      el.removeEventListener("did-stop-loading", ready);
       el.removeEventListener("dom-ready", ready);
       el.removeEventListener("dom-ready", firstLoad);
       el.removeEventListener("did-navigate", navigatedTo);
@@ -825,7 +889,11 @@ function Tab({
   const toolsBar = (
     <>
       <DownloadsButton />
-      <Extensions tab={contentsId} onOpen={(url) => ask({ kind: "open", url })} />
+      {/* Extensions run in the browser's own session, so not on another computer's sites. */}
+      <Extensions
+        tab={src?.site ? undefined : contentsId}
+        onOpen={(url) => ask({ kind: "open", url })}
+      />
       <ProfileButton onOpen={(url) => ask({ kind: "open", url })} />
       <IconButton label={t("More")} popoverTarget={menuId} aria-haspopup="menu">
         <MoreVert />
@@ -975,14 +1043,6 @@ function Tab({
         {toolsBar}
       </div>
       <BookmarksBar onOpen={(url, newTab) => (newTab ? ask({ kind: "open", url }) : open(url))} />
-      {remoteHost && (
-        <p className="border-b border-border px-3 py-1.5 text-meta text-muted-foreground">
-          {t(
-            "Pages load on this computer, so localhost isn't {{host}}. Forwarding its ports isn't built yet.",
-            { host: remoteHost },
-          )}
-        </p>
-      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {finding && (
           <form
@@ -1046,9 +1106,10 @@ function Tab({
                 // React drops a `true` attribute it doesn't know, so allowpopups is the empty
                 // string. The page lays out at the frame's size, drawn at its scale.
                 <webview
-                  key={src}
+                  key={`${src.site} ${src.url}`}
                   ref={view}
-                  src={src}
+                  src={src.url}
+                  partition={src.site ?? (src.away ? awayPartition : undefined)}
                   {...{ allowpopups: "" as unknown as boolean }}
                   style={{
                     width: pageSize.width,
@@ -1062,11 +1123,19 @@ function Tab({
             </>
           )}
         </PageFrame>
+        {remote && !src && !page && !load && !error && (
+          <div className="solid absolute inset-0 flex flex-col overflow-y-auto bg-background">
+            <RemoteSites remote={remote} watching={visible && shown} onOpen={open} />
+          </div>
+        )}
         {error && (
           <div className="solid absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-background px-8 pb-16 text-center">
+            {remote && error.offline && (
+              <WhenBack hostId={remote.hostId} onBack={() => open(error.offline!)} />
+            )}
             <TriangleAlert aria-hidden className="mb-1 size-5 text-faint-foreground" />
             <p role="alert" className="text-body font-medium text-foreground">
-              {t("Can't open {{url}}", { url: error.url })}
+              {error.title}
             </p>
             <p className="text-body break-all text-muted-foreground">{error.description}</p>
           </div>

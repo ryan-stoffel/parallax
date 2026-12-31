@@ -82,26 +82,27 @@ use crate::{
     OrchestratorListResult, OrchestratorStartParams, OrchestratorUpdateParams,
     OrchestratorUpdateResult, PeerCallParams, PeerCallResult, PeerComputersParams,
     PeerComputersResult, PeerStartParams, PeerStartResult, PeerTaskParams, PeerTaskResult,
-    PrActParams, PrDiffParams, PrDiffResult, PrGuideParams, PrGuideResult, PrMergeWhenReadyParams,
-    PrStatusResult, PrViewParams, PrWatchResult, PrWatchesParams, PrWatchesResult, PrWriteParams,
-    PrWriteResult, PreviewCallParams, PreviewCallResult, PreviewFrameParams, PreviewFrameResult,
-    PreviewInputParams, PreviewInputResult, PreviewListParams, PreviewListResult,
-    ProjectCreateParams, ProjectCreateResult, ProjectDeleteParams, ProjectDeleteResult,
-    PromptImage, ProvidersListParams, ProvidersListResult, ProvidersRemoveParams,
-    ProvidersSaveParams, ProvidersUpdatesParams, ProvidersUpdatesResult, ProvidersUpgradeParams,
-    ProvidersUpgradeResult, PullRequest, QuestionAnswerParams, QuestionAskParams,
-    QuestionEscalateParams, QuestionListParams, QuestionListResult, QuestionResult,
-    QueueCancelParams, QueueEditParams, QueueListParams, QueueReorderParams, QueueResult,
-    QueueSteerParams, RelayCheckParams, RelayCheckResult, RelayHostsParams, RelayHostsResult,
-    RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult, RelayPushKeyParams,
-    RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams, RelaySignParams, RelaySignResult,
-    RemotePairParams, RemotePairResult, RemoteRevokeParams, RemoteSessionsParams,
-    RemoteSessionsResult, RepoAddParams, RepoAddResult, RepoCloneParams, RepoCloneProgressParams,
-    RepoCloneProgressResult, RepoFetchBaseParams, RepoFetchBaseResult, RepoFilesParams,
-    RepoFilesResult, RepoGitStatusParams, RepoGrepParams, RepoGrepResult, RepoLogoParams,
-    RepoLogoResult, RepoMatchParams, RepoMatchResult, RepoRefsParams, RepoRefsResult,
-    RepoRemoteParams, RepoRemoteResult, RepoSaveScriptsParams, RepoScriptsParams,
-    RepoScriptsResult, RepoUpdateParams, RepoUpdateResult, ReviewCommitsParams,
+    PortAckParams, PortCloseParams, PortDataParams, PortEndParams, PortListParams, PortListResult,
+    PortOpenParams, PortOpenResult, PrActParams, PrDiffParams, PrDiffResult, PrGuideParams,
+    PrGuideResult, PrMergeWhenReadyParams, PrStatusResult, PrViewParams, PrWatchResult,
+    PrWatchesParams, PrWatchesResult, PrWriteParams, PrWriteResult, PreviewCallParams,
+    PreviewCallResult, PreviewFrameParams, PreviewFrameResult, PreviewInputParams,
+    PreviewInputResult, PreviewListParams, PreviewListResult, ProjectCreateParams,
+    ProjectCreateResult, ProjectDeleteParams, ProjectDeleteResult, PromptImage,
+    ProvidersListParams, ProvidersListResult, ProvidersRemoveParams, ProvidersSaveParams,
+    ProvidersUpdatesParams, ProvidersUpdatesResult, ProvidersUpgradeParams, ProvidersUpgradeResult,
+    PullRequest, QuestionAnswerParams, QuestionAskParams, QuestionEscalateParams,
+    QuestionListParams, QuestionListResult, QuestionResult, QueueCancelParams, QueueEditParams,
+    QueueListParams, QueueReorderParams, QueueResult, QueueSteerParams, RelayCheckParams,
+    RelayCheckResult, RelayHostsParams, RelayHostsResult, RelayIdParams, RelayIdResult,
+    RelayMoveParams, RelayMoveResult, RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams,
+    RelayRemoveParams, RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult,
+    RemoteRevokeParams, RemoteSessionsParams, RemoteSessionsResult, RepoAddParams, RepoAddResult,
+    RepoCloneParams, RepoCloneProgressParams, RepoCloneProgressResult, RepoFetchBaseParams,
+    RepoFetchBaseResult, RepoFilesParams, RepoFilesResult, RepoGitStatusParams, RepoGrepParams,
+    RepoGrepResult, RepoLogoParams, RepoLogoResult, RepoMatchParams, RepoMatchResult,
+    RepoRefsParams, RepoRefsResult, RepoRemoteParams, RepoRemoteResult, RepoSaveScriptsParams,
+    RepoScriptsParams, RepoScriptsResult, RepoUpdateParams, RepoUpdateResult, ReviewCommitsParams,
     ReviewCommitsResult, ReviewDiffParams, ScheduleDeleteResult, ScheduleIdParams,
     ScheduleListParams, ScheduleListResult, ScheduleSaveParams, ScheduledTask, SecretAnswerParams,
     SecretAnswerResult, SecretDeleteParams, SecretListParams, SecretListResult,
@@ -886,6 +887,18 @@ method_table! {
         TerminalClose = "terminal/close": TerminalKey => TerminalResult;
         /// `terminal/list`: the running terminals, or one thread's.
         TerminalList = "terminal/list": TerminalListParams => TerminalListResult;
+        /// `port/list`: the servers now listening on this host's loopback from a thread's folder,
+        /// found by looking once per call (PLX-1993, 0117). Gated on the `localhostSites`
+        /// capability, like every `port/*` method. Fails with `localhostSitesLimit` as `port/open`
+        /// does.
+        PortList = "port/list": PortListParams => PortListResult;
+        /// `port/open`: connects to one of this host's own loopback ports and carries the bytes
+        /// over this connection as `port/data`, for as long as it stays open. Fails with
+        /// `localhostSitesOff` while the host's setting is off, `localhostSitesLimit` once sites
+        /// used their share of the day's relay traffic, `localhostSitesFull` while the client has
+        /// 256 streams open, `portClosed` when nothing answers there, and `invalidParams` for a
+        /// port below 1024 or one of plxd's own.
+        PortOpen = "port/open": PortOpenParams => PortOpenResult;
         /// `schedule/list`: every scheduled task on the host (0063). Gated on the `schedules`
         /// capability, like every `schedule/*` method.
         ScheduleList = "schedule/list": ScheduleListParams => ScheduleListResult;
@@ -1081,5 +1094,16 @@ method_table! {
         DeviceData = "device/data": DeviceDataParams;
         /// `device/end`: a device stream ended other than by `device/close`. plxd sends it.
         DeviceEnd = "device/end": DeviceEndParams;
+        /// `port/data`: bytes on a `port/open` stream, in order. Either side sends it, up to
+        /// [`PORT_WINDOW`](crate::PORT_WINDOW) bytes ahead of the other's `port/ack`. plxd closes
+        /// a stream whose client sends more.
+        PortData = "port/data": PortDataParams;
+        /// `port/ack`: that many more of a stream's bytes were passed on. Either side sends it.
+        PortAck = "port/ack": PortAckParams;
+        /// `port/end`: the sender has no more bytes for a stream, and still takes the other
+        /// side's. Either side sends it.
+        PortEnd = "port/end": PortEndParams;
+        /// `port/close`: a stream is over, both ways. Either side sends it.
+        PortClose = "port/close": PortCloseParams;
     }
 }

@@ -63,6 +63,9 @@ const REMOTE_WEB: &str = "remote_web";
 /// (0108).
 const HOSTED_CLIENT: &str = "hosted_client";
 
+/// The `host_settings` key for whether other devices reach this host's loopback ports (0117).
+const LOCALHOST_SITES: &str = "localhost_sites";
+
 /// The `host_settings` key for whether plxd keeps a connection to Parallax Relay (PLX-652, 0068).
 const RELAY: &str = "relay";
 const RELAY_PUSH: &str = "relay_push";
@@ -450,6 +453,25 @@ impl Store {
     /// A database error.
     pub fn set_hosted_client(&self, on: bool) -> Result<(), StoreError> {
         self.set_flag(HOSTED_CLIENT, on)
+    }
+
+    /// Whether this user's full-access devices may reach this host's loopback ports (0117). On
+    /// unless set off.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn localhost_sites(&self) -> Result<bool, StoreError> {
+        self.flag_default_on(LOCALHOST_SITES)
+    }
+
+    /// Sets the host's localhost sites setting.
+    ///
+    /// # Errors
+    ///
+    /// A database error.
+    pub fn set_localhost_sites(&self, on: bool) -> Result<(), StoreError> {
+        self.set_flag(LOCALHOST_SITES, on)
     }
 
     /// Whether plxd keeps a connection to Parallax Relay (PLX-652, 0068), for pushes and webhooks,

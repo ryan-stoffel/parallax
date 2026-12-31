@@ -15,8 +15,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::task::AbortHandle;
+
+use crate::ports::OwnListener;
 
 /// How long resolving a name, or connecting to it, may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -40,8 +42,8 @@ impl Drop for PublicProxy {
 /// # Errors
 ///
 /// When it can't listen.
-pub(crate) async fn start(loopback: bool) -> io::Result<PublicProxy> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+pub(crate) fn start(loopback: bool) -> io::Result<PublicProxy> {
+    let listener = OwnListener::bind((Ipv4Addr::LOCALHOST, 0).into())?;
     let port = listener.local_addr()?.port();
     let accepting = tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
@@ -333,9 +335,9 @@ mod tests {
     async fn localhost_is_refused_unless_loopback_is_allowed() {
         let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = server.local_addr().unwrap().port();
-        let public = start(false).await.unwrap();
+        let public = start(false).unwrap();
         assert_eq!(connect(public.port, "localhost", port).await, 2);
-        let with_loopback = start(true).await.unwrap();
+        let with_loopback = start(true).unwrap();
         assert_eq!(connect(with_loopback.port, "localhost", port).await, 0);
         assert_eq!(connect(with_loopback.port, "app.localhost", port).await, 0);
         // A public name that resolves to loopback, as `localtest.me` does, is refused.

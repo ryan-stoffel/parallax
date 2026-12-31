@@ -218,6 +218,8 @@ export type ConnectionOptions = {
   ) => ChildProcessWithoutNullStreams;
   /** Takes the connection log's lines (`protocol/connectionLog.ts`). Tests pass a fake. */
   writeLog?: (line: string) => void;
+  /** Hears each `port/*` notification (0117), which only a `second` connection gets. */
+  onPort?: (method: string, params: unknown) => void;
 };
 
 /** The log's name for why a connection ended with `error`. */
@@ -293,6 +295,9 @@ export class Connection {
   private readonly deviceStreams = new Map<string, (message: DeviceStreamMessage) => void>();
   private readonly reconnectWaiters = new Set<() => void>();
   private readonly log: ConnectionLog;
+  /** Aborts once this is disposed, for what goes with it, such as its `second` connections. */
+  private readonly over = new AbortController();
+  readonly disposed = this.over.signal;
 
   private readonly updateNotice = new UpdateNotice(() => {
     if (this.state.updating) this.setState(this.state);
@@ -317,6 +322,25 @@ export class Connection {
 
   start(): void {
     this.connect();
+  }
+
+  /**
+   * Another connection to the same host, over whichever route a new one takes now, for traffic that
+   * mustn't wait behind this one's or hold it up (0117). It has its own queue in plxd and its own
+   * stream. It never replaces the local plxd, rests a route, or writes the connection log, which
+   * are about whether the host is there. Its owner starts and disposes it.
+   */
+  second(
+    options: Required<Pick<ConnectionOptions, "onState" | "onPort">>,
+  ): Pick<Connection, "start" | "dispose" | "request" | "notifyPort"> {
+    const { command, destination, device, lan, account, clientVersion, env, spawn } = this.options;
+    const same = { command, destination, device, lan, account, clientVersion, env, spawn };
+    return new Connection({ ...same, ...options, writeLog: ignore });
+  }
+
+  /** Sends a `port/*` notification (0117). */
+  notifyPort(method: "port/data" | "port/ack" | "port/end" | "port/close", params: object): void {
+    this.client?.notify(method, params);
   }
 
   /** Reconnects now if the connection failed, whether or not it would retry by itself. */
@@ -350,6 +374,7 @@ export class Connection {
    * so whoever keeps one opens it again on the host's next connection.
    */
   dispose(): void {
+    this.over.abort();
     this.updateNotice.stop();
     this.subscriptions.clear();
     const watches = [...this.watches];
@@ -844,6 +869,7 @@ export class Connection {
 
   private onNotification(method: string, params: unknown): void {
     if (method === "host/updating") return this.updateNotice.heard();
+    if (method.startsWith("port/")) return this.options.onPort?.(method, params);
     if (method === "device/data") {
       const { streamId, data, text } = params as DeviceDataParams;
       this.deviceStreams.get(streamId)?.({

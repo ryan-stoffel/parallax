@@ -220,6 +220,7 @@ const capabilities: Capabilities = Object.fromEntries(
     "guestLinks",
     "guestMessages",
     "hostedClient",
+    "localhostSites",
     "hostFolders",
     "inbox",
     "integrationBranch",
@@ -782,6 +783,7 @@ const lan = {
 };
 const hosted = {
   on: guestShown,
+  localhost: true,
   links: (guestShown
     ? [
         {
@@ -1078,6 +1080,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
     remote: lan.on,
     relay: lan.relay,
     hostedClient: hosted.on,
+    localhostSites: hosted.localhost,
     deviceIcon: connect.icon,
   }),
   "guest/list": () => ({ links: hosted.links }),
@@ -1095,6 +1098,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
     lan.on = p.remote ?? lan.on;
     lan.relay = p.relay ?? lan.relay;
     hosted.on = p.hostedClient ?? hosted.on;
+    hosted.localhost = p.localhostSites ?? hosted.localhost;
     if (!hosted.on) hosted.links = [];
     worktrees.clean = p.cleanWorktrees ?? worktrees.clean;
     worktrees.prefix = p.branchPrefix ?? worktrees.prefix;
@@ -1109,6 +1113,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
       remote: lan.on,
       relay: lan.relay,
       hostedClient: hosted.on,
+      localhostSites: hosted.localhost,
       deviceIcon: connect.icon,
     };
   },
@@ -2194,6 +2199,15 @@ function deviceRequest(hostId: string, method: string, params: Record<string, un
         remote: true,
         deviceName: device.name,
         deviceIcon: device.icon,
+        localhostSites: true,
+      };
+    case "port/list":
+      return {
+        on: true,
+        ports: [
+          { port: 5173, process: "node" },
+          { port: 8000, process: "python3" },
+        ],
       };
     case "host/version":
       return {
@@ -2512,6 +2526,8 @@ export const mockBridge: ParallaxBridge = {
   removeExtension: () => delay(undefined),
   onExtensionsChanged: () => () => {},
   selectBrowserTab: () => {},
+  localhostPartition: () => delay("persist:localhost-preview"),
+  localhostState: () => delay("open"),
   claimSupportAsk: async () => true,
   clearBrowsingData: () => delay(undefined),
   downloads: () => delay([]),

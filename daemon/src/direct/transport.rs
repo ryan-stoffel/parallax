@@ -664,7 +664,13 @@ mod tests {
             link.switched = true;
             link
         };
-        let mut host = link(left, a, WsRole::Server, Role::Host(Arc::default())).await;
+        let mut host = link(
+            left,
+            a,
+            WsRole::Server,
+            Role::Host(Arc::default(), Arc::default()),
+        )
+        .await;
         let mut client = link(right, b, WsRole::Client, Role::Client).await;
         let request = Frame::text("host/health");
         client.send(request.clone()).await.unwrap();
