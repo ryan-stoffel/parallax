@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.SRNG54KH.js"></script>
+    <script type="module" src="/assets/docs.SXT5C577.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -117,7 +117,7 @@
 <p>You can use Parallax on one computer without an account. Then nothing goes through the relay.</p>
 <h2 id="who-can-reach-plxd"><a class="self" href="#who-can-reach-plxd">Who can reach plxd</a></h2>
 <table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">From</th><th role="columnheader" scope="col">How it's protected</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell">The same computer</td><td role="cell">A socket, or a named pipe on Windows, that only your user can open. Every program running as you can use it</td></tr><tr role="row"><td role="cell">Your network, with <strong>Network access</strong> on</td><td role="cell">TLS 1.3, and only devices on your account, or ones you approved or paired</td></tr><tr role="row"><td role="cell">Anywhere, once the computer is published with Parallax Connect</td><td role="cell">The same TLS connection, carried by the relay</td></tr><tr role="row"><td role="cell">Tailscale, with the <strong>Tailscale</strong> switch on</td><td role="cell">Your tailnet. Every untagged device of your Tailscale user gets in, with full access</td></tr><tr role="row"><td role="cell">SSH</td><td role="cell">Your SSH server's own sign-in</td></tr><tr role="row"><td role="cell">A guest link</td><td role="cell">One thread, for up to 24 hours</td></tr></tbody></table>
-<p><strong>Network access</strong>, <strong>Open in a browser</strong>, the <strong>Tailscale</strong> switch and guest links are off until you turn them on.</p>
+<p><strong>Network access</strong>, <strong>Open in a browser on this network</strong>, the <strong>Tailscale</strong> switch and guest links are off until you turn them on.</p>
 <p>Parallax Connect is different. Signing in puts this computer on your account and connects it to the relay, for notifications and webhooks. Your devices can't reach it until you publish it, which turns on <strong>Network access</strong> too. To keep it off the relay, <a href="/docs/computers/connect#undo-what-signing-in-did">undo what signing in did</a>.</p>
 <p>A device that's let in has full control of the computer, as you do, unless you made it <a href="/docs/computers/devices#make-a-device-read-only">read-only</a>. A phone or computer signed in to your account is let in by itself, unless you <a href="/docs/computers/devices#require-approval-for-new-devices">require approval</a>. So keep <a href="/docs/security/accounts">your account</a> safe.</p>
 <h2 id="end-to-end-encryption"><a class="self" href="#end-to-end-encryption">End-to-end encryption</a></h2>
