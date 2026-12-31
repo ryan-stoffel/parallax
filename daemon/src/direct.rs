@@ -211,6 +211,8 @@ enum Control {
     Return {
         confirmed: u64,
         sent: u64,
+        /// The round ended because its route was [`Pace`]'s slow, so the host waits [`SLOW`].
+        slow: bool,
     },
     /// Why the host has no offer to make.
     Unavailable(Why),
@@ -310,11 +312,54 @@ const SPACING: Duration = Duration::from_secs(5);
 const WINDOW: usize = 1024 * 1024;
 const COUNT: usize = 256;
 
-/// How long a full window may send nothing more, with no acknowledgement either, before its messages
-/// go over the relay, and how often that's looked at. A slow route takes as long as it needs. It's
-/// over what the paths take to move, and QUIC itself gives up on a dead route after 5 s.
-const STALLED: Duration = Duration::from_secs(3);
+/// What a full window's route has to take in each [`SPAN`], about 2 Mbit/s, or all that waits if
+/// that's less. Else its messages go over the relay, since some networks slow UDP and not TCP.
+/// [`LOOK`] is how often that's looked at.
+const LEAST: u64 = 750_000;
+const SPAN: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(500);
+/// How long a session leaves UDP alone after a slow route: where the whole network is slow, each
+/// round would hold a large message for another [`SPAN`].
+const SLOW: Duration = Duration::from_mins(30);
+
+/// How the route does while the window is full.
+struct Pace {
+    since: Instant,
+    /// What it had taken by then.
+    taken: u64,
+    /// The peer's acknowledgements by the last look.
+    answers: u64,
+    /// The looks that found no new one. A route that fell silent was lost, or had nothing to carry,
+    /// so it says nothing about how fast the next one is.
+    silent: u32,
+}
+
+impl Pace {
+    fn new((taken, answers): (u64, u64)) -> Self {
+        Self {
+            since: Instant::now(),
+            taken,
+            answers,
+            silent: 0,
+        }
+    }
+
+    /// Looks again, with `waiting` bytes in the window. Fails when a span took too little.
+    fn look(&mut self, traffic: (u64, u64), waiting: u64) -> Result<(), &'static str> {
+        let (taken, answers) = traffic;
+        self.silent += u32::from(answers == self.answers);
+        self.answers = answers;
+        if self.since.elapsed() < SPAN {
+            return Ok(());
+        }
+        if taken.saturating_sub(self.taken) < LEAST.min(waiting) {
+            // A slow route's first answer can take longer than a look.
+            return Err(if self.silent <= 1 { "slow" } else { "timeout" });
+        }
+        *self = Self::new(traffic);
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct Flight {
@@ -378,8 +423,10 @@ struct Link<S> {
     /// The soonest a client starts another round.
     after: Instant,
     deadline: Pin<Box<Sleep>>,
-    /// What QUIC had sent when a full window last sent more, and when that was.
-    sent: (u64, Instant),
+    /// Since the window filled, until a look finds room in it.
+    pace: Option<Pace>,
+    /// This round's route was too slow.
+    slow: bool,
     switched: bool,
     controls: VecDeque<Message>,
     flight: Flight,
@@ -432,7 +479,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             since: None,
             after: Instant::now(),
             deadline: Box::pin(sleep(Duration::ZERO)),
-            sent: (0, Instant::now()),
+            pace: None,
+            slow: false,
             switched: false,
             controls: VecDeque::new(),
             flight: Flight::default(),
@@ -461,6 +509,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         self.next = None;
         self.after = Instant::now() + SPACING;
         self.deadline = Box::pin(sleep(Duration::from_secs(15)));
+        self.pace = None;
+        self.slow = false;
         self.switched = false;
         self.flight = Flight::default();
         self.received = 0;
@@ -479,7 +529,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             if lasted {
                 self.retry = RESUME;
             }
-            let wait = self.retry;
+            let wait = if self.slow {
+                self.retry.max(SLOW)
+            } else {
+                self.retry
+            };
             self.retry = (wait * 2).clamp(RETRY[0], RETRY[1]);
             self.next = Some(Box::pin(sleep(wait)));
         }
@@ -520,12 +574,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
             return self.rest();
         }
         self.path = Path::Returning;
+        self.slow = reason == "slow";
         // Deferred frames were never acknowledged. They will arrive on the relay.
         self.deferred.clear();
         self.deferred_bytes = 0;
         self.queue(&Control::Return {
             confirmed: self.flight.sent - self.flight.pending.len() as u64,
             sent: self.flight.sent,
+            slow: self.slow,
         });
         self.controls.append(&mut self.flight.pending);
         self.flight.bytes = 0;
@@ -546,7 +602,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         let host = matches!(self.side, Side::Host { .. });
         let control = serde_json::from_slice(data).map_err(|_| invalid())?;
         match control {
-            Control::Return { confirmed, sent } if !matches!(self.path, Path::Relay) => {
+            Control::Return {
+                confirmed,
+                sent,
+                slow,
+            } if !matches!(self.path, Path::Relay) => {
                 let offered =
                     !matches!(&self.path, Path::Opening(setup) if host && setup.local.is_some());
                 if !offered
@@ -558,6 +618,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
                     return Err(invalid());
                 }
                 self.fallback("peer");
+                self.slow |= slow;
                 self.skip = self.received - confirmed;
                 self.rest();
             }
@@ -650,23 +711,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         let waiting = match self.path {
             Path::Returning | Path::Relay => false,
             Path::Opening(_) => true,
-            Path::Direct(..) => !self.switched || self.flight.full(),
+            Path::Direct(..) => !self.switched || self.pace.is_some(),
         };
         while waiting && self.deadline.as_mut().poll(cx).is_ready() {
-            if let Path::Direct(_, running) = &self.path
-                && self.switched
-            {
-                let now = Instant::now();
-                let sent = running.sent();
-                if sent != self.sent.0 {
-                    self.sent = (sent, now);
+            let looked = match (&self.path, &mut self.pace) {
+                (Path::Direct(..), Some(_)) if self.switched && !self.flight.full() => {
+                    self.pace = None;
+                    return;
                 }
-                if now - self.sent.1 < STALLED {
-                    self.deadline = Box::pin(sleep(LOOK));
-                    continue;
+                (Path::Direct(_, running), Some(pace)) if self.switched => {
+                    pace.look(running.traffic(), self.flight.bytes as u64)
                 }
+                _ => Err("timeout"),
+            };
+            if let Err(reason) = looked {
+                return self.fallback(reason);
             }
-            return self.fallback("timeout");
+            self.deadline = Box::pin(sleep(LOOK));
         }
     }
 
@@ -853,8 +914,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Sink<Message> for Link<S> {
                 this.flight.sent += 1;
                 this.flight.bytes += item.len();
                 this.flight.pending.push_back(item.clone());
-                if this.flight.full() {
-                    this.sent = (running.sent(), Instant::now());
+                if this.flight.full() && this.pace.is_none() {
+                    this.pace = Some(Pace::new(running.traffic()));
                     this.deadline = Box::pin(sleep(LOOK));
                 }
             }

@@ -47,9 +47,12 @@ pub(super) struct Running {
 }
 
 impl Running {
-    /// Grows while QUIC still sends the session's bytes, new or again.
-    pub(super) fn sent(&self) -> u64 {
-        self.connection.stats().frame_tx.stream
+    /// How many bytes QUIC has sent, but for those it knows were lost, and how many times the peer's
+    /// end has acknowledged some. Apart from a start, that's about what the route delivers.
+    pub(super) fn traffic(&self) -> (u64, u64) {
+        let stats = self.connection.stats();
+        let taken = stats.udp_tx.bytes.saturating_sub(stats.path.lost_bytes);
+        (taken, stats.frame_rx.acks)
     }
 }
 
@@ -643,7 +646,7 @@ mod tests {
             (nobody.local_addr().unwrap(), 2, "stun_timeout"),
         ] {
             let socket = bound(HIGH).await;
-            let progress = Progress::new(watch::Sender::default());
+            let progress = Progress::new(watch::Sender::default(), Arc::default());
             let mut left = refused;
             let read = |cx: &mut Context<'_>, buf: &mut ReadBuf<'_>| {
                 if left > 0 {
@@ -801,37 +804,68 @@ mod tests {
         }
     }
 
-    /// It takes longer than a full window may go without sending.
-    #[tokio::test]
-    async fn a_large_message_gets_the_time_a_slow_route_needs() {
+    /// Sends a large message and another behind it over a route that passes `rate` bytes a second,
+    /// from the client or, with `down`, from the host, then an answer. Each has to arrive once. Says
+    /// how long the two took, and how long the host then waits for its next round if this one ended.
+    async fn large_message(rate: u32, down: bool) -> (Duration, Option<Duration>) {
         let silent = bound(HIGH).await.local_addr().unwrap();
         let (outside, inside, [host, client]) = behind_nats(silent, [HIGH, HIGH]).await;
-        let rate = Cell::new(FAST);
+        let speed = Cell::new(FAST);
         let session = async {
             let ends = exchange((host.0, host.1), (client.0, client.1), unavailable());
             let (a, b) = ends.await.unwrap();
             let (mut host, mut client) = linked(a, b).await;
-            rate.set(200_000);
-            let large = Frame::text("x".repeat(1024 * 1024));
-            // Waits for the first to be acknowledged.
-            let next = Frame::text("next");
+            let (from, to) = if down {
+                (&mut host, &mut client)
+            } else {
+                (&mut client, &mut host)
+            };
+            speed.set(rate);
+            let large = Frame::text("x".repeat(3 * 512 * 1024));
+            let [next, answer] = ["next", "answer"].map(Frame::text);
+            let started = Instant::now();
             let sending = async {
-                client.send(large.clone()).await.unwrap();
-                client.send(next.clone()).await.unwrap();
+                from.send(large.clone()).await.unwrap();
+                // Waits until there's room in the window.
+                from.send(next.clone()).await.unwrap();
+                assert_eq!(from.next().await.unwrap().unwrap(), answer);
             };
             let reading = async {
-                let message = host.next().await.unwrap().unwrap();
+                let message = to.next().await.unwrap().unwrap();
                 assert!(message == large, "another message");
-                assert_eq!(host.next().await.unwrap().unwrap(), next);
+                assert_eq!(to.next().await.unwrap().unwrap(), next);
+                let took = started.elapsed();
+                to.send(answer.clone()).await.unwrap();
+                took
             };
-            tokio::join!(sending, reading);
-            assert!(matches!(client.path, Path::Direct(..)));
-            assert!(matches!(host.path, Path::Direct(..)));
+            let ((), took) = tokio::join!(sending, reading);
+            let on_relay = [&host.path, &client.path].map(|path| matches!(path, Path::Relay));
+            assert_eq!(on_relay, [host.next.is_some(); 2]);
+            (took, host.next.map(|next| next.deadline() - Instant::now()))
         };
         tokio::select! {
-            () = forward(&outside, inside, &rate) => unreachable!(),
+            () = forward(&outside, inside, &speed) => unreachable!(),
             done = timeout(Duration::from_secs(20), session) => done.unwrap(),
         }
+    }
+
+    /// At 1.6, 1 and 0.2 Mbit/s, where 1.5 MiB would take 8 s to a minute.
+    #[tokio::test]
+    async fn a_slow_route_gives_a_large_message_back_soon_and_rests_for_half_an_hour() {
+        let slow = [(200_000, false), (125_000, true), (25_000, false)];
+        for (rate, down) in slow {
+            let (took, rest) = large_message(rate, down).await;
+            assert!(took < Duration::from_secs(6), "{rate}: {took:?}");
+            assert!(rest.unwrap() > Duration::from_mins(29), "{rate}: {rest:?}");
+        }
+    }
+
+    /// At 2.5 Mbit/s it takes longer than one look at how the route does.
+    #[tokio::test]
+    async fn a_large_message_gets_the_time_a_route_just_over_the_limit_needs() {
+        let (took, rest) = large_message(312_500, false).await;
+        assert!(took > Duration::from_secs(4), "{took:?}");
+        assert_eq!(rest, None);
     }
 
     /// The client's packets leave from either of two public addresses, or both, as when its network
@@ -922,6 +956,7 @@ mod tests {
                 };
                 assert_eq!(*settled.unwrap(), expected);
             }
+            assert!(!on_direct());
             let before = server.relayed();
             echo(&mut a.0, &mut b.0).await;
             assert!(server.relayed() > before);
@@ -936,7 +971,6 @@ mod tests {
             for carried in [&host.2, &client.2] {
                 assert_eq!(carried.borrow().route, Route::Direct);
             }
-            assert!(!on_direct());
             let before = server.relayed();
             echo(&mut a.0, &mut b.0).await;
             assert!(
