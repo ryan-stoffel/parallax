@@ -10,7 +10,7 @@ Parallax's logs stay on your devices. Parallax doesn't send them anywhere.
 | --- | --- | --- |
 | `plxd` | `~/.parallax/logs/plxd.log` on each computer | What `plxd` does: agents, the relay, and each device that connected |
 | Tries at connecting | `~/.parallax/logs/connect/`, a file for each of your other computers | How each try from this computer went |
-| Desktop app | `~/.parallax/desktop/logs/connection.log` | Each connection the app made and lost. Older parts are in `connection.log.1` and `.2`. Tries that failed are in `attempts.log` beside it |
+| Desktop app | `~/.parallax/desktop/logs/connection.log` | Each connection the app made and lost, and tries that failed. Older parts are in `connection.log.1` and `.2` |
 | Phone app | **Settings > About > Connection log** on the phone | The same for the phone. **Copy log** copies it |
 
 On Windows, `~` is `%USERPROFILE%`. If you [use another data folder](/docs/computers/data-folder#use-another-folder), `plxd.log` and `connect/` are in that one. The installed app's logs stay in `~/.parallax/desktop`.
@@ -68,7 +68,7 @@ npx plx-cli connect trace 5c2fb50bc68232a3
 
 It shows each stage the try passed and how long that took, then where it stopped and why. Run the same command on the other computer to see its side. If it finds nothing there, the try never got that far, or Parallax is too old on that computer.
 
-The id says nothing about you or your computers, so you can put it in a bug report.
+Only the id is safe to paste in public, since it says nothing about you or your computers. What `trace` prints also has names of computers and network addresses.
 
 ## Before you share a log
 

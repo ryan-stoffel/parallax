@@ -92,7 +92,6 @@ npx plx-cli connect status --json
 | `approvedDevices` | How many devices are approved |
 | `waitingDevice` | The name of a device that waits for approval, or `null` |
 | `check` | The result of the test connection |
-| `attempts` | The last try at each of your other computers: `computer`, `name`, `trace`, `at`, `does`, `ok`, `stage`, `reason`, `over` and `ms` |
 
 ## Check the browser client
 

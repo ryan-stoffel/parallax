@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.G5AEU4DF.js"></script>
+    <script type="module" src="/assets/docs.SRNG54KH.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -111,7 +111,7 @@
           </nav>
           <div class="text prose">
 <p>Parallax's logs stay on your devices. Parallax doesn't send them anywhere.</p>
-<table role="table" class="wide"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Log</th><th role="columnheader" scope="col">Where</th><th role="columnheader" scope="col">What's in it</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell"><code class="one">plxd</code></td><td role="cell" data-label="Where"><code>~/<wbr>.parallax/<wbr>logs/<wbr>plxd.<wbr>log</code> on each computer</td><td role="cell" data-label="What's in it">What <code>plxd</code> does: agents, the relay, and each device that connected</td></tr><tr role="row"><td role="cell">Tries at connecting</td><td role="cell" data-label="Where"><code>~/<wbr>.parallax/<wbr>logs/<wbr>connect/</code>, a file for each of your other computers</td><td role="cell" data-label="What's in it">How each try from this computer went</td></tr><tr role="row"><td role="cell">Desktop app</td><td role="cell" data-label="Where"><code>~/<wbr>.parallax/<wbr>desktop/<wbr>logs/<wbr>connection.<wbr>log</code></td><td role="cell" data-label="What's in it">Each connection the app made and lost. Older parts are in <code>connection.log.1</code> and <code>.2</code>. Tries that failed are in <code>attempts.log</code> beside it</td></tr><tr role="row"><td role="cell">Phone app</td><td role="cell" data-label="Where"><strong>Settings &gt; About &gt; Connection log</strong> on the phone</td><td role="cell" data-label="What's in it">The same for the phone. <strong>Copy log</strong> copies it</td></tr></tbody></table>
+<table role="table" class="wide"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Log</th><th role="columnheader" scope="col">Where</th><th role="columnheader" scope="col">What's in it</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell"><code class="one">plxd</code></td><td role="cell" data-label="Where"><code>~/<wbr>.parallax/<wbr>logs/<wbr>plxd.<wbr>log</code> on each computer</td><td role="cell" data-label="What's in it">What <code>plxd</code> does: agents, the relay, and each device that connected</td></tr><tr role="row"><td role="cell">Tries at connecting</td><td role="cell" data-label="Where"><code>~/<wbr>.parallax/<wbr>logs/<wbr>connect/</code>, a file for each of your other computers</td><td role="cell" data-label="What's in it">How each try from this computer went</td></tr><tr role="row"><td role="cell">Desktop app</td><td role="cell" data-label="Where"><code>~/<wbr>.parallax/<wbr>desktop/<wbr>logs/<wbr>connection.<wbr>log</code></td><td role="cell" data-label="What's in it">Each connection the app made and lost, and tries that failed. Older parts are in <code>connection.log.1</code> and <code>.2</code></td></tr><tr role="row"><td role="cell">Phone app</td><td role="cell" data-label="Where"><strong>Settings &gt; About &gt; Connection log</strong> on the phone</td><td role="cell" data-label="What's in it">The same for the phone. <strong>Copy log</strong> copies it</td></tr></tbody></table>
 <p>On Windows, <code>~</code> is <code>%USERPROFILE%</code>. If you <a href="/docs/computers/data-folder#use-another-folder">use another data folder</a>, <code>plxd.log</code> and <code>connect/</code> are in that one. The installed app's logs stay in <code>~/.parallax/desktop</code>.</p>
 <h2 id="read-plxds-log"><a class="self" href="#read-plxds-log">Read plxd's log</a></h2>
 <p>Follow it while you repeat the problem:</p>
@@ -132,7 +132,7 @@ grep <span class="t-s">'relay link'</span> ~/.parallax/logs/plxd.log</code></pre
 <p>Then show one, with its own id:</p>
 <div class="code"><pre><code class="sh">npx plx-cli connect trace 5c2fb50bc68232a3</code></pre></div>
 <p>It shows each stage the try passed and how long that took, then where it stopped and why. Run the same command on the other computer to see its side. If it finds nothing there, the try never got that far, or Parallax is too old on that computer.</p>
-<p>The id says nothing about you or your computers, so you can put it in a bug report.</p>
+<p>Only the id is safe to paste in public, since it says nothing about you or your computers. What <code>trace</code> prints also has names of computers and network addresses.</p>
 <h2 id="before-you-share-a-log"><a class="self" href="#before-you-share-a-log">Before you share a log</a></h2>
 <p>Logs can hold names of computers and folders, network addresses and ids. Read them first, and take out what you don't want others to see.</p>
 <p><strong>Copy diagnostics</strong>, next to <strong>Check connection</strong> in <strong>Settings &gt; Sharing &amp; access</strong>, gives a short report on the connection to paste into a bug report.</p>
