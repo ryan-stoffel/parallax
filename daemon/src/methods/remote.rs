@@ -3,6 +3,13 @@
 //! `relay/hosts`, `relay/remove` (PLX-652, 0068), `relay/hostsChanged` (PLX-2016), `relay/check`
 //! (PLX-1356), `relay/pushKey` (0100), and `relay/move` (PLX-1465). And `relay/id` and `access/*`
 //! (0091): who may sign in with the account.
+//!
+//! Each method that saves who may use this computer runs detached from the request
+//! ([`Context::detached`]), so once a change is saved, the sessions it ends are ended and the
+//! account's other computers are told, whatever becomes of the connection that asked.
+
+use std::future::Future;
+use std::sync::Arc;
 
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
@@ -18,8 +25,8 @@ use parallax_protocol::{
 use tokio_util::sync::CancellationToken;
 
 use super::Context;
-use crate::server::remote;
 use crate::server::remote::access;
+use crate::server::{Daemon, remote};
 
 /// `remote/pair`: a new one-time code, which replaces any earlier one.
 pub(crate) async fn pair(
@@ -46,12 +53,15 @@ pub(crate) async fn sessions(
     Ok(remote::listed_with_status(&context.daemon, sessions))
 }
 
-/// `remote/revoke`.
+/// `remote/revoke`, detached.
 pub(crate) async fn revoke(
     context: &Context,
     params: RemoteRevokeParams,
 ) -> Result<RemoteSessionsResult, ErrorObject> {
-    let sessions = remote::revoke(&context.daemon, &context.cancel, params.id).await?;
+    let cancel = context.cancel.clone();
+    let sessions = context
+        .detached(|daemon| async move { remote::revoke(&daemon, &cancel, params.id).await })
+        .await?;
     Ok(remote::listed_with_status(&context.daemon, sessions))
 }
 
@@ -65,16 +75,21 @@ pub(crate) async fn register_relay(
     sessions(context, RemoteSessionsParams {}).await
 }
 
-/// `relay/sign`: this host's relay registration, signed over a token's hash (PLX-1146).
+/// `relay/sign`: this host's relay registration, signed over a token's hash (PLX-1146). Detached,
+/// since it may change this host's account.
 pub(crate) async fn relay_sign(
     context: &Context,
     params: RelaySignParams,
 ) -> Result<RelaySignResult, ErrorObject> {
-    let user = params.user_id.as_deref().filter(|user| !user.is_empty());
-    let issuer = params.issuer.as_deref();
-    crate::relay::sign(&context.daemon, &params.token_hash, user, issuer)
+    context
+        .detached(|daemon| async move {
+            let user = params.user_id.as_deref().filter(|user| !user.is_empty());
+            let issuer = params.issuer.as_deref();
+            crate::relay::sign(&daemon, &params.token_hash, user, issuer)
+                .await
+                .map_err(ErrorObject::invalid_params)
+        })
         .await
-        .map_err(ErrorObject::invalid_params)
 }
 
 /// `relay/move`: moves this host to the same user's production account (PLX-1465), detached, so a
@@ -158,13 +173,29 @@ async fn access_now(context: &Context) -> Result<AccessState, ErrorObject> {
     access::state(&context.daemon, None, &CancellationToken::new()).await
 }
 
+/// Runs `change`, which saves who may use this computer, detached. A cancel, which `change` gets as
+/// its token, only skips one that hasn't started. Answers with the state after it.
+async fn change_access<F>(
+    context: &Context,
+    change: impl FnOnce(Arc<Daemon>, CancellationToken) -> F,
+) -> Result<AccessState, ErrorObject>
+where
+    F: Future<Output = Result<(), ErrorObject>> + Send + 'static,
+{
+    let cancel = context.cancel.clone();
+    context.detached(|daemon| change(daemon, cancel)).await?;
+    access_now(context).await
+}
+
 /// `access/merge`.
 pub(crate) async fn access_merge(
     context: &Context,
     params: AccessMergeParams,
 ) -> Result<AccessState, ErrorObject> {
-    access::merge(&context.daemon, &context.cancel, params).await?;
-    access_now(context).await
+    change_access(context, |daemon, cancel| async move {
+        access::merge(&daemon, &cancel, params).await
+    })
+    .await
 }
 
 /// `access/approve`.
@@ -173,8 +204,10 @@ pub(crate) async fn access_approve(
     params: AccessApproveParams,
 ) -> Result<AccessState, ErrorObject> {
     let AccessApproveParams { request, read_only } = params;
-    access::approve(&context.daemon, &context.cancel, &request, read_only).await?;
-    access_now(context).await
+    change_access(context, |daemon, cancel| async move {
+        access::approve(&daemon, &cancel, &request, read_only).await
+    })
+    .await
 }
 
 /// `access/deny`.
@@ -191,16 +224,21 @@ pub(crate) async fn access_remove(
     context: &Context,
     params: AccessRemoveParams,
 ) -> Result<AccessState, ErrorObject> {
-    access::remove(&context.daemon, &context.cancel, params.thumbprint).await?;
-    access_now(context).await
+    change_access(context, |daemon, cancel| async move {
+        access::remove(&daemon, &cancel, params.thumbprint).await
+    })
+    .await
 }
 
-/// `access/setReadOnly`.
+/// `access/setReadOnly`, detached.
 pub(crate) async fn access_set_read_only(
     context: &Context,
     params: AccessSetReadOnlyParams,
 ) -> Result<RemoteSessionsResult, ErrorObject> {
-    access::set_read_only(&context.daemon, &context.cancel, params.id).await?;
+    let cancel = context.cancel.clone();
+    context
+        .detached(|daemon| async move { access::set_read_only(&daemon, &cancel, params.id).await })
+        .await?;
     sessions(context, RemoteSessionsParams {}).await
 }
 
@@ -209,8 +247,10 @@ pub(crate) async fn access_forget_host(
     context: &Context,
     params: AccessForgetHostParams,
 ) -> Result<AccessState, ErrorObject> {
-    access::forget_host(&context.daemon, &context.cancel, params.host_id).await?;
-    access_now(context).await
+    change_access(context, |daemon, cancel| async move {
+        access::forget_host(&daemon, &cancel, params.host_id).await
+    })
+    .await
 }
 
 /// `access/prove`.
@@ -218,14 +258,18 @@ pub(crate) async fn access_prove(
     context: &Context,
     params: AccountProof,
 ) -> Result<AccessState, ErrorObject> {
-    access::prove(&context.daemon, &context.cancel, params).await?;
-    access_now(context).await
+    change_access(context, |daemon, cancel| async move {
+        access::prove(&daemon, &cancel, params).await
+    })
+    .await
 }
 
 /// `access/signOut`.
 pub(crate) async fn access_sign_out(context: &Context) -> Result<AccessState, ErrorObject> {
-    access::sign_out(&context.daemon, &context.cancel).await?;
-    access_now(context).await
+    change_access(context, |daemon, cancel| async move {
+        access::sign_out(&daemon, &cancel).await
+    })
+    .await
 }
 
 /// `access/setupCode`: a new computer's code, for `plx connect` or the app to show.

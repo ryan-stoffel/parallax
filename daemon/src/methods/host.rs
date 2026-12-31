@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use parallax_protocol::framing::MAX_FRAME_BYTES;
@@ -20,6 +20,7 @@ use parallax_protocol::{
     InitializeProtocol, InitializeResult, MAX_DEVICE_NAME_CHARS, ProtocolRange, StoreState,
     UploadId, WorktreeKeep,
 };
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -869,15 +870,27 @@ pub(crate) async fn settings(
         .await
 }
 
-/// `host/settings/set`: stores the settings it names, then answers with them all. A change to
-/// `connect` wakes the tailnet listener, one to `remote` the remote listener, and one to `remote`
-/// or `relay` the relay connection.
+/// `host/settings/set`: stores the settings it names, then answers with them all. Detached from the
+/// request, as `access/*` is, so a setting that's saved always takes effect.
+pub(crate) async fn set_settings(
+    context: &Context,
+    params: HostSettingsSetParams,
+) -> Result<HostSettings, ErrorObject> {
+    let cancel = context.cancel.clone();
+    context
+        .detached(|daemon| save_settings(daemon, cancel, params))
+        .await
+}
+
+/// [`set_settings`]' work. A change to `connect` wakes the tailnet listener, one to `remote` the
+/// remote listener, and one to `remote` or `relay` the relay connection.
 #[expect(
     clippy::too_many_lines,
     reason = "one branch per setting, read in order"
 )]
-pub(crate) async fn set_settings(
-    context: &Context,
+async fn save_settings(
+    daemon: Arc<Daemon>,
+    cancel: CancellationToken,
     params: HostSettingsSetParams,
 ) -> Result<HostSettings, ErrorObject> {
     let HostSettingsSetParams {
@@ -934,11 +947,10 @@ pub(crate) async fn set_settings(
         ));
     }
     let stored_prefix = branch_prefix.clone();
-    let daemon = context.daemon.clone();
-    let mut settings = context
-        .daemon
+    let live = Arc::clone(&daemon);
+    let mut settings = daemon
         .store
-        .run(&context.cancel, move |db| {
+        .run(&cancel, move |db| {
             if let Some(on) = auto_resume {
                 db.set_auto_resume(on).map_err(|e| store_error(&e))?;
                 info!(auto_resume = on, "changed the host's auto-resume setting");
@@ -1057,16 +1069,16 @@ pub(crate) async fn set_settings(
             {
                 db.after_commit(move || {
                     if let Some(on) = localhost_sites {
-                        daemon.localhost_sites.set(on);
+                        live.localhost_sites.set(on);
                     }
                     if let Some(on) = relay_push {
-                        daemon.relay.set_push(on, &daemon.log);
+                        live.relay.set_push(on, &live.log);
                     }
                     if let Some(on) = relay_webhooks {
-                        daemon.relay.set_webhooks(on);
+                        live.relay.set_webhooks(on);
                     }
                     if remote.is_some() || relay.is_some() {
-                        daemon.relay.changed.notify_one();
+                        live.relay.changed.notify_one();
                     }
                 });
             }
@@ -1074,23 +1086,24 @@ pub(crate) async fn set_settings(
         })
         .await?;
     if connect.is_some() {
-        context.daemon.connect.changed.notify_one();
+        daemon.connect.changed.notify_one();
     }
     if remote.is_some() {
-        context.daemon.remote.changed.notify_one();
+        daemon.remote.changed.notify_one();
     }
     if remote_web == Some(false) {
-        crate::server::remote::close_browsers(&context.daemon).await;
+        crate::server::remote::close_browsers(&daemon).await;
     }
     if agent_work == Some(false) {
-        crate::server::remote::access::close_peers(&context.daemon).await;
+        crate::server::remote::access::close_peers(&daemon).await;
     }
     if hosted_client == Some(false) {
-        crate::server::remote::close_hosted(&context.daemon).await;
+        crate::server::remote::close_hosted(&daemon).await;
     }
     if let Some(on) = require_approval {
-        crate::server::remote::access::set_require_approval(&context.daemon, &context.cancel, on)
-            .await?;
+        // The rest is saved by now, so a cancel no longer skips this.
+        let cancel = CancellationToken::new();
+        crate::server::remote::access::set_require_approval(&daemon, &cancel, on).await?;
         info!(
             require_approval = on,
             "changed whether a new device needs approval"
@@ -1099,7 +1112,7 @@ pub(crate) async fn set_settings(
         settings.require_approval = settings.require_approval.and(Some(on));
     }
     if let Some(prefix) = &branch_prefix {
-        context.daemon.agents.set_branch_prefix(prefix);
+        daemon.agents.set_branch_prefix(prefix);
     }
     Ok(settings)
 }
