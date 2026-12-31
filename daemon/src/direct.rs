@@ -1396,9 +1396,14 @@ mod tests {
         timeout(Duration::from_secs(20), async {
             tokio::join!(switched(&mut a), switched(&mut b));
             while !matches!(b.path, Path::Relay) {
-                b.send(large.clone()).await.unwrap();
+                // Sends while the client reads, as both do in use. If the credential ends during it,
+                // the host first hands what's unread to the relay, and waits for the client there.
+                let sending = async {
+                    b.send(large.clone()).await.unwrap();
+                    b.next().await
+                };
                 let frame = tokio::select! {
-                    item = b.next() => panic!("{item:?}"),
+                    item = sending => panic!("{item:?}"),
                     frame = a.next() => frame.unwrap().unwrap(),
                 };
                 assert!(frame == large, "another message");
