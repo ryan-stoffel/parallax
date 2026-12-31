@@ -35,8 +35,11 @@ import {
   ScrollView,
   SectionList,
   StyleSheet,
+  useColorScheme,
   useWindowDimensions,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -66,7 +69,7 @@ import { useFleet, type Computer } from "./fleet";
 import { GlassButton } from "./Glass";
 import { ProviderLogo } from "./logos";
 import { setStarted } from "./started";
-import { RepoIcon, useSharedIcons } from "./RepoIcon";
+import { OrchestratorGlyph, RepoIcon, useSharedIcons } from "./RepoIcon";
 import { ago, SidebarControl, useNav, useShow } from "./nav";
 import {
   agentsLine,
@@ -78,7 +81,7 @@ import {
 import { getPrefs } from "./prefs";
 import { threadProject } from "./Projects";
 import { GlassChip } from "./PullRequestParts";
-import { AttentionBadge, Button, DeviceIcon, Empty, Icon, T, useColors, Wordmark } from "./ui";
+import { AttentionBadge, Button, DeviceIcon, Empty, Icon, mix, T, useColors, Wordmark } from "./ui";
 
 /** `path` with the home folder as `~`. */
 export const homeless = (path: string) =>
@@ -155,148 +158,165 @@ export function useStartOrchestrator() {
   return { ask, starting };
 }
 
-/**
- * A row's second line: its repository and branch, its lines changed, its computer's icon, and its
- * provider's mark.
- */
-function RowDetails({
-  source,
-  branch,
-  run,
-  computer,
-  shared,
-}: {
-  source?: Repo;
-  branch?: string;
-  run?: AgentRun;
-  computer: Computer;
-  shared: ReadonlyMap<string, ChosenIcon>;
-}) {
+/** How far each card behind an orchestrator's shows under it, by how many show. */
+const PILE = [[], [8], [7, 14], [6, 12, 17], [6, 11, 16, 20]] as const;
+
+/** One of an orchestrator's cards: a soft fill, cut out from the card behind it by the sidebar's own color. */
+function Card({ fill, style, children }: { fill: string; style?: StyleProp<ViewStyle>; children?: ReactNode }) {
   const c = useColors();
-  const diff = run?.diff;
   return (
-    <View style={styles.line}>
-      <RepoIcon repo={source} shared={shared} size={14} />
-      <T faint numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
-        {[source && !source.scratch ? source.name : t("No repo"), branch].filter(Boolean).join(" · ")}
-      </T>
-      {!!diff?.files && (
-        <T style={styles.small}>
-          <T style={{ ...styles.small, color: c.added }}>+{diff.insertions}</T>{" "}
-          <T style={{ ...styles.small, color: c.danger }}>−{diff.deletions}</T>
-        </T>
-      )}
-      <DeviceIcon name={computer.machine.name} size={13} color={c.faintForeground} />
-      {/* ponytail: the run's instance id picks the mark, which is its kind for the built-in
-          instances; an added instance shows the bot until `providers/list` is read here. */}
-      {run && <ProviderLogo kind={run.backend} size={13} color={c.faintForeground} />}
+    <View style={[styles.cut, { backgroundColor: c.background }, style]}>
+      <View style={[styles.card, { backgroundColor: fill, borderColor: c.border }]}>{children}</View>
     </View>
   );
 }
 
 /**
- * An orchestrator's row, the same as a thread's, as on the desktop (0093). It opens its chat, or
- * with no run starts it where its computer can. Under it, its agents' count unfolds them, each with
- * its status, opening its own chat.
+ * An orchestrator's row, as the desktop's stack of cards (PLX-1769): its icon, repository, and
+ * status, its name, then its computer, its agents' count, and their providers' marks, over the edge
+ * of a card per agent, up to four. It opens its chat, or with no run starts it where its computer
+ * can. Its count, or the pile, deals the agents out as cards of their own, each opening its chat.
  */
-function OrchestratorRow({ entry, shared }: { entry: ProjectEntry; shared: ReadonlyMap<string, ChosenIcon> }) {
+function OrchestratorRow({ entry }: { entry: ProjectEntry }) {
   const c = useColors();
+  const dark = useColorScheme() === "dark";
   const show = useShow();
   const { wide, runId } = useContext(SidebarControl);
   const { ask, starting } = useStartOrchestrator();
   const [open, setOpen] = useState(false);
+  const [pressed, setPressed] = useState(false);
   const { orchestrator, computer, attention, children } = entry;
   const { state } = computer.view;
   const hostId = computer.machine.id;
   const orchestratorRun = orchestrator.run;
   const startable = !orchestratorRun && canOrchestrate(computer) && !starting;
   const selected = wide && !!orchestratorRun && runId === orchestratorRun;
-  const unseen = attention === "done" || attention === "failed";
+  const repo = state.repos.find((r) => r.path === orchestrator.repoPath);
+  const own = orchestratorRun ? state.runs[orchestratorRun] : undefined;
+  const providers = [...new Set([own, ...children.map((child) => child.run)].flatMap((run) => run?.backend ?? []))].slice(0, 3);
+  const pile = open ? [] : PILE[Math.min(children.length, 4)]!;
+  // On white a fill shows sooner than on black.
+  const [rest, lit] = dark ? [0.14, 0.2] : [0.05, 0.1];
+  const face = (on: boolean) => mix(c.background, c.foreground, on ? lit : rest);
+  const toggle = () => setOpen(!open);
+  const press = () =>
+    orchestratorRun ? show({ name: "Thread", params: { hostId, runId: orchestratorRun } }) : ask(entry);
   return (
-    <View>
-      <View style={[styles.orchestrator, selected && { backgroundColor: c.selected }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            startable
-              ? t("Start {{name}}, on {{computer}}", { name: orchestrator.name, computer: computer.machine.name })
-              : t("{{name}}, on {{computer}}", { name: orchestrator.name, computer: computer.machine.name })
-          }
-          accessibilityState={{ selected }}
-          disabled={!orchestratorRun && !startable}
-          onPress={() =>
-            orchestratorRun ? show({ name: "Thread", params: { hostId, runId: orchestratorRun } }) : ask(entry)
-          }
-          style={({ pressed }) => [
-            styles.row,
-            { marginHorizontal: 0 },
-            pressed && { backgroundColor: c.hover },
-          ]}
-        >
-          <View style={styles.line}>
-            <T numberOfLines={1} style={{ flex: 1, fontWeight: unseen || attention === "needsYou" ? "600" : "400" }}>
-              {orchestrator.name}
-            </T>
-            {attention === "settled" ? (
-              <T faint style={styles.small}>
-                {orchestratorRun ? entry.at && ago(entry.at) : starting ? t("Starting…") : t("Not started")}
-              </T>
-            ) : (
-              <AttentionBadge attention={attention} />
-            )}
-          </View>
-          <RowDetails
-            source={state.repos.find((r) => r.path === orchestrator.repoPath)}
-            branch={orchestrator.integrationBranch ?? orchestrator.branch}
-            run={orchestratorRun ? state.runs[orchestratorRun] : undefined}
-            computer={computer}
-            shared={shared}
-          />
-        </Pressable>
-        {children.length > 0 && (
+    <View style={styles.stack}>
+      <View style={{ paddingBottom: pile.at(-1) ?? 0 }}>
+        {pile
+          .map((y, i) => (
+            <Card
+              key={i}
+              fill={mix(c.background, face(selected), 0.9 - i * 0.12)}
+              style={[styles.behind, { bottom: pile.at(-1)! - y, left: (i + 1) * 7, right: (i + 1) * 7 }]}
+            />
+          ))
+          // The furthest back is drawn first.
+          .reverse()}
+        <Card fill={face(selected || pressed)}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t("{{name}}'s threads, {{count}}", { name: orchestrator.name, count: children.length })}
-            accessibilityState={{ expanded: open }}
-            hitSlop={{ top: 4, bottom: 4 }}
-            onPress={() => setOpen(!open)}
-            style={({ pressed }) => [styles.agents, pressed && { opacity: 0.6 }]}
+            accessibilityLabel={
+              startable
+                ? t("Start {{name}}, on {{computer}}", { name: orchestrator.name, computer: computer.machine.name })
+                : t("{{name}}, on {{computer}}", { name: orchestrator.name, computer: computer.machine.name })
+            }
+            accessibilityState={{ selected }}
+            disabled={!orchestratorRun && !startable}
+            onPressIn={() => setPressed(true)}
+            onPressOut={() => setPressed(false)}
+            onPress={press}
+            style={styles.face}
           >
-            <Icon icon={open ? ChevronDown : ChevronRight} size={14} color={c.faintForeground} />
-            <T muted style={styles.small}>
-              {agentsLine(children)}
+            <View style={styles.line}>
+              <OrchestratorGlyph icon={orchestrator.icon} size={16} />
+              <T muted numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
+                {repo && !repo.scratch ? repo.name : t("No repo")}
+              </T>
+              {attention === "settled" ? (
+                <T faint style={styles.small}>
+                  {orchestratorRun ? entry.at && ago(entry.at) : starting ? t("Starting…") : t("Not started")}
+                </T>
+              ) : (
+                <AttentionBadge attention={attention} />
+              )}
+            </View>
+            <T medium numberOfLines={1}>
+              {orchestrator.name}
             </T>
           </Pressable>
-        )}
+          <View style={[styles.line, styles.foot]}>
+            {/* The rest of the card's button, which the count's own can't sit inside. */}
+            <Pressable
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              hitSlop={{ top: 5, bottom: 11, left: 13 }}
+              disabled={!orchestratorRun && !startable}
+              onPressIn={() => setPressed(true)}
+              onPressOut={() => setPressed(false)}
+              onPress={press}
+              style={[styles.line, { flex: 1 }]}
+            >
+              <DeviceIcon name={computer.machine.name} size={15} color={c.mutedForeground} />
+              <T muted numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
+                {computer.machine.name}
+              </T>
+            </Pressable>
+            {children.length > 0 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("{{name}}'s threads, {{count}}", { name: orchestrator.name, count: children.length })}
+                accessibilityState={{ expanded: open }}
+                hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                onPress={toggle}
+                style={({ pressed: down }) => [styles.line, { gap: 3 }, down && { opacity: 0.6 }]}
+              >
+                <T muted style={styles.small}>
+                  {agentsLine(children)}
+                </T>
+                <Icon icon={open ? ChevronDown : ChevronRight} size={14} color={c.faintForeground} />
+              </Pressable>
+            )}
+            {providers.map((kind) => (
+              <ProviderLogo key={kind} kind={kind} size={15} color={c.mutedForeground} />
+            ))}
+          </View>
+        </Card>
+        {/* The count above says the same to a screen reader. */}
+        {pile.length > 0 && <Pressable accessible={false} onPress={toggle} style={[styles.pile, { height: pile.at(-1) }]} />}
       </View>
-      {open && children.length > 0 && (
-        <View style={[styles.children, { borderLeftColor: c.border }]}>
-          {children.map(({ run, title, attention: status }) => (
+      {open &&
+        children.map(({ run, title, attention: status }) => {
+          const shown = wide && runId === run.id;
+          return (
             <Pressable
               key={run.id}
               accessibilityRole="button"
-              accessibilityState={{ selected: wide && runId === run.id }}
+              accessibilityState={{ selected: shown }}
               onPress={() => show({ name: "Thread", params: { hostId, runId: run.id } })}
-              style={({ pressed }) => [
-                styles.child,
-                wide && runId === run.id && { backgroundColor: c.selected },
-                pressed && { backgroundColor: c.hover },
-              ]}
+              style={styles.agent}
             >
-              <T muted numberOfLines={1} style={{ flex: 1, fontSize: 14 }}>
-                {title}
-              </T>
-              {status === "settled" ? (
-                <T faint style={styles.small}>
-                  {ago(run.updatedAt)}
-                </T>
-              ) : (
-                <AttentionBadge attention={status} />
+              {({ pressed: down }) => (
+                <Card fill={shown || down ? face(true) : mix(c.background, face(false), 0.74)}>
+                  <View style={[styles.line, styles.agentLine]}>
+                    <T muted numberOfLines={1} style={{ flex: 1, fontSize: 14 }}>
+                      {title}
+                    </T>
+                    {status === "settled" ? (
+                      <T faint style={styles.small}>
+                        {ago(run.updatedAt)}
+                      </T>
+                    ) : (
+                      <AttentionBadge attention={status} />
+                    )}
+                  </View>
+                </Card>
               )}
             </Pressable>
-          ))}
-        </View>
-      )}
+          );
+        })}
     </View>
   );
 }
@@ -445,6 +465,7 @@ function ThreadRow({ entry, shared, compact }: { entry: Entry; shared: ReadonlyM
   const { computers } = useFleet();
   const { thread, run, computer, title, attention } = entry;
   const view = computer.view;
+  const diff = run?.diff;
   const unseen = attention === "done" || attention === "failed";
   const asleep = !thread.archived && snoozed(thread, attention);
 
@@ -531,7 +552,24 @@ function ThreadRow({ entry, shared, compact }: { entry: Entry; shared: ReadonlyM
           </T>
           {status}
         </View>
-        {!compact && <RowDetails source={entry.source} branch={run?.branch} run={run} computer={computer} shared={shared} />}
+        {!compact && (
+          <View style={styles.line}>
+            <RepoIcon repo={entry.source} shared={shared} size={14} />
+            <T faint numberOfLines={1} style={{ ...styles.small, flex: 1 }}>
+              {[entry.repo ?? t("No repo"), run?.branch].filter(Boolean).join(" · ")}
+            </T>
+            {!!diff?.files && (
+              <T style={styles.small}>
+                <T style={{ ...styles.small, color: c.added }}>+{diff.insertions}</T>{" "}
+                <T style={{ ...styles.small, color: c.danger }}>−{diff.deletions}</T>
+              </T>
+            )}
+            <DeviceIcon name={computer.machine.name} size={13} color={c.faintForeground} />
+            {/* ponytail: the run's instance id picks the mark, which is its kind for the built-in
+                instances; an added instance shows the bot until `providers/list` is read here. */}
+            {run && <ProviderLogo kind={run.backend} size={13} color={c.faintForeground} />}
+          </View>
+        )}
       </Pressable>
     </Swipe>
   );
@@ -849,7 +887,7 @@ export function ThreadList() {
         }
         renderItem={({ item }) =>
           item.kind === "orchestrator" ? (
-            <OrchestratorRow entry={item.entry} shared={shared} />
+            <OrchestratorRow entry={item.entry} />
           ) : (
             <ThreadRow entry={item.entry} shared={shared} />
           )
@@ -918,12 +956,16 @@ const styles = StyleSheet.create({
   section: { fontSize: 13, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
   drawers: { flexShrink: 1, paddingTop: 6 },
   drawer: { flexDirection: "row", alignItems: "center", gap: 8, height: DRAWER, marginHorizontal: 20 },
-  // An orchestrator and its agents' count, marked as one while its chat is open.
-  orchestrator: { marginHorizontal: 8, borderRadius: 12 },
-  agents: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, marginLeft: 12, marginTop: -4, paddingRight: 12, paddingBottom: 9 },
-  // Its line falls from the middle of the chevron over it.
-  children: { marginLeft: 26, marginBottom: 6, paddingLeft: 5, borderLeftWidth: StyleSheet.hairlineWidth },
-  child: { flexDirection: "row", alignItems: "center", gap: 6, marginRight: 8, paddingLeft: 9, paddingRight: 12, paddingVertical: 8, borderRadius: 10 },
+  stack: { marginHorizontal: 12, marginBottom: 10 },
+  cut: { borderRadius: 15.5, borderCurve: "continuous", padding: 1.5 },
+  card: { flexGrow: 1, borderRadius: 14, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
+  // Tall enough that its top corners stay behind the card in front.
+  behind: { position: "absolute", height: 48 },
+  pile: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  face: { paddingHorizontal: 13, paddingTop: 11, gap: 5 },
+  foot: { paddingHorizontal: 13, paddingTop: 5, paddingBottom: 11 },
+  agent: { marginHorizontal: 8 },
+  agentLine: { paddingHorizontal: 13, paddingVertical: 10 },
   swipe: { marginVertical: 2, borderRadius: 12, borderCurve: "continuous", justifyContent: "center" },
   swipeButton: { width: SWIPE + 8, flex: 1, alignItems: "center", justifyContent: "center", gap: 3 },
   row: { marginHorizontal: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, gap: 3 },

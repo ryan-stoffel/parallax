@@ -144,7 +144,7 @@ const sky = {
 };
 
 /** `from` moved toward `to` by `k` (0 to 1), both `#rrggbb`. */
-function mix(from: string, to: string, k: number): string {
+export function mix(from: string, to: string, k: number): string {
   const channel = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
   return `#${[0, 1, 2]
     .map((i) => Math.round(channel(from, i) + (channel(to, i) - channel(from, i)) * k))
