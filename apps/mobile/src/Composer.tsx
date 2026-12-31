@@ -73,7 +73,7 @@ import { GlassButton } from "./Glass";
 import { openLightbox } from "./Lightbox";
 import { ProviderLogo } from "./logos";
 import { MentionRows, useMentions, type MentionMenu } from "./MentionMenu";
-import { mentionUrl, outgoing, relinked, type Named } from "./mentions";
+import { outgoing, relinked, type Named } from "./mentions";
 import { allAccess, useOffers, type Offer } from "./offers";
 import { getPrefs, usePrefs } from "./prefs";
 import { byName, slashAt } from "./slash";
@@ -867,6 +867,8 @@ export function Composer({
           onChangeText={changePlain}
           onChangeSelection={setSelection}
           markdownShortcuts
+          // Its link detection takes a file's name for a web address and sends it as a link to one.
+          linkRegex={null}
           placeholder={placeholder ?? (working ? t("Steer, or queue a follow-up") : t("Reply"))}
           placeholderTextColor={c.faintForeground}
           cursorColor={c.accent}
@@ -875,7 +877,6 @@ export function Composer({
             strong: { color: c.foreground },
             em: { color: c.foreground },
             link: { color: c.accent, underline: false },
-            linkVariants: { [mentionUrl]: { color: c.accent, underline: false, backgroundColor: c.selected } },
             h1: { fontSize: 22, fontWeight: "600", color: c.foreground },
             h2: { fontSize: 20, fontWeight: "600", color: c.foreground },
             h3: { fontSize: 18, fontWeight: "600", color: c.foreground },

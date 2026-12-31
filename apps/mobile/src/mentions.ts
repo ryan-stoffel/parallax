@@ -36,12 +36,23 @@ const links = new RegExp(`\\[[^\\]]*\\]\\((${scheme}[^)\\s]+)\\)`, "g");
 /** `text` as Markdown that reads as just that. */
 export const literal = (text: string) => text.replace(/[\\`*_{}[\]<>~|!&#$]/g, "\\$&");
 
+/** The longest a chip's label gets: an untitled thread's name is its whole prompt. */
+const maxLabel = 40;
+
 /**
- * `mention` as a link in the draft. The label loses what the message box can't hold in one: it
- * writes brackets unescaped, and an `@` would open the menu again. The URL keeps the whole name.
+ * `mention` as a link in the draft. The label loses what can't be in one: the message box writes
+ * brackets unescaped, an `@` would open the menu again, and a web address would be a link of its
+ * own. The URL keeps the whole name.
  */
 export function linkOf(mention: Mention): string {
-  const label = mention.name.replace(/\[/g, "(").replace(/\]/g, ")").replace(/@/g, "").trim();
+  const plain = mention.name
+    .replace(/\[/g, "(")
+    .replace(/\]/g, ")")
+    .replace(/@|\w+:\/\/|\bwww\./g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const letters = [...plain];
+  const label = letters.length > maxLabel ? `${letters.slice(0, maxLabel).join("").trimEnd()}…` : plain;
   const held = encodeURIComponent(JSON.stringify(mention)).replace(
     /[!'()*_~]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,

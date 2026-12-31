@@ -41,6 +41,13 @@ test("a link survives the message box writing its label without escapes", () => 
   expect(relinked(written)).toBe(linkOf(thread));
 });
 
+test("a long name is cut in its chip, not in what's sent", () => {
+  const long: Mention = { ...thread, name: `See https://a.co/b ${"and more ".repeat(20)}`.trim() };
+  const link = linkOf(long);
+  expect(link).toMatch(/^\[See a\.co\/b (and more ){3}an…\]/);
+  expect(outgoing(link, { ...takes, title: () => long.name }).text).toBe(`@"${long.name}"`);
+});
+
 test("what the computer can't take stays as text alone", () => {
   const none: Takes = { title: () => undefined, maxThreads: 0, lists: () => false, catalog: undefined };
   const draft = [thread, mini, remote, astra].map(linkOf).join(" ");
