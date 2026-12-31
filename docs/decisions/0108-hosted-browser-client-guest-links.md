@@ -140,8 +140,8 @@ The desktop app and the phone stay the clients that need no trust in a served pa
   - Characters with no look of their own go: control characters, and what Unicode says to ignore. The ones that change how the text beside them looks stay: joiners in Arabic's and India's scripts, Mongolian's selectors and vowel separator, and an emoji's selectors, joiners, and flag tags. A kanji's variant selector goes, since most fonts draw the same character without it.
   - Every way to end a line becomes one, several blank lines become one, and a gap in a line is at most 80 characters.
   - plxd refuses a line that says only "Attached files", since it lists a message's files under that line itself.
-  - The apps show a message whole, with Send at its end and Show more under the list while there's more below. The phone draws a long one in pieces, since iOS draws nothing for a very tall one.
-  - An older app gets the same text from a new plxd, but shows Send beside a message's first line and no Show more. An older plxd keeps the text as it came.
+  - The apps show a message whole, with Send at its end and Show more under the list while there's more below. The phone draws a long one in pieces.
+  - All of this needs this version on both ends: the thread's computer and the device its owner reads messages on.
 - **Files (PLX-1997).** `guest/attach` sends a file of a message still being written, at most 256 KiB at a time, and `guest/suggest` sends the message with them. plxd checks everything and the page checks only for a quicker answer:
   - A message takes 4 files and 10 MiB. A link holds 30 MiB, and all of a computer's links 100 MiB. A message still being written is dropped after 5 minutes with no new piece.
   - Files are PNG, JPEG, GIF, WebP, PDF, and a list of plain text extensions. An image or PDF has to start as its type does. A message's images add up to at most 50 megapixels, as their headers say, with an animation counted ten times. Text has to be UTF-8 and show what it holds. HTML, XML, and SVG aren't taken, since another program would render them.
