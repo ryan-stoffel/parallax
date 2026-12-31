@@ -53,6 +53,8 @@ import { ForkSheet } from "./ForkSheet";
 import { GuestShareSheet } from "./HostedClient";
 import { GlassButton } from "./Glass";
 import { openLightbox } from "./Lightbox";
+import { titleIn, useOthers } from "./MentionMenu";
+import { linked, type Named } from "./mentions";
 import { MessageMenu } from "./MessageMenu";
 import type { Screens } from "./nav";
 import { parentLink } from "./orchestratorLogic";
@@ -347,6 +349,26 @@ function withoutQuestionCalls(items: readonly Item[]): readonly Item[] {
   return asked.size === 0 ? items : items.filter((i) => i.kind !== "tool" || !asked.has(i.callId));
 }
 
+/** A computer's `linked`, for the messages of a thread on it. */
+function useLinked(hostId: string): (text: string, named: Named) => string {
+  const computer = useComputer(hostId);
+  const others = useOthers(computer);
+  const state = computer?.view.state;
+  return (text, named) =>
+    linked(
+      text,
+      named,
+      (id) => others.find((o) => o.relayId === id)?.other.machine.name,
+      (id) => titleIn(state, id),
+    );
+}
+
+/** A message's text, with what it names as chips. */
+function Said({ text, named }: { text: string; named: Named }) {
+  const withLinks = useLinked(useContext(RowContext).hostId);
+  return <Markdown text={withLinks(text, named)} selectable={false} />;
+}
+
 /**
  * The user's message: its images, its attached files as cards, and its text, as the Markdown the
  * composer writes, in a bubble, which a long press lifts into its menu.
@@ -374,7 +396,7 @@ function UserRow({ item }: { item: Extract<Item, { kind: "user" }> }) {
       {!!text.trim() && (
         <MessageMenu text={said} onEdit={editable?.key === item.key ? editable.edit : undefined}>
           <View style={[styles.bubble, { backgroundColor: c.selected }]}>
-            <Markdown text={said} selectable={false} />
+            <Said text={said} named={item} />
           </View>
         </MessageMenu>
       )}
@@ -687,6 +709,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
     });
   });
 
+  const withLinks = useLinked(hostId);
   const outbox = computer?.outbox;
   const waiting = useSyncExternalStore(
     (listener) => outbox?.subscribe(listener) ?? (() => {}),
@@ -753,7 +776,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
       key: unanswered.key,
       edit: () =>
         void cancel(true).then((failed) =>
-          failed ? showAlert(t("Couldn't stop the thread"), failed) : changeDraft(unanswered.text),
+          failed ? showAlert(t("Couldn't stop the thread"), failed) : changeDraft(withLinks(unanswered.text, unanswered)),
         ),
     },
   };
@@ -796,7 +819,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
                 {first && (
                   <View style={{ alignItems: "flex-end", gap: 4 }}>
                     <View style={[styles.bubble, styles.sent, { backgroundColor: c.selected }]}>
-                      <Markdown text={splitFiles(first).text} selectable={false} />
+                      <Said text={splitFiles(first.text).text} named={first} />
                     </View>
                     <T faint style={{ fontSize: 12 }}>
                       {t("Sending…")}
@@ -806,7 +829,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
                 {pending.map((m) => (
                   <View key={m.id} style={{ alignItems: "flex-end", gap: 4 }}>
                     <View style={[styles.bubble, styles.sent, { backgroundColor: c.selected, opacity: 0.6 }]}>
-                      <Markdown text={splitFiles(m.text).text} selectable={false} />
+                      <Said text={splitFiles(m.text).text} named={m} />
                     </View>
                     <T faint style={{ fontSize: 12 }}>
                       {m.steer

@@ -19,9 +19,9 @@ import { Chip, withMentions } from "./Mention";
 import { logoOf, useProviders } from "./providers";
 import { hostIcon } from "./RunTargetMenu";
 import { age, backendLogo, backendLogos } from "./Sidebar";
-import { memory } from "./stored";
 import type { ThreadsState } from "./threads";
 
+export { agentWorkOn, readAgentWork } from "./agentWork";
 export type { Mentions } from "./threads";
 
 /** One of the account's other computers (0101), which a message can name by its relay id. */
@@ -69,18 +69,6 @@ export function attachThreads(
   const others = capabilities && "agentWork" in capabilities ? links.others : undefined;
   const models = !!capabilities && "modelMentions" in capabilities;
   return { ...links, max, self, others, models };
-}
-
-/** Whether each other computer has `agentWork` on, by host id, as last read. */
-export const agentWorkOn = memory<Readonly<Record<string, boolean>>>({});
-
-/** Reads whether `hostId` has `agentWork` on. */
-export async function readAgentWork(hostId: string) {
-  const answer = await window.parallax
-    .request(hostId, "host/settings/get", {})
-    .catch(() => undefined);
-  if (answer && "result" in answer)
-    agentWorkOn.set({ ...agentWorkOn.get(), [hostId]: !!answer.result.agentWork });
 }
 
 /** A computer as a chip: its icon and name, or a server's and `name` for one no longer listed. */

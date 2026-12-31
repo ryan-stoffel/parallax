@@ -1,9 +1,14 @@
 // The prompt each thread started on this phone began with, by its run id, so the thread's page can
 // show it as the first message the moment it opens, before its transcript loads.
-const prompts = new Map<string, string>();
+import type { Named } from "./mentions";
 
-/** Keeps `text` as what thread `runId` started with. */
-export const setStarted = (runId: string, text: string) => void prompts.set(runId, text);
+/** A prompt's text, and what it names. */
+type Prompt = { text: string } & Named;
+
+const prompts = new Map<string, Prompt>();
+
+/** Keeps `prompt` as what thread `runId` started with. */
+export const setStarted = (runId: string, prompt: Prompt) => void prompts.set(runId, prompt);
 
 /** What thread `runId` started with here, if it started on this phone since the app opened. */
 export const startedPrompt = (runId: string) => prompts.get(runId);

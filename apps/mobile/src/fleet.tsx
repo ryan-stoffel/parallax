@@ -34,7 +34,7 @@ import { showAlert } from "./dialogStore";
 import { createGuestLink } from "./guestShare";
 import { forget } from "./host";
 import { accountId, Fleet, saveSetup, withListed, type Machine, type Setup } from "./machines";
-import { Outbox, type Outgoing, type Sent } from "./outbox";
+import { Outbox, requestOf, type Outgoing, type Sent } from "./outbox";
 import { savePushKey } from "./push";
 import { editOnPhone } from "./routes";
 import { keeper, toAsk } from "./setup";
@@ -151,19 +151,7 @@ function outboxFor(host: () => Fleet, id: string): Outbox {
   async function send(m: Outgoing): Promise<Sent> {
     const connection = host().hosts.get(id);
     if (connection?.state.status !== "connected") return "offline";
-    const answer = await connection.request("orchestration/dispatch", {
-      type: "message.dispatch",
-      threadId: m.threadId,
-      messageId: m.id,
-      commandId: m.id,
-      text: m.text,
-      ...(m.images?.length && { images: m.images }),
-      ...(m.model !== undefined && { model: m.model }),
-      ...(m.effort && { effort: m.effort }),
-      ...(m.permission && { permission: m.permission }),
-      ...(m.account && { account: m.account }),
-      dispatchMode: { type: m.steer ? "steer_active" : "queue_after_active" },
-    });
+    const answer = await connection.request(...requestOf(m));
     if (!("error" in answer)) return "sent";
     // The connection dropped or the answer was lost: it waits, and goes again with its id, on
     // the next connection or, after a timeout, in a few seconds.

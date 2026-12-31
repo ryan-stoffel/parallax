@@ -57,7 +57,7 @@ export function NewOrchestratorScreen() {
     setCreating(false);
     if (failed) return setError(failed);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setStarted(runId, prompt);
+    setStarted(runId, { text: prompt });
     show({ name: "Thread", params: { hostId, runId } });
   }
 

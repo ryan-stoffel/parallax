@@ -72,6 +72,8 @@ import type { Computer } from "./fleet";
 import { GlassButton } from "./Glass";
 import { openLightbox } from "./Lightbox";
 import { ProviderLogo } from "./logos";
+import { MentionRows, useMentions, type MentionMenu } from "./MentionMenu";
+import { mentionUrl, outgoing, relinked, type Named } from "./mentions";
 import { allAccess, useOffers, type Offer } from "./offers";
 import { getPrefs, usePrefs } from "./prefs";
 import { byName, slashAt } from "./slash";
@@ -444,8 +446,8 @@ function ModelSheet({
   );
 }
 
-/** What a new thread starts with: the prompt, its images, and the run's options. */
-export interface Start {
+/** What a new thread starts with: the prompt, what it names, its images, and the run's options. */
+export interface Start extends Named {
   text: string;
   images: PromptImage[];
   options: ThreadStart["options"];
@@ -550,12 +552,12 @@ export function Composer({
   // The saved draft goes in once made, through `setValue` rather than `defaultValue`, which on iOS
   // doesn't report the plain text the `/` menu reads.
   useEffect(() => {
-    if (draft) input.current?.setValue(draft);
+    if (draft) input.current?.setValue(relinked(draft));
   }, []);
   useEffect(() => {
     if (draft === typed.current) return;
     typed.current = draft;
-    input.current?.setValue(draft);
+    input.current?.setValue(relinked(draft));
   }, [draft]);
   const ready = !!(draft.trim() || attached.length) && !!computer && !sending;
 
@@ -654,13 +656,15 @@ export function Composer({
         for (const f of files)
           paths.push(await upload(computer.machine.id, f.name, await new File(f.uri).base64(), chunk));
       } else if (files.length) throw new Error(t("{{name}}'s Parallax can't take files.", { name: computer.machine.name }));
+      const { text, ...named } = outgoing(draft, takes);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       if (onStart) {
         // The provider shown when it isn't the default: one picked, or another when the default's is
         // off. Until the default is read, only one picked, so a default API key isn't passed over.
         const moved = read ? (offer.id !== standard ? offer.id : undefined) : provider;
         const failed = await onStart({
-          text: withFiles(draft.trim(), paths),
+          text: withFiles(text, paths),
+          ...named,
           images,
           options: {
             // Until the default provider is read, the model shown may be another provider's.
@@ -678,7 +682,8 @@ export function Composer({
       computer.outbox.add({
         id: uuidv7(),
         threadId: runId!,
-        text: withFiles(draft.trim(), paths),
+        text: withFiles(text, paths),
+        ...named,
         steer,
         ...(images.length && { images }),
         ...(changes && model !== undefined && { model }),
@@ -726,11 +731,31 @@ export function Composer({
     input.current?.setSelection(slash.from, to);
     input.current?.insertText(`${command.text} `);
   };
-  /** The plain text as typed. Return while the menu shows picks its first command in its place. */
+  const { takes, menu: mentions } = useMentions({
+    computer,
+    runId,
+    repo,
+    offers,
+    draft,
+    plain,
+    cursor: selection.start === selection.end ? selection.start : undefined,
+  });
+  /** Puts what a row of the `@` menu names in place of the `@`, up to `to`, or says why it can't. */
+  const pickMention = ({ markdown, over }: MentionMenu["entries"][number], to = mentions?.to) => {
+    if (!mentions || to === undefined) return;
+    void Haptics.selectionAsync();
+    setError(over);
+    if (over) return;
+    input.current?.setSelection(mentions.from, to);
+    input.current?.insertText(`${markdown} `);
+  };
+  /** The plain text as typed. Return while a menu shows picks its first row in its place. */
   const changePlain = (next: string) => {
     setPlain(next);
-    if (menu && slash && matches[0] && next === `${plain.slice(0, slash.to)}\n${plain.slice(slash.to)}`)
-      pickCommand(matches[0], slash.to + 1);
+    const returned = (at: number) => next === `${plain.slice(0, at)}\n${plain.slice(at)}`;
+    if (menu && slash && matches[0] && returned(slash.to)) pickCommand(matches[0], slash.to + 1);
+    else if (mentions?.first && !mentions.first.over && returned(mentions.to))
+      pickMention(mentions.first, mentions.to + 1);
   };
 
   const voice = useVoice({
@@ -780,6 +805,11 @@ export function Composer({
               ))}
             </ScrollView>
           )}
+        </View>
+      )}
+      {mentions && (
+        <View style={[styles.menu, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <MentionRows menu={mentions} onPick={(entry) => pickMention(entry)} />
         </View>
       )}
       {error && (
@@ -845,6 +875,7 @@ export function Composer({
             strong: { color: c.foreground },
             em: { color: c.foreground },
             link: { color: c.accent, underline: false },
+            linkVariants: { [mentionUrl]: { color: c.accent, underline: false, backgroundColor: c.selected } },
             h1: { fontSize: 22, fontWeight: "600", color: c.foreground },
             h2: { fontSize: 20, fontWeight: "600", color: c.foreground },
             h3: { fontSize: 18, fontWeight: "600", color: c.foreground },

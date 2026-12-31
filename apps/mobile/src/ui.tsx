@@ -74,6 +74,7 @@ import type { Kind } from "../../desktop/src/renderer/steps";
 import { openLightbox } from "./Lightbox";
 import { deviceKind } from "./machines";
 import { linkedPath } from "./markdown";
+import { mentionUrl } from "./mentions";
 import { dark, font, light, type Colors } from "./theme";
 
 export const useColors = (): Colors => (useColorScheme() === "dark" ? dark : light);
@@ -706,6 +707,13 @@ function markdownStyle(c: Colors, isDark: boolean): MarkdownStyle {
       "^https?://([^/?#]*\\.)?github\\.com([/?#:]|$)": site(linkIcons.github),
       "^https?://([^/?#]*\\.)?linear\\.app([/?#:]|$)": site(linkIcons.linear),
       "^https?://": site(linkIcons.web),
+      // What a sent message names with `@`.
+      [mentionUrl]: {
+        color: c.accent,
+        underline: false,
+        pill: { borderRadius: 5, borderWidth: 0, paddingHorizontal: 5, paddingVertical: 1 },
+        backgroundColor: c.surface,
+      },
       // A file in the thread's folder: a relative or absolute path, or a `file:` URL.
       "^(file:|[a-zA-Z]:[\\\\/]|(?![a-zA-Z][a-zA-Z0-9+.-]*:))": {
         color: c.accent,

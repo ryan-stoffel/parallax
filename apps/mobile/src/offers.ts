@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 import type { AgentPermission, ProvidersListResult } from "../../desktop/src/protocol/generated/protocol";
 import { instanceModels, models as builtIn, type Model } from "../../desktop/src/renderer/catalog";
+import { canRun, type Catalog } from "../../desktop/src/renderer/modelMentions";
+import { accountLabel } from "../../desktop/src/renderer/providerKinds";
 import type { Computer } from "./fleet";
 
 /**
@@ -20,6 +22,31 @@ export interface Offer {
   permissions: AgentPermission[];
   /** Whether it can run an orchestrator. */
   orchestrator: boolean;
+  /** Its account's name in the `@` menu, where it isn't `name`. */
+  label?: string;
+  /** Set on one threads can't run on now, as signed out. */
+  stopped?: boolean;
+}
+
+/** `offers` as the catalog `@` names models from (0110), by the desktop's rules (`catalogOf`). */
+export function mentionCatalog(hostId: string, offers: Offer[]): Catalog {
+  const running = offers.filter((o) => !o.stopped);
+  const anyRuns = running.some((o) => o.models.length > 0);
+  return {
+    hostId,
+    instances: offers.map((o) => ({
+      id: o.id,
+      name: o.label ?? o.name,
+      own: o.name,
+      kind: o.kind,
+      enabled: true,
+      permissions: o.permissions,
+      efforts: o.efforts,
+      orchestrator: o.orchestrator,
+    })),
+    models: (anyRuns ? running : offers).flatMap((o) => o.models),
+    known: offers.flatMap((o) => o.models),
+  };
 }
 
 export const allAccess: AgentPermission[] = ["manual", "edit", "auto", "plan", "bypass"];
@@ -46,6 +73,8 @@ export function useOffers(computer: Computer | undefined): Offer[] {
         efforts: info.efforts,
         permissions: info.permissions,
         orchestrator: info.orchestrator,
+        label: accountLabel(info),
+        stopped: !canRun(info),
       }));
   return [
     { id: "claude", name: "Claude", efforts: true, permissions: allAccess, orchestrator: true },

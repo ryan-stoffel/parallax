@@ -303,7 +303,7 @@ export function StartThreadScreen({ route, navigation }: NativeStackScreenProps<
     navigation.setOptions({ title: "", headerTransparent: true, headerShadowVisible: false });
   }, [navigation]);
 
-  async function start({ text, images, options }: Start) {
+  async function start({ text, images, options, threads = [], ...mentions }: Start) {
     if (!computer?.shownConnected) return t("{{name}} isn't connected.", { name });
     const runId = uuidv7();
     const at = repo ? groupId : noRepo;
@@ -312,7 +312,8 @@ export function StartThreadScreen({ route, navigation }: NativeStackScreenProps<
       groupId: at,
       prompt: text,
       images,
-      threads: [],
+      threads,
+      mentions,
       options,
       checkout: false,
     });
@@ -324,7 +325,7 @@ export function StartThreadScreen({ route, navigation }: NativeStackScreenProps<
     }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setPrefs({ lastStart: { hostId, groupId: at } });
-    setStarted(runId, text);
+    setStarted(runId, { text, threads, ...mentions });
     // In place, with no transition, so the page seems to become the thread.
     navigation.reset({ index: 0, routes: [{ name: "Thread", params: { hostId, runId, instant: true } }] });
     return undefined;
