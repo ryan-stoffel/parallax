@@ -49,7 +49,7 @@ On a computer that already has `~/.parallax-plxd/plxd`, such as one you added ov
 If `plxd` is already running outside the service, it says so and stops. Add `--replace` to take over from it.
 
 > [!WARNING]
-> `--replace` and `plx connect` restart `plxd`, which stops its running agents.
+> `--replace` restarts `plxd`, which stops its running agents. So does `plx connect` when it installs a `plxd`.
 
 Once a service exists, the app keeps it on the app's version. It waits until no agent is running before it restarts it.
 

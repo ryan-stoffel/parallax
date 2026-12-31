@@ -8,7 +8,7 @@
 // which a device pairs), `pairInMs` (how long after that code it pairs), `expiresInMs` (each
 // setup code's life), `idleMs` (when set, it exits after that long without a request, as plxd
 // closes a silent connection), `noCheck` (it has no `relay/check`, as an older plxd), `store` (whether
-// it opened its database), and
+// it opened its database), `runningAgents` (null for a plxd that doesn't say), and
 // `requireApproval` and `proven` (0116), which an older plxd leaves out, with `joinsInMs` (how long
 // after the first code a device lets itself in, 0 for before plx gets that code) or `joinsOnline` (one
 // does as soon as the computer can be reached).
@@ -30,6 +30,8 @@ const state = {
   idleMs: undefined,
   noCheck: false,
   store: "ok",
+  /** @type {number | null} */
+  runningAgents: 0,
   /** @type {boolean | undefined} */
   requireApproval: undefined,
   /** @type {boolean | undefined} */
@@ -75,7 +77,7 @@ const access = () => ({
 /** @type {Record<string, (params: any) => unknown>} */
 const methods = {
   initialize: () => ({ plxd: "0.0.0-test", protocol: 1 }),
-  "host/health": () => ({ uptimeSecs: 1, store: state.store }),
+  "host/health": () => ({ uptimeSecs: 1, store: state.store, runningAgents: state.runningAgents }),
   "relay/register": ({ token }) => {
     if (token !== "good-token") throw new Error("The relay refused the sign-in. Sign in again.");
     state.registered = true;

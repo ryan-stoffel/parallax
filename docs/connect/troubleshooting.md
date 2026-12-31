@@ -152,6 +152,7 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `Can't tell which release <path> is from, so nothing was changed. An older plxd can't open what a newer one saved. To replace it anyway, run again with --allow-older --channel nightly.` | That `plxd` doesn't run, or is a local build. If it's yours to replace, do what it says: the newest nightly opens every older database. |
 | `plxd can't open its database. If a newer plxd ran on <computer>, <command> --channel nightly brings everything back. Otherwise, run npx plx-cli doctor on <computer>.` | Do what it says. Nothing was deleted. |
 | `<computer> is online until it restarts or you sign out there, since plxd's login service didn't install. After that, <command> brings it back.` | This starts with `✓`, and the computer works for now. On it, `~/.parallax-plxd/plxd service install --replace` tries again and prints why it can't. The service serves only the default data folder, so it can't install while `PLXD_DATA_DIR` names another. |
+| `<computer> is online until it restarts or you sign out there. Once no agent is working there, run <command> to set up plxd's login service.` | This starts with `✓`, and the computer works for now. Setting up the service restarts `plxd`, which stops its agents, so plx left it for later. Run the command it names once they're done. |
 | `The newest stable release, <tag>, is too old for Parallax Relay. Run again with --channel nightly.` | Run it again with `--channel nightly`. |
 | `The newest nightly release, <tag>, is too old for Parallax Relay. Try again once a newer nightly is out.` | Try again later. |
 | `Parallax has no nightly release.` | Try again later, or check the [releases page](https://github.com/ryan-stoffel/parallax/releases). |
@@ -160,7 +161,7 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `Parallax has no build for Intel Macs, only Apple silicon.` | Use another computer. |
 | `<version> is newer, but its <OS> <arch> build isn't ready.` | Nothing: plx carries on with the release before it. Run it again later for the newer one. |
 | `No <channel> release that works with Parallax Connect has a <OS> <arch> build ready. Try again later.` | Do what it says. You haven't signed in yet, and nothing was changed. |
-| `plxd <version> is there, but its release has no <OS> <arch> build ready. The <channel> release <version> is older, and may not open what it saved, so nothing was changed. Try again later.` | Do what it says. That `plxd` comes from the Parallax app, and plx needs its release to set it up. |
+| `plxd <version> is there, but its release has no <OS> <arch> build ready. The <channel> release <version> is older, and may not open what it saved, so nothing was changed. Try again later. To go back anyway, run again with --allow-older --channel <channel>.` | Do what it says. That `plxd` comes from the Parallax app, and plx needs its release to set it up. |
 | `The release has no SHA-256 for <file>, so plx won't install it.` | plx won't install a download it can't check. Try again once a newer nightly is out. |
 | `The install failed on <computer> (exit <code>).`, or `plxd didn't start on <computer> (exit <code>).` | Read the lines above it. |
 | `Couldn't read the computer's details (exit <code>).` | Check that the computer's shell runs commands normally, then run it again. |

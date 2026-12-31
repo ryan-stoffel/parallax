@@ -83,7 +83,7 @@ If the computer has no Node.js 20 or newer, they first download Node.js into `~/
 The command does this, in order: finds the newest release with a build for that computer, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.
 
 > [!WARNING]
-> Installing `plxd` or its login service restarts the one that's running, which stops any agent working on that computer.
+> Installing `plxd` restarts the one that's running, which stops any agent working on that computer. If only the login service is missing, `plx` leaves it for later while agents are working.
 
 ### Over SSH from a terminal
 

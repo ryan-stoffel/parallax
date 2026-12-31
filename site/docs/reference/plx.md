@@ -60,7 +60,7 @@ On a new computer, give the channel your other computers run. The commands in th
 
 A release comes out before the builds for every system are ready. `plx connect` then takes the newest release that has the build for that computer.
 
-`plx connect` never puts an older `plxd` over a newer one, whatever channel you give. It says it kept the newer one, sets that one up as a [login service](/docs/computers/keep-running) if it wasn't, and connects the computer with it.
+`plx connect` never puts an older `plxd` over a newer one, whatever channel you give. It says it kept the newer one, sets that one up as a [login service](/docs/computers/keep-running) if it wasn't, and connects the computer with it. Setting up the login service restarts `plxd`, so while agents are working there, `plx` leaves that for later and tells you what to run. If only the Parallax app has the newer one, `plx` installs that version, which restarts `plxd` either way.
 
 The other `connect` commands, `approve`, `status`, `trace`, `unlink` and `remove`, install nothing.
 

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import * as connect from "../src/connect.mjs";
 import { attach } from "../src/plxd.mjs";
 import { sshRunner } from "../src/run.mjs";
+import { serviceScript } from "../src/scripts.mjs";
 
 const FAKE = fileURLToPath(new URL("../fixtures/fake-plxd.mjs", import.meta.url));
 
@@ -38,7 +39,7 @@ function fakes(state = {}, answers = []) {
     signIn: async () => (signIns++, "good-token"),
     // Never runs this computer's real shell: Windows PowerShell can stall on its first start.
     details: async (_runner, os) => ({ os, arch: "arm64", label: "Test", version: "1" }),
-    install: async (_runner, target, name, _release, channel) => (installed.push(`${name} ${target.os} ${channel}`), true),
+    install: async (_runner, target, name, _release, channel) => (installed.push(`${name} ${target.os} ${channel}`), "on"),
     keep: async () => assert.fail("nothing is kept"),
     plxd: async () => attach(spawn(process.execPath, [FAKE], { stdio: ["pipe", "pipe", "inherit"], env })),
     prompt: async (question) => (asked.push(question), answers.shift() ?? ""),
@@ -288,8 +289,8 @@ function computer(plxd, state) {
   fake.deps.release = findIn([NIGHTLY, STABLE]);
   fake.deps.releaseOf = async (version) => releaseOf(`v${version}`);
   fake.deps.details = async (_runner, os) => ({ os, arch: "arm64", label: "Test", version: "1", plxd });
-  fake.deps.install = async (_runner, _target, _name, release) => (tags.push(release.tag_name), true);
-  fake.deps.keep = async () => (tags.push("kept"), true);
+  fake.deps.install = async (_runner, _target, _name, release) => (tags.push(release.tag_name), "on");
+  fake.deps.keep = async () => (tags.push("kept"), "on");
   return { ...fake, tags };
 }
 
@@ -363,7 +364,7 @@ test("connect and add stop before sign-in when no release has the computer's bui
   const cases = [
     [undefined, findIn([none], all), /✗ No nightly release that works with Parallax Connect has a \w+ \w+ build ready\. Try again later\.$/],
     // The app's own release, which plx installs rather than an older one.
-    [app, findIn([NIGHTLY]), /✗ plxd 2612\.13120\.12557-nightly is there, but its release has no \w+ \w+ build ready\. .* so nothing was changed\. Try again later\.$/],
+    [app, findIn([NIGHTLY]), /✗ plxd 2612\.13120\.12557-nightly is there, but its release has no \w+ \w+ build ready\. .* so nothing was changed\. Try again later\. To go back anyway, run again with --allow-older --channel nightly\.$/],
   ];
   for (const { name, run } of SETUPS)
     for (const [plxd, release, says] of cases) {
@@ -432,14 +433,48 @@ test("connect and add say ready only when plxd's login service took, for an inst
     const { options, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
     for (const plxd of [undefined, { path: HERE, version: "2612.13118.10000-nightly" }]) {
       const fake = computer(plxd);
-      if (plxd) fake.deps.keep = async () => false;
-      else fake.deps.install = async () => false;
+      if (plxd) fake.deps.keep = async () => "failed";
+      else fake.deps.install = async () => "failed";
       const { code, out } = await printed(() => run(options, fake.deps, plxd));
       assert.equal(code, 0, out);
       assert.doesNotMatch(out, /is ready/);
       assert.ok(out.includes(`✓ studio is online until it restarts or you sign out there, since plxd's login service didn't install. After that, ${again} brings it back.\n`), out);
       fake.done();
     }
+  }
+});
+
+test("connect and add ask a kept plxd how many agents are working, and name the command for once they're done", async () => {
+  const kept = { path: HERE, version: "2612.13118.10000-nightly" };
+  /** @type {[number | null | string, number | undefined][]} */
+  const cases = [[0, 0], [2, 2], [null, undefined], ["\x1b[2J", undefined]];
+  for (const { name, run } of SETUPS) {
+    const { options, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
+    for (const [runningAgents, expected] of cases) {
+      const fake = computer(kept, { runningAgents });
+      /** @type {(number | undefined)[]} */
+      const told = [];
+      fake.deps.keep = async (_runner, _target, _name, working) => (told.push(working), working === 0 ? "on" : "waiting");
+      const { code, out } = await printed(() => run(options, fake.deps, kept));
+      assert.equal(code, 0, out);
+      assert.deepEqual(told, [expected], name);
+      const later = `✓ studio is online until it restarts or you sign out there. Once no agent is working there, run ${again} to set up plxd's login service.\n`;
+      assert.equal(out.includes(later), expected !== 0, out);
+      assert.equal(out.includes("is ready"), expected === 0, out);
+      fake.done();
+    }
+    // A plxd that doesn't answer, then does.
+    const fake = computer(kept);
+    const open = fake.deps.plxd;
+    let opened = 0;
+    fake.deps.plxd = async (...args) => (opened++ ? open(...args) : Promise.reject(new Error("plxd stopped answering.")));
+    /** @type {(number | undefined)[]} */
+    const told = [];
+    fake.deps.keep = async (_runner, _target, _name, working) => (told.push(working), "waiting");
+    const { code, out } = await printed(() => run(options, fake.deps, kept));
+    assert.equal(code, 0, out);
+    assert.deepEqual(told, [undefined], name);
+    fake.done();
   }
 });
 
@@ -451,18 +486,45 @@ test("keep sets up the login service without a download, and says whether it too
     /** @type {unknown} */ ({ script: async (/** @type {string} */ shell, /** @type {string} */ script) => (scripts.push(`${shell} ${script}`), result) })
   );
   const target = (/** @type {"linux" | "windows"} */ os) => ({ os, arch: /** @type {const} */ ("x64"), label: os, version: "1" });
-  /** @type {boolean | undefined} */
+  /** @type {import("../src/connect.mjs").Service | undefined} */
   let took;
-  const run = (/** @type {"linux" | "windows"} */ os) => printed(async () => ((took = await connect.keep(runner, target(os), "box")), 0));
+  const run = (/** @type {"linux" | "windows"} */ os) => printed(async () => ((took = await connect.keep(runner, target(os), "box", 0)), 0));
   assert.match((await run("linux")).out, /✓ plxd starts at login$/);
-  assert.equal(took, true);
+  assert.equal(took, "on");
   result = { code: 0, stdout: "Installing\r\nwarning: plxd's login service didn't install, so plxd runs until you sign out.\r\n" };
   assert.match((await run("windows")).out, /\n {2}warning: plxd's login service didn't install, so plxd runs until you sign out\.\n✓ Started plxd$/);
-  assert.equal(took, false);
+  assert.equal(took, "failed");
   assert.deepEqual(scripts.map((script) => script.split(" ")[0]), ["sh", "powershell"]);
   for (const script of scripts) assert.doesNotMatch(script, /https?:/);
   result = { code: 4, stdout: "" };
-  await printed(async () => (await assert.rejects(connect.keep(runner, target("linux"), "box")), 0));
+  await printed(async () => (await assert.rejects(connect.keep(runner, target("linux"), "box", 0)), 0));
+});
+
+test("keep leaves the login service for later while agents work, or may, unless it runs plxd already", async () => {
+  const target = { os: /** @type {const} */ ("linux"), arch: /** @type {const} */ ("x64"), label: "box", version: "1" };
+  /** @type {[number | undefined, string][]} */
+  const cases = [
+    [1, "1 agent is working"],
+    [3, "3 agents are working"],
+    [undefined, "plx can't tell whether agents are working"],
+  ];
+  for (const [working, why] of cases)
+    for (const [stdout, service, says] of [
+      ["plxd's login service isn't set up yet\n", "waiting", `✓ Left plxd's login service for later, since setting it up restarts plxd and ${why}`],
+      ["plxd's login service runs it already\n", "on", "✓ plxd starts at login"],
+    ]) {
+      /** @type {string[]} */
+      const scripts = [];
+      const runner = /** @type {import("../src/run.mjs").Runner} */ (
+        /** @type {unknown} */ ({ script: async (/** @type {string} */ _shell, /** @type {string} */ script) => (scripts.push(script), { code: 0, stdout }) })
+      );
+      /** @type {string | undefined} */
+      let took;
+      const { out } = await printed(async () => ((took = await connect.keep(runner, target, "box", working)), 0));
+      assert.equal(took, service);
+      assert.equal(out.split("\n").pop(), says);
+      assert.deepEqual(scripts, [serviceScript("linux", true)]);
+    }
 });
 
 test("a stable behind the release list's page is still found, and a failed lookup leaves the default on nightly", async () => {

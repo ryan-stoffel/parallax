@@ -165,10 +165,11 @@ Each failure is on a line that starts with ✗.
 | Parallax has no build for Intel Macs, only Apple silicon. | Use another computer |
 | … is newer, but its … build isn't ready. | Nothing. `plx` carries on with the release before it. Run it again later for the newer one |
 | No … release that works with Parallax Connect has a … build ready. Try again later. | Try again later. Nothing was changed |
-| plxd … is there, but its release has no … build ready. … | The same |
+| plxd … is there, but its release has no … build ready. … | Try again later. Nothing was changed. To install the older release anyway, add `--allow-older` and the channel it names |
 | The release has no SHA-256 for …, so plx won't install it. | The download can't be checked. Try again when there's a newer release |
 | The install failed on …, or plxd didn't start on … | Read the lines above it |
-| … is online until it restarts or you sign out there, … | The computer works for now, but `plxd` won't start by itself. [Set up its login service](/docs/computers/keep-running#set-it-up) on that computer, which says why it can't |
+| … is online until it restarts or you sign out there, since … | The computer works for now, but `plxd` won't start by itself. [Set up its login service](/docs/computers/keep-running#set-it-up) on that computer, which says why it can't |
+| … is online until it restarts or you sign out there. Once no agent is working there, … | The computer works for now. Setting up the login service would stop its agents, so run the command it names once they're done |
 | plxd can't open its database. …, or the project store is unavailable | The installed `plxd` may be older than the one that saved the threads. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |
 | Couldn't start plxd: … | Run the [doctor](/docs/help/doctor) |
 | plxd stopped answering: … | The same |

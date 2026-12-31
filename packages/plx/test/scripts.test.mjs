@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { sshArgs } from "../src/run.mjs";
-import { installScript, linuxScript, macScript, NO_SERVICE, POWERSHELL_ARGS, psQuote, serviceScript, shQuote, windowsScript } from "../src/scripts.mjs";
+import { installScript, linuxScript, macScript, NO_SERVICE, POWERSHELL_ARGS, psQuote, SERVICE_WAITS, serviceScript, shQuote, windowsScript } from "../src/scripts.mjs";
 
 const SHA256 = "5f".repeat(32);
 const installer = (/** @type {string} */ name, sha256 = SHA256) => ({
@@ -147,7 +147,7 @@ test("a kept plxd gets its login service from where it is, and one that runs it 
   // PowerShell runs a sh script named plxd.exe here, which Windows wouldn't.
   if (hasPwsh) shells.push(["windows", "plxd.exe", "warning: plxd's login service didn't install, so plxd runs until you sign out.", [pwsh, ...POWERSHELL_ARGS]]);
   for (const [os, file, warning, shell] of shells) {
-    const script = serviceScript(/** @type {import("../src/releases.mjs").Os} */ (os));
+    const script = (/** @type {boolean} */ busy) => serviceScript(/** @type {import("../src/releases.mjs").Os} */ (os), busy);
     const lingers = os === "linux" ? ["loginctl enable-linger"] : [];
     const runs = (/** @type {string} */ program) => `label: plxd\nprogram: ${program}\ninstalled: true\nloaded: true\nrunning: true`;
     const own = `$HOME/.parallax-plxd/${file}`;
@@ -161,13 +161,19 @@ test("a kept plxd gets its login service from where it is, and one that runs it 
       ["one that can't be installed", { file, installs: false }, ["service install --replace", "attach"]],
     ];
     for (const [name, plxd, expected] of cases) {
-      const { run, log, same } = runService(script, plxd, shell);
+      const { run, log, same } = runService(script(false), plxd, shell);
       const what = `${os}, ${name}: ${run.stdout}${run.stderr}`;
       assert.equal(run.status, 0, what);
       assert.deepEqual(log, [...lingers, ...expected], what);
       assert.ok(same, what);
       const warned = run.stdout.split(/\r?\n/).filter((line) => line.startsWith(NO_SERVICE));
       assert.deepEqual(warned, plxd.installs === false ? [warning] : [], what);
+      // While agents work, nothing that restarts plxd runs, and it says so unless the service runs plxd.
+      const busy = runService(script(true), plxd, shell);
+      assert.equal(busy.run.status, 0, what);
+      assert.deepEqual(busy.log, lingers, `busy, ${what}`);
+      assert.ok(busy.same, what);
+      assert.equal(busy.run.stdout.includes(SERVICE_WAITS), expected.length > 0, `busy, ${what}`);
     }
   }
   if (!hasPwsh) t.skip("no pwsh for the Windows script");
@@ -209,12 +215,12 @@ test("plx connect's scripts leave Tailscale Connect off, and Windows opens the r
 
 test("every install script parses", { skip: !hasSh }, (t) => {
   const relayed = installScript("linux", installer("parallax-plxd-1-linux-x64"), "nightly", true, false);
-  for (const script of [mac, macPlxd, linux, relayed, serviceScript("macos"), serviceScript("linux")]) execFileSync("sh", ["-n"], { input: script });
+  for (const script of [mac, macPlxd, linux, relayed, ...[true, false].flatMap((busy) => [serviceScript("macos", busy), serviceScript("linux", busy)])]) execFileSync("sh", ["-n"], { input: script });
   if (!hasPwsh) return t.skip("no pwsh for the Windows scripts");
   const parse =
     "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }";
   const windowsRelayed = installScript("windows", installer("parallax-plxd-1-win-x64.exe"), "nightly", true, false);
-  for (const script of [windows, windowsPlxd, windowsRelayed, serviceScript("windows")])
+  for (const script of [windows, windowsPlxd, windowsRelayed, serviceScript("windows", true), serviceScript("windows", false)])
     assert.equal(execFileSync("pwsh", ["-NoProfile", "-Command", parse], { input: script, encoding: "utf8" }).trim(), "");
 });
 

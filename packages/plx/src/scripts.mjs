@@ -20,6 +20,9 @@ export const REMOTE_PORT = 7341;
 /** How a script's line starts when plxd runs now, but nothing starts it again after a restart. */
 export const NO_SERVICE = "warning: plxd's login service didn't install";
 
+/** How {@link serviceScript}'s line starts when it leaves the service for later. */
+export const SERVICE_WAITS = "plxd's login service isn't set up yet";
+
 /** `value` as one word for a POSIX shell. @param {string} value */
 export const shQuote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -307,11 +310,13 @@ if ($service -ne 0) {
 /**
  * The script for `os` that installs the login service for the plxd already in `~/.parallax-plxd`,
  * which it leaves alone, for `plx connect` when it keeps that one. A service that runs it already
- * isn't restarted, since that ends its agents' runs. The service serves only the default data folder,
- * so with `PLXD_DATA_DIR` its state says nothing, and `service install` decides.
+ * isn't restarted, since that ends its agents' runs. For the same reason, `busy` installs none. The
+ * service serves only the default data folder, so with `PLXD_DATA_DIR` its state says nothing, and
+ * `service install` decides.
  * @param {Os} os
+ * @param {boolean} busy Whether agents are working there, or may be.
  */
-export function serviceScript(os) {
+export function serviceScript(os, busy) {
   if (os === "windows")
     return `$plxd = Join-Path $env:USERPROFILE '.parallax-plxd\\plxd.exe'
 $ErrorActionPreference = 'Continue'
@@ -320,7 +325,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:PLXD_DATA_DIR -and $status -contains "program: $plxd" -and $status -contains 'running: true') {
   "plxd's logon task runs it already"
 } else {
-${windowsService()}
+${busy ? `"${SERVICE_WAITS}"` : windowsService()}
 }
 `;
   return `set -eu
@@ -330,7 +335,7 @@ program=$(printf '%s\\n' "$status" | sed -n 's/^program: //p')
 if [ -z "\${PLXD_DATA_DIR:-}" ] && [ "$program" -ef "$plxd" ] && printf '%s\\n' "$status" | grep -qx 'running: true'; then
   echo "plxd's login service runs it already"
 else
-${POSIX_SERVICE}
+${busy ? `echo "${SERVICE_WAITS}"` : POSIX_SERVICE}
 fi
 `;
 }

@@ -23,7 +23,7 @@ import {
   withSha256,
 } from "./releases.mjs";
 import { localRunner, sshRunner } from "./run.mjs";
-import { installScript, NO_SERVICE, REMOTE_PORT, serviceScript } from "./scripts.mjs";
+import { installScript, NO_SERVICE, REMOTE_PORT, SERVICE_WAITS, serviceScript } from "./scripts.mjs";
 
 /** @typedef {import("./plxd.mjs").Plxd} Plxd */
 /** @typedef {import("./releases.mjs").Channel} Channel */
@@ -31,6 +31,11 @@ import { installScript, NO_SERVICE, REMOTE_PORT, serviceScript } from "./scripts
 /** @typedef {import("./run.mjs").Runner} Runner */
 /** @typedef {import("./releases.mjs").Os} Os */
 /** @typedef {import("./detect.mjs").Target} Target */
+
+/**
+ * @typedef {"on" | "failed" | "waiting"} Service Whether plxd's login service starts it again after a
+ *   restart: it does, it didn't install, or it's left for later, since agents are, or may be, working.
+ */
 
 /**
  * What the commands reach outside this process, so tests can fake each.
@@ -46,11 +51,11 @@ import { installScript, NO_SERVICE, REMOTE_PORT, serviceScript } from "./scripts
  *   account vouch for a computer's key in the browser here (0116). Missing with no browser.
  * @property {(runner: Runner, os: Os) => Promise<Target>} details Finds the OS details of the
  *   computer `runner` reaches, and the plxd on it.
- * @property {(runner: Runner, target: Target, name: string, release: Release, channel: Channel) => Promise<boolean>} install
- *   Installs `release`'s plxd with its login service on `target` through `runner`. Resolves to
- *   whether the service took, so plxd comes back after a restart.
- * @property {(runner: Runner, target: Target, name: string) => Promise<boolean>} keep The same for the
- *   plxd that's installed there already, which it doesn't replace.
+ * @property {(runner: Runner, target: Target, name: string, release: Release, channel: Channel) => Promise<Service>} install
+ *   Installs `release`'s plxd with its login service on `target` through `runner`.
+ * @property {(runner: Runner, target: Target, name: string, working: number | undefined) => Promise<Service>} keep
+ *   The same for the plxd that's installed there already, which it doesn't replace, or restart while
+ *   agents are `working`.
  * @property {(runner: Runner, os: Os) => Promise<Plxd>} plxd Opens `plxd attach` through
  *   `runner` on an `os` computer.
  * @property {(question: string, signal?: AbortSignal) => Promise<string>} prompt Asks the user for
@@ -148,7 +153,8 @@ export function connect(options, deps) {
 
 /**
  * What `connect` and `connect add` share once they know the computer: finds the release for it, signs
- * in, installs that plxd, or keeps the one there, with its login service, and links it.
+ * in, installs that plxd, or keeps the one there, with its login service, and links it. Setting up the
+ * service restarts plxd, so for one it keeps, it asks first how many agents are working.
  * @param {Runner} runner
  * @param {Target} target
  * @param {Place} place
@@ -159,15 +165,31 @@ export function connect(options, deps) {
 async function setUp(runner, target, place, options, deps, command) {
   const release = await releaseFor(target, options, deps);
   const token = await signInStep(deps, "Signed in to Parallax Connect", command);
-  const comesBack = release
+  const service = release
     ? await deps.install(runner, target, place.name, release, channelOf(release))
-    : await deps.keep(runner, target, place.name);
+    : await deps.keep(runner, target, place.name, await workingAgents(runner, target.os, deps));
   await withPlxd(
     deps,
-    async (plxd) => finish(plxd, deps, await link(plxd, token, place, comesBack, deps), options.device),
+    async (plxd) => finish(plxd, deps, await link(plxd, token, place, service, deps), options.device),
     runner,
     target.os,
   );
+}
+
+/**
+ * How many agents are working on the plxd `runner` reaches, or undefined when it doesn't say.
+ * @param {Runner} runner
+ * @param {Os} os
+ * @param {Deps} deps
+ * @returns {Promise<number | undefined>}
+ */
+async function workingAgents(runner, os, deps) {
+  try {
+    const { runningAgents } = await withPlxd(deps, (plxd) => plxd.call("host/health"), runner, os);
+    return Number.isInteger(runningAgents) ? runningAgents : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -223,7 +245,7 @@ async function releaseFor(target, options, deps) {
   const own = plxd.version && !isInstalled(plxd.path) ? await deps.releaseOf(plxd.version) : undefined;
   if (own && !hasPlxd(own, target))
     throw new Error(
-      `plxd ${plxd.version} is there, but its release has no ${build(target)} ready. The ${channelOf(release)} release ${version} is older, and may not open what it saved, so nothing was changed. Try again later.`,
+      `plxd ${plxd.version} is there, but its release has no ${build(target)} ready. The ${channelOf(release)} release ${version} is older, and may not open what it saved, so nothing was changed. Try again later. To go back anyway, run again with --allow-older --channel ${channelOf(release)}.`,
     );
   console.log(`✓ Kept plxd ${plxd.version}. The ${channelOf(release)} release ${version} is older, and may not open what it saved. To go back anyway, run again with --allow-older --channel ${channelOf(release)}.`);
   return own;
@@ -283,30 +305,37 @@ async function newestWithPlxd(newest, target, list, all) {
  * @param {string} name
  * @param {Release} release
  * @param {Channel} channel
- * @returns {Promise<boolean>} Whether the service took, so plxd comes back after a restart.
+ * @returns {Promise<Service>}
  */
 export function install(runner, target, name, release, channel) {
   return step(`Installing Parallax on ${name}`, async () => {
     const installer = await withSha256(pickAsset(release, target.os, target.arch, true));
-    const { code, comesBack } = await runScript(runner, target, installScript(target.os, installer, channel, true, false));
+    const { code, service } = await runScript(runner, target, installScript(target.os, installer, channel, true, false));
     if (code !== 0) throw new Error(`The install failed on ${name} (exit ${code}).`);
-    return [`Installed Parallax ${installer.version}`, comesBack];
+    return [`Installed Parallax ${installer.version}`, service];
   });
 }
 
 /**
  * Installs the login service of the plxd already in `~/.parallax-plxd` through `runner`, without
- * replacing that plxd (0072).
+ * replacing that plxd (0072). Leaves the service for later when agents are `working`, or may be.
  * @param {Runner} runner
  * @param {Target} target
  * @param {string} name
- * @returns {Promise<boolean>} As {@link install}.
+ * @param {number | undefined} working
+ * @returns {Promise<Service>}
  */
-export function keep(runner, target, name) {
+export function keep(runner, target, name, working) {
   return step(`Setting up plxd's login service on ${name}`, async () => {
-    const { code, comesBack } = await runScript(runner, target, serviceScript(target.os));
+    const { code, service } = await runScript(runner, target, serviceScript(target.os, working !== 0));
     if (code !== 0) throw new Error(`plxd didn't start on ${name} (exit ${code}).`);
-    return [comesBack ? "plxd starts at login" : "Started plxd", comesBack];
+    const agents = working === undefined ? "plx can't tell whether agents are working" : `${working} ${working === 1 ? "agent is" : "agents are"} working`;
+    const done = {
+      on: "plxd starts at login",
+      failed: "Started plxd",
+      waiting: `Left plxd's login service for later, since setting it up restarts plxd and ${agents}`,
+    };
+    return [done[service], service];
   });
 }
 
@@ -315,28 +344,30 @@ export function keep(runner, target, name) {
  * @param {Runner} runner
  * @param {Target} target
  * @param {string} script
+ * @returns {Promise<{ code: number, service: Service }>}
  */
 async function runScript(runner, target, script) {
   const { code, stdout } = await runner.script(target.os === "windows" ? "powershell" : "sh", script, true);
   const lines = stdout.split(/\r?\n/);
   for (const line of lines) if (line && (code !== 0 || line.startsWith("warning:"))) console.log(`  ${line}`);
-  return { code, comesBack: !lines.some((line) => line.startsWith(NO_SERVICE)) };
+  const said = (/** @type {string} */ start) => lines.some((line) => line.startsWith(start));
+  return { code, service: said(NO_SERVICE) ? "failed" : said(SERVICE_WAITS) ? "waiting" : "on" };
 }
 
 /**
  * Registers the host with the relay under the token's account, turns on `relay` and `remote`,
  * and waits until plxd is connected to the relay and listening. Prints its name as the relay
- * lists it, and that it's ready, or without `comesBack`, that a restart ends it. Resolves to the names
+ * lists it, and that it's ready, or unless `service` is on, that a restart ends it. Resolves to the names
  * of the account's other computers, and the devices that had joined before any could reach it. A plxd
  * that can't open its database can't keep the settings, so that stops it first.
  * @param {Plxd} plxd
  * @param {string} token
  * @param {Place} place
- * @param {boolean} comesBack
+ * @param {Service} service
  * @param {Deps} deps
  * @returns {Promise<Linked>}
  */
-async function link(plxd, token, { name, again }, comesBack, deps) {
+async function link(plxd, token, { name, again }, service, deps) {
   const joined = await step("Adding this computer to your account", async () => {
     if ((await plxd.call("host/health")).store === "unavailable")
       throw new Error(
@@ -364,10 +395,12 @@ async function link(plxd, token, { name, again }, comesBack, deps) {
     const self = hosts.find((host) => host.thisComputer);
     const others = hosts.filter((host) => !host.thisComputer && host.name).map((host) => host.name);
     const shown = self?.name ?? "This computer";
-    const done = comesBack
-      ? `${shown} is ready. It shows up in Parallax on your other devices.`
-      : `${shown} is online until it restarts or you sign out there, since plxd's login service didn't install. After that, ${again} brings it back.`;
-    return [done, { others, joined }];
+    const done = {
+      on: `${shown} is ready. It shows up in Parallax on your other devices.`,
+      failed: `${shown} is online until it restarts or you sign out there, since plxd's login service didn't install. After that, ${again} brings it back.`,
+      waiting: `${shown} is online until it restarts or you sign out there. Once no agent is working there, run ${again} to set up plxd's login service.`,
+    };
+    return [done[service], { others, joined }];
   });
 }
 
