@@ -879,7 +879,7 @@ const deviceKinds: Record<string, string> = {
  * The Parallax Connect tab: each device added with it (0056), with its icon, address, and whether
  * this app uses it. Remove asks first, since an account computer leaves the account for good.
  */
-function ConnectRows() {
+export function ConnectRows() {
   const [devices, setDevices] = useState<DeviceHost[]>([]);
   const [confirming, setConfirming] = useState<string>();
   const [failed, setFailed] = useState<string>();

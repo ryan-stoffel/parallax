@@ -163,6 +163,12 @@ export async function pair(code: string): Promise<string | undefined> {
   return undefined;
 }
 
+/** What a paired browser reads while its switch is off, by the name Sharing & access shows it. */
+export const browserSwitchOff = () =>
+  say(msg("{{setting}} is off on this computer. Turn it on there to continue."), {
+    setting: say(msg("Open in a browser on this network")),
+  });
+
 /**
  * A 30 s ticket for `/ws`, or why there's none: `revoked` only when plxd doesn't know the session
  * anymore (`invalid_token`), else an error for people, and the connection tries again.
@@ -177,13 +183,7 @@ async function ticket({ token, key }: Session): Promise<{ ticket: string } | { e
   const answer = (await response.json().catch(() => ({}))) as { ticket?: string; error?: string };
   if (answer.ticket) return { ticket: answer.ticket };
   if (answer.error === "invalid_token") return { error: "revoked" };
-  if (answer.error === "access_denied")
-    return {
-      // The switch's own name, as Sharing & access shows it.
-      error: say(msg("{{setting}} is off on this computer. Turn it on there to continue."), {
-        setting: say(msg("Open in a browser on this network")),
-      }),
-    };
+  if (answer.error === "access_denied") return { error: browserSwitchOff() };
   if (response.status === 401)
     return {
       error: say(
