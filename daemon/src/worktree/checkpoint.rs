@@ -294,8 +294,9 @@ impl WorktreeManager {
     }
 
     /// Restores `folder`'s files to checkpoint `reference`, as T3 Code does: the checkpoint's
-    /// files back, files it doesn't have removed (ignored ones stay), and the index back to
-    /// `HEAD`, so the restored state shows as uncommitted changes.
+    /// files back, and files it doesn't have removed, except those git ignores. A tracked one of
+    /// those, which a commit from before git knew to ignore it can have (PLX-2060), stays on disk
+    /// too. The index is left at the checkpoint, so the next commit holds exactly its files.
     ///
     /// # Errors
     ///
@@ -312,12 +313,16 @@ impl WorktreeManager {
             )
             .await?;
         let commit = commit.trim();
-        let with_tree = format!("--with-tree={commit}");
-        let tracked = self
-            .folder_git_ok(folder, &["ls-files", "--cached", &with_tree, "-z"])
+        // What the checkpoint lacks is untracked from here on, so `clean` decides what goes. A file
+        // the index knows is unchanged keeps that, and isn't written again. `-i` as in
+        // `uncommitted_lines`.
+        self.folder_git_ok(folder, &["read-tree", "--reset", "-i", commit])
             .await?;
-        // An empty index and checkpoint have nothing for restore's pathspec to match.
-        if !tracked.trim().is_empty() {
+        let files = self
+            .folder_git_ok(folder, &["ls-files", "--cached", "-z"])
+            .await?;
+        // An empty checkpoint has nothing for restore's pathspec to match.
+        if !files.trim().is_empty() {
             self.folder_git_ok(
                 folder,
                 &[
@@ -333,16 +338,8 @@ impl WorktreeManager {
             .await?;
         }
         self.folder_git_ok(folder, &["clean", "-fd", "--", "."])
-            .await?;
-        if self
-            .folder_git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"])
-            .await?
-            .success()
-        {
-            self.folder_git_ok(folder, &["reset", "--quiet", "--", "."])
-                .await?;
-        }
-        Ok(())
+            .await
+            .map(drop)
     }
 
     /// The refs under `prefix` in `folder`'s repository.

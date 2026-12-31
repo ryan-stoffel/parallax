@@ -792,31 +792,11 @@ impl WorktreeManager {
         Ok(Snapshot { staged, tip })
     }
 
-    /// The `-c` flags that give a call in a worktree the user's own ignore file and line endings,
-    /// since it doesn't read their configuration (#166). Without them a file they ignore everywhere
-    /// would move, and an edited one would move with the line endings of the disk, as on Windows.
+    /// The `-c` flags that give a call in a worktree the user's own line endings, since it doesn't
+    /// read their configuration (#166). Without them an edited file would move with the line endings
+    /// of the disk, as on Windows.
     async fn user_settings(&self, repo_root: &Path) -> Result<Vec<String>, WorktreeError> {
-        let args = ["config", "--type=path", "--get", "core.excludesFile"];
-        let set = self.run_git(repo_root, &args).await?;
-        let path = set.stdout.trim();
-        let path = if set.success() && !path.is_empty() {
-            path.to_owned()
-        } else {
-            let base = self.launcher.base();
-            let folder = |name| base.get(name).filter(|value| !value.is_empty());
-            folder("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    folder("HOME")
-                        .or_else(|| folder("USERPROFILE"))
-                        .map(|home| Path::new(home).join(".config"))
-                })
-                .map(|config| config.join("git").join("ignore"))
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        };
-        let mut settings = vec!["-c".to_owned(), format!("core.excludesFile={path}")];
+        let mut settings = Vec::new();
         for key in ["core.autocrlf", "core.eol"] {
             let set = self.run_git(repo_root, &["config", "--get", key]).await?;
             if set.success() {

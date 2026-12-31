@@ -14,8 +14,8 @@ use std::time::Duration;
 use parallax_protocol::ScopeId;
 use tracing::warn;
 
-use super::review::z_tokens;
-use super::{WorktreeError, WorktreeManager, describe_failure};
+use super::review::{list_paths, z_tokens};
+use super::{WorktreeError, WorktreeManager, describe_failure, git_failed};
 
 /// How long fetching the base branch may take.
 const FETCH_TIMEOUT: Duration = Duration::from_mins(2);
@@ -250,7 +250,8 @@ impl WorktreeManager {
     /// # Errors
     ///
     /// A git failure, or git refusing to start the merge, as when the child's uncommitted
-    /// changes touch the files it would change, or a merge of anything but `tip` in progress.
+    /// changes touch the files it would change, or a merge of anything but `tip` in progress. Also
+    /// when a file git ignores is where `tip` has one: git would write over it without a word.
     pub async fn start_merge(
         &self,
         worktree_path: &Path,
@@ -258,6 +259,30 @@ impl WorktreeManager {
         tip: &str,
     ) -> Result<(), WorktreeError> {
         let args = ["merge", "--no-ff", "--no-commit", tip];
+        let new = [
+            "diff-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--diff-filter=A",
+            "HEAD",
+            tip,
+        ];
+        let new = self
+            .run_worktree_git_ok(worktree_path, git_dir, &new)
+            .await?;
+        let mut there: Vec<String> = z_tokens(&new).map(str::to_owned).collect();
+        there.retain(|name| worktree_path.join(name).symlink_metadata().is_ok());
+        let ignored = self.ignored(worktree_path, Some(git_dir), &there).await?;
+        there.retain(|name| ignored.contains(name));
+        if !there.is_empty() {
+            let detail = format!(
+                "files git ignores are in the way of files it adds: {}; move them, then try again",
+                list_paths(&there)
+            );
+            return Err(git_failed(worktree_path, &args, detail));
+        }
         let merged = self.run_worktree_git(worktree_path, git_dir, &args).await?;
         let started = self
             .run_worktree_git(

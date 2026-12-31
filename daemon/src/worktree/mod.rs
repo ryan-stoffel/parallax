@@ -68,7 +68,9 @@
 //! consulted again. Those calls also run with hooks, the pager, external diff and textconv
 //! drivers, and remote helper protocols disabled by `-c`, and with `GIT_CONFIG_NOSYSTEM`, a
 //! `/dev/null` `GIT_CONFIG_GLOBAL`, and a scrubbed, dedicated `HOME`, so the only config git can
-//! still read is the pinned repository's own local config, which the worker cannot write.
+//! still read is the pinned repository's own local config, which the worker cannot write. A `-c`
+//! also tells them where the user's own ignore file is, so a file it covers never counts as the
+//! thread's work (PLX-2060, see `ignore`).
 //!
 //! [`WorktreeManager::create_named`] and [`WorktreeManager::remove`] are not scoped this way: their
 //! git commands run against `repo_root`, the user's own checkout, which a sandboxed worker never
@@ -90,6 +92,7 @@ mod bundle;
 mod checkpoint;
 mod checks;
 mod folder;
+mod ignore;
 mod integration;
 mod landing;
 mod moving;
@@ -114,7 +117,7 @@ pub(crate) use pull_request::{agent_diff, files as diff_files, sections as diff_
 pub use review::{AcceptError, MAX_BLOB_BYTES, MergeHow, validate_repo_path};
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -462,6 +465,7 @@ pub struct WorktreeManager {
     integration_root: PathBuf,
     orchestrator_root: PathBuf,
     git_safe_home: PathBuf,
+    user_ignore: ignore::UserIgnore,
     max_git_line_bytes: usize,
     merge_timeout: Duration,
     move_limits: MoveLimits,
@@ -484,6 +488,7 @@ impl WorktreeManager {
             integration_root: data_dir_root.join(INTEGRATION_DIR),
             orchestrator_root: data_dir_root.join(ORCHESTRATORS_DIR),
             git_safe_home: data_dir_root.join(GIT_SAFE_HOME_DIR),
+            user_ignore: ignore::UserIgnore::default(),
             max_git_line_bytes: DEFAULT_MAX_GIT_LINE_BYTES,
             merge_timeout: review::MERGE_TIMEOUT,
             move_limits: MoveLimits::default(),
@@ -1328,9 +1333,10 @@ impl WorktreeManager {
         args: &[&str],
     ) -> Result<ProcessSpec, WorktreeError> {
         create_dir_all(&self.git_safe_home).await?;
+        let ignore = self.user_ignore().await?;
 
         let mut spec = ProcessSpec::new("git", work_tree);
-        spec.args = worktree_argv(work_tree, git_dir, args);
+        spec.args = worktree_argv(work_tree, git_dir, &ignore, args);
         spec.scrub = GIT_SCRUBBED
             .iter()
             .chain(WORKTREE_GIT_EXTRA_SCRUBBED)
@@ -1362,9 +1368,11 @@ impl WorktreeManager {
 
 /// Builds the full argument list for a git command scoped to a worker's worktree (#166):
 /// `--git-dir`/`--work-tree` pinned explicitly, ahead of any auto-discovery from a `.git` file,
-/// then [`WORKTREE_GIT_CONFIG`]'s `-c` overrides, then `args` as the caller gave them.
-fn worktree_argv(work_tree: &Path, git_dir: &Path, args: &[&str]) -> Vec<OsString> {
-    let mut full_args = Vec::with_capacity(2 + WORKTREE_GIT_CONFIG.len() * 2 + args.len());
+/// then [`WORKTREE_GIT_CONFIG`]'s `-c` overrides and `ignore`, from
+/// [`WorktreeManager::user_ignore`], as `core.excludesFile`, then `args` as the caller gave them.
+/// `ignore` is passed when it is empty too, so git never takes the repository's own setting for it.
+fn worktree_argv(work_tree: &Path, git_dir: &Path, ignore: &OsStr, args: &[&str]) -> Vec<OsString> {
+    let mut full_args = Vec::with_capacity(4 + WORKTREE_GIT_CONFIG.len() * 2 + args.len());
     full_args.push(OsString::from(format!("--git-dir={}", git_dir.display())));
     full_args.push(OsString::from(format!(
         "--work-tree={}",
@@ -1374,6 +1382,9 @@ fn worktree_argv(work_tree: &Path, git_dir: &Path, args: &[&str]) -> Vec<OsStrin
         full_args.push(OsString::from("-c"));
         full_args.push(OsString::from(format!("{key}={value}")));
     }
+    let mut excludes = OsString::from("core.excludesFile=");
+    excludes.push(ignore);
+    full_args.extend(["-c".into(), excludes]);
     full_args.extend(args.iter().map(|arg| OsString::from(*arg)));
     full_args
 }
