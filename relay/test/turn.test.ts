@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type HostRelay, LIMITS, type Mark } from "../src/host";
 import { DAILY_GB, turnMeter } from "../src/meter";
 import { TURN_TTL } from "../src/turn";
+import type { UserAccount } from "../src/user";
 import { connectHost, newHost, opened, register, session, type Socket, socket, testEnv } from "./helpers";
 import { cloudflare, metering, TURN_SECRETS } from "./turn-cloudflare";
 
@@ -97,6 +98,14 @@ it("gives none to an account whose hosts together used its day, by Cloudflare's 
   await turnMeter(testEnv).check();
   expect(await ask()).toEqual({ t: "turn", stream, error: "daily_limit" });
   expect(world.issued).toEqual([]);
+});
+
+it("gives none to a deleted account", async () => {
+  const { stream, ask, account } = await online();
+  const user = testEnv.USERS.get(testEnv.USERS.idFromString(account));
+  await runInDurableObject(user, (_: UserAccount, state) => state.storage.kv.put("deleted", true));
+  expect(await ask()).toEqual({ t: "turn", stream, error: "unavailable" });
+  expect(world.requests).toEqual([]);
 });
 
 it("ends the last credential of a session that asks again, and leaves another session's", async () => {

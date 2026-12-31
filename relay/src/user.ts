@@ -38,7 +38,7 @@ export class UserAccount extends DurableObject<Env> {
   }
 
   /** Whether the tombstone is here. */
-  private deleted(): boolean {
+  deleted(): boolean {
     return this.ctx.storage.kv.get("deleted") === true;
   }
 

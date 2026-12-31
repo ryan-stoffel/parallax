@@ -63,14 +63,14 @@ A request with a credential that ended by itself was refused within half a secon
 
 **The worst case**, with every session sending 100 Mbit/s each way without a pause:
 
-| What fails | What passes with 60 credentials | With only the owner listed, so 6 a day | Holds up to |
+| What fails | What passes with 60 credentials | With only the owner listed | Holds up to |
 | --- | --- | --- | --- |
 | Nothing, or the schedule | 0 GB past the 900, both ways counted | The same | 107 Mbit/s each way, use that shows in the analytics after 70 s, or packets that go on for 400 s after a revoke |
-| Every revoke, refused or confirmed without effect, so each credential runs out its 15 minutes and 2 more | 765 GB each way, inside the free 1,000 for the one way Cloudflare charges for | 77 GB each way | 117 Mbit/s each way, or packets that go on for 5 minutes after a credential's end. It passes 900 GB at 118 Mbit/s and 1,000 GB at 131 |
+| Every revoke, refused or confirmed without effect, so each credential runs out its 15 minutes and 2 more | 765 GB each way, inside the free 1,000 for the one way Cloudflare charges for | 77 GB each way a day with 6 credentials, or 153 with 12, the most it gets when sessions reconnect | 117 Mbit/s each way, or packets that go on for 5 minutes after a credential's end. It passes 900 GB at 118 Mbit/s and 1,000 GB at 131 |
 
 The meter's own code, run against a model of Cloudflare with 400 accounts, gave the same: 893 GB counted in the first row, 446 of them each way, and 60 credentials and 765 GB each way in the second. The first row needs `TURN_DAILY_GB` at 1 or less. At 900, which is no daily limit, the count reached 1,082 GB, 541 of them each way.
 
-With credentials of an hour and 6 GB held back for each, as first planned, the second row was 150 credentials and about 6,750 GB each way, or $290, and 270 GB for the owner alone.
+With credentials of an hour and 6 GB held back for each, as first planned, the second row was 150 credentials and about 6,750 GB each way, or $290, and 270 GB for six of the owner's.
 
 **Not known yet**, since no TURN use has been counted this way:
 

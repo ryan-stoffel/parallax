@@ -1255,9 +1255,10 @@ export class HostRelay extends DurableObject<Env> {
     const open = Object.hasOwn(streams, stream) ? streams[stream] : undefined;
     if (!open || open.pending || open.mark) return refused("not_found");
     if (!this.limits.allow("turns", LIMITS.turns)) return refused("rate_limited");
-    const account = this.env.USERS.idFromName(owner.user).toString();
+    const account = this.env.USERS.idFromName(owner.user);
+    if (await this.env.USERS.get(account).deleted()) return refused("unavailable");
     const others = Object.keys(streams).filter((id) => id !== stream);
-    const answer = await turnMeter(this.env).issue(account, owner.hostId, stream, others);
+    const answer = await turnMeter(this.env).issue(account.toString(), owner.hostId, stream, others);
     return "error" in answer ? refused(answer.error) : answer;
   }
 
