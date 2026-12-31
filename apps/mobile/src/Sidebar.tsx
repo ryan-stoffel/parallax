@@ -237,7 +237,7 @@ function OrchestratorRow({ entry, shared }: { entry: ProjectEntry; shared: Reado
             <T numberOfLines={1} style={{ flex: 1, fontWeight: unseen || attention === "needsYou" ? "600" : "400" }}>
               {orchestrator.name}
             </T>
-            {!orchestratorRun || attention === "settled" ? (
+            {attention === "settled" ? (
               <T faint style={styles.small}>
                 {orchestratorRun ? entry.at && ago(entry.at) : starting ? t("Starting…") : t("Not started")}
               </T>
