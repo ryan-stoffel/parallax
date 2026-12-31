@@ -24,11 +24,11 @@ Windows:
 powershell -c "irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax --channel nightly"
 ```
 
-The command signs you in, installs `plxd`, the Parallax daemon, with its background service, and connects the computer to your account. Then it shows a 6-digit code. Parallax on your other device shows the same code, and you allow it there. `npx plx-cli connect` typed by hand also needs Enter in its terminal. The command from Add computer names your device, so Allow there is enough.
+The command signs you in, installs `plxd`, the Parallax daemon, with its background service, and connects the computer to your account. The devices signed in to your account then connect to it by themselves, with no code. A server you set up over SSH also shows a 6-digit code, which you need only for agents to work across it and your other computers. See [Add a computer](guide.md#add-a-computer).
 
 ## Direct connections over the internet
 
-Two computers can start on the encrypted relay and then send data directly to each other. This works across different networks when both run a compatible `plxd`, the host has approved the device for full access, and the device trusts the host. A computer added with Allow alone stays on the existing routes. Phones, browsers and guests do not use this new path.
+Two computers can start on the encrypted relay and then send data directly to each other. This works across different networks when both run a compatible `plxd`, the device has full access to the host, and the device trusts the host, as computers on one account do once each has finished signing in. A server set up over SSH needs its setup code typed first. Phones, browsers and guests do not use this new path.
 
 Each computer asks Cloudflare's STUN service (`stun.cloudflare.com`, UDP port 3478 or 443) for its public IP address and UDP port. The computers exchange those addresses inside the encrypted session, even if the direct connection fails. If the network blocks direct traffic, they keep using the relay. No router changes are needed.
 

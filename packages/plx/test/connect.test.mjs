@@ -94,6 +94,48 @@ test("connect signs in, installs, registers, turns relay and remote on, and ends
   fake.done();
 });
 
+test("with a browser, the account vouches for the computer, and connect ends with no code", async () => {
+  const fake = fakes({ requireApproval: false, proven: false });
+  /** @type {string[]} */
+  const proved = [];
+  fake.deps.prove = async (computer) => (proved.push(computer), { idToken: "good-id", computer });
+  const { code, out } = await printed(() => connect.connect(options, fake.deps));
+  assert.equal(code, 0, out);
+  assert.match(out, /Your browser asks you to allow Parallax twice/);
+  assert.deepEqual(proved, ["tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE"]);
+  assert.ok(fake.calls().includes(`access/prove {"idToken":"good-id","computer":"${proved[0]}"}`));
+  assert.match(out, /✓ Devices signed in to your account connect to it by themselves\./);
+  assert.ok(!fake.calls().some((call) => call.startsWith("access/setupCode")));
+  fake.done();
+});
+
+test("without its account's word, connect shows a code and ends when a device lets itself in", async () => {
+  for (const prove of [undefined, async () => Promise.reject(new Error("The user denied access"))]) {
+    // plxd goes away if connect misses the device, so that fails here instead of waiting for good.
+    const fake = fakes({ requireApproval: false, proven: false, pairAfterCodes: 99, joinsInMs: 30, idleMs: 3000 });
+    if (prove) fake.deps.prove = prove;
+    const { code, out } = await printed(() => connect.connect(options, fake.deps));
+    assert.equal(code, 0, out);
+    assert.match(out, /Devices signed in to your account connect to this computer by themselves\./);
+    assert.match(out, /To let agents on your other computers work here too, type 482 911/);
+    assert.match(out, /✓ Added to Parallax from iPhone\./);
+    assert.equal(out.includes("✗ The user denied access"), !!prove, out);
+    fake.done();
+  }
+});
+
+test("where new devices need approval, or plxd is older, connect still waits for one to be allowed", async () => {
+  for (const state of [{ requireApproval: true, proven: true }, {}]) {
+    const fake = fakes(state);
+    fake.deps.prove = async () => assert.fail("nothing to prove");
+    const { code, out } = await printed(() => connect.connect(options, fake.deps));
+    assert.equal(code, 0, out);
+    assert.match(out, /No device at hand\? Type 482 911/);
+    assert.match(out, /✓ Added to Parallax from MacBook Air\./);
+    fake.done();
+  }
+});
+
 test("with no terminal, connect and approve print one setup code and exit 0 without waiting for a device", async () => {
   const fake = fakes({ pairAfterCodes: 99 });
   fake.deps.terminal = false;
@@ -397,6 +439,7 @@ test("remove signs in again, deregisters this host, and turns relay off", async 
   assert.deepEqual(fake.calls(), [
     "relay/id {}",
     'relay/remove {"token":"good-token","hostId":"tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE"}',
+    "access/signOut {}",
     'host/settings/set {"relay":false}',
   ]);
   fake.done();

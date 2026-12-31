@@ -13,8 +13,22 @@ import {
 import type { AccessPrompt, DeviceHost } from "../preload/bridge";
 import { HOSTED_CLIENT_NAME } from "../preload/hostedClient";
 import { DeviceIcon } from "./DeviceIcon";
+import { locale } from "./locale";
 import { primaryButton, quietButton } from "./settings/parts";
 import { Checkbox } from "./ui";
+
+/** Why a device that could join by itself takes a code: the computers `names` said nothing (0116). */
+function Silent({ names }: { names: string[] | undefined }) {
+  if (!names?.length) return null;
+  const list = new Intl.ListFormat(locale(), { type: "conjunction" }).format(names);
+  return (
+    <p className="mt-2 text-meta text-faint-foreground">
+      {t("No answer from {{names}}, so this takes a code. If Parallax is old there, update it.", {
+        names: list,
+      })}
+    </p>
+  );
+}
 
 /** 6 digits as both ends show them: "123 456". */
 export const spacedCode = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
@@ -200,6 +214,7 @@ export function CompareCode({
       >
         {spacedCode(access.code)}
       </p>
+      {access.step === "compare" && <Silent names={access.silent} />}
       {error && (
         <p role="alert" className="mt-2 text-body text-danger">
           {error}
@@ -235,10 +250,13 @@ export function SetupCodeField({
   id,
   name,
   form: { code, setCode, busy, error },
+  canCompare = true,
 }: {
   id: string;
   name: string;
   form: ReturnType<typeof useSetupCode>;
+  /** Whether comparing codes would do instead, as it does for a computer not connected yet. */
+  canCompare?: boolean;
 }) {
   return (
     <>
@@ -267,20 +285,25 @@ export function SetupCodeField({
           "No code there? Run the setup command on {{name}} again, or in Parallax there, choose Show setup code in Settings › Sharing & access.",
           { name },
         )}{" "}
-        <button
-          type="button"
-          className="underline"
-          disabled={busy}
-          onClick={() => void window.parallax.askAgain(id)}
-        >
-          {t("Compare codes instead")}
-        </button>
+        {canCompare && (
+          <button
+            type="button"
+            className="underline"
+            disabled={busy}
+            onClick={() => void window.parallax.askAgain(id)}
+          >
+            {t("Compare codes instead")}
+          </button>
+        )}
       </p>
     </>
   );
 }
 
-/** A new computer on the account shows a code to allow, or asks for one typed (0091). */
+/**
+ * A new computer on the account shows a code to allow, or asks for one typed (0091). One that's
+ * connected, with no `access`, only takes its code typed, which shows it's the user's (0116).
+ */
 export function NewComputerDialog({
   computer,
   onClose,
@@ -320,7 +343,12 @@ export function NewComputerDialog({
       onClose={onClose}
       onSubmit={(e) => void form.submit(e)}
     >
-      <SetupCodeField id={computer.id} name={computer.name} form={form} />
+      <SetupCodeField
+        id={computer.id}
+        name={computer.name}
+        form={form}
+        canCompare={!!computer.access}
+      />
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" className={quietButton} onClick={onClose}>
           {t("Cancel")}
@@ -419,6 +447,7 @@ export function AllowDialog({ request, onClose }: { request: AccessPrompt; onClo
       >
         {spacedCode(request.code)}
       </p>
+      <Silent names={request.silent} />
       {request.hosted && (
         <div className="mt-3">
           <Checkbox checked={readOnly} onChange={setReadOnly}>

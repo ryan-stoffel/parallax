@@ -54,6 +54,7 @@ beforeEach(() => {
     onProfile: () => () => {},
     onAccountMove: () => () => {},
     onConnectNotice: () => () => {},
+    onDeviceJoined: () => () => {},
     onKeyStanding: () => () => {},
     onRelayUsage: () => () => {},
     platform: "darwin",

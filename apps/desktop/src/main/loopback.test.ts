@@ -45,3 +45,20 @@ test("takes one callback with the state, and resolves to why it stopped", async 
   await expect(closed.done).resolves.toContain("cancelled");
   await expect((await serveCallback("s", never, 10)).done).resolves.toContain("timed out");
 });
+
+test("a second step takes the same tab on, with its own state, and only its own callback ends the wait", async () => {
+  const page = await serveCallback("s", async () => ({
+    url: "https://clerk.test/next",
+    state: "t",
+    take: async (code) => (code === "good" ? undefined : "no"),
+  }));
+  const back = await fetch(`${page.redirectUri}?state=s&code=a`, { redirect: "manual" });
+  expect([back.status, back.headers.get("location")]).toEqual([302, "https://clerk.test/next"]);
+  await expect(page.first).resolves.toBeUndefined();
+  expect(page.answered()).toBe(false);
+  expect((await fetch(`${page.redirectUri}?state=s&code=good`)).status).toBe(403);
+  const end = await fetch(`${page.redirectUri}?state=t&code=bad`);
+  expect(await end.text()).toContain("choose Finish signing in");
+  await expect(page.done).resolves.toBe("no");
+  expect(page.answered()).toBe(true);
+});

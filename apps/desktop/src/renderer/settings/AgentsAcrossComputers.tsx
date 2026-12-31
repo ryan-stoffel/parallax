@@ -5,6 +5,7 @@ import { Trans } from "react-i18next";
 import type { Carried, ConnectionState, DeviceHost } from "../../preload/bridge";
 import { isRelay } from "../../preload/routeList";
 import type { ProviderInfo } from "../../protocol/generated/protocol";
+import { NewComputerDialog } from "../AccountPrompts";
 import { statusLabel, useRealConnections } from "../ConnectionStatus";
 import {
   askComputer,
@@ -24,7 +25,7 @@ import { newThreadPrefs } from "../prefs";
 import { hostIcon } from "../RunTargetMenu";
 import { Picker } from "../ui";
 import { badge, CollapsibleCard } from "./connectionParts";
-import { StatusDot, Switch } from "./parts";
+import { outlineButton, StatusDot, Switch } from "./parts";
 
 // Agents across computers (0101) in Settings > Computers: whether agents on the user's other
 // computers can work on one, in its card, and the Load Balancer (PLX-1492).
@@ -45,16 +46,18 @@ export const reachOf = (route: string | undefined, carried?: Carried) =>
 
 /**
  * `agentWork` on account computer `host`, on a plxd that has it, as a row in its opened card on
- * Settings > Computers, with why it can't take part under it: not connected, an older plxd, or added
- * with Allow alone (PLX-1402). Its `data-setting` is where a search for it lands.
+ * Settings > Computers, with why it can't take part under it: not connected, an older plxd, or one
+ * nothing shows to be the user's (0116), which typing the code it shows does. Its `data-setting` is
+ * where a search for it lands.
  */
 export function AgentWorkRow({
   host,
   device,
 }: {
   host: Pick<Host, "id" | "name">;
-  device: Pick<DeviceHost, "addedWithAllow">;
+  device: Pick<DeviceHost, "addedWithAllow" | "icon">;
 }) {
+  const [typing, setTyping] = useState(false);
   const [state] = useRealConnections([host.id]);
   const able = state?.status === "connected" && "agentWork" in state.capabilities;
   const [read, setRead] = useState<{ on: boolean; relay: boolean }>();
@@ -92,7 +95,7 @@ export function AgentWorkRow({
       : !able
         ? t("Needs updating")
         : device.addedWithAllow
-          ? t("Added with Allow, so agents can't work with it yet")
+          ? t("Type the code it shows first, so your agents only work on your own computer")
           : undefined;
   // Not connected, its card already says so above.
   const note =
@@ -115,12 +118,25 @@ export function AgentWorkRow({
         </span>
         {note && <span className="mt-1 block text-meta text-warning">{note}</span>}
       </div>
-      <Switch
-        label={t("Let agents on my other computers work on {{name}}", { name: host.name })}
-        checked={!why && !!read?.on}
-        disabled={!!why || !read}
-        onChange={(next) => void toggle(next)}
-      />
+      <div className="flex items-center gap-2">
+        {able && device.addedWithAllow && (
+          <button type="button" className={outlineButton} onClick={() => setTyping(true)}>
+            {t("Enter code")}
+          </button>
+        )}
+        <Switch
+          label={t("Let agents on my other computers work on {{name}}", { name: host.name })}
+          checked={!why && !!read?.on}
+          disabled={!!why || !read}
+          onChange={(next) => void toggle(next)}
+        />
+      </div>
+      {typing && (
+        <NewComputerDialog
+          computer={{ id: host.id, name: host.name, icon: device.icon }}
+          onClose={() => setTyping(false)}
+        />
+      )}
     </div>
   );
 }

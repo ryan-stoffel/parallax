@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use parallax_protocol::{CONNECT_PORT, ClientInfo, RunId};
+use parallax_protocol::{AccountProof, CONNECT_PORT, ClientInfo, RunId};
 use plxd::attach::{
     self, DEFAULT_CONNECT_TIMEOUT, EXIT_UNAVAILABLE, MAX_CONNECT_TIMEOUT, Options, report,
 };
@@ -146,6 +146,11 @@ struct DialArgs {
     /// exit
     #[arg(long, requires = "account", conflicts_with = "pair")]
     sign_in: bool,
+
+    /// With `--sign-in`, reads what names this device's key on the account from stdin's second
+    /// line, as JSON (0116). A computer that takes it needs no code.
+    #[arg(long, requires = "sign_in")]
+    proof: bool,
 
     /// With `--sign-in`, for a new computer whose code the user compares: after printing the
     /// request, read stdin's next line, where `allow` allows it and anything else denies it
@@ -599,14 +604,15 @@ async fn dial_remote(args: &DialArgs, report: &dyn Fn(&dyn std::fmt::Display)) -
     let name = args.name.as_deref().unwrap_or_default();
     if let (Some(host_id), true) = (&args.account, args.sign_in) {
         let routes = &args.addresses;
-        return match dial_sign_in(routes, host_id, name, args.compare, data_dir.root()).await {
+        let ways = (args.compare, args.proof);
+        return match dial_sign_in(routes, host_id, name, ways, data_dir.root()).await {
             Ok(()) => 0,
             Err(Some(error)) => {
                 report(&format!("could not sign in: {error}"));
                 exit(&error)
             }
             Err(None) => {
-                report(&"--sign-in reads the token from stdin");
+                report(&"--sign-in reads the token from stdin, and --proof the proof after it");
                 2
             }
         };
@@ -770,22 +776,31 @@ async fn dial_probe(
 
 /// `dial --account --sign-in` (0091): signs in to the `account:` host `host_id` with the Clerk token
 /// on stdin's first line and prints where it stands, then, while a request waits, waits for its
-/// approval and prints that. With `compare`, it first waits for the user's answer on stdin. Only
+/// approval and prints that. With `proof`, stdin's second line is this device's [`AccountProof`],
+/// which may do without all that. With `compare`, it first waits for the user's answer on stdin. Only
 /// `allow` tells the host, and anything else, the end of input included, withdraws the request,
-/// as it does while the host then waits to confirm. `Err(None)` when stdin has no token.
+/// as it does while the host then waits to confirm. `Err(None)` when stdin lacks the token or proof.
 async fn dial_sign_in(
     routes: &[String],
     host_id: &str,
     name: &str,
-    compare: bool,
+    (compare, proof): (bool, bool),
     data_dir: &Path,
 ) -> Result<(), Option<remote::Error>> {
     let mut token = String::new();
     if io::stdin().read_line(&mut token).is_err() || token.trim().is_empty() {
         return Err(None);
     }
-    let (route, signed_in) =
-        remote::sign_in(routes, host_id, token.trim(), name, compare, data_dir).await?;
+    let token = token.trim();
+    let (route, signed_in) = if proof {
+        let mut line = String::new();
+        let read = io::stdin().read_line(&mut line).ok();
+        let proof = read.and_then(|_| serde_json::from_str::<AccountProof>(&line).ok());
+        let proof = proof.ok_or(None)?;
+        remote::join(routes, host_id, token, name, &proof, data_dir).await?
+    } else {
+        remote::sign_in(routes, host_id, token, name, compare, data_dir).await?
+    };
     print_json(&signed_in);
     if let remote::SignIn::Pending { request, .. } = &signed_in {
         if !compare {

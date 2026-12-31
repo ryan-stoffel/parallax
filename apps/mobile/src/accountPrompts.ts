@@ -1,7 +1,6 @@
 // The dialogs of approving devices and computers for account sign-in (0091): iOS's own alerts.
 
 import { t } from "i18next";
-import {  } from "react-native";
 
 import { HOSTED_CLIENT_NAME } from "../../desktop/src/preload/hostedClient";
 import type { RouteChoices } from "../../desktop/src/preload/routeList";
@@ -60,7 +59,7 @@ export function setUpComputer(
           choices,
           (code) => {
             handlers.onWaiting(code);
-            return askToAllow(name, code);
+            return askToAllow(name, code, accounts.silent);
           },
           () => showConfirm(name),
         )
@@ -68,12 +67,21 @@ export function setUpComputer(
   );
 }
 
-/** A new computer's code to compare: resolves to whether the user allowed it. */
-export function askToAllow(name: string, code: string): Promise<boolean> {
+/** Why a device that could join by itself takes a code: the computers `names` said nothing (0116). */
+const silence = (names: string[] = []) =>
+  names.length
+    ? `\n\n${t("No answer from {{names}}, so this takes a code. If Parallax is old there, update it.", { names: names.join(", ") })}`
+    : "";
+
+/**
+ * A new computer's code to compare: resolves to whether the user allowed it. `silent` are the
+ * computers that didn't answer it.
+ */
+export function askToAllow(name: string, code: string, silent?: string[]): Promise<boolean> {
   return new Promise((resolve) =>
     showAlert(
       t("Add {{name}}?", { name }),
-      `${formatCode(code)}\n\n${t("Allow it only if {{name}} shows this code. Another code, or none, means something else is answering.", { name })}`,
+      `${formatCode(code)}\n\n${t("Allow it only if {{name}} shows this code. Another code, or none, means something else is answering.", { name })}${silence(silent)}`,
       [
         { text: t("Deny"), style: "destructive", onPress: () => resolve(false) },
         { text: t("Allow"), onPress: () => resolve(true) },
@@ -148,12 +156,12 @@ export async function allowThisPhone(
 /**
  * This phone's own request to use `name`, waiting on another device that shows `code`, or on
  * `name` itself while it's being set up, where `onAllow` takes the user's word that it shows the
- * same.
+ * same. `silent` are the computers that didn't answer it.
  */
-export function showWaiting(name: string, code: string, onAllow: () => void) {
+export function showWaiting(name: string, code: string, onAllow: () => void, silent?: string[]) {
   showAlert(
     t("Approve this phone"),
-    `${formatCode(code)}\n\n${t("On a computer or phone that already uses {{name}}, allow this {{phone}}. If you're setting up {{name}} and it shows this code, tap Allow.", { name, phone: PHONE })}`,
+    `${formatCode(code)}\n\n${t("On a computer or phone that already uses {{name}}, allow this {{phone}}. If you're setting up {{name}} and it shows this code, tap Allow.", { name, phone: PHONE })}${silence(silent)}`,
     [
       { text: t("Not Now"), style: "cancel" },
       { text: t("Allow"), onPress: onAllow },
@@ -170,11 +178,14 @@ export function showConfirm(name: string) {
   );
 }
 
-/** Another device asks to use the user's computers: "Allow <device>? <code>". */
-export function confirmDevice(device: string, code: string, onAllow: () => void, onDeny: () => void) {
+/**
+ * Another device asks to use the user's computers: "Allow <device>? <code>". `silent` are those that
+ * didn't answer the one it asked.
+ */
+export function confirmDevice(device: string, code: string, onAllow: () => void, onDeny: () => void, silent?: string[]) {
   showAlert(
     t("Allow {{device}}?", { device }),
-    `${formatCode(code)}\n\n${t("Allow it only if {{device}} shows the same code. It gets full control of your computers.", { device })}`,
+    `${formatCode(code)}\n\n${t("Allow it only if {{device}} shows the same code. It gets full control of your computers.", { device })}${silence(silent)}`,
     [
       { text: t("Deny"), style: "destructive", onPress: onDeny },
       { text: t("Allow"), onPress: onAllow },

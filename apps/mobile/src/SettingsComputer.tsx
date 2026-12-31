@@ -861,7 +861,7 @@ function ConnectionsPage({ m }: { m: Computer }) {
     void readSessions();
   };
   const revoke = (s: { id: string; name: string }) =>
-    confirm(t("Revoke {{name}}?", { name: s.name || t("Unnamed computer") }), t("It can't reach this computer until it pairs again."), t("Revoke"), async () => {
+    confirm(t("Revoke {{name}}?", { name: s.name || t("Unnamed computer") }), t("This ends its access to this computer. If it signed in with your account, its key stops working on all your computers for good, and they ask you before letting in another new device."), t("Revoke"), async () => {
       const answer = await revokeSession(id, s.id);
       if ("error" in answer) fail(t("Couldn't revoke the computer"), answer.error);
       else setStatus(answer);
@@ -869,9 +869,7 @@ function ConnectionsPage({ m }: { m: Computer }) {
   const makeReadOnly = (s: { id: string; name: string }) =>
     confirm(
       t("Make {{name}} read-only?", { name: s.name || t("Unnamed computer") }),
-      t(
-        "On all your computers, it can read threads but not change anything. This can't be undone. To give it full access, revoke it, then pair it again, or choose Start over with a new key in Settings > Connections on that device.",
-      ),
+      `${t("On all your computers, it can read threads but not change anything.")} ${t("This can't be undone. To give it full access, revoke it, then pair it again, or choose Start over with a new key in that device's Settings. From then on, your computers ask you before letting in a new device.")}`,
       t("Make read-only"),
       async () => {
         const answer = await makeSessionReadOnly(id, s.id);

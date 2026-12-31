@@ -151,10 +151,24 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `Can't reach Parallax Relay` | Wait. Computers on this network keep working, and the rest reconnect when the relay is back. If only this computer sees it, check its network. |
 | `Can't reach Clerk sign-in` | Wait. Computers on this network keep working. New relay connections and sign-ins wait until it's back. |
 | `This computer isn't on your account` | If you didn't remove it, choose Set up again, which registers it with one click. |
+| `Finish signing in` | Choose it, and allow Parallax once more in your browser. Your computers then trust this one with no code. Everything it reached before keeps working meanwhile. |
 | `This computer was removed` | Choose Start over with a new key in Settings > Connections, then allow this computer on another device. |
 | `This computer is read-only` | It stays that way. For full access, choose Start over with a new key, then allow this computer on another device. |
 | `<computer> is near its daily relay limit` | Nothing yet. It still works over the LAN, which doesn't count. |
 | `<computer> reached its daily relay limit` | The relay won't connect to it until the time shown. It still works over the LAN. |
+
+### Finishing the sign-in
+
+| Message | What to do |
+| --- | --- |
+| `Clerk didn't finish the sign-in. Try again in a minute.` | Choose Finish signing in again shortly. You're still signed in. |
+| `Clerk's answer doesn't name this device.` | Try again. If it repeats, [open an issue](https://github.com/ryan-stoffel/parallax/issues/new). |
+| `That was another account. Use the one you're signed in with here.` | Your browser is signed in to another account. Sign out there, or pick the right one, then try again. |
+| `Parallax couldn't read this device's key. Try again.` | Try again. If it repeats, restart Parallax and check [the log](#logs). |
+
+`No answer from <computer>, so this takes a code. If Parallax is old there, update it.` means that a computer of yours is online and didn't say whether you removed something. Update Parallax there, or turn that computer off, and choose Ask again. Or allow the code.
+
+If a new device still has to wait for an Allow after that, check Require approval for new devices in Settings > Sharing & access on that computer, and that Parallax is signed in there. `plxd.log` says why a device couldn't join by itself.
 
 ### A computer's status
 
@@ -168,7 +182,7 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | `It hasn't let this computer in. Ask again.` | Choose Ask again, then allow it on another device. |
 | `It didn't let this computer in: the request was denied or lapsed.` | Choose Ask again, and allow it within 10 minutes. This also covers a computer with its clock more than 5 minutes off, or one over its 5 requests an hour. Check its `plxd.log`. |
 | `It removed this computer. Start over with a new key above.` | Choose Start over with a new key. |
-| `It says it removed this computer, but it was added with Allow alone, so Parallax doesn't act on that.` | Nothing changes on this device, as Parallax doesn't take that computer's word for this. To use it, choose Ask again. |
+| `It says it removed this computer, but nothing shows it's really yours, so Parallax doesn't act on that.` | Nothing changes on this device, as Parallax doesn't take that computer's word for this. To use it, choose Ask again. |
 | `Parallax couldn't sign in there: <reason>` | Check that computer's network and its `plxd.log`. |
 
 ### Typing or allowing a code

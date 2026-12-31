@@ -94,6 +94,7 @@ beforeEach(() => {
     onProfile: () => () => {},
     onAccountMove: () => () => {},
     onConnectNotice: () => () => {},
+    onDeviceJoined: () => () => {},
     onRelayUsage: () => () => {},
     platform: "darwin",
     setThemeSource: vi.fn(),

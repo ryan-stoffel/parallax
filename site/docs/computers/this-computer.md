@@ -19,7 +19,7 @@ Signing in to a Parallax account doesn't let anything in either, but it does con
 **Network access** makes `plxd` listen on TCP port 7341, so other devices can connect. The app asks you to confirm before it turns on.
 
 - It accepts connections from private and local networks only. A connection from a public internet address is closed before `plxd` reads anything from it.
-- A device still needs to be paired or approved. Being on your network isn't enough.
+- A device still has to be signed in to your account, paired or approved. Being on your network isn't enough.
 - Turning it off closes every connection it accepted, also those that came through Parallax Connect, and turns off **Agents can work here**.
 
 Two more switches build on it:
@@ -39,6 +39,7 @@ This card on **Sharing & access** shows whether the computer is connected to Par
 
 | Row | Default | What it does |
 | --- | --- | --- |
+| **Require approval for new devices** | Off | Makes a new device or computer on your account wait until you allow it. Off, it gets in by itself with full access. Removing a device, or making one read-only, turns it on. See [Devices and approval](/docs/computers/devices#require-approval-for-new-devices) |
 | **Check connection** | | Opens a real connection through Parallax Connect back to this computer and says which part failed, if one did |
 | **Copy diagnostics** | | Copies the last check's result as text, with no secret in it |
 | **Publish agent activity** | On | Sends run ids and states for phone notifications. The preview text is encrypted |

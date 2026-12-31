@@ -27,6 +27,7 @@ import type { RelayCapNotice } from "../../desktop/src/renderer/relayCap";
 import { onNetwork, privateFile } from "../modules/pinned-tls";
 import { logAppEvent } from "./connectionLog";
 import { lacks, listedThoughRemoved } from "./access";
+import { useAccount } from "./Account";
 import { listHosts, relayCap, type AccountHosts, type Gate, type Listed } from "./accountHosts";
 import { allowThisPhone, askToAllow, confirmBrowser, confirmDevice, setUpComputer, showConfirm, showWaiting } from "./accountPrompts";
 import { showAlert } from "./dialogStore";
@@ -85,6 +86,13 @@ interface FleetValue {
    * device, on another device or with `plx connect approve` (0091). Resolves to an error for people.
    */
   startOver: () => Promise<string | undefined>;
+  /** Whether `startOver` asks for approval, or leaves this phone to a typed code (`askable`). */
+  asksAfterStartOver: boolean;
+  /**
+   * Finishes this phone's sign-in (0116), so its computers let it in with no code. Undefined once it
+   * has. Resolves to an error for people.
+   */
+  finishSignIn?: () => Promise<string | undefined>;
   /**
    * Revokes session `session` on computer `id`. A device signed in with the account also loses its
    * key there, which `share` then copies to the computers that accept this one's lists (0091).
@@ -205,6 +213,7 @@ export function FleetProvider({
   token: () => Promise<string | undefined>;
   children: ReactNode;
 }) {
+  const { finishSignIn } = useAccount();
   const [setup, setSetup] = useState(initial);
   // As shown, so a short reconnect stays out of sight. The outbox goes by the real state.
   const shown = useShownConnections(setup.machines.map((m) => m.id));
@@ -295,7 +304,7 @@ export function FleetProvider({
       gate(id, { kind: "waiting", code });
       if (shownCode.current === code) return;
       shownCode.current = code;
-      showWaiting(latest.current.machines.find((m) => m.id === id)?.name ?? t("your computers"), code, allow);
+      showWaiting(latest.current.machines.find((m) => m.id === id)?.name ?? t("your computers"), code, allow, accounts.silent);
     });
     asking.current = false;
     setStopped(accounts.askingStopped);
@@ -306,12 +315,15 @@ export function FleetProvider({
         if (fleet.hosts.get(id)?.state.status !== "connected") connect(m);
       } else if (asked !== "allowed" && accounts.askingStopped) gate(id, { kind: "setup" });
     }
+    // That one took this phone's proof, so the rest do too (0116).
+    if (asked === "allowed" && accounts.proof) void compareNew(accounts, found);
   }
 
   /**
    * A phone in use shows a new computer's code to compare (0091), with no tap, once a run for each
-   * one, so a request starts only when the computer appears. One that doesn't start or ends waits
-   * for a tap on its row, which also offers its typed code.
+   * one, so a request starts only when the computer appears. One that takes this phone's proof
+   * connects with nothing shown (0116), and the next one follows. One that doesn't start or ends
+   * waits for a tap on its row, which also offers its typed code.
    */
   async function compareNew(account: AccountHosts, found: Listed[]) {
     const hidden = latest.current.hidden ?? [];
@@ -330,7 +342,7 @@ export function FleetProvider({
         choices,
         (code) => {
           gate(id, { kind: "waiting", code });
-          return askToAllow(next.name, code);
+          return askToAllow(next.name, code, account.silent);
         },
         () => showConfirm(next.name),
       )
@@ -342,6 +354,7 @@ export function FleetProvider({
         () => gate(id, { kind: "setup" }),
       );
     asking.current = false;
+    if (account.proof && account.trusts(next.hostId)) void compareNew(account, found);
   }
 
   /**
@@ -452,7 +465,7 @@ export function FleetProvider({
           });
         if (pending.hosted)
           confirmBrowser(pending.name, pending.code, (readOnly) => decide("access/approve", readOnly), () => decide("access/deny"));
-        else confirmDevice(pending.name, pending.code, () => decide("access/approve"), () => decide("access/deny"));
+        else confirmDevice(pending.name, pending.code, () => decide("access/approve"), () => decide("access/deny"), state.unanswered);
       }
     })();
   }
@@ -580,9 +593,31 @@ export function FleetProvider({
     return undefined;
   }
 
+  /** Finishes the sign-in, then shows its proof to every computer this phone doesn't use yet (0116). */
+  async function finish(hosts: AccountHosts, step: () => Promise<string | undefined>) {
+    const failed = await step();
+    if (!hosts.proof) return failed;
+    await hosts.resumeAsking();
+    setStopped(undefined);
+    compared.current.clear();
+    retries.current.clear();
+    const left = latest.current.machines.flatMap((m) =>
+      m.account && !hosts.sessions.includes(m.account.hostId) ? [{ m, hostId: m.account.hostId, choices: m.account }] : [],
+    );
+    await hosts.showProof(left);
+    for (const { m, hostId } of left) if (hosts.sessions.includes(hostId)) connect(m);
+    void discover();
+    return undefined;
+  }
+
   const value: FleetValue = {
+    finishSignIn:
+      finishSignIn && accounts && !accounts.proof && !accounts.startedOver
+        ? () => finish(accounts, finishSignIn)
+        : undefined,
     deviceKey: accounts?.thumbprint,
     keyStanding,
+    asksAfterStartOver: !!accounts?.asksAfterStartOver,
     startOver,
     computers: list,
     defaultId: defaultOf(setup.machines, setup.defaultId),

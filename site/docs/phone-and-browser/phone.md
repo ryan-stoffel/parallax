@@ -11,12 +11,13 @@ The phone app shows the threads of all your computers in one list. You can read 
 
 ## Connect it to your computers
 
-1. Open the app and sign in with the same Parallax account as your computers.
-2. The app lists the computers on your account and asks them to let it in. It shows a 6-digit code.
-3. On one of your computers, compare the code and choose **Allow**. You can also run `npx plx-cli connect approve` there.
-4. Choose **Turn on notifications** or **Not now**.
+1. Open the app and sign in with the same Parallax account as your computers. Your browser asks you to allow Parallax twice: once to sign in, and once so your computers trust this phone.
+2. The app connects to the computers on your account by itself.
+3. Choose **Turn on notifications** or **Not now**.
 
-You allow the phone once. The other computers accept it from there. If the account has no computers yet, the app shows the command that adds one.
+If the account has no computers yet, the app shows the command that adds one.
+
+If the app shows a 6-digit code, a computer [requires approval for new devices](/docs/computers/devices#require-approval-for-new-devices) or one of your computers runs an older version of Parallax. Compare the code on one of your computers and choose **Allow**, or run `npx plx-cli connect approve` there. You allow the phone once, and the other computers accept it from there. If the app shows **Finish signing in**, choose that first.
 
 A computer that isn't on your account can be [paired on the same network](/docs/phone-and-browser/pair-phone). You still need to be signed in to use the app.
 

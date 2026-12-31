@@ -1,11 +1,12 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, test, vi } from "vite-plus/test";
 
-import type { ConnectionState, DeviceHost } from "../preload/bridge";
+import type { ConnectionState, DeviceHost, JoinedDevice } from "../preload/bridge";
+import type { AccessState, AccountProof } from "../protocol/generated/protocol";
 import type { ConnectionOptions } from "./connection";
 
 // Electron as hosts.ts uses it, and connections the test drives: each answers from `answers`,
@@ -200,13 +201,23 @@ const hashOf = (token: string) => createHash("sha256").update(token).digest("bas
 /** A fake signed-in account, whose sign-ins the test calls. */
 function signedIn() {
   const listeners: (() => void)[] = [];
+  const finishes: (() => void)[] = [];
+  const signOuts: (() => void)[] = [];
   return {
     account: {
       accessToken: async (): Promise<string | undefined> => relayToken,
       currentToken: (): string | undefined => relayToken,
       freshToken: async () => freshToken,
       onSignIn: (listener: () => void) => void listeners.push(listener),
+      signedOut: () => false,
+      onSignOut: (listener: () => void) => void signOuts.push(listener),
       clerkUnreachable: () => fake.clerkDown,
+      // Proofs (0116): none on an instance without the device client, as every test starts.
+      onFinish: (listener: () => void) => void finishes.push(listener),
+      readKeys: (_read: () => Promise<unknown>) => {},
+      proof: (_hostId?: string): AccountProof | undefined => undefined,
+      computerProof: (): AccountProof | undefined => undefined,
+      canFinish: (_hostId?: string) => false,
       move: {
         pending: (): { hosts?: string[]; signedIn: boolean } | undefined => undefined,
         developmentToken: async (): Promise<string | undefined> => undefined,
@@ -214,6 +225,9 @@ function signedIn() {
       },
     },
     signIn: () => listeners.forEach((listener) => listener()),
+    signOut: () => signOuts.forEach((listener) => listener()),
+    /** The browser's second step ended, with a proof or refused. */
+    finish: () => finishes.forEach((listener) => listener()),
   };
 }
 
@@ -909,7 +923,7 @@ test("a connecting computer and this one copy approved and removed keys and host
       "access/get",
       listsBy((c) =>
         c === local
-          ? { approvedClients: ["k1", "k2"] }
+          ? { approvedClients: ["k1", "k2"], approvedHosts: [studio] }
           : { approvedClients: ["k3"], removedClients: ["k2"], approvedHosts: [buildBox] },
       ),
     );
@@ -942,14 +956,14 @@ test("a connecting computer and this one copy approved and removed keys and host
 
 /**
  * The local plxd, connection `local`, as a store: it keeps merged restrictions and answers with
- * them, and fails while `down`. Other connections answer `access/get` with `others`. `merged` is
- * every merge asked for, and a merge wakes the watch on `local`.
+ * them, and fails while `down`. It approves `studio`. Other connections answer `access/get` with
+ * `others`. `merged` is every merge asked for, and a merge wakes the watch on `local`.
  */
 function ownPlxd(local: unknown, others: (connection: unknown) => object = () => ({})) {
   const plxd = { down: false, allowedHosts: [] as string[], merged: [] as unknown[] };
   let wake = () => {};
   const none = { version: 1, approvedClients: [], removedClients: [], approvedHosts: [] };
-  const lists = () => ({ ...none, allowedHosts: plxd.allowedHosts });
+  const lists = () => ({ ...none, approvedHosts: [studio], allowedHosts: plxd.allowedHosts });
   const restarted = { error: { code: -32000, message: "plxd restarted" } };
   fake.answers.set("access/get", (params: { after?: number }, c: unknown) => {
     if (params.after !== undefined)
@@ -1060,7 +1074,7 @@ test("a computer added with Allow alone can't lead this app to start over", asyn
     expect(signInRuns()).toHaveLength(1);
     expect(listed(buildBox)?.access).toMatchObject({
       step: "ask",
-      why: expect.stringMatching(/Allow alone/) as string,
+      why: expect.stringMatching(/nothing shows it's really yours/) as string,
     });
     expect(fake.sent.get("parallax:keyStanding")).toBeUndefined();
 
@@ -3170,6 +3184,1015 @@ test("a guest link's secret stays in main's memory until it's copied: no window,
     expect(JSON.stringify(printed)).not.toContain(secret);
   } finally {
     for (const spy of spies) spy.mockRestore();
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+// Devices on one account (0116).
+
+const phone = "Ph0Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA";
+const proof: AccountProof = { idToken: "id-token", device: "this-device", computer: "self" };
+/**
+ * A plxd that takes proofs, and what its lists say while no approval is required there. It leaves
+ * out an empty list.
+ */
+const takesProofs = { accountAccess: {}, hostRemovals: {}, accountJoin: {} };
+const open = { account: "user_1", requireApproval: false };
+
+/** `plxd dial` answers each run by the flag it has, and one with none of them with nothing. */
+function dialBy(runs: Record<string, { lines: string[]; afterAllow?: string[]; code: number }>) {
+  const run = () => {
+    const args = fake.dials.at(-1)!.args;
+    return Object.entries(runs).find(([flag]) => args.includes(flag))?.[1];
+  };
+  fake.dialOutput = {
+    get lines() {
+      return run()?.lines ?? [];
+    },
+    get afterAllow() {
+      return run()?.afterAllow;
+    },
+    get code() {
+      return run()?.code ?? 0;
+    },
+  };
+}
+const answersProbe = { lines: [`{"route":"relay:${buildBox}"}`], code: 0 };
+
+test.each<[string, object | undefined, boolean]>([
+  ["requires no approval", open, true],
+  ["requires approval", { ...open, requireApproval: true }, false],
+  ["knows that computer was removed", { ...open, hostRemovals: { [buildBox]: 1 } }, false],
+  ["can't say", undefined, false],
+])(
+  "a new computer gets this device's proof, or a sign-in to finish, only while this one requires no approval: it %s",
+  async (_what, own, proves) => {
+    vi.useFakeTimers();
+    fake.answers.clear();
+    try {
+      const read = listsBy(() => own ?? open);
+      // It fails, such as in a restart, once this app looks for a way to the new computer.
+      fake.answers.set("access/get", (params: { after?: number }, c: unknown) =>
+        own || !fake.dials.length
+          ? read(params, c)
+          : { error: { code: -32000, message: "plxd restarted" } },
+      );
+      dialBy({
+        "--probe": answersProbe,
+        "--sign-in": {
+          lines: [proves ? approvedLine : pendingLine],
+          code: 0,
+          ...(!proves && { afterAllow: [] }),
+        },
+      });
+      const local = await start(
+        { localName: "macbook", accounts: [{ hostId: buildBox, name: "build-box", routes: [] }] },
+        // It could still finish its sign-in too, which isn't offered where it wouldn't help.
+        { ...signedIn().account, proof: () => proof, canFinish: () => !proves },
+      );
+      local.set(connected(takesProofs));
+      const box = accountConnection(buildBox)!;
+      box.set(refused);
+      await vi.advanceTimersByTimeAsync(30);
+
+      const [run, ...more] = signInRuns();
+      expect(more).toEqual([]);
+      expect(run!.args.includes("--proof")).toBe(proves);
+      expect(run!.stdin.split("\n").filter(Boolean)).toEqual(
+        proves ? [freshToken, JSON.stringify(proof)] : [freshToken],
+      );
+      if (!proves)
+        return expect(listed(buildBox)?.access).toEqual({ step: "compare", code: "482913" });
+      expect(listed(buildBox)?.access).toBeUndefined();
+      expect(box.retry).toHaveBeenCalled();
+      // Nobody clicked anything, so it's told.
+      expect(fake.sent.get("parallax:devicesJoined")).toEqual([
+        { id: `account:${buildBox}`, name: "build-box", host: "macbook" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([true, false])(
+  "a sign-in that can still give a proof is finished before a new computer is asked, and refused, leaves its code (%s)",
+  async (given) => {
+    vi.useFakeTimers();
+    fake.answers.clear();
+    try {
+      let ended = false;
+      fake.answers.set(
+        "access/get",
+        listsBy(() => open),
+      );
+      dialBy({
+        "--probe": answersProbe,
+        "--sign-in": given
+          ? { lines: [approvedLine], code: 0 }
+          : { lines: [pendingLine], afterAllow: [], code: 0 },
+      });
+      const { account, finish } = signedIn();
+      const local = await start(
+        { accounts: [{ hostId: buildBox, name: "build-box", routes: [] }] },
+        { ...account, canFinish: () => !ended, proof: () => (ended && given ? proof : undefined) },
+      );
+      local.set(connected(takesProofs));
+      accountConnection(buildBox)!.set(refused);
+      await vi.advanceTimersByTimeAsync(30);
+      expect(listed(buildBox)?.access).toEqual({ step: "finishSignIn" });
+      expect(signInRuns()).toEqual([]);
+
+      ended = true;
+      finish();
+      await vi.advanceTimersByTimeAsync(30);
+      expect(signInRuns()).toHaveLength(1);
+      expect(listed(buildBox)?.access).toEqual(
+        given ? undefined : { step: "compare", code: "482913" },
+      );
+    } finally {
+      vi.useRealTimers();
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  },
+);
+
+test("the step left of the sign-in can be skipped for a code, and finished later joins the computer that shows it (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    let ended = false;
+    fake.answers.set(
+      "access/get",
+      listsBy(() => open),
+    );
+    const runs = {
+      "--probe": answersProbe,
+      "--sign-in": {
+        lines: ['{"status":"pending","request":"r1","code":"482913","unanswered":["Old Mac"]}'],
+        afterAllow: [],
+        code: 0,
+      },
+    };
+    dialBy(runs);
+    const { account, finish } = signedIn();
+    const local = await start(
+      { accounts: [{ hostId: buildBox, name: "build-box", routes: [] }] },
+      { ...account, canFinish: () => !ended, proof: () => (ended ? proof : undefined) },
+    );
+    local.set(connected(takesProofs));
+    accountConnection(buildBox)!.set(refused);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(listed(buildBox)?.access).toEqual({ step: "finishSignIn" });
+
+    void fake.handlers.get("parallax:askAgain")!({}, `account:${buildBox}`);
+    await vi.advanceTimersByTimeAsync(30);
+    const waiting = { step: "compare", code: "482913", silent: ["Old Mac"] };
+    expect(listed(buildBox)?.access).toEqual(waiting);
+    expect(signInRuns().map((run) => run.args.includes("--proof"))).toEqual([false]);
+
+    // Refused again, it goes on waiting with its code.
+    finish();
+    await vi.advanceTimersByTimeAsync(30);
+    expect(signInRuns()).toHaveLength(1);
+    expect(listed(buildBox)?.access).toEqual(waiting);
+
+    ended = true;
+    dialBy({ ...runs, "--sign-in": { lines: [approvedLine], code: 0 } });
+    finish();
+    await vi.advanceTimersByTimeAsync(30);
+    expect(signInRuns().map((run) => run.args.includes("--proof"))).toEqual([false, true]);
+    expect(listed(buildBox)?.access).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("this computer's plxd hears once that the user signed out here, even one that was away (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    let out = false;
+    let told = 0;
+    let busy = true;
+    const { account, signOut } = signedIn();
+    const app = { ...account, signedOut: () => out };
+    fake.answers.set("access/signOut", () =>
+      busy ? { error: { code: 1, message: "busy" } } : (told++, { result: {} }),
+    );
+    fake.answers.set("relay/register", { result: {} });
+    const joinedRelay = { hostId: studio, user: "user_1" };
+    const local = await start({ joinedRelay }, app);
+    local.set(connected(takesProofs));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(told).toBe(0);
+
+    local.set(offline);
+    out = true;
+    signOut();
+    await vi.advanceTimersByTimeAsync(1);
+    // It's back, but can't take it in, so it hears it again.
+    local.set(connected(takesProofs));
+    await vi.advanceTimersByTimeAsync(1);
+    busy = false;
+    expect(told).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(told).toBe(1);
+    for (let times = 0; times < 2; times++) {
+      local.set(connected(takesProofs));
+      await vi.advanceTimersByTimeAsync(1);
+      signOut();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(told).toBe(1);
+    const saved = JSON.parse(readFileSync(path.join(fake.userData, "settings.json"), "utf8"));
+    expect(saved).toMatchObject({ joinedRelay: { ...joinedRelay, signedOut: true } });
+    rmSync(fake.userData, { recursive: true, force: true });
+
+    // Not again after a restart, unless it never heard it, and not where `plx connect` signed the
+    // computer in and this app never did.
+    for (const [settings, times] of [
+      [saved as object, 1],
+      [{}, 1],
+      [{ joinedRelay }, 2],
+    ] as const) {
+      const again = await start(settings, app);
+      again.set(connected(takesProofs));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(told).toBe(times);
+      rmSync(fake.userData, { recursive: true, force: true });
+    }
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a computer that added this one with Allow alone hears once that this device, which it approves, runs on it (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    let approvedClients = ["another-device"];
+    const { account, finish } = signedIn();
+    const { local, first } = await usingBoth(
+      () => ({ ...open, requireApproval: true, approvedClients, allowedHosts: ["self"] }),
+      { ...open, approvedHosts: [studio] },
+      { ...account, proof: () => proof },
+    );
+    dialBy({ "--device-key": { lines: ['{"thumbprint":"this-device"}'], code: 0 } });
+    fake.answers.set("relay/id", { result: { hostId: "self" } });
+    const shown: unknown[] = [];
+    fake.answers.set("access/merge", (params: { proof?: unknown }, c: unknown) => {
+      if (c === first && params.proof) shown.push(params.proof);
+      return { result: {} };
+    });
+    local.set(connected(takesProofs));
+    first.set(connected(takesProofs));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(shown).toEqual([]);
+
+    approvedClients = ["this-device"];
+    for (let times = 0; times < 2; times++) {
+      finish();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(shown).toEqual([proof]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+/** A computer's relay key: the relay id that names it, and its signature of a challenge. */
+function relayKey() {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const { crv, kty, x, y } = publicKey.export({ format: "jwk" });
+  const id = createHash("sha256").update(JSON.stringify({ crv, kty, x, y })).digest("base64url");
+  const signs = (challenge: string) => {
+    const said = Buffer.from(`parallax-relay-id\n${challenge}`);
+    const signature = sign("sha256", said, { key: privateKey, dsaEncoding: "ieee-p1363" });
+    return { x, y, signature: signature.toString("base64url") };
+  };
+  return { id, signs };
+}
+
+test("a server this app's own ssh reaches is approved, one marked Allow alone too, and a removed one isn't (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const [server, other] = [relayKey(), relayKey()];
+    const studio = server.id;
+    const approvals: { approvedHosts: string[]; hostRemovals?: object }[] = [];
+    fake.answers.set("access/merge", (params: { approvedHosts: string[] }) => {
+      if (params.approvedHosts.length) approvals.push(params);
+      return { result: params };
+    });
+    const local = await start(
+      {
+        hosts: [{ id: "ssh-1", name: "studio", destination: "me@studio" }],
+        accounts: [{ hostId: studio, name: "studio", routes: [] }],
+      },
+      signedIn().account,
+    );
+    const ssh = fake.made.find((c) => c.options.destination === "me@studio")!;
+    let signed = (challenge: string): object | undefined => server.signs(challenge);
+    fake.answers.set("relay/id", ({ challenge }: { challenge: string }, c: unknown) => ({
+      result: c === ssh ? { hostId: studio, signed: signed(challenge) } : { hostId: "self" },
+    }));
+    const says = (lists: object) =>
+      fake.answers.set(
+        "access/get",
+        listsBy(() => lists),
+      );
+    const reconnect = async () => {
+      approvals.length = 0;
+      ssh.set(connected());
+      await vi.advanceTimersByTimeAsync(0);
+      return approvals;
+    };
+
+    says({ ...open, hostRemovals: { [studio]: 1 } });
+    local.set(connected(takesProofs));
+    expect(await reconnect()).toEqual([]);
+    says(open);
+    expect(await reconnect()).toMatchObject([{ approvedHosts: [studio] }]);
+    // An approval alone doesn't lift that mark, so it's counted as set up again.
+    says({ ...open, allowedHosts: [studio] });
+    expect(await reconnect()).toMatchObject([
+      { approvedHosts: [studio], hostRemovals: { [studio]: 2 } },
+    ]);
+    says({ ...open, approvedHosts: [studio] });
+    expect(await reconnect()).toEqual([]);
+
+    // It only counts signed with that computer's own key, for this very question.
+    says(open);
+    const earlier = server.signs("an earlier challenge");
+    for (const bad of [() => undefined, (c: string) => other.signs(c), () => earlier]) {
+      signed = bad;
+      expect(await reconnect()).toEqual([]);
+    }
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a computer nothing shows to be the user's says so until its code is typed, with it still in use (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const { local, first, second } = await usingBoth({}, { ...open, approvedHosts: [studio] });
+    dialBy({ "--pair": { lines: ['{"name":"build-box","routes":[]}'], code: 0 } });
+    const merged: unknown[] = [];
+    fake.answers.set(
+      "access/merge",
+      (params: unknown) => (merged.push(params), { result: params }),
+    );
+    local.set(connected(takesProofs));
+    first.set(connected(takesProofs));
+    second.set(connected(takesProofs));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(listed(studio)?.addedWithAllow).toBeUndefined();
+    expect(listed(buildBox)).toMatchObject({ addedWithAllow: true });
+
+    merged.length = 0;
+    const entered = fake.handlers.get("parallax:enterSetupCode")!(
+      {},
+      `account:${buildBox}`,
+      "123456",
+    );
+    expect(listed(buildBox)?.access).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await entered).toBeUndefined();
+    expect(listed(buildBox)?.access).toBeUndefined();
+    expect(merged[0]).toMatchObject({ approvedHosts: [buildBox] });
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+/** A device that joined, by the first letter of its key, and what tells of it. */
+const joinedAt = (letter: string, name: string, computer?: string, hours = 48) => ({
+  thumbprint: `${letter}l1Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA`,
+  name,
+  joinedAt: new Date(Date.now() - hours * 3_600_000).toISOString(),
+  ...(computer && { computer }),
+});
+const tells = ({ thumbprint, name }: { thumbprint: string; name: string }, host: string) => ({
+  id: thumbprint,
+  name,
+  host,
+});
+
+/**
+ * This computer, whose plxd's lists are `own`, with studio, which the user added, and build-box, each
+ * with its own in `lists`. `heard` answers what the windows hear of who joined once some of them
+ * changed, or undefined if nothing. What's removed at one goes from its lists, and `cut` has the
+ * computers removed here.
+ */
+async function hearingOfJoined(own: object, lists: { studio: object; buildBox: object }) {
+  const both = await usingBoth(
+    (c) => (c === accountConnection(studio) ? lists.studio : lists.buildBox),
+    own,
+  );
+  const { local, first, second, removed } = both;
+  const cut: string[] = [];
+  const change = (c: unknown, edit: (old: Partial<AccessState>) => object) => {
+    if (c === local) return Object.assign(own, edit(own));
+    const name = c === first ? "studio" : "buildBox";
+    return (lists[name] = { ...lists[name], ...edit(lists[name]) });
+  };
+  fake.answers.set("access/remove", (params: { thumbprint: string }, c: unknown) => {
+    removed.push([c === local, params]);
+    const result = change(c, ({ joinedClients = [], removedClients = [] }) => ({
+      joinedClients: joinedClients.filter((each) => each.thumbprint !== params.thumbprint),
+      removedClients: [...removedClients, params.thumbprint],
+    }));
+    return { result };
+  });
+  fake.answers.set("access/forgetHost", ({ hostId }: { hostId: string }, c: unknown) => {
+    if (c === local) cut.push(hostId);
+    const result = change(c, ({ approvedHosts = [], joinedHosts = [], hostRemovals }) => ({
+      approvedHosts: approvedHosts.filter((id) => id !== hostId),
+      joinedHosts: joinedHosts.filter((id) => id !== hostId),
+      hostRemovals: { ...hostRemovals, [hostId]: 1 },
+    }));
+    return { result };
+  });
+  fake.answers.set("relay/remove", () => ({ result: { hosts: [] } }));
+  // Each computer's waiting `access/get`, which plxd answers on a change.
+  const read = fake.answers.get("access/get") as (params: object, c: unknown) => unknown;
+  const waiting = new Map<unknown, () => void>();
+  fake.answers.set("access/get", (params: { after?: number }, c: unknown) =>
+    params.after === undefined
+      ? read(params, c)
+      : new Promise((resolve) => waiting.set(c, () => resolve(read({}, c)))),
+  );
+  const heard = async (...changed: unknown[]) => {
+    fake.sent.delete("parallax:devicesJoined");
+    for (const c of changed) waiting.get(c)!();
+    await vi.advanceTimersByTimeAsync(1);
+    return fake.sent.get("parallax:devicesJoined");
+  };
+  const connect = () => {
+    for (const each of [local, first, second]) each.set(connected(takesProofs));
+    return heard();
+  };
+  const call = (channel: string, value?: unknown) =>
+    fake.handlers.get(`parallax:${channel}`)!({}, value);
+  const told = () => {
+    const file = path.join(fake.userData, "settings.json");
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { joined?: { told: string[] } };
+    return saved.joined?.told;
+  };
+  dialBy({ "--device-key": { lines: [JSON.stringify(joinedAt("D", "macbook"))], code: 0 } });
+  fake.answers.set("relay/id", { result: { hostId: "self" } });
+  return { ...both, cut, heard, connect, call, told };
+}
+
+test("a device that joined is told of until the user closes that, or removes its key and its computer (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const ipad = joinedAt("A", "Ryan's iPad");
+    const mini = joinedAt("B", "Ryan's mini");
+    const recent = joinedAt("C", "A phone", undefined, 1);
+    const mine = joinedAt("D", "macbook", undefined, 1);
+    const old = joinedAt("E", "Old laptop", laptop);
+    const stranger = joinedAt("F", "Ryan's iPhone", studio);
+
+    const own = { ...open, approvedHosts: [studio], joinedClients: [ipad] };
+    const lists: { studio: object; buildBox: object } = {
+      studio: { ...open, joinedClients: [mini, recent, mine] },
+      buildBox: open,
+    };
+    const { local, removed, first, second, heard, connect, call, told } = await hearingOfJoined(
+      own,
+      lists,
+    );
+
+    // What was there at the first look isn't news, unless it had only just got in, and this app
+    // never is.
+    expect(await connect()).toEqual([tells(recent, "studio")]);
+    expect(told()).toEqual([]);
+
+    // Joined at studio, and its computer here, which says of the two that they're one. What this
+    // computer says comes first, and the newest last.
+    lists.studio = { ...open, joinedClients: [mini, recent, old] };
+    expect(await heard(first)).toEqual([tells(recent, "studio"), tells(old, "studio")]);
+    Object.assign(own, { joinedHosts: [laptop] });
+    expect(await heard(local)).toEqual([
+      { id: `account:${laptop}`, name: "", host: "macbook" },
+      tells(recent, "studio"),
+      tells(old, "studio"),
+    ]);
+    Object.assign(own, { joinedClients: [ipad, old] });
+    const both = [tells(old, "studio"), tells(recent, "studio")];
+    expect(await heard(local)).toEqual(both);
+
+    // Nothing shows that build-box is the user's, so it could name any device. Only one this
+    // computer doesn't know is told of, last, and nothing else it says counts.
+    lists.buildBox = {
+      ...open,
+      joinedClients: [ipad, stranger],
+      joinedHosts: [newBox],
+      removedClients: [recent.thumbprint],
+    };
+    const all = [...both, tells(stranger, "build-box")];
+    expect(await heard(second)).toEqual(all);
+
+    // A window that opens later, or a restart, still hears of them, until the user closes it.
+    expect(call("devicesJoined")).toEqual(all);
+    expect(told()).toEqual([]);
+    call("closeJoined", [recent.thumbprint]);
+    expect(call("devicesJoined")).toEqual([all[0], all[2]]);
+    expect(told()).toEqual([recent.thumbprint]);
+    expect(await heard(first)).toBeUndefined();
+
+    // Nor of the computer of a device that was there before.
+    Object.assign(own, {
+      joinedClients: [{ ...ipad, computer: phone }, old],
+      joinedHosts: [laptop, phone],
+    });
+    expect(await heard(local)).toBeUndefined();
+
+    // Remove takes only what this computer knows to belong to it.
+    removed.length = 0;
+    expect(await call("removeJoined", stranger.thumbprint)).toEqual({ unheard: [] });
+    expect(removed).toContainEqual([true, { thumbprint: stranger.thumbprint }]);
+    expect(listed(studio)).toBeDefined();
+    expect(await call("removeJoined", old.thumbprint)).toEqual({ unheard: [] });
+    expect(removed).toContainEqual([true, { thumbprint: old.thumbprint }]);
+    expect(removed).toContainEqual([false, { thumbprint: old.thumbprint }]);
+    expect(listed(laptop)).toBeUndefined();
+    expect(call("devicesJoined")).toEqual([]);
+
+    // This computer's own app under another key would take this computer with it.
+    const here = joinedAt("H", "macbook", "self");
+    Object.assign(own, { joinedClients: [here], joinedHosts: [] });
+    expect(await heard(local)).toEqual([tells(here, "macbook")]);
+    removed.length = 0;
+    expect(await call("removeJoined", here.thumbprint)).toContain("the computer you're on");
+    expect(removed).toEqual([]);
+
+    // On another account, none of the last one's is told of.
+    Object.assign(own, { account: "user_2", joinedClients: [] });
+    expect(await heard(local)).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a joined device is told of while it has access, whatever a computer that joined by itself says (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const stranger = joinedAt("F", "Ryan's iPhone");
+    const { thumbprint } = stranger;
+    const known = joinedAt("K", "Ryan's iPad");
+    const own: object = {
+      ...open,
+      approvedClients: ["Gl1Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA"],
+      approvedHosts: [studio, newBox],
+      joinedHosts: [buildBox, laptop],
+      joinedClients: [known],
+    };
+    // It has the device there from the start, as if that were nothing new.
+    const lists: { studio: object; buildBox: object } = {
+      studio: open,
+      buildBox: { ...open, joinedClients: [stranger], joinedHosts: [phone] },
+    };
+    const { local, first, second, heard, connect, call, told } = await hearingOfJoined(own, lists);
+    expect(await connect()).toBeUndefined();
+    lists.studio = { ...open, joinedClients: [stranger] };
+    const notice = tells(stranger, "studio");
+    expect(await heard(first)).toEqual([notice]);
+
+    // It says the device was removed, and itself, and names as many as it likes. It can't name what
+    // this computer knows, which Remove would then take.
+    const madeUp = Array.from({ length: 500 }, (_, n) =>
+      joinedAt(String.fromCharCode(0x41 + (n % 26)) + String(n).padStart(3, "0"), "made up"),
+    ).map((each) => ({ ...each, thumbprint: each.thumbprint.slice(0, 43) }));
+    const approved = "Gl1Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA";
+    const named = [known.thumbprint, approved, newBox, laptop, buildBox];
+    lists.buildBox = {
+      ...open,
+      joinedClients: [...named.map((id) => ({ ...stranger, thumbprint: id })), ...madeUp],
+      removedClients: [thumbprint],
+      hostRemovals: { [thumbprint]: 1, [buildBox]: 1 },
+    };
+    const shown = (await heard(second)) as JoinedDevice[];
+    expect(shown[0]).toEqual(notice);
+    expect(shown).toHaveLength(21);
+    expect(shown.slice(1).every(({ name }) => name === "made up")).toBe(true);
+    call(
+      "closeJoined",
+      shown.slice(1).map(({ id }) => id),
+    );
+    expect(told()).toHaveLength(20);
+
+    // Nor does it end with its computer's removal, or on another computer's word. Once it's removed
+    // here, it says who still lets it in.
+    lists.buildBox = { ...open, removedClients: [thumbprint] };
+    Object.assign(own, { hostRemovals: { [thumbprint]: 1 } });
+    lists.studio = open;
+    expect(await heard(local, first, second)).toBeUndefined();
+    lists.studio = { ...open, joinedClients: [stranger] };
+    expect(await heard(first)).toBeUndefined();
+    Object.assign(own, { hostRemovals: {}, removedClients: [thumbprint] });
+    const still = { ...notice, still: ["studio"] };
+    expect(await heard(local)).toEqual([still]);
+    lists.studio = { ...open, removedClients: [thumbprint] };
+    expect(await heard(first)).toEqual([]);
+    expect(told()).not.toContain(thumbprint);
+    lists.studio = { ...open, joinedClients: [stranger] };
+    expect(await heard(first)).toEqual([still]);
+
+    // So with a computer.
+    const computer = { id: `account:${phone}`, name: "", host: "studio" };
+    lists.studio = { ...open, joinedClients: [stranger], joinedHosts: [phone] };
+    expect(await heard(first)).toEqual([still, computer]);
+    lists.studio = { ...open, joinedClients: [stranger] };
+    lists.buildBox = { ...open, hostRemovals: { [phone]: 1 } };
+    expect(await heard(first, second)).toBeUndefined();
+    Object.assign(own, { hostRemovals: { [phone]: 1 } });
+    expect(await heard(local)).toEqual([still]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a device whose key is also a computer's is told of, and Remove takes both (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const shared = { ...joinedAt("S", "A phone", undefined, 1), thumbprint: buildBox };
+    const own: object = { ...open, approvedHosts: [studio], joinedClients: [shared] };
+    const lists: { studio: object; buildBox: object } = { studio: open, buildBox: open };
+    const { local, removed, cut, first, second, heard, connect, call } = await hearingOfJoined(
+      own,
+      lists,
+    );
+    let relay: object = { error: { code: -32000, message: "The relay answered 500." } };
+    fake.answers.set("relay/remove", () => relay);
+
+    // It has the account's name for that key, whoever tells of it.
+    const device = { id: buildBox, name: "build-box", host: "macbook" };
+    expect(await connect()).toEqual([device]);
+    call("closeJoined", [buildBox]);
+    lists.studio = { ...open, joinedClients: [{ ...shared, thumbprint: newBox }] };
+    expect(await heard(first)).toEqual([{ id: newBox, name: "A phone", host: "studio" }]);
+    call("closeJoined", [newBox]);
+
+    // As a computer it's told of apart from that. The device goes too, wherever it's let in.
+    const computer = { id: `account:${buildBox}`, name: "build-box", host: "macbook" };
+    Object.assign(own, { joinedClients: [], joinedHosts: [buildBox] });
+    expect(await heard(local)).toEqual([computer]);
+    lists.studio = { ...open, joinedClients: [shared] };
+    second.set(offline);
+    const both = [
+      [true, { thumbprint: buildBox }],
+      [false, { thumbprint: buildBox }],
+    ];
+    // Where only half of it went, it says so and stays, and trying again takes the rest.
+    expect(await call("removeJoined", computer.id)).toBe("The relay answered 500.");
+    expect(removed).toEqual(both);
+    expect(cut).toEqual([buildBox]);
+    lists.studio = { ...open, approvedHosts: [buildBox] };
+    await heard(local, first);
+    expect(call("devicesJoined")).toEqual([computer]);
+    relay = { result: { hosts: [] } };
+    expect(await call("removeJoined", computer.id)).toEqual({ unheard: [] });
+    expect(cut).toEqual([buildBox, buildBox]);
+    expect(call("devicesJoined")).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("removing a joined device takes the computer with its key off the account, and a computer alone keeps its key for its agents (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const shared = { ...joinedAt("S", "A phone", undefined, 1), thumbprint: buildBox };
+    const own: object = { ...open, joinedClients: [shared], joinedHosts: [studio] };
+    const lists = { studio: open, buildBox: open };
+    const { local, removed, heard, connect, call } = await hearingOfJoined(own, lists);
+    let relay: object = { error: { code: -32000, message: "The relay answered 500." } };
+    const left: unknown[] = [];
+    fake.answers.set("relay/remove", ({ hostId }: { hostId: string }) => {
+      left.push(hostId);
+      return relay;
+    });
+    await connect();
+    for (const why of ["The relay answered 500.", { unheard: [] }]) {
+      expect(await call("removeJoined", buildBox)).toEqual(why);
+      expect(removed).toContainEqual([true, { thumbprint: buildBox }]);
+      expect(listed(buildBox)).toBeUndefined();
+      await heard(local);
+      expect((call("devicesJoined") as unknown[]).length).toBe(typeof why === "string" ? 1 : 0);
+      relay = { result: { hosts: [] } };
+    }
+    expect(left).toEqual([buildBox, buildBox]);
+
+    // Set up again after this, its agents may work here again, which a removed key never can.
+    Object.assign(own, { joinedHosts: [studio, laptop] });
+    expect(await heard(local)).toHaveLength(1);
+    removed.length = 0;
+    expect(await call("removeJoined", `account:${laptop}`)).toEqual({ unheard: [] });
+    expect(removed).toEqual([]);
+    expect(call("devicesJoined")).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a removed device is told of until each computer that let it in heard of that (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const device = joinedAt("L", "A phone", undefined, 1);
+    const { thumbprint } = device;
+    const inside = { ...open, joinedClients: [device] };
+    const own: object = { ...inside, approvedHosts: [studio, buildBox] };
+    const lists: { studio: object; buildBox: object } = { studio: inside, buildBox: inside };
+    const { local, first, second, removed, heard, connect, call, told } = await hearingOfJoined(
+      own,
+      lists,
+    );
+    const notice = tells(device, "macbook");
+    expect(await connect()).toEqual([notice]);
+
+    // Studio is offline, and build-box refuses.
+    first.set(offline);
+    const remove = fake.answers.get("access/remove") as (params: object, c: unknown) => unknown;
+    fake.answers.set("access/remove", (params: object, c: unknown) =>
+      c === second ? { error: { code: -32000, message: "The disk is full." } } : remove(params, c),
+    );
+    expect(await call("removeJoined", thumbprint)).toEqual({ unheard: [] });
+    expect(removed).toEqual([[true, { thumbprint }]]);
+    expect(call("devicesJoined")).toEqual([{ ...notice, still: ["studio", "build-box"] }]);
+    // It isn't done for good with that, so an app started anew tells of it too.
+    expect(told()).not.toContain(thumbprint);
+    expect(await heard(local)).toBeUndefined();
+
+    // Build-box heard of it from another computer. Studio is back, and hasn't, even with the user's
+    // Allow there meanwhile.
+    lists.buildBox = { ...open, removedClients: [thumbprint] };
+    expect(await heard(second)).toEqual([{ ...notice, still: ["studio"] }]);
+    first.set(connected(takesProofs));
+    expect(await heard()).toBeUndefined();
+    lists.studio = { ...open, approvedClients: [thumbprint] };
+    expect(await heard(first)).toBeUndefined();
+    lists.studio = { ...open, removedClients: [thumbprint] };
+    expect(await heard(first)).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a computer that didn't say it heard of a removal is named after Remove, and told of once it lists the device (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const device = joinedAt("L", "A phone", undefined, 1);
+    const { thumbprint } = device;
+    const inside = { ...open, joinedClients: [device] };
+    const own: object = { ...inside, approvedHosts: [studio, buildBox] };
+    const lists: { studio: object; buildBox: object } = { studio: inside, buildBox: open };
+    const { local, first, second, heard, call, told } = await hearingOfJoined(own, lists);
+
+    // The app just started, and studio is off.
+    local.set(connected(takesProofs));
+    second.set(connected(takesProofs));
+    first.set(offline);
+    const notice = tells(device, "macbook");
+    expect(await heard()).toEqual([notice]);
+    expect(await call("removeJoined", thumbprint)).toEqual({ unheard: ["studio"] });
+    expect(call("devicesJoined")).toEqual([]);
+    expect(told()).toContain(thumbprint);
+
+    // Back on, it lets the device in until it hears of that, whichever way that got in there. The
+    // user can close what says so, until the app starts anew.
+    const still = { ...tells(device, "studio"), still: ["studio"] };
+    first.set(connected(takesProofs));
+    expect(await heard()).toEqual([still]);
+    lists.studio = { ...open, removedClients: [thumbprint] };
+    expect(await heard(first)).toEqual([]);
+    lists.studio = { ...open, approvedClients: [thumbprint] };
+    expect(await heard(first)).toEqual([{ ...still, name: "" }]);
+    call("closeJoined", [thumbprint]);
+    expect(call("devicesJoined")).toEqual([]);
+    lists.studio = inside;
+    expect(await heard(first)).toBeUndefined();
+
+    // Build-box is told, but has an older Parallax and refuses. It's named too, while on.
+    const other = joinedAt("O", "A tablet", undefined, 1);
+    Object.assign(own, { joinedClients: [other] });
+    lists.studio = open;
+    lists.buildBox = { account: "user_1", approvedClients: [other.thumbprint] };
+    const remove = fake.answers.get("access/remove") as (params: object, c: unknown) => unknown;
+    fake.answers.set("access/remove", (params: object, c: unknown) =>
+      c === second ? { error: { code: -32000, message: "The disk is full." } } : remove(params, c),
+    );
+    expect(await heard(local, first, second)).toEqual([tells(other, "macbook")]);
+    expect(await call("removeJoined", other.thumbprint)).toEqual({ unheard: ["build-box"] });
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a computer that doesn't say who it lets in isn't counted as having confirmed a removal (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const device = joinedAt("L", "A phone", undefined, 1);
+    const own: object = { ...open, joinedClients: [device] };
+    const { second, connect, call } = await hearingOfJoined(own, { studio: open, buildBox: open });
+    await connect();
+    const read = fake.answers.get("access/get") as (params: object, c: unknown) => unknown;
+    fake.answers.set("access/get", (params: { after?: number }, c: unknown) =>
+      c === second ? { error: { code: -32000, message: "It can't read them." } } : read(params, c),
+    );
+    expect(await call("removeJoined", device.thumbprint)).toEqual({ unheard: ["build-box"] });
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a removed computer is told of until each that let it in heard of that, or it's set up again (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const own: object = { ...open, approvedHosts: [studio] };
+    const lists: { studio: object; buildBox: object } = {
+      studio: open,
+      buildBox: open,
+    };
+    const { local, first, second, removed, heard, connect, call } = await hearingOfJoined(
+      own,
+      lists,
+    );
+    await connect();
+    const both = [laptop, phone].map((id) => ({ id: `account:${id}`, name: "", host: "macbook" }));
+    Object.assign(own, { joinedHosts: [laptop, phone] });
+    lists.studio = { ...open, joinedHosts: [laptop, phone] };
+    expect(await heard(local, first)).toEqual(both);
+    // Nothing shows that build-box is the user's. It has a device with the key of one of them.
+    const shared = { ...joinedAt("P", "A phone"), thumbprint: phone };
+    lists.buildBox = { ...open, joinedClients: [shared] };
+    expect(await heard(second)).toBeUndefined();
+    first.set(offline);
+    for (const { id } of both) expect(await call("removeJoined", id)).toEqual({ unheard: [] });
+    // That device is told of now, and Remove takes it.
+    const waits = both.map((each) => ({ ...each, still: ["studio"] }));
+    const device = { id: phone, name: "A phone", host: "build-box" };
+    expect(call("devicesJoined")).toEqual([...waits, device]);
+    expect(removed).toEqual([]);
+    expect(await call("removeJoined", phone)).toEqual({ unheard: ["studio"] });
+    expect(removed).toContainEqual([false, { thumbprint: phone }]);
+    expect(call("devicesJoined")).toEqual(waits);
+
+    // The user sets one of them up again, and removes studio itself.
+    Object.assign(own, { approvedHosts: [studio, laptop], hostRemovals: { [phone]: 1 } });
+    expect(await heard(local)).toEqual([waits[1]]);
+    expect(await call("removeDevice", `account:${studio}`)).toBeUndefined();
+    expect(call("devicesJoined")).toEqual([]);
+
+    // Nor is one told of that was set up again at build-box since, or build-box itself.
+    Object.assign(own, { hostRemovals: { [phone]: 1, [buildBox]: 1 } });
+    lists.buildBox = { ...open, approvedHosts: [phone, buildBox], hostRemovals: { [phone]: 2 } };
+    expect(await heard(local, second)).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a computer has at most 20 devices told of, however often its list changes, and none once the user removes it (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const own: object = { ...open, approvedHosts: [studio], joinedHosts: [buildBox] };
+    const lists: { studio: object; buildBox: object } = { studio: open, buildBox: open };
+    const { local, first, second, heard, connect, call } = await hearingOfJoined(own, lists);
+    await connect();
+    const named = (n: number) => ({
+      ...joinedAt("M", `device ${n}`),
+      thumbprint: String(n).padStart(43, "0"),
+    });
+    for (let round = 0; round < 10; round++) {
+      lists.buildBox = {
+        ...open,
+        joinedClients: Array.from({ length: 20 }, (_, n) => named(20 * round + n)),
+      };
+      await heard(second);
+    }
+    const told = () => (call("devicesJoined") as JoinedDevice[]).map(({ name }) => name);
+    expect(told()).toHaveLength(20);
+    // This computer names only what's in, so all of that is told of.
+    Object.assign(own, { joinedClients: Array.from({ length: 21 }, (_, n) => named(1000 + n)) });
+    await heard(local);
+    expect(told()).toHaveLength(41);
+    expect(told()[0]).toBe("device 1000");
+    call(
+      "closeJoined",
+      Array.from({ length: 21 }, (_, n) => named(1000 + n).thumbprint),
+    );
+
+    // One that another computer lists too stays.
+    lists.studio = { ...open, joinedClients: [named(3)] };
+    await heard(first);
+    expect(await call("removeDevice", `account:${buildBox}`)).toBeUndefined();
+    expect(told()).toEqual(["device 3"]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("while this computer's plxd is away, no computer's word makes news of a device it knows (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    const [ipad, mini] = [joinedAt("A", "Ryan's iPad"), joinedAt("B", "Ryan's mini")];
+    const stranger = joinedAt("F", "Ryan's iPhone", undefined, 1);
+    const own = {
+      ...open,
+      approvedClients: [mini.thumbprint],
+      approvedHosts: [studio],
+      joinedClients: [ipad],
+      joinedHosts: [buildBox],
+    };
+    const recent = [ipad, mini].map((each) => ({
+      ...each,
+      joinedAt: joinedAt("A", "", undefined, 1).joinedAt,
+    }));
+    const lists: { studio: object; buildBox: object } = {
+      studio: open,
+      buildBox: { ...open, joinedClients: [...recent, stranger] },
+    };
+    const { local, second, heard } = await hearingOfJoined(own, lists);
+    // At the app's start, before it said anything, and once it's gone again.
+    second.set(connected(takesProofs));
+    expect(await heard()).toBeUndefined();
+    local.set(connected(takesProofs));
+    expect(await heard()).toEqual([tells(stranger, "build-box")]);
+    local.set(offline);
+    lists.buildBox = { ...open, joinedClients: [stranger, ...recent, joinedAt("G", "new")] };
+    expect(await heard(second)).toEqual([
+      tells(stranger, "build-box"),
+      tells(joinedAt("G", "new"), "build-box"),
+    ]);
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("what joined by itself is copied nowhere, this computer's id included where this device only joined (0116)", async () => {
+  vi.useFakeTimers();
+  fake.answers.clear();
+  try {
+    let theirs: object = { ...open, joinedClients: [{ thumbprint: "this-device", name: "mac" }] };
+    const { local, first } = await usingBoth(() => theirs, {
+      ...open,
+      approvedClients: ["k1"],
+      approvedHosts: [studio],
+      joinedHosts: [laptop],
+      joinedClients: [{ thumbprint: phone, name: "phone" }],
+    });
+    dialBy({ "--device-key": { lines: ['{"thumbprint":"this-device"}'], code: 0 } });
+    fake.answers.set("relay/id", { result: { hostId: "self" } });
+    const merged: unknown[] = [];
+    fake.answers.set("access/merge", (params: unknown, c: unknown) => {
+      if (c === first) merged.push(params);
+      return { result: {} };
+    });
+    local.set(connected(takesProofs));
+    first.set(connected(takesProofs));
+    await vi.advanceTimersByTimeAsync(1);
+    const lists = { approvedClients: ["k1"], removedClients: [], requireApproval: false };
+    expect(merged.at(-1)).toEqual({ ...lists, approvedHosts: [studio] });
+
+    // Allowed there by a person, it speaks for this computer again.
+    theirs = { ...open, approvedClients: ["this-device"] };
+    first.set(offline);
+    first.set(connected(takesProofs));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(merged.at(-1)).toMatchObject({ approvedHosts: [studio, "self"].sort() });
+  } finally {
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }

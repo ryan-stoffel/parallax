@@ -8,11 +8,11 @@ use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
     AccessApproveParams, AccessForgetHostParams, AccessGetParams, AccessMergeParams,
     AccessRemoveParams, AccessRequestParams, AccessSetReadOnlyParams, AccessSetupCodeParams,
-    AccessSetupCodeResult, AccessState, RelayCheckParams, RelayCheckResult, RelayHostsParams,
-    RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams, RelayMoveResult,
-    RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams, RelayRemoveParams,
-    RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult, RemoteRevokeParams,
-    RemoteSessionsParams, RemoteSessionsResult,
+    AccessSetupCodeResult, AccessState, AccountProof, RelayCheckParams, RelayCheckResult,
+    RelayHostsParams, RelayHostsResult, RelayIdParams, RelayIdResult, RelayMoveParams,
+    RelayMoveResult, RelayPushKeyParams, RelayPushKeyResult, RelayRegisterParams,
+    RelayRemoveParams, RelaySignParams, RelaySignResult, RemotePairParams, RemotePairResult,
+    RemoteRevokeParams, RemoteSessionsParams, RemoteSessionsResult,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -90,17 +90,27 @@ pub(crate) async fn relay_move(
         .await
 }
 
-/// `relay/id`: this host's relay id and its routes, as its descriptor reports them.
+/// `relay/id`: this host's relay id and its routes, as its descriptor reports them, with what shows
+/// the id is its own when the client sent a challenge.
 pub(crate) async fn relay_id(
     context: &Context,
-    _: RelayIdParams,
+    params: RelayIdParams,
 ) -> Result<RelayIdResult, ErrorObject> {
+    let challenge = params.challenge.as_deref();
+    if challenge.is_some_and(|challenge| !(16..=128).contains(&challenge.len())) {
+        return Err(ErrorObject::invalid_params(
+            "a challenge has 16 to 128 characters",
+        ));
+    }
     let key = remote::host_key(&context.daemon)
         .await
         .map_err(|e| ErrorObject::internal_error(e.to_string()))?;
     Ok(RelayIdResult {
         host_id: key.host_id(),
         routes: remote::routes(&context.daemon).await,
+        signed: challenge
+            .zip(key.signer())
+            .map(|(challenge, key)| crate::remote::sign_challenge(&key, challenge)),
     })
 }
 
@@ -199,6 +209,21 @@ pub(crate) async fn access_forget_host(
     params: AccessForgetHostParams,
 ) -> Result<AccessState, ErrorObject> {
     access::forget_host(&context.daemon, &context.cancel, params.host_id).await?;
+    access_now(context).await
+}
+
+/// `access/prove`.
+pub(crate) async fn access_prove(
+    context: &Context,
+    params: AccountProof,
+) -> Result<AccessState, ErrorObject> {
+    access::prove(&context.daemon, &context.cancel, params).await?;
+    access_now(context).await
+}
+
+/// `access/signOut`.
+pub(crate) async fn access_sign_out(context: &Context) -> Result<AccessState, ErrorObject> {
+    access::sign_out(&context.daemon, &context.cancel).await?;
     access_now(context).await
 }
 

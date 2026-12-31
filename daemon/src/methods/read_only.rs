@@ -312,6 +312,8 @@ fn level(method: RequestName) -> Level {
         | M::AccessRemove
         | M::AccessForgetHost
         | M::AccessSetupCode
+        | M::AccessProve
+        | M::AccessSignOut
         | M::InboxSeen
         | M::GithubInstall
         | M::GithubSignInStart
@@ -450,6 +452,8 @@ mod tests {
             "remote/revoke",
             "remote/pair",
             "access/setupCode",
+            "access/prove",
+            "access/signOut",
             // Reads that start a program or reach past a thread.
             "agent/commands",
             "repo/gitStatus",

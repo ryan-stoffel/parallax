@@ -59,7 +59,7 @@ An orchestrator thread is for work bigger than one chat. It plans the work, star
 
 ## On your phone and in a browser
 
-- **iOS app.** Sign in to your Parallax account, and it lists your computers. Allow the phone once on a device you already use, and it reaches them all, at home or away. It can also pair with a computer on the same network, using the code from Pair a device. Open a thread to read it, approve a request, or send a reply. A message sent offline goes out when the phone reconnects. The app lives in [`apps/mobile`](apps/mobile). It isn't on the App Store.
+- **iOS app.** Sign in to your Parallax account, and it reaches all your computers, at home or away. It can also pair with a computer on the same network, using the code from Pair a device. Open a thread to read it, approve a request, or send a reply. A message sent offline goes out when the phone reconnects. The app lives in [`apps/mobile`](apps/mobile). It isn't on the App Store.
 - **Web app.** `plxd` serves the app over HTTPS on your network, and there's no hosted version. In Settings > Connections, turn on Pair computers on this network and Open in a browser, then choose Pair a device. Open the address Settings shows, and enter the code.
 
 <p align="center">

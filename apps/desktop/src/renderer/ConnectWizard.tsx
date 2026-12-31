@@ -16,7 +16,7 @@ import {
 } from "./AccountPrompts";
 import { statusLabel, useShownConnection } from "./ConnectionStatus";
 import { DeviceIcon } from "./DeviceIcon";
-import { useProfile } from "./profile";
+import { finishSignIn, useProfile } from "./profile";
 import { primaryButton, quietButton } from "./settings/parts";
 import { IconButton, Segmented } from "./ui";
 
@@ -239,9 +239,9 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
           <Step n={2} title={t("Sign in")}>
             {email ? t("Use the same account, {{email}}.", { email }) : t("Use the same account.")}
           </Step>
-          <Step n={3} title={t("Choose Show setup code")}>
+          <Step n={3} title={t("Publish this computer")}>
             {t(
-              "In Settings › Parallax Connect, publish this computer. Compare the codes on both screens or type the setup code here.",
+              "In Settings › Parallax Connect, turn on its switch. It then connects here by itself.",
             )}
           </Step>
         </ol>
@@ -258,10 +258,8 @@ function Setup({ channel }: { channel: "stable" | "nightly" }) {
           <Step n={2} title={t("Sign in")}>
             {t("In a browser there, or with a link it prints that opens on any device.")}
           </Step>
-          <Step n={3} title={t("Allow its code here")}>
-            {t(
-              "Parallax shows a code as soon as that computer is ready. Allow it if that computer shows the same.",
-            )}
+          <Step n={3} title={t("It connects here by itself")}>
+            {t("If Parallax asks for a code, use the one that computer shows.")}
           </Step>
         </ol>
       )}
@@ -383,6 +381,8 @@ export function ComputerRow({
     // `onConnected` is new each render; only the connection coming up counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [up]);
+  // Its buttons say what it waits for.
+  const unfinished = device.enabled && access?.step === "finishSignIn";
   const status = !device.enabled
     ? t("Off")
     : (accessLabel(device) ?? (state ? statusLabel(state) : t("Connecting…")));
@@ -396,7 +396,21 @@ export function ComputerRow({
           {t("Connected")}
         </span>
       ) : (
-        <span className="text-body text-muted-foreground">{status}</span>
+        !unfinished && <span className="text-body text-muted-foreground">{status}</span>
+      )}
+      {unfinished && (
+        <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+          <button
+            type="button"
+            className={quietButton}
+            onClick={() => void window.parallax.askAgain(device.id)}
+          >
+            {t("Use a code instead")}
+          </button>
+          <button type="button" className={quietButton} onClick={() => void finishSignIn()}>
+            {t("Finish signing in")}
+          </button>
+        </span>
       )}
       {device.enabled && access?.step === "needsCode" && (
         <button type="button" className={quietButton} onClick={onEnterCode}>
@@ -437,6 +451,8 @@ export function accessLabel({ access }: Pick<DeviceHost, "access">): string | un
       return access.why;
     case "offline":
       return t("Offline");
+    case "finishSignIn":
+      return t("Waiting for you to finish signing in");
     default:
       return undefined;
   }

@@ -43,11 +43,16 @@ fn clerk_key() -> KeyPair {
 
 /// Serves the test key as a Clerk instance's JWKS on loopback, and answers with its issuer.
 pub(crate) async fn clerk() -> String {
+    clerk_signing_as("k1").await
+}
+
+/// [`clerk`], which calls its signing key `kid`.
+pub(crate) async fn clerk_signing_as(kid: &str) -> String {
     let listener = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
     let issuer = format!("http://{}", listener.local_addr().unwrap());
     let public: PublicKeyComponents<Vec<u8>> = clerk_key().public().into();
     let jwks = json!({ "keys": [{
-        "kty": "RSA", "kid": "k1", "n": remote::base64url(&public.n), "e": remote::base64url(&public.e),
+        "kty": "RSA", "kid": kid, "n": remote::base64url(&public.n), "e": remote::base64url(&public.e),
     }] })
     .to_string();
     tokio::spawn(async move {
@@ -84,8 +89,13 @@ pub(crate) fn oauth_token(issuer: &str, user: &str, client_id: &str) -> String {
 }
 
 /// `claims` as a JWT the test Clerk instance signed.
-fn signed(claims: &serde_json::Value) -> String {
-    let header = json!({ "alg": "RS256", "kid": "k1" });
+pub(crate) fn signed(claims: &serde_json::Value) -> String {
+    signed_as("k1", claims)
+}
+
+/// `claims` as a JWT the test Clerk instance signed with the key it calls `kid`.
+pub(crate) fn signed_as(kid: &str, claims: &serde_json::Value) -> String {
+    let header = json!({ "alg": "RS256", "kid": kid });
     let input = format!(
         "{}.{}",
         remote::base64url(header.to_string().as_bytes()),
@@ -113,6 +123,7 @@ pub(crate) fn config(dir: &Path, issuer: &str, relay: &str, port: u16) -> plxd::
         issuer: issuer.to_owned(),
         client_ids: Vec::new(),
         hosted_client_ids: Vec::new(),
+        device_client_ids: vec!["devices".to_owned()],
         authorized_parties: Vec::new(),
     };
     config
@@ -149,7 +160,7 @@ pub(crate) async fn host_at(config: plxd::server::Config) -> (InProcess, Client,
 /// [`host_at`], with [`USER`] on the instance `issuer`, which absent is the development one, as an
 /// app from before PLX-1465 names none. A host that can't bind its port, which another listener
 /// took, starts again on a new one, up to three times (PLX-1643).
-async fn host_as(
+pub(crate) async fn host_as(
     mut config: plxd::server::Config,
     issuer: Option<String>,
 ) -> (InProcess, Client, String, String) {
@@ -166,7 +177,10 @@ async fn host_as(
             })
             .await
             .unwrap();
-        let id = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+        let id = client
+            .call::<RelayId>(RelayIdParams::default())
+            .await
+            .unwrap();
         assert_eq!(id.host_id, signed.host_id);
         set_remote(&mut client, true).await;
         // Only a port another socket holds starts again. Any other bind error is a real failure.
@@ -232,7 +246,7 @@ async fn compare(
 ) -> Result<(String, String, String), remote::Error> {
     let token = token(issuer, USER);
     let (route, signed_in) = remote::sign_in(routes, host_id, &token, name, true, dir).await?;
-    let SignIn::Pending { request, code } = signed_in else {
+    let SignIn::Pending { request, code, .. } = signed_in else {
         panic!("{signed_in:?}");
     };
     Ok((route, request, code))
@@ -462,7 +476,10 @@ async fn relay_id_reports_the_routes_the_descriptor_does() {
     let issuer = clerk().await;
     let dir = temp_dir();
     let (server, mut client, route, host_id) = host(dir.path(), &issuer).await;
-    let id = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+    let id = client
+        .call::<RelayId>(RelayIdParams::default())
+        .await
+        .unwrap();
     assert_eq!(id.host_id, host_id);
     assert_eq!(id.routes, std::slice::from_ref(&route));
     let port = route.rsplit_once(':').unwrap().1.parse().unwrap();
@@ -636,7 +653,7 @@ async fn a_signed_in_device_is_approved_once_and_a_removed_one_never_again() {
     let (_, signed_in) = sign_in(&issuer, &routes, &host_id, USER, "phone", phone.path())
         .await
         .unwrap();
-    let SignIn::Pending { request, code } = signed_in else {
+    let SignIn::Pending { request, code, .. } = signed_in else {
         panic!("a new device waits: {signed_in:?}");
     };
     let pending = access(&mut client).await.pending.expect("a request");
@@ -1272,7 +1289,7 @@ async fn a_removed_device_starts_over_with_a_new_key_that_gets_nothing_until_all
     let (_, signed_in) = sign_in(&issuer, &routes, &host_id, USER, "phone", phone.path())
         .await
         .unwrap();
-    let SignIn::Pending { request, code } = signed_in else {
+    let SignIn::Pending { request, code, .. } = signed_in else {
         panic!("a new key waits: {signed_in:?}");
     };
     let unapproved = remote::dial_account(&routes, false, &host_id, phone.path()).await;
@@ -1437,8 +1454,8 @@ async fn an_allow_copied_from_another_computer_ends_the_request_waiting_here() {
 }
 
 /// A relay on loopback that takes one plxd's control socket: frames sent on the first answer go to
-/// plxd, and the `removed` frames plxd sends come out of the second.
-async fn fake_control_relay() -> (
+/// plxd, and the removals plxd sends come out of the second.
+pub(crate) async fn fake_control_relay() -> (
     String,
     mpsc::Sender<String>,
     mpsc::Receiver<serde_json::Value>,
@@ -1460,7 +1477,10 @@ async fn fake_control_relay() -> (
                 read = socket.next() => {
                     let Some(Ok(Message::Text(text))) = read else { return };
                     let frame: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-                    if frame["t"] == "removed" {
+                    let statement = frame["statement"].as_str().unwrap_or_default();
+                    let now = remote::now_seconds() * 1000;
+                    let report = remote::open_report(statement, USER, now).is_ok();
+                    if frame["t"] == "removed" && !report {
                         removal.send(frame).await.unwrap();
                     }
                 }
@@ -1506,7 +1526,7 @@ async fn a_removal_from_the_relay_counts_only_when_an_approved_computer_signed_i
             approved_hosts: vec![approved.thumbprint(), in_both.thumbprint()],
             allowed_hosts: vec![restricted.thumbprint(), in_both.thumbprint()],
             read_only_clients: vec![tablet_key.clone()],
-            host_removals: BTreeMap::new(),
+            ..AccessMergeParams::default()
         })
         .await
         .unwrap();
@@ -1822,6 +1842,7 @@ async fn a_move_trusts_the_production_account_beside_the_development_one() {
             issuer: development.clone(),
             client_ids: Vec::new(),
             hosted_client_ids: Vec::new(),
+            device_client_ids: vec!["devices".to_owned()],
             authorized_parties: Vec::new(),
         });
         config
@@ -1919,6 +1940,7 @@ async fn a_removal_counts_when_signed_for_either_account_of_a_move() {
             issuer: development.clone(),
             client_ids: Vec::new(),
             hosted_client_ids: Vec::new(),
+            device_client_ids: vec!["devices".to_owned()],
             authorized_parties: Vec::new(),
         });
         config
@@ -1978,6 +2000,7 @@ async fn a_computer_on_production_refuses_to_go_back_to_development() {
         issuer: development.clone(),
         client_ids: Vec::new(),
         hosted_client_ids: Vec::new(),
+        device_client_ids: vec!["devices".to_owned()],
         authorized_parties: Vec::new(),
     });
     // The production app set it up.

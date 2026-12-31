@@ -585,7 +585,7 @@ function Main({ setup, accounts }: { setup: Setup; accounts?: AccountHosts }) {
 const DEVICE_NAME = PHONE;
 
 function Gate() {
-  const { user, accessToken } = useAccount();
+  const { user, accessToken, proof } = useAccount();
   const [setup, setSetup] = useState<Setup>();
   // The account's computers' sessions and approvals, read once signed in.
   const [accounts, setAccounts] = useState<AccountHosts | null>();
@@ -593,7 +593,7 @@ function Gate() {
   useEffect(() => {
     if (signedIn === undefined) return;
     if (!signedIn) return setAccounts(null);
-    void AccountHosts.load(accessToken, DEVICE_NAME).then(setAccounts, () => setAccounts(null));
+    void AccountHosts.load(accessToken, DEVICE_NAME, proof).then(setAccounts, () => setAccounts(null));
   }, [signedIn]);
   useEffect(() => void loadSetup().then(setSetup), []);
   if (user === undefined || !setup || (user && accounts === undefined)) return <Loading />;

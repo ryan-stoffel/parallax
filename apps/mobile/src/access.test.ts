@@ -124,6 +124,20 @@ test("a key read-only anywhere is read-only everywhere, and a host without the m
   });
 });
 
+test("which read-only keys are browsers' spreads, except to a computer from before 0116", () => {
+  const lists = { approvedClients: ["b1"], removedClients: [], approvedHosts: [], readOnlyClients: ["b1"] };
+  const knows = { ...lists, browserClients: ["b1"], requireApproval: false };
+  expect(asLists(knows)).toEqual(knows);
+  expect(asLists({ ...knows, browserClients: "b1" })).toBeUndefined();
+  expect(asLists({ ...knows, requireApproval: "no" })).toBeUndefined();
+  const union = merged([lists, knows], []);
+  expect(union.browserClients).toEqual(["b1"]);
+  expect(lacks({ ...lists, requireApproval: false }, union)).toBe(true);
+  expect(lacks(knows, union)).toBe(false);
+  // An older one never keeps it, so asking for a merge would never end.
+  expect(lacks(lists, union)).toBe(false);
+});
+
 test("a removed computer stays out of what the phone copies, until it's set up again (0115)", () => {
   const lists = (approvedHosts: string[], hostRemovals?: Record<string, number>) => ({
     approvedClients: [] as string[],
@@ -170,6 +184,11 @@ test("a removed computer stays out of what the phone copies, until it's set up a
   const knows = { id: "a", lists: lists(["a", "b"], { lost: 1, third: 1 }) };
   expect(unionFor(old, [knows, old, third(2)]).hostRemovals).toEqual({ lost: 1, third: 1 });
   expect(unionFor(old, [a, old, third(3)]).hostRemovals).toEqual({ lost: 1, third: 3 });
+  // One far past any the user could reach leaves room to set the computer up again.
+  for (const count of [0xffffffff, 0xfffffffe]) {
+    const high = { id: "a", lists: lists(["a", "b"], { lost: count }) };
+    expect(unionFor(old, [high, old]).hostRemovals).toEqual({ lost: count % 2 ? 99 : 100 });
+  }
   // Counts that aren't a map are no lists at all.
   expect(asLists({ ...a.lists, hostRemovals: 3 })).toBeUndefined();
 });

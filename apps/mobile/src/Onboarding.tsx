@@ -1,11 +1,12 @@
 // First run, after signing in to the Parallax account: the account's computers and where each
-// stands, as this phone asks to use them on its own, so one Allow on another device connects them
-// all (0091), or how to add one when there are none, then notifications. Nothing here needs a tap
-// to connect. Settings › Add computer shows how to add one too.
+// stands, as this phone's sign-in lets it in to each (0116), or without that asks on its own, so one
+// Allow on another device connects them all (0091), or how to add one when there are none, then
+// notifications. Nothing here needs a tap to connect. Settings › Add computer shows how to add one too.
 import { t } from "i18next";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
+import { finishStep, useAccount } from "./Account";
 import { listHosts, type AccountHosts, type Gate, type Listed } from "./accountHosts";
 import { allowThisPhone, enterSetupCode, formatCode, showWaiting } from "./accountPrompts";
 import type { Saved } from "./host";
@@ -88,7 +89,7 @@ export function AddInstructions({ device }: { device?: string }) {
         </View>
       ))}
       <T muted style={{ fontSize: 14, lineHeight: 20 }}>
-        {t("It signs in to your Parallax account, then shows a 6-digit code. Parallax here shows the same one to allow.")}
+        {t("It signs in to your Parallax account and then shows up here. If Parallax asks about a code, allow it only if that computer shows the same one.")}
       </T>
     </View>
   );
@@ -100,11 +101,13 @@ function ComputerRow({
   gate,
   stopped = false,
   usesAny = false,
+  proven = false,
 }: {
   listed: Listed;
   gate?: Gate;
   stopped?: boolean;
   usesAny?: boolean;
+  proven?: boolean;
 }) {
   const c = useColors();
   const status = computerStatus({
@@ -112,6 +115,7 @@ function ComputerRow({
     online: listed.online,
     stopped,
     usesAny,
+    proven,
     ...(gate?.kind === "waiting" && { code: formatCode(gate.code) }),
   });
   return (
@@ -145,6 +149,9 @@ export function Onboarding({
   onDone: (setup: Setup) => void;
 }) {
   const c = useColors();
+  const { finishSignIn } = useAccount();
+  const [finishing, setFinishing] = useState(false);
+  const [failed, setFailed] = useState<string>();
   const [step, setStep] = useState<"computers" | "pair" | "notify">("computers");
   const [listed, setListed] = useState<Listed[]>();
   const [paired, setPaired] = useState<Machine[]>([]);
@@ -162,17 +169,22 @@ export function Onboarding({
     const hosts = accounts ? toAsk(found, accounts.usesAny) : [];
     if (!accounts || !hosts.length || asking.current || accounts.askingStopped) return;
     asking.current = true;
+    let showed = false;
     const asked = await allowThisPhone(accounts, hosts, (hostId, code, allow) => {
+      showed = true;
       setGates((g) => ({ ...g, [hostId]: { kind: "waiting", code } }));
       if (shownCode.current === code) return;
       shownCode.current = code;
-      showWaiting(hosts.find((h) => h.hostId === hostId)?.name ?? t("your computers"), code, allow);
+      showWaiting(hosts.find((h) => h.hostId === hostId)?.name ?? t("your computers"), code, allow, accounts.silent);
     });
+    // It let this phone in by itself, which covers no other computer: each judges the proof (0116).
+    const joined = asked === "allowed" && !showed && !typed.current;
+    if (joined) await showEach(found);
     asking.current = false;
     setStopped(accounts.askingStopped);
     setUnanswered(asked === "unreachable");
     // The rest connect once this phone reaches its computers, which vouch for them.
-    if (asked === "allowed" && !typed.current) {
+    if (asked === "allowed" && !joined && !typed.current) {
       allowed.current = true;
       setGates({});
     } else if (accounts.askingStopped || accounts.usesAny)
@@ -184,6 +196,12 @@ export function Onboarding({
             .map((id) => [id, { kind: "setup" as const }]),
         ),
       );
+  };
+
+  /** Shows this phone's proof to each of `found` it doesn't use yet. */
+  const showEach = async (found: Listed[]) => {
+    const left = found.filter((l) => l.online && !accounts?.trusts(l.hostId));
+    await accounts?.showProof(left.map(({ hostId }) => ({ hostId, choices: { routes: [] } })));
   };
 
   const look = async () => {
@@ -220,6 +238,17 @@ export function Onboarding({
     setUnanswered(false);
     void look();
   };
+
+  /** Finishes the sign-in (0116), after which the computers let this phone in with no code. */
+  const finish = finishSignIn && accounts && !accounts.proof && !accounts.startedOver && (async () => {
+    setFinishing(true);
+    setFailed(await finishSignIn());
+    if (accounts.proof) {
+      await showEach(listed ?? []);
+      await askAgain();
+    }
+    setFinishing(false);
+  });
 
   /**
    * A computer no other device uses yet takes the code its `plx connect` shows. That covers only
@@ -261,7 +290,11 @@ export function Onboarding({
       <Step
         index={0}
         title={t("Your computers")}
-        subtitle={t("The computers on your Parallax account. Allow this {{device}} once on one of them, and they all connect.", { device: PHONE })}
+        subtitle={
+          accounts?.proof
+            ? t("The computers on your Parallax account. This {{device}} connects to them by itself.", { device: PHONE })
+            : t("The computers on your Parallax account. Allow this {{device}} once on one of them, and they all connect.", { device: PHONE })
+        }
       >
         {!listed ? (
           <ActivityIndicator color={c.accent} style={{ marginVertical: 24 }} />
@@ -274,6 +307,7 @@ export function Onboarding({
                 gate={gates[l.hostId]}
                 stopped={!!stopped || !accounts}
                 usesAny={!!accounts?.usesAny}
+                proven={!!accounts?.proof}
               />
             ))}
             {paired.map((m) => (
@@ -307,6 +341,14 @@ export function Onboarding({
             )}
           </View>
         )}
+        {finish && (
+          <View style={{ gap: 8 }}>
+            <Button label={t("Finish signing in")} disabled={finishing} onPress={() => void finish()} />
+            <T muted={!failed} style={{ fontSize: 13, lineHeight: 18, ...(failed && { color: c.danger }) }}>
+              {failed ?? finishStep()}
+            </T>
+          </View>
+        )}
         {stopped && <Button label={t("Ask again")} onPress={() => void askAgain()} />}
         <Button label={t("Continue")} primary onPress={() => setStep("notify")} />
         {listed?.length === 0 && <Button label={t("Look again")} onPress={() => void look()} />}
@@ -321,7 +363,7 @@ export function Onboarding({
       </Step>
     );
 
-  const finish = () =>
+  const done = () =>
     onDone({ machines: [...withListed([], listed ?? []), ...paired], onboarded: true });
   return (
     <Step
@@ -341,9 +383,9 @@ export function Onboarding({
       <Button
         label={t("Turn on notifications")}
         primary
-        onPress={() => void askForNotifications().finally(finish)}
+        onPress={() => void askForNotifications().finally(done)}
       />
-      <Button label={t("Not now")} onPress={finish} />
+      <Button label={t("Not now")} onPress={done} />
     </Step>
   );
 }

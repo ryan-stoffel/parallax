@@ -157,6 +157,9 @@ pub struct Config {
     /// The Clerk instance accounts are moving from, whose tokens it takes too (PLX-1465). From
     /// `PLXD_CLERK_LEGACY_*` when set, else the development instance.
     pub clerk_legacy: Option<crate::clerk::Config>,
+    /// How long the relay connection must be up before a device or computer on the account joins by
+    /// itself (0116), so others that come online with this one are asked too. 5 s by default.
+    pub join_settle: Duration,
     /// Whether `orchestrator/update` takes `computer` and plxd advertises `orchestratorComputer`
     /// (0057). Off until an orchestrator's child can start, be followed, and land on another
     /// computer; tests turn it on.
@@ -214,6 +217,7 @@ impl Config {
             relay_url: crate::relay::url(),
             clerk: crate::clerk::Config::from_env(),
             clerk_legacy: crate::clerk::Config::legacy_from_env(),
+            join_settle: Duration::from_secs(5),
             orchestrator_computer: false,
             max_bundle_bytes: crate::methods::bundle::MAX_BYTES,
             you_sync_interval: Duration::from_secs(60),
@@ -541,6 +545,7 @@ impl Server {
                 config.remote_address,
                 config.remote_web_dir.clone(),
                 config.remote_code_lifetime,
+                config.join_settle,
             ),
             relay: crate::relay::Relay::new(config.relay_url.clone()),
             guests: remote::guest::Guests::new(config.guest_link_lifetime),
@@ -1002,7 +1007,13 @@ impl Daemon {
             ),
             terminals: crate::terminals::Terminals::default(),
             setup_holds: crate::setup_scripts::Holds::default(),
-            remote: remote::Remote::new(crate::remote::PORT, None, None, remote::CODE_LIFETIME),
+            remote: remote::Remote::new(
+                crate::remote::PORT,
+                None,
+                None,
+                remote::CODE_LIFETIME,
+                Duration::ZERO,
+            ),
             relay: crate::relay::Relay::new(crate::relay::DEFAULT_URL.to_owned()),
             guests: remote::guest::Guests::new(remote::guest::LIFETIME),
             relay_peers: crate::peer::RelayPeers::default(),

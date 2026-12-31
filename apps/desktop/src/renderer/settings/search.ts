@@ -854,6 +854,13 @@ export const settingsIndex: SettingEntry[] = [
   },
   {
     section: "sharing",
+    title: msg("Require approval for new devices"),
+    description: msg("Whether a new device on your account waits for you"),
+    keywords: msg("allow approve join account trust"),
+    anchor: "require-approval",
+  },
+  {
+    section: "sharing",
     title: msg("Same network"),
     description: msg("Network access"),
     keywords: msg("lan local network wifi"),

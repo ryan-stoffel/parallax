@@ -12,7 +12,7 @@ You need a Parallax account. See [Your account](/docs/security/accounts).
 
 ## Publish this computer
 
-Signing in to the app puts this computer on your account and connects it to the relay, for phone notifications and webhooks. Your devices can't open its threads that way. Publishing is what lets approved devices in: it turns on [network access](/docs/computers/this-computer#network-access) too.
+Signing in to the app puts this computer on your account and connects it to the relay, for phone notifications and webhooks. Your devices can't open its threads that way. Publishing is what lets your devices in: it turns on [network access](/docs/computers/this-computer#network-access) too.
 
 1. Open **Settings > Parallax Connect**. The page appears once you're signed in.
 2. Turn on the switch beside this computer. A setup window opens. It also opens by itself after you sign in.
@@ -36,31 +36,35 @@ Do this on the computer you're using. Both computers sign in to the same account
 
 ### With the app
 
-1. On the other computer, install Parallax, sign in, and publish it as above.
-2. On this one, open **Settings > Computers**, choose **Add computer**, then **Parallax Connect**.
-3. When the other computer is ready, both screens show the same 6-digit code. If all six digits match, choose **Allow**.
+1. On the other computer, install Parallax and sign in. Your browser asks you to allow Parallax twice: once to sign in, and once so your computers trust that one.
+2. Publish it as above.
 
-You can close the window while you wait. The question comes up anywhere in the app once the computer answers.
+The two then connect by themselves, both ways, with nothing to allow. The new computer appears in **Settings > Computers** on this one.
 
 ### Compare a code, or type one
 
-There are two ways to finish, and they don't give the same trust.
+You need a code only when:
 
-| Way | What you do | What works afterwards |
+- One of the two computers has [Require approval for new devices](/docs/computers/devices#require-approval-for-new-devices) on.
+- One of them shows **Finish signing in**.
+- Any computer on your account is online with an older version of Parallax. The app names it, so update Parallax there.
+- It's a server you signed in over SSH, with a link. Your devices can use it without a code, but agents on your other computers can't work with it yet.
+
+| Way | What you do | When |
 | --- | --- | --- |
-| **Allow** | Compare the code on both screens | Everything in the app, except the two things below |
-| **Setup code** | Type the code the new computer shows | Everything |
+| **Allow** | Compare the code on both screens. If all six digits match, choose **Allow** | Both computers finished signing in |
+| **Setup code** | Type the code the other computer shows | Always works. A server signed in with a link needs it for the two things below |
 
-A computer added with **Allow** alone can't work with your agents on other computers, and doesn't use [direct connections](/docs/computers/routes#direct-connections-over-the-internet). Its card says "Added with Allow, so agents can't work with it yet". Typing the code is stronger proof, because only someone looking at the new computer could know it. To change over, remove the computer, set it up again, and type its [setup code](#the-setup-code).
+A server that you let in with no code, or with **Allow** alone, can't work with your agents on other computers, and doesn't use [direct connections](/docs/computers/routes#direct-connections-over-the-internet). Nothing yet shows your other computers that the server is yours. Typing the code does, because only someone looking at the server could know it. In **Settings > Computers**, choose **Enter code** under **Agents can work on** for that server. If the desktop app also has it as an SSH host, the app takes care of this by itself. It doesn't ask first, even with **Require approval for new devices** on, so add only servers you trust as SSH hosts.
 
 ### In a terminal
 
 Use this for a server, or any computer where you don't want the app. It installs `plxd` alone, sets it up to start by itself, and puts the computer on your account.
 
 1. Open **Settings > Computers**, choose **Add computer**, then **Parallax Connect**, then **In a terminal**.
-2. Pick the other computer's system and copy the command. It names the device you copied it from, so allowing the code there is enough.
-3. Run it on the other computer and follow the sign-in. Over SSH, or with no display, it prints a link and a short code you can open on any device.
-4. When both computers show the same six digits, choose **Allow** on this one.
+2. Pick the other computer's system and copy the command. If a code is needed, the command names the device you copied it from, so allowing the code there is enough.
+3. Run it on the other computer and follow the sign-in. With a browser there, you allow Parallax twice. Over SSH, or with no display, it prints a link and a short code you can open on any device.
+4. The computer connects by itself. If both show six digits, compare them and choose **Allow** on this one.
 
 Without the app's command, run one of these instead:
 
@@ -76,7 +80,7 @@ These run `plx connect` and pass the option on. The command from **Add computer*
 
 If the computer has no Node.js 20 or newer, they first download Node.js into `~/.parallax-plxd/node` and check it against the SHA-256 that nodejs.org lists.
 
-The command does this, in order: finds a release, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then shows a setup code and waits for your device.
+The command does this, in order: finds a release, signs you in, installs `plxd` and its login service, registers the computer, turns on Parallax Connect, waits up to 60 seconds for it to come online, and then has your account vouch for the computer if there's a browser on it. If it still needs a code, it shows a setup code and waits for your device.
 
 > [!WARNING]
 > Installing `plxd` replaces the one that's running, which stops any agent working on that computer.
@@ -115,7 +119,7 @@ Get-NetFirewallRule -DisplayName "Parallax*plxd" | Remove-NetFirewallRule
 
 ## The setup code
 
-A new computer has a 6-digit setup code. Typing it proves you're looking at that computer's screen, which is the other way to let a device in when you can't compare codes.
+A computer can show a 6-digit setup code. Typing it proves you're looking at that computer's screen. It's for a server you signed in over SSH, and for when a computer [asks for approval](#compare-a-code-or-type-one) and you can't compare codes.
 
 - To show it, choose **Show setup code** in **Settings > Parallax Connect** on that computer. In a terminal there, run `npx plx-cli connect approve`.
 - To type it, choose **Type a code instead** when the code question comes up, or **Enter code** on the computer's card.
@@ -150,10 +154,10 @@ This doesn't turn off **Network access**. Devices you approved can still connect
 
 Removing takes a computer off your account.
 
-- From another computer: open **Settings > Computers**, open the computer's menu, and choose **Remove…**. You can't remove the computer you're on this way.
+- From another computer: open **Settings > Computers**, open the computer's menu, and choose **Remove…**. You can't remove the computer you're on this way. From then on, your computers [ask you](/docs/computers/devices#require-approval-for-new-devices) before letting in a new device.
 - On the computer itself: run `npx plx-cli connect remove` and sign in again when it asks.
 
-The computer stops being reachable through the relay, and your other devices drop it the next time they read your account's list. Nothing on it is deleted: its threads, files and `plxd` stay. Adding it back takes its code again, like a new computer.
+The computer stops being reachable through the relay, and your other devices drop it the next time they read your account's list. Nothing on it is deleted: its threads, files and `plxd` stay. Adding it back takes a code.
 
 > [!NOTE]
 > Removing a computer leaves **Network access** on there, and its login service. Devices you approved can still connect to it on the same network. To stop that, turn off **Network access** on that computer as well.
@@ -166,6 +170,7 @@ To delete your whole account, see [Delete your account](/docs/help/delete-accoun
 
 | Notice | What to do |
 | --- | --- |
+| Finish signing in | Choose it and allow Parallax once more in your browser, so your computers trust this one without a code. What it reached before keeps working |
 | This computer was removed | Another of your computers removed this one's key. Choose **Start over with a new key**, then allow it again on another device |
 | This computer is read-only | One of your computers made this one read-only. **Start over with a new key** is the way back to full access |
 | A computer is near its daily limit | It has used 80% of its relay traffic for the day. See [Limits](/docs/computers/limits#traffic) |

@@ -856,7 +856,7 @@ impl Computer {
         registered.await.unwrap();
         relay_status(&mut client, |s| s.connected).await;
         let id = client
-            .call::<RelayId>(RelayIdParams {})
+            .call::<RelayId>(RelayIdParams::default())
             .await
             .unwrap()
             .host_id;
@@ -1379,7 +1379,10 @@ async fn you_memory_sync_asks_for_no_list_with_no_other_computer_approved() {
     let every = Duration::from_millis(200);
     let server = InProcess::start(Computer::config(dir.path(), free_port(), &url, every));
     let mut client = Client::ready(&server.socket).await;
-    let own = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+    let own = client
+        .call::<RelayId>(RelayIdParams::default())
+        .await
+        .unwrap();
     approve(&mut client, &own.host_id).await;
     set_relay(&mut client, true).await;
 

@@ -14,7 +14,7 @@ import Svg, { Line, Path } from "react-native-svg";
 import { msg } from "../../desktop/src/i18n";
 import type { ConnectionState } from "../../desktop/src/preload/bridge";
 import type { UsageLimitWindow } from "../../desktop/src/protocol/generated/protocol";
-import { dayKey } from "../../desktop/src/renderer/profile";
+import { dayKey } from "../../desktop/src/renderer/activity";
 import {
   attribute,
   buckets,

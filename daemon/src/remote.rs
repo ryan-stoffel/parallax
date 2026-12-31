@@ -42,6 +42,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use data_encoding::BASE64URL_NOPAD;
 use futures_util::{Sink, SinkExt as _, Stream, StreamExt as _};
 use parallax_pin::thumbprint;
+use parallax_protocol::{AccountProof, SignedChallenge};
 // The pin check, shared with the browser's TLS (0108).
 pub use parallax_pin::{Pin, fingerprint, key_id};
 use ring::rand::SystemRandom;
@@ -257,6 +258,19 @@ pub fn approval_code(
         .concat(),
     );
     digits(&hash)
+}
+
+/// The `nonce` of a browser sign-in that names a device's key, a computer's, or both, each by its
+/// thumbprint (0116). Clerk signs it into the ID token, which so names those keys and no others.
+/// The desktop app, the mobile app, and the `plx` package make the same hash.
+#[must_use]
+pub fn proof_nonce(device: Option<&str>, computer: Option<&str>) -> String {
+    let named = format!(
+        "parallax-account-keys\ndevice:{}\ncomputer:{}",
+        device.unwrap_or_default(),
+        computer.unwrap_or_default()
+    );
+    base64url(&sha256(named.as_bytes()))
 }
 
 /// Whether `text` looks like a host's relay id: a JWK thumbprint, 43 characters of base64url.
@@ -680,6 +694,231 @@ pub fn open_removal(statement: &str, account: &str) -> Result<(String, Vec<Strin
         &removal_message(account, &statement.removed),
     )?;
     Ok((signer, statement.removed))
+}
+
+/// What a computer tells the account's others about itself (0116): everything it removed or made
+/// read-only, what shows it's on the account, and its question to them or its answer to theirs. All
+/// of it is signed, as one string ([`signed_report`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Report {
+    /// When it was signed, in milliseconds since the epoch. The same in each of its parts.
+    pub at: i64,
+    /// Which part of it this is, from 1.
+    pub part: u32,
+    /// How many parts it has.
+    pub of: u32,
+    /// What shows the signer is on the account, if it has that. In the first part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof: Option<AccountProof>,
+    /// The signer wants to hear the others' reports. In the first part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
+    /// The asks this answers, by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
+    /// Whether the signer requires approval for new devices, and so should whoever hears of these.
+    pub approval: bool,
+    /// The keys it removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+    /// The keys that are read-only there, though it doesn't know whether they're browsers'.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read_only: Vec<String>,
+    /// The keys the user made read-only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub made_read_only: Vec<String>,
+    /// The browsers' keys that are (0108).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub browsers: Vec<String>,
+    /// The computers it removed, each with its count of removals and returns (0115).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hosts: BTreeMap<String, u32>,
+}
+
+/// A computer's question to the others: what did you remove?
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    /// A random id, new for each connection to the relay, so no older answer passes for one to it.
+    pub id: String,
+    /// The computers it asks, by relay id, or all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Vec<String>>,
+}
+
+/// How far a report's time may be from this computer's: two clocks, each as far off as a sign-in
+/// allows. One further off says nothing.
+pub const REPORT_AGE: Duration = Duration::from_mins(10);
+
+/// How many entries one part of a report has, and its first, which has the proof too. Both keep it
+/// under [`MAX_REMOVAL_BYTES`].
+const PART_ENTRIES: usize = 75;
+const FIRST_ENTRIES: usize = 30;
+
+/// How many parts plxd reads of a report, and how many asks one answers.
+const MAX_PARTS: u32 = 64;
+const MAX_IDS: usize = 64;
+
+impl Report {
+    /// This report as the parts that are signed and sent.
+    #[must_use]
+    pub fn into_parts(mut self) -> Vec<Self> {
+        let removed = std::mem::take(&mut self.removed);
+        let read_only = std::mem::take(&mut self.read_only);
+        let made_read_only = std::mem::take(&mut self.made_read_only);
+        let browsers = std::mem::take(&mut self.browsers);
+        let hosts = std::mem::take(&mut self.hosts);
+        let next = Self {
+            proof: None,
+            ask: None,
+            ..self.clone()
+        };
+        let mut parts = vec![self];
+        let mut room = FIRST_ENTRIES;
+        let mut add = |put: &mut dyn FnMut(&mut Self)| {
+            if room == 0 {
+                parts.push(next.clone());
+                room = PART_ENTRIES;
+            }
+            room -= 1;
+            if let Some(part) = parts.last_mut() {
+                put(part);
+            }
+        };
+        for key in removed {
+            add(&mut |part| part.removed.push(key.clone()));
+        }
+        for key in read_only {
+            add(&mut |part| part.read_only.push(key.clone()));
+        }
+        for key in made_read_only {
+            add(&mut |part| part.made_read_only.push(key.clone()));
+        }
+        for key in browsers {
+            add(&mut |part| part.browsers.push(key.clone()));
+        }
+        for (id, removals) in hosts {
+            add(&mut |part| {
+                part.hosts.insert(id.clone(), removals);
+            });
+        }
+        let of = u32::try_from(parts.len()).unwrap_or(u32::MAX);
+        for (part, number) in parts.iter_mut().zip(1..) {
+            (part.part, part.of) = (number, of);
+        }
+        parts
+    }
+
+    /// Whether everything in it is what it says, as far as this computer can tell.
+    fn is_well_formed(&self) -> bool {
+        let keys = [
+            &self.removed,
+            &self.read_only,
+            &self.made_read_only,
+            &self.browsers,
+        ];
+        let to = self.ask.iter().flat_map(|ask| ask.to.iter().flatten());
+        let mut ids = self.ask.iter().map(|ask| &ask.id).chain(&self.answers);
+        keys.into_iter()
+            .flatten()
+            .chain(to)
+            .all(|id| is_host_id(id))
+            && self
+                .hosts
+                .iter()
+                .all(|(id, removals)| is_host_id(id) && is_removed(*removals))
+            && self.answers.len() <= MAX_IDS
+            && ids.all(|id| (16..=64).contains(&id.len()))
+            && (1..=self.of).contains(&self.part)
+            && self.of <= MAX_PARTS
+    }
+}
+
+/// A [`Report`] with its signature. The signed text goes as it is, so one with parts a newer plxd
+/// added still checks out. A plxd from before it finds no `removed` in it and ignores it.
+#[derive(Serialize, Deserialize)]
+struct ReportStatement {
+    x: String,
+    y: String,
+    report: String,
+    signature: String,
+}
+
+/// What a host signs to make `report` its own on `account`, under a tag of its own.
+fn report_message(account: &str, report: &str) -> String {
+    format!("parallax-access-report\n{account}\n{report}")
+}
+
+/// One part of a report of `key`'s holder to the other computers of `account`. A proof that would
+/// make it too long for the relay is left out.
+#[must_use]
+pub fn signed_report(key: &DpopKey, account: &str, report: &Report) -> String {
+    let (x, y) = key.coordinates();
+    let sign = |report: &Report| {
+        let report = serde_json::to_string(report).unwrap_or_default();
+        let signature = base64url(&key.sign(report_message(account, &report).as_bytes()));
+        let (x, y) = (x.clone(), y.clone());
+        serde_json::to_string(&ReportStatement {
+            x,
+            y,
+            report,
+            signature,
+        })
+        .unwrap_or_default()
+    };
+    let signed = sign(report);
+    if signed.len() <= MAX_REMOVAL_BYTES {
+        return signed;
+    }
+    sign(&Report {
+        proof: None,
+        ..report.clone()
+    })
+}
+
+/// The host id that signed `statement` for `account`, and its report, if it was signed within
+/// [`REPORT_AGE`] of `now`, in milliseconds since the epoch.
+///
+/// # Errors
+///
+/// Why it doesn't check out, for the log.
+pub fn open_report(
+    statement: &str,
+    account: &str,
+    now: i64,
+) -> Result<(String, Report), &'static str> {
+    if statement.len() > MAX_REMOVAL_BYTES {
+        return Err("too long");
+    }
+    let statement: ReportStatement = serde_json::from_str(statement).map_err(|_| "not a report")?;
+    let signer = signer_of(
+        &statement.x,
+        &statement.y,
+        &statement.signature,
+        &report_message(account, &statement.report),
+    )?;
+    let report: Report = serde_json::from_str(&statement.report).map_err(|_| "not a report")?;
+    if u128::from(report.at.abs_diff(now)) > REPORT_AGE.as_millis() {
+        return Err("an old report, or one from a computer whose clock is off");
+    }
+    if !report.is_well_formed() {
+        return Err("a report with something else in it");
+    }
+    Ok((signer, report))
+}
+
+/// What a host signs to show a client that it holds the key its relay id names, under a tag of its
+/// own: the client's `challenge`.
+fn relay_id_message(challenge: &str) -> String {
+    format!("parallax-relay-id\n{challenge}")
+}
+
+/// `key`'s signature of a client's `challenge`.
+#[must_use]
+pub fn sign_challenge(key: &DpopKey, challenge: &str) -> SignedChallenge {
+    let (x, y) = key.coordinates();
+    let signature = base64url(&key.sign(relay_id_message(challenge).as_bytes()));
+    SignedChallenge { x, y, signature }
 }
 
 /// The host id of the key `x`, `y`, if `signature` is its signature of `message`.
@@ -1727,6 +1966,10 @@ pub enum SignIn {
         request: String,
         /// Its 6 digits.
         code: String,
+        /// The names of the computers that were online but didn't answer the host, which is why this
+        /// device didn't join by itself (0116). The host's own word.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unanswered: Vec<String>,
     },
     /// The user clicked Allow, and the host waits for its own screen to confirm too.
     Confirm,
@@ -1857,6 +2100,36 @@ pub async fn sign_in(
     compare: bool,
     data_dir: &Path,
 ) -> Result<(String, SignIn), Error> {
+    sign_in_with(routes, host_id, token, name, compare, None, data_dir).await
+}
+
+/// [`sign_in`] showing the `proof` that names this device's key (0116). A host that takes it gives a
+/// session at once. One that requires approval, or is older, starts a request as for any other new
+/// device, whose code the user compares.
+///
+/// # Errors
+///
+/// As [`sign_in`].
+pub async fn join(
+    routes: &[String],
+    host_id: &str,
+    token: &str,
+    name: &str,
+    proof: &AccountProof,
+    data_dir: &Path,
+) -> Result<(String, SignIn), Error> {
+    sign_in_with(routes, host_id, token, name, false, Some(proof), data_dir).await
+}
+
+async fn sign_in_with(
+    routes: &[String],
+    host_id: &str,
+    token: &str,
+    name: &str,
+    compare: bool,
+    account: Option<&AccountProof>,
+    data_dir: &Path,
+) -> Result<(String, SignIn), Error> {
     if !is_host_id(host_id) {
         return Err(Error::Protocol(format!("{host_id} isn't a relay id")));
     }
@@ -1871,8 +2144,12 @@ pub async fn sign_in(
                 continue;
             }
         };
-        let attempt = sign_in_at(tls, route, host_id, token, name, compare, data_dir, &key);
-        match tokio::time::timeout(REQUEST_TIMEOUT, attempt).await {
+        let attempt = sign_in_at(
+            tls, route, host_id, token, name, compare, account, data_dir, &key,
+        );
+        // A host that just came online holds a new device's sign-in for a moment (0116).
+        let limit = if account.is_some() { 2 } else { 1 } * REQUEST_TIMEOUT;
+        match tokio::time::timeout(limit, attempt).await {
             Ok(Ok(signed_in)) => return Ok((route.clone(), signed_in)),
             Ok(Err(error @ (Error::Refused | Error::Removed | Error::WrongHost))) => {
                 return Err(error);
@@ -1895,17 +2172,21 @@ async fn sign_in_at(
     token: &str,
     name: &str,
     compare: bool,
+    account: Option<&AccountProof>,
     data_dir: &Path,
     key: &DpopKey,
 ) -> Result<SignIn, Error> {
     let pin = Pin::HostId(host_id.to_owned());
     let path = "/api/auth/account";
     let proof = key.proof("POST", &url(route, path), Some(token));
-    let body = json!({ "token": token, "clientLabel": name });
+    let mut body = json!({ "token": token, "clientLabel": name });
+    if let Some(account) = account {
+        body["proof"] = json!(account);
+    }
     let headers = [("DPoP", proof.as_str())];
     let (status, answer) =
         send(tls, route, Some(&pin), "POST", path, &headers, Some(&body)).await?;
-    let answer: serde_json::Value = match status {
+    let sign_in: serde_json::Value = match status {
         200 if compare => return Err(Error::Refused),
         200 => return approved(route, host_id, key, data_dir, &json(&answer)?),
         202 => json(&answer)?,
@@ -1918,7 +2199,7 @@ async fn sign_in_at(
         _ => return Err(Error::Protocol(format!("{path} answered {status}"))),
     };
     let (Some(request_id), Some(commitment)) =
-        (answer["request"].as_str(), answer["commitment"].as_str())
+        (sign_in["request"].as_str(), sign_in["commitment"].as_str())
     else {
         return Err(Error::Protocol(format!(
             "{path} answered without a request"
@@ -1938,9 +2219,14 @@ async fn sign_in_at(
     if approval_commitment(&host_value) != commitment {
         return Err(Error::WrongHost);
     }
+    let silent = sign_in["unanswered"].as_array().into_iter().flatten();
     Ok(SignIn::Pending {
         request: request_id.to_owned(),
         code: approval_code(&host_value, &value, host_id, &key.thumbprint()),
+        unanswered: silent
+            .filter_map(|name| Some(name.as_str()?.chars().take(100).collect()))
+            .take(10)
+            .collect(),
     })
 }
 
@@ -2946,6 +3232,64 @@ where
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_challenge_is_signed_with_the_key_the_relay_id_names() {
+        let key = DpopKey::generate();
+        let signed = sign_challenge(&key, "a challenge");
+        let opened = |challenge: &str| {
+            let message = relay_id_message(challenge);
+            signer_of(&signed.x, &signed.y, &signed.signature, &message)
+        };
+        assert_eq!(opened("a challenge"), Ok(key.thumbprint()));
+        assert!(opened("another").is_err());
+    }
+
+    #[test]
+    fn a_long_report_goes_in_parts_the_relay_takes_and_loses_nothing() {
+        let id = |n: u32| thumbprint(&n.to_string(), "y");
+        let (keys, hosts) = (0..200, 200..400);
+        let all = Report {
+            at: 1_000,
+            proof: Some(AccountProof {
+                id_token: "t".repeat(1_600),
+                device: Some(id(1)),
+                computer: Some(id(2)),
+            }),
+            ask: Some(Ask {
+                id: id(3),
+                to: Some((0..9).map(id).collect()),
+            }),
+            answers: (0..64).map(id).collect(),
+            approval: true,
+            removed: keys.clone().map(id).collect(),
+            read_only: keys.clone().map(id).collect(),
+            browsers: keys.map(id).collect(),
+            hosts: hosts.map(|n| (id(n), 1)).collect(),
+            ..Report::default()
+        };
+        let key = DpopKey::generate();
+        let parts = all.clone().into_parts();
+        let of = u32::try_from(parts.len()).unwrap();
+        let mut heard = Report::default();
+        for (part, number) in parts.iter().zip(1..) {
+            let (signer, opened) =
+                open_report(&signed_report(&key, "user_1", part), "user_1", 1_000).unwrap();
+            assert_eq!((&signer, &opened), (&key.thumbprint(), part));
+            assert_eq!((opened.part, opened.of), (number, of));
+            assert_eq!(opened.answers, all.answers);
+            assert_eq!(opened.proof.is_some(), number == 1);
+            assert_eq!(opened.ask.is_some(), number == 1);
+            heard.removed.extend(opened.removed);
+            heard.read_only.extend(opened.read_only);
+            heard.browsers.extend(opened.browsers);
+            heard.hosts.extend(opened.hosts);
+        }
+        assert_eq!(heard.removed, all.removed);
+        assert_eq!(heard.read_only, all.read_only);
+        assert_eq!(heard.browsers, all.browsers);
+        assert_eq!(heard.hosts, all.hosts);
+    }
+
     /// Only the leading `initialize` and first `events/subscribe` go as 0-RTT early data, and the
     /// lines after them wait for the 101 (PLX-1585).
     #[tokio::test]
@@ -2977,6 +3321,25 @@ mod tests {
         let mut gate = EarlyGate::default();
         assert!(!gate.admits(&call(1, "host/settings/set")));
         assert!(!gate.admits("not json"));
+    }
+
+    /// The apps and the `plx` package check the same three.
+    #[test]
+    fn a_proofs_nonce_names_the_device_and_the_computer() {
+        let device = Some("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs");
+        let computer = Some("kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA");
+        assert_eq!(
+            [
+                proof_nonce(device, computer),
+                proof_nonce(device, None),
+                proof_nonce(None, computer),
+            ],
+            [
+                "ZtP8US5LgvCw5SoTSNLbGiURpn2Cj5wbPF6c4vrfEYw",
+                "kDuZ5N1-YZZr0xLW21MSyhMU2UT3xzjMgup9rEnFZ8Y",
+                "c8tGANvDw1FAVQTG6oPtj4KKdhx6VOLcSsrlvUMuzBk",
+            ]
+        );
     }
 
     #[test]

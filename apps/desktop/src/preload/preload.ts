@@ -176,6 +176,9 @@ const bridge: ParallaxBridge = {
   onAccessRequests: (listener) => follow("parallax:accessRequests", listener),
   answerAccess: (id, allow, readOnly) =>
     ipcRenderer.invoke("parallax:answerAccess", id, allow, readOnly),
+  onDeviceJoined: (listener) => follow("parallax:devicesJoined", listener),
+  closeJoined: (ids) => ipcRenderer.invoke("parallax:closeJoined", ids),
+  removeJoined: (id) => ipcRenderer.invoke("parallax:removeJoined", id),
   browserLink: () => ipcRenderer.invoke("parallax:browserLink"),
   localWebUrls: () => ipcRenderer.invoke("parallax:localWebUrls"),
   shareWithGuest: (hostId, threadId, canSuggest) =>
@@ -244,6 +247,7 @@ const bridge: ParallaxBridge = {
   onConnectNotice: (listener) => follow("parallax:connectNotice", listener),
   onRelayUsage: (listener) => follow("parallax:relayUsage", listener),
   signIn: (create) => ipcRenderer.invoke("parallax:signIn", create),
+  finishSignIn: () => ipcRenderer.invoke("parallax:finishSignIn"),
   editProfile: (page) => ipcRenderer.invoke("parallax:editProfile", page),
   signOut: () => ipcRenderer.invoke("parallax:signOut"),
   storage: () => ipcRenderer.invoke("parallax:storage"),

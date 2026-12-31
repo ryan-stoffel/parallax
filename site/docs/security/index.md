@@ -12,7 +12,7 @@ Your threads, prompts, code and files stay on your computers. Agents run there, 
 
 | Part | Where it runs | What it holds or sees |
 | --- | --- | --- |
-| `plxd` | On each computer that runs agents | Everything: threads, files, settings, and the devices you approved |
+| `plxd` | On each computer that runs agents | Everything: threads, files, settings, and the devices that may use it |
 | The desktop app, phone app and terminal | On your devices | What they show you, read from `plxd` |
 | The browser client | In a browser, with its code from `app.parallax.codes` or from your own `plxd` | What it shows you. See [Parallax on the web](/docs/phone-and-browser/web) for what you trust |
 | Your account | At Clerk, a sign-in service | Your email address, name, picture and sign-in methods. See [Accounts and devices](/docs/security/accounts) |
@@ -26,7 +26,7 @@ You can use Parallax on one computer without an account. Then nothing goes throu
 | From | How it's protected |
 | --- | --- |
 | The same computer | A socket, or a named pipe on Windows, that only your user can open. Every program running as you can use it |
-| Your network, with **Network access** on | TLS 1.3, and only devices you approved or paired |
+| Your network, with **Network access** on | TLS 1.3, and only devices on your account, or ones you approved or paired |
 | Anywhere, once the computer is published with Parallax Connect | The same TLS connection, carried by the relay |
 | Tailscale, with the **Tailscale** switch on | Your tailnet. Every untagged device of your Tailscale user gets in, with full access |
 | SSH | Your SSH server's own sign-in |
@@ -36,12 +36,12 @@ You can use Parallax on one computer without an account. Then nothing goes throu
 
 Parallax Connect is different. Signing in puts this computer on your account and connects it to the relay, for notifications and webhooks. Your devices can't reach it until you publish it, which turns on **Network access** too. To keep it off the relay, [undo what signing in did](/docs/computers/connect#undo-what-signing-in-did).
 
-An approved device has full control of the computer, as you do, unless you made it [read-only](/docs/computers/devices#make-a-device-read-only). Approve only your own devices.
+A device that's let in has full control of the computer, as you do, unless you made it [read-only](/docs/computers/devices#make-a-device-read-only). A phone or computer signed in to your account is let in by itself, unless you [require approval](/docs/computers/devices#require-approval-for-new-devices). So keep [your account](/docs/security/accounts) safe.
 
 ## End-to-end encryption
 
 Each computer makes its own key the first time it needs one. A device that connects accepts only that key, so nobody in between can pose as your computer. The encrypted connection runs from the device to the computer. The relay passes it on without being able to open it.
 
-The key reaches a new device through the [approval](/docs/computers/devices#approve-a-device): the digits you compare, or the setup code you type, prove that both ends are talking to each other.
+A device shows your computers that it's yours with a signature from the sign-in service, which names the device's own key. The relay can't make one, so it can't let a device in. Your computers show each other the same before their agents work on one another. So if the relay were taken over and added a made-up computer to your list, your agents wouldn't use it. Where you use a code instead, the digits prove that both ends are talking to each other.
 
 [Direct connections](/docs/computers/routes#direct-connections-over-the-internet) use the same encryption. To set one up, two of your computers each ask `stun.cloudflare.com` for their public address, and tell each other the answer. So Cloudflare, and the other computer, see those addresses. Computers with [no direct path](/docs/computers/routes#when-theres-no-direct-path) send their data through another Cloudflare server, `turn.cloudflare.com`, encrypted in the same way.

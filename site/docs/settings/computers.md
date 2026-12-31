@@ -37,12 +37,13 @@ A computer is skipped if it's offline, doesn't have the repository, can't run th
 **Settings > Sharing & access** decides who can reach this computer.
 
 > [!WARNING]
-> A paired device with full access can do on this computer what you can, such as run commands. Allow only your own devices.
+> A device with full access can do on this computer what you can, such as run commands. A device signed in to your account gets it by itself, unless **Require approval for new devices** is on.
 
 | Setting | What it does |
 | --- | --- |
-| **Network access** | Lets devices you approved reach this computer on your local network. If you use Parallax Connect, even only for notifications or webhooks, they can reach it over the internet too. |
-| **Parallax Connect** | Lets your account's devices reach this computer from anywhere, after you approve each one. Turning it off doesn't turn off **Network access**. |
+| **Network access** | Lets your devices reach this computer on your local network. If you use Parallax Connect, even only for notifications or webhooks, they can reach it over the internet too. |
+| **Parallax Connect** | Lets your account's devices reach this computer from anywhere. Turning it off doesn't turn off **Network access**. |
+| **Require approval for new devices** | Makes a new device or computer on your account wait until you allow it. Off by default. Removing a device, or making one read-only, turns it on. See [Devices and approval](/docs/computers/devices#require-approval-for-new-devices). |
 | **Publish agent activity** | Sends a thread's id and state to Parallax's relay, for notifications on your phone. Previews are encrypted. |
 | **Webhooks** | Lets webhooks reach your scheduled prompts through Parallax Connect |
 | **Parallax on the web** | Lets you use this computer in a browser at Parallax's site, and share a thread with a guest. See the warning below. |

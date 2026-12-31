@@ -37,6 +37,7 @@ const bridge: Partial<ParallaxBridge> = {
   onProfile: () => () => {},
   onAccountMove: () => () => {},
   onConnectNotice: () => () => {},
+  onDeviceJoined: () => () => {},
   onRelayUsage: () => () => {},
 };
 window.parallax = bridge as ParallaxBridge;

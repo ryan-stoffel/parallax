@@ -16,7 +16,7 @@ A Parallax account links your computers and your phone. You don't need one to ru
 - **I already have an account** opens your browser, where you sign in.
 - **Not now** goes on without an account.
 
-After you sign in, go back to the app. Setup continues by itself. Signing in also puts this computer on your account and connects it to Parallax's relay, for notifications and webhooks. See [Undo what signing in did](/docs/computers/connect#undo-what-signing-in-did).
+Your browser asks you to allow Parallax twice: once to sign in, and once so your computers trust this one. Then go back to the app. Setup continues by itself. Signing in also puts this computer on your account and connects it to Parallax's relay, for notifications and webhooks. See [Undo what signing in did](/docs/computers/connect#undo-what-signing-in-did).
 
 To sign in later, open **Profile** in the sidebar and choose **Sign in** or **Create an account**.
 

@@ -1277,6 +1277,7 @@ mod tests {
                 relay_push: None,
                 relay_webhooks: None,
                 agent_work: None,
+                require_approval: None,
                 device_name: None,
                 device_icon: None,
             }),

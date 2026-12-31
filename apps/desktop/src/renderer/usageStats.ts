@@ -13,7 +13,7 @@ import type {
   UsageSessions,
 } from "../protocol/generated/protocol";
 import { locale } from "./locale";
-import { dayOf } from "./profile";
+import { dayOf } from "./activity";
 
 /** How far back Cost and Tokens look: whole local days ending today. */
 export type Range = "today" | "7d" | "30d" | "90d";

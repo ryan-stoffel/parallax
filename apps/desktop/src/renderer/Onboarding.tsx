@@ -36,7 +36,7 @@ import { bindingOf, formatKeybinding, type Command } from "./keybindings";
 import { ClaudeLogo, CursorLogo, OpenAILogo, OpenCodeLogo, ParallaxMark } from "./logos";
 import { dismiss, notify } from "./notifications";
 import { agents, finishOnboarding, infoOf, ready, setUpAgents, type Agent } from "./firstRun";
-import { Avatar, useProfile } from "./profile";
+import { Avatar, signInSteps, useProfile } from "./profile";
 import { kindOf, loadProviders, pollProviders, useProviders } from "./providers";
 import { ImportStepBody } from "./ImportSessions";
 import { capitalized } from "./settings/shared";
@@ -305,7 +305,8 @@ function AccountStep({
           <p role="status" className="mt-2 min-h-10 text-body text-muted-foreground">
             {waiting
               ? t("Finish in your browser, then come back here.")
-              : (note ?? t("Your account links your computers and your phone to Parallax."))}
+              : (note ??
+                `${t("Your account links your computers and your phone to Parallax.")} ${signInSteps()}`)}
           </p>
         </div>
       )}

@@ -2,7 +2,7 @@ import { app, clipboard, ipcMain, net, powerMonitor, type WebContents } from "el
 import { t } from "i18next";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import path from "node:path";
@@ -12,8 +12,8 @@ import { promisify } from "node:util";
 import {
   ErrorCodes,
   REQUEST_METHODS,
-  type AccessRequest,
   type AccessState,
+  type AccountProof,
   type CliKind,
   type DeviceStreamParams,
   type GuestLink,
@@ -33,10 +33,12 @@ import {
   type DeviceHost,
   type DeviceIcon,
   iconFor,
+  type JoinedDevice,
   type KeyStanding,
   withheldMethods,
   type RendererMethod,
   type RevokeAlso,
+  type RemovedJoined,
   type RevokedDevice,
   type RpcResponse,
   type ConnectNotice,
@@ -73,6 +75,8 @@ import {
   relayOffline,
   RelayRest,
   Rest,
+  signsAs,
+  silentNames,
   tokenIssuer,
   tokenSubject,
   trustedLists,
@@ -91,6 +95,7 @@ import {
   type ConnectProgram,
   type SavedDevice,
 } from "./connect";
+import type { ProofKeys } from "../preload/accountProof";
 import type { Account } from "./account";
 import { localWebUrls } from "./localWeb";
 import { moveComputers, type Movable } from "./accountMove";
@@ -255,6 +260,8 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
     // The account's computers, which a sign-in to another account changes (0091).
     void discoverAccounts();
   });
+  account?.onFinish(finished);
+  account?.onSignOut(() => void leaveHere());
   targetVersion = target;
   hostUpdater = new HostUpdater({
     // A dev build leaves other computers' plxd alone (0103): they serve Stable and Nightly too, and
@@ -346,7 +353,8 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
     const step = accountAccess.get(id)?.step;
     if (startingOver || typedOnly.has(id)) return;
     if (step === "ask") return signIn(id);
-    if (step === "needsCode") return compareCodes(id);
+    // The step left of the sign-in is the user's to skip.
+    if (step === "needsCode" || step === "finishSignIn") return compareCodes(id);
   });
   ipcMain.handle("parallax:answerCompare", (_event, hostId: unknown, allow: unknown) =>
     typeof hostId === "string" && typeof allow === "boolean"
@@ -357,6 +365,11 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   ipcMain.handle("parallax:keyStanding", () => keyStanding());
   ipcMain.handle("parallax:startOver", () => startOver());
   ipcMain.handle("parallax:accessRequests", () => accessRequests());
+  ipcMain.handle("parallax:devicesJoined", () => joinedDevices());
+  ipcMain.handle("parallax:closeJoined", (_event, ids: unknown) => {
+    if (Array.isArray(ids)) closeJoined(ids);
+  });
+  ipcMain.handle("parallax:removeJoined", (_event, id: unknown) => removeJoined(id));
   ipcMain.handle("parallax:revokeDevice", (_event, id: unknown, also: unknown) =>
     revokeDevice(id, also),
   );
@@ -1608,7 +1621,7 @@ function deviceHosts(): DeviceHost[] {
         ...((a.routeOrder?.length || a.hiddenRoutes?.length) && { routesChanged: true }),
         route: accountRoutes.get(accountId(a.hostId))?.route,
         carried: accountRoutes.get(accountId(a.hostId))?.carried,
-        ...(allowedAlone.has(a.hostId) && { addedWithAllow: true }),
+        ...(unproven(a.hostId) && { addedWithAllow: true }),
         ...(access && { access }),
       };
     });
@@ -1983,6 +1996,7 @@ async function forgetComputer(relayId: string): Promise<void> {
 function dropComputer(relayId: string): void {
   dropAccountConnection(accountId(relayId));
   keepAccounts(savedAccounts().filter((a) => a.hostId !== relayId));
+  dropToldBy(relayId);
   broadcast("parallax:devices", deviceHosts());
 }
 
@@ -2306,6 +2320,7 @@ const discoverAccounts = coalesced(async () => {
   for (const id of offlineAccounts) silent.delete(id);
   for (const each of back) redial(accountId(each.hostId));
   for (const each of accounts) addAccountConnection(each);
+  void matchSsh();
   // A new computer that was offline may answer now.
   for (const [id, access] of accountAccess)
     if (access.step === "needsCode" && access.offline && !offlineAccounts.has(id))
@@ -2545,15 +2560,19 @@ function followAccess(hostId: string, state: ConnectionState): void {
     silent.delete(hostId);
     setAccess(hostId, undefined);
     finishMigration(relayId);
+    if (unproven(relayId)) broadcast("parallax:devices", deviceHosts());
   }
   if (hostId === "local") {
     void discoverAccounts();
+    void account?.readKeys(ownKeys);
+    void leaveHere();
     // Sign-ins that waited for the local plxd's lists.
     for (const [id, each] of connections)
       if (relayIdOf(id) && each.state.status === "failed" && each.state.error.reason === "refused")
         void beginAccess(id);
   }
   if (hostId.startsWith("tailnet:")) void matchTailnet(hostId);
+  if (hostId === "local" || savedHost(hostId)) void matchSsh();
   if (hostId === "local" || relayId || hostId.startsWith("tailnet:")) {
     watchAccess(hostId);
     void syncAccess();
@@ -2578,8 +2597,8 @@ const keepsRemovals = (host: Connection) =>
 
 /**
  * The relay ids the user's computers vouch for (0091): each connected one's `approvedHosts` and
- * `allowedHosts`, and the `tailnet:` devices', which Tailscale vouches for. Undefined until the
- * local plxd answers and has saved every restriction those lists hold.
+ * `allowedHosts`, those whose proof this computer took (0116), and those Tailscale or ssh vouches
+ * for. Undefined until the local plxd answers and has saved every restriction those lists hold.
  */
 async function vouchedHosts(): Promise<Set<string> | undefined> {
   const read = await readAccess();
@@ -2591,9 +2610,13 @@ async function vouchedHosts(): Promise<Set<string> | undefined> {
   // With what's known of each one's removals, or this computer's plxd may have it removed.
   const known = unsaved.flatMap((id) => (removals[id] ? [[id, removals[id]] as const] : []));
   if (unsaved.length && !(await saveRestrictions(unsaved, counts(known)))) return undefined;
-  const onTailnet = [...tailnetRelayIds.values()].filter((id) => !isRemoved(removals, id));
-  return new Set([...onTailnet, ...union.approvedHosts, ...(union.allowedHosts ?? [])]);
+  const others = [...shownHosts(), ...(own.state.joinedHosts ?? [])];
+  const left = others.filter((id) => !isRemoved(removals, id));
+  return new Set([...left, ...union.approvedHosts, ...(union.allowedHosts ?? [])]);
 }
+
+/** The relay ids Tailscale or the user's own ssh vouches for, whatever any list says. */
+const shownHosts = () => [...tailnetRelayIds.values(), ...sshRelayIds.values()];
 
 /**
  * Each connected computer's lists, under the relay id it pins, and what `trustedLists` makes of
@@ -2612,7 +2635,7 @@ async function readAccess() {
   const known = read.filter((each) => each !== undefined);
   const own = known.find((k) => k.id === "local");
   if (!own) return undefined;
-  const { sources, allowed, removals } = trustedLists(known, own);
+  const { sources, allowed, removals } = trustedLists(known, own, shownHosts());
   knownRemovals = removals;
   const states = sources.map((each) => each.state);
   return { own, allowed, removals, union: unionLists(states, [], removals) };
@@ -2620,7 +2643,8 @@ async function readAccess() {
 
 /**
  * The computers whose word about this computer's key counts, and which starting over asks (0091):
- * those a list source approves, or Tailscale vouches for. `allowed` are those added with Allow alone,
+ * those a list source approves, whose proof this computer took (0116), or that Tailscale or ssh
+ * vouches for. `allowed` are those added with Allow alone,
  * any of which may be a fake one the user clicked through. Undefined until the local plxd answers.
  */
 async function verifiedHosts(): Promise<
@@ -2628,8 +2652,9 @@ async function verifiedHosts(): Promise<
 > {
   const read = await readAccess();
   if (!read) return undefined;
-  const { allowed, removals, union } = read;
-  const verified = new Set([...tailnetRelayIds.values(), ...union.approvedHosts]);
+  const { own, allowed, removals, union } = read;
+  const joined = own.state.joinedHosts ?? [];
+  const verified = new Set([...shownHosts(), ...joined, ...union.approvedHosts]);
   for (const id of verified) if (allowed.has(id) || isRemoved(removals, id)) verified.delete(id);
   return { verified, allowed };
 }
@@ -2667,8 +2692,26 @@ const backOnPurpose = (relayId: string) =>
   counts(Object.entries(addedBack(knownRemovals, relayId)));
 
 /**
+ * Approves computer `relayId` in this computer's plxd, now that its typed code or the user's own ssh
+ * showed it's theirs. `syncAccess` tells the rest. One that was added with Allow alone takes a higher
+ * count, as if it were removed and set up again, since that mark wins over an approval otherwise.
+ */
+async function approveHere(relayId: string): Promise<void> {
+  const read = await readAccess();
+  const marked = read?.allowed.has(relayId) && !isRemoved(knownRemovals, relayId);
+  await connections.get("local")?.request("access/merge", {
+    approvedClients: [],
+    removedClients: [],
+    approvedHosts: [relayId],
+    ...(marked
+      ? counts([[relayId, removalsOf(knownRemovals, relayId) + 2]])
+      : backOnPurpose(relayId)),
+  });
+}
+
+/**
  * What an account computer that refused this app for want of a session needs: a sign-in when the
- * user's computers vouch for it, else the setup code it shows. One sign-in runs on its
+ * user's computers vouch for it, else `askForCode`. One sign-in runs on its
  * own after each time the computer answered; after that, a denied or lapsed request waits for
  * the user to ask again, since a new request starts only when the user asks (0091). One the relay
  * refused as offline never reached it, so it runs again once the relay lists that computer online.
@@ -2698,8 +2741,19 @@ const probing = new Set<string>();
 const silent = new Map<string, Rest>();
 
 /**
- * What new account computer `id` needs from the user. Once it answers, the first time, that's a
- * code to compare (`compareCodes`). After that, or while one the relay lists as offline, or none
+ * Whether new computer `relayId` takes the user's Allow whatever proof this device has (0116): this
+ * computer requires approval, or knows that one was removed (0115), or its plxd can't say.
+ */
+async function asksFirst(relayId: string): Promise<boolean> {
+  const read = await readAccess();
+  return !read || !!read.own.state.requireApproval || isRemoved(read.removals, relayId);
+}
+
+/**
+ * What new account computer `id` needs from the user. Once it answers, the first time,
+ * `compareCodes` signs in there: with this device's proof (0116) that usually takes nothing more, so
+ * a sign-in here that could still give one is finished first. Without one it's a code to compare.
+ * After that, or while one the relay lists as offline, or none
  * of whose routes presents its key, as an old install's leftover entry never does, stays `offline`,
  * it's the setup code it shows, listed in Settings > Connections, where Enter code still asks
  * (0091). Discovery checks again.
@@ -2722,7 +2776,11 @@ async function askForCode(id: string): Promise<void> {
   const now = accountAccess.get(id);
   // Something moved on meanwhile, or nothing changed, which keeps a wrong code's error.
   if (now && now.step !== "needsCode") return;
-  if (answers && !compared.has(id)) return compareCodes(id);
+  if (answers && !compared.has(id)) {
+    if (account?.canFinish(relayId) && !(await asksFirst(relayId)))
+      return setAccess(id, { step: "finishSignIn" });
+    return compareCodes(id);
+  }
   if (now && !now.offline === answers) return;
   setAccess(id, { step: "needsCode", ...(!answers && { offline: true as const }) });
 }
@@ -2750,7 +2808,12 @@ function endCompare(id: string): void {
 }
 
 /**
- * Starts a request at new account computer `id` (0091), through `plxd dial --account --sign-in
+ * Signs in to new account computer `id` with this device's proof (0116), which it lets in at once
+ * unless it requires approval. This app then uses it, and takes nothing from it until something
+ * shows it's the user's (`trustedLists`). While `asksFirst`, no proof is sent, so adding it from here
+ * still takes the user's Allow.
+ *
+ * Otherwise that starts a request there (0091), through `plxd dial --account --sign-in
  * --compare`, so both ends show one code, made from values both commit to. The user allows it only
  * if that computer shows the same. With nothing vouching for the computer, it may be one the relay
  * made up, so `answerCompare` marks it in `allowedHosts` before Allow reaches it: this app uses it
@@ -2775,6 +2838,7 @@ async function compareCodes(id: string): Promise<void> {
     return typeInstead();
   }
   const relayToken = await account?.accessToken(relayId);
+  const proof = (await asksFirst(relayId)) ? undefined : account?.proof(relayId);
   // Starting over replaced the key meanwhile, and decides what this computer needs.
   if (epoch !== keyEpoch) return;
   const child = spawn(
@@ -2784,6 +2848,7 @@ async function compareCodes(id: string): Promise<void> {
       `--account=${relayId}`,
       "--sign-in",
       "--compare",
+      ...(proof ? ["--proof"] : []),
       `--name=${localName()}`,
       "--",
       ...routes.dial(),
@@ -2794,7 +2859,7 @@ async function compareCodes(id: string): Promise<void> {
     },
   );
   child.stdin.on("error", () => {});
-  child.stdin.write(`${token}\n`);
+  child.stdin.write(signInInput(token, proof));
   let denied = false;
   // Its stdin stays open after Allow, since Deny still withdraws while the computer confirms.
   const answer = (allow: boolean) => {
@@ -2812,7 +2877,7 @@ async function compareCodes(id: string): Promise<void> {
       request = said.request;
       code = said.code;
       ownRequests.add(request);
-      setAccess(id, { step: "compare", code });
+      setAccess(id, { step: "compare", code, ...(said.silent && { silent: said.silent }) });
     } else if (said?.status === "confirm") setAccess(id, { step: "confirm", code });
     else if (said?.status === "approved") {
       allowed = true;
@@ -2831,6 +2896,8 @@ async function compareCodes(id: string): Promise<void> {
   compareDone.delete(id);
   child.stdin.end();
   if (!allowed || exit !== 0) {
+    // It never got there, so a later look tries again.
+    if (!request && exit === EXIT_UNAVAILABLE) compared.delete(id);
     const why =
       request && !denied ? t("That request ended. Type the code it shows instead.") : undefined;
     typeInstead(why);
@@ -2838,7 +2905,85 @@ async function compareCodes(id: string): Promise<void> {
   }
   setAccess(id, undefined);
   connections.get(id)?.retry();
+  // Nobody clicked anything, so say it's here now.
+  if (request) return done?.(undefined);
+  const name = accountOf(id)?.name ?? "";
+  showJoined(() => tellJoined(id, name, "local", 0));
   done?.(undefined);
+}
+
+/** What `plxd dial --sign-in` reads: the token, then this device's `proof`, a line each. */
+const signInInput = (token: string, proof: AccountProof | undefined) =>
+  `${token}\n${proof ? `${JSON.stringify(proof)}\n` : ""}`;
+
+/** The keys the account's sign-in names (0116): this device's, and this computer's relay id. */
+async function ownKeys(): Promise<ProofKeys> {
+  const own = await connections.get("local")?.request("relay/id", {});
+  const device = await (ownKey ??= deviceKey());
+  if (!device) ownKey = undefined;
+  return {
+    ...(device && { device }),
+    ...(own && "result" in own && { computer: own.result.hostId }),
+  };
+}
+
+/**
+ * The sign-in's second step ended (0116). This computer's plxd gets its proof to show the others,
+ * and each computer this app isn't in yet is asked again, now with the proof. Refused, those that
+ * waited on it take a code as before.
+ */
+function finished(): void {
+  void proveHere();
+  void syncAccess();
+  for (const [id, { step }] of accountAccess) {
+    const proof = !startingOver && !typedOnly.has(id) && account?.proof(relayIdOf(id));
+    // Where the user typed the code or allowed it, it's on its way in already.
+    const answered = step === "pairing" || step === "confirm";
+    if (step !== "finishSignIn" && (!proof || answered)) continue;
+    // A request that waits there is found again by this device's key, and shows the same code.
+    signIns.get(id)?.kill();
+    signIns.delete(id);
+    endCompare(id);
+    compared.delete(id);
+    signedIn.delete(id);
+    setAccess(id, undefined);
+    void beginAccess(id);
+  }
+}
+
+/** How soon `leaveHere` tries again when plxd couldn't take it in. */
+const LEAVE_AGAIN_MS = 30_000;
+let leaving: NodeJS.Timeout | undefined;
+
+/**
+ * Tells this computer's plxd that the user signed out here (0116), so that nothing new joins it by
+ * its proof, and there's no Require approval to switch until someone signs in. A plxd that's away hears
+ * it once it's back, also after a restart of the app. It's told once for each sign-in the app made,
+ * since `plx connect` may have signed it in again since. The app's next one tells it by `joinRelay`.
+ */
+async function leaveHere(): Promise<void> {
+  clearTimeout(leaving);
+  const { joinedRelay } = settings;
+  const local = connections.get("local");
+  if (!account?.signedOut() || !joinedRelay || joinedRelay.signedOut) return;
+  if (local?.state.status !== "connected" || !local.state.capabilities["accountJoin"]) return;
+  const answer = await local.request("access/signOut", {});
+  // Signed in again meanwhile, this one is over.
+  if (settings.joinedRelay !== joinedRelay) return;
+  if ("error" in answer) {
+    leaving = setTimeout(() => void leaveHere(), LEAVE_AGAIN_MS);
+    return;
+  }
+  const left = { ...settings, joinedRelay: { ...joinedRelay, signedOut: true as const } };
+  if (saveSettings(left)) settings = left;
+}
+
+/** Gives this computer's plxd the proof that names it (0116), if there's one. */
+async function proveHere(): Promise<void> {
+  const proof = account?.computerProof();
+  const local = connections.get("local");
+  if (proof && local?.state.status === "connected" && local.state.capabilities["accountJoin"])
+    await local.request("access/prove", proof);
 }
 
 /**
@@ -2924,9 +3069,12 @@ function markKey(hostId: string, standing: KeyStanding): void {
  */
 async function believes(hostId: string): Promise<boolean> {
   if (hostId === "local") return true;
-  const relayId = relayIdOf(hostId) ?? tailnetRelayIds.get(hostId);
+  const relayId = relayOf(hostId);
   return !!relayId && !!(await verifiedHosts())?.verified.has(relayId);
 }
+
+/** The relay id of `hostId`, an account's computer or a Tailscale device matched to one. */
+const relayOf = (hostId: string) => relayIdOf(hostId) ?? tailnetRelayIds.get(hostId);
 
 /** Reads what computer `hostId`'s lists say of this computer's key. Only a mark runs plxd. */
 async function readKeyStanding(hostId: string, lists: AccessState): Promise<void> {
@@ -2972,6 +3120,7 @@ async function startOver(): Promise<string | undefined> {
     return stop(t("Parallax couldn't make a new key: {{why}}", { why: why || t("plxd failed") }));
   }
   ownKey = undefined;
+  void account?.readKeys(ownKeys);
   keyMarks.clear();
   broadcast("parallax:keyStanding", null);
   signedIn.clear();
@@ -3041,9 +3190,18 @@ async function signIn(id: string): Promise<number | null | undefined> {
   const relayToken = await account?.accessToken(relayId);
   // Starting over replaced the key meanwhile, and decides what this computer needs.
   if (epoch !== keyEpoch) return undefined;
+  const proof = account?.proof(relayId);
   const child = spawn(
     plxd,
-    ["dial", `--account=${relayId}`, "--sign-in", `--name=${localName()}`, "--", ...routes.dial()],
+    [
+      "dial",
+      `--account=${relayId}`,
+      "--sign-in",
+      ...(proof ? ["--proof"] : []),
+      `--name=${localName()}`,
+      "--",
+      ...routes.dial(),
+    ],
     {
       windowsHide: true,
       env: { ...process.env, ...(relayToken && { PLXD_RELAY_TOKEN: relayToken }) },
@@ -3051,7 +3209,7 @@ async function signIn(id: string): Promise<number | null | undefined> {
   );
   signIns.set(id, child);
   child.stdin.on("error", () => {});
-  child.stdin.end(`${token}\n`);
+  child.stdin.end(signInInput(token, proof));
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => (stderr = (stderr + String(chunk)).slice(-2000)));
   let request: string | undefined;
@@ -3089,7 +3247,7 @@ async function signIn(id: string): Promise<number | null | undefined> {
       ? t("It removed this computer. Start over with a new key above.")
       : code === EXIT_REMOVED
         ? t(
-            "It says it removed this computer, but it was added with Allow alone, so Parallax doesn't act on that.",
+            "It says it removed this computer, but nothing shows it's really yours, so Parallax doesn't act on that.",
           )
         : code === 5
           ? t("It didn't let this computer in: the request was denied or lapsed.")
@@ -3110,8 +3268,9 @@ function learn(relayId: string, name: string, routes: string[]): void {
 }
 
 /**
- * `window.parallax.enterSetupCode`: pairs with new account computer `hostId` with the 6-digit code
- * it shows (0091), through `plxd dial --account --pair`. Each typed code gets one
+ * `window.parallax.enterSetupCode`: pairs with account computer `hostId` with the 6-digit code
+ * it shows (0091): a new one, or one this app uses that nothing shows to be the user's (0116), which
+ * stays connected meanwhile. It goes through `plxd dial --account --pair`. Each typed code gets one
  * run, at most `MAX_PAIR_RUNS` an hour per computer, since a computer the relay made up sets no
  * limit of its own. Then this app vouches for it to the user's other computers. Resolves to an
  * error for people.
@@ -3126,12 +3285,14 @@ async function enterSetupCode(hostId: unknown, code: unknown): Promise<string | 
   const routes = accountRoutes.get(id);
   if (!plxd || !routes) return t("plxd wasn't found. Set PLXD_PATH to the plxd binary.");
   const runs = countPairRun(saved.pairRuns, Date.now());
-  const fail = (why: string) => (setAccess(id, { step: "needsCode", error: why }), why);
+  const inUse = connections.get(id)?.state.status === "connected";
+  const step = (access: AccountAccess | undefined) => inUse || setAccess(id, access);
+  const fail = (why: string) => (step({ step: "needsCode", error: why }), why);
   if (!runs) return fail(t("That's 5 tries with this computer this hour. Try again later."));
   updateAccount(saved.hostId, (each) => ({ ...each, pairRuns: runs }));
   // Typing takes over from comparing, so a slot this app's request holds doesn't keep waiting.
   endCompare(id);
-  setAccess(id, { step: "pairing" });
+  step({ step: "pairing" });
   let stdout: string;
   try {
     const args = [`--account=${saved.hostId}`, "--pair", `--name=${localName()}`, "--"];
@@ -3158,15 +3319,10 @@ async function enterSetupCode(hostId: unknown, code: unknown): Promise<string | 
     directRoutes(paired.routes),
   );
   // This computer vouches for it now, and `syncAccess` tells the rest once it connects.
-  await readAccess();
-  await connections.get("local")?.request("access/merge", {
-    approvedClients: [],
-    removedClients: [],
-    approvedHosts: [saved.hostId],
-    ...backOnPurpose(saved.hostId),
-  });
-  setAccess(id, undefined);
-  connections.get(id)?.retry();
+  await approveHere(saved.hostId);
+  step(undefined);
+  if (inUse) void syncAccess();
+  else connections.get(id)?.retry();
   return undefined;
 }
 
@@ -3213,6 +3369,39 @@ async function matchTailnet(tailnetId: string): Promise<void> {
   }
 }
 
+/** Each connected SSH host's relay id, from `relay/id`: the user's own ssh vouches for it. */
+const sshRelayIds = new Map<string, string>();
+
+/**
+ * Finds which account computers this app also reaches over ssh (0116), and approves each, as its
+ * typed code would: the user's own ssh answered for it, so the relay can't have made it up. Each
+ * signs a fresh challenge with the key its relay id names. An older plxd doesn't, and takes its
+ * code. One that was removed stays removed. A server set up with `plx connect` has no other proof of
+ * itself.
+ */
+const matchSsh = coalesced(async () => {
+  sshRelayIds.clear();
+  for (const [id, host] of connections) {
+    if (!savedHost(id) || host.state.status !== "connected") continue;
+    const challenge = randomBytes(32).toString("base64url");
+    const answer = await host.request("relay/id", { challenge });
+    if ("error" in answer) continue;
+    const { hostId, signed } = answer.result;
+    if (signed && signsAs(hostId, challenge, signed) && accountOf(accountId(hostId)))
+      sshRelayIds.set(id, hostId);
+  }
+  if (!sshRelayIds.size) return;
+  const read = await readAccess();
+  if (!read) return;
+  for (const relayId of new Set(sshRelayIds.values())) {
+    if (isRemoved(read.removals, relayId)) continue;
+    const { approvedHosts, allowedHosts } = read.own.state;
+    if (approvedHosts.includes(relayId) && !allowedHosts?.includes(relayId)) continue;
+    await approveHere(relayId);
+    void syncAccess();
+  }
+});
+
 /** Allows this app's own request at account computer `relayId` over its `tailnet:` connection. */
 async function allowOverTailnet(relayId: string, request: string): Promise<void> {
   for (const [tailnetId, matched] of tailnetRelayIds)
@@ -3247,14 +3436,350 @@ const ACCESS_WAIT_MS = 60 * 60_000;
 
 const accessRequests = (): AccessPrompt[] => [...prompts.values()].map((p) => p.prompt);
 
-/** The relay ids this computer's plxd lists in `allowedHosts` alone, which agent work doesn't trust. */
-let allowedAlone = new Set<string>();
+/**
+ * The relay ids this computer's plxd trusts, those it lists as added with Allow alone, and whether
+ * it's on the account and takes proofs (0116), so that a computer in neither isn't shown to be the
+ * user's.
+ */
+let hostTrust = { trusted: new Set<string>(), allowed: new Set<string>(), proves: false };
 
-function noteAllowedAlone({ approvedHosts, allowedHosts = [] }: AccessState): void {
-  const next = new Set(allowedHosts.filter((id) => !approvedHosts.includes(id)));
-  if ([...next].join() === [...allowedAlone].join()) return;
-  allowedAlone = next;
+function noteTrust(state: AccessState): void {
+  const joined = state.joinedHosts ?? [];
+  const allowed = new Set((state.allowedHosts ?? []).filter((id) => !joined.includes(id)));
+  const known = [...state.approvedHosts, ...joined];
+  const proves = !!state.account && state.requireApproval !== undefined;
+  const next = { trusted: new Set(known.filter((id) => !allowed.has(id))), allowed, proves };
+  const text = ({ trusted, allowed, proves }: typeof next) =>
+    JSON.stringify([[...trusted], [...allowed], proves]);
+  if (text(next) === text(hostTrust)) return;
+  hostTrust = next;
   broadcast("parallax:devices", deviceHosts());
+}
+
+/** Whether nothing shows account computer `relayId`, which this app uses, to be the user's. */
+const unproven = (relayId: string) =>
+  hostTrust.allowed.has(relayId) ||
+  (hostTrust.proves &&
+    !hostTrust.trusted.has(relayId) &&
+    connections.get(accountId(relayId))?.state.status === "connected");
+
+/** A device to tell of, or a computer that no device is known to run on. */
+type Joined = {
+  device: JoinedDevice;
+  /** The device's computers, by relay id, as this computer's plxd or Remove found them. */
+  computers: Set<string>;
+  /** The host that told of it first. */
+  from: string;
+  /** The hosts that let it in now, by name, with how far down what each says comes (`noteJoined`). */
+  hosts: Map<string, { name: string; place: number }>;
+  /** The user chose Remove, so it stays until all of that went through. */
+  removing?: true;
+};
+/** Those the user hasn't closed or removed, by `JoinedDevice.id`. */
+const joinedOpen = new Map<string, Joined>();
+/** The account they joined, as this computer's plxd has it. */
+let joinedAccount: string | undefined;
+/** How many ids each list in `settings.joined` keeps, and how many hosts. */
+const MAX_JOINED = 1000;
+const MAX_FIRST_LOOK = 200;
+const MAX_LOOKED_AT = 100;
+/**
+ * How many devices are told of at a time on another host's word, whether or not it still lists them,
+ * as a fake one could name any number.
+ */
+const MAX_FROM_ONE_HOST = 20;
+/** What this computer's plxd last said, also while it's away, and what others said before it did. */
+let ownAccess: AccessState | undefined;
+const heardBefore = new Map<string, AccessState>();
+/** Each host and what it still lets in though it's removed here, that the user closed the notice of. */
+const stillClosed = new Set<string>();
+
+/** Those this computer or one the user added says joined come first, and the newest last in each. */
+function joinedDevices(): JoinedDevice[] {
+  const place = ({ hosts }: Joined) => Math.min(...[...hosts.values()].map((h) => h.place));
+  const open = [...joinedOpen.values()].sort((a, b) => place(a) - place(b));
+  return open.map(({ device, hosts, removing }) => {
+    const others = [...hosts].filter(([hostId]) => hostId !== "local").map(([, h]) => h.name);
+    if (removing || !others.length || !hasRemoved(ownAccess, device.id)) return device;
+    return { ...device, still: [...new Set(others)] };
+  });
+}
+
+/** What the windows last heard of `joinedDevices`. */
+let joinedShown = "[]";
+
+/** Runs `change`, and shows the windows what's told of now if that changed. */
+function showJoined(change: () => void): void {
+  change();
+  const devices = joinedDevices();
+  const now = JSON.stringify(devices);
+  if (now === joinedShown) return;
+  joinedShown = now;
+  broadcast("parallax:devicesJoined", devices);
+}
+
+/**
+ * Tells of `id`, which host `hostId` says joined, unless the user closed that. One that's `removed`
+ * here is told of whether or not they closed that it joined. For `showJoined`.
+ */
+function tellJoined(id: string, name: string, hostId: string, place: number, removed = false) {
+  const closed = removed ? stillClosed.has(`${hostId} ${id}`) : settings.joined?.told.includes(id);
+  if (joinedOpen.has(id) || closed) return;
+  const from = [...joinedOpen.values()].filter((open) => open.from === hostId);
+  // This computer's own plxd names only what's in.
+  if (hostId !== "local" && from.length >= MAX_FROM_ONE_HOST) return;
+  const host = hostLabel(hostId);
+  joinedOpen.set(id, {
+    device: { id, name: name.slice(0, 100), host },
+    computers: new Set(),
+    from: hostId,
+    hosts: new Map([[hostId, { name: host, place }]]),
+  });
+}
+
+/** Stops telling of what only computer `relayId` told of, as the user removed it. */
+function dropToldBy(relayId: string): void {
+  const isIt = (hostId: string) => relayOf(hostId) === relayId;
+  showJoined(() => {
+    for (const [id, { from, hosts, removing }] of joinedOpen) {
+      for (const host of hosts.keys()) if (isIt(host)) hosts.delete(host);
+      const done = isIt(from) || hasRemoved(ownAccess, id);
+      if (done && !hosts.size && !removing) joinedOpen.delete(id);
+    }
+  });
+}
+
+/** `window.parallax.closeJoined`: the user closed what told of the devices `ids`, seen for good. */
+function closeJoined(ids: unknown[]): void {
+  const seen = [...joinedOpen].filter(([id]) => ids.includes(id));
+  if (!seen.length) return;
+  for (const [id, { hosts }] of seen)
+    if (hasRemoved(ownAccess, id))
+      for (const host of hosts.keys()) stillClosed.add(`${host} ${id}`);
+  showJoined(() => {
+    for (const [id] of seen) joinedOpen.delete(id);
+  });
+  const keys = seen.flatMap(([id, { computers }]) => [id, ...[...computers].map(accountId)]);
+  const told = [...new Set([...(settings.joined?.told ?? []), ...keys])].slice(-MAX_JOINED);
+  keepJoinedSeen({ told });
+}
+
+function keepJoinedSeen(change: Partial<NonNullable<Settings["joined"]>>): void {
+  const joined = { hosts: {}, told: [], ...settings.joined, ...change };
+  if (saveSettings({ ...settings, joined })) settings = { ...settings, joined };
+}
+
+/** What `lists` let in: each device's key, and each computer's host id, `account:<relay id>`. */
+function letIn(lists: AccessState): string[] {
+  const { approvedClients, joinedClients = [] } = lists;
+  const { approvedHosts, allowedHosts = [], joinedHosts = [] } = lists;
+  const computers = [...approvedHosts, ...allowedHosts, ...joinedHosts].map(accountId);
+  return [...approvedClients, ...joinedClients.map((c) => c.thumbprint), ...computers];
+}
+
+/** Whether `lists` have `id` as removed, by its id in `letIn`. */
+function hasRemoved(lists: AccessState | undefined, id: string): boolean {
+  const computer = relayIdOf(id);
+  return computer ? isRemoved(lists?.hostRemovals, computer) : !!lists?.removedClients.includes(id);
+}
+
+/**
+ * Tells of what joined host `hostId` since this app last looked, which may be a while ago. At the
+ * first look, a device that joined within a day is news, as it may have got into a new server before
+ * any of the user's apps, and the rest isn't there.
+ *
+ * Any host but this computer may be a fake one, or someone else's that joined by itself. So what one
+ * says only ever adds to what's told, up to `MAX_FROM_ONE_HOST`, and comes last from one nobody added
+ * here. It can't name what this computer knows, to get the user to remove it. Only this computer's
+ * plxd says which computer a device runs on, and what was removed: that's told of for as long as a
+ * host lets it in, also when the user closed what told that it joined.
+ */
+async function noteJoined(hostId: string, state: AccessState): Promise<void> {
+  const isLocal = hostId === "local";
+  const before = ownAccess;
+  if (isLocal) {
+    ownAccess = state;
+    for (const early of heardBefore) void noteJoined(...early);
+    heardBefore.clear();
+  }
+  // An older plxd lets nothing in by itself, and `syncAccess` tells it of a removal.
+  if (state.requireApproval === undefined) return;
+  const own = Object.values(await ownKeys());
+  const believed = await believes(hostId);
+  const mine = ownAccess;
+  if (!mine) {
+    heardBefore.set(hostId, state);
+    return;
+  }
+  const relayId = relayOf(hostId);
+  const added = !!relayId && !mine.joinedHosts?.includes(relayId);
+  const place = isLocal ? 0 : !believed ? 3 : added ? 1 : 2;
+
+  // A device goes by its key here, and a computer by its host id, `account:<relay id>`.
+  const runs = new Set(mine.joinedClients?.map((c) => c.computer));
+  const joined = [
+    ...(state.joinedClients ?? []).map((c) => ({
+      id: c.thumbprint,
+      key: c.thumbprint,
+      computer: isLocal ? c.computer : undefined,
+      name: accountOf(accountId(c.thumbprint))?.name ?? c.name,
+      late: Date.now() - Date.parse(c.joinedAt) < 86_400_000,
+    })),
+    ...(believed ? (state.joinedHosts ?? []) : [])
+      .filter((key) => !state.allowedHosts?.includes(key) && !runs.has(key))
+      .map((key) => ({
+        id: accountId(key),
+        key,
+        computer: undefined,
+        name: accountOf(accountId(key))?.name ?? "",
+        late: false,
+      })),
+  ].filter(({ key }) => isRelayId(key));
+  const known = isLocal
+    ? own
+    : [
+        ...own,
+        ...mine.approvedClients,
+        ...(mine.joinedClients ?? []).map((c) => c.thumbprint),
+        ...mine.approvedHosts,
+        ...(mine.joinedHosts ?? []),
+      ];
+  const host = relayIdOf(hostId) ?? hostId;
+  const first = settings.joined?.hosts[host];
+  const isNews = ({ id, key, late }: (typeof joined)[number]) =>
+    !known.includes(key) && (first ? !first.includes(id) : late);
+
+  const itself = accountId(relayId ?? "");
+  const inside = letIn(state).filter((id) => id !== itself);
+  const names = new Map(state.joinedClients?.map((c) => [c.thumbprint, c.name]));
+  // Or it was set up again there, which this computer hasn't heard of.
+  const isStillIn = (id: string) => {
+    const key = relayIdOf(id) ?? id;
+    const later = removalsOf(state.hostRemovals, key) > removalsOf(mine.hostRemovals, key);
+    return hasRemoved(mine, id) && !later;
+  };
+
+  showJoined(() => {
+    if (isLocal && state.account !== joinedAccount) {
+      if (joinedAccount) joinedOpen.clear();
+      joinedAccount = state.account;
+    }
+    for (const [id, open] of joinedOpen) {
+      if (inside.includes(id)) open.hosts.set(hostId, { name: hostLabel(hostId), place });
+      else open.hosts.delete(hostId);
+      const removed = hasRemoved(mine, id);
+      const isSetUpAgain = isLocal && !removed && hasRemoved(before, id);
+      if ((removed && !open.hosts.size && !open.removing) || isSetUpAgain) joinedOpen.delete(id);
+    }
+    for (const id of inside.filter(isStillIn))
+      tellJoined(id, names.get(id) ?? "", hostId, place, true);
+    for (const { id, name } of joined.filter(isNews)) tellJoined(id, name, hostId, place);
+    for (const { id, computer } of joined) {
+      const open = joinedOpen.get(id);
+      if (!open || !computer) continue;
+      open.computers.add(computer);
+      joinedOpen.delete(accountId(computer));
+    }
+  });
+  if (first) return;
+  const old = joined.filter(({ late }) => !late).map(({ id }) => id);
+  const hosts = Object.entries(settings.joined?.hosts ?? {}).slice(1 - MAX_LOOKED_AT);
+  keepJoinedSeen({
+    hosts: { ...Object.fromEntries(hosts), [host]: old.slice(0, MAX_FIRST_LOOK) },
+  });
+}
+
+/**
+ * `window.parallax.removeJoined`: removes a device or computer `tellJoined` told of. A device's key
+ * goes from every computer this app reaches, and the computer it runs on, or that has the same key,
+ * leaves the account as Remove takes it, cut off even when the relay refuses. Every plxd that hears
+ * of it requires approval from then on (0116). It's told of until each known to let it in has.
+ */
+async function removeJoined(joinedId: unknown): Promise<RemovedJoined | string> {
+  if (typeof joinedId !== "string") return "invalid device";
+  const alone = relayIdOf(joinedId);
+  const key = alone ?? joinedId;
+  if (!isRelayId(key)) return "invalid device";
+  const local = connections.get("local");
+  if (local?.state.status !== "connected")
+    return t("Parallax isn't connected to this computer's plxd.");
+  // Only this computer's plxd says which computer a device runs on, as `noteJoined` has it.
+  const answer = await local.request("access/get", {});
+  if ("error" in answer) return answer.error.message;
+  const open = joinedOpen.get(joinedId);
+  const same = (answer.result.joinedClients ?? []).filter(
+    (c) => c.thumbprint === key || c.computer === key,
+  );
+  const clients = new Set(same.map((c) => c.thumbprint));
+  // A removed key is out for good, and with it a computer's agents, even once the user sets that
+  // computer up again. So a computer's key goes only where it's also a device's.
+  if (!alone || (await isDevice(key))) clients.add(key);
+  const computers = new Set([
+    ...(open?.computers ?? []),
+    ...(alone || accountOf(accountId(key)) ? [key] : []),
+    ...same.flatMap((c) => c.computer ?? []),
+  ]);
+  for (const computer of computers)
+    if (await isThisComputer(local, computer))
+      return t(
+        "This is the computer you're on. Remove it from another one, or turn off Reach from anywhere.",
+      );
+  // Trying again after a failure takes the same ones.
+  if (open) Object.assign(open, { computers, removing: true });
+  let failed: string | undefined;
+  for (const thumbprint of clients) {
+    const answers = await Promise.all(
+      accessHosts().map(async ([hostId, host]) => ({
+        hostId,
+        answer: await host.request("access/remove", { thumbprint }),
+      })),
+    );
+    const here = answers.find((each) => each.hostId === "local")?.answer;
+    if (here && "error" in here) failed = here.error.message;
+  }
+  for (const computer of computers) {
+    failed = (await cutOff(computer)) ?? failed;
+    failed = (await leaveRelay(computer)) ?? failed;
+    dropComputer(computer);
+  }
+  if (failed) return failed;
+  const quiet = await whoseWordIsMissing(joinedId);
+  const left = joinedOpen.get(joinedId);
+  if (!left?.hosts.size) closeJoined([joinedId]);
+  showJoined(() => delete left?.removing);
+  const named = new Set([...(left?.hosts.keys() ?? [])].map(relayOf));
+  const unheard = quiet.filter((id) => !named.has(id)).map((id) => hostLabel(accountId(id)));
+  return { unheard: [...new Set(unheard)] };
+}
+
+/**
+ * Reads again who each computer lets in, for `noteJoined`. Resolves to the relay ids of the account's
+ * computers that didn't say `id` is out, those not heard from since the app started included.
+ */
+async function whoseWordIsMissing(id: string): Promise<string[]> {
+  const out = new Set<string | undefined>();
+  const look = async ([hostId, host]: [string, Connection]) => {
+    const answer = await host.request("access/get", {});
+    if ("error" in answer) return;
+    await noteJoined(hostId, answer.result);
+    if (!letIn(answer.result).includes(id)) out.add(relayOf(hostId));
+  };
+  // This computer's first, which the others' are held against.
+  const hosts = accessHosts();
+  for (const each of hosts) if (each[0] === "local") await look(each);
+  await Promise.all(hosts.filter(([hostId]) => hostId !== "local").map(look));
+  return savedAccounts().flatMap(({ hostId }) => (out.has(hostId) ? [] : [hostId]));
+}
+
+/** Whether a computer this app reaches lets a device with key `key` in, as far as one is believed. */
+async function isDevice(key: string): Promise<boolean> {
+  const lists = await Promise.all(
+    accessHosts().map(async ([hostId, host]) => {
+      const answer = (await believes(hostId)) && (await host.request("access/get", {}));
+      return !!answer && "result" in answer && letIn(answer.result).includes(key);
+    }),
+  );
+  return lists.includes(true);
 }
 
 /**
@@ -3282,20 +3807,26 @@ function watchAccess(hostId: string): void {
         break;
       }
       after = answer.result.version;
-      showRequest(hostId, answer.result.pending);
+      showRequest(hostId, answer.result);
       void readKeyStanding(hostId, answer.result);
-      if (hostId === "local") noteAllowedAlone(answer.result);
+      void noteJoined(hostId, answer.result);
+      if (hostId === "local") {
+        noteTrust(answer.result);
+        if (answer.result.proven === false) void proveHere();
+      }
       // Another of the user's computers vouched for one waiting on its code, as the computer it
       // just joined does (`syncAccess`), so it signs in with no code asked for.
       for (const vouched of [
         ...answer.result.approvedHosts,
         ...(answer.result.allowedHosts ?? []),
+        ...((hostId === "local" && answer.result.joinedHosts) || []),
       ]) {
         const id = accountId(vouched);
         // This app's own save for an Allow isn't another computer vouching.
         if (allowing.has(id)) continue;
         const step = accountAccess.get(id)?.step;
-        if (step !== "needsCode" && step !== "compare" && step !== "confirm") continue;
+        const waits = step === "needsCode" || step === "compare" || step === "confirm";
+        if (!waits && step !== "finishSignIn") continue;
         endCompare(id);
         setAccess(id, undefined);
         void beginAccess(id);
@@ -3311,8 +3842,17 @@ function watchAccess(hostId: string): void {
   })();
 }
 
+/** Host `hostId`'s name, for people. */
+const hostLabel = (hostId: string) =>
+  hostId === "local"
+    ? localName()
+    : (accountOf(hostId)?.name ?? deviceOf(hostId)?.name ?? deviceOf(hostId)?.hostName ?? "");
+
 /** Host `hostId`'s waiting request, shown once it has its code, and no other of that host's. */
-function showRequest(hostId: string, pending: AccessRequest | undefined): void {
+function showRequest(
+  hostId: string,
+  { pending, unanswered }: Partial<Pick<AccessState, "pending" | "unanswered">> = {},
+): void {
   const before = JSON.stringify(accessRequests());
   for (const [id, each] of prompts) {
     if (id === pending?.id) continue;
@@ -3320,17 +3860,14 @@ function showRequest(hostId: string, pending: AccessRequest | undefined): void {
     if (!each.hosts.size) prompts.delete(id);
   }
   if (pending?.code && !ownRequests.has(pending.id)) {
-    const host =
-      hostId === "local"
-        ? localName()
-        : (accountOf(hostId)?.name ?? deviceOf(hostId)?.name ?? deviceOf(hostId)?.hostName ?? "");
+    const host = hostLabel(hostId);
     const shown = prompts.get(pending.id) ?? {
       prompt: {
         id: pending.id,
         name: pending.name,
         code: pending.code,
         host,
-        ...(pending.hosted && { hosted: true as const }),
+        ...(pending.hosted ? { hosted: true as const } : silentNames(unanswered)),
       },
       hosts: new Set<string>(),
     };
@@ -3429,10 +3966,16 @@ async function copyGuestLink(link: unknown): Promise<boolean> {
   return true;
 }
 
+/** The ID token this app last vouched for its computer with, by the connection it did on (0116). */
+const vouchedWith = new WeakMap<Connection, string>();
+
 /**
  * Copies who may sign in between the user's computers this app reaches (0091): the approved and
- * removed keys and approved host ids of every connected one `trustedLists` takes lists from, and
- * all their own relay ids, merged into each that lacks any. A computer that was offline catches up
+ * removed keys and approved host ids of every connected one `trustedLists` takes lists from, with
+ * this computer's own relay id and those Tailscale or ssh vouches for, merged into each that lacks
+ * any. What joined by itself isn't copied, as each computer judges a proof for itself (0116): that
+ * goes for this computer's id too, at one where this device only joined. One that added this computer
+ * with Allow alone but approves this device takes the device's word for it. A computer that was offline catches up
  * the next time it connects, removed computers included: an older plxd, which would take one back
  * from an old list, forgets it again here each time (0115).
  */
@@ -3455,18 +3998,49 @@ const syncAccess = coalesced(async () => {
   // that told it of one may be offline, leaving no other way to tell a restricted one.
   const own = known.find((each) => each.id === "local");
   if (!own || known.length < 2) return;
-  const { sources, removals } = trustedLists(known, own);
+  const { sources, removals } = trustedLists(known, own, shownHosts());
+  const tailnet = known.filter((each) => each.id.startsWith("tailnet:"));
   const union = unionLists(
     sources.map((each) => each.state),
-    known.map((each) => each.relayId),
+    [own.relayId, ...tailnet.map((each) => each.relayId), ...sshRelayIds.values()],
     removals,
   );
+  // An old removal isn't news to a computer whose user lets devices join everywhere else.
+  const open = sources.every((each) => each.state.requireApproval === false);
+  // One that added this computer with Allow alone, and hasn't taken its proof.
+  const marksUs = ({ allowedHosts, joinedHosts, requireApproval }: AccessState) =>
+    requireApproval !== undefined &&
+    !joinedHosts?.includes(own.relayId) &&
+    !!allowedHosts?.includes(own.relayId) &&
+    !isRemoved(removals, own.relayId);
+  const key = known.some((each) => each.state.joinedClients?.length || marksUs(each.state))
+    ? await (ownKey ??= deviceKey())
+    : undefined;
+  const withoutOwn = {
+    ...union,
+    approvedHosts: union.approvedHosts.filter((id) => id !== own.relayId),
+  };
   await Promise.all(
     known
       .filter((each) => each === own || !isRemoved(removals, each.relayId))
-      .map(async ({ host, state }) => {
+      .map(async ({ host, state, relayId }) => {
+        const proof = account?.proof(relayId);
+        // Once for each proof, or one that doesn't take it would be asked again at every change.
+        const vouch =
+          marksUs(state) &&
+          state.approvedClients.includes(key ?? "") &&
+          !!proof &&
+          vouchedWith.get(host) !== proof.idToken;
+        if (vouch) vouchedWith.set(host, proof.idToken);
         const keeps = keepsRemovals(host);
-        if (lacks(state, union, keeps)) await host.request("access/merge", union);
+        const onlyJoined = state.joinedClients?.some((c) => c.thumbprint === key);
+        const lists = onlyJoined ? withoutOwn : union;
+        if (vouch || lacks(state, lists, keeps))
+          await host.request("access/merge", {
+            ...lists,
+            ...(open && { requireApproval: false }),
+            ...(vouch && { proof }),
+          });
         if (keeps) return;
         for (const hostId of listedThoughRemoved(state, removals))
           await host.request("access/forgetHost", { hostId });

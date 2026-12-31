@@ -5,27 +5,41 @@ import type { AddressInfo } from "node:net";
 
 /**
  * The wait for one sign-in: `redirectUri` to send to Clerk, and `done`, which resolves to undefined
- * once signed in, or to why it stopped: an error from Clerk or `signIn`, `close`, or `timeoutMs`.
+ * once signed in, or to why it stopped: an error from Clerk or `take`, `close`, or `timeoutMs`.
  */
 export type Callback = {
   redirectUri: string;
+  /** How the first step ended. `done` resolves with it unless a second one follows. */
+  first: Promise<string | undefined>;
   done: Promise<string | undefined>;
+  /** Whether the browser came back from the last step, however that went. */
+  answered: () => boolean;
   close: () => void;
 };
 
+/** Trades the browser's code. Resolves to why it couldn't, or to the step that comes next. */
+export type Take = (code: string, redirectUri: string) => Promise<string | undefined | NextStep>;
+
+/** A second page of Clerk's, which the same tab goes straight on to (0116). */
+export type NextStep = { url: string; state: string; take: Take };
+
 /**
  * Waits on 127.0.0.1, on a port the OS picks, for the browser to come back from Clerk's sign-in
- * page to `/callback` (RFC 8252, 0067), then hands its code to `signIn`, which trades it in main,
+ * page to `/callback` (RFC 8252, 0067), then hands its code to `take`, which trades it in main,
  * so the browser never holds a token. Only a callback that carries `state` counts: anything else,
  * such as another local program or a page guessing the port, gets a 403 and the wait goes on.
+ * `signedIn` says the user is signed in already, so a failure leaves only this step to do again.
  */
 export async function serveCallback(
   state: string,
-  signIn: (code: string) => Promise<string | undefined>,
+  take: Take,
   timeoutMs = 15 * 60_000,
+  signedIn = false,
 ): Promise<Callback> {
   let settle!: (error: string | undefined) => void;
   const done = new Promise<string | undefined>((resolve) => (settle = resolve));
+  let settleFirst!: (error: string | undefined) => void;
+  const first = new Promise<string | undefined>((resolve) => (settleFirst = resolve));
 
   // A request that breaks off, such as a closed tab, just ends.
   const server = createServer((req, res) => void route(req, res).catch(() => res.destroy()));
@@ -35,6 +49,7 @@ export async function serveCallback(
   let answered = false;
   function stop(error: string | undefined) {
     clearTimeout(timer);
+    settleFirst(error);
     settle(error);
     server.close();
   }
@@ -48,28 +63,41 @@ export async function serveCallback(
       return void res.writeHead(403).end(t("Start signing in from the Parallax app."));
     answered = true;
     const code = url.searchParams.get("code");
-    const error = code
-      ? await signIn(code).catch((e: Error) => e.message)
+    const taken = code
+      ? await take(code, redirectUri).catch((e: Error) => e.message)
       : (url.searchParams.get("error_description") ??
         url.searchParams.get("error") ??
         t("Clerk sent no code."));
-    page(res, !!error);
-    setImmediate(() => stop(error));
+    if (typeof taken === "object") {
+      ({ state, take } = taken);
+      signedIn = true;
+      answered = false;
+      settleFirst(undefined);
+      const headers = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
+      return void res.writeHead(302, { ...headers, location: taken.url }).end();
+    }
+    page(res, !taken ? "done" : signedIn ? "unfinished" : "failed");
+    setImmediate(() => stop(taken));
   }
 
+  const redirectUri = `http://${host}/callback`;
   return {
-    redirectUri: `http://${host}/callback`,
+    redirectUri,
+    first,
     done,
+    answered: () => answered,
     close: () => stop(t("Sign-in was cancelled.")),
   };
 }
 
 /**
  * The page the browser ends on, styled as `plx connect`'s pages and the app's onboarding. A failure
- * shows a fixed message: the app gets the reason from `done`. Its style runs only with the
- * response's nonce, and it runs no script.
+ * shows a fixed message: the app gets the reason from `done`. `unfinished` is a second step that
+ * failed after the sign-in worked. Its style runs only with the response's nonce, and it runs no
+ * script.
  */
-function page(res: ServerResponse, failed: boolean) {
+function page(res: ServerResponse, ended: "done" | "unfinished" | "failed") {
+  const failed = ended === "failed";
   const nonce = randomUUID();
   const body = failed
     ? `<div class="hero"><span class="glow blue"></span><span class="glow coral"></span><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="part-blue" cx="6.5" cy="6.5" r="5.5" fill="#2b5cff"/><circle class="part-coral" cx="17.5" cy="17.5" r="5.5" fill="#ff4a1f"/></svg></div>
@@ -77,7 +105,11 @@ function page(res: ServerResponse, failed: boolean) {
 <p>${t("Your sign-in slipped out of view. Go back to Parallax to try again from a better angle.")}</p>`
     : `<div class="hero"><span class="glow blue"></span><span class="glow coral"></span><svg viewBox="0 0 24 24" aria-hidden="true"><clipPath id="overlap"><circle class="meet-blue" cx="9.5" cy="9.5" r="7"/></clipPath><circle class="meet-blue" cx="9.5" cy="9.5" r="7" fill="#2b5cff"/><circle class="meet-coral" cx="14.5" cy="14.5" r="7" fill="#ff4a1f"/><circle class="meet-coral" cx="14.5" cy="14.5" r="7" clip-path="url(#overlap)" fill="var(--overlap)"/></svg></div>
 <h1>${t("You're signed in")}</h1>
-<p>${t("You can close this tab and go back to Parallax.")}</p>`;
+<p>${
+        ended === "done"
+          ? t("You can close this tab and go back to Parallax.")
+          : t("One step is left. Go back to Parallax and choose Finish signing in.")
+      }</p>`;
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,

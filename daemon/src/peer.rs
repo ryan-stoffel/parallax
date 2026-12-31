@@ -47,7 +47,7 @@ use parallax_protocol::methods::{
 use parallax_protocol::{
     BundleApplyParams, BundleBeginParams, BundleDropParams, BundlePrepareParams, BundleReadParams,
     BundleWriteParams, ClientInfo, EventsEventParams, HostHealthParams, InitializeParams,
-    InitializeResult, ProtocolRange, RelayHost, RunId,
+    InitializeResult, ProtocolRange, RelayHost, RelayHostsResult, RunId,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -913,7 +913,7 @@ pub(crate) const HOSTS_FRESH: Duration = Duration::from_secs(15);
 pub(crate) struct RelayPeers {
     clients: Mutex<HashMap<String, (Plxd, Arc<RelayLink>)>>,
     /// The last list and when it came, by the wall clock, which runs on while this computer sleeps.
-    hosts: tokio::sync::Mutex<Option<(SystemTime, Vec<RelayHost>)>>,
+    hosts: tokio::sync::Mutex<Option<(SystemTime, RelayHostsResult)>>,
     /// Wakes [`crate::linked::run`] when a remote run needs following.
     pub followers: tokio::sync::Notify,
 }
@@ -941,9 +941,7 @@ impl RelayPeers {
         }
     }
 
-    /// The relay's list of this user's computers, this one marked: the last one read while it's at
-    /// most `max_age` old, else a new one. One dated later than now, after the clock was set back,
-    /// counts as old.
+    /// The relay's list of this user's computers, this one marked, as [`Self::listed`] has it.
     ///
     /// # Errors
     ///
@@ -953,6 +951,21 @@ impl RelayPeers {
         daemon: &Daemon,
         max_age: Duration,
     ) -> Result<Vec<RelayHost>, PeerError> {
+        Ok(self.listed(daemon, max_age).await?.hosts)
+    }
+
+    /// The relay's list of this user's computers and of those that left the account: the last one
+    /// read while it's at most `max_age` old, else a new one. One dated later than now, after the
+    /// clock was set back, counts as old.
+    ///
+    /// # Errors
+    ///
+    /// Why the relay wouldn't say.
+    pub(crate) async fn listed(
+        &self,
+        daemon: &Daemon,
+        max_age: Duration,
+    ) -> Result<RelayHostsResult, PeerError> {
         if !crate::relay::wanted(daemon).await {
             return Err(PeerError::Failed(
                 "Reach from anywhere is off on this computer".to_owned(),
@@ -1015,7 +1028,7 @@ mod tests {
             // The clock was set back since.
             (now + Duration::from_hours(1), false),
         ] {
-            *peers.hosts.lock().await = Some((listed, Vec::new()));
+            *peers.hosts.lock().await = Some((listed, super::RelayHostsResult::default()));
             let read = peers.hosts(&daemon, Duration::from_mins(5)).await;
             assert_eq!(read.is_ok(), kept, "{read:?}");
             // A dial takes a name from any of them.

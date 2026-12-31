@@ -526,6 +526,21 @@ export interface ParallaxBridge {
    */
   answerAccess(id: string, allow: boolean, readOnly?: boolean): Promise<string | undefined>;
   /**
+   * The devices and computers that got into the user's computers by themselves, with the account
+   * (0116), until the user closes what tells of them (`closeJoined`) or removes them. Those that this
+   * computer or one the user added says joined come first, then the newest. Calls `listener`
+   * now and on every change. Returns the unsubscribe function.
+   */
+  onDeviceJoined(listener: (devices: JoinedDevice[]) => void): () => void;
+  /** The user has seen the devices `ids` from `onDeviceJoined`, which never tells of them again. */
+  closeJoined(ids: string[]): Promise<void>;
+  /**
+   * Removes a device `onDeviceJoined` told of from every computer this app reaches, and the
+   * computer it runs on from the account. New devices need approval from then on. Resolves to an
+   * error for people, or to who hasn't confirmed. One known to be let in still stays, with `still`.
+   */
+  removeJoined(id: string): Promise<RemovedJoined | string>;
+  /**
    * The link a browser takes this computer from at the hosted client (0108): its relay id in the
    * fragment, and no secret. Resolves to an error for people when plxd can't say its id.
    */
@@ -688,8 +703,16 @@ export interface ParallaxBridge {
    * Opens Clerk's sign-in page in the system browser, or its sign-up page if `create`. Settles once
    * the browser signs the app in, another sign-in replaces it, or it times out. Resolves to an
    * error for people, or undefined.
+   *
+   * The browser then goes on to a second page (0116), which this doesn't wait for: `Profile` says
+   * `unfinished` until it's done.
    */
   signIn(create: boolean): Promise<string | undefined>;
+  /**
+   * Opens the sign-in's second page alone (0116), for a sign-in that's `unfinished`: once allowed,
+   * this device gets into the account's computers with no code. Settles as `signIn` does.
+   */
+  finishSignIn(): Promise<string | undefined>;
   /**
    * Opens the account's page on Clerk in the system browser, where its name and picture change,
    * or with `security`, its Security page: password, passkeys, devices, and deleting the account.
@@ -742,6 +765,11 @@ export type Profile = {
   lastName: string;
   email: string;
   picture?: string;
+  /**
+   * The sign-in's second step isn't done (0116), so new computers still ask for a code.
+   * `finishSignIn` does it.
+   */
+  unfinished?: true;
 };
 
 /** What the sidebar's Update button and Settings > About's updates card show. */
@@ -892,8 +920,35 @@ export type DeviceHost = {
   route?: string;
   /** The faster way its messages go now, when they left the relay of a `relay:` route (0118). */
   carried?: Carried;
-  /** Added with Allow alone, so agent work doesn't trust it (PLX-1402). */
+  /**
+   * Connected, and nothing shows it's really the user's (0116), so agents don't work with it and
+   * this app takes no lists from it. Clears by itself once that computer shows it's on the account.
+   */
   addedWithAllow?: true;
+};
+
+/** A device or computer that got in by itself, for `onDeviceJoined` (0116). */
+export type JoinedDevice = {
+  /** What `removeJoined` takes. */
+  id: string;
+  /** The name it gave, or empty. */
+  name: string;
+  /** The computer it got into, by name. */
+  host: string;
+  /**
+   * It's removed on this computer, and these computers, by name, still let it in. It goes by itself
+   * once each has heard of the removal. One the user closed can come back this way.
+   */
+  still?: string[];
+};
+
+/** What `removeJoined` did. */
+export type RemovedJoined = {
+  /**
+   * The account's other computers, by name, that couldn't say whether they let it in, as one that's
+   * offline can't. Those known to are in its `still`. Empty once all the rest confirmed.
+   */
+  unheard: string[];
 };
 
 /** What else `revokeDevice` cuts off, for a lost computer (0115). */
@@ -919,6 +974,11 @@ export type RevokedDevice = RemoteSessionsResult & {
  */
 export type AccountAccess =
   /**
+   * A new computer, and the sign-in here has its second step left (0116). `finishSignIn` ends this
+   * for every computer at once.
+   */
+  | { step: "finishSignIn" }
+  /**
    * `offline` while the computer is offline or doesn't answer, as a leftover from an old install
    * would: no dialog asks for its code then, unless the user picks Enter code. `quiet` also asks with
    * no dialog: after starting over, a computer added with Allow alone takes only its typed code.
@@ -926,7 +986,12 @@ export type AccountAccess =
   | { step: "needsCode"; error?: string; offline?: true; quiet?: true }
   | { step: "pairing" }
   /** A new computer's code, which the user allows here only if it shows the same. */
-  | { step: "compare"; code: string }
+  | {
+      step: "compare";
+      code: string;
+      /** The names of the user's computers that were online but didn't answer it (0116). */
+      silent?: string[];
+    }
   /** Allowed here, and waiting for that computer's own screen to confirm too. */
   | { step: "confirm"; code: string }
   | { step: "signingIn" }
@@ -962,6 +1027,11 @@ export type AccessPrompt = {
   host: string;
   /** It's a web browser at the hosted client (0108), which Allow lets in read-only by default. */
   hosted?: true;
+  /**
+   * The names of the user's computers that were online but didn't answer the one it asked, which is
+   * why it didn't join by itself (0116).
+   */
+  silent?: string[];
 };
 
 /** Parallax Connect on this computer (0056). */
@@ -1018,6 +1088,8 @@ export const withheldMethods = [
   "relay/id",
   "access/get",
   "access/merge",
+  "access/prove",
+  "access/signOut",
   "access/approve",
   "access/deny",
   "access/remove",

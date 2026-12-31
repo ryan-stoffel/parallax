@@ -13,6 +13,7 @@ import {
   type DeviceHost,
   type DeviceIcon,
   type HostResponse,
+  type JoinedDevice,
   type LanHost,
   type ParallaxBridge,
   type Profile,
@@ -767,6 +768,7 @@ const guestFiles = (() => {
 const lan = {
   on: false,
   relay: guestShown,
+  approval: false,
   sessions: (guestShown
     ? [
         { id: "s-phone", name: "Ryan's iPhone", createdAt: "2026-11-02T18:04:00Z" },
@@ -1081,6 +1083,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
     relay: lan.relay,
     hostedClient: hosted.on,
     localhostSites: hosted.localhost,
+    requireApproval: lan.approval,
     deviceIcon: connect.icon,
   }),
   "guest/list": () => ({ links: hosted.links }),
@@ -1097,6 +1100,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
   "host/settings/set": (p) => {
     lan.on = p.remote ?? lan.on;
     lan.relay = p.relay ?? lan.relay;
+    lan.approval = p.requireApproval ?? lan.approval;
     hosted.on = p.hostedClient ?? hosted.on;
     hosted.localhost = p.localhostSites ?? hosted.localhost;
     if (!hosted.on) hosted.links = [];
@@ -1114,6 +1118,7 @@ const handlers: { [M in Method]?: Handler<M> } = {
       relay: lan.relay,
       hostedClient: hosted.on,
       localhostSites: hosted.localhost,
+      requireApproval: lan.approval,
       deviceIcon: connect.icon,
     };
   },
@@ -2092,6 +2097,8 @@ let accessRequests: AccessPrompt[] = accountsShown
     ? [{ id: "req-web", name: "Chrome on Windows", code: "204817", host: "macbook", hosted: true }]
     : [];
 const accessListeners = new Set<(requests: AccessPrompt[]) => void>();
+let tellJoined: (devices: JoinedDevice[]) => void = () => {};
+const joinedPhone = { id: "s-phone", name: "Ryan's iPhone", host: "Mac mini" };
 const setupApprovedListeners = new Set<(name: string) => void>();
 
 function deviceHosts(): DeviceHost[] {
@@ -2837,6 +2844,23 @@ export const mockBridge: ParallaxBridge = {
     accessListeners.add(listener);
     return () => accessListeners.delete(listener);
   },
+  onDeviceJoined: (listener) => {
+    tellJoined = listener;
+    if (location.hash.includes("joined")) setTimeout(() => listener([joinedPhone]), 500);
+    return () => {};
+  },
+  closeJoined: async () => tellJoined([]),
+  // Another computer that let it in is offline.
+  removeJoined: async () => {
+    await delay(undefined, 400);
+    tellJoined([{ ...joinedPhone, still: ["MacBook Pro"] }]);
+    return { unheard: ["studio"] };
+  },
+  finishSignIn: async () => {
+    await delay(undefined, 1500);
+    for (const listener of profileListeners) listener(profile);
+    return undefined;
+  },
   answerAccess: async (id) => {
     await delay(undefined, 400);
     accessRequests = accessRequests.filter((r) => r.id !== id);
@@ -2938,7 +2962,10 @@ export const mockBridge: ParallaxBridge = {
 
   onProfile: (listener) => {
     profileListeners.add(listener);
-    listener(onboarding || /signedout|moved/.test(location.hash) ? null : profile);
+    const unfinished = location.hash.includes("unfinished") || undefined;
+    listener(
+      onboarding || /signedout|moved/.test(location.hash) ? null : { ...profile, unfinished },
+    );
     return () => profileListeners.delete(listener);
   },
   accountMoved: () => delay(location.hash.includes("moved")),

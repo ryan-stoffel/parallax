@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Checks from outside, signed out, that Clerk's two "Parallax Devices" OAuth applications still can't
+# be used without a browser and PKCE (0116). Their ID tokens let a device in with no code, so a
+# device code, or an authorization request with no PKCE, would let someone talk a user into signing in
+# a key that isn't theirs. Clerk's dashboard has a switch for each, so no test here would notice.
+#
+# It also warns when Clerk publishes a signing key that plxd doesn't carry. Clerk changes keys only when
+# asked to, and once it signs with that one, no new device joins by itself until a release has it.
+#
+# Exits 1, which stops the release, only on a definite wrong answer. Without a clear one, as when
+# Clerk is down or changed, it tries again, then warns and exits 0: an outage there holds up no
+# release. RETRY_WAIT is how many seconds it waits in between.
+set -euo pipefail
+
+# As in apps/desktop/src/preload/accountProof.ts (plan-release.test compares them).
+apps="https://clerk.parallax.codes pSYBuQAECNZfqmyp
+https://adjusted-mastodon-8705.clerk.accounts.dev KJR0Dse1v9LNmajv"
+
+redirect=parallax://oauth/callback
+
+# As PROOF_KEYS in daemon/src/clerk.rs (plan-release.test compares them).
+known="SraMRNopzt3OQu8Fd16egDqIi9qvkCzEiokLiEt4wuQ O2kmuU9xmu0_B9I5GvcIXTioJ7gYKmMdFhn89GhRpHk
+PHApHXpcLrBnIHni67SpRj9qk70aPtZCT8PqQfzHQjE hMOJk97R7bXLrq3EPr5QlzLyXEIfv3wE4Qtj4IHsErM"
+
+# Warns of each key Clerk publishes at $1 that isn't one of those, by its RFC 7638 thumbprint.
+look_at_keys() {
+  local jwk key
+  while read -r jwk; do
+    key=$(printf %s "$jwk" | openssl dgst -sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '=')
+    if grep -qwF -- "$key" <<< "$known"; then continue; fi
+    echo "::warning::Clerk publishes the signing key $key at $1, which plxd doesn't carry. Add it to PROOF_KEYS in daemon/src/clerk.rs before Clerk signs with it (0116)." >&2
+  done < <(curl -sS --max-time 10 "$1/.well-known/jwks.json" | jq -c '.keys[]? | {e, kty, n}' || true)
+}
+
+# Clerk's answer to an authorization request of application $2 at $1, with $3 appended: the page it
+# sends the browser to, or nothing.
+authorize() {
+  curl -sS --max-time 10 -o /dev/null -w '%{redirect_url}' \
+    "$1/oauth/authorize/continue?response_type=code&client_id=$2&redirect_uri=parallax%3A%2F%2Foauth%2Fcallback&scope=openid&state=0123456789abcdef&nonce=check$3" || true
+}
+
+# Prints ok, wrong, or unclear for application $2 at $1.
+look() {
+  local device with without
+  device=$(curl -sS --max-time 10 --data-urlencode "client_id=$2" --data-urlencode scope=openid "$1/oauth/device_authorization" || true)
+  if grep -q '"device_code"' <<< "$device"; then echo "wrong: it hands out a device code"; return; fi
+  # The same request with PKCE has to reach the sign-in page, or a refusal without says nothing.
+  with=$(authorize "$1" "$2" "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256")
+  without=$(authorize "$1" "$2" "")
+  if [[ $with != https://*/sign-in* ]]; then echo "unclear: it doesn't take a sign-in"; return; fi
+  if [[ $without == https://*/sign-in* ]]; then echo "wrong: it takes a sign-in without PKCE"; return; fi
+  if [[ $without != "$redirect?"*error=* ]]; then echo "unclear: no answer to a sign-in without PKCE"; return; fi
+  if ! grep -q '"error"' <<< "$device"; then echo "unclear: no answer to a device code request"; return; fi
+  echo ok
+}
+
+while read -r api id; do
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || sleep "${RETRY_WAIT:-5}"
+    answer=$(look "$api" "$id")
+    case "$answer" in
+      ok) break ;;
+      wrong*)
+        echo "::error::Clerk application $id at $api is set up wrong: ${answer#wrong: }. Fix it in Clerk's dashboard before releasing (0116)." >&2
+        exit 1
+        ;;
+    esac
+  done
+  look_at_keys "$api"
+  if [ "$answer" = ok ]; then echo "check-clerk: $id is fine" >&2
+  else echo "::warning::Couldn't check Clerk application $id at $api: ${answer#unclear: }. The release goes on (0116)." >&2; fi
+done <<< "$apps"

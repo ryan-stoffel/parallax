@@ -29,11 +29,11 @@ use crate::schedule::{PrFailureLogParams, PrFailureLogResult};
 use crate::{
     AccessApproveParams, AccessForgetHostParams, AccessGetParams, AccessMergeParams,
     AccessRemoveParams, AccessRequestParams, AccessSetReadOnlyParams, AccessSetupCodeParams,
-    AccessSetupCodeResult, AccessState, Issue, IssueComment, IssueCommentParams,
-    IssueConnectParams, IssueConnectResult, IssueConnectionsParams, IssueConnectionsResult,
-    IssueContainersParams, IssueContainersResult, IssueCreateParams, IssueDetail,
-    IssueDisconnectParams, IssueDisconnectResult, IssueGetParams, IssueListParams, IssueListResult,
-    IssueSetStateParams,
+    AccessSetupCodeResult, AccessSignOutParams, AccessState, AccountProof, Issue, IssueComment,
+    IssueCommentParams, IssueConnectParams, IssueConnectResult, IssueConnectionsParams,
+    IssueConnectionsResult, IssueContainersParams, IssueContainersResult, IssueCreateParams,
+    IssueDetail, IssueDisconnectParams, IssueDisconnectResult, IssueGetParams, IssueListParams,
+    IssueListResult, IssueSetStateParams,
 };
 use crate::{
     AccountsDefaultsGetParams, AccountsDefaultsGetResult, AccountsDefaultsSetParams,
@@ -748,6 +748,14 @@ method_table! {
         /// `access/merge`: merges another host's approved, removed, and read-only lists into this
         /// one's, with its counts of removed computers behind `hostRemovals` (0115).
         AccessMerge = "access/merge": AccessMergeParams => AccessState;
+        /// `access/prove`: gives this host the [`AccountProof`] that names it (0116), which it checks
+        /// and keeps, and shows the account's other computers over the relay so they trust it.
+        /// Gated on `accountJoin`.
+        AccessProve = "access/prove": AccountProof => AccessState;
+        /// `access/signOut`: the user signed out of the account on this computer (0116). Until someone
+        /// signs in on it again (`relay/register`), no proof lets anything new in, and the host shows
+        /// none of its own. What was let in before stays. Gated on `accountJoin`.
+        AccessSignOut = "access/signOut": AccessSignOutParams => AccessState;
         /// `access/setReadOnly`: makes a session's device read-only, for every session of its key,
         /// and closes those sessions' connections so they reconnect read-only. No method undoes
         /// it (0091). Answers as `remote/sessions` does. Gated on `readOnlyDevices`.

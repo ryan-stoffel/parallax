@@ -294,7 +294,13 @@ pub struct RemoteRevokeParams {
 /// Params of `relay/id`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct RelayIdParams {}
+pub struct RelayIdParams {
+    /// A random value of the client's, 16 to 128 characters, for the host to sign with the key its
+    /// relay id names. An older plxd leaves the signature out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub challenge: Option<String>,
+}
 
 /// Result of `relay/id` (0091): this host's relay id, the JWK thumbprint of its host key, which an
 /// `account:` connection pins, and its current routes, so a client can refresh them.
@@ -310,6 +316,23 @@ pub struct RelayIdResult {
     #[serde(default)]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub routes: Vec<String>,
+    /// What shows the host holds the key `host_id` names, when the client sent a challenge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signed: Option<SignedChallenge>,
+}
+
+/// A host key's signature of a client's challenge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SignedChallenge {
+    /// The key's P-256 coordinates, whose JWK thumbprint is the relay id, as base64url.
+    pub x: String,
+    /// See `x`.
+    pub y: String,
+    /// The ECDSA signature with SHA-256 of `parallax-relay-id`, a line break, and the challenge, as
+    /// the 64 bytes of r and s in base64url.
+    pub signature: String,
 }
 
 /// Params of `relay/pushKey`.
@@ -327,6 +350,11 @@ pub struct RelayPushKeyResult {
     /// 32 random bytes, for AES-256-GCM, in base64url.
     pub key: String,
 }
+
+/// Params of `access/signOut`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessSignOutParams {}
 
 /// Params of `access/get`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -372,6 +400,36 @@ pub struct AccessState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
     pub host_removals: BTreeMap<String, u32>,
+    /// The devices that let themselves in (0116), which nobody approved by hand, so they're apart
+    /// from `approved_clients` and no client copies them to another host. This and the rest down to
+    /// `require_approval` are behind the `accountJoin` capability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<JoinedClient>>", optional)]
+    pub joined_clients: Vec<JoinedClient>,
+    /// The computers trusted here on their [`AccountProof`] alone (0116), kept apart the same way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub joined_hosts: Vec<String>,
+    /// Whether this computer can show the account's other ones that it's on the account. False
+    /// until `access/prove` gives it an [`AccountProof`] for the account it's on now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proven: Option<bool>,
+    /// `requireApproval` in `host/settings`: nothing joins here by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub require_approval: Option<bool>,
+    /// Those of `read_only_clients` that are browsers' keys (0108), which start read-only and so are
+    /// no reason to require approval. A client copies them to the other hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub browser_clients: Vec<String>,
+    /// The names of the account's computers that were online but didn't say what they removed, the
+    /// last time something would have joined here by itself (0116). It needed a code instead. One
+    /// from before `accountJoin` never says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub unanswered: Vec<String>,
     /// A new device's request, while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -380,6 +438,41 @@ pub struct AccessState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub setup_approved: Option<String>,
+}
+
+/// A device that let itself in with the account (0116).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinedClient {
+    /// The device's `DPoP` key thumbprint.
+    pub thumbprint: String,
+    /// The name it gave.
+    pub name: String,
+    /// When it first got in, in RFC 3339.
+    pub joined_at: String,
+    /// The relay id of the computer it runs on, once that computer's proof names it back, so removing
+    /// the device can remove that computer too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub computer: Option<String>,
+}
+
+/// What shows a device's or a computer's key belongs to the account (0116): the ID token of a
+/// browser sign-in whose `nonce` is the hash of the keys here. It opens nothing by itself, since
+/// whoever shows it must also hold the key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountProof {
+    /// Clerk's ID token, from the OAuth application that does only this.
+    pub id_token: String,
+    /// The device's `DPoP` key thumbprint, if the sign-in named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device: Option<String>,
+    /// The computer's relay id, if the sign-in named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub computer: Option<String>,
 }
 
 /// A new device's request to sign in, which one of the user's approved devices approves once
@@ -434,6 +527,21 @@ pub struct AccessMergeParams {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
     pub host_removals: BTreeMap<String, u32>,
+    /// Those of `read_only_clients` that are browsers' keys, as [`AccessState::browser_clients`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub browser_clients: Vec<String>,
+    /// False when every computer these lists come from has `requireApproval` off, so nothing in them
+    /// turns it on here (0116). It turns nothing off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub require_approval: Option<bool>,
+    /// The calling device's own proof (0116), when its key is approved here and its computer isn't
+    /// trusted: the device vouches for the computer, which is then trusted even with
+    /// `requireApproval` on or after being added with Allow alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proof: Option<AccountProof>,
 }
 
 /// Params of `access/approve` and `access/deny`.

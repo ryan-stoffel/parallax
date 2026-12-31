@@ -66,7 +66,7 @@ On the computer that should receive the work:
 
 From another computer, open its card in **Settings > Computers** and use the switch there.
 
-It needs Parallax Connect on both computers. Turning it on also turns on **Network access**, and turning that off turns this off too. A computer [added with Allow alone](/docs/computers/connect#compare-a-code-or-type-one) can't take part.
+It needs Parallax Connect on both computers. Turning it on also turns on **Network access**, and turning that off turns this off too. A server you signed in over SSH [needs its setup code typed first](/docs/computers/connect#compare-a-code-or-type-one).
 
 > [!WARNING]
 > An agent that's allowed in can do whatever you can on this computer. If an agent on one computer is misled by something it reads, it can reach every computer that has this on.

@@ -7,9 +7,8 @@
 // account's name, password, and deletion are on Clerk's account pages, since an OAuth token
 // can't change the user. Deletion opens that page in the sign-in sheet, where the user is signed
 // in already, and the phone refreshes its token before and after to learn how it ended (PLX-1608).
-import { sha256 } from "@noble/hashes/sha2.js";
+// A sign-in goes on to a second page, on which Clerk names this phone's key (0116, proveKey.ts).
 import { t } from "i18next";
-import { randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import * as SecureStore from "expo-secure-store";
 import {
   createContext,
@@ -22,9 +21,12 @@ import {
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { authorize } from "../modules/pinned-tls";
+import { signedByOldKey } from "../../desktop/src/preload/accountProof";
+import type { AccountProof } from "../../desktop/src/protocol/generated/protocol";
+import { deviceThumbprint } from "./accountHosts";
 import { keychain } from "./host";
 import { ClerkError, deleteOnClerk, MOVED, refreshOrSignOut, restore, type Deletion, type Refreshed } from "./clerkSession";
-import { base64url } from "./pairing";
+import { codeFlow, deviceClientId, proveKey, type Clerk } from "./proveKey";
 import { forgetThreadStatus } from "./push";
 import { UserRound } from "lucide-react-native";
 
@@ -43,8 +45,6 @@ const PUBLISHABLE_KEY = "pk_live_Y2xlcmsucGFyYWxsYXguY29kZXMk";
 const CLIENT_ID = process.env.EXPO_PUBLIC_CLERK_CLIENT_ID ?? "mp9Q72aAbB0LC83O";
 const SCOPES = "profile email offline_access";
 const KEY = "account";
-/** Where Clerk sends the sign-in back: one of the OAuth application's redirect URIs. */
-const REDIRECT = "parallax://oauth/callback";
 
 /**
  * The Frontend API a publishable key names: base64 of `<host>$` after `pk_test_` or `pk_live_`. A
@@ -60,6 +60,7 @@ export const SECURITY = `${PORTAL}/user/security`;
 
 /** What Clerk's userinfo says of the user, as much as the app shows. */
 interface User {
+  sub?: string;
   email?: string;
   given_name?: string;
   family_name?: string;
@@ -72,19 +73,28 @@ interface Session {
   refreshToken: string;
   user: User;
   api: string;
+  /** What shows the account's computers that this phone's key is on the account (0116). */
+  proof?: AccountProof;
 }
 
-async function token(params: Record<string, string>) {
-  const res = await fetch(`${API}/oauth/token`, {
+/** Posts `form` to one of Clerk's OAuth endpoints. Throws `ClerkError` with its reason. */
+async function post(path: string, form: Record<string, string>): Promise<Record<string, unknown>> {
+  const res = await fetch(`${API}/oauth/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: CLIENT_ID, ...params }).toString(),
+    body: new URLSearchParams(form).toString(),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok || typeof body["access_token"] !== "string") {
-    const why = [body["error_description"], body["error"]].find((v) => typeof v === "string");
-    throw new ClerkError(String(why ?? t("Clerk answered {{status}}.", { status: res.status })), body["error"] === "invalid_grant");
-  }
+  if (res.ok) return body;
+  const why = [body["error_description"], body["error"]].find((v) => typeof v === "string");
+  throw new ClerkError(String(why ?? t("Clerk answered {{status}}.", { status: res.status })), body["error"] === "invalid_grant");
+}
+
+const clerk: Clerk = { api: API, open: authorize, post };
+
+/** The tokens in Clerk's answer. */
+function tokens(body: Record<string, unknown>) {
+  if (typeof body["access_token"] !== "string") throw new ClerkError(t("Clerk answered {{status}}.", { status: 200 }));
   const expiresIn = typeof body["expires_in"] === "number" ? body["expires_in"] : 3600;
   return {
     access: { token: body["access_token"], expiresAt: Date.now() + expiresIn * 1000 },
@@ -95,8 +105,8 @@ async function token(params: Record<string, string>) {
 async function userinfo(bearer: string): Promise<User> {
   const res = await fetch(`${API}/oauth/userinfo`, { headers: { Authorization: `Bearer ${bearer}` } });
   if (!res.ok) throw new ClerkError(t("Clerk answered {{status}}.", { status: res.status }));
-  const { email, given_name, family_name, picture } = (await res.json()) as User;
-  return { email, given_name, family_name, picture };
+  const { sub, email, given_name, family_name, picture } = (await res.json()) as User;
+  return { sub, email, given_name, family_name, picture };
 }
 
 interface AccountValue {
@@ -117,6 +127,13 @@ interface AccountValue {
    * from Clerk, as an account's computer takes only a token issued in the last minute (0091).
    */
   accessToken: (fresh?: boolean) => Promise<string | undefined>;
+  /** What shows a computer that this phone's key `device` is on the account, once there's one (0116). */
+  proof: (device: string) => AccountProof | undefined;
+  /**
+   * The second step of the sign-in alone, for one that doesn't have it: undefined on an instance of
+   * Clerk's without it. Resolves to why it failed, for people, or undefined.
+   */
+  finishSignIn?: () => Promise<string | undefined>;
 }
 
 const AccountContext = createContext<AccountValue | null>(null);
@@ -131,6 +148,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const refreshing = useRef<Promise<unknown>>(Promise.resolve());
   /** Clerk's deletion page closed and Clerk hasn't answered since, so the next refresh decides. */
   const unconfirmed = useRef(false);
+  /** When `currentProof` last read the keys Clerk signs with. */
+  const signingKeysAt = useRef(-Infinity);
   latest.current.session = session;
   const setAccess = (access: { token: string; expiresAt: number } | undefined) => {
     latest.current.access = access;
@@ -169,49 +188,43 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     notice,
 
     async signIn(create) {
-      const verifier = base64url(randomBytes(32));
-      const state = base64url(randomBytes(16));
-      const params = new URLSearchParams({
-        response_type: "code",
-        client_id: CLIENT_ID,
-        redirect_uri: REDIRECT,
-        scope: SCOPES,
-        state,
-        code_challenge: base64url(sha256(utf8ToBytes(verifier))),
-        code_challenge_method: "S256",
-      });
-      const page = `${API}/oauth/authorize?${params.toString()}`;
-      // Create an account starts on Clerk's sign-up page, which then continues the same sign-in.
-      const url = create ? `${PORTAL}/sign-up?redirect_url=${encodeURIComponent(page)}` : page;
-      let callback: string;
       try {
-        callback = await authorize(url);
-      } catch (e) {
-        return (e as { code?: string }).code === "ERR_CANCELED" ? undefined : (e as Error).message;
-      }
-      // React Native's URL has no searchParams.
-      const query = callback.split("?")[1] ?? "";
-      const answer = new Map(
-        query.split("&").map((pair) => pair.split("=").map((p) => decodeURIComponent(p.replaceAll("+", " "))) as [string, string]),
-      );
-      const code = answer.get("code");
-      if (answer.get("state") !== state || !code)
-        return answer.get("error_description") ?? t("Sign-in didn't finish. Try again.");
-      try {
-        const fresh = await token({
-          grant_type: "authorization_code",
-          code,
-          code_verifier: verifier,
-          redirect_uri: REDIRECT,
-        });
+        // Create an account starts on Clerk's sign-up page, which then continues the same sign-in.
+        const signUp = (page: string) => `${PORTAL}/sign-up?redirect_url=${encodeURIComponent(page)}`;
+        const fresh = tokens(await codeFlow(clerk, CLIENT_ID, { scope: SCOPES }, create ? signUp : undefined));
         if (!fresh.refreshToken) return t("Clerk sent no refresh token.");
         const user = await userinfo(fresh.access.token);
+        const next: Session = { refreshToken: fresh.refreshToken, user, api: API };
+        // Kept before the second page, so quitting the app on it doesn't undo the sign-in.
+        await SecureStore.setItemAsync(KEY, JSON.stringify(next), keychain);
+        // Before the phone counts as signed in, so its first computer already gets the proof. The
+        // sign-in stands without one, and Settings offers this step again.
+        const proof = deviceClientId(API) && (await deviceThumbprint().then((key) => proveKey(clerk, key, user.sub)).catch(() => undefined));
         setAccess(fresh.access);
         setNotice(undefined);
-        await save({ refreshToken: fresh.refreshToken, user, api: API });
+        await save({ ...next, ...(proof && { proof }) });
         return undefined;
       } catch (e) {
-        return (e as Error).message;
+        return cancelled(e) ? undefined : (e as Error).message;
+      }
+    },
+
+    proof: (device) => {
+      const proof = latest.current.session?.proof;
+      return proof?.device === device ? proof : undefined;
+    },
+
+    finishSignIn: !deviceClientId(API) ? undefined : async () => {
+      const bearer = await value.accessToken();
+      if (!bearer) return t("Sign in to Parallax again.");
+      try {
+        const { sub } = await userinfo(bearer);
+        const proof = await proveKey(clerk, await deviceThumbprint(), sub);
+        const held = latest.current.session;
+        if (held) await save({ ...held, proof });
+        return undefined;
+      } catch (e) {
+        return cancelled(e) ? undefined : (e as Error).message;
       }
     },
 
@@ -220,11 +233,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       await endSession();
       // Revokes this phone's refresh token only: other devices stay signed in.
       if (held)
-        await fetch(`${API}/oauth/token/revoke`, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ client_id: CLIENT_ID, token: held.refreshToken }).toString(),
-        }).catch(() => undefined);
+        await post("token/revoke", { client_id: CLIENT_ID, token: held.refreshToken }).catch(() => undefined);
     },
 
     async deleteAccount() {
@@ -254,16 +263,35 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     return next;
   }
 
+  /**
+   * The proof the phone holds, unless Clerk signed it with a key it has since replaced (0116): no
+   * computer can check that one anymore, so Settings offers the step again. Looked at once an hour.
+   */
+  async function currentProof() {
+    if (latest.current.session?.proof && Date.now() - signingKeysAt.current > 3_600_000) {
+      signingKeysAt.current = Date.now();
+      const jwks = await fetch(`${API}/.well-known/jwks.json`).then(
+        (res) => (res.ok ? res.json() : undefined) as Promise<unknown>,
+        () => undefined,
+      );
+      const held = latest.current.session?.proof;
+      if (held && signedByOldKey(held.idToken, jwks)) return undefined;
+    }
+    return latest.current.session?.proof;
+  }
+
   async function refresh(fresh: boolean): Promise<Refreshed<string>> {
     const { access, session } = latest.current;
     if (!fresh && access && access.expiresAt - 60_000 > Date.now()) return { state: "valid", value: access.token };
     if (!session) return { state: "refused" };
     const answer = await refreshOrSignOut(async () => {
-      const answer = await token({ grant_type: "refresh_token", refresh_token: session.refreshToken });
+      const answer = tokens(await post("token", { grant_type: "refresh_token", client_id: CLIENT_ID, refresh_token: session.refreshToken }));
       setAccess(answer.access);
       // Each refresh also refreshes the profile, so a sign-in from before the picture gets it.
       const user = await userinfo(answer.access.token).catch(() => session.user);
-      await save({ ...session, user, refreshToken: answer.refreshToken ?? session.refreshToken });
+      const proof = await currentProof();
+      const refreshToken = answer.refreshToken ?? session.refreshToken;
+      await save({ refreshToken, user, api: session.api, ...(proof && { proof }) });
       return answer.access.token;
     }, endSession);
     // The first answer from Clerk after an unconfirmed deletion settles it.
@@ -273,6 +301,13 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   }
   return <AccountContext value={value}>{children}</AccountContext>;
 }
+
+/** What the step left of a sign-in is for, said beside its button (0116). */
+export const finishStep = () =>
+  t("Allow Parallax once more in your browser, so your computers trust this one without asking for a code.");
+
+/** Whether the user closed Clerk's page, which needs no message. */
+const cancelled = (e: unknown) => (e as { code?: string }).code === "ERR_CANCELED";
 
 export function SignIn() {
   const c = useColors();
@@ -313,6 +348,11 @@ export function SignIn() {
         >
           <T style={{ fontSize: 15, color: c.accent }}>{t("Create an account")}</T>
         </Pressable>
+        {deviceClientId(API) && (
+          <T muted style={{ fontSize: 13, lineHeight: 18, textAlign: "center" }}>
+            {t("Your browser asks you to allow Parallax twice: once to sign in, and once so your computers trust this one.")}
+          </T>
+        )}
         {error ? (
           <T alert style={{ color: c.danger, fontSize: 14, textAlign: "center" }}>
             {error}

@@ -22,8 +22,17 @@ export type Settings = {
   lan?: SavedLan[];
   /** The other computers on the signed-in account (0091), as Parallax Relay last listed them. */
   accounts?: SavedAccount[];
-  /** The key and account that joined the relay, so not being listed means removed (PLX-1312). */
-  joinedRelay?: { hostId: string; user: string };
+  /**
+   * The key and account that joined the relay, so not being listed means removed (PLX-1312), and
+   * whether this computer's plxd knows that the user signed out since (0116).
+   */
+  joinedRelay?: { hostId: string; user: string; signedOut?: true };
+  /**
+   * The devices that joined by themselves (0116) and the user closed what told of them, by key, and
+   * such computers, as `account:<relay id>`, and those of both that each host had at this app's first
+   * look, by its relay id, so each is news once.
+   */
+  joined?: { hosts: Record<string, string[]>; told: string[] };
   /** The ssh destination Open in uses for a host, by host id, when the user set one (PLX-1343). */
   sshDestinations?: Record<string, string>;
 };
@@ -62,6 +71,7 @@ export function readSettings(file: string): Settings {
     devices = [],
     lan = [],
     accounts = [],
+    joined,
     sshDestinations = {},
   } = raw as Record<string, unknown>;
   if (!Array.isArray(hosts)) throw new Error(t("`hosts` isn't a list"));
@@ -136,7 +146,12 @@ export function readSettings(file: string): Settings {
       typeof destination === "string" ? checkHost({ name: "", destination }) : t("not a string");
     if (typeof checked === "string") throw new Error(`\`sshDestinations\` ${id}: ${checked}`);
   }
-  return { ...raw, hosts } as Settings;
+  // Only what this app already told of, so one that isn't right starts over.
+  const { hosts: looked, told } = (joined ?? {}) as Record<string, unknown>;
+  const names = (list: unknown) => Array.isArray(list) && list.every((s) => typeof s === "string");
+  const byHost = typeof looked === "object" && looked !== null && !Array.isArray(looked);
+  const kept = byHost && Object.values(looked).every(names) && names(told) ? joined : undefined;
+  return { ...raw, hosts, joined: kept } as Settings;
 }
 
 /** Writes the settings whole, through a temporary file, so a crash never leaves half a file. */

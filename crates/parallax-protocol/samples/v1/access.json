@@ -66,7 +66,8 @@
     "params": {
       "approvedClients": ["NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"],
       "removedClients": [],
-      "approvedHosts": ["kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA"]
+      "approvedHosts": ["kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA"],
+      "requireApproval": false
     }
   },
   {
@@ -160,6 +161,105 @@
       "removedClients": ["Qm9vZ3JhcGhpY2FsbHktZXF1YWwtdGh1bWJwcmludA0"],
       "approvedHosts": [],
       "hostRemovals": { "kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA": 1 }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 10,
+    "method": "access/prove",
+    "params": {
+      "idToken": "<id token>",
+      "device": "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs",
+      "computer": "tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 10,
+    "result": {
+      "version": 12,
+      "account": "user_2abc",
+      "approvedClients": ["NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"],
+      "removedClients": [],
+      "approvedHosts": [],
+      "joinedClients": [
+        {
+          "thumbprint": "Qm9vZ3JhcGhpY2FsbHktZXF1YWwtdGh1bWJwcmludA0",
+          "name": "iPhone",
+          "joinedAt": "2026-12-27T16:12:00Z",
+          "computer": "kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA"
+        }
+      ],
+      "joinedHosts": ["kZ3Ua8Qe0pX5y6mN9bR2tLwVc4jH7sD1fG8oI3uE5nA"],
+      "proven": true,
+      "requireApproval": false
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 11,
+    "method": "relay/id",
+    "params": { "challenge": "zJ4c0m2m5m1Yk3yF0eN9qQ" }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 11,
+    "result": {
+      "hostId": "tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE",
+      "routes": ["192.168.1.5"],
+      "signed": {
+        "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+        "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+        "signature": "<es256 signature>"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 12,
+    "method": "access/get",
+    "params": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 12,
+    "result": {
+      "version": 13,
+      "account": "user_2abc",
+      "approvedClients": ["NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"],
+      "removedClients": [],
+      "approvedHosts": [],
+      "readOnlyClients": ["Qm9vZ3JhcGhpY2FsbHktZXF1YWwtdGh1bWJwcmludA0"],
+      "browserClients": ["Qm9vZ3JhcGhpY2FsbHktZXF1YWwtdGh1bWJwcmludA0"],
+      "proven": true,
+      "requireApproval": false,
+      "unanswered": ["studio"],
+      "pending": {
+        "id": "5bD1qJ2nV8rT0wX3yZ6aCg",
+        "name": "iPhone",
+        "thumbprint": "Vm9vZ3JhcGhpY2FsbHktZXF1YWwtdGh1bWJwcmludA0",
+        "code": "071344",
+        "expiresAt": "2026-10-30T16:12:00Z"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 13,
+    "method": "access/signOut",
+    "params": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 13,
+    "result": {
+      "version": 14,
+      "account": "user_2abc",
+      "approvedClients": ["NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"],
+      "removedClients": [],
+      "approvedHosts": [],
+      "proven": false,
+      "requireApproval": false
     }
   }
 ]

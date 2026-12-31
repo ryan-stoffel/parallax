@@ -110,6 +110,8 @@ import {
   useAccountAlarms,
   useAccountMoveNotices,
   useConnectNotices,
+  useFinishSignInNotice,
+  useJoinedNotices,
   useRelayCapNotices,
   useConnectionAlarms,
   useOutdatedAlarms,
@@ -843,6 +845,8 @@ export function App() {
   useAccountAlarms();
   useAccountMoveNotices();
   useConnectNotices();
+  useFinishSignInNotice();
+  useJoinedNotices();
   useRelayCapNotices();
   useUpdateAlarms();
   const needsYou = useNeedsYouAlarm(listed, (hostId, orchestratorId) =>

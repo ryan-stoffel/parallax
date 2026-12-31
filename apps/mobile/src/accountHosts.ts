@@ -1,7 +1,9 @@
 // The account's computers (0091): listed by Parallax Relay, reached over their LAN or relay routes
 // (routes.ts), each pinned to its host id, and signed in to with the account. A signed-in phone
-// whose key a computer approved gets a session there; a new phone is approved
-// once, by typing a new computer's setup code or by matching a code on another device (access.ts).
+// whose key a computer approved gets a session there. A new phone shows each computer what its
+// sign-in proved of its key, and gets in at once (0116). At one that requires approval, or with no
+// such proof, it's approved once, by typing a new computer's setup code or by matching a code on
+// another device (access.ts).
 //
 // What the phone keeps, in the Keychain on this phone only: one DPoP key for every account host,
 // as `plxd dial`'s `device_key`, each host's session, the hosts it trusts, and its request limits.
@@ -29,8 +31,8 @@ import {
 } from "./access";
 import { msg } from "../../desktop/src/i18n";
 import type { KeyStanding } from "../../desktop/src/preload/bridge";
-import { addedBack, joinRemovals, removalsOf, stillListed, type Removals } from "../../desktop/src/preload/hostRemovals";
-import type { RelayUsage } from "../../desktop/src/protocol/generated/protocol";
+import { addedBack, isRemoved, joinRemovals, removalsOf, stillListed, type Removals } from "../../desktop/src/preload/hostRemovals";
+import type { AccountProof, RelayUsage } from "../../desktop/src/protocol/generated/protocol";
 import { relayCapNotice } from "../../desktop/src/renderer/relayCap";
 import { keychain, spakePair } from "./host";
 import { base64url, fromBase64url, newDpopSecret, proof, thumbprint } from "./pairing";
@@ -73,7 +75,7 @@ interface Stored {
   key: string;
   /** Each host's session token, by host id. */
   sessions: Record<string, string>;
-  /** The hosts this phone uses: approved with its own code, or listed by one it uses. */
+  /** The hosts this phone uses: approved with its own code, listed by one it uses, or joined (0116). */
   trusted: string[];
   /** Those added with Allow alone, here or as a proved computer said, which add to no lists. */
   allowed?: string[];
@@ -171,6 +173,11 @@ export class AccountHosts {
    */
   standing?: KeyStanding;
   /**
+   * The names of the computers that were online but didn't answer the last one this phone started a
+   * request with, which is why it took a code (0116).
+   */
+  silent: string[] = [];
+  /**
    * The highest counts of removals any computer gave (0115). Not proved, so they only say how high a
    * count must be when the user adds a computer back.
    */
@@ -184,14 +191,20 @@ export class AccountHosts {
     private readonly token: (fresh?: boolean) => Promise<string | undefined>,
     /** This phone's name, as hosts list it. */
     readonly label: string,
+    /** What shows a host that key `device` is on the account (0116), if this phone has that. */
+    private readonly proofOf: (device: string) => AccountProof | undefined = () => undefined,
   ) {}
 
-  static async load(token: (fresh?: boolean) => Promise<string | undefined>, label: string) {
+  static async load(
+    token: (fresh?: boolean) => Promise<string | undefined>,
+    label: string,
+    proofOf?: (device: string) => AccountProof | undefined,
+  ) {
     const raw = await SecureStore.getItemAsync(KEY, keychain).catch(() => null);
     const stored: Stored = raw
       ? (JSON.parse(raw) as Stored)
       : { key: base64url(newDpopSecret()), sessions: {}, trusted: [], books: {} };
-    const hosts = new AccountHosts(stored, token, label);
+    const hosts = new AccountHosts(stored, token, label, proofOf);
     if (!raw) await hosts.save();
     return hosts;
   }
@@ -207,6 +220,16 @@ export class AccountHosts {
   /** This phone's DPoP key thumbprint, which hosts approve. */
   get thumbprint() {
     return thumbprint(this.secret);
+  }
+
+  /** What a new host takes instead of a code: Clerk's word that this phone's key is on the account. */
+  get proof() {
+    return this.proofOf(this.thumbprint);
+  }
+
+  /** Whether this phone started over, after which its computers want an Allow whatever it proves. */
+  get startedOver() {
+    return !!this.stored.retired?.length;
   }
 
   /** The hosts this phone uses and has sessions with. */
@@ -294,10 +317,10 @@ export class AccountHosts {
       .filter((each) => (each.paired || this.proved.includes(each.id)) && !this.allowed.includes(each.id))
       .flatMap((each) => current(each, "allowedHosts"));
     const allowed = [...new Set([...this.allowed, ...marks])];
-    // Only a computer this phone's own record proves may lead the user to start over, as any other
-    // may be a fake one.
+    // As in `mayLead`, but only the proved computers' lists say which others are proved.
     const proved = provedAmong(known, [...this.proved, ...(this.stored.verified ?? [])], allowed, removals);
-    for (const { lists } of proved.sources) this.mark(keyStandingIn(this.thumbprint, lists));
+    const told = proved.sources.length ? proved.sources : known.filter((each) => this.mayLead(each.id));
+    for (const { lists } of told) this.mark(keyStandingIn(this.thumbprint, lists));
     const verified = [...new Set([...(this.stored.verified ?? []), ...proved.ids])].filter(
       (id) => !proved.marked.has(id),
     );
@@ -317,8 +340,11 @@ export class AccountHosts {
     return known.map((each) => {
       const trust = trustedFor(each, known, this.proved, allowed, removals);
       const kept = (ids: string[]) => stillListed(ids, removals, trust.removals);
-      const lists = [...trust.sources.map((source) => source.lists), retired];
-      return { ...each, union: merged(lists, kept(this.proved), kept(allowed), trust.removals) };
+      const lists = trust.sources.map((source) => source.lists);
+      const union = merged([...lists, retired], kept(this.proved), kept(allowed), trust.removals);
+      // An old removal isn't news to a computer whose user lets devices join everywhere else (0116).
+      const open = lists.every((source) => source.requireApproval === false);
+      return { ...each, union: { ...union, ...(open && { requireApproval: false }) } };
     });
   }
 
@@ -348,6 +374,24 @@ export class AccountHosts {
   private isVerified(hostId: string) {
     const record = [...this.proved, ...(this.stored.verified ?? [])];
     return record.includes(hostId) && !this.allowed.includes(hostId);
+  }
+
+  /**
+   * Whether what `hostId` says of this phone's key may lead the user to start over: only a computer
+   * this phone's own record proves, as any other may be a fake one. A phone that joined by itself
+   * (0116), then or before starting over, may prove none, so it takes the word of any it uses. A fake
+   * one could then make the user start over, but the new key still needs an Allow with matching codes
+   * on every real one.
+   */
+  private mayLead(hostId: string) {
+    const provesAny = [...this.proved, ...(this.stored.verified ?? [])].some((id) => this.isVerified(id));
+    if (provesAny || !(this.proof || this.startedOver)) return this.isVerified(hostId);
+    return this.trusts(hostId);
+  }
+
+  /** Whether starting over ends with this phone asking for an Allow, or takes a typed code (`askable`). */
+  get asksAfterStartOver() {
+    return this.stored.trusted.some((id) => this.isVerified(id));
   }
 
   /**
@@ -645,7 +689,10 @@ export class AccountHosts {
    * Signs in at `at` with a fresh Clerk token. An approved key gets a session, kept. Otherwise the
    * host holds a request: with a value this phone kept for it, it goes on; with none, it starts
    * one only when the user `ask`ed, and both ends then show its code. With `compare`, a host that
-   * answers with a session at once showed no code to compare, so it's refused and nothing is kept.
+   * answers with a session at once showed no code to compare, so it's refused and nothing is kept,
+   * unless this phone showed it its proof (0116). That host is then used, and proves nothing of
+   * itself, so it still adds to no lists. One that was removed gets no proof, as it's the user's to
+   * add back.
    */
   private async signIn(
     at: Endpoint,
@@ -654,6 +701,7 @@ export class AccountHosts {
     compare = false,
   ): Promise<{ session: string } | { gate: Gate; request?: string }> {
     const path = "/api/auth/account";
+    let shown: AccountProof | undefined;
     const { status, json } = await this.inTurn(async () => {
       // The one place a sign-in gets a token, so it holds however the caller got here, as when a
       // computer held its descriptor's answer across starting over.
@@ -663,12 +711,13 @@ export class AccountHosts {
       if (!token) throw new Error(t("Sign in to Parallax again."));
       // Starting over replaced the key meanwhile, and decides which computers get a token.
       if (this.stored.key !== key) throw new Error(t("This phone started over."));
+      shown = isRemoved(this.stored.removals, hostId) ? undefined : this.proof;
       const answer = await this.call(
         at,
         "POST",
         path,
         { DPoP: proof(this.secret, "POST", `${at.base}${path}`, token) },
-        { token, clientLabel: this.label },
+        { token, clientLabel: this.label, ...(shown && { proof: shown }) },
       );
       // That answer is for the old key, and says nothing of the new one.
       if (this.stored.key !== key) throw new Error(t("This phone started over."));
@@ -677,15 +726,16 @@ export class AccountHosts {
     // Already approved: trusted only if it already was, by a code or a host this phone uses, or if
     // this phone asked, and was allowed while it couldn't hear. That Allow may have come from any
     // of them, as it covers them all.
+    if (status === 200 && shown) return this.approved(hostId, json, this.askedAny, "joined");
     if (status === 200 && compare) throw new Denied(t(NO_CODE));
     if (status === 200) return this.approved(hostId, json, this.askedAny);
     if (status === 401 || status === 403) {
-      // Any computer this phone's own record doesn't prove may be a fake one.
-      if (status === 403 && describeRefusal(json) === DEVICE_REMOVED && this.isVerified(hostId))
+      if (status === 403 && describeRefusal(json) === DEVICE_REMOVED && this.mayLead(hostId))
         this.mark("removed");
       throw new Refused(describeRefusal(json) ?? t("That computer refused this phone's sign-in."));
     }
     if (status !== 202) throw new Error(describeRefusal(json) ?? t("That computer answered {{status}}.", { status }));
+    this.silent = silentNames(json["unanswered"]);
     const requestId = String(json["request"]);
     const committed = String(json["commitment"]);
     const now = Date.now();
@@ -742,29 +792,32 @@ export class AccountHosts {
    * this phone: typed it, or matched it on another device. That ends any other request and any
    * stop, since it covers every computer. `how` says what the user did here: `tapped` marks one
    * allowed with a tap on its code alone, which adds to no lists, and `typed` proves one set up with
-   * its typed code. Either adds back a removed computer (0115). Without it, the phone can't tell who
-   * approved it, or if anyone did.
+   * its typed code. Either adds back a removed computer (0115). `joined` marks one that took this
+   * phone's proof (0116), and trusts that one alone. Without any, the phone can't tell who approved
+   * it, or if anyone did.
    */
   private async approved(
     hostId: string,
     answer: Record<string, unknown>,
     byCode: boolean,
-    how?: "tapped" | "typed",
+    how?: "tapped" | "typed" | "joined",
   ) {
     const session = String(answer["accessToken"] ?? "");
     if (!session) throw new Error(t("That computer sent no session."));
     const { trusted, books, allowed = [], removals } = this.stored;
     // Above every count heard, or a computer that knows of a removal would undo this (0115).
     const known = joinRemovals([removals, { [hostId]: removalsOf(this.heard, hostId) }]);
-    const back = how ? addedBack(known, hostId) : {};
+    const back = how && how !== "joined" ? addedBack(known, hostId) : {};
     this.stored = {
       ...this.stored,
       ...(Object.keys(back).length > 0 && { removals: joinRemovals([removals, back]) }),
       sessions: { ...this.stored.sessions, [hostId]: session },
       ...(how === "tapped" && !allowed.includes(hostId) && { allowed: [...allowed, hostId] }),
       ...(how === "typed" && !this.proved.includes(hostId) && { proved: [...this.proved, hostId] }),
-      ...(byCode && {
+      ...((byCode || how === "joined") && {
         trusted: trusted.includes(hostId) ? trusted : [...trusted, hostId],
+      }),
+      ...(byCode && {
         books: Object.fromEntries(Object.entries(books).map(([id, book]) => [id, forgetRequest(book)])),
         askingStopped: undefined,
       }),
@@ -778,7 +831,8 @@ export class AccountHosts {
    * or goes on with the one it kept. Resolves once approved, after `onCode` shows the code to
    * match on another device, or on that computer's own screen. It's given `allow`, for the user's
    * tap on that computer's code: the device its setup command named gets in on that alone, and any
-   * other gets `onConfirm`, as that computer must confirm too. Rejects when it's denied or lapses,
+   * other gets `onConfirm`, as that computer must confirm too. One that takes this phone's proof lets
+   * it in with none of that (0116). Rejects when it's denied or lapses,
    * with a message for people, which ends that request: the user may ask again, which starts a new
    * one, counted.
    */
@@ -815,9 +869,15 @@ export class AccountHosts {
         );
       });
       const giveUp = requestDeadline();
+      const before = this.stored.sessions[hostId];
       for (;;) {
         if (Date.now() >= giveUp) throw new Denied(t(LAPSED));
-        const step = await Promise.race([this.approval(at, { request }, true), allowedHere]);
+        const step = await Promise.race([this.approval(at, { request }, true), allowedHere]).catch((e: unknown) => {
+          // `showProof` got this phone in meanwhile, which ends its request there.
+          if (this.stored.sessions[hostId] !== before) return undefined;
+          throw e;
+        });
+        if (!step) return;
         if ("session" in step) {
           await this.approved(hostId, step.session, true, tapped ? "tapped" : undefined);
           return;
@@ -832,9 +892,22 @@ export class AccountHosts {
   }
 
   /**
+   * Shows each of `hosts` this phone's proof, as once its sign-in is finished (0116), and uses those
+   * that let it in. One that didn't is left as it was, for the user to allow this phone on.
+   */
+  async showProof(hosts: { hostId: string; choices: RouteChoices }[]) {
+    const show = async ({ hostId, choices }: (typeof hosts)[number]) => {
+      const { at } = await this.first(hostId, ordered(hostId, choices), inOrder(choices));
+      await this.signIn(at, hostId, false).finally(at.close);
+    };
+    await Promise.all(hosts.map((host) => show(host).catch(() => {})));
+  }
+
+  /**
    * Compares codes with new computer `hostId`, which nothing vouches for, so it may be one the relay
    * made up. It takes no session until `decide` says the user allowed the code, and then marks the
-   * computer `allowed`, so it adds to no lists. Without the Allow it asks nothing more
+   * computer `allowed`, so it adds to no lists. One that takes this phone's proof shows no code and
+   * lets it in at once (0116). Without the Allow it asks nothing more
    * of the host, which withdraws the request. `onConfirm` says the computer must confirm too, as its
    * setup named no device. Rejects when it's denied or lapses, with a message for people.
    */
@@ -847,6 +920,7 @@ export class AccountHosts {
     const { at } = await this.first(hostId, ordered(hostId, choices), inOrder(choices));
     try {
       const signed = await this.signIn(at, hostId, true, true);
+      if ("session" in signed) return;
       if (!("gate" in signed) || signed.gate.kind !== "waiting" || !signed.request)
         throw new Error(t("That computer didn't start a request."));
       const request = signed.request;
@@ -893,6 +967,9 @@ export class AccountHosts {
   }
 }
 
+/** This phone's key, made on first use, for a sign-in to have Clerk name it (0116). */
+export const deviceThumbprint = async () => (await AccountHosts.load(async () => undefined, "")).thumbprint;
+
 /** The highest count worth beating: one near plxd's limit would leave none for later removals. */
 const MOST_HEARD = 0x7fffffff;
 
@@ -911,6 +988,14 @@ class Refused extends Error {}
 
 /** A new device's request that ended, denied or lapsed. Starting another is the user's to do. */
 export class Denied extends Refused {}
+
+/** The computers `names` says didn't answer. What says so isn't trusted yet, so they're kept short. */
+export const silentNames = (names: unknown): string[] =>
+  (Array.isArray(names) ? names : [])
+    .filter((name) => typeof name === "string")
+    .map((name) => name.replace(/\p{Cc}/gu, "").slice(0, 64).trim())
+    .filter((name) => name)
+    .slice(0, 10);
 
 const describeRefusal = (json: Record<string, unknown>) =>
   typeof json["error_description"] === "string" ? json["error_description"] : undefined;

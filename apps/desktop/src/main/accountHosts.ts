@@ -1,4 +1,5 @@
 import { t } from "i18next";
+import { createHash, createPublicKey, verify } from "node:crypto";
 
 import type { Carried, DeviceIcon, KeyStanding, Outage } from "../preload/bridge";
 import type {
@@ -6,6 +7,7 @@ import type {
   RelayHost,
   RelayHostsResult,
   RemoteSessionsResult,
+  SignedChallenge,
 } from "../protocol/generated/protocol";
 import {
   exceptOwn,
@@ -15,6 +17,7 @@ import {
   removalsOf,
   stillListed,
   type Removals,
+  withinReach,
 } from "../preload/hostRemovals";
 import { inOrder, isRelay, routeList, routesAhead, type RouteChoices } from "../preload/routeList";
 import { isDeviceIcon } from "./connect";
@@ -58,6 +61,27 @@ export const relayIdOf = (id: string): string | undefined =>
 export const isRelayId = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 
+/** Whether `signed` is `challenge` signed by the key that relay id `hostId` names (`relay/id`). */
+export function signsAs(
+  hostId: string,
+  challenge: string,
+  { x, y, signature }: SignedChallenge,
+): boolean {
+  const key = { crv: "P-256", kty: "EC", x, y };
+  // The members in this order are what a JWK thumbprint hashes (RFC 7638).
+  if (createHash("sha256").update(JSON.stringify(key)).digest("base64url") !== hostId) return false;
+  try {
+    return verify(
+      "sha256",
+      Buffer.from(`parallax-relay-id\n${challenge}`),
+      { key: createPublicKey({ key, format: "jwk" }), dsaEncoding: "ieee-p1363" },
+      Buffer.from(signature, "base64url"),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A Clerk token's user id, its JWT's `sub`, read without checking the signature: main got the
  * token from Clerk itself, and only passes the id to a plxd it trusts (`relay/sign`). Undefined
@@ -68,6 +92,7 @@ export const tokenSubject = (token: string) => claim(token, "sub");
 /** A Clerk token's instance, its JWT's `iss`, read as [`tokenSubject`] reads `sub` (PLX-1465). */
 export const tokenIssuer = (token: string) => claim(token, "iss");
 
+/** A string in a JWT's payload, or of its header with a `.` before it, unchecked as above. */
 function claim(token: string, name: string): string | undefined {
   try {
     const payload = JSON.parse(
@@ -494,9 +519,29 @@ export class RelayRest extends Rest {
 /** What `plxd dial --account --sign-in` prints, a line each. */
 export type SignInAnswer =
   | { status: "approved"; name: string; routes: string[] }
-  | { status: "pending"; request: string; code: string }
+  /** `silent` names the computers online that didn't answer it, so it let nothing join (0116). */
+  | { status: "pending"; request: string; code: string; silent?: string[] }
   /** The user clicked Allow, and the computer waits for its own screen to confirm too. */
   | { status: "confirm" };
+
+/**
+ * `silent` as its `names` say it, or nothing without any. They may come from a computer that nothing
+ * shows to be the user's, and stand beside a code, so they're kept short.
+ */
+export function silentNames(names: unknown): { silent?: string[] } {
+  if (!Array.isArray(names)) return {};
+  const silent = names
+    .filter((name) => typeof name === "string")
+    .map((name) =>
+      name
+        .replace(/\p{Cc}/gu, "")
+        .slice(0, 64)
+        .trim(),
+    )
+    .filter((name) => name)
+    .slice(0, 10);
+  return silent.length ? { silent } : {};
+}
 
 /** One line of `plxd dial --account --sign-in`'s output, or undefined for anything else. */
 export function parseSignIn(line: string): SignInAnswer | undefined {
@@ -518,7 +563,12 @@ export function parseSignIn(line: string): SignInAnswer | undefined {
     typeof value["code"] === "string" &&
     /^\d{6}$/.test(value["code"])
   )
-    return { status: "pending", request: value["request"], code: value["code"] };
+    return {
+      status: "pending",
+      request: value["request"],
+      code: value["code"],
+      ...silentNames(value["unanswered"]),
+    };
   if (value["status"] === "confirm") return { status: "confirm" };
   return undefined;
 }
@@ -526,7 +576,8 @@ export function parseSignIn(line: string): SignInAnswer | undefined {
 /**
  * A host's approved, removed, and read-only keys and approved host ids, as `access/merge` takes
  * them, with its counts of removed computers (0115). A plxd from before read-only devices leaves
- * out the read-only keys, and one from before the counts leaves them out.
+ * out the read-only keys, and one from before the counts leaves them out. `joinedHosts` are the
+ * computers whose proof it took (0116), which no merge carries.
  */
 export type Lists = Pick<
   AccessState,
@@ -535,8 +586,10 @@ export type Lists = Pick<
   | "approvedHosts"
   | "allowedHosts"
   | "readOnlyClients"
+  | "browserClients"
   | "hostRemovals"
->;
+> &
+  Partial<Pick<AccessState, "joinedHosts">>;
 
 /** `plxd dial` exits with this when no route answered. */
 export const EXIT_UNAVAILABLE = 4;
@@ -565,40 +618,58 @@ export type Trusted<T> = {
 
 /**
  * Which of `known` this app takes lists from (0091), `own` being this computer's plxd, which it
- * always trusts. A computer added with Allow alone may be a fake one the user clicked through, so
- * it gets lists but gives none: nothing it says reaches the user's other computers. Marks count
- * only from a computer that isn't marked itself, so a fake one can't demote the real ones. A
- * removed computer gives none either, whatever it says of itself, and only the removals it knows of
- * still count, no returns. A mark from before the last
- * change to a computer that `own` knows of doesn't count (0115). Each `relayId` must be what the
- * connection pins, never what the computer says of itself.
+ * always trusts. The rest need something that shows they're the user's (0116): `shown` have it from
+ * outside the lists, as Tailscale or ssh vouches for them, `own` took their proof, or one of these
+ * approves them. Any other may be one the relay made up, so it gets lists but gives none: nothing it
+ * says reaches the user's other computers. One added with Allow alone gives none either, whatever
+ * else a list says of it, unless `own` took its proof since, and marks count only from a computer that isn't marked itself, so a fake
+ * one can't demote the real ones. A removed computer gives none, whatever it says of itself, and only
+ * the removals it knows of still count, no returns. A mark or approval from before the last change to
+ * a computer that `own` knows of doesn't count (0115). Each `relayId` must be what the connection
+ * pins, never what the computer says of itself.
  */
 export function trustedLists<T extends { relayId: string; state: Lists }>(
   known: T[],
   own: T | undefined,
+  shown: Iterable<string> = [],
 ): Trusted<T> {
   const ours = own?.state.hostRemovals;
-  const speaks = known.filter((each) => each === own || !isRemoved(ours, each.relayId));
-  const allowed = new Set(own?.state.allowedHosts ?? []);
-  for (let size = -1; size !== allowed.size;) {
-    size = allowed.size;
-    for (const { relayId, state } of speaks)
-      if (!allowed.has(relayId))
-        for (const id of state.allowedHosts ?? [])
-          if (removalsOf(state.hostRemovals, id) >= removalsOf(ours, id)) allowed.add(id);
-  }
-  const unmarked = (each: T) => each === own || !allowed.has(each.relayId);
-  let sources = speaks.filter(unmarked);
+  const joined = own?.state.joinedHosts ?? [];
+  const counted = ({ state }: T, name: "approvedHosts" | "allowedHosts") =>
+    (state[name] ?? []).filter((id) => removalsOf(state.hostRemovals, id) >= removalsOf(ours, id));
+  const marks = (each: T) => counted(each, "allowedHosts").filter((id) => !joined.includes(id));
+  const allowed = new Set(own ? marks(own) : []);
   let gone: Removals = {};
+  const out = new Set<string>();
+  // Each mark or removal starts the walk again, as that computer may have vouched for another.
   for (;;) {
+    const vouched = new Set([...shown, ...joined]);
+    const gives = (each: T) =>
+      each === own ||
+      (vouched.has(each.relayId) &&
+        !allowed.has(each.relayId) &&
+        !isRemoved(ours, each.relayId) &&
+        !out.has(each.relayId));
+    for (let size = -1; size !== vouched.size;) {
+      size = vouched.size;
+      for (const each of known.filter(gives))
+        for (const id of counted(each, "approvedHosts")) vouched.add(id);
+    }
+    const sources = known.filter(gives);
+    const marked = allowed.size;
+    for (const each of sources)
+      if (each === own || !allowed.has(each.relayId)) for (const id of marks(each)) allowed.add(id);
+    if (allowed.size !== marked) continue;
     const said = sources.map((each) =>
-      each === own ? (ours ?? {}) : exceptOwn(each.state.hostRemovals, each.relayId),
+      each === own
+        ? (ours ?? {})
+        : withinReach(exceptOwn(each.state.hostRemovals, each.relayId), ours),
     );
     const removals = joinRemovals([gone, ...said]);
-    const left = sources.filter((each) => each === own || !isRemoved(removals, each.relayId));
-    if (left.length === sources.length) return { sources, allowed, removals };
+    const removed = sources.filter((each) => each !== own && isRemoved(removals, each.relayId));
+    if (!removed.length) return { sources, allowed, removals };
+    for (const { relayId } of removed) out.add(relayId);
     gone = joinRemovals([gone, ...said.map(onlyRemoved)]);
-    sources = left;
   }
 }
 
@@ -626,21 +697,28 @@ export function unionLists(
     ),
   );
   const readOnly = new Set(states.flatMap((s) => s.readOnlyClients ?? []));
+  const browsers = new Set(states.flatMap((s) => s.browserClients ?? []));
   return {
     approvedClients: [...approved].sort(),
     removedClients: [...removed].sort(),
     approvedHosts: [...hosts].sort(),
     ...(allowed.size > 0 && { allowedHosts: [...allowed].sort() }),
     ...(readOnly.size > 0 && { readOnlyClients: [...readOnly].sort() }),
+    ...(browsers.size > 0 && { browserClients: [...browsers].sort() }),
     ...(Object.keys(removals).length > 0 && { hostRemovals: removals }),
   };
 }
 
 /**
  * Whether `state` lacks anything in `union`, so the host needs an `access/merge`. A plxd that
- * doesn't keep counts of removed computers (0115), not `counts`, can't lack one.
+ * doesn't keep counts of removed computers (0115), not `counts`, can't lack one, and neither can one
+ * from before 0116 lack which read-only keys are browsers'.
  */
-export function lacks(state: Lists, union: Lists, counts = true): boolean {
+export function lacks(
+  state: Lists & Pick<AccessState, "requireApproval">,
+  union: Lists,
+  counts = true,
+): boolean {
   const has = (list: string[], want: string[]) => want.every((each) => list.includes(each));
   return (
     !has(state.approvedClients, union.approvedClients) ||
@@ -648,6 +726,8 @@ export function lacks(state: Lists, union: Lists, counts = true): boolean {
     !has(state.approvedHosts, union.approvedHosts) ||
     !has(state.allowedHosts ?? [], union.allowedHosts ?? []) ||
     !has(state.readOnlyClients ?? [], union.readOnlyClients ?? []) ||
+    (state.requireApproval !== undefined &&
+      !has(state.browserClients ?? [], union.browserClients ?? [])) ||
     (counts &&
       Object.entries(union.hostRemovals ?? {}).some(
         ([id, count]) => removalsOf(state.hostRemovals, id) < (count ?? 0),

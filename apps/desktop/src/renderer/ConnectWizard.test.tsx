@@ -105,6 +105,28 @@ test("with no dialog open the prompt asks for the code on its own, then confirms
   expect(document.querySelector("h2")!.textContent).toBe("build-box is added");
 });
 
+test("a computer that waits for the sign-in's second step offers that, or a code (0116)", async () => {
+  const waiting = computer({ access: { step: "finishSignIn" } });
+  const parallax = Object.assign(
+    bridge(() => [waiting]),
+    { finishSignIn: vi.fn(async () => undefined), askAgain: vi.fn(async () => {}) },
+  );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  // The account lists it once the dialog is open.
+  for (const devices of [[], [waiting]])
+    await act(async () =>
+      root!.render(<ConnectWizard channel="stable" devices={devices} onClose={() => {}} />),
+    );
+  const press = (label: string) =>
+    act(async () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === label)!.click(),
+    );
+  await press("Finish signing in");
+  expect(parallax.finishSignIn).toHaveBeenCalledOnce();
+  await press("Use a code instead");
+  expect(parallax.askAgain).toHaveBeenCalledWith(waiting.id);
+});
+
 test("the terminal path gives a command for each OS that needs nothing installed", () => {
   const scripts = "https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts";
   expect(connectCommand("stable", "unix")).toBe(

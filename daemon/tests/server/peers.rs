@@ -30,7 +30,7 @@ async fn set_agent_work(client: &mut Client, on: bool) {
 }
 
 /// `POST /api/auth/peer` by `key`, as another computer named `Mac`: its status and JSON body.
-async fn ask(port: u16, key: &DpopKey) -> (u16, Value) {
+pub(crate) async fn ask(port: u16, key: &DpopKey) -> (u16, Value) {
     let proof = key.proof(
         "POST",
         &format!("https://127.0.0.1:{port}/api/auth/peer"),
@@ -271,7 +271,10 @@ async fn the_caller_refuses_a_computer_its_own_list_never_approved() {
     let refused = client.call::<PeerCall>(call.clone()).await.unwrap_err();
     assert!(refused.message.contains("hasn't approved"), "{refused:?}");
 
-    let own = client.call::<RelayId>(RelayIdParams {}).await.unwrap();
+    let own = client
+        .call::<RelayId>(RelayIdParams::default())
+        .await
+        .unwrap();
     let refused = client
         .call::<PeerCall>(PeerCallParams {
             computer: own.host_id,
@@ -309,7 +312,7 @@ async fn peer_methods_are_only_for_the_local_socket() {
     let token = answer["accessToken"].as_str().unwrap().to_owned();
 
     let host_id = client
-        .call::<RelayId>(RelayIdParams {})
+        .call::<RelayId>(RelayIdParams::default())
         .await
         .unwrap()
         .host_id;

@@ -30,7 +30,7 @@ import { HOSTED_READ_ONLY } from "../guestLinks";
 import { useConnectedNow, useShownConnection } from "../ConnectionStatus";
 import { localId } from "../hosts";
 import { dismiss, notify } from "../notifications";
-import { useProfile } from "../profile";
+import { signInSteps, useProfile } from "../profile";
 import { ParallaxMark } from "../logos";
 import { QrCode } from "../QrCode";
 import { ConfirmDialog, Dialog, IconButton } from "../ui";
@@ -59,7 +59,7 @@ const GRANTS = msg(
  * (0091). Shown with `t`.
  */
 const READ_ONLY_FOR_GOOD = msg(
-  "This can't be undone. To give it full access, revoke it, then pair it again, or choose Start over with a new key in that device's Settings.",
+  "This can't be undone. To give it full access, revoke it, then pair it again, or choose Start over with a new key in that device's Settings. From then on, your computers ask you before letting in a new device.",
 );
 
 /** How the connection check names a part. Shown with `t`. */
@@ -137,6 +137,8 @@ export function useLocalAccess({ watchSessions = true } = {}) {
   const [agentWork, setAgentWork] = useState<boolean>();
   // This computer's `localhostSites`, on a plxd that has it.
   const [sites, setSites] = useState<boolean>();
+  // This computer's `requireApproval`, on a plxd that has it and is signed in.
+  const [approval, setApproval] = useState<boolean>();
   const applySettings = useCallback(
     (settings: HostSettings) => {
       const preferences = relayPreferences(settings);
@@ -148,6 +150,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
       setHosted(settings.hostedClient);
       setAgentWork(settings.agentWork);
       setSites(settings.localhostSites);
+      setApproval(settings.requireApproval);
     },
     [supportsPublishing],
   );
@@ -196,6 +199,11 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     const current = generation.current;
     const answer = await window.parallax.request(localId, "remote/sessions", {});
     if (current === generation.current && "result" in answer) setStatus(answer.result);
+  };
+  /** `requireApproval`, which removing a device or making one read-only turns on (0116). */
+  const readApproval = async () => {
+    const answer = await window.parallax.request(localId, "host/settings/get", {});
+    if ("result" in answer) setApproval(answer.result.requireApproval);
   };
   useEffect(() => {
     if (!connectedNow) {
@@ -246,13 +254,18 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     code && sessions.length <= code.before && status?.pairing !== false ? code : undefined;
   // The relay or a paired device can disconnect without the local plxd connection changing.
   const polling = watchSessions && (on || relay || !!showing);
+  // plxd learns of a sign-in or sign-out in the app only after it, and of `plx connect` without the
+  // app.
+  const settled = profile !== null && approval !== undefined;
   useEffect(() => {
     if (!connectedNow || !polling) return;
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void readSessions();
+      if (document.visibilityState === "hidden") return;
+      void readSessions();
+      if (!settled) void readApproval();
     }, 2000);
     return () => clearInterval(timer);
-  }, [connectedNow, polling]);
+  }, [connectedNow, polling, settled]);
 
   return {
     /** Whether `agentWork` can be set here: a connected plxd that has it, and has answered. */
@@ -288,6 +301,8 @@ export function useLocalAccess({ watchSessions = true } = {}) {
     agentWork,
     /** `localhostSites`: undefined until plxd answers, and on one that doesn't have it. */
     sites,
+    /** `requireApproval`: undefined until plxd answers, and where a new device always asks (0116). */
+    approval,
     status,
     sessions,
     relayHosts,
@@ -351,6 +366,19 @@ export function useLocalAccess({ watchSessions = true } = {}) {
           answer.error.message,
         );
       setWeb(answer.result.remoteWeb);
+    },
+    // On, a new device or computer on the account asks here first (0116).
+    toggleApproval: async (next: boolean) => {
+      retry();
+      const answer = await window.parallax.request(localId, "host/settings/set", {
+        requireApproval: next,
+      });
+      if ("error" in answer)
+        return failed(
+          t("Couldn't save the setting on {{host}}", { host: t("This computer") }),
+          answer.error.message,
+        );
+      setApproval(answer.result.requireApproval);
     },
     // Off, plxd ends every browser and guest on this computer at once (0108).
     toggleHosted: async (next: boolean) => {
@@ -418,6 +446,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
       if (also?.computer) setListRead((n) => n + 1);
       if (current !== generation.current) return;
       if (typeof answer === "string") return failed(t("Couldn't revoke the computer"), answer);
+      void readApproval();
       const { stillListed, ...status } = answer;
       setStatus(status);
       if (stillListed)
@@ -432,6 +461,7 @@ export function useLocalAccess({ watchSessions = true } = {}) {
       if (typeof answer === "string")
         return failed(t("Couldn't make the computer read-only"), answer);
       setStatus(answer);
+      void readApproval();
     },
   };
 }
@@ -481,7 +511,8 @@ const SSH_SETTING: Record<string, string> = {
  * Sharing & access, Parallax Connect: this computer's `relay`, which registers it with
  * Parallax Relay so the phone and the account's computers reach it from anywhere (PLX-652, 0091).
  * A link to setup while signed in, otherwise Sign in or a way to turn it off. While it's
- * on, whether it's connected and how many of the account's computers there are, and Check connection
+ * on, whether new devices on the account ask first (0116), whether it's connected and how many of
+ * the account's computers there are, and Check connection
  * (PLX-1356), which opens a real stream back to this computer, says which part failed and what to
  * do, and copies a report with no secret in it. It runs only when asked, since each run counts
  * against the relay's streams a minute. Under it, the setup code another computer adds this one with,
@@ -506,6 +537,9 @@ export function ConnectCard({
   onShowCode?: () => void;
 }) {
   const { relay, status, relayHosts } = access;
+  // plxd leaves it out where its user signed out, and then nothing gets in by itself (0116). After
+  // `plx connect` it's signed in whether or not the app is.
+  const approval = signedOut && !relay ? undefined : access.approval;
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<RelayCheckResult | string>();
   const [copied, copy] = useCopy();
@@ -527,8 +561,15 @@ export function ConnectCard({
           <ParallaxMark className="mt-0.5 size-7 shrink-0" />
           <div className="min-w-0 flex-1">
             <h2 className="text-reading font-semibold">Parallax Connect</h2>
-            <p className="mt-0.5 text-meta text-muted-foreground">
-              {t("New devices need approval before they can access this computer.")}
+            {/* Where there's no switch, this is what a search for it finds. */}
+            <p
+              data-setting={approval === undefined ? "require-approval" : undefined}
+              className="mt-0.5 text-meta text-muted-foreground"
+            >
+              {approval === false
+                ? t("Devices and computers signed in to your account reach this one by themselves.")
+                : t("New devices need approval before they can access this computer.")}
+              {signedOut && !relay && <> {signInSteps()}</>}
             </p>
           </div>
         </div>
@@ -617,6 +658,22 @@ export function ConnectCard({
         </div>
       )}
       <div className="border-t border-border/40">
+        {approval !== undefined && (
+          <AccessRow
+            title={t("Require approval for new devices")}
+            anchor="require-approval"
+            description={t(
+              "A new device or computer on your account waits until you allow it. Off, it gets in by itself with full control. Removing a device, or making one read-only, turns this on.",
+            )}
+          >
+            <Switch
+              label={t("Require approval for new devices")}
+              checked={approval}
+              disabled={!access.connectedNow}
+              onChange={(next) => void access.toggleApproval(next)}
+            />
+          </AccessRow>
+        )}
         {access.publishing && (
           <AgentActivity
             checked={access.publishing.relayPush}
@@ -868,7 +925,7 @@ export function NetworkAccess({
     "Let agents on your other computers run commands on this one, as you. Use it to hand work to this computer. Needs Parallax Connect, and turns on pairing.",
   );
   const reach = t(
-    "Approved devices can reach this computer on your local network. They can also reach it over the internet if you use Parallax Connect, even just for notifications or webhooks.",
+    "Your devices can reach this computer on your local network. They can also reach it over the internet if you use Parallax Connect, even just for notifications or webhooks.",
   );
   return (
     <section aria-label={t("Network access")} className="mb-6">

@@ -59,7 +59,7 @@ sources: [daemon/src/main.rs, daemon/src/attach.rs, daemon/src/remote.rs, daemon
 | `--probe` | Only finds which address answers with the right key |
 | `--in-order` | With `--account`, tries the addresses in the order given |
 | `--device-key` | Prints the thumbprint of this computer's key |
-| `--new-device-key` | Makes a new key for this computer. Your other computers have to approve it again |
+| `--new-device-key` | Makes a new key for this computer. Your other computers have to let it in again |
 
 ## Exit codes
 

@@ -49,13 +49,25 @@ export type Notice = {
   sticky?: boolean;
   /** Also an OS notification while the window isn't focused. Clicking it runs `action`. */
   system?: boolean;
+  /**
+   * Runs once the user closes it. Such a notice waits for that: a newer one never pushes it out, and
+   * it shows here even with these notices turned off in Settings.
+   */
+  onClose?: () => void;
+  /**
+   * When it was first shown, as `performance.now()`. It takes no click for `UNREAD_MS` from then: a
+   * second click on the one before it would close it unread.
+   */
+  since?: number | undefined;
 };
 
 type Shown = Notice & { id: number };
 
 /** How long a notice that isn't sticky stays. */
 export const NOTICE_MS = 8000;
-/** The most notices on screen; a newer one pushes out the oldest. */
+/** How long a notice with a `since` takes no click. */
+const UNREAD_MS = 500;
+/** The most notices on screen; a newer one pushes out the oldest, but none with an `onClose`. */
 const MAX_SHOWN = 4;
 
 let shown: readonly Shown[] = [];
@@ -75,22 +87,28 @@ function set(next: readonly Shown[]) {
   for (const listener of listeners) listener();
 }
 
+/** `notice`'s OS notification alone, while the window isn't focused. */
+export function notifySystem(notice: Notice) {
+  // Settings > General turns off the OS alerts and the toasts of notices that have an OS alert.
+  if (document.hasFocus() || !behaviorPrefs.get().systemNotifications) return;
+  const note = new Notification(notice.title, { body: notice.body });
+  note.onclick = () => {
+    window.focus();
+    // What removes something is for the user to choose with the notice in front of them.
+    if (notice.action && "run" in notice.action && !notice.onClose) notice.action.run();
+  };
+}
+
 /** Shows `notice` on top of the stack, in place of any with its key. */
 export function notify(notice: Notice) {
-  // Settings > General turns off the OS alerts and the toasts of notices that have an OS alert.
-  const { systemNotifications, inAppNotifications } = behaviorPrefs.get();
-  if (notice.system && !document.hasFocus() && systemNotifications) {
-    const note = new Notification(notice.title, { body: notice.body });
-    note.onclick = () => {
-      window.focus();
-      if (notice.action && "run" in notice.action) notice.action.run();
-    };
-  }
-  if (notice.system && !inAppNotifications) return;
+  if (notice.system) notifySystem(notice);
+  if (notice.system && !behaviorPrefs.get().inAppNotifications && !notice.onClose) return;
   // The notice it replaces keeps its toast, which only moves to the top.
   const replaced = notice.key === undefined ? undefined : shown.find((n) => n.key === notice.key);
   const kept = shown.filter((n) => n !== replaced);
-  set([{ ...notice, id: replaced?.id ?? nextId++ }, ...kept].slice(0, MAX_SHOWN));
+  const next = [{ ...notice, id: replaced?.id ?? nextId++ }, ...kept];
+  const oldest = next.length > MAX_SHOWN ? next.findLast((n) => !n.onClose) : undefined;
+  set(next.filter((n) => n !== oldest));
 }
 
 /**
@@ -262,6 +280,7 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
     return () => window.clearTimeout(timer);
     // A notice that replaces this one gets its own time.
   }, [sticky, held, notice]);
+  const unread = () => notice.since !== undefined && performance.now() - notice.since < UNREAD_MS;
   return (
     <div
       ref={leaveOnRemoval}
@@ -292,7 +311,11 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
         )}
       </div>
       {body && (
-        <p className="mt-1 line-clamp-3 text-body break-words text-muted-foreground">{body}</p>
+        <p
+          className={`mt-1 text-body break-words text-muted-foreground ${notice.onClose ? "" : "line-clamp-3"}`}
+        >
+          {body}
+        </p>
       )}
       {progress && (
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-hover">
@@ -312,6 +335,7 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
                 type="button"
                 className={link}
                 onClick={() => {
+                  if (unread()) return;
                   onClose();
                   action.run();
                 }}
@@ -325,7 +349,11 @@ function Toast({ notice, onClose }: { notice: Shown; onClose: () => void }) {
       <button
         type="button"
         aria-label={t("Close")}
-        onClick={onClose}
+        onClick={() => {
+          if (unread()) return;
+          onClose();
+          notice.onClose?.();
+        }}
         className="absolute top-2 right-2 grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
       >
         <X className="size-3.5" />

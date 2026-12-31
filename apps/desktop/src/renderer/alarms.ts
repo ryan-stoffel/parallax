@@ -1,14 +1,21 @@
 import { t } from "i18next";
 import { useCallback, useEffect, useRef } from "react";
 
-import type { AccountMove, ConnectNotice, ConnectionState, Profile } from "../preload/bridge";
+import type {
+  AccountMove,
+  ConnectNotice,
+  ConnectionState,
+  JoinedDevice,
+  Profile,
+} from "../preload/bridge";
 import type { AgentRun, InboxItem, RelayHost, Thread } from "../protocol/generated/protocol";
 import { attentionOf, type Attention } from "./attention";
 import { onConnectionShown, useShownConnections } from "./ConnectionStatus";
 import { newGuestMessages } from "./guestLinks";
 import type { Host } from "./hosts";
 import { locale } from "./locale";
-import { dismiss, notify, update, type Notice } from "./notifications";
+import { dismiss, notify, notifySystem, update, type Notice } from "./notifications";
+import { finishSignIn, finishStep } from "./profile";
 import { relayCapNotice } from "./relayCap";
 import type { HostThreads } from "./Sidebar";
 import { approvalsOf, asksOf, waitingOf } from "./threads";
@@ -502,6 +509,137 @@ export function useAccountMoveNotices() {
       stopMove();
       stopProfile();
     };
+  }, []);
+}
+
+/** Offers the step an `unfinished` sign-in has left (0116), once there's another computer it's for. */
+export function useFinishSignInNotice() {
+  useEffect(() => {
+    let [unfinished, others, shown] = [false, false, false];
+    const follow = () => {
+      if (shown === (unfinished && others)) return;
+      shown = !shown;
+      if (!shown) return dismiss("finishSignIn");
+      notify({
+        key: "finishSignIn",
+        tone: "attention",
+        title: t("Finish signing in"),
+        body: finishStep(),
+        action: { label: t("Finish signing in"), run: () => void finishSignIn() },
+      });
+    };
+    const stopProfile = window.parallax.onProfile((profile) => {
+      unfinished = !!profile?.unfinished;
+      follow();
+    });
+    const stopDevices = window.parallax.onDevices((devices) => {
+      others = devices.some((d) => d.enabled && d.id.startsWith("account:"));
+      follow();
+    });
+    return () => {
+      stopProfile();
+      stopDevices();
+    };
+  }, []);
+}
+
+/**
+ * Tells of each device that got into one of the user's computers by itself (0116), with Remove. It
+ * stays until closed, as someone else's would be the one sign that they have the user's account.
+ *
+ * There's one at a time, and which device it's about never changes under the pointer: a newer one
+ * waits behind it, in the order the app has them, with an OS notification at once. One that's removed
+ * stays, without Remove, until each computer that still lets the device in has heard of that.
+ */
+export function useJoinedNotices() {
+  useEffect(() => {
+    let shown: string | undefined;
+    let devices: JoinedDevice[] = [];
+    const heard = new Set<string>();
+    // When each was first shown as joined, and as removed. One that comes and goes doesn't start over.
+    const since = new Map<string, number>();
+    let pressed = 0;
+    const seen = (device: JoinedDevice) => {
+      const form = `${device.id} ${!!device.still}`;
+      if (!since.has(form)) since.set(form, performance.now());
+      // A second click on the one before it closes nothing either.
+      return { ...notice(device), since: Math.max(since.get(form)!, pressed) };
+    };
+    const notice = (device: JoinedDevice): Notice & { key: string } => {
+      const { id, host, still } = device;
+      const name = device.name || (still ? t("A removed device") : t("A new device"));
+      const list = (computers: string[]) =>
+        new Intl.ListFormat(locale(), { type: "conjunction" }).format(computers);
+      const remove = async () => {
+        pressed = performance.now();
+        const result = await window.parallax.removeJoined(id);
+        // Its action closed it, and the device is still in, if only on a computer that's offline.
+        const left = devices.find((each) => each.id === id);
+        if (left && shown === id) notify(seen(left));
+        if (typeof result === "string")
+          notify({ tone: "error", title: t("Couldn't remove {{name}}", { name }), body: result });
+        else if (result.unheard.length)
+          notify({
+            tone: "success",
+            title: t("Removed {{name}} here", { name }),
+            body: t("Not confirmed yet by {{computers}}, so it may still have access there.", {
+              computers: list(result.unheard),
+            }),
+          });
+        else if (!left)
+          notify({
+            tone: "success",
+            title: t("Removed {{name}}", { name }),
+            body: t("Your computers now ask you before letting in a new device."),
+          });
+      };
+      const always = {
+        key: "joined",
+        sticky: true,
+        onClose: () => {
+          pressed = performance.now();
+          void window.parallax.closeJoined([id]);
+        },
+      };
+      if (still)
+        return {
+          ...always,
+          tone: "attention",
+          title: t("{{name}} still has access", { name }),
+          body: t(
+            "It can still use {{computers}} until Parallax there is online and hears that you removed it.",
+            { computers: list(still) },
+          ),
+        };
+      return {
+        ...always,
+        tone: "info",
+        system: true,
+        title: host
+          ? t("{{name}} joined {{host}}", { name, host })
+          : t("{{name}} joined", { name }),
+        body: t("It's signed in to your Parallax account. If you don't know it, remove it."),
+        action: { label: t("Remove"), run: () => void remove() },
+      };
+    };
+    return window.parallax.onDeviceJoined((list) => {
+      // One that's removed may be gone in a moment, once that computer heard of it.
+      const joined = list.filter(({ still }) => !still);
+      const news = joined.find(({ id }) => !heard.has(id));
+      for (const { id } of joined) heard.add(id);
+      const [before, open] = [devices, list].map((all) => all.find(({ id }) => id === shown));
+      devices = list;
+      if (open) {
+        if (JSON.stringify(open) !== JSON.stringify(before)) update(seen(open));
+        if (news) notifySystem(notice(news));
+        return;
+      }
+      const [first] = list;
+      shown = first?.id;
+      if (!first) return dismiss("joined");
+      notify(seen(first));
+      if (news && first.still) notifySystem(notice(news));
+    });
   }, []);
 }
 
