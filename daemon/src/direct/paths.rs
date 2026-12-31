@@ -173,10 +173,19 @@ impl Turn {
         TurnInstant::from_nanos(i64::try_from((now - self.epoch).as_nanos()).unwrap_or(i64::MAX))
     }
 
-    fn send(&mut self, udp: &UdpSocket, packet: &[u8], to: SocketAddrV4, now: Instant) -> io::Result<()> {
+    fn send(
+        &mut self,
+        udp: &UdpSocket,
+        packet: &[u8],
+        to: SocketAddrV4,
+        now: Instant,
+    ) -> io::Result<()> {
         let now = self.now(now);
         // Without a permission yet, the packet is lost, as the network might have.
-        if let Ok(Some(packet)) = self.client.send_to(TransportType::Udp, to.into(), packet, now) {
+        if let Ok(Some(packet)) = self
+            .client
+            .send_to(TransportType::Udp, to.into(), packet, now)
+        {
             udp.try_send_to(&packet.build().data, self.server)?;
         }
         Ok(())
@@ -212,7 +221,14 @@ impl State {
         }
     }
 
-    fn send(&mut self, udp: &UdpSocket, packet: &[u8], way: Way, to: SocketAddrV4, now: Instant) -> io::Result<()> {
+    fn send(
+        &mut self,
+        udp: &UdpSocket,
+        packet: &[u8],
+        way: Way,
+        to: SocketAddrV4,
+        now: Instant,
+    ) -> io::Result<()> {
         match (&mut self.turn, way) {
             (Some(turn), Way::Relayed) => turn.send(udp, packet, to, now),
             _ => udp.try_send_to(packet, to.into()).map(drop),
@@ -235,7 +251,14 @@ impl State {
     }
 
     /// Handles the peer's check, if `packet` is one that verifies.
-    fn check(&mut self, udp: &UdpSocket, packet: &[u8], way: Way, from: SocketAddrV4, now: Instant) {
+    fn check(
+        &mut self,
+        udp: &UdpSocket,
+        packet: &[u8],
+        way: Way,
+        from: SocketAddrV4,
+        now: Instant,
+    ) {
         let Some((kind, id)) = self.keys.verify(packet) else {
             return;
         };
@@ -273,7 +296,9 @@ impl State {
         let Some(turn) = &mut self.turn else { return };
         let at = turn.now(now);
         // A channel only makes each packet's header smaller.
-        let _ = turn.client.bind_channel(TransportType::Udp, from.into(), at);
+        let _ = turn
+            .client
+            .bind_channel(TransportType::Udp, from.into(), at);
         // It's no service that never asked: it answered a check. So the direct path may start
         // towards it even at a low port, which opens our NAT for a peer on a phone's hotspot.
         if from == self.peer && self.direct.target.is_none() {
@@ -301,7 +326,11 @@ impl State {
                         IDLE_EVERY
                     };
                 // A path that stopped answering is looked for where it was first offered.
-                let to = if path.answers(now) { to } else { path.target.unwrap_or(to) };
+                let to = if path.answers(now) {
+                    to
+                } else {
+                    path.target.unwrap_or(to)
+                };
                 self.ping(udp, way, to, now);
             }
             next = next.min(self.path(way).due);
@@ -336,7 +365,8 @@ impl State {
                     let _ = turn.client.create_permission(TransportType::Udp, peer, at);
                 }
                 TurnEvent::PermissionCreated(..) => {
-                    if let Some((_, SocketAddr::V4(relayed))) = turn.client.relayed_addresses().next()
+                    if let Some((_, SocketAddr::V4(relayed))) =
+                        turn.client.relayed_addresses().next()
                         && let Some(ready) = turn.ready.take()
                     {
                         let _ = ready.send(relayed);
@@ -348,14 +378,11 @@ impl State {
                 _ => {}
             }
         }
-        match turn.client.poll(at) {
-            TurnPollRet::WaitUntil(until) => {
-                next = next.min(now + until.saturating_duration_since(at));
-            }
-            _ => {
-                self.turn = None;
-                self.relayed.proven = None;
-            }
+        if let TurnPollRet::WaitUntil(until) = turn.client.poll(at) {
+            next = next.min(now + until.saturating_duration_since(at));
+        } else {
+            self.turn = None;
+            self.relayed.proven = None;
         }
         next
     }
@@ -525,7 +552,7 @@ impl Socket {
         };
         let mut config = TurnConfig::new(TurnCredentials::new(
             &credential.username,
-            &credential.credential,
+            &credential.password,
         ));
         // 3 s in all for each request, as the session waits for the first two.
         config.set_request_retransmits(
@@ -575,7 +602,14 @@ impl Socket {
 }
 
 impl State {
-    fn packet(&mut self, udp: &UdpSocket, packet: &[u8], way: Way, from: SocketAddrV4, now: Instant) -> Option<Vec<u8>> {
+    fn packet(
+        &mut self,
+        udp: &UdpSocket,
+        packet: &[u8],
+        way: Way,
+        from: SocketAddrV4,
+        now: Instant,
+    ) -> Option<Vec<u8>> {
         // Every QUIC packet has this bit set, since both ends turn greasing it off.
         if packet.first()? & 0x40 != 0 {
             return (self.path(way).proven() == Some(from)).then(|| packet.to_vec());

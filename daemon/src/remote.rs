@@ -2717,7 +2717,10 @@ fn upgrade_request(
         headers.insert(name, value.parse().map_err(|_| bad(&"a bad header"))?);
     }
     if wants_direct(route) {
-        headers.insert(DIRECT_HEADER, DIRECT_VERSION.parse().expect("static header"));
+        headers.insert(
+            DIRECT_HEADER,
+            DIRECT_VERSION.parse().expect("static header"),
+        );
     }
     let (mut flight, nonce) = generate_request(request).map_err(|e| bad(&e))?;
     flight.extend_from_slice(early);

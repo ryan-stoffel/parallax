@@ -103,7 +103,8 @@ async fn serve(socket: Arc<UdpSocket>, address: SocketAddr, relayed: Arc<AtomicU
         tokio::select! {
             Some((from, to, data)) = packets.recv() => {
                 let packet = Transmit::new(data, TransportType::Udp, from, to);
-                if let Some(out) = server.recv(packet, now).map(|out| out.build()) {
+                if let Some(out) = server.recv(packet, now) {
+                    let out = out.build();
                     if out.from != address || to != address {
                         relayed.fetch_add(1, Ordering::SeqCst);
                     }

@@ -11,6 +11,7 @@ use std::time::Duration;
 use data_encoding::BASE64URL_NOPAD;
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{Endpoint, EndpointConfig, TransportConfig};
+use rustls::RootCertStore;
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
 use stun_types::attribute::XorMappedAddress;
@@ -41,6 +42,19 @@ pub(super) struct Offer {
     address: SocketAddrV4,
     certificate: String,
     check: [u8; 16],
+}
+
+impl Offer {
+    /// The peer's certificate, and a store that trusts it alone.
+    fn trusted(&self) -> io::Result<(CertificateDer<'static>, RootCertStore)> {
+        let certificate = BASE64URL_NOPAD
+            .decode(self.certificate.as_bytes())
+            .map_err(io::Error::other)?;
+        let certificate = CertificateDer::from(certificate);
+        let mut roots = RootCertStore::empty();
+        roots.add(certificate.clone()).map_err(io::Error::other)?;
+        Ok((certificate, roots))
+    }
 }
 
 /// A test's own STUN and TURN server, in place of Cloudflare's.
@@ -245,6 +259,29 @@ fn offer(
     ))
 }
 
+/// How the session's QUIC connection behaves, on the host or the client.
+fn transport(host: bool) -> Arc<TransportConfig> {
+    let mut transport = TransportConfig::default();
+    transport
+        .max_concurrent_uni_streams(0u8.into())
+        .max_concurrent_bidi_streams(u8::from(host).into())
+        .datagram_receive_buffer_size(None)
+        // Every path takes QUIC's smallest packet, and the session can change path at any time.
+        .mtu_discovery_config(None)
+        .keep_alive_interval(Some(Duration::from_secs(2)))
+        // Leave time for a keepalive and relay recovery within the desktop's 10 s.
+        .max_idle_timeout(Some(quinn::VarInt::from_u32(5_000).into()));
+    Arc::new(transport)
+}
+
+fn endpoint(socket: Arc<paths::Socket>) -> io::Result<Endpoint> {
+    // Keeps a bit set in every packet that tells QUIC's from the paths' own.
+    let mut config = EndpointConfig::default();
+    config.grease_quic_bit(false);
+    let runtime = Arc::new(quinn::TokioRuntime);
+    Endpoint::new_with_abstract_socket(config, None, socket, runtime)
+}
+
 impl Attempt {
     /// Opens the session to `peer` over whichever path answers first. The handle runs both paths
     /// for as long as the session uses them.
@@ -264,13 +301,7 @@ impl Attempt {
         let progress = self.progress;
         progress.mark("offer");
         let address = candidate(peer.address)?;
-        let expected = CertificateDer::from(
-            BASE64URL_NOPAD
-                .decode(peer.certificate.as_bytes())
-                .map_err(io::Error::other)?,
-        );
-        let mut roots = rustls::RootCertStore::empty();
-        roots.add(expected.clone()).map_err(io::Error::other)?;
+        let (expected, roots) = peer.trusted()?;
 
         progress.mark("probe");
         let host = matches!(relayed, Relayed::Host(..));
@@ -305,21 +336,8 @@ impl Attempt {
             .map_err(io::Error::other)?;
 
         progress.mark("quic_setup");
-        let mut transport = TransportConfig::default();
-        transport
-            .max_concurrent_uni_streams(0u8.into())
-            .max_concurrent_bidi_streams(u8::from(host).into())
-            .datagram_receive_buffer_size(None)
-            // Every path takes QUIC's smallest packet, and the session can change path at any time.
-            .mtu_discovery_config(None)
-            .keep_alive_interval(Some(Duration::from_secs(2)))
-            // Leave time for a keepalive and relay recovery within the desktop's 10 s.
-            .max_idle_timeout(Some(quinn::VarInt::from_u32(5_000).into()));
-        // Keeps a bit set in every packet that tells QUIC's from the paths' own.
-        let mut config = EndpointConfig::default();
-        config.grease_quic_bit(false);
-        let runtime = Arc::new(quinn::TokioRuntime);
-        let endpoint = Endpoint::new_with_abstract_socket(config, None, socket, runtime)?;
+        let endpoint = endpoint(socket)?;
+        let transport = transport(host);
         let connection = if host {
             let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
                 .build()
@@ -334,7 +352,7 @@ impl Attempt {
             server
                 .migration(false)
                 .max_incoming(1)
-                .transport_config(Arc::new(transport));
+                .transport_config(transport);
             endpoint.set_server_config(Some(server));
             progress.mark("quic_incoming");
             let incoming = endpoint
@@ -353,7 +371,7 @@ impl Attempt {
             tls.alpn_protocols = vec![ALPN.to_vec()];
             let crypto = QuicClientConfig::try_from(tls).map_err(io::Error::other)?;
             let mut client = quinn::ClientConfig::new(Arc::new(crypto));
-            client.transport_config(Arc::new(transport));
+            client.transport_config(transport);
             progress.mark("quic_handshake");
             endpoint
                 .connect_with(client, address.into(), NAME)
@@ -480,7 +498,7 @@ mod tests {
             Box::pin(async move {
                 Ok(Credential {
                     username: USERNAME.to_owned(),
-                    credential: CREDENTIAL.to_owned(),
+                    password: CREDENTIAL.to_owned(),
                     ttl: Duration::from_secs(ttl),
                 })
             })
@@ -563,7 +581,7 @@ mod tests {
         let to = host_offer.address;
         let (low, low_offer) = plain(LOW).await;
         let client = Keys::new(false, &host.check, &low.check);
-        let forger = Keys::new(false, &low.check, &host.check);
+        let stranger = Keys::new(false, &low.check, &host.check);
         let itself = Keys::new(true, &host.check, &low.check);
         let low = low.socket;
         let mut buf = [0; 1500];
@@ -574,7 +592,7 @@ mod tests {
         let probe = async {
             assert!(read().await.is_none(), "sent to a low port unasked");
             let id = [7; paths::ID];
-            let forged = forger.check(paths::PING, &id);
+            let forged = stranger.check(paths::PING, &id);
             let reflected = itself.check(paths::PING, &id);
             for packet in [&forged[..], &reflected, &[0; 20], &[0x40; 1200], &[]] {
                 low.send_to(packet, to).await.unwrap();

@@ -88,9 +88,9 @@ fn credential(answer: &Value) -> Result<Credential, &'static str> {
     };
     let ttl = answer["ttl"].as_u64().filter(|ttl| *ttl <= 48 * 60 * 60);
     match (text("username"), text("credential"), ttl) {
-        (Some(username), Some(credential), Some(ttl)) => Ok(Credential {
+        (Some(username), Some(password), Some(ttl)) => Ok(Credential {
             username,
-            credential,
+            password,
             ttl: Duration::from_secs(ttl),
         }),
         _ => Err("bad_answer"),
@@ -132,7 +132,10 @@ mod tests {
         };
         let (a, b, ()) = tokio::join!(relay.turn("a"), relay.turn("b"), answer);
         let a = a.unwrap_or_else(|reason| panic!("{reason}"));
-        assert_eq!((a.username.as_str(), a.ttl), ("u", Duration::from_secs(3600)));
+        assert_eq!(
+            (a.username.as_str(), a.ttl),
+            ("u", Duration::from_secs(3600))
+        );
         assert_eq!(b.err(), Some("daily_limit"));
         assert!(relay.turns().is_empty());
     }

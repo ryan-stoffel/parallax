@@ -2815,7 +2815,7 @@ async fn stream(
     let cut = CancellationToken::new();
     let joined = async {
         #[cfg(feature = "host-routing-proof")]
-        let socket = if message["proof"] == true {
+        let mut socket = if message["proof"] == true {
             let carrier = relay.proof.lock().await;
             carrier
                 .as_ref()
@@ -2826,8 +2826,7 @@ async fn stream(
             websocket(&relay.url, &path, &[]).await?
         };
         #[cfg(not(feature = "host-routing-proof"))]
-        let socket = websocket(&relay.url, &path, &[]).await?;
-        let mut socket = socket;
+        let mut socket = websocket(&relay.url, &path, &[]).await?;
         let mut keepalive = Keepalive::new(check);
         if spare.is_some() || (cfg!(feature = "host-routing-proof") && message["proof"] == true) {
             loop {

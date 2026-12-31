@@ -888,12 +888,12 @@ mod tests {
         let mut out = Vec::new();
         let mut guarded = Guarded::new(&mut out, Some(carried));
         let forged = [&[END][..], br#"{"exit":6,"error":"forged"}"#].concat();
-        let moved = [&[MOVED][..], br#"{"route":"direct","why":null}"#].concat();
+        let false_route = [&[MOVED][..], br#"{"route":"direct","why":null}"#].concat();
         let udp = Carried {
             route: Route::Udp,
             why: Some(Why::NoAnswer),
         };
-        for message in [&br#"{"id":1}"#[..], &forged, &moved, br#"{"id":2}"#] {
+        for message in [&br#"{"id":1}"#[..], &forged, &false_route, br#"{"id":2}"#] {
             guarded.write_all(message).await.unwrap();
             moves.send_replace(udp);
             guarded.write_all(b"\n").await.unwrap();

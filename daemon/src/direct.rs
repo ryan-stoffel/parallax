@@ -48,7 +48,7 @@ use transport::{Direct, Lab, Offer, Relayed};
 /// A TURN credential, good for `ttl` from now. It has no `Debug`, so it can't be logged.
 pub(crate) struct Credential {
     pub(crate) username: String,
-    pub(crate) credential: String,
+    pub(crate) password: String,
     pub(crate) ttl: Duration,
 }
 
@@ -301,7 +301,7 @@ enum Path {
 /// time that doubles from the first to the second of [`RETRY`].
 const RESUME: Duration = Duration::from_secs(1);
 const LASTED: Duration = Duration::from_secs(60);
-const RETRY: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(60 * 60)];
+const RETRY: [Duration; 2] = [Duration::from_secs(30), Duration::from_hours(1)];
 /// The least time between two rounds' starts on the client, which the host's waits are well over.
 const SPACING: Duration = Duration::from_secs(5);
 
@@ -313,7 +313,8 @@ const COUNT: usize = 256;
 /// How long a full window waits for an acknowledgement before the messages go over the relay: long
 /// enough to send them at 2 Mbit/s, though never past what the desktop's health check allows.
 fn patience(bytes: usize) -> Duration {
-    let sending = Duration::from_secs_f64(bytes as f64 / (256.0 * 1024.0));
+    let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+    let sending = Duration::from_secs(1) * bytes / (256 * 1024);
     (Duration::from_millis(500) + sending).min(Duration::from_secs(5))
 }
 
@@ -902,7 +903,7 @@ mod tests {
             Box::pin(async move {
                 Ok(Credential {
                     username: USERNAME.to_owned(),
-                    credential: CREDENTIAL.to_owned(),
+                    password: CREDENTIAL.to_owned(),
                     ttl,
                 })
             })
@@ -1164,6 +1165,45 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    /// A session in use, with no direct path: every request gets its own answer while the session
+    /// moves to the UDP relay, and back to the WebSocket when its credential ends.
+    #[tokio::test]
+    async fn a_session_moves_to_the_udp_relay_and_back_without_losing_a_message() {
+        let server = turn_server().await;
+        // A minute is left over for the next credential, so this one is good for two seconds.
+        let ask = credentials(Duration::from_secs(62));
+        let (mut a, mut b, handshake) = pair_on(&server, false, ask).await;
+        handshake.finish();
+        let echo = async move {
+            while let Some(Ok(message)) = b.next().await {
+                b.send(message).await.unwrap();
+            }
+        };
+        let _echo = AbortOnDropHandle::new(tokio::spawn(echo));
+        let carried = a.progress.carried.subscribe();
+        let mut routes = vec![Route::Relay];
+        let calls = async {
+            for call in 0.. {
+                let request = Message::text(call.to_string());
+                a.send(request.clone()).await.unwrap();
+                assert_eq!(a.next().await.unwrap().unwrap(), request);
+                let now = *carried.borrow();
+                if routes.last() != Some(&now.route) {
+                    routes.push(now.route);
+                }
+                if routes.len() == 3 {
+                    return now.why;
+                }
+                sleep(Duration::from_millis(5)).await;
+            }
+            unreachable!()
+        };
+        let why = timeout(Duration::from_secs(15), calls).await.unwrap();
+        assert_eq!(routes, [Route::Relay, Route::Udp, Route::Relay]);
+        assert_eq!(why, Some(Why::SameNetwork));
+        assert!(server.relayed() > 100);
     }
 
     #[tokio::test]
