@@ -854,7 +854,7 @@ describe("how full the route was", () => {
       expect(world.revoked).toEqual(["user-1", "user-2"]);
     });
 
-    it("again once a try got no answer for 30 s, which then no longer keeps the meter loaded", async () => {
+    it("again once a try got no answer for 30 s, with no timer left", async () => {
       const { mail, meter } = mailing(1);
       const errors = vi.spyOn(console, "error").mockImplementation(() => {});
       mail.answer = never;
