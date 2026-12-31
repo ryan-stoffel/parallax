@@ -309,11 +309,11 @@ test("a space goes on with an @ only while it spells a model's name", () => {
 test("a named model says whose it is when another account offers it, never by email", () => {
   const [fable, astra, other] = modelsFor(accounts, "");
   expect(nameModel(accounts, fable!, []).name).toBe("Fable 5.2");
-  expect(nameModel(accounts, astra!, []).name).toBe("GPT 6.3 Astra (codex)");
-  expect(nameModel(accounts, other!, []).name).toBe("GPT 6.3 Astra (codex-2)");
+  expect(nameModel(accounts, astra!, []).name).toBe("GPT 6.3 Astra (Codex)");
+  expect(nameModel(accounts, other!, []).name).toBe("GPT 6.3 Astra (Codex 2)");
   // One of the same name from another provider is already in the message.
   const named = { backend: "router", model: "fable", name: "Fable 5.2" };
-  expect(nameModel(accounts, fable!, [named]).name).toBe("Fable 5.2 (claude)");
+  expect(nameModel(accounts, fable!, [named]).name).toBe("Fable 5.2 (Claude)");
 });
 
 const named = (backend: string, model: string, kind: string, name = "It"): NamedModel => ({
@@ -363,7 +363,7 @@ test("two named models that are one on this host go out once, under one name of 
   expect([...sent.values()]).toEqual([astra, astra]);
   // One keeping its own account keeps its name, and another that goes as text keeps it too.
   const gone = named("x", "gone", "claude", "Astra");
-  expect(refsOf(sentModels(one, [gone, a!]))[0]!.name).toBe("Astra (main)");
+  expect(refsOf(sentModels(one, [gone, a!]))[0]!.name).toBe("Astra (Codex)");
   expect(refsOf(sentModels(one, [a!, named("main", "astra", "codex", "Mine")]))).toEqual([
     { ...astra, name: "Mine" },
   ]);

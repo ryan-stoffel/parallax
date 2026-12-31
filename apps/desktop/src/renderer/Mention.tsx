@@ -4,6 +4,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { PullRequest } from "../protocol/generated/protocol";
 import { numberOf } from "./github";
 import { GitHubLogo } from "./logos";
+import { sentTokens } from "./mentionMenu";
 import { lookOf } from "./pr/parts";
 import type { PullRequests } from "./PullRequests";
 
@@ -179,18 +180,12 @@ export function Mention({ token }: { token: string }) {
   );
 }
 
-/** `/name`, `@path`, and pull request URL tokens in sent text: a slash command or skill (no further
- * `/`), a path ending in an extension, so `/usr/bin`, `@someone`, and `@types/node` stay text, or
- * a pull request's GitHub URL. Any may end a sentence or clause. */
-const tokens =
-  /(?<=^|\s)(\/[\w:-]+|@[\w./-]*\.\w+|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)(?=$|\s|[,;:!?)]|\.(?:\s|$))/g;
-
 /** The `/skill`, `@path`, and pull request URL tokens in sent text. */
-export const mentionsOf = (text: string) => text.match(tokens) ?? [];
+export const mentionsOf = (text: string) => text.match(sentTokens) ?? [];
 
 /** A sent prompt's text with its `known` tokens drawn as chips. */
 export function withMentions(text: string, known: (token: string) => boolean): ReactNode[] {
   return text
-    .split(tokens)
+    .split(sentTokens)
     .map((part, i) => (i % 2 && known(part) ? <Mention key={i} token={part} /> : part));
 }

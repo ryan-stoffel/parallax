@@ -4,6 +4,7 @@
 import { msg } from "../i18n";
 import type {
   ProviderEnvVar,
+  ProviderInfo,
   ProviderInstance,
   ProviderKind,
 } from "../protocol/generated/protocol";
@@ -158,3 +159,10 @@ export const slug = (name: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || "provider";
+
+/** A user's label, or the sign-in identity for an account with an automatic provider label. */
+export function accountLabel(info: Pick<ProviderInfo, "instance" | "account">): string {
+  const { instance, account } = info;
+  const automatic = /^(?:Account|Codex|Claude(?: Code)?)(?: \d+)?$/.test(instance.name);
+  return automatic && account?.includes("@") ? account : instance.name;
+}

@@ -118,6 +118,7 @@ import { ScrollThumb } from "./ScrollThumb";
 import { dismiss, notify } from "./notifications";
 import { behaviorPrefs, chatPrefs, newThreadPrefs, type RepoPrefs } from "./prefs";
 import { accessLevels } from "./catalog";
+import { matchPaths, maxMentions, maxThreadRows, rankThreads, typedTrigger } from "./mentionMenu";
 import {
   accountFor,
   modelsFor,
@@ -457,9 +458,6 @@ function threadsIn(doc: ProseMirrorNode): string[] {
   return [...new Set(ids)];
 }
 
-/** The most computers, threads on other computers (0101), and models (0110) a message names. */
-const maxMentions = 8;
-
 /** The computers, threads on them, and models that `doc` names, in order, once each. */
 function mentionsIn(doc: ProseMirrorNode) {
   const computers = new Set<string>();
@@ -745,15 +743,11 @@ function triggerAt(editor: Editor, spaced: (query: string) => boolean): Trigger 
   const { $from, empty } = editor.state.selection;
   if (!empty || $from.parent.type.spec.code) return undefined;
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
-  const long = /(?:^|\s)(@)([^\s@\ufffc][^@\ufffc]*\s[^@\ufffc]*)$/.exec(before);
-  const match =
-    /(?:^|\s)([/@#])(\S*)$/.exec(before) ?? (long && spaced(long[2]!) ? long : undefined);
-  if (!match) return undefined;
-  const query = match[2]!;
+  const typed = typedTrigger(before, spaced);
+  if (!typed) return undefined;
   return {
-    kind: match[1] as Trigger["kind"],
-    query,
-    from: $from.pos - query.length - 1,
+    ...typed,
+    from: $from.pos - typed.query.length - 1,
     to: $from.pos,
   };
 }
@@ -789,35 +783,8 @@ function byName<T>(items: T[], query: string, name: (item: T) => string): T[] {
   ];
 }
 
-/** The most files the `@` menu shows. */
-const maxFiles = 50;
-
-/** The most threads the `@` menu shows. */
-const maxThreadRows = 6;
 // The notification of why something wasn't attached, which the next one replaces.
 const attachKey = "composer/attach";
-
-/**
- * `paths` matching `query`: those whose file name starts with it, then those that contain it,
- * then those that have its letters in order, at most `maxFiles`.
- */
-function matchPaths(paths: readonly string[], query: string): string[] {
-  const q = query.toLowerCase();
-  const rank = (path: string) => {
-    const p = path.toLowerCase();
-    if (p.slice(p.lastIndexOf("/") + 1).startsWith(q)) return 0;
-    if (p.includes(q)) return 1;
-    let i = 0;
-    for (const c of p) if (c === q[i]) i++;
-    return i === q.length ? 2 : 3;
-  };
-  return paths
-    .map((path) => ({ path, rank: rank(path) }))
-    .filter((p) => p.rank < 3)
-    .sort((a, b) => a.rank - b.rank)
-    .slice(0, maxFiles)
-    .map((p) => p.path);
-}
 
 /** The commands the composer's own controls take, which no CLI gets (PLX-359). */
 const ownCommands = new Set(["model", "effort", "fast", "permissions"]);
@@ -900,45 +867,6 @@ interface MenuEntry {
   /** Shown dimmed, and picking it does nothing. `detail` says why. */
   disabled?: boolean;
   pick: () => void;
-}
-
-/**
- * The host's threads for the `@` menu, best first. With nothing typed, its newest, as the sidebar
- * orders them. Otherwise those whose title starts with `query`, then has a word starting with it,
- * then contains it, then whose title and orchestrator hold every word of it, newest first within
- * each, then the ones `found` (`thread/search`, which reads their messages) that none of those
- * caught. Archived threads only show for a query, after the rest.
- */
-export function rankThreads(
-  state: ThreadsState,
-  query: string,
-  found: readonly string[],
-): string[] {
-  const q = query.trim().toLowerCase();
-  const newest = (a: (typeof state.threads)[number], b: (typeof state.threads)[number]) =>
-    Number(!!a.archived) - Number(!!b.archived) ||
-    Date.parse(lastPrompt(b)) - Date.parse(lastPrompt(a));
-  if (!q)
-    return state.threads
-      .filter((t) => !t.archived)
-      .sort(newest)
-      .map((t) => t.id);
-  const words = q.split(/\s+/);
-  const repoNames = new Map(state.repos.map((r) => [r.id, r.name.toLowerCase()]));
-  const rank = (t: (typeof state.threads)[number]) => {
-    const title = (state.titles[t.id] ?? t.title ?? "").toLowerCase();
-    if (title.startsWith(q)) return 0;
-    if (title.split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(q))) return 1;
-    if (title.includes(q)) return 2;
-    const both = `${title} ${repoNames.get(t.repo) ?? ""}`;
-    return words.every((w) => both.includes(w)) ? 3 : 4;
-  };
-  const matched = state.threads
-    .map((t) => ({ t, rank: rank(t) }))
-    .filter((m) => m.rank < 4)
-    .sort((a, b) => a.rank - b.rank || newest(a.t, b.t))
-    .map((m) => m.t.id);
-  return [...new Set([...matched, ...found])];
 }
 
 /** A plain item in the composer's tab, sized like the pickers that can sit beside it. */

@@ -154,7 +154,7 @@ export function useStartOrchestrator() {
         if (failed) return showAlert(t("Couldn't start {{name}}", { name: orchestrator.name }), failed);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         Keyboard.dismiss();
-        setStarted(runId, prompt);
+        setStarted(runId, { text: prompt });
         show({ name: "Thread", params: { hostId: computer.machine.id, runId } });
       });
     });

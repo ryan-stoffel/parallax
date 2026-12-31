@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { Outbox, type Outgoing, type Sent } from "./outbox";
+import { Outbox, requestOf, type Outgoing, type Sent } from "./outbox";
 
 const message = (id: string): Outgoing => ({ id, threadId: "t", text: id, steer: false });
 
@@ -31,4 +31,25 @@ test("messages wait offline, go in order once connected, and a refused one leave
   expect(refused).toEqual(["b"]);
   expect(outbox.messages).toEqual([]);
   expect(saved.at(-1)).toEqual([]);
+});
+
+test("a message naming a model or another computer goes by agent/send, any other by dispatch", () => {
+  const m = { id: "m1", threadId: "t1", text: "hi", steer: true, threads: ["t2"] };
+  expect(requestOf(m)).toEqual([
+    "orchestration/dispatch",
+    {
+      type: "message.dispatch",
+      threadId: "t1",
+      messageId: "m1",
+      commandId: "m1",
+      text: "hi",
+      threads: ["t2"],
+      dispatchMode: { type: "steer_active" },
+    },
+  ]);
+  const models = [{ backend: "codex", model: "astra", name: "Astra" }];
+  expect(requestOf({ ...m, models, computers: ["c1"] })).toEqual([
+    "agent/send",
+    { runId: "t1", turnId: "m1", text: "hi", threads: ["t2"], models, computers: ["c1"], delivery: "steer" },
+  ]);
 });

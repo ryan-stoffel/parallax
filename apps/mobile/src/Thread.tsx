@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { splitFiles, isImagePath } from "../../desktop/src/renderer/attachments";
 import { attentionOf } from "../../desktop/src/renderer/attention";
+import { sentTokens } from "../../desktop/src/renderer/mentionMenu";
 import { isQuestion } from "../../desktop/src/renderer/questions";
 import { activity, stepLabel, summarize, toolKind } from "../../desktop/src/renderer/steps";
 import { asksOf } from "../../desktop/src/renderer/threads";
@@ -43,7 +44,7 @@ import {
 } from "../../desktop/src/renderer/transcript";
 import { useAgentRun } from "../../desktop/src/renderer/useAgentRun";
 import type { ThreadRun } from "../../desktop/src/protocol/generated/protocol";
-import { Composer } from "./Composer";
+import { Composer, listCommands } from "./Composer";
 import { showAlert, showMenu, showPrompt, type MenuItem } from "./dialogStore";
 import { TurnChanges } from "./Diff";
 import { counts, editRows } from "./diffLogic";
@@ -53,6 +54,9 @@ import { ForkSheet } from "./ForkSheet";
 import { GuestShareSheet } from "./HostedClient";
 import { GlassButton } from "./Glass";
 import { openLightbox } from "./Lightbox";
+import { titleIn, useOthers } from "./MentionMenu";
+import { instanceKinds } from "./offers";
+import { linked, type Named } from "./mentions";
 import { MessageMenu } from "./MessageMenu";
 import type { Screens } from "./nav";
 import { parentLink } from "./orchestratorLogic";
@@ -92,6 +96,8 @@ interface RowContextValue {
   openTrace: (work: Work, title: string, start?: string) => void;
   /** The latest message while the agent hasn't answered it, by its row key, and what edits it. */
   editable?: { key: string; edit: () => void };
+  /** Whether a message's `/name` or `@path` is one of the thread's skills or files. */
+  known: (token: string) => boolean;
 }
 const RowContext = createContext<RowContextValue>(null!);
 
@@ -347,6 +353,63 @@ function withoutQuestionCalls(items: readonly Item[]): readonly Item[] {
   return asked.size === 0 ? items : items.filter((i) => i.kind !== "tool" || !asked.has(i.callId));
 }
 
+/** A computer's `linked`, for the messages of a thread on it. */
+function useLinked(hostId: string, known: (token: string) => boolean): (text: string, named: Named) => string {
+  const computer = useComputer(hostId);
+  const others = useOthers(computer);
+  const kinds = instanceKinds.use();
+  const state = computer?.view.state;
+  return (text, named) =>
+    linked(text, named, {
+      computer: (id) => others.find((o) => o.relayId === id)?.other.machine.name,
+      title: (id) => titleIn(state, id),
+      // One not listed yet, or removed since, is a built-in one when it has a kind's own name.
+      kind: (instance) => kinds[`${hostId}/${instance}`] ?? instance,
+      known,
+    });
+}
+
+/**
+ * Whether a `/name` or `@path` in `said`, the thread's messages, is one of its skills or files, as the
+ * desktop's `useKnownMentions`. The skills are asked for once a message has a `/name`, and the files
+ * again for each new `@path`, which may be a new file.
+ */
+function useKnownTokens(hostId: string, runId: string, backend: string | undefined, said: string, connected: boolean) {
+  const [lists, setLists] = useState<{ skills?: ReadonlySet<string>; files?: ReadonlySet<string> }>({});
+  const tokens = useMemo(() => [...new Set(said.match(sentTokens))], [said]);
+  const skills = tokens.some((token) => token[0] === "/");
+  const files = tokens.filter((token) => token[0] === "@").join(" ");
+  useEffect(() => {
+    if (!connected || !skills || !backend) return;
+    let live = true;
+    void listCommands(hostId, backend, undefined, runId).then(
+      (list) => live && setLists((l) => ({ ...l, skills: new Set(list.map((each) => each.text)) })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [hostId, runId, backend, skills, connected]);
+  useEffect(() => {
+    if (!connected || !files) return;
+    let live = true;
+    void window.parallax
+      .request(hostId, "repo/files", { runId })
+      .then((r) => live && "result" in r && setLists((l) => ({ ...l, files: new Set(r.result.files) })));
+    return () => {
+      live = false;
+    };
+  }, [hostId, runId, files, connected]);
+  return (token: string) =>
+    token[0] === "/" ? !!lists.skills?.has(token) : token[0] === "@" && !!lists.files?.has(token.slice(1));
+}
+
+/** A message's text, with what it names as chips. */
+function Said({ text, named }: { text: string; named: Named }) {
+  const { hostId, known } = useContext(RowContext);
+  const withLinks = useLinked(hostId, known);
+  return <Markdown text={withLinks(text, named)} selectable={false} />;
+}
+
 /**
  * The user's message: its images, its attached files as cards, and its text, as the Markdown the
  * composer writes, in a bubble, which a long press lifts into its menu.
@@ -374,7 +437,7 @@ function UserRow({ item }: { item: Extract<Item, { kind: "user" }> }) {
       {!!text.trim() && (
         <MessageMenu text={said} onEdit={editable?.key === item.key ? editable.edit : undefined}>
           <View style={[styles.bubble, { backgroundColor: c.selected }]}>
-            <Markdown text={said} selectable={false} />
+            <Said text={said} named={item} />
           </View>
         </MessageMenu>
       )}
@@ -699,6 +762,9 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
   // A thread started on this phone shows its prompt until the transcript has it, which plxd logs
   // with no turn id, so it's matched by there being none.
   const first = transcript.items.some((i) => i.kind === "user") ? undefined : startedPrompt(runId);
+  const said = [...transcript.items.filter((i) => i.kind === "user"), ...(first ? [first] : []), ...pending];
+  const known = useKnownTokens(hostId, runId, run?.backend, said.map((m) => m.text ?? "").join("\n"), connected);
+  const withLinks = useLinked(hostId, known);
   const parent = useMemo(() => (thread && state ? parentLink(state, thread) : undefined), [state, thread]);
   // When the current turn's prompt went, for "Working for".
   const since = transcript.items.findLast((i) => i.kind === "user")?.at;
@@ -744,6 +810,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
         return next;
       }),
     replies,
+    known,
     openTrace: (work, title, start) => {
       void Haptics.selectionAsync();
       setTrace((t) => ({ key: work.key, title, items: work.items, start, n: (t?.n ?? 0) + 1 }));
@@ -753,7 +820,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
       key: unanswered.key,
       edit: () =>
         void cancel(true).then((failed) =>
-          failed ? showAlert(t("Couldn't stop the thread"), failed) : changeDraft(unanswered.text),
+          failed ? showAlert(t("Couldn't stop the thread"), failed) : changeDraft(withLinks(unanswered.text, unanswered)),
         ),
     },
   };
@@ -796,7 +863,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
                 {first && (
                   <View style={{ alignItems: "flex-end", gap: 4 }}>
                     <View style={[styles.bubble, styles.sent, { backgroundColor: c.selected }]}>
-                      <Markdown text={splitFiles(first).text} selectable={false} />
+                      <Said text={splitFiles(first.text).text} named={first} />
                     </View>
                     <T faint style={{ fontSize: 12 }}>
                       {t("Sending…")}
@@ -806,7 +873,7 @@ export function ThreadScreen({ route, navigation }: NativeStackScreenProps<Scree
                 {pending.map((m) => (
                   <View key={m.id} style={{ alignItems: "flex-end", gap: 4 }}>
                     <View style={[styles.bubble, styles.sent, { backgroundColor: c.selected, opacity: 0.6 }]}>
-                      <Markdown text={splitFiles(m.text).text} selectable={false} />
+                      <Said text={splitFiles(m.text).text} named={m} />
                     </View>
                     <T faint style={{ fontSize: 12 }}>
                       {m.steer

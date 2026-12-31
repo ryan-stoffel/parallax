@@ -5,7 +5,10 @@ nodeLinker: hoisted
 # them its native build leaves code highlighting and math out.
 allowBuilds:
   react-native-enriched-markdown: true
-# Android only: react-native-screens#4413, a crash on a cold launch, fixed in 4.28.0. Expo 57 pins
+# Enriched Markdown: its message box draws a link as a chip, with an outline and an icon, as its
+# reader does (PLX-2048). Drop this once its input takes a link's `pill`.
+# react-native-screens, Android only: #4413, a crash on a cold launch, fixed in 4.28.0. Expo 57 pins
 # ~4.26. Drop this with the SDK that moves past it.
 patchedDependencies:
+  react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee: patches/react-native-enriched-markdown@1.2.0-nightly-20261022-ca155ffee.patch
   react-native-screens@4.26.2: patches/react-native-screens@4.26.2.patch

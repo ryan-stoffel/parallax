@@ -10,8 +10,9 @@ import type {
   AgentPermission,
   PromptImage,
 } from "../../desktop/src/protocol/generated/protocol";
+import type { Named } from "./mentions";
 
-export interface Outgoing {
+export interface Outgoing extends Named {
   /** The message's id, which is its `turnId` and its dispatch's `commandId`. */
   id: string;
   threadId: string;
@@ -25,6 +26,47 @@ export interface Outgoing {
   permission?: AgentPermission;
   /** Another provider for the thread, with `model` one of its own. */
   account?: AccountChoice;
+}
+
+/**
+ * What sends `m` to plxd. `message.dispatch` has no field for the other computers, their threads,
+ * and the models a message names, and `agent/send`, idempotent on `turnId`, does (0101, 0110).
+ */
+export function requestOf(m: Outgoing): [method: string, params: object] {
+  const { computers, remoteThreads, models } = m;
+  const said = {
+    text: m.text,
+    ...(m.images?.length && { images: m.images }),
+    ...(m.threads?.length && { threads: m.threads }),
+    ...(m.model !== undefined && { model: m.model }),
+    ...(m.effort && { effort: m.effort }),
+    ...(m.permission && { permission: m.permission }),
+    ...(m.account && { account: m.account }),
+  };
+  if (computers?.length || remoteThreads?.length || models?.length)
+    return [
+      "agent/send",
+      {
+        runId: m.threadId,
+        turnId: m.id,
+        ...said,
+        ...(computers?.length && { computers }),
+        ...(remoteThreads?.length && { remoteThreads }),
+        ...(models?.length && { models }),
+        ...(m.steer && { delivery: "steer" }),
+      },
+    ];
+  return [
+    "orchestration/dispatch",
+    {
+      type: "message.dispatch",
+      threadId: m.threadId,
+      messageId: m.id,
+      commandId: m.id,
+      ...said,
+      dispatchMode: { type: m.steer ? "steer_active" : "queue_after_active" },
+    },
+  ];
 }
 
 /** What one try did: plxd took it, the phone isn't connected, or plxd refused it. */
