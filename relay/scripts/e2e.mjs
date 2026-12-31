@@ -51,7 +51,9 @@ const keys = createHttpServer((req, res) => {
   res.writeHead(200, { "content-type": "application/json" });
   // In Cloudflare's place, for the test server in daemon/tests/common/turn_server.rs (0118).
   const turn = { iceServers: [{ urls: [], username: "user", credential: "credential" }] };
-  res.end(JSON.stringify(req.url.startsWith("/v1/turn/") ? turn : jwks));
+  // Nothing used, so the relay gives credentials out.
+  const usage = { data: { viewer: { accounts: [{ days: [], today: [] }] } }, errors: null };
+  res.end(JSON.stringify(req.url.startsWith("/v1/turn/") ? turn : req.url === "/client/v4/graphql" ? usage : jwks));
 });
 await new Promise((resolve) => keys.listen(0, "127.0.0.1", resolve));
 keys.unref();
@@ -63,7 +65,7 @@ const envFile = join(scratch, ".env");
 const removals = `${issuer}/removals`;
 // Only for the tests that PLXD_TEST_TURN turns on.
 const turn = process.env.PLXD_TEST_TURN
-  ? `TURN_API=${production}\nTURN_KEY_ID=e2e\nTURN_KEY_API_TOKEN=e2e\nTURN_USERS=user_e2e\n`
+  ? `TURN_API=${production}\nTURN_KEY_ID=e2e\nTURN_KEY_API_TOKEN=e2e\nTURN_ACCOUNT_ID=e2e\nTURN_USAGE_TOKEN=e2e\nTURN_USERS=user_e2e\n`
   : "";
 writeFileSync(envFile, `CLERK_ISSUER=${issuer},${production},${removals}\nCLERK_JWKS='${JSON.stringify(jwks)}'\n${turn}`);
 
@@ -102,6 +104,13 @@ for (;;) {
   await new Promise((resolve) => setTimeout(resolve, 250));
 }
 clearTimeout(limit);
+if (turn) {
+  // `wrangler dev` never runs the Worker's schedule itself, and without it the relay gives out no
+  // TURN credential.
+  const schedule = () => fetch(`http://127.0.0.1:${port}/cdn-cgi/local/scheduled`).catch(() => null);
+  if (!(await schedule())?.ok) fail("the relay's schedule didn't run");
+  setInterval(schedule, 60_000).unref();
+}
 
 let front;
 let delayed;

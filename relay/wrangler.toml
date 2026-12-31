@@ -37,6 +37,11 @@ enabled = false
 [observability.logs]
 enabled = false
 
+# Every minute, for the count that stops the UDP relay before it costs anything (0118, PLX-2008).
+# It does nothing without that relay's secrets. Every environment inherits it.
+[triggers]
+crons = ["* * * * *"]
+
 [[durable_objects.bindings]]
 name = "HOSTS"
 class_name = "HostRelay"
@@ -49,6 +54,11 @@ class_name = "UserAccount"
 [[durable_objects.bindings]]
 name = "STREAMS"
 class_name = "StreamRelay"
+
+# One in all, which counts what the UDP relay uses (0118).
+[[durable_objects.bindings]]
+name = "TURN_METER"
+class_name = "TurnMeter"
 
 # Anonymous requests per address and host, before they reach a host's object.
 [[ratelimits]]
@@ -63,6 +73,10 @@ new_sqlite_classes = ["HostRelay", "UserAccount"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["StreamRelay"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["TurnMeter"]
 
 # For `wrangler dev`: Clerk's production instance and its development one (0067), in that order,
 # so builds signed in to either work against it.
@@ -87,6 +101,10 @@ class_name = "UserAccount"
 [[env.dev.durable_objects.bindings]]
 name = "STREAMS"
 class_name = "StreamRelay"
+
+[[env.dev.durable_objects.bindings]]
+name = "TURN_METER"
+class_name = "TurnMeter"
 
 [[env.dev.ratelimits]]
 name = "ANON"
@@ -139,6 +157,10 @@ class_name = "UserAccount"
 [[env.staging.durable_objects.bindings]]
 name = "STREAMS"
 class_name = "StreamRelay"
+
+[[env.staging.durable_objects.bindings]]
+name = "TURN_METER"
+class_name = "TurnMeter"
 
 # Its own namespace, so staging's counts and production's stay apart.
 [[env.staging.ratelimits]]

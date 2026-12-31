@@ -14,9 +14,10 @@ import {
 } from "./crypto";
 import { type Env, json } from "./index";
 import { logError, logEvent, logged, scrub, short } from "./log";
+import { turnMeter } from "./meter";
 import { MAX_SEALED, type Notification } from "./push";
 import { JOIN_TIMEOUT, streamObject } from "./stream";
-import { turnCredential, type TurnCredential, turnOn } from "./turn";
+import { type TurnCredential, turnOn } from "./turn";
 
 /** The user a host is registered to, and its key. */
 type Owner = { user: string; hostId: string; jwk: HostJwk; name: string };
@@ -1254,9 +1255,11 @@ export class HostRelay extends DurableObject<Env> {
     const open = Object.hasOwn(streams, stream) ? streams[stream] : undefined;
     if (!open || open.pending || open.mark) return refused("not_found");
     if (!this.limits.allow("turns", LIMITS.turns)) return refused("rate_limited");
-    const id = this.env.USERS.idFromName(owner.user);
-    if (!(await this.env.USERS.get(id).takeTurn())) return refused("daily_limit");
-    return (await turnCredential(this.env, id.toString())) ?? { error: "failed" };
+    const account = this.env.USERS.idFromName(owner.user);
+    if (await this.env.USERS.get(account).deleted()) return refused("unavailable");
+    const others = Object.keys(streams).filter((id) => id !== stream);
+    const answer = await turnMeter(this.env).issue(account.toString(), owner.hostId, stream, others);
+    return "error" in answer ? refused(answer.error) : answer;
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string, clean: boolean) {

@@ -55,16 +55,20 @@ import {
   TIME_HEADER,
 } from "./host";
 import { logError, logged, scrub, short } from "./log";
+import { TurnMeter, turnMeter } from "./meter";
 import { moveHost } from "./move";
 import { streamObject, StreamRelay } from "./stream";
+import { turnReady } from "./turn";
 import { UserAccount } from "./user";
 
-export { HostRelay, StreamRelay, UserAccount };
+export { HostRelay, StreamRelay, TurnMeter, UserAccount };
 
 export interface Env {
   HOSTS: DurableObjectNamespace<HostRelay>;
   STREAMS: DurableObjectNamespace<StreamRelay>;
   USERS: DurableObjectNamespace<UserAccount>;
+  /** One object, which counts what the UDP relay uses and gives out its credentials (0118). */
+  TURN_METER: DurableObjectNamespace<TurnMeter>;
   /** Anonymous requests (webhooks and the WebSockets that prove themselves) per address and
    *  host, before they reach a host's object. */
   ANON: RateLimit;
@@ -116,7 +120,16 @@ export interface Env {
   /** The Clerk user ids whose computers get TURN credentials, separated by commas, as a secret.
    *  Missing or empty, nobody's do. */
   TURN_USERS?: string;
-  /** Where credentials come from, in place of Cloudflare's API. Tests and local runs. */
+  /** The Cloudflare account's id and an API token that may only read its analytics, as secrets, for
+   *  what the UDP relay has used (PLX-2008). Without both, there's no UDP relay either. */
+  TURN_ACCOUNT_ID?: string;
+  TURN_USAGE_TOKEN?: string;
+  /** What the UDP relay may carry, both ways together, in GB: for all accounts in any 31 days in a
+   *  row, and for one account in a UTC day. Unset, 900 and 0.5 (meter.ts). One that isn't a number
+   *  above 0 turns it off. */
+  TURN_MONTHLY_GB?: string;
+  TURN_DAILY_GB?: string;
+  /** In place of both of Cloudflare's APIs, for credentials and for usage. Tests and local runs. */
   TURN_API?: string;
 }
 
@@ -582,5 +595,9 @@ export default {
       },
       () => cors(request, env, () => routes.fetch(request, env, ctx)),
     );
+  },
+  // Every minute, by `[triggers]` in wrangler.toml.
+  async scheduled(_, env) {
+    if (turnReady(env)) await turnMeter(env).check();
   },
 } satisfies ExportedHandler<Env>;

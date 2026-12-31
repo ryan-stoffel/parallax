@@ -5,7 +5,7 @@ A Cloudflare Worker with Durable Objects that lets a user's devices reach their 
 - `src/index.ts` routes requests and checks Clerk tokens (`src/clerk.ts`, on `packages/clerk-verify`).
 - `src/host.ts` is one host: its registration, plxd's connection, client streams, and held webhooks.
 - `src/user.ts` is one user: their hosts, the hosts that left their account, push devices, and request budget. `src/push.ts` sends pushes through APNs.
-- `src/turn.ts` gets credentials for Cloudflare's TURN server, for the accounts it's on for ([UDP relay](#udp-relay)).
+- `src/turn.ts` gets credentials for Cloudflare's TURN server, for the accounts it's on for, and `src/meter.ts` stops them before they cost anything ([UDP relay](#udp-relay)).
 - `src/deletion.ts` takes Clerk's `user.deleted` webhook, which has the relay delete what it keeps for that account ([Deleted accounts](#deleted-accounts)).
 - `src/log.ts` writes the log lines that say why a connection closed, and how to read them. Only staging keeps them in Workers Logs: Cloudflare adds the request's URL to each line, and production's URLs carry tokens (PLX-1678).
 - `wrangler.toml` is the deploy config: production at the top level, `[env.dev]` for `pnpm dev`, and `[env.staging]` ([Staging](#staging)).
@@ -117,37 +117,106 @@ corepack pnpm exec wrangler secret put FCM_SERVICE_ACCOUNT --env="" < relay-fcm.
 
 ### UDP relay
 
-Two computers with no direct path can run their session over Cloudflare's TURN server ([0118](../docs/decisions/0118-udp-relay-route.md)). It takes three Worker secrets. Without all of them nobody gets the route, and every session works as before:
+Two computers with no direct path can run their session over Cloudflare's TURN server ([0118](../docs/decisions/0118-udp-relay-route.md)). It takes five Worker secrets. Without all of them nobody gets the route, and every session works as before:
 
 - `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`: a TURN key's id and API token.
-- `TURN_USERS`: the Clerk user ids of the accounts that get it, separated by commas. **Don't open the route to everyone before PLX-2008**, which stops it before it costs much. Until then, production lists only Ryan's account, and not the probe's test account.
+- `TURN_ACCOUNT_ID` and `TURN_USAGE_TOKEN`: the Cloudflare account's id, and an API token that reads its analytics and nothing else. The relay counts what the route used with them.
+- `TURN_USERS`: the Clerk user ids of the accounts that get it, separated by commas. Production lists only Ryan's account, and not the probe's test account. **Do the [checks on real use](#checks-on-real-use) before adding more.**
+
+#### Limits
+
+Once a minute the Worker reads what Cloudflare counted, and stops the route at either limit until there's room again (0118 has how). When the schedule doesn't run, the meter's own alarm does the same. New sessions then use the relay as before, and those on the route are back on it within about 5 minutes, with no error. Two optional vars set the limits, in GB of 1,000,000,000 bytes, counting both directions:
+
+| Var | Default | Covers |
+| --- | --- | --- |
+| `TURN_MONTHLY_GB` | 900 | All accounts together, in any 31 days in a row. Cloudflare gives 1,000 GB a month free |
+| `TURN_DAILY_GB` | 0.5 | One account's computers together, in a UTC day |
+
+To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each credential holds 15 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have the route at once: 60 credentials by default, which is about 40 lasting sessions, and none under 15. One account gets at most 12 of them, a fair share per account. Keep `TURN_DAILY_GB` at 1 or less, since above that the count can pass `TURN_MONTHLY_GB` (0118). A raised one counts for an account already past it from the next day. A value that isn't a number above 0 turns the route off. Raising `TURN_MONTHLY_GB` past 1,000 can cost money.
+
+To see where it stands, run this and wait up to a minute. Production keeps no logs, so it shows only lines from now on. It needs `wrangler login`, since the deploy token above can't do it:
+
+```sh
+corepack pnpm exec wrangler tail --env="" --search turn_usage
+```
+
+- `route` is `open`, or `closed` with `why`: `monthly_limit`, or `unread` when Cloudflare's count couldn't be read. A line with `"where":"turn_usage"` then says why in `message`.
+- `month_gb` is what was used in 31 days, and `month_limit_gb` its limit.
+- `accounts_past_day` is how many accounts are past `day_limit_gb` today.
+- `credentials` is how many work, `credentials_room` how many there's room for, and `revoked` how many this reading ended.
+
+#### Set up
 
 Ryan sets it up once in production, in the same deploy as the code, because each `wrangler secret put` deploys a version of its own and drops every connection:
 
 1. Deploy `site/` first ([its README](../site/README.md)), so that the privacy policy covers the route before any account has it. Without the secrets nothing goes to `turn.cloudflare.com`, so neither the merge nor a nightly has to wait for this.
 2. In the Cloudflare dashboard, open Realtime, then TURN Server, and create a key for production. Its API token shows only once. Don't reuse staging's key.
-3. In Clerk's production instance, open Users and copy your user id, which starts with `user_`. It's the only one on the list until PLX-2008 is done.
-4. Do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines. Then run these three lines one at a time, and paste each value. They show nothing.
+3. Create the token that reads the count: My Profile > API Tokens > Create Token > Create Custom Token. Name it `parallax-relay-turn-usage`.
+   - Permissions: one row only, Account > Account Analytics > Read.
+   - Account Resources: Include, then only your account.
+   - Client IP Address Filtering: leave it empty, since the relay's address changes.
+   - TTL: leave it empty. A token that ends closes the route until it's replaced.
+
+   Its value shows only once. Keep it in your password manager, since step 7 clears it here and the [checks on real use](#checks-on-real-use) need it again. It can read all of the account's analytics and change nothing.
+4. In Clerk's production instance, open Users and copy your user id, which starts with `user_`.
+5. Do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines. Its last line also sets the account id for the next steps. Then run these four lines one at a time, and paste each value. They show nothing.
 
    ```sh
    read -rs "TURN_ID?TURN key id: "
    read -rs "TURN_TOKEN?TURN API token: "
+   read -rs "TURN_USAGE?Analytics token: "
    read -rs "TURN_ACCOUNTS?Your Clerk user id: "
    ```
 
-5. Deploy with all three, in place of the deploy command above. It deploys nothing when a value doesn't look right.
+6. Check that the token can read what the relay asks for, before a deploy drops every connection:
 
    ```sh
-   if [[ -n $TURN_ID && -n $TURN_TOKEN && $TURN_ACCOUNTS == user_* ]]; then printf '{"TURN_KEY_ID":"%s","TURN_KEY_API_TOKEN":"%s","TURN_USERS":"%s"}' "$TURN_ID" "$TURN_TOKEN" "$TURN_ACCOUNTS" | corepack pnpm exec wrangler deploy --env="" --secrets-file /dev/stdin; else echo "Not deployed: a value is missing, or the user id doesn't start with user_"; fi
-   unset TURN_ID TURN_TOKEN TURN_ACCOUNTS
+   printf 'header = "Authorization: Bearer %s"' "$TURN_USAGE" | curl -s -K - https://api.cloudflare.com/client/v4/graphql --json '{"query":"{ viewer { accounts(filter: { accountTag: \"'$CLOUDFLARE_ACCOUNT_ID'\" }) { settings { callsTurnUsageAdaptiveGroups { enabled maxDuration notOlderThan maxPageSize } } } } }"}'
+   ```
+
+   Deploy only if it says `"enabled":true`, `maxDuration` and `notOlderThan` of at least 2678400 (31 days, in seconds), and `maxPageSize` of at least 10000. With less, every reading fails and the route never opens, so the code has to ask for less at a time first. An error means the token or its permission is wrong.
+7. Deploy with all of them, in place of the deploy command above. It deploys nothing when a value doesn't look right. If it fails, run step 5's four lines again first.
+
+   ```sh
+   if [[ -n $TURN_ID && -n $TURN_TOKEN && -n $TURN_USAGE && -n $CLOUDFLARE_ACCOUNT_ID && $TURN_ACCOUNTS == user_* ]]; then printf '{"TURN_KEY_ID":"%s","TURN_KEY_API_TOKEN":"%s","TURN_ACCOUNT_ID":"%s","TURN_USAGE_TOKEN":"%s","TURN_USERS":"%s"}' "$TURN_ID" "$TURN_TOKEN" "$CLOUDFLARE_ACCOUNT_ID" "$TURN_USAGE" "$TURN_ACCOUNTS" | corepack pnpm exec wrangler deploy --env="" --secrets-file /dev/stdin; else echo "Not deployed: a value is missing, or the user id doesn't start with user_"; fi
+   unset TURN_ID TURN_TOKEN TURN_USAGE TURN_ACCOUNTS
    curl -s -o /dev/null -w '%{http_code}\n' https://relay.parallax.codes/v1/hosts
    ```
 
    The last line should print `401`. Later deploys keep the secrets.
+8. Check that it counts. Run the `wrangler tail` command under [Limits](#limits). Within a minute it should show `"route":"open"`. After the first deploy with a schedule, Cloudflare can take 15 minutes to start it, and until then nobody gets the route. Note its `month_gb`, which already counts what staging's tests used. Then use the route, while nothing on staging does: open a thread on another computer, and wait until the app shows "Fast route through Parallax Connect". Within about 2 minutes `month_gb` has to rise above the figure you noted, and keep rising while you use the thread. **If it doesn't rise, the count doesn't work, and nothing would stop the route at its limits.** Turn it off as below.
+9. In the Cloudflare dashboard, open Manage Account > Billing > Billable Usage, select Create budget alert, and set it to $1, or a little over what the account's usage costs in a normal month. It only sends an email, and it doesn't depend on this code.
 
-To turn it off for everyone, run `corepack pnpm exec wrangler secret delete TURN_USERS --env=""`. Like a deploy, that drops every connection, and the sessions come back without the route.
+To turn the route off for everyone, run `corepack pnpm exec wrangler secret delete TURN_USERS --env=""`. Like a deploy, that drops every connection, and the sessions come back without the route. Two other ways:
 
-On staging the same three secrets go in with `wrangler secret put <name> --env staging`, before the deploy. Delete them there once the test is done. `scripts/e2e.mjs` needs none: with `PLXD_TEST_TURN` set it plays Cloudflare's API itself.
+- `corepack pnpm exec wrangler deploy --env="" --var TURN_MONTHLY_GB:0`, on the commit that is deployed, also revokes the credentials in use. The next deploy without it turns the route on again.
+- Deleting the TURN key in the dashboard needs none of this code. Its credentials stop working [soon after, though not at once](https://developers.cloudflare.com/realtime/turn/generate-credentials/#replace-a-hexadecimal-turn-key).
+
+**When a deploy of the relay goes wrong**, for any reason, `wrangler rollback` can't go back past the first deploy that has `TurnMeter`, since [Cloudflare refuses that](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) once a Durable Object class was added. Don't deploy an older commit either. Deploy a fix that keeps `wrangler.toml`'s `v3` migration, the `TURN_METER` binding, and the `TurnMeter` class: revert the change that broke it on top of the current commit.
+
+#### Checks on real use
+
+Do these before `TURN_USERS` lists anyone else in production. They need the analytics token, so nobody has done them yet:
+
+1. **How far behind the count runs.** On staging, send 100 MB between two computers on the route at a known time, and follow `corepack pnpm exec wrangler tail --env staging --search turn_usage`. `month_gb` should show it in under 30 s plus the minute between readings.
+2. **Which direction Cloudflare charges for.** After a day of real use, compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. If only one is there, a later change can count that one alone. In a new shell, first do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines, which sets the account id. Then run this line alone, and paste the analytics token from your password manager:
+
+   ```sh
+   read -rs "TURN_USAGE?Analytics token: "
+   ```
+
+   Then, with the day in both places:
+
+   ```sh
+   printf 'header = "Authorization: Bearer %s"' "$TURN_USAGE" | curl -s -K - https://api.cloudflare.com/client/v4/graphql --json '{"query":"{ viewer { accounts(filter: { accountTag: \"'$CLOUDFLARE_ACCOUNT_ID'\" }) { callsTurnUsageAdaptiveGroups(limit: 1, filter: { date_geq: \"<YYYY-MM-DD>\", date_leq: \"<YYYY-MM-DD>\" }) { sum { egressBytes ingressBytes } } } } }"}'
+   unset TURN_USAGE
+   ```
+
+How soon a revoked credential stops was measured on 2026-12-31: 20 to 286 s in 28 tries, and 10 to 115 s after a credential's own end (0118). `TAIL` in `src/meter.ts` allows 6 minutes for either.
+
+#### On staging
+
+On staging the same five secrets go in with `wrangler secret put <name> --env staging`, before the deploy. Delete them there once the test is done. Staging counts the whole Cloudflare account's use, production's included, and limits only its own sessions. `scripts/e2e.mjs` needs none: with `PLXD_TEST_TURN` set it plays Cloudflare's API itself.
 
 ### Deleted accounts
 

@@ -70,7 +70,7 @@ This is on for a few accounts so far. When their computers can't connect directl
 
 The data stays encrypted between the two computers. [What the relay sees](/docs/security/relay#direct-connections-between-computers) says what Cloudflare can see.
 
-You have nothing to set up. If this route stops working, the connection goes back to the relay by itself. A request sent at that moment can take about 5 seconds longer. If the network is too slow for it, a large message goes over the relay after about 3 seconds, and the faster ways, direct connections too, rest for at least 30 minutes.
+You have nothing to set up. If this route stops working, or reaches [a limit of its own](/docs/computers/limits#traffic), the connection goes back to the relay by itself. A request sent at that moment can take about 5 seconds longer. If the network is too slow for it, a large message goes over the relay after about 3 seconds, and the faster ways, direct connections too, rest for at least 30 minutes.
 
 ### Turn direct connections off
 

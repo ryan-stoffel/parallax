@@ -1,7 +1,7 @@
 ---
 title: Limits
 description: How many computers, connections, requests and bytes Parallax Connect and pairing allow, and what happens at each limit.
-sources: [relay/src/host.ts, relay/src/user.ts, relay/src/stream.ts, daemon/src/server/remote.rs, daemon/src/server/remote/access.rs, daemon/src/server/remote/guest.rs, daemon/src/remote.rs, apps/desktop/src/renderer/relayCap.ts]
+sources: [relay/src/host.ts, relay/src/user.ts, relay/src/stream.ts, relay/src/meter.ts, daemon/src/server/remote.rs, daemon/src/server/remote/access.rs, daemon/src/server/remote/guest.rs, daemon/src/remote.rs, apps/desktop/src/renderer/relayCap.ts]
 ---
 
 These limits apply to Parallax Connect and to devices that connect to your computers. Working on the computer in front of you, or over SSH, has none of them.
@@ -21,7 +21,9 @@ Each computer can send and receive 2 GiB a day through the relay, both direction
 
 At 80% the app shows a notice with the time it resets. Past the limit, the relay closes that computer's connections and refuses new ones until the reset. Connections over your own network or Tailscale don't count and keep working.
 
-What goes over a [direct connection](/docs/computers/routes#direct-connections-over-the-internet) or the [fast route](/docs/computers/routes#when-theres-no-direct-path) doesn't count today either. Both need the connection through the relay, so past the limit they stop with it. The fast route will get a daily limit of its own.
+What goes over a [direct connection](/docs/computers/routes#direct-connections-over-the-internet) or the [fast route](/docs/computers/routes#when-theres-no-direct-path) doesn't count either. Both need the connection through the relay, so past the limit they stop with it.
+
+The fast route has limits of its own: 0.5 GB a day and 6 connections at once, for all of an account's computers together. The day resets at 00:00 UTC. It also has a monthly limit for all accounts together. Past any of these, connections use the relay, with no error, and the fast route comes back by itself once there's room.
 
 ## Connections
 
