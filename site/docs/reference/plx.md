@@ -37,7 +37,8 @@ plx connect --channel nightly
 
 | Option | Goes with | What it does |
 | --- | --- | --- |
-| `--channel stable` or `nightly` | `connect`, `connect add` | Which release to install. Without it, `plx` takes the newest stable release. It takes the newest nightly only when there's no stable one, or that one is too old for the relay. See [below](#which-channel-to-use) |
+| `--channel stable` or `nightly` | `connect`, `connect add` | Which release to install. Without it, a computer that has `plxd` stays on its channel, and a new one gets the newest stable release. See [below](#which-channel-to-use) |
+| `--allow-older` | `connect`, `connect add` | Replaces `plxd` even with an older one. See [below](#go-back-to-an-older-release) |
 | `--no-browser` | `connect`, `connect add`, `connect remove` | Shows a link and a short code to sign in on any device. `plx` does this by itself over SSH, or with no display or terminal |
 | `--device=<key>` | `connect`, `connect add` | The device whose **Allow** is enough. The command that the app's **Add computer** shows you has it filled in |
 | `--user <user>` | `connect add`, `add` | The SSH user. You can also write `user@` before the destination |
@@ -53,16 +54,24 @@ plx connect --channel nightly
 
 ## Which channel to use
 
-Give `--channel` whenever you run `plx connect` or `plx connect add`:
+Without `--channel`, a computer that already has `plxd` or the Parallax app stays on its channel. A new computer gets the newest stable release, or the newest nightly when there's no stable one, or that one is too old for the relay.
 
-- Use the channel your other computers run. The commands in this documentation use `nightly`.
-- If the computer has the Parallax app, use that app's channel. The app replaces an older `plxd` with its own.
-- Don't go from a nightly back to an older stable release on a computer that has threads.
+On a new computer, give the channel your other computers run. The commands in this documentation use `nightly`.
 
-> [!WARNING]
-> An older `plxd` can't open threads that a newer one has saved. `plx connect` doesn't compare versions before it installs, and without `--channel` it can put an older stable release over a nightly. [What that looks like, and how to fix it](/docs/computers/updates#threads-dont-load-after-an-install).
+`plx connect` never puts an older `plxd` over a newer one, whatever channel you give. It says it kept the newer one, and connects the computer with that.
 
 The other `connect` commands, `approve`, `status`, `trace`, `unlink` and `remove`, install nothing.
+
+### Go back to an older release
+
+Add `--allow-older`:
+
+```sh
+npx plx-cli connect --channel stable --allow-older
+```
+
+> [!WARNING]
+> An older `plxd` can't open threads that a newer one has saved, and may not be reachable until a newer one is back. [What that looks like, and how to fix it](/docs/computers/updates#threads-dont-load-after-an-install).
 
 ## Exit codes
 

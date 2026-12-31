@@ -148,6 +148,9 @@ plx prints each failure on a line starting `✗`, and exits 1.
 | Message | What to do |
 | --- | --- |
 | `Parallax has no stable release yet. Run again with --channel nightly.` | Run it again with `--channel nightly`. |
+| `Kept plxd <version>. The newest <channel> release, <version>, is older, and may not open what it saved. To go back anyway, run again with --allow-older.` | Nothing: this starts with `✓`, and setup carries on with the newer `plxd`. See [Releases](guide.md#releases). |
+| `Can't tell which release <path> is from, so nothing was changed. An older plxd can't open what a newer one saved. To replace it anyway, run again with --allow-older.` | That `plxd` doesn't run, or is a local build. If it's yours to replace, run it again with `--allow-older --channel nightly`, since the newest nightly opens every older database. |
+| `plxd can't open its database. If a newer plxd ran on this computer, npx plx-cli connect --channel nightly brings everything back. Otherwise, run npx plx-cli doctor.` | Do what it says. Nothing was deleted. |
 | `The newest stable release, <tag>, is too old for Parallax Relay. Run again with --channel nightly.` | Run it again with `--channel nightly`. |
 | `The newest nightly release, <tag>, is too old for Parallax Relay. Try again once a newer nightly is out.` | Try again later. |
 | `Parallax has no nightly release.` | Try again later, or check the [releases page](https://github.com/ryan-stoffel/parallax/releases). |

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fetchReleases, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "../src/releases.mjs";
+import { compareVersions, fetchReleases, isReleaseVersion, pickAsset, pickDefault, pickRelease, supportsRelay, withSha256 } from "../src/releases.mjs";
 
 /** Each asset's GitHub digest, made up from its name. @param {string} name */
 const digest = (name) => `sha256:${Buffer.from(name).toString("hex").padEnd(64, "0").slice(0, 64)}`;
@@ -87,6 +87,15 @@ test("a release supports the relay from the first build that has it", () => {
     assert.equal(supportsRelay(tag), true, tag);
   for (const tag of ["v2610.13015.14706-nightly", "v2610.10118.11324", "v2609.3017.503-nightly", "v0.6.1"])
     assert.equal(supportsRelay(tag), false, tag);
+});
+
+test("versions order by their numbers, and a nightly is the same as the stable promoted from it", () => {
+  assert.ok(compareVersions("2611.13022.10249", "2612.13116.14406-nightly") < 0);
+  assert.ok(compareVersions("2612.13116.14406-nightly", "2611.13022.10249") > 0);
+  assert.ok(compareVersions("2610.10118.11324", "2609.13022.15132-nightly") > 0);
+  assert.equal(compareVersions("2612.13116.14406", "2612.13116.14406-nightly"), 0);
+  for (const version of ["2612.13116.14406", "2612.13116.14406-nightly"]) assert.equal(isReleaseVersion(version), true, version);
+  for (const version of ["", "0.1.0", "2612.13116.14406-dev", "v24.1.0", "2612.13116"]) assert.equal(isReleaseVersion(version), false, version);
 });
 
 test("picks each OS's installer, or plxd alone when headless", () => {

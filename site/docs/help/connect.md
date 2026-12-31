@@ -158,13 +158,15 @@ Each failure is on a line that starts with ✗.
 
 | Message | What to do |
 | --- | --- |
-| Parallax has no stable release yet. Run again with --channel nightly. | `plx` found no stable release among the newest 30. Run it with `--channel nightly` |
+| Parallax has no stable release yet. Run again with --channel nightly. | `plx` found no stable release. Run it with `--channel nightly` |
+| Kept plxd … | Nothing. The computer's `plxd` is newer than the release you asked for, so [it stays](/docs/reference/plx#which-channel-to-use) |
+| Can't tell which release … is from, so nothing was changed. … | That `plxd` doesn't run, or was built on that computer. To replace it, add `--allow-older --channel nightly` |
 | GitHub answered … | GitHub refused or failed. Try again later |
 | Parallax has no build for Intel Macs, only Apple silicon. | Use another computer |
 | The newest …, has no … | That release has no build for this system. Try again when there's a newer one, or use the nightly if you asked for the stable release |
 | The release has no SHA-256 for …, so plx won't install it. | The download can't be checked. Try again when there's a newer release |
 | The install failed on … | Read the lines above it |
-| the project store is unavailable | The installed `plxd` may be older than the one that saved the threads. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |
+| plxd can't open its database. …, or the project store is unavailable | The installed `plxd` may be older than the one that saved the threads. See [Threads don't load after an install](/docs/computers/updates#threads-dont-load-after-an-install) |
 | Couldn't start plxd: … | Run the [doctor](/docs/help/doctor) |
 | plxd stopped answering: … | The same |
 | The relay answered 403: too_many_hosts | Your account already has 10 computers. Remove one |

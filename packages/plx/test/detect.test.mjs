@@ -1,8 +1,13 @@
 // @ts-check
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
-import { parseDetails, parseUname } from "../src/detect.mjs";
+import { parseDetails, parseUname, POSIX_DETAILS, WINDOWS_DETAILS } from "../src/detect.mjs";
+import { POWERSHELL_ARGS } from "../src/scripts.mjs";
 
 test("uname's answer names the OS, a Windows shell's failure included, and others are an error", () => {
   assert.equal(parseUname("Darwin arm64\n", 0), "macos");
@@ -36,4 +41,65 @@ test("reads each OS's details, and an arch Parallax isn't built for is an error"
   });
   assert.equal(parseDetails("windows", "arch=AMD64\r\nname=PC\r\n").arch, "x64");
   assert.throws(() => parseDetails("linux", "arch=armv7l\nname=pi\n"), /isn't built for armv7l/);
+});
+
+test("the newest plxd counts, an unknown one before any, and Parallax (Dev)'s not at all", () => {
+  const plxd = (/** @type {string[]} */ ...lines) => parseDetails("windows", ["arch=x64", "name=PC", ...lines, ""].join("\r\n")).plxd;
+  const nightly = { path: "/a/plxd", version: "2612.13116.14406-nightly" };
+  assert.equal(plxd(), undefined);
+  assert.deepEqual(plxd("plxd=/b/plxd|plxd 2611.13022.10249", "plxd=/a/plxd|plxd 2612.13116.14406-nightly"), nightly);
+  assert.deepEqual(plxd("plxd=/a/plxd|plxd 2612.13116.14406-nightly", "plxd=/b/plxd|plxd 2612.13116.14406"), nightly);
+  assert.deepEqual(plxd("plxd=/a/plxd|plxd 2612.13116.14406-nightly", "plxd=/dev/plxd|plxd 2701.10101.10000-dev"), nightly);
+  // One that doesn't run, a local build, and a path with the separator in it.
+  for (const said of ["", "plxd 0.1.0", "plxd"])
+    assert.deepEqual(plxd("plxd=/a/plxd|plxd 2612.13116.14406-nightly", `plxd=/odd|dir/plxd|${said}`), { path: "/odd|dir/plxd" }, said);
+});
+
+test("macOS' and Linux's details list each plxd with what it says, the running one included", { skip: process.platform === "win32" }, () => {
+  const home = mkdtempSync(path.join(tmpdir(), "plx-details-"));
+  const put = (/** @type {string} */ file, /** @type {string} */ body) => {
+    mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+    writeFileSync(path.join(home, file), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  };
+  try {
+    put(".parallax-plxd/plxd", `[ "$1" = --version ] && echo "plxd 2611.13022.10249"`);
+    put("Applications/Parallax (Nightly).app/Contents/Resources/plxd", "echo 'plxd 2612.13116.14406-nightly'");
+    put(".local/bin/plxd", "echo broken >&2; exit 1");
+    // No process has this pid, so `ps`, stubbed, names what runs.
+    put("bin/ps", `echo "$HOME/a mount/plxd"`);
+    put("a mount/plxd", "echo 'plxd 2612.13116.14406'");
+    mkdirSync(path.join(home, ".parallax"));
+    writeFileSync(path.join(home, ".parallax", "plxd.lock"), "99999999");
+    const { status, stdout } = spawnSync("/bin/sh", ["-s"], { input: POSIX_DETAILS, encoding: "utf8", env: { HOME: home, PATH: `${home}/bin:/usr/bin:/bin:/usr/sbin:/sbin` } });
+    assert.equal(status, 0);
+    // This computer's own apps, in /Applications, may be listed too.
+    const lines = stdout.split("\n").filter((line) => line.startsWith(`plxd=${home}`));
+    assert.deepEqual(lines, [
+      `plxd=${home}/.parallax-plxd/plxd|plxd 2611.13022.10249`,
+      `plxd=${home}/a mount/plxd|plxd 2612.13116.14406`,
+      `plxd=${home}/.local/bin/plxd|`,
+      `plxd=${home}/Applications/Parallax (Nightly).app/Contents/Resources/plxd|plxd 2612.13116.14406-nightly`,
+    ]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("Windows' details list each plxd with what it says", { skip: process.platform !== "win32", timeout: 180_000 }, () => {
+  const home = mkdtempSync(path.join(tmpdir(), "plx-details-"));
+  const installed = path.join(home, ".parallax-plxd");
+  const app = path.join(home, "Local", "Programs", "Parallax (Nightly)", "resources");
+  try {
+    for (const dir of [installed, app]) mkdirSync(dir, { recursive: true });
+    const build = (/** @type {string} */ dir, /** @type {string} */ said) =>
+      `Add-Type -OutputType ConsoleApplication -OutputAssembly '${path.join(dir, "plxd.exe")}' -TypeDefinition 'class P { static void Main() { System.Console.WriteLine("${said}"); } }'`;
+    const input = [build(installed, "plxd 2611.13022.10249"), build(app, "plxd 2612.13116.14406-nightly"), WINDOWS_DETAILS].join("\n");
+    const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: path.join(home, "Local") };
+    const { status, stdout, stderr } = spawnSync("powershell.exe", POWERSHELL_ARGS, { input, encoding: "utf8", env });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(parseDetails("windows", stdout).plxd, { path: path.join(app, "plxd.exe"), version: "2612.13116.14406-nightly" }, stdout);
+    assert.match(stdout, /^plxd=.*\\\.parallax-plxd\\plxd\.exe\|plxd 2611\.13022\.10249\r?$/m);
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });

@@ -40,14 +40,17 @@ test("connect's subcommands dispatch, with --no-browser passed through", async (
   assert.equal((await run(["connect"])).noBrowser, false);
 });
 
-test("connect gets no channel unless --channel names one", async () => {
+test("connect gets no channel unless --channel names one, and replaces an unknown plxd only with --allow-older", async () => {
   /** @type {(string | undefined)[]} */
   const channels = [];
+  /** @type {{ path: string } | undefined} */
+  let plxd;
+  const details = async () => ({ plxd });
   const release = async (/** @type {string | undefined} */ channel) => {
     channels.push(channel);
     throw new Error("stop");
   };
-  const deps = () => /** @type {import("../src/connect.mjs").Deps} */ (/** @type {unknown} */ ({ release }));
+  const deps = () => /** @type {import("../src/connect.mjs").Deps} */ (/** @type {unknown} */ ({ details, release }));
   const log = console.log;
   console.log = () => {};
   try {
@@ -55,10 +58,13 @@ test("connect gets no channel unless --channel names one", async () => {
     await main(["connect", "--channel", "stable"], deps);
     // The last --channel wins.
     await main(["connect", "--channel", "nightly", "--channel", "stable"], deps);
+    plxd = { path: "/home/ryan/.parallax-plxd/plxd" };
+    await main(["connect"], deps);
+    await main(["connect", "--allow-older", "--channel", "nightly"], deps);
   } finally {
     console.log = log;
   }
-  assert.deepEqual(channels, [undefined, "stable", "stable"]);
+  assert.deepEqual(channels, [undefined, "stable", "stable", "nightly"]);
 });
 
 test("bad command lines get a usage error and exit 2", async () => {
@@ -156,7 +162,7 @@ function connectScript(clerk) {
     const clerk = ${clerk};
     globalThis.fetch = async (url) => Response.json(clerk(String(url)));
     const never = async () => { throw new Error("got past sign-in"); };
-    const deps = (noBrowser) => ({ ...realDeps(noBrowser), release: async () => ({ tag_name: "v1", prerelease: true, assets: [] }), details: never, install: never, plxd: never });
+    const deps = (noBrowser) => ({ ...realDeps(noBrowser), release: async () => ({ tag_name: "v1", prerelease: true, assets: [] }), details: async () => ({}), install: never, plxd: never });
     main(["connect"], deps).then((code) => { process.exitCode = code; });`;
 }
 

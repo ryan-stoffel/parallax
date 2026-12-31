@@ -76,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scrip
 irm https://raw.githubusercontent.com/ryan-stoffel/parallax/develop/scripts/connect.ps1 | iex; Connect-Parallax --channel nightly
 ```
 
-These run `plx connect` and pass the option on. The command from **Add computer** uses your app's channel. If your app is a stable release, read [which channel to use](/docs/reference/plx#which-channel-to-use) first.
+These run `plx connect` and pass the option on. The command from **Add computer** uses your app's channel. A computer that already has a newer `plxd` [keeps it](/docs/reference/plx#which-channel-to-use).
 
 If the computer has no Node.js 20 or newer, they first download Node.js into `~/.parallax-plxd/node` and check it against the SHA-256 that nodejs.org lists.
 

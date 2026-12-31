@@ -13,6 +13,7 @@ import * as connect from "./connect.mjs";
 import { doctor, resolveDataDir } from "./doctor.mjs";
 import { readDetails } from "./install.mjs";
 import { attach, VERSION } from "./plxd.mjs";
+import { fetchRelease } from "./releases.mjs";
 import { canOpenBrowser, clerkOf, openBrowser, proveComputer, signIn } from "./signin.mjs";
 import { add, setup } from "./tailscale-setup.mjs";
 import { listDevices, TAGGED } from "./tailscale.mjs";
@@ -49,9 +50,12 @@ Tailscale (until the release after this one):
   plx setup                          Install Parallax on this computer and connect it
 
 Options:
-  --channel stable|nightly   Which release to install. Without it, connect installs the newest
-                             stable when it supports Parallax Relay, else the newest nightly, and
-                             add and setup install the newest nightly
+  --channel stable|nightly   Which release to install. Without it, connect stays on the channel of
+                             the plxd there. Where there's none, it installs the newest stable when
+                             it supports Parallax Relay, else the newest nightly. add and setup
+                             install the newest nightly
+  --allow-older              For connect and connect add: replace the plxd there even with an older
+                             one, which may not open its threads. Without it, a newer plxd is kept
   --no-browser               Sign in on any device, with a link and a short code printed here,
                              rather than in a browser on this computer. Automatic over SSH,
                              without a display, and with no terminal
@@ -152,6 +156,7 @@ export const realDeps = (noBrowser) => {
     signIn: (command) => signIn({ command, clerk, browser, open: openBrowser }),
     ...(browser && clerk.deviceClientId && { prove: (hostId) => proveComputer({ clerk, open: openBrowser }, hostId) }),
     release: (channel) => connect.findRelease(channel),
+    releaseOf: (version) => fetchRelease(`v${version}`),
     details: readDetails,
     install: connect.install,
     plxd: (runner, os) => attach(runner.attach(os)),
@@ -184,9 +189,9 @@ export async function main(argv, deps = realDeps) {
   if (channel !== undefined && channel !== "stable" && channel !== "nightly") return usage(`--channel is stable or nightly, not ${channel}.`);
   if (values.port !== undefined && !/^\d+$/.test(values.port)) return usage(`--port is a number, not ${values.port}.`);
   if (values.device !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(values.device)) return usage(`--device is a device's key, not ${values.device}.`);
-  // Without --channel, connect lets pickDefault choose, and the Tailscale commands keep nightly.
+  // Without --channel, connect chooses by the plxd there, and the Tailscale commands keep nightly.
   /** @type {import("./connect.mjs").Options} */
-  const options = { channel, user: values.user, port: values.port, device: values.device };
+  const options = { channel, allowOlder: values["allow-older"], user: values.user, port: values.port, device: values.device };
   /** @type {import("./tailscale-setup.mjs").Options} */
   const tailscale = { ...options, channel: channel ?? "nightly", headless: values.headless, dryRun: values["dry-run"] };
 
@@ -249,6 +254,7 @@ function parse(argv) {
     allowPositionals: true,
     options: {
       channel: { type: "string" },
+      "allow-older": { type: "boolean" },
       device: { type: "string" },
       "no-browser": { type: "boolean" },
       user: { type: "string" },

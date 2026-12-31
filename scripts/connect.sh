@@ -65,7 +65,7 @@ fi
 NPM_CONFIG_UPDATE_NOTIFIER=false
 export NPM_CONFIG_UPDATE_NOTIFIER
 
-# No --channel, so plx picks one: the newest stable with Parallax Relay, else the newest nightly.
+# No --channel, so plx picks one: that of the plxd here, else the newest stable with Parallax Relay.
 # A plx-cli older than that default installs the nightly. A --channel given to this script wins.
 # This script can arrive on stdin, so plx reads from the terminal when there is one.
 if (: </dev/tty) 2>/dev/null; then

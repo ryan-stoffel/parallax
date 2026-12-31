@@ -45,8 +45,8 @@ export const appName = (channel) => (channel === "nightly" ? "Parallax (Nightly)
 
 /**
  * The newest 30 releases, newest first, from GitHub's API. With `latestStable`, then the newest
- * stable when it's older than those, for {@link pickDefault}: 30 is about two weeks of nightlies,
- * and a stable is promoted less often.
+ * stable when it's older than those: 30 is about two weeks of nightlies, and a stable is promoted
+ * less often.
  * @param {boolean} [latestStable]
  */
 export async function fetchReleases(latestStable = false) {
@@ -108,9 +108,35 @@ const RELAY_SINCE = "v2610.13019.13940";
  */
 export const supportsRelay = (tag) => tag.localeCompare(RELAY_SINCE, "en", { numeric: true }) >= 0;
 
+/** A release's version, as its plxd reports it: its tag without the `v`. @param {Release} release */
+export const versionOf = (release) => release.tag_name.replace(/^v/, "");
+
 /**
- * The release `plx connect` installs with no `--channel`: the newest stable when it supports the
- * relay, else the newest nightly.
+ * Whether `version` is a release's (0030). A local build says `0.1.0`, as does a release's plxd
+ * without its `plxd.version`, which tells nothing about its age.
+ * @param {string} version
+ */
+export const isReleaseVersion = (version) => /^\d{4}\.\d+\.\d+(-nightly)?$/.test(version);
+
+/**
+ * Orders two releases' versions by their numbers, as `host/update` does: they rise with commit time
+ * on both channels (0030). A nightly and the stable promoted from it are the same commit (0051), so
+ * the channel doesn't count.
+ * @param {string} a
+ * @param {string} b
+ * @returns {number} Negative when `a` is older.
+ */
+export function compareVersions(a, b) {
+  const numbers = (/** @type {string} */ version) => version.replace(/-nightly$/, "");
+  return numbers(a).localeCompare(numbers(b), "en", { numeric: true });
+}
+
+/** The channel a release's version is on. @param {string} version @returns {Channel} */
+export const channelOfVersion = (version) => (version.endsWith("-nightly") ? "nightly" : "stable");
+
+/**
+ * The release `plx connect` installs with no `--channel` where there's no plxd: the newest stable
+ * when it supports the relay, else the newest nightly.
  * @param {Release[]} releases
  */
 export function pickDefault(releases) {
