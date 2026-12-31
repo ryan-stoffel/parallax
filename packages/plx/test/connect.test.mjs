@@ -40,6 +40,7 @@ function fakes(state = {}, answers = []) {
     plxd: async () => attach(spawn(process.execPath, [FAKE], { stdio: ["pipe", "pipe", "inherit"], env })),
     prompt: async (question) => (asked.push(question), answers.shift() ?? ""),
     routes: async () => ["192.168.1.20", "relay:tX7O-_vCPIBZoydFYwEZwysPFXJgEwKcg_pLNX-XhFE"],
+    attempts: () => [],
     // Polls go at once; a setup code lapses on its own clock, unref'd like the real one.
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms === 1000 ? 1 : ms).unref()),
   };
@@ -483,6 +484,7 @@ test("status --json prints the documented fields, and a failure leaves stdout em
       roundTripMs: null,
       diagnostics: "Result: failed",
     },
+    attempts: [],
   });
 
   const off = fakes({});
@@ -502,6 +504,7 @@ test("status --json prints the documented fields, and a failure leaves stdout em
       roundTripMs: null,
       diagnostics: "Result: failed",
     },
+    attempts: [],
   });
 
   fake.deps.plxd = () => Promise.reject(new Error("Couldn't start plxd: not found"));

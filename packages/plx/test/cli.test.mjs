@@ -73,6 +73,8 @@ test("bad command lines get a usage error and exit 2", async () => {
     [["connect", "--channel", "beta"], "--channel is stable or nightly, not beta."],
     [["connect", "add", "box", "--port", "ssh"], "--port is a number, not ssh."],
     [["connect", "--json"], "--json goes with connect status only."],
+    [["connect", "trace"], "connect trace takes one id: 16 characters, 0-9 and a-f."],
+    [["connect", "trace", "../../etc"], "connect trace takes one id: 16 characters, 0-9 and a-f."],
     [["frobnicate"], "Unknown command: frobnicate"],
   ];
   for (const [argv, message] of cases) assert.deepEqual(await run(argv), { code: 2, error: message, noBrowser: undefined }, argv.join(" "));

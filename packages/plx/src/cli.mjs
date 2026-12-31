@@ -4,11 +4,13 @@
 // verify` checks the hosted client against a release (0108), and `devices`, `add`, and `setup`
 // keep the Tailscale path (0056) for the release that migrates it.
 
+import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
+import { isTrace, lastAttempts, trace } from "./attempts.mjs";
 import * as connect from "./connect.mjs";
-import { doctor } from "./doctor.mjs";
+import { doctor, resolveDataDir } from "./doctor.mjs";
 import { readDetails } from "./install.mjs";
 import { attach, VERSION } from "./plxd.mjs";
 import { canOpenBrowser, clerkOf, openBrowser, proveComputer, signIn } from "./signin.mjs";
@@ -24,8 +26,12 @@ Usage:
   plx connect add <ssh destination>  The same on another computer over SSH, signing in here
   plx connect approve                Approve a device waiting to sign in, or show a new code
                                      for one to type
-  plx connect status [--json]        Show the account, host id, relay state, and routes, and
-                                     check a real connection through the relay
+  plx connect status [--json]        Show the account, host id, relay state, and routes, check a
+                                     real connection through the relay, and show the last try
+                                     at each other computer
+  plx connect trace <id>             Show the stages of one try at connecting, by the id that the
+                                     app, plx connect status, and the logs on both computers
+                                     give it
   plx connect unlink                 Turn Parallax Relay off here, keeping the registration
   plx connect remove                 Sign in again and remove this computer from your account
   plx doctor                         Check Parallax on this computer, fix what it can, and hand
@@ -65,7 +71,10 @@ Options:
   -h, --help                 Show this help
   -v, --version              Show plx's version`;
 
-const CONNECT_COMMANDS = new Set(["add", "approve", "status", "unlink", "remove"]);
+const CONNECT_COMMANDS = new Set(["add", "approve", "status", "trace", "unlink", "remove"]);
+
+/** plxd's data folder here. */
+const dataDir = () => resolveDataDir(process.platform, homedir(), process.env);
 
 /**
  * Makes the function that asks a question and resolves to the next line of `input`, or rejects
@@ -148,6 +157,7 @@ export const realDeps = (noBrowser) => {
     plxd: (runner, os) => attach(runner.attach(os)),
     prompt,
     routes: () => connect.localRoutes(),
+    attempts: () => lastAttempts(dataDir()),
     // Unref'd: a wait for a setup code to lapse never keeps plx running after it's done.
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
   };
@@ -187,12 +197,14 @@ export async function main(argv, deps = realDeps) {
     case "connect": {
       const [sub, ...more] = rest;
       if (sub !== undefined && !CONNECT_COMMANDS.has(sub)) return usage(`Unknown connect command: ${sub}`);
-      if (sub !== "add" && more.length > 0) return usage(`connect${sub ? ` ${sub}` : ""} takes no arguments.`);
+      if (sub !== "add" && sub !== "trace" && more.length > 0) return usage(`connect${sub ? ` ${sub}` : ""} takes no arguments.`);
       const [destination] = more;
+      if (sub === "trace" && (more.length !== 1 || !isTrace(destination))) return usage("connect trace takes one id: 16 characters, 0-9 and a-f.");
       if (sub === "add" && (more.length !== 1 || !destination)) return usage("connect add takes one ssh destination.");
       // ssh would read a destination starting with - as an option.
       if (sub === "add" && !/^[^\s-]\S*$/.test(destination ?? "")) return usage(`${destination} isn't an ssh destination.`);
       if (values.json && sub !== "status") return usage("--json goes with connect status only.");
+      if (sub === "trace") return trace(destination ?? "", dataDir());
       const connectDeps = deps(values["no-browser"] === true);
       switch (sub) {
         case undefined:
