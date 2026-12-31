@@ -652,12 +652,27 @@ type GroupBy = "day" | "repo";
 /** A drawer's heading's height. */
 const DRAWER = 40;
 
+/** New thread and Search: at the thread list's top right, or in the rail (SidebarTabs.tsx). */
+export function SidebarActions() {
+  const nav = useNav();
+  return (
+    <>
+      <GlassButton label={t("New thread")} onPress={() => nav.navigate("NewThread")}>
+        <Icon icon={SquarePen} size={19} />
+      </GlassButton>
+      <GlassButton label={t("Search threads")} onPress={() => nav.navigate("Search")}>
+        <Icon icon={Search} size={19} />
+      </GlassButton>
+    </>
+  );
+}
+
 export function ThreadList() {
   const c = useColors();
   const nav = useNav();
   const show = useShow();
   const mainState = useMainState();
-  const { close } = useContext(SidebarControl);
+  const { close, rail } = useContext(SidebarControl);
   const insets = useSafeAreaInsets();
   const { computers } = useFleet();
   const [hostId, setHostId] = useState<string>();
@@ -811,14 +826,11 @@ export function ThreadList() {
         >
           <Wordmark size={21} />
         </Pressable>
-        <View style={[styles.line, { gap: 10 }]}>
-          <GlassButton label={t("New thread")} onPress={() => nav.navigate("NewThread")}>
-            <Icon icon={SquarePen} size={19} color={c.foreground} />
-          </GlassButton>
-          <GlassButton label={t("Search threads")} onPress={() => nav.navigate("Search")}>
-            <Icon icon={Search} size={19} color={c.foreground} />
-          </GlassButton>
-        </View>
+        {!rail && (
+          <View style={[styles.line, { gap: 10 }]}>
+            <SidebarActions />
+          </View>
+        )}
       </View>
       {all.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={styles.chips}>

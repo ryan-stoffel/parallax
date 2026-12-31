@@ -89,27 +89,30 @@ export type Main =
 /**
  * The sidebar (App.tsx): how to open and close it, whether it's on screen, its rows' width, and whether
  * the window is `wide` enough that it always sits beside the main view. `runId` is the main view's
- * thread, when it shows one.
+ * thread, when it shows one. `rail`: its buttons go down the window's right edge (`sidebarLayout`).
  */
 export const SidebarControl = createContext<{
   open: () => void;
   close: () => void;
   shown: boolean;
   wide: boolean;
+  rail: boolean;
   width: number;
   runId?: string;
-}>({ open: () => {}, close: () => {}, shown: false, wide: false, width: 0 });
+}>({ open: () => {}, close: () => {}, shown: false, wide: false, rail: false, width: 0 });
 
 /** The narrowest window, in points, that keeps the sidebar beside the main view. */
 const WIDE = 700;
+/** The narrowest right inset, in points, with room for buttons: a folded iPhone Duo's, under its clock. */
+const RAIL = 60;
 
 /**
- * The sidebar's place in a window `width` points wide: a column on an iPad and an unfolded iPhone
+ * The sidebar's place in a window `width` points wide, with a `right` inset: a column on an iPad and an unfolded iPhone
  * Duo, else a screen of its own. It goes by the window alone, since an iPad's can be narrow and an
  * iPhone Duo changes its own as it folds.
  */
-export const sidebarLayout = (width: number) =>
-  width >= WIDE ? { wide: true, width: 340 } : { wide: false, width };
+export const sidebarLayout = (width: number, right: number) =>
+  width >= WIDE ? { wide: true, rail: false, width: 340 } : { wide: false, rail: right >= RAIL, width };
 
 /**
  * The main stack's state, now. The sidebar is outside that stack, where `useNav().getState()` doesn't

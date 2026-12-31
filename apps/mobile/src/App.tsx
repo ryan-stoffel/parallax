@@ -326,7 +326,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [depth, setDepth] = useState(0);
   const [runId, setRunId] = useState<string>();
   const root = useRef<string>(undefined);
-  const { wide, width: drawerWidth } = sidebarLayout(width);
+  const { wide, rail, width: drawerWidth } = sidebarLayout(width, insets.right);
 
   const toggle = (next: boolean) => {
     if (next && !opened.current) {
@@ -372,6 +372,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         close: () => toggle(false),
         shown: open || wide,
         wide,
+        rail,
         // A folded iPhone Duo's clock is down its right edge.
         width: drawerWidth - (wide ? 0 : insets.right),
         runId,
