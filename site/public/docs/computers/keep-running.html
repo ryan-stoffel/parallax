@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.XOHF7LWF.js"></script>
+    <script type="module" src="/assets/docs.MNIZ7MFX.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -125,7 +125,7 @@
 <p>On a computer that already has <code>~/.parallax-plxd/plxd</code>, such as one you added over SSH, run:</p>
 <div class="code"><pre><code class="sh">~/.parallax-plxd/plxd service install</code></pre></div>
 <p>If <code>plxd</code> is already running outside the service, it says so and stops. Add <code>--replace</code> to take over from it.</p>
-<div class="callout warning" role="note"><p class="kind">Warning</p><p><code>--replace</code> restarts <code>plxd</code>, which stops its running agents. So does <code>plx connect</code> when it installs a <code>plxd</code>.</p></div>
+<div class="callout warning" role="note"><p class="kind">Warning</p><p><code>--replace</code> restarts <code>plxd</code>, which stops its running agents. <code>plx connect</code> <a href="/docs/reference/plx#while-agents-are-working">asks first</a>.</p></div>
 <p>Once a service exists, the app keeps it on the app's version. It waits until no agent is running before it restarts it.</p>
 <h2 id="what-it-installs"><a class="self" href="#what-it-installs">What it installs</a></h2>
 <p>No system needs an administrator for this. The service belongs to your user.</p>
