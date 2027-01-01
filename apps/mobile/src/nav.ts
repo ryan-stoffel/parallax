@@ -1,5 +1,5 @@
 // The app's screens and what each opens with, for typed navigation, and the sidebar's controls.
-import { useNavigation, type NavigatorScreenParams } from "@react-navigation/native";
+import { NavigationContainerRefContext, useNavigation, type NavigatorScreenParams } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { t } from "i18next";
 import { createContext, useContext } from "react";
@@ -86,8 +86,42 @@ export type Main =
   | { name: "Thread"; params: Screens["Thread"] }
   | { name: "StartThread"; params?: Screens["StartThread"] };
 
-/** Opens and closes the sidebar (App.tsx). */
-export const SidebarControl = createContext({ open: () => {}, close: () => {} });
+/**
+ * The sidebar (App.tsx): how to open and close it, whether it's on screen, its rows' width, and whether
+ * the window is `wide` enough that it always sits beside the main view. `runId` is the main view's
+ * thread, when it shows one. `rail`: its buttons go down the window's right edge (`sidebarLayout`).
+ */
+export const SidebarControl = createContext<{
+  open: () => void;
+  close: () => void;
+  shown: boolean;
+  wide: boolean;
+  rail: boolean;
+  width: number;
+  runId?: string;
+}>({ open: () => {}, close: () => {}, shown: false, wide: false, rail: false, width: 0 });
+
+/** The narrowest window, in points, that keeps the sidebar beside the main view. */
+const WIDE = 700;
+/** The narrowest right inset, in points, with room for buttons: a folded iPhone Duo's, under its clock. */
+const RAIL = 70;
+
+/**
+ * The sidebar's place in a window `width` points wide, with a `right` inset: a column on an iPad and
+ * an unfolded iPhone Duo, else a screen of its own. It goes by the window, not the device, since an
+ * iPad's can be narrow and an iPhone Duo changes its own as it folds.
+ */
+export const sidebarLayout = (width: number, right: number) =>
+  width >= WIDE ? { wide: true, rail: false, width: 340 } : { wide: false, rail: right >= RAIL, width };
+
+/**
+ * The main stack's state, now. The sidebar is outside that stack, where `useNav().getState()` doesn't
+ * have it until something first navigates.
+ */
+export function useMainState() {
+  const root = useContext(NavigationContainerRefContext);
+  return () => root?.getRootState();
+}
 
 /**
  * Makes `route` the main view, with no back stack of threads, as Claude's app has none. The
@@ -95,9 +129,10 @@ export const SidebarControl = createContext({ open: () => {}, close: () => {} })
  */
 export function useShow() {
   const nav = useNav();
+  const mainState = useMainState();
   const { close } = useContext(SidebarControl);
   return (route: Main) => {
-    const state = nav.getState();
+    const state = mainState();
     const now = state?.routes[0];
     // The same screen of the same thread or page, whatever else its params carry (`instant`).
     const key = (params?: object) => {

@@ -1,10 +1,10 @@
 // The app: sign in, then onboarding until a computer is found, then the shell Claude's app has.
 // The main view is always one thread, or a new thread's page, with no back stack of threads. A
-// swipe right anywhere on it, or its header's sidebar button, slides the sidebar (Sidebar.tsx) in
-// from the left, pushing the main view along. Search, Settings, the pull requests, and the Projects
-// rise as sheets up to just below the notch that drag away. Settings, the pull requests, and the
-// Projects each hold their own stack, so what they open changes the sheet's content in place, with
-// a back chevron.
+// swipe right anywhere on it, or its header's sidebar button, goes to the sidebar (SidebarTabs.tsx),
+// a screen of its own on a phone, and a wide window keeps the sidebar beside it. Search,
+// Settings, the pull requests, and the Projects rise as sheets up to just below the notch that drag
+// away. Settings, the pull requests, and the Projects each hold their own stack, so what they open
+// changes the sheet's content in place, with a back chevron.
 // The connections, thread lists, and transcripts are the desktop renderer's (fleet.tsx).
 import {
   CommonActions,
@@ -21,11 +21,10 @@ import * as Haptics from "expo-haptics";
 import i18next, { t } from "i18next";
 import { ChevronLeft, Info, X } from "lucide-react-native";
 import { useContext, useEffect, useRef, useState } from "react";
-import { AppState, Linking, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
-import { Drawer, useDrawerProgress } from "react-native-drawer-layout";
+import { AppState, BackHandler, Linking, StatusBar, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
+import { Drawer } from "react-native-drawer-layout";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { newGuestMessages } from "../../desktop/src/renderer/guestLinks";
 import { AccountProvider, SignIn, useAccount } from "./Account";
@@ -35,7 +34,7 @@ import { Dialogs } from "./Dialogs";
 import { useFleet, FleetProvider, type Computer } from "./fleet";
 import { GlassButton, SidebarIcon } from "./Glass";
 import { loadSetup, saveSetup, type Setup } from "./machines";
-import { SidebarControl, type ProjectScreens, type PullRequestScreens, type Screens, type SettingsScreens } from "./nav";
+import { SidebarControl, sidebarLayout, type ProjectScreens, type PullRequestScreens, type Screens, type SettingsScreens } from "./nav";
 import { NewThreadScreen, StartThreadScreen } from "./NewThread";
 import { NewOrchestratorScreen } from "./NewOrchestrator";
 import { Loading, Onboarding } from "./Onboarding";
@@ -65,7 +64,7 @@ import { AboutScreen, AddComputerScreen, ComputerScreen, ConnectionLogScreen, ph
 import { ComputerRoutesScreen } from "./SettingsRoutes";
 import { ComputerSettingsScreen } from "./SettingsComputer";
 import { ProviderScreen } from "./SettingsProviders";
-import { Sidebar, SidebarSky, sidebarWidth } from "./Sidebar";
+import { Sidebar } from "./SidebarTabs";
 import { ThreadChangesScreen } from "./ThreadChanges";
 import { ThreadDetailsScreen } from "./ThreadDetails";
 import { dark, light, type Colors } from "./theme";
@@ -79,10 +78,14 @@ const PullRequestStack = createNativeStackNavigator<PullRequestScreens>();
 const ProjectStack = createNativeStackNavigator<ProjectScreens>();
 const nav = createNavigationContainerRef<Screens>();
 
-/** The main view's header button that opens the sidebar: a sidebar's mark in a glass circle. */
+/**
+ * The main view's header button that opens the sidebar: a sidebar's mark in a glass circle. A wide
+ * window needs none.
+ */
 function SidebarButton() {
   const c = useColors();
-  const { open } = useContext(SidebarControl);
+  const { open, wide } = useContext(SidebarControl);
+  if (wide) return null;
   return (
     <GlassButton label={t("Open sidebar")} onPress={open}>
       <SidebarIcon color={c.foreground} />
@@ -309,19 +312,21 @@ const linking: LinkingOptions<Screens> = {
 };
 
 /**
- * The sidebar around the main stack. A swipe right anywhere on the main view opens it, and a
- * swipe left or a tap on the main view closes it, while the main view is at its root; a screen
- * pushed over it swipes back instead. A new main view closes it.
+ * The sidebar around the main stack. It fills the screen: a swipe right anywhere on the main view, or
+ * Android's back, goes to it while the main view is at its root, where a screen pushed over it goes
+ * back instead. Choosing what the main view shows leaves it. In a wide window it's a column that stays.
  */
 function Shell({ children }: { children: React.ReactNode }) {
   const c = useColors();
   const scheme = useColorScheme();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const opened = useRef(false);
   const [depth, setDepth] = useState(0);
+  const [runId, setRunId] = useState<string>();
   const root = useRef<string>(undefined);
-  const drawerWidth = sidebarWidth(width);
+  const { wide, rail, width: drawerWidth } = sidebarLayout(width, insets.right);
 
   const toggle = (next: boolean) => {
     if (next && !opened.current) {
@@ -337,7 +342,9 @@ function Shell({ children }: { children: React.ReactNode }) {
     const sub = Linking.addEventListener("url", ({ url }) => url === THREADS && toggle(true));
     // The stack's root changing is a new main view, which closes the sidebar.
     const unsubscribe = nav.addListener("state", ({ data }) => {
-      const key = data.state?.routes[0]?.key;
+      const main = data.state?.routes[0];
+      const key = main?.key;
+      setRunId((main?.params as { runId?: string } | undefined)?.runId);
       if (opened.current && key !== root.current) toggle(false);
       root.current = key;
       setDepth(data.state?.index ?? 0);
@@ -348,52 +355,52 @@ function Shell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const backs = !wide && !open && depth === 0;
+  useEffect(() => {
+    if (!backs) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      toggle(true);
+      return true;
+    });
+    return () => sub.remove();
+  }, [backs]);
+
   return (
-    <SidebarControl value={{ open: () => toggle(true), close: () => toggle(false) }}>
-      <StatusBar barStyle={open ? "light-content" : "default"} animated />
-      <View style={{ flex: 1, backgroundColor: c.background }}>
-      <SidebarSky />
+    <SidebarControl
+      value={{
+        open: () => toggle(true),
+        close: () => toggle(false),
+        shown: open || wide,
+        wide,
+        rail,
+        // A folded iPhone Duo's clock is down its right edge.
+        width: drawerWidth - (wide ? 0 : insets.right),
+        runId,
+      }}
+    >
+      <StatusBar barStyle={scheme === "dark" ? "light-content" : "dark-content"} />
       <Drawer
         open={open}
         onOpen={() => toggle(true)}
         onClose={() => toggle(false)}
-        drawerType="slide"
-        drawerStyle={{ width: drawerWidth, backgroundColor: "transparent" }}
-        // The dim is the main view's own (`Rounded`), so it rounds with it; the overlay only closes.
+        drawerType={wide ? "permanent" : "slide"}
+        drawerStyle={{ width: drawerWidth, backgroundColor: c.background }}
         overlayStyle={{ backgroundColor: "transparent" }}
-        style={{ backgroundColor: "transparent" }}
+        style={{ backgroundColor: c.background }}
         overlayAccessibilityLabel={t("Close sidebar")}
-        swipeEnabled={depth === 0}
+        // Open, a swipe is its rows', to archive.
+        swipeEnabled={depth === 0 && !open}
         swipeEdgeWidth={width}
-        // Closed, only a swipe right opens it, so a swipe left still scrolls what's under it. Open,
-        // only the main view's strip closes it, so a thread's row can still swipe to archive.
-        configureGestureHandler={(pan) =>
-          open
-            ? pan.activeOffsetX(-5).failOffsetX(5).hitSlop({ right: 0, width: width - drawerWidth })
-            : pan.activeOffsetX(5).failOffsetX(-5)
-        }
+        // Only a swipe right opens it, so a swipe left still scrolls what's under it.
+        configureGestureHandler={(pan) => pan.activeOffsetX(5).failOffsetX(-5)}
         renderDrawerContent={() => <Sidebar />}
       >
-        <Rounded dim={scheme === "dark" ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 12, 40, 0.18)"}>{children}</Rounded>
+        {/* One tree in both, so folding an iPhone Duo keeps the main view as it was. */}
+        <View style={[{ flex: 1 }, wide && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border }]}>
+          {children}
+        </View>
       </Drawer>
-      </View>
     </SidebarControl>
-  );
-}
-
-/**
- * The main view, whose corners round as the sidebar slides it aside, as the screen's own are, and
- * which dims as it goes.
- */
-function Rounded({ dim, children }: { dim: string; children: React.ReactNode }) {
-  const progress = useDrawerProgress();
-  const round = useAnimatedStyle(() => ({ borderRadius: interpolate(progress.value, [0, 1], [0, 48]) }));
-  const shade = useAnimatedStyle(() => ({ opacity: progress.value }));
-  return (
-    <Animated.View style={[{ flex: 1, overflow: "hidden", borderCurve: "continuous" }, round]}>
-      {children}
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: dim }, shade]} />
-    </Animated.View>
   );
 }
 

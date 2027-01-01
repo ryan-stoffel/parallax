@@ -53,7 +53,8 @@ export function orchestratorChildren(
 export function agentsLine(children: OrchestratorChild[]) {
   if (!children.length) return "";
   const working = children.filter((child) => child.attention === "working").length;
-  return `${children.length} agent${children.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}`;
+  const agents = t("{{count}} agents", { count: children.length, defaultValue_one: "{{count}} agent" });
+  return working ? `${agents} · ${t("{{count}} working", { count: working })}` : agents;
 }
 
 /**

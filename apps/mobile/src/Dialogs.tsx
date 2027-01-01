@@ -6,13 +6,14 @@ import * as Haptics from "expo-haptics";
 import { t } from "i18next";
 import { Check, CircleAlert } from "lucide-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, FadeOutUp, SlideOutDown, ZoomIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
 import { clearNotice, dialogState, finish, subscribe, type Dialog, type DialogButton, type MenuItem, type Notice } from "./dialogStore";
+import { cardColumn } from "./Sheet";
 import { Button, Icon, Input, T, useColors } from "./ui";
 
 const NOTICE_MS = 5000;
@@ -84,6 +85,18 @@ function keyOf(dialog: Dialog) {
   return key;
 }
 
+/** Android's back, while this shows, does `run` rather than move the screen under it. */
+function useBack(run?: () => void) {
+  // Every render, so it calls the latest `run`.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      run?.();
+      return true;
+    });
+    return () => sub.remove();
+  });
+}
+
 function Scrim({ onPress, opacity }: { onPress?: () => void; opacity: number }) {
   return (
     <Animated.View
@@ -106,6 +119,8 @@ function DialogCard({ dialog }: { dialog: Exclude<Dialog, { kind: "menu" }> }) {
   const cancel = dialog.buttons.find((b) => b.style === "cancel");
   const press = (button?: DialogButton) =>
     putAway(() => button?.onPress?.(dialog.kind === "prompt" ? value : undefined));
+  const dismiss = cancel && (() => press(cancel));
+  useBack(dismiss);
   // The last button that isn't Cancel or destructive is the one Return presses.
   const preferred = [...dialog.buttons].reverse().find((b) => b.style !== "cancel" && b.style !== "destructive");
 
@@ -121,7 +136,7 @@ function DialogCard({ dialog }: { dialog: Exclude<Dialog, { kind: "menu" }> }) {
   const stacked = dialog.buttons.length !== 2 || dialog.buttons.some((b) => b.text.length > 14);
   return (
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
-      <Scrim opacity={0.45} onPress={cancel && (() => press(cancel))} />
+      <Scrim opacity={0.45} onPress={dismiss} />
       <View style={[styles.center, { paddingBottom: lifted }]} pointerEvents="box-none">
         <Animated.View
           entering={ZoomIn.springify().damping(22).stiffness(320).mass(0.7)}
@@ -183,6 +198,7 @@ function MenuSheet({ dialog }: { dialog: Extract<Dialog, { kind: "menu" }> }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const close = () => finish();
+  useBack(close);
   const press = (item: MenuItem) => {
     void Haptics.selectionAsync();
     putAway(item.onPress);
@@ -190,7 +206,7 @@ function MenuSheet({ dialog }: { dialog: Extract<Dialog, { kind: "menu" }> }) {
   return (
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
       <Scrim opacity={0.25} onPress={close} />
-      <View style={{ flex: 1, justifyContent: "flex-end" }} pointerEvents="box-none">
+      <View style={[{ flex: 1, justifyContent: "flex-end" }, cardColumn]} pointerEvents="box-none">
         <Animated.View
           entering={FadeInDown.springify().damping(24).stiffness(260)}
           exiting={SlideOutDown.duration(200)}

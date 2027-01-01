@@ -84,7 +84,7 @@ export function Sheet({
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
           pointerEvents="box-none"
-          style={{ flex: 1, justifyContent: "flex-end" }}
+          style={styles.place}
         >
           <Animated.View
             style={[
@@ -117,7 +117,11 @@ const BELOW = 60;
 /** A sheet's title, centered over its header's buttons. */
 export const sheetTitle = { position: "absolute", left: 0, right: 0, textAlign: "center", fontSize: 17, fontWeight: "600" } as const;
 
+/** A card rising from the bottom keeps a phone's width, centered, in a wide window. */
+export const cardColumn = { width: "100%", maxWidth: 560, alignSelf: "center" } as const;
+
 const styles = StyleSheet.create({
+  place: { flex: 1, justifyContent: "flex-end", ...cardColumn },
   scrim: { backgroundColor: "rgba(0, 0, 0, 0.12)" },
   sheet: {
     marginHorizontal: 8,

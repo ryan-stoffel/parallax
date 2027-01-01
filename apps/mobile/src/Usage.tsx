@@ -469,10 +469,14 @@ function Dashboard({
                 {label}
               </T>
               <View style={styles.kindValue}>
-                <T style={{ fontSize: 18, lineHeight: 22, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+                <T
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={{ fontSize: 18, lineHeight: 22, fontWeight: "600", fontVariant: ["tabular-nums"], flexShrink: 1 }}
+                >
                   {tokenCount.format(n)}
                 </T>
-                <T faint numberOfLines={1} style={{ fontSize: 12, flexShrink: 1 }}>
+                <T faint numberOfLines={1} style={{ fontSize: 12 }}>
                   {i === 0 ? t("every kind") : percent(n, processed)}
                 </T>
               </View>
