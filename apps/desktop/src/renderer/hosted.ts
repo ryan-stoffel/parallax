@@ -14,6 +14,7 @@ import { initReactI18next } from "react-i18next";
 import { matchLanguage, msg, setLanguage } from "../i18n";
 import { Boot, type Action, type Screen } from "./hosted/Boot";
 import type { HostedBuild } from "./hosted/builds";
+import { ConnectPause } from "../protocol/connectPause";
 import type { AccessState } from "../protocol/generated/protocol";
 import {
   computersOf,
@@ -24,11 +25,13 @@ import {
   type Reached,
 } from "./hosted/flow";
 import { authorizeUrl, finishSignIn } from "./hosted/oauth";
+import { Paused } from "./hosted/paused";
 import { listHosts, openSocket, post } from "./hosted/relay";
 import { Refused } from "./hosted/wire";
 import { CHANNEL, finishSignOut, followSignOut, signOut, type LeaveEnv } from "./hosted/signOut";
 import { clear, load as loadKept, save as saveKept, type Kept } from "./hosted/store";
 import { languageChoice } from "./language";
+import { PAUSED } from "./relayCap";
 import { applyTheme } from "./theme";
 import { deviceLabel, webBridge, WebHost } from "./webBridge";
 import "./index.css";
@@ -130,14 +133,21 @@ async function start(): Promise<void> {
  * which signs in again.
  */
 async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel): Promise<void> {
+  // While it's on, the connection's own retries leave the relay alone.
+  const pause = new ConnectPause();
   const host = new WebHost(
     async () => {
       const kept = await load();
       const token = kept.token;
       if (!token || token.expiresAt <= Date.now()) return { error: "revoked" };
+      if (pause.on) return { error: i18next.t(PAUSED) };
       try {
         return await openSocket(build, token.token, hostId, session, kept.key);
       } catch (error) {
+        if (error instanceof Paused) {
+          pause.heard();
+          return { error: i18next.t(PAUSED) };
+        }
         if (!(error instanceof Refused))
           return { error: i18next.t(msg("Couldn't reach that computer.")) };
         const { status } = error;
@@ -160,6 +170,11 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
   });
   window.parallax = {
     ...webBridge(host, name),
+    // The user asked, so the relay is tried now too.
+    retry: async () => {
+      pause.end();
+      host.retry();
+    },
     async computers() {
       const kept = await load();
       const token = kept.token;
@@ -167,7 +182,8 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
         return i18next.t(msg("Sign in again to see your other computers."));
       try {
         return computersOf(kept, hostId, await listHosts(build, token.token), Date.now());
-      } catch {
+      } catch (error) {
+        if (error instanceof Paused) return i18next.t(PAUSED);
         return i18next.t(msg("Couldn't list your computers."));
       }
     },
@@ -194,6 +210,7 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
   });
   // A network that comes back may have left it dead without an error, or waiting to retry (0007).
   window.addEventListener("online", () => {
+    pause.end();
     host.heartbeat();
     host.retry();
   });

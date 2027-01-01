@@ -37,6 +37,11 @@ export function stopText(
         "{{name}} reached its daily Parallax Connect limit. It connects again once the limit resets.",
         { name },
       );
+    case "paused":
+      return t(
+        "Parallax Connect is paused. {{name}} reconnects by itself once it's back, and still works on the same network.",
+        { name },
+      );
   }
   if (lan) return undefined;
   switch (reason) {

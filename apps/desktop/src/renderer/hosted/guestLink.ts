@@ -6,6 +6,7 @@
 // The relay sees only the pass, which tells it nothing about the host key.
 
 import { base64url, fromBase64url, newDpopKey, proof } from "./crypto";
+import { askRelay } from "./paused";
 import { hostUrl, type Answer } from "./wire";
 
 const encoder = new TextEncoder();
@@ -68,6 +69,8 @@ export type GuestProblem =
   | { kind: "offline" }
   /** Past a guest budget at the relay, by its `error`, with `retry-after` when it sent one. */
   | { kind: "busy"; error?: string; retryAfter?: number }
+  /** Parallax Connect is paused. */
+  | { kind: "paused" }
   | { kind: "failed" };
 
 export class GuestRefused extends Error {
@@ -134,10 +137,9 @@ export async function askTicket(
   linkId: string,
   pass: Uint8Array,
 ): Promise<TicketAnswer> {
-  const answer = await fetch(`${relay}/v1/hosts/${hostId}/guest-tickets`, {
+  const answer = await askRelay(relay, `/v1/hosts/${hostId}/guest-tickets`, {
     method: "POST",
     headers: { Authorization: `Guest ${linkId}.${base64url(pass)}` },
-    credentials: "omit",
   });
   const body = (await answer.json().catch(() => ({}))) as { ticket?: unknown; error?: unknown };
   const retryAfter = Number(answer.headers.get("retry-after"));

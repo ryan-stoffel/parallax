@@ -35,6 +35,8 @@ export const CONNECT_REASONS = [
   "refused",
   "rateLimited",
   "dailyLimit",
+  /** Parallax Connect is paused (`connectPause.ts`). */
+  "paused",
   /** The other computer has as many connections open as it may. */
   "busy",
   /** Nothing took the connection. At `signIn`, Parallax Connect couldn't reach Clerk to check it. */

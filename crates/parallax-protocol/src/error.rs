@@ -156,6 +156,8 @@ pub enum ErrorKind {
     /// repository's refs didn't change.
     BundleMissingCommits,
     /// `relay/hosts` couldn't reach Parallax Relay, or it answered with a server error (PLX-1351).
+    /// With the detail `{"paused": true}`, Parallax Connect is paused and comes back by itself
+    /// (PLX-2017).
     RelayUnreachable,
     /// Parallax Relay answered that it can't read Clerk's keys, so no sign-in can be checked
     /// (PLX-1351).

@@ -416,6 +416,16 @@ export const CONNECT_NOTICE_TEXT: Record<ConnectNotice, { title: string; body: s
       );
     },
   },
+  paused: {
+    get title() {
+      return t("Parallax Connect is paused");
+    },
+    get body() {
+      return t(
+        "Work on this computer and on the same network continues. Your other computers reconnect by themselves once it's back.",
+      );
+    },
+  },
   clerk: {
     get title() {
       return t("Can't reach Clerk sign-in");

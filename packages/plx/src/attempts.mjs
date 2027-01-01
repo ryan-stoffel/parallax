@@ -53,6 +53,7 @@ const REASONS = {
   refused: "the relay didn't take the sign-in",
   rateLimited: "too many requests",
   dailyLimit: "the other computer used today's data through the relay",
+  paused: "Parallax Connect is paused",
   busy: "the other computer has too many connections open",
   unreachable: "nothing answered",
   timeout: "it took too long",

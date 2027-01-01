@@ -19,6 +19,7 @@ const bridge = {
   discoverAccount: vi.fn(async () => {}),
   startServiceNow: vi.fn(async (): Promise<string | undefined> => undefined),
   openLocalNetworkSettings: vi.fn(async () => {}),
+  relayHosts: vi.fn(async (): Promise<unknown[] | string> => []),
   request: vi.fn(async () => ({ result: { sessions: [], relay: { connected: linked } } })),
 };
 const seen = vi.spyOn(notifications, "notify");
@@ -68,6 +69,22 @@ test("Try again says when this computer is still out of reach, and nothing once 
   });
   seen.mockClear();
   linked = true;
+  await click("Try again");
+  expect(seen).not.toHaveBeenCalled();
+});
+
+test("a pause says that work here continues, and Try again that it's still paused", async () => {
+  show({ notice: "paused" });
+  expect(document.body.textContent).toContain(
+    "Parallax Connect is pausedWork on this computer and on the same network continues. Your other computers reconnect by themselves once it's back.",
+  );
+  bridge.relayHosts.mockResolvedValueOnce("Parallax Connect is paused");
+  await click("Try again");
+  expect(seen.mock.calls.at(-1)![0]).toMatchObject({
+    title: "Still out of reach",
+    body: "Parallax Connect is paused",
+  });
+  seen.mockClear();
   await click("Try again");
   expect(seen).not.toHaveBeenCalled();
 });

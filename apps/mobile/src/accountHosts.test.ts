@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { commitment, lacks, REQUEST_LIFETIME_MS } from "./access";
 import { AccountHosts, Denied, listHosts, relayProblem, silentNames } from "./accountHosts";
 import { allowThisPhone } from "./accountPrompts";
+import { connectPause } from "./connectPause";
 import { base64url } from "./pairing";
 import { keeper } from "./setup";
 
@@ -16,6 +17,10 @@ const net = vi.hoisted(() => ({
   sent: [] as { hostname: string; pathname: string; pin: string; credential: boolean }[],
   /** Hosts whose TLS presents a key the pin refuses, as `pinned-tls` reports it. */
   wrongKey: new Set<string>(),
+  /** Addresses nothing answers at. */
+  down: new Set<string>(),
+  /** The status the relay refuses each stream with. */
+  refused: undefined as number | undefined,
   /** The relay each warm was for, and what the next warm does. */
   warmed: [] as string[],
   warm: (url: string) => void url,
@@ -46,13 +51,14 @@ vi.mock("../modules/pinned-tls", () => ({
     return {
       port: net.ports.length - 1,
       close: () => {},
-      refused: () => undefined,
+      refused: () => net.refused,
       closedWith: () => undefined,
     };
   },
   request: async (url: string, _method: string, headers: object, body: object | undefined, pin: string) => {
     const { hostname, port, pathname } = new URL(url);
     net.sent.push({ hostname, pathname, pin, credential: !!body || Object.keys(headers).length > 0 });
+    if (net.down.has(hostname)) throw new Error("down");
     if (net.wrongKey.has(hostname)) throw Object.assign(new Error("key"), { code: "ERR_WRONG_HOST" });
     const hostId = net.ports[Number(port)]!;
     const answer = (await (pathname === "/.well-known/parallax"
@@ -999,6 +1005,46 @@ const answering =(response: Response | Error) =>
     if (response instanceof Error) throw response;
     return response;
   });
+
+test("while Parallax Connect is paused, this phone leaves the relay alone and still dials the same network", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  // Cloudflare doesn't say which status its error has.
+  const answers = [500, 403, 429, 503, 530].map((status) => [status, "error code: 1103\n"] as const);
+  for (const [status, body] of [[500, '{"error":"paused"}'] as const, ...answers]) {
+    vi.stubGlobal("fetch", async () => {
+      asked++;
+      return new Response(body, { status });
+    });
+    net.refused = status;
+    const accounts = await load();
+    const open = (routes: string[]) => accounts.open("a", { routes }, {}, () => {});
+    const paused = { error: expect.stringMatching(/^Parallax Connect is paused\. It comes back by itself\./) };
+    net.down.add("127.0.0.1").add("192.168.1.20");
+
+    // The stream's status doesn't say why, so the list does.
+    expect(await open([])).toEqual(paused);
+    expect(asked).toBe(1);
+    const streams = net.ports.length;
+    net.sent.length = 0;
+    expect(await open(["192.168.1.20:7341"])).toEqual(paused);
+    expect(net.sent.map((each) => each.hostname)).toEqual(["192.168.1.20"]);
+    await vi.advanceTimersByTimeAsync(4.9 * 60_000);
+    expect(await listHosts("token")).toBeUndefined();
+    expect([asked, net.ports.length]).toEqual([1, streams]);
+
+    // By itself, within 10 minutes.
+    await vi.advanceTimersByTimeAsync(5.2 * 60_000);
+    answering(Response.json({ hosts: [] }));
+    expect(await listHosts("token")).toEqual({ hosts: [], removed: [] });
+    expect(connectPause.on).toBe(false);
+    net.down.clear();
+    net.refused = undefined;
+    asked = 0;
+    // A list that was just read says that it isn't paused, so a refusal asks nothing more.
+    await vi.advanceTimersByTimeAsync(16_000);
+  }
+});
 
 test("the list says who left, and a failed read is no list at all", async () => {
   const host = (hostId: string) => ({ hostId, name: hostId, online: true });

@@ -11,6 +11,7 @@ import "../markdownTest";
 import { guestBridge } from "./guestBridge";
 import { GuestPage, type GuestConnector } from "./GuestPage";
 import { GuestRefused } from "./guestLink";
+import { Paused } from "./paused";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // happy-dom lays nothing out: a tall transcript and small rows, so the virtualized list renders
@@ -225,6 +226,65 @@ test("a guest attaches files, and sees their message wait and then what the owne
   answer([{ id: "m1", text: "", at: TIME, state: "dismissed" }]);
   await settle();
   expect(mine()).toBe("The owner dismissed it");
+});
+
+test("a thread that loses its connection to a pause says so, and connects again by itself", async () => {
+  window.parallax = guestBridge();
+  const made: WebSocket[] = [];
+  let paused = false;
+  const link = connector("https://example.com/docs");
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const socket = async () => {
+    if (paused) throw new Paused();
+    made.push(await link.socket());
+    return made.at(-1)!;
+  };
+  await act(async () => root!.render(<GuestPage link connector={{ ...link, socket }} />));
+  await act(async () => host.querySelector("button")!.click());
+  for (let i = 0; i < 20; i++) await act(async () => {});
+  vi.useFakeTimers();
+  try {
+    paused = true;
+    await act(async () => made[0]!.onclose!({} as CloseEvent));
+    await act(() => vi.advanceTimersByTimeAsync(4 * 60_000));
+    expect(host.textContent).toContain("Parallax Connect is paused. It comes back by itself.");
+    paused = false;
+    await act(() => vi.advanceTimersByTimeAsync(7 * 60_000));
+    expect(made).toHaveLength(2);
+    expect(host.textContent).not.toContain("paused");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a thread first opened during a pause says so, and opens by itself after it", async () => {
+  window.parallax = guestBridge();
+  let asked = 0;
+  let paused = true;
+  const link = connector("https://example.com/docs");
+  const signIn = async () => {
+    asked++;
+    if (paused) throw new Paused();
+    return link.signIn();
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(<GuestPage link connector={{ ...link, signIn }} />));
+  vi.useFakeTimers();
+  try {
+    await act(async () => host.querySelector("button")!.click());
+    await act(() => vi.advanceTimersByTimeAsync(4 * 60_000));
+    expect(host.textContent).toContain("Parallax Connect is paused. It comes back by itself.");
+    expect(asked).toBe(1);
+    paused = false;
+    await act(() => vi.advanceTimersByTimeAsync(7 * 60_000));
+    expect(asked).toBe(2);
+    expect(host.textContent).not.toContain("paused");
+    expect(host.textContent).not.toContain("Couldn't open the thread");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the page says it's opening the thread until the transcript's code is there", async () => {

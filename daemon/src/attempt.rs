@@ -81,6 +81,8 @@ pub(crate) enum Reason {
     Refused,
     RateLimited,
     DailyLimit,
+    /// Parallax Connect is paused ([`Error::Paused`]).
+    Paused,
     /// The other computer has too many streams open.
     Busy,
     /// Nothing took the connection. At the sign-in, the relay couldn't reach Clerk to check it.
@@ -483,6 +485,7 @@ pub(crate) fn relay_refused(code: Option<&str>) {
         Some("not_found") => (Stage::Stream, Reason::NotFound),
         Some("rate_limited") => (Stage::Relay, Reason::RateLimited),
         Some("daily_limit") => (Stage::Relay, Reason::DailyLimit),
+        Some("paused") => (Stage::Relay, Reason::Paused),
         Some("too_many_streams") => (Stage::Stream, Reason::Busy),
         Some("host_offline") => (Stage::Stream, Reason::Offline),
         _ => (Stage::Relay, Reason::Failed),

@@ -307,3 +307,22 @@ Svix retries a webhook that failed, and each retry finishes what's left. If all 
 Code from before this ignores the flag, and its alarm can be lost: in Miniflare it ran with no handler and was gone. After a rollback to it and the next deploy of this code, replay in Clerk, on each instance, the `user.deleted` messages from the day before the rollback onward. Each replay deletes what an old token added and sets the alarm again.
 
 Workers reach APNs over HTTP/2 in production, but not under `wrangler dev` on macOS (cloudflare/workerd#4841), so test a real push against the deployed relay.
+
+### Spending limits
+
+Cloudflare can stop a product for the whole account at a monthly amount you choose ([spend management](https://developers.cloudflare.com/billing/manage/spend-management/)). The relay uses two such products. In the dashboard, open Billing, then Spend Management. For Workers, and again for Durable Objects, choose Edit the spending limit, enter Monthly limit (USD), save it, and check that it says On.
+
+Neither limit is an exact maximum. Cloudflare counts use and starts the block some time after the limit is reached, says itself that a limit doesn't guarantee a maximum invoice, and keeps charging for what's stored. Neither covers the UDP relay, which has limits of its own, above.
+
+| Limit | What stops | What the relay answers |
+| --- | --- | --- |
+| [Workers](https://developers.cloudflare.com/workers/platform/spend-management/) | Every Worker on the account, such as the relay and the site's download links. Files served without a Worker, as the browser client's are, still load. | Nothing. Cloudflare answers error 1103 in its place. |
+| [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/spend-management/) | New calls to an object, and in one that runs, SQL reads and writes and new alarms. Nearly every route needs an object. Alarms already set wait for the block to end, and one over 7 days late is dropped. | `500 {"error":"paused"}` with a `Retry-After` |
+
+Error 1103 only means that Cloudflare blocks the account's Workers, and a limit is one cause. If Connect says it's paused and neither limit was reached in Spend Management, ask Cloudflare's support. Its docs give no HTTP status for the error, so every client goes by the code in the body. [Cloudflare's sample](https://www.cloudflare.com/cdn-cgi/error/1103) is an HTTP 500 with the text `error code: 1103`. A page can't read that answer, so the browser client takes it that the relay is paused when it can read Cloudflare's own `/cdn-cgi/trace` at the relay's address and not the relay's refusal.
+
+At either, the apps, the browser client, `plxd`, and `plx` say that Parallax Connect is paused, and that work on this computer and on the same network continues. Each asks the relay again after a random 5 to 10 minutes, except a browser's first connect to a computer, which needs a new sign-in and so waits for the user.
+
+Parallax closes no open connection between an app and a computer, and Cloudflare documents that the Durable Objects limit doesn't block messages on open WebSockets. It doesn't say so of the Workers limit. In the relay's tests a stream goes on when its storage and its calls fail at once. A write that fails later resets the stream's object, which ends that connection, and only a real limit can show whether that happens. A computer's own link to the relay can drop too, and the connections through the relay outlive it.
+
+Raise the limit or turn it off to end the block, which takes a few minutes. Otherwise it ends with the next billing period. If it lasted more than a day, open each Clerk endpoint's failed messages and replay them, since Svix stops retrying after about 27 hours and a deleted account's data would otherwise stay.

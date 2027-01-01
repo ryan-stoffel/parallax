@@ -2078,7 +2078,7 @@ function hostOf(runId: string): string {
 const accountsShown = location.hash.includes("accounts");
 // `#family` (PLX-1995): the same-account rule, where signed-in computers arrive connected with no
 // code. With `#onboarding` they arrive after the sign-in. Its switches, joined with `&`:
-// `here=off|notify|signedout|expired|full|outage|dropped|unlinked` for this computer's trouble,
+// `here=off|notify|signedout|expired|full|outage|paused|dropped|unlinked` for this computer's trouble,
 // where `notify` keeps the link on for notifications and webhooks alone,
 // `lan=service|denied` for macOS's Local Network block, `old` for a computer that needs an update,
 // `approval` for Require approval on, with a computer that asks for its code, and `joins` for a
@@ -3166,7 +3166,15 @@ export const mockBridge: ParallaxBridge = {
     return () => {};
   },
   onConnectNotice: (listener) => {
-    listener(familyHere === "outage" ? "relay" : familyHere === "dropped" ? "notListed" : null);
+    listener(
+      familyHere === "outage"
+        ? "relay"
+        : familyHere === "paused"
+          ? "paused"
+          : familyHere === "dropped"
+            ? "notListed"
+            : null,
+    );
     return () => {};
   },
   onRelayUsage: () => () => {},

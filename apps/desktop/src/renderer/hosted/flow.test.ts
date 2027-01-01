@@ -18,6 +18,7 @@ import {
   type FlowEnv,
   type OpenEnv,
 } from "./flow";
+import { Paused } from "./paused";
 import type { Kept } from "./store";
 import type { Answer } from "./wire";
 
@@ -132,6 +133,16 @@ test("a first computer counts only once the user confirms its code, and sends no
   expect(await reached).toEqual({ hostId: HOST, name: "studio", session: "session" });
   expect(host.calls.at(-1)!.body).toMatchObject({ request: "r1", wait: true });
   expect(e.state.hosts[HOST]).toEqual({ name: "studio", session: "session" });
+});
+
+test("while Parallax Connect is paused, a first connect says so, and to try again later", async () => {
+  const e = await env(`https://app.parallax.codes/#connect=${HOST}`, { token: fresh }, fakeHost());
+  e.listHosts = () => Promise.reject(new Paused());
+  expect(await reach(e)).toBeUndefined();
+  expect(e.screens.at(-1)).toMatchObject({
+    kind: "failed",
+    message: expect.stringMatching(/^Parallax Connect is paused\. Try again later\./),
+  });
 });
 
 test("codes that don't match drop the request and keep nothing", async () => {

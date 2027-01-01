@@ -21,7 +21,9 @@ import { Platform } from "react-native";
 
 import { msg } from "../../desktop/src/i18n";
 import type { HostResponse } from "../../desktop/src/preload/bridge";
+import { saysPaused } from "../../desktop/src/protocol/connectPause";
 import type { RelayPushKeyResult } from "../../desktop/src/protocol/generated/protocol";
+import { PAUSED } from "../../desktop/src/renderer/relayCap";
 import { ThreadStatus } from "../modules/thread-status";
 import { lastReplyIn, type Alert } from "./alerts";
 import { forgetAndroidPushKeys, saveAndroidPushKey } from "./androidPush";
@@ -194,7 +196,9 @@ export async function registerWithRelay(
     body: JSON.stringify({ token: String(device.data), ...(android && { platform: "android" }) }),
   }).catch(() => undefined);
   if (!answer) return t("Parallax Connect isn't reachable, so notifications come only while the app is open.");
-  return answer.ok ? undefined : t("Parallax Connect refused this phone ({{status}}).", { status: answer.status });
+  if (answer.ok) return undefined;
+  if (saysPaused(await answer.text().catch(() => ""))) return t(PAUSED);
+  return t("Parallax Connect refused this phone ({{status}}).", { status: answer.status });
 }
 
 /**

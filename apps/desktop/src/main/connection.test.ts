@@ -13,6 +13,8 @@ import type {
   TerminalMessage,
   WatchMessage,
 } from "../preload/bridge";
+import { ConnectPause } from "../protocol/connectPause";
+import { RelayRest } from "./accountHosts";
 import { backoffMs, Connection, exitError, sshCommand, type ConnectionOptions } from "./connection";
 
 type Message = Record<string, unknown> & {
@@ -389,6 +391,71 @@ test("each try at an account computer has an id, and one that fails says where i
   expect(failed()!.message).toContain("initialize failed");
   expect(failed()!.attempt).toBeUndefined();
   connection.dispose();
+});
+
+test("while Parallax Connect is paused, the same network is dialed at its pace and the relay after minutes, or at once when asked (PLX-2017)", () => {
+  const relay = "relay:abc123";
+  const direct = "192.168.1.20:7341";
+  const pause = new ConnectPause();
+  const computer = (routes: string[]) => {
+    const rest = new RelayRest(() => routes, pause);
+    const dials: string[][] = [];
+    let id = "";
+    const connection = new Connection({
+      command: () => ["/bin/plxd", "dial", ...rest.dial()],
+      account: "mini",
+      rest,
+      clientVersion: "0.0.1",
+      onState: (next) => states.push(next),
+      writeLog: () => {},
+      spawn: (_file, [, ...dialed], env) => {
+        id = env!["PLXD_CONNECT_TRACE"]!;
+        dials.push(dialed);
+        children.push(new FakeChild());
+        const stop = dialed.includes(relay) ? "relay: paused" : "listener: unreachable";
+        const made = child();
+        setTimeout(() => {
+          made.stderr.emit("data", Buffer.from(`plxd dial: attempt ${id} stopped at ${stop}\n`));
+          made.emit("close", 4, null);
+        }, 100);
+        return made as unknown as ChildProcessWithoutNullStreams;
+      },
+    });
+    connection.start();
+    return { connection, dials };
+  };
+  const says = () => {
+    const now = state();
+    return now?.status === "failed" ? [now.error.message, now.error.attempt?.reason] : undefined;
+  };
+  const paused = [
+    "Parallax Connect is paused. mini reconnects by itself once it's back, and still works on the same network.",
+    "paused",
+  ];
+
+  const near = computer([direct, relay]);
+  vi.advanceTimersByTime(4 * 60_000);
+  expect(near.dials[0]).toEqual([direct, relay]);
+  expect(near.dials.length).toBeGreaterThan(20);
+  expect(near.dials.slice(1).flat()).not.toContain(relay);
+  expect(says()).toEqual(paused);
+  near.connection.dispose();
+
+  pause.end();
+  const far = computer([relay]);
+  vi.advanceTimersByTime(4 * 60_000);
+  expect(far.dials).toHaveLength(1);
+  expect(says()).toEqual(paused);
+  // The user asks.
+  pause.end();
+  far.connection.retry();
+  expect(far.dials).toHaveLength(2);
+  vi.advanceTimersByTime(4 * 60_000);
+  expect(far.dials).toHaveLength(2);
+  // By itself, within 10 minutes.
+  vi.advanceTimersByTime(6 * 60_000 + 11_000);
+  expect(far.dials).toHaveLength(3);
+  far.connection.dispose();
 });
 
 test("a stop has its sentence only where that's sure to be true, and a paired computer keeps its own advice", () => {

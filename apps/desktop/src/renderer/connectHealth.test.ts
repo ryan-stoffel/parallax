@@ -18,6 +18,7 @@ test("each state names what's wrong and the one action that fixes it", () => {
   expect(fixes({ profile: null })).toEqual([["signedOut", "signIn", "both"]]);
   expect(fixes({ profile: null, expired: true })).toEqual([["signInExpired", "signIn", "both"]]);
   expect(fixes({ notice: "relay" })).toEqual([["outage", undefined, "both"]]);
+  expect(fixes({ notice: "paused" })).toEqual([["outage", "retry", "both"]]);
   expect(fixes({ connect: false })).toEqual([["connectOff", "turnOn", "in"]]);
   expect(fixes({ connect: false, listed: { count: 10, here: false } })).toEqual([
     ["tooMany", "removeComputer", "in"],

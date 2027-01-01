@@ -33,7 +33,9 @@ import { msg } from "../../desktop/src/i18n";
 import type { KeyStanding } from "../../desktop/src/preload/bridge";
 import { addedBack, isRemoved, joinRemovals, removalsOf, stillListed, type Removals } from "../../desktop/src/preload/hostRemovals";
 import type { AccountProof, RelayUsage } from "../../desktop/src/protocol/generated/protocol";
-import { relayCapNotice } from "../../desktop/src/renderer/relayCap";
+import { saysPaused } from "../../desktop/src/protocol/connectPause";
+import { PAUSED, relayCapNotice } from "../../desktop/src/renderer/relayCap";
+import { connectPause } from "./connectPause";
 import { keychain, spakePair } from "./host";
 import { base64url, fromBase64url, newDpopSecret, proof, thumbprint } from "./pairing";
 import { RELAY_URL } from "./push";
@@ -112,7 +114,7 @@ interface Endpoint {
   pin: string;
   close(): void;
   /** Why a request through it failed, for people, when the relay refused the stream. */
-  problem(): string | undefined;
+  problem(): Promise<string | undefined>;
   /** How the relay last closed a stream through it, for the connection log. */
   relayEnd(): RelayEnd | undefined;
 }
@@ -137,6 +139,7 @@ export const relayCap = (name: string, usage: RelayUsage | undefined) =>
  */
 export function relayProblem(status: number | undefined, usage?: RelayUsage): string | undefined {
   if (status === undefined) return undefined;
+  if (connectPause.on) return t(PAUSED);
   if (status === 503) return t("That computer is offline or asleep.");
   if (status === 429) {
     const cap = relayCap(t("That computer"), usage);
@@ -149,16 +152,28 @@ export function relayProblem(status: number | undefined, usage?: RelayUsage): st
 
 /** What the account's list last said of each host's cap, for a refusal of its stream. */
 const lastUsage = new Map<string, RelayUsage | undefined>();
+/** When the relay last answered with that list, by `Date.now()`. */
+let listedAt = 0;
+/** For this long after that, a refused stream is that computer's, not a pause. The app reads the list as often. */
+const LISTED_MS = 15_000;
 
 /**
  * The account's list, from Parallax Relay with the account's token, or undefined when the read
- * failed. A relay from before `removed` marks nothing, and a host in both counts as removed.
+ * failed, or while Parallax Connect is paused. A relay from before `removed` marks nothing, and a
+ * host in both counts as removed.
  */
 export async function listHosts(token: string): Promise<HostList | undefined> {
+  if (connectPause.on) return undefined;
   const answer = await fetch(`${RELAY_URL}/v1/hosts`, {
     headers: { Authorization: `Bearer ${token}` },
   }).catch(() => undefined);
-  if (!answer?.ok) return undefined;
+  if (!answer) return undefined;
+  if (!answer.ok) {
+    if (saysPaused(await answer.text().catch(() => ""))) connectPause.heard();
+    return undefined;
+  }
+  connectPause.end();
+  listedAt = Date.now();
   const body = (await answer.json().catch(() => undefined)) as Partial<HostList> | undefined;
   if (!Array.isArray(body?.hosts)) return undefined;
   for (const host of body.hosts) lastUsage.set(host.hostId, host.usage);
@@ -510,10 +525,11 @@ export class AccountHosts {
         base,
         pin,
         close: () => {},
-        problem: () => undefined,
+        problem: async () => undefined,
         relayEnd: () => undefined,
       };
     }
+    if (connectPause.on) throw new Error(t(PAUSED));
     const token = await this.token();
     if (!token) throw new Error(t("Sign in to reach your computers through Parallax Connect."));
     const relay = RELAY_URL.replace(/^http/, "ws");
@@ -523,7 +539,14 @@ export class AccountHosts {
       base: `https://127.0.0.1:${bridge.port}`,
       pin,
       close: bridge.close,
-      problem: () => relayProblem(bridge.refused(), lastUsage.get(hostId)),
+      problem: async () => {
+        const status = bridge.refused();
+        // The bridge sees only the status, and Cloudflare's error in the relay's place can have any.
+        // So the list says whether Parallax Connect is paused, unless it just said otherwise. The
+        // relay's own paused answer is a 500.
+        if (status === 500 || (status !== undefined && Date.now() - listedAt > LISTED_MS)) await listHosts(token);
+        return relayProblem(status, lastUsage.get(hostId));
+      },
       relayEnd: bridge.closedWith,
     };
   }
@@ -538,9 +561,9 @@ export class AccountHosts {
     timeout = isRelay(at.route) ? RELAY_TIMEOUT_S : undefined,
   ) {
     const answer = await request(`${at.base}${path}`, method, headers, body, at.pin, timeout).catch(
-      (e: { code?: string; message?: string }) => {
+      async (e: { code?: string; message?: string }) => {
         if (e.code === "ERR_WRONG_HOST") throw new WrongHost(t("Another computer answered for that one."));
-        throw new Error(at.problem() ?? t("Couldn't reach that computer."));
+        throw new Error((await at.problem()) ?? t("Couldn't reach that computer."));
       },
     );
     let json: Record<string, unknown> = {};
@@ -567,7 +590,7 @@ export class AccountHosts {
     // A relay route after another waits its head start, during which its connections open
     // (PLX-1552). It's listed last unless the user ordered the routes. A warm that fails costs
     // nothing: the relay's streams then open their own connections.
-    if (routes.some(isRelay) && !isRelay(routes[0]!)) {
+    if (routes.some(isRelay) && !isRelay(routes[0]!) && !connectPause.on) {
       try {
         warmRelay(RELAY_URL);
       } catch {}
@@ -617,12 +640,14 @@ export class AccountHosts {
     learn: (routes: string[], name: string) => void,
     only?: string,
   ): Promise<{ socket: PinnedSocket; route: string } | { gate: Gate } | { error: string }> {
+    const routes = only ? [only] : usable(ordered(hostId, choices), failedAt, Date.now());
     let found;
     try {
-      const routes = only ? [only] : usable(ordered(hostId, choices), failedAt, Date.now());
       found = await this.first(hostId, routes, inOrder(choices));
     } catch (e) {
-      return { error: (e as Error).message };
+      // A direct route can fail after the relay's.
+      const paused = connectPause.on && routes.some(isRelay) && !(e instanceof WrongHost);
+      return { error: paused ? t(PAUSED) : (e as Error).message };
     }
     const { at, described } = found;
     learn(described.routes, described.name);
@@ -639,7 +664,7 @@ export class AccountHosts {
       if (saved) {
         const upgraded = await this.upgrade(at, saved);
         if ("socket" in upgraded) return opened(upgraded.socket);
-        if (upgraded.status !== 401) throw new Error(at.problem() ?? t("Couldn't reach that computer."));
+        if (upgraded.status !== 401) throw new Error((await at.problem()) ?? t("Couldn't reach that computer."));
         // plxd no longer knows the session, as after a restore: sign in again.
         await this.setSession(hostId, undefined);
       }
@@ -650,7 +675,7 @@ export class AccountHosts {
       }
       const upgraded = await this.upgrade(at, signed.session);
       if ("socket" in upgraded) return opened(upgraded.socket);
-      throw new Error(at.problem() ?? t("That computer refused this phone's new session."));
+      throw new Error((await at.problem()) ?? t("That computer refused this phone's new session."));
     } catch (e) {
       at.close();
       // A refusal won't change by retrying, so it waits for the user.
@@ -956,8 +981,8 @@ export class AccountHosts {
       const at_ = (path: string) => `${at.base}${path}`;
       const timeout = isRelay(at.route) ? RELAY_TIMEOUT_S : undefined;
       const finished = await spakePair(at_, at.pin, described.fingerprint, code, this.secret, this.label, timeout).catch(
-        (e: Error) => {
-          throw new Error(at.problem() ?? e.message);
+        async (e: Error) => {
+          throw new Error((await at.problem()) ?? e.message);
         },
       );
       await this.approved(hostId, finished, true, "typed");

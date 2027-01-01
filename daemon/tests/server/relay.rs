@@ -24,12 +24,12 @@ use parallax_protocol::methods::{
 };
 use parallax_protocol::{
     AccessGetParams, AccessMergeParams, AccessRemoveParams, AccessSetupCodeParams, AccountChoice,
-    AgentEventsParams, AgentListParams, AgentOutputItem, ErrorKind, HostAnnounceUpdateParams,
-    HostSettingsGetParams, HostSettingsSetParams, ParallaxEvent, PeerComputersParams,
-    RelayCheckParams, RelayCheckPart, RelayHostsChangedParams, RelayHostsParams, RelayHostsResult,
-    RelayIdParams, RelayRegisterParams, RelayRemoveParams, RelaySignParams, RelayStatus,
-    RemoteRevokeParams, RemoteSessionsParams, RunId, Schedule, ScheduleListParams,
-    ScheduleSaveParams, SignatureEncoding, WebhookSignature,
+    AgentEventsParams, AgentListParams, AgentOutputItem, AgentStatus, ErrorKind,
+    HostAnnounceUpdateParams, HostSettingsGetParams, HostSettingsSetParams, ParallaxEvent,
+    PeerComputersParams, RelayCheckParams, RelayCheckPart, RelayHostsChangedParams,
+    RelayHostsParams, RelayHostsResult, RelayIdParams, RelayRegisterParams, RelayRemoveParams,
+    RelaySignParams, RelayStatus, RemoteRevokeParams, RemoteSessionsParams, RunId, Schedule,
+    ScheduleListParams, ScheduleSaveParams, SignatureEncoding, WebhookSignature,
 };
 use plxd::backend::fake::Step;
 use plxd::{relay, remote};
@@ -837,6 +837,108 @@ async fn the_connection_check_says_an_older_relay_needs_updating() {
     assert!(older.fix.unwrap().contains("relay needs updating"));
 }
 
+/// What the relay's Worker answers at the account's spending limit for Durable Objects, and what
+/// Cloudflare answers in its place at the one for Workers (PLX-2017), status line to body.
+const PAUSED: [&str; 2] = [
+    "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n\
+     Retry-After: 300\r\nContent-Length: 18\r\n\r\n{\"error\":\"paused\"}",
+    "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=UTF-8\r\n\
+     Content-Length: 17\r\n\r\nerror code: 1103\n",
+];
+
+/// While Parallax Connect is paused, a local thread runs, a computer on the same network pairs and
+/// connects, and so does `plxd attach`, which is what ssh runs on this computer. plxd says what's
+/// up, and once its settings are in, it doesn't ask the relay again at the pace for one that's out
+/// of reach.
+#[tokio::test]
+async fn work_here_on_the_same_network_and_over_ssh_goes_on_while_connect_is_paused() {
+    for answer in PAUSED {
+        let (url, asked) = relay_answering(move |_| answer.to_owned()).await;
+        let (dir, laptop) = (temp_dir(), temp_dir());
+        let mut config = InProcess::config(dir.path());
+        config.remote_address = Some(LOOPBACK);
+        let port = free_port();
+        config.remote_port = port;
+        config.relay_url = url;
+        config.backends = Some(fake(vec![init("paused-1"), end_turn("Done")]));
+        let server = InProcess::start(config);
+        let mut client = Client::ready(&server.socket).await;
+        let set = Instant::now();
+        set_remote(&mut client, true).await;
+        set_relay(&mut client, true).await;
+        listening(&mut client, port).await;
+        let status = relay_status(&mut client, |status| status.problem.is_some()).await;
+        let problem = status.problem.unwrap();
+        assert!(
+            problem.starts_with("Parallax Connect is paused. It comes back by itself"),
+            "{problem}"
+        );
+
+        let started = client.call::<ThreadStart>(start_params(None, "Build it"));
+        let thread = started.await.unwrap().thread.id.to_string();
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"thread/list","params":{}}"#;
+
+        let code = new_code(&mut client).await;
+        let routes = [format!("127.0.0.1:{port}")];
+        let paired = remote::pair(&routes, &code, "laptop", laptop.path()).await;
+        let fingerprint = paired.unwrap().fingerprint;
+        let mut lan = crate::remote::open(&routes, &fingerprint, laptop.path())
+            .await
+            .unwrap();
+        lan.initialize().await;
+        lan.send(list).await;
+        assert!(lan.next().await.contains(&thread));
+
+        let mut attach = tokio::process::Command::new(env!("CARGO_BIN_EXE_plxd"))
+            .arg("attach")
+            .env("PLXD_DATA_DIR", dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut ssh = App::over(&mut attach);
+        ssh.initialize().await;
+        ssh.send(list).await;
+        assert!(ssh.next().await.contains(&thread));
+
+        until("the thread's turn to end", async || {
+            let runs = client.call::<AgentList>(AgentListParams::default()).await;
+            let runs = runs.unwrap().runs;
+            runs.iter().any(|run| run.status == AgentStatus::Completed)
+        })
+        .await;
+
+        // Each setting may have made it ask, and that's over by now. Out of reach, each of its waits
+        // is 1 s at most and then at most double, and half of that at least. So the next ask would
+        // come within twice the time since the settings and 1 s more.
+        let links = || {
+            let asked = asked.lock().unwrap();
+            asked.iter().filter(|path| path.ends_with("/host")).count()
+        };
+        let before = links();
+        sleep(set.elapsed() * 2 + Duration::from_secs(2)).await;
+        assert_eq!(links(), before);
+
+        let token = "tok".to_owned();
+        let list = client.call::<RelayHosts>(RelayHostsParams {
+            token: token.clone(),
+        });
+        let data = list.await.unwrap_err().parallax_data().unwrap();
+        assert_eq!(data.kind, ErrorKind::RelayUnreachable);
+        assert_eq!(data.detail, Some(json!({ "paused": true })));
+        let checked = client.call::<RelayCheck>(RelayCheckParams { token: Some(token) });
+        let checked = checked.await.unwrap();
+        assert_eq!(checked.problem.as_deref(), Some(problem.as_str()));
+        assert_eq!(
+            checked.fix.as_deref(),
+            Some("There's nothing to fix on this computer.")
+        );
+        drop((lan, ssh, client));
+        server.stop().await;
+    }
+}
+
 /// A computer whose Tailscale is stopped.
 #[derive(Debug)]
 struct Stopped;
@@ -1390,14 +1492,33 @@ const LIST: &str = "/v1/hosts";
 /// A relay that lists `hosts` and answers anything else with a 503, as for a computer it can't
 /// reach: its URL, and the path of each request so far.
 async fn counting_relay(hosts: &Value) -> (String, Arc<Mutex<Vec<String>>>) {
+    let list = json!({ "hosts": hosts }).to_string();
+    relay_answering(move |path| {
+        let (status, body) = if path == LIST {
+            ("200 OK", list.as_str())
+        } else {
+            ("503 Service Unavailable", "")
+        };
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    })
+    .await
+}
+
+/// A relay that answers a request for a path with the whole HTTP answer `answer` gives for it: its
+/// URL, and the path of each request so far.
+async fn relay_answering(
+    answer: impl Fn(&str) -> String + Clone + Send + 'static,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let asked = Arc::new(Mutex::new(Vec::new()));
     let paths = Arc::clone(&asked);
-    let list = json!({ "hosts": hosts }).to_string();
     tokio::spawn(async move {
         while let Ok((mut tcp, _)) = listener.accept().await {
-            let (paths, list) = (Arc::clone(&paths), list.clone());
+            let (paths, answer) = (Arc::clone(&paths), answer.clone());
             tokio::spawn(async move {
                 let mut head: Vec<u8> = Vec::new();
                 while !head.ends_with(b"\r\n\r\n") {
@@ -1407,16 +1528,8 @@ async fn counting_relay(hosts: &Value) -> (String, Arc<Mutex<Vec<String>>>) {
                 }
                 let head = String::from_utf8_lossy(&head);
                 let path = head.split(' ').nth(1).unwrap().to_owned();
-                let (status, body) = if path == LIST {
-                    ("200 OK", list.as_str())
-                } else {
-                    ("503 Service Unavailable", "")
-                };
+                let answer = answer(&path);
                 paths.lock().unwrap().push(path);
-                let answer = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                );
                 let _ = tcp.write_all(answer.as_bytes()).await;
                 // Until the client closes its side.
                 let _ = tcp.read_to_end(&mut Vec::new()).await;

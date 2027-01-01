@@ -1,7 +1,13 @@
 import { t } from "i18next";
 
+import { msg } from "../i18n";
 import type { RelayUsage } from "../protocol/generated/protocol";
 import { NEAR_CAP } from "../protocol/relayCap";
+
+/** What the phone and a browser say of their computers while Parallax Connect is paused, shown with `t`. */
+export const PAUSED = msg(
+  "Parallax Connect is paused. It comes back by itself. Your computers keep working, and the Parallax app still reaches them on the same network.",
+);
 
 export type RelayCapNotice = { reached: boolean; title: string; body: string };
 

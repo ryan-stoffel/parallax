@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 
 import { addedBack, isRemoved, removalsOf } from "../preload/hostRemovals";
 import type { RouteChoices } from "../preload/routeList";
+import { ConnectPause } from "../protocol/connectPause";
 import {
   BENCH_MS,
   checkAccounts,
@@ -409,6 +410,8 @@ test("only the key and account that joined can be missing from the list, unless 
 
 test("only plxd's outage kinds count as an outage", () => {
   expect(outageOf({ data: { kind: "relayUnreachable" } })).toBe("relay");
+  const paused = { kind: "relayUnreachable", detail: { paused: true } };
+  expect(outageOf({ data: paused })).toBe("paused");
   expect(outageOf({ data: { kind: "clerkUnreachable" } })).toBe("clerk");
   expect(outageOf({ data: { kind: "idConflict" } })).toBeUndefined();
   expect(outageOf({})).toBeUndefined();
@@ -733,7 +736,7 @@ test("a resting relay is left out of a dial only while another route is left, so
   vi.useFakeTimers();
   const relay = `relay:${studio}`;
   let list = ["192.168.1.20:7341", relay];
-  const rest = new RelayRest(() => list);
+  const rest = new RelayRest(() => list, new ConnectPause());
   rest.failed();
   vi.advanceTimersByTime(REST_MS);
   expect(rest.dial()).toEqual(list);

@@ -171,6 +171,24 @@ async function outcome(response: Response): Promise<{ status: number; error?: un
 const limited = () => json(429, { error: "rate_limited" }, { "retry-after": "60" });
 
 /**
+ * `answer`, or `paused` when an object it needs can't be called, since the account reached its
+ * spending limit for Durable Objects (PLX-2017). Every request goes through here, and anything else
+ * thrown goes on. The status is the 500 these requests got before, not a 503, which an older app or
+ * plxd takes to mean that the other computer is offline. Newer ones read the code and keep their own
+ * pace, as they do for Cloudflare's own error at its Workers limit.
+ */
+async function unlessPaused(answer: () => Promise<Response>): Promise<Response> {
+  try {
+    return await answer();
+  } catch (error) {
+    // Cloudflare's words: "Exceeded the account's spending cap for Durable Objects."
+    if (!/account's spending cap/i.test(String((error as Error | undefined)?.message))) throw error;
+    logEvent("paused", {});
+    return json(500, { error: "paused" }, { "retry-after": "300" });
+  }
+}
+
+/**
  * The user of the plxd whose proof this request carries for `route` (0101), or the answer refusing
  * it. Anonymous until its object checks it, so it counts per address and caller first.
  */
@@ -621,7 +639,7 @@ export default {
         const [, kind = "", id = ""] = new URL(request.url).pathname.split("/").slice(1);
         return { kind: scrub(kind), host: HOST_ID.test(id) ? short(id) : undefined };
       },
-      () => cors(request, env, () => routes.fetch(request, env, ctx)),
+      () => cors(request, env, () => unlessPaused(() => routes.fetch(request, env, ctx))),
     );
   },
   // Every minute, by `[triggers]` in wrangler.toml.
