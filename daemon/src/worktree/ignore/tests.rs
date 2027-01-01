@@ -1117,6 +1117,261 @@ async fn a_merge_never_loses_a_file_the_user_ignores() {
     }
 }
 
+/// What a switch says of a file git doesn't track.
+fn move_first(name: &str) -> String {
+    format!(
+        "Switching branches would overwrite or remove your files. Move them somewhere else first: \
+         {name}."
+    )
+}
+
+/// Git switches over an ignored file without a word, and in a sparse checkout over any untracked
+/// one. So a switch of the user's own checkout that would lose one is refused and names it, and one
+/// that wouldn't isn't.
+#[tokio::test]
+async fn a_switch_never_loses_a_file_git_doesnt_track() {
+    let (committed, private, global) = (
+        "repo/.gitignore",
+        "repo/.git/info/exclude",
+        ".config/git/ignore",
+    );
+    // Where the rule is, the rule, what the other branch has, the user's file, and what is named.
+    let cases = [
+        (committed, ".env", ".env", ".env", Some(".env")),
+        (private, ".env", ".env", ".env", Some(".env")),
+        (global, ".env", ".env", ".env", Some(".env")),
+        (private, "", ".env", ".env", Some(".env")),
+        (committed, "/conf/", "conf/a", "conf/a", Some("conf/a")),
+        (committed, "/conf/", "conf", "conf/a", Some("conf/")),
+        (committed, "/conf", "conf/a", "conf", Some("conf")),
+        (committed, "/conf/", "conf/b", "conf/a", None),
+    ];
+    // The branch is made from the remote's in both.
+    for (sparse, reference) in [(false, "origin/topic"), (true, "topic")] {
+        for (rules, rule, theirs, mine, named) in cases {
+            let case = format!("{rule} in {rules}, {theirs} over {mine}, sparse: {sparse}");
+            let user = User::new(&[]).await;
+            let repo = &user.repo;
+            git(repo, &["switch", "-q", "-c", "other"]);
+            write(&repo.join("README.md"), "theirs\n");
+            write(&repo.join(theirs), "theirs\n");
+            git(repo, &["add", "-A"]);
+            git(repo, &["commit", "-q", "-m", "theirs"]);
+            git(repo, &["switch", "-q", "main"]);
+            git(repo, &["remote", "add", "origin", "gone"]);
+            git(repo, &["update-ref", "refs/remotes/origin/topic", "other"]);
+            if sparse {
+                git(repo, &["sparse-checkout", "set", "conf"]);
+            }
+            write(&user.home.path().join(rules), &format!("{rule}\n"));
+            write(&repo.join(mine), "mine\n");
+
+            let read = |name: &str| std::fs::read_to_string(repo.join(name)).ok();
+            let state = || git(repo, &["status", "--porcelain", "--branch"]);
+            let before = state();
+            let switch = async || user.worktrees.switch(repo, reference).await;
+            if let Some(named) = named {
+                let switched = switch().await;
+                assert_eq!(read(mine).as_deref(), Some("mine\n"), "{case}");
+                let error = switched.unwrap_err().to_string();
+                assert_eq!(error, move_first(named), "{case}");
+                assert_eq!(state(), before, "{case}");
+                let moved = repo.join(named.trim_end_matches('/'));
+                std::fs::rename(moved, user.home.path().join("moved")).unwrap();
+            }
+            switch().await.unwrap();
+            assert_eq!(git(repo, &["branch", "--show-current"]), "topic", "{case}");
+            let upstream = git(repo, &["rev-parse", "--abbrev-ref", "topic@{upstream}"]);
+            assert_eq!(upstream, "origin/topic", "{case}");
+            assert_eq!(read("README.md").as_deref(), Some("theirs\n"), "{case}");
+            if named.is_none() {
+                assert_eq!(read(mine).as_deref(), Some("mine\n"), "{case}");
+            }
+        }
+    }
+}
+
+/// A file taken out of git but not yet committed so. When the other branch has none, git calls it
+/// one it would remove, and moving it is enough. When the other branch has another version, git
+/// refuses wherever the file is, until the change is committed or stashed.
+#[tokio::test]
+async fn a_switch_says_what_to_do_about_a_file_just_taken_out_of_git() {
+    let commit_first = "Switching branches would overwrite your changes. Commit or stash them \
+                        first: .env.";
+    for (theirs, why) in [
+        (None, move_first(".env")),
+        (Some("theirs\n"), commit_first.to_owned()),
+    ] {
+        let user = User::new(&[]).await;
+        let repo = &user.repo;
+        let env = repo.join(".env");
+        let commit = || {
+            git(repo, &["add", "-A"]);
+            git(repo, &["commit", "-q", "-m", "env"]);
+        };
+        write(&env, "base\n");
+        commit();
+        git(repo, &["switch", "-q", "-c", "other"]);
+        match theirs {
+            Some(text) => write(&env, text),
+            None => std::fs::remove_file(&env).unwrap(),
+        }
+        commit();
+        git(repo, &["switch", "-q", "main"]);
+        git(repo, &["rm", "-q", "--cached", ".env"]);
+        write(&repo.join(".git/info/exclude"), ".env\n");
+        write(&env, "mine\n");
+
+        let switched = user.worktrees.switch(repo, "other").await;
+        assert_eq!(switched.unwrap_err().to_string(), why);
+        assert_eq!(std::fs::read_to_string(&env).unwrap(), "mine\n");
+        if theirs.is_none() {
+            std::fs::rename(&env, user.home.path().join("env")).unwrap();
+        } else {
+            git(repo, &["commit", "-q", "-m", "without it"]);
+            std::fs::remove_file(&env).unwrap();
+        }
+        user.worktrees.switch(repo, "other").await.unwrap();
+    }
+}
+
+/// Neither what a switch leaves behind of a submodule nor a file called `HEAD` stops one, and a
+/// checkout with no commit yet can switch, though not over a file.
+#[tokio::test]
+async fn a_switch_works_beside_a_submodule_and_before_the_first_commit() {
+    let user = User::new(&[]).await;
+    let repo = &user.repo;
+    git(repo, &["switch", "-q", "-c", "other"]);
+    let sub = repo.join("sub");
+    write(&sub.join("a"), "a\n");
+    git(&sub, &["init", "-q"]);
+    for (name, value) in [("user.name", "Test User"), ("user.email", "t@example.com")] {
+        git(&sub, &["config", name, value]);
+    }
+    git(&sub, &["add", "-A"]);
+    git(&sub, &["commit", "-q", "-m", "a"]);
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "sub"]);
+    git(repo, &["switch", "-q", "main"]);
+    assert!(sub.join("a").exists());
+    write(&repo.join("HEAD"), "mine\n");
+    user.worktrees.switch(repo, "other").await.unwrap();
+
+    git(repo, &["switch", "-q", "main"]);
+    git(repo, &["switch", "-q", "--orphan", "empty"]);
+    write(&repo.join("README.md"), "mine\n");
+    let switched = user.worktrees.switch(repo, "main").await;
+    assert_eq!(switched.unwrap_err().to_string(), move_first("README.md"));
+    std::fs::remove_file(repo.join("README.md")).unwrap();
+    user.worktrees.switch(repo, "main").await.unwrap();
+}
+
+/// Git has rules of its own for which branch a short name means. A switch doesn't go by them, since
+/// it could check one branch for files in the way and take another. The name git lists works.
+#[tokio::test]
+async fn a_switch_takes_only_the_branch_it_checked() {
+    // What git goes by, the commands that set it up, a name only git knows, and the one it lists.
+    let cases: [(&str, &[&[&str]], &str, &str); 5] = [
+        (
+            "a default remote",
+            &[
+                &["remote", "add", "aaa", "gone"],
+                &["remote", "add", "zzz", "gone"],
+                &["update-ref", "refs/remotes/aaa/topic", "main"],
+                &["update-ref", "refs/remotes/zzz/topic", "other"],
+                &["config", "checkout.defaultRemote", "zzz"],
+            ],
+            "topic",
+            "zzz/topic",
+        ),
+        (
+            "a remote with a slash in its name",
+            &[
+                &["remote", "add", "team/one", "gone"],
+                &["update-ref", "refs/remotes/team/one/topic", "other"],
+            ],
+            "topic",
+            "team/one/topic",
+        ),
+        (
+            "a remote with its own refspec",
+            &[
+                &["config", "remote.origin.url", "gone"],
+                &[
+                    "config",
+                    "remote.origin.fetch",
+                    "+refs/heads/*:refs/remotes/its/own/*",
+                ],
+                &["update-ref", "refs/remotes/its/own/topic", "other"],
+            ],
+            "topic",
+            "its/own/topic",
+        ),
+        (
+            "a tag with the name of a remote's branch",
+            &[
+                &["remote", "add", "origin", "gone"],
+                &["update-ref", "refs/remotes/origin/topic", "other"],
+                &["tag", "origin/topic", "main"],
+            ],
+            "tags/origin/topic",
+            "origin/topic",
+        ),
+        ("the branch before this one", &[], "@{-1}", "other"),
+    ];
+    for (case, setup, short, listed) in cases {
+        let user = User::new(&[]).await;
+        let repo = &user.repo;
+        let env = repo.join(".env");
+        git(repo, &["switch", "-q", "-c", "other"]);
+        write(&env, "theirs\n");
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-q", "-m", "theirs"]);
+        git(repo, &["switch", "-q", "main"]);
+        for args in setup {
+            git(repo, args);
+        }
+        git(repo, &["sparse-checkout", "set", "conf"]);
+        write(&env, "mine\n");
+
+        let name_it = format!(
+            "There isn't exactly one branch called {short}. Name it as Git lists it, such as main \
+             or origin/main."
+        );
+        for (name, why) in [(short, name_it), (listed, move_first(".env"))] {
+            let switched = user.worktrees.switch(repo, name).await;
+            assert_eq!(std::fs::read_to_string(&env).unwrap(), "mine\n", "{case}");
+            assert_eq!(switched.unwrap_err().to_string(), why, "{case}");
+        }
+        std::fs::remove_file(&env).unwrap();
+        user.worktrees.switch(repo, listed).await.unwrap();
+        let head = git(repo, &["rev-parse", "HEAD"]);
+        assert_eq!(head, git(repo, &["rev-parse", "other"]), "{case}");
+    }
+}
+
+/// The user's own filters run during a switch, and one can depend on the locale.
+#[tokio::test]
+async fn a_switch_leaves_the_users_filters_their_locale() {
+    let user = User::with(&[], |_, environment| {
+        environment.set("LC_ALL", "en_US.UTF-8");
+    })
+    .await;
+    let repo = &user.repo;
+    git(repo, &["switch", "-q", "-c", "other"]);
+    write(&repo.join(".gitattributes"), "filtered filter=locale\n");
+    write(&repo.join("filtered"), "text\n");
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "filtered"]);
+    git(repo, &["switch", "-q", "main"]);
+    let smudge = "cat >/dev/null; echo \"$LC_ALL\"";
+    git(repo, &["config", "filter.locale.smudge", smudge]);
+
+    user.worktrees.switch(repo, "other").await.unwrap();
+    let locale = std::fs::read_to_string(repo.join("filtered")).unwrap();
+    assert_eq!(locale, "en_US.UTF-8\n");
+}
+
 /// The check before a revert writes only inside its own folder.
 #[cfg(unix)]
 #[tokio::test]

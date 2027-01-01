@@ -69,7 +69,7 @@
     "id": 3,
     "error": {
       "code": -32000,
-      "message": "`git switch feature/docs` in /Users/me/src/app failed: error: Your local changes to the following files would be overwritten by checkout:\n\tREADME.md",
+      "message": "Switching branches would overwrite your changes. Commit or stash them first: README.md.",
       "data": { "kind": "worktreeFailed" }
     }
   }

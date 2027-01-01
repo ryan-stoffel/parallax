@@ -331,8 +331,8 @@ impl WorktreeManager {
         let written = self.git_with_index(folder, temp, &written).await?;
         // With the checkpoint's index, what the checkpoint lacks is untracked.
         let (lost, all) = tokio::try_join!(
-            self.ignored_in_the_way(folder, z_tokens(&written)),
-            self.ignored_paths(folder, Some(temp)),
+            self.ignored_in_the_way(folder, false, z_tokens(&written)),
+            self.ignored_paths(folder, Some(temp), false),
         )?;
         if !lost.is_empty() {
             return Ok(Err(format!(

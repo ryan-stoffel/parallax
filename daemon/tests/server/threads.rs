@@ -644,7 +644,10 @@ async fn a_checkout_thread_switches_to_the_ref_it_picks_but_never_over_changes()
         .await
         .unwrap_err();
     assert_eq!(kind(&refused), ErrorKind::WorktreeFailed);
-    assert!(refused.message.contains("overwritten"), "{refused:?}");
+    assert_eq!(
+        refused.message,
+        "Switching branches would overwrite your changes. Commit or stash them first: README.md."
+    );
     assert_eq!(git(&path, &["branch", "--show-current"]), "topic");
     assert_eq!(
         std::fs::read_to_string(path.join("README.md")).unwrap(),

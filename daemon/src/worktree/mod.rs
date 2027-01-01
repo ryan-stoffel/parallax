@@ -334,6 +334,27 @@ pub enum WorktreeError {
         /// The end of its stderr, or a description of its exit if stderr was empty.
         detail: String,
     },
+    /// [`WorktreeManager::switch`] found no branch of this name, or one on each of several remotes.
+    #[error(
+        "There isn't exactly one branch called {0}. Name it as Git lists it, such as main or \
+         origin/main."
+    )]
+    NoSuchBranch(String),
+    /// [`WorktreeManager::switch`] changed nothing, since it would lose these files, which git
+    /// doesn't track. The advice leaves out a commit, since an ignored file can hold a secret. The
+    /// app shows about 125 characters of this.
+    #[error(
+        "Switching branches would overwrite or remove your files. Move them somewhere else first: {}.",
+        review::list_paths(.0)
+    )]
+    FilesInTheWay(Vec<String>),
+    /// [`WorktreeManager::switch`] changed nothing, since it would lose the local changes to these
+    /// tracked files.
+    #[error(
+        "Switching branches would overwrite your changes. Commit or stash them first: {}.",
+        review::list_paths(.0)
+    )]
+    LocalChanges(Vec<String>),
     /// A git command did not finish within [`WorktreeManager`]'s timeout, and its process group
     /// was killed.
     #[error("`git {}` in {} timed out after {timeout:?}", .args.join(" "), .cwd.display())]

@@ -280,7 +280,9 @@ impl WorktreeManager {
             path: worktree_path,
             git_dir,
         };
-        let lost = self.ignored_in_the_way(folder, z_tokens(&written)).await?;
+        let lost = self
+            .ignored_in_the_way(folder, false, z_tokens(&written))
+            .await?;
         if !lost.is_empty() {
             let detail = format!(
                 "files git ignores are in the way of the merge: {}; move them, then try again",

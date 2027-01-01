@@ -7227,10 +7227,12 @@ export type ThreadStartParams = {
 	 */
 	base?: string,
 	/**
-	 * With `checkout`, the branch to switch the checkout to before the agent starts, as
-	 * `git switch` does: a remote-tracking ref such as `origin/foo` switches to the local `foo`,
-	 * made to track it if missing. Never forced: when git refuses, such as over local changes
-	 * it would overwrite, the start fails with git's reason. Absent switches nothing. Not part of
+	 * With `checkout`, the branch to switch the checkout to before the agent starts, with
+	 * `git switch`: a remote-tracking ref such as `origin/foo` switches to the local `foo`, made to
+	 * track it if missing. So does `foo` alone, when there is a local one or exactly one remote has
+	 * it, and otherwise the start fails. Never forced: when it would lose local changes or a file
+	 * git doesn't track, ignored ones included, the start fails and says which and what to do, and
+	 * when git refuses otherwise, it fails with git's reason. Absent switches nothing. Not part of
 	 * what makes a retry with the same run id conflict, and a retry switches nothing.
 	 */
 	checkoutRef?: string,
