@@ -7,7 +7,7 @@ use std::time::Instant;
 use parallax_protocol::RunId;
 use tempfile::TempDir;
 
-use super::{KEPT, MOST_LEFT_OUT, PATHS};
+use super::{KEPT, MOST_LEFT_OUT};
 use crate::backend::process::{Environment, Launcher};
 use crate::paths::DataDir;
 use crate::worktree::{CreatedWorktree, NULL_DEVICE, RunFolder, WorktreeManager};
@@ -965,7 +965,7 @@ async fn no_link_is_followed_into_what_is_left_out() {
         .unwrap();
     assert_eq!(user.turn().await, ["README.md"]);
     let list = user.worktrees.left_out_folder(&user.thread.path).unwrap();
-    for file in [user.thread.path.join("mine"), list.join(PATHS)] {
+    for file in [user.thread.path.join("mine"), list.join(super::PATHS)] {
         let text = std::fs::read(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
         symlink(&other, &file).unwrap();
