@@ -600,6 +600,15 @@ pub(crate) async fn plan_revert(
             "Turn {ordinal} has no checkpoint to revert to."
         )));
     }
+    if restore_files {
+        let why = worktrees
+            .restore_refused(folder.run_folder(), &reference(id, ordinal))
+            .await
+            .map_err(|error| ErrorObject::internal_error(error.to_string()))?;
+        if let Some(why) = why {
+            return Err(refused(why));
+        }
+    }
     Ok(Revert {
         thread,
         ordinal,

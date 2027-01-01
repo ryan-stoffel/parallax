@@ -68,7 +68,9 @@
 //! consulted again. Those calls also run with hooks, the pager, external diff and textconv
 //! drivers, and remote helper protocols disabled by `-c`, and with `GIT_CONFIG_NOSYSTEM`, a
 //! `/dev/null` `GIT_CONFIG_GLOBAL`, and a scrubbed, dedicated `HOME`, so the only config git can
-//! still read is the pinned repository's own local config, which the worker cannot write.
+//! still read is the pinned repository's own local config, which the worker cannot write. A `-c`
+//! also gives them the one ignore file git uses for the user in that worktree, so a file it covers
+//! never counts as the thread's work (PLX-2060, see `ignore`).
 //!
 //! [`WorktreeManager::create_named`] and [`WorktreeManager::remove`] are not scoped this way: their
 //! git commands run against `repo_root`, the user's own checkout, which a sandboxed worker never
@@ -90,6 +92,7 @@ mod bundle;
 mod checkpoint;
 mod checks;
 mod folder;
+mod ignore;
 mod integration;
 mod landing;
 mod moving;
@@ -114,7 +117,7 @@ pub(crate) use pull_request::{agent_diff, files as diff_files, sections as diff_
 pub use review::{AcceptError, MAX_BLOB_BYTES, MergeHow, validate_repo_path};
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -358,6 +361,19 @@ pub enum WorktreeError {
     /// The repository lacks these commits, which a bundle needs to apply (0057).
     #[error("the repository is missing commits the bundle needs: {}", .0.join(", "))]
     MissingCommits(Vec<String>),
+    /// The user's git ignore file is there, but plxd can't read it, so it can't tell which files
+    /// to leave out.
+    #[error(
+        "could not read your git ignore file {}: {source}; make it readable, or change core.excludesFile",
+        .path.display()
+    )]
+    IgnoreFile {
+        /// The ignore file.
+        path: PathBuf,
+        /// The underlying error.
+        #[source]
+        source: io::Error,
+    },
     /// A filesystem operation other than running git failed.
     #[error("could not use {}: {source}", .path.display())]
     Io {
@@ -462,6 +478,10 @@ pub struct WorktreeManager {
     integration_root: PathBuf,
     orchestrator_root: PathBuf,
     git_safe_home: PathBuf,
+    left_out_root: PathBuf,
+    ignore_files: ignore::IgnoreFiles,
+    /// Held while the files [`Self::leave_out`] leaves out are read or written.
+    left_out: Arc<AsyncMutex<()>>,
     max_git_line_bytes: usize,
     merge_timeout: Duration,
     move_limits: MoveLimits,
@@ -484,6 +504,9 @@ impl WorktreeManager {
             integration_root: data_dir_root.join(INTEGRATION_DIR),
             orchestrator_root: data_dir_root.join(ORCHESTRATORS_DIR),
             git_safe_home: data_dir_root.join(GIT_SAFE_HOME_DIR),
+            left_out_root: data_dir_root.join(ignore::LEFT_OUT_DIR),
+            ignore_files: ignore::IgnoreFiles::default(),
+            left_out: Arc::default(),
             max_git_line_bytes: DEFAULT_MAX_GIT_LINE_BYTES,
             merge_timeout: review::MERGE_TIMEOUT,
             move_limits: MoveLimits::default(),
@@ -848,6 +871,7 @@ impl WorktreeManager {
         let path_arg = worktree_path.to_string_lossy().into_owned();
         self.run_git_ok(&repo_root, &["worktree", "remove", "--force", &path_arg])
             .await?;
+        self.forget_left_out(worktree_path).await;
 
         match self.run_git(&repo_root, &["branch", "-D", branch]).await {
             Ok(output) if output.success() => {}
@@ -869,9 +893,10 @@ impl WorktreeManager {
     /// commits may exist nowhere else: how the cleanup sweep removes an inactive, settled, or
     /// unchanged thread's worktree (PLX-1524), which [`Self::restore`] makes again. It never
     /// forces, so git itself refuses a worktree with modified or untracked files, ignored ones
-    /// aside, one with submodules, and a locked one: a file changed since the caller's own check
-    /// stays. With `untracked_go`, as when the host keeps only edited tracked files, its untracked
-    /// and ignored files are removed first, and git still refuses an edited tracked file. Git's
+    /// and left-out ones ([`Self::leave_out`]) aside, one with submodules, and a locked one: a file
+    /// changed since the caller's own check stays. With `untracked_go`, as when the host keeps only
+    /// edited tracked files, its untracked and ignored files are removed first, and git still
+    /// refuses an edited tracked file. Git's
     /// check is a `git status` it runs in the worktree through its `.git` file, not pinned as this
     /// module's own calls are (#166), once it has checked that file still names this repository.
     /// Refuses a folder outside plxd's worktrees folder.
@@ -888,15 +913,18 @@ impl WorktreeManager {
         untracked_go: bool,
     ) -> Result<(), WorktreeError> {
         let worktree_path = folder.path();
-        if !matches!(folder, RunFolder::Worktree { .. }) || !worktree_path.starts_with(&self.root) {
-            return Err(WorktreeError::Io {
-                path: worktree_path.to_owned(),
-                source: io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing to remove a folder outside plxd's worktrees folder",
-                ),
-            });
-        }
+        let git_dir = match folder {
+            RunFolder::Worktree { path, git_dir } if path.starts_with(&self.root) => git_dir,
+            _ => {
+                return Err(WorktreeError::Io {
+                    path: worktree_path.to_owned(),
+                    source: io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "refusing to remove a folder outside plxd's worktrees folder",
+                    ),
+                });
+            }
+        };
         let repo_root = self.repo_root(repo_path).await?;
         if untracked_go {
             self.folder_git_ok(folder, &["clean", "-ffdx", "--quiet"])
@@ -905,8 +933,15 @@ impl WorktreeManager {
         let _guard = self.lock_repo(&repo_root).await;
 
         let path_arg = worktree_path.to_string_lossy().into_owned();
-        self.run_git_ok(&repo_root, &["worktree", "remove", &path_arg])
-            .await?;
+        // For the `git status`.
+        let ignore = self.ignore_file(worktree_path, git_dir).await?;
+        let ignore = format!("core.excludesFile={}", ignore.to_string_lossy());
+        self.run_git_ok(
+            &repo_root,
+            &["-c", &ignore, "worktree", "remove", &path_arg],
+        )
+        .await?;
+        self.forget_left_out(worktree_path).await;
         let _ = self.run_git(&repo_root, &["worktree", "prune"]).await;
         Ok(())
     }
@@ -1011,6 +1046,7 @@ impl WorktreeManager {
         };
         let guard = self.lock_repo(&repo_root).await;
         self.run_git_ok(&repo_root, &["worktree", "prune"]).await?;
+        self.forget_left_out(path).await;
         create_parent(path).await?;
         let path_arg = path.to_string_lossy().into_owned();
         let mut add = vec!["worktree", "add", "--no-checkout"];
@@ -1327,10 +1363,22 @@ impl WorktreeManager {
         git_dir: &Path,
         args: &[&str],
     ) -> Result<ProcessSpec, WorktreeError> {
+        let ignore = self.ignore_file(work_tree, git_dir).await?;
+        self.pinned_spec(work_tree, git_dir, &ignore, args).await
+    }
+
+    /// [`Self::worktree_spec`] with `ignore` as the ignore file.
+    async fn pinned_spec(
+        &self,
+        work_tree: &Path,
+        git_dir: &Path,
+        ignore: &OsStr,
+        args: &[&str],
+    ) -> Result<ProcessSpec, WorktreeError> {
         create_dir_all(&self.git_safe_home).await?;
 
         let mut spec = ProcessSpec::new("git", work_tree);
-        spec.args = worktree_argv(work_tree, git_dir, args);
+        spec.args = worktree_argv(work_tree, git_dir, ignore, args);
         spec.scrub = GIT_SCRUBBED
             .iter()
             .chain(WORKTREE_GIT_EXTRA_SCRUBBED)
@@ -1362,9 +1410,10 @@ impl WorktreeManager {
 
 /// Builds the full argument list for a git command scoped to a worker's worktree (#166):
 /// `--git-dir`/`--work-tree` pinned explicitly, ahead of any auto-discovery from a `.git` file,
-/// then [`WORKTREE_GIT_CONFIG`]'s `-c` overrides, then `args` as the caller gave them.
-fn worktree_argv(work_tree: &Path, git_dir: &Path, args: &[&str]) -> Vec<OsString> {
-    let mut full_args = Vec::with_capacity(2 + WORKTREE_GIT_CONFIG.len() * 2 + args.len());
+/// then [`WORKTREE_GIT_CONFIG`]'s `-c` overrides and `ignore`, from
+/// [`WorktreeManager::ignore_file`], as `core.excludesFile`, then `args` as the caller gave them.
+fn worktree_argv(work_tree: &Path, git_dir: &Path, ignore: &OsStr, args: &[&str]) -> Vec<OsString> {
+    let mut full_args = Vec::with_capacity(4 + WORKTREE_GIT_CONFIG.len() * 2 + args.len());
     full_args.push(OsString::from(format!("--git-dir={}", git_dir.display())));
     full_args.push(OsString::from(format!(
         "--work-tree={}",
@@ -1374,6 +1423,9 @@ fn worktree_argv(work_tree: &Path, git_dir: &Path, args: &[&str]) -> Vec<OsStrin
         full_args.push(OsString::from("-c"));
         full_args.push(OsString::from(format!("{key}={value}")));
     }
+    let mut excludes = OsString::from("core.excludesFile=");
+    excludes.push(ignore);
+    full_args.extend(["-c".into(), excludes]);
     full_args.extend(args.iter().map(|arg| OsString::from(*arg)));
     full_args
 }

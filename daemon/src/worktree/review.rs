@@ -465,18 +465,28 @@ impl WorktreeManager {
         git_dir: Option<&Path>,
         paths: &[String],
     ) -> Result<HashSet<String>, WorktreeError> {
+        let said = self.check_ignore(work_tree, git_dir, &[], paths).await?;
+        let paths = said.iter().filter_map(|path| path.strip_prefix("./"));
+        Ok(paths.map(str::to_owned).collect())
+    }
+
+    /// What `git check-ignore` with `options` says of `paths`, each with `./` before it.
+    pub(super) async fn check_ignore(
+        &self,
+        work_tree: &Path,
+        git_dir: Option<&Path>,
+        options: &[&str],
+        paths: &[String],
+    ) -> Result<Vec<String>, WorktreeError> {
         if paths.is_empty() {
-            return Ok(HashSet::new());
+            return Ok(Vec::new());
         }
         let args = [
-            NO_TRANSPORT[0],
-            NO_TRANSPORT[1],
-            NO_TRANSPORT[2],
-            NO_TRANSPORT[3],
-            "check-ignore",
-            "-z",
-            "--stdin",
-        ];
+            &NO_TRANSPORT[..],
+            &["check-ignore", "-z", "--stdin"],
+            options,
+        ]
+        .concat();
         let mut spec = match git_dir {
             Some(git_dir) => self.worktree_spec(work_tree, git_dir, &args).await?,
             None => self.git_spec(work_tree, &args),
@@ -505,12 +515,9 @@ impl WorktreeManager {
             return Err(git_failed(work_tree, &args, exit.stderr_tail));
         }
         // `collect` ends the one NUL-separated line with `\n`.
-        let stdout = String::from_utf8_lossy(stdout.strip_suffix(b"\n").unwrap_or(&stdout));
-        Ok(stdout
-            .split('\0')
-            .filter_map(|path| path.strip_prefix("./"))
-            .map(str::to_owned)
-            .collect())
+        let stdout = stdout.strip_suffix(b"\n").unwrap_or(&stdout);
+        let stdout = String::from_utf8_lossy(stdout.strip_suffix(b"\0").unwrap_or(stdout));
+        Ok(stdout.split('\0').map(str::to_owned).collect())
     }
 
     /// Merges `commit` into the current branch of `repo_path`'s checkout: see the module

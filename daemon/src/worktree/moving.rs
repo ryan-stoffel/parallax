@@ -20,6 +20,7 @@
 //! file arrives as the pointer git keeps.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io::{Cursor, Read as _, SeekFrom};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -501,7 +502,11 @@ impl WorktreeManager {
                 "--not",
                 "--remotes",
             ];
-            let unpushed = self.run_worktree_git(&at, &git_dir, &args).await?;
+            // It lists commits, so it needs no ignore file: that is for the thread's own worktree.
+            let spec = self.pinned_spec(&at, &git_dir, OsStr::new(""), &args);
+            let unpushed = self
+                .exec_output(&spec.await?, &at, &args, DEFAULT_TIMEOUT)
+                .await?;
             if !unpushed.success() || !unpushed.stdout.trim().is_empty() {
                 return Err(refused(format!(
                     "This thread's commits use a version of the submodule {path} that isn't \
@@ -792,31 +797,11 @@ impl WorktreeManager {
         Ok(Snapshot { staged, tip })
     }
 
-    /// The `-c` flags that give a call in a worktree the user's own ignore file and line endings,
-    /// since it doesn't read their configuration (#166). Without them a file they ignore everywhere
-    /// would move, and an edited one would move with the line endings of the disk, as on Windows.
+    /// The `-c` flags that give a call in a worktree the user's own line endings, since it doesn't
+    /// read their configuration (#166). Without them an edited file would move with the line endings
+    /// of the disk, as on Windows.
     async fn user_settings(&self, repo_root: &Path) -> Result<Vec<String>, WorktreeError> {
-        let args = ["config", "--type=path", "--get", "core.excludesFile"];
-        let set = self.run_git(repo_root, &args).await?;
-        let path = set.stdout.trim();
-        let path = if set.success() && !path.is_empty() {
-            path.to_owned()
-        } else {
-            let base = self.launcher.base();
-            let folder = |name| base.get(name).filter(|value| !value.is_empty());
-            folder("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    folder("HOME")
-                        .or_else(|| folder("USERPROFILE"))
-                        .map(|home| Path::new(home).join(".config"))
-                })
-                .map(|config| config.join("git").join("ignore"))
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        };
-        let mut settings = vec!["-c".to_owned(), format!("core.excludesFile={path}")];
+        let mut settings = Vec::new();
         for key in ["core.autocrlf", "core.eol"] {
             let set = self.run_git(repo_root, &["config", "--get", key]).await?;
             if set.success() {
@@ -1066,6 +1051,7 @@ impl WorktreeManager {
             .moved_branch(&repo_root, run_id, work.branch.as_deref(), &head)
             .await?;
         create_parent(&path).await?;
+        self.forget_left_out(&path).await;
         let note = moving_note(&path);
         tokio::fs::write(&note, format!("{head} {branch}"))
             .await

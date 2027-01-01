@@ -300,23 +300,9 @@ async fn assert_pending_actions(client: &mut Conn, thread: RunId) {
     assert_eq!(pr.parallax_data().unwrap().kind, ErrorKind::RevertRefused);
 }
 
-async fn failed_restore(restart: bool) {
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let host = Host::start(counting_backend(&calls, false));
-    let path = real_repo(host.work.path(), "retry");
-    let mut client = host.client().await;
-    let repo = client.add(&path).await;
-    let mut events = host.client().await;
-    events.subscribe(0, Some(scope(repo.id))).await;
-    let started = client
-        .call::<ThreadStart>(start_params(Some(repo.id), "one"))
-        .await
-        .unwrap()
-        .run;
-    let thread = started.id;
-    let worktree = std::path::PathBuf::from(started.worktree_path.unwrap());
-    checkpointed(&mut events, thread, 1).await;
-    send(&mut client, thread, "two").await;
+/// Sends thread `thread` its second turn, `two`, and waits for its commit and its checkpoint.
+async fn second_turn(client: &mut Conn, events: &mut Conn, thread: RunId) {
+    send(client, thread, "two").await;
     // The turn's commit holds the real index.lock until its agent.finished, and its checkpoint
     // can come first.
     let (mut started, mut finished, mut captured) = (false, false, false);
@@ -339,6 +325,25 @@ async fn failed_restore(restart: bool) {
             finished && captured
         })
         .await;
+}
+
+async fn failed_restore(restart: bool) {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let host = Host::start(counting_backend(&calls, false));
+    let path = real_repo(host.work.path(), "retry");
+    let mut client = host.client().await;
+    let repo = client.add(&path).await;
+    let mut events = host.client().await;
+    events.subscribe(0, Some(scope(repo.id))).await;
+    let started = client
+        .call::<ThreadStart>(start_params(Some(repo.id), "one"))
+        .await
+        .unwrap()
+        .run;
+    let thread = started.id;
+    let worktree = std::path::PathBuf::from(started.worktree_path.unwrap());
+    checkpointed(&mut events, thread, 1).await;
+    second_turn(&mut client, &mut events, thread).await;
     let git_dir = super::git(&worktree, &["rev-parse", "--absolute-git-dir"]);
     let lock = std::path::Path::new(&git_dir).join("index.lock");
     std::fs::write(&lock, "test lock").unwrap();
@@ -382,6 +387,58 @@ async fn failed_restore(restart: bool) {
 #[tokio::test]
 async fn a_failed_restore_survives_restart_without_rewinding_twice() {
     failed_restore(true).await;
+}
+
+/// A revert that would write over a file git ignores, whose only copy it is, is refused before the
+/// provider or a file is touched, and goes through once the file is moved.
+#[tokio::test]
+async fn a_revert_that_would_lose_an_ignored_file_changes_nothing() {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let host = Host::start(counting_backend(&calls, false));
+    let path = real_repo(host.work.path(), "ignored");
+    let mut client = host.client().await;
+    let repo = client.add(&path).await;
+    let mut events = host.client().await;
+    events.subscribe(0, Some(scope(repo.id))).await;
+    let started = client
+        .call::<ThreadStart>(start_params(Some(repo.id), "one"))
+        .await
+        .unwrap()
+        .run;
+    let thread = started.id;
+    let worktree = std::path::PathBuf::from(started.worktree_path.unwrap());
+    checkpointed(&mut events, thread, 1).await;
+    second_turn(&mut client, &mut events, thread).await;
+    super::git(&worktree, &["rm", "-q", "--cached", "a.txt"]);
+    std::fs::write(worktree.join(".gitignore"), "a.txt\n").unwrap();
+    super::git(&worktree, &["add", ".gitignore"]);
+    super::git(&worktree, &["commit", "-q", "-m", "ignore a.txt"]);
+    let head = super::git(&worktree, &["rev-parse", "HEAD"]);
+    std::fs::write(worktree.join("a.txt"), "mine\n").unwrap();
+
+    let revert = OrchestrationCommand::CheckpointRollback {
+        thread_id: thread,
+        ordinal: 1,
+        restore_files: true,
+    };
+    let refused = client
+        .call::<OrchestrationDispatch>(revert.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.parallax_data().unwrap().kind,
+        ErrorKind::RevertRefused
+    );
+    assert!(refused.message.contains("a.txt"), "{}", refused.message);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(super::git(&worktree, &["rev-parse", "HEAD"]), head);
+    let file = || std::fs::read_to_string(worktree.join("a.txt")).unwrap();
+    assert_eq!(file(), "mine\n");
+
+    std::fs::remove_file(worktree.join("a.txt")).unwrap();
+    client.call::<OrchestrationDispatch>(revert).await.unwrap();
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(file(), "one\n");
 }
 
 #[tokio::test]
