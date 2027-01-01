@@ -24,7 +24,7 @@ import {
   withSha256,
 } from "./releases.mjs";
 import { localRunner, sshRunner } from "./run.mjs";
-import { installScript, NO_SERVICE, PLXD_RUNS, REMOTE_PORT, SERVICE_RUNS, serviceScript } from "./scripts.mjs";
+import { installScript, NO_SERVICE, PLXD_RUNS, psQuote, REMOTE_PORT, SERVICE_RUNS, serviceScript, shQuote } from "./scripts.mjs";
 
 /** @typedef {import("./plxd.mjs").Plxd} Plxd */
 /** @typedef {import("./releases.mjs").Channel} Channel */
@@ -97,6 +97,16 @@ const ONLINE_TIMEOUT_MS = 60_000;
 
 /** How long a plxd that setup hasn't restarted has to answer. */
 const ANSWER_TIMEOUT_MS = 10_000;
+
+/** What the command for later does, by what a restart would have. */
+const TO_FINISH = { behind: "to finish the update", waiting: "to set up plxd's login service" };
+
+/**
+ * `value` as one word of a printed command, for zsh, bash and PowerShell, which read single quotes alike.
+ * They differ on a `'` within, which ssh refuses in a name, so this OS's shell decides.
+ * @param {string} value
+ */
+const word = (value) => (/^[\w@:./-]+$/.test(value) ? value : process.platform === "win32" ? psQuote(value) : shQuote(value));
 
 /**
  * Runs `body` with a step failure's ✗ already printed as exit 1, and any other error printed.
@@ -177,19 +187,35 @@ export function connect(options, deps) {
 async function setUp(runner, target, place, options, deps, command) {
   const release = await releaseFor(target, options, deps);
   const token = await signInStep(deps, "Signed in to Parallax Connect", command);
+  const later = `Once no agent is working there, run ${place.again}${options.channel ? ` --channel ${options.channel}` : ""}${options.allowOlder ? " --allow-older" : ""}`;
   /** @type {MayRestart} */
-  const mayRestart = (service, version) => askToRestart(runner, target.os, place.name, options, deps, service, version);
+  const mayRestart = (service, version) => askToRestart(runner, target.os, place.name, later, options, deps, service, version);
   const service = release
     ? await deps.install(runner, target, place.name, release, channelOf(release), mayRestart)
     : await deps.keep(runner, target, place.name, mayRestart);
-  const later = `Once no agent is working there, run ${place.again}${options.channel ? ` --channel ${options.channel}` : ""}${options.allowOlder ? " --allow-older" : ""}`;
   const left = service === "waiting" || service === "behind";
   const plxd = left ? await openRunning(runner, target.os, place.name, later, deps) : await deps.plxd(runner, target.os);
   try {
-    await finish(plxd, deps, await link(plxd, token, place, service, later, deps), options.device);
+    const update = !release && service === "on" ? waitingUpdate(plxd, target) : undefined;
+    const linked = update
+      ? await link(plxd, token, place, "behind", `An update to plxd ${update} is waiting. Once no agent is working there, run ${place.again}`, deps)
+      : await link(plxd, token, place, service, later, deps);
+    await finish(plxd, deps, linked, options.device);
   } finally {
     plxd.close();
   }
+}
+
+/**
+ * The version of the plxd that setup kept, when an older one still runs, as after a "no" to its update.
+ * A `--channel` that kept it would keep it again, so the command that finishes the update has none.
+ * @param {Plxd} running
+ * @param {Target} target
+ * @returns {string | undefined}
+ */
+function waitingUpdate({ version }, { plxd }) {
+  if (!version || !plxd?.version || !isReleaseVersion(version)) return undefined;
+  return compareVersions(version, plxd.version) < 0 ? plxd.version : undefined;
 }
 
 /**
@@ -223,13 +249,14 @@ async function reach(runner, os, deps) {
  * @param {Runner} runner
  * @param {Os} os
  * @param {string} name
+ * @param {string} later
  * @param {Options} options
  * @param {Deps} deps
  * @param {"waiting" | "behind"} service
  * @param {string} [version]
  * @returns {Promise<Service | undefined>}
  */
-async function askToRestart(runner, os, name, options, deps, service, version) {
+async function askToRestart(runner, os, name, later, options, deps, service, version) {
   if (options.stopAgents) return undefined;
   const running = await reach(runner, os, deps).catch(() => undefined);
   running?.plxd.close();
@@ -247,7 +274,12 @@ async function askToRestart(runner, os, name, options, deps, service, version) {
     console.log("  Left plxd running. To restart it anyway, run again with --stop-agents.");
     return service;
   }
-  const answer = await deps.prompt("Restart plxd now? [y/N] ");
+  // Ctrl-C ends the input, and leaves the cursor behind the question.
+  const answer = await deps.prompt("Restart plxd now? [y/N] ").catch(() => {
+    console.log("");
+    const state = version ? `plxd ${version} is in place, but the one that runs wasn't restarted` : "plxd wasn't restarted";
+    throw new Error(`Stopped. ${state}. ${later} ${TO_FINISH[service]}.`);
+  });
   return /^y/i.test(answer.trim()) ? undefined : service;
 }
 
@@ -285,7 +317,7 @@ export function add(destination, options, deps) {
   return exitCode(async () => {
     const instead = `npx plx-cli connect${options.channel ? ` --channel ${options.channel}` : ""}`;
     const details = await sshTarget(runner, destination, target, instead);
-    const ssh = `${options.user ? `--user ${options.user} ` : ""}${options.port ? `--port ${options.port} ` : ""}${destination}`;
+    const ssh = `${options.user ? `--user ${word(options.user)} ` : ""}${options.port ? `--port ${options.port} ` : ""}${word(destination)}`;
     await setUp(runner, details, { name: destination, again: `npx plx-cli connect add ${ssh}` }, options, deps, "add");
   }).finally(() => runner.close());
 }
@@ -499,9 +531,9 @@ async function link(plxd, token, { name, again }, service, later, deps) {
     const ready = `${shown} is ready. It shows up in Parallax on your other devices.`;
     const done = {
       on: ready,
-      behind: `${ready} ${later} to finish the update.`,
+      behind: `${ready} ${later} ${TO_FINISH.behind}.`,
       failed: `${shown} is online until it restarts or you sign out there, since plxd's login service didn't install. After that, ${again} brings it back.`,
-      waiting: `${shown} is online until it restarts or you sign out there. ${later} to set up plxd's login service.`,
+      waiting: `${shown} is online until it restarts or you sign out there. ${later} ${TO_FINISH.waiting}.`,
     };
     return [done[service], { others, joined }];
   });

@@ -224,13 +224,17 @@ async function withSsh(script, body) {
  * @type {{ name: string, build: string, run: (options: import("../src/connect.mjs").Options, deps: import("../src/connect.mjs").Deps, plxd?: import("../src/detect.mjs").Found) => Promise<number> }[]}
  */
 const SETUPS = [{ name: "connect", build: HERE_BUILD, run: (options, deps) => connect.connect(options, deps) }];
-if (process.platform !== "win32")
-  SETUPS.push({
-    name: "add",
-    build: "linux-x64",
-    run: (options, deps, plxd) =>
-      withSsh(`for last; do :; done\ncase $last in uname*) echo 'Linux x86_64' ;; "sh -s") ${details(plxd)} ;; esac`, () => connect.add("box.local", options, deps)),
-  });
+if (process.platform !== "win32") SETUPS.push({ name: "add", build: "linux-x64", run: (...args) => addTo("box.local", ...args) });
+
+/**
+ * `add` for a Linux x64 computer with `plxd`.
+ * @param {string} destination
+ * @param {import("../src/connect.mjs").Options} options
+ * @param {import("../src/connect.mjs").Deps} deps
+ * @param {import("../src/detect.mjs").Found} [plxd]
+ */
+const addTo = (destination, options, deps, plxd) =>
+  withSsh(`for last; do :; done\ncase $last in uname*) echo 'Linux x86_64' ;; "sh -s") ${details(plxd)} ;; esac`, () => connect.add(destination, options, deps));
 
 test("connect and add stop before sign-in, naming the fix, when the release can't reach the relay", async () => {
   const oldStable = releaseOf("v2610.10118.11324");
@@ -524,6 +528,7 @@ test("connect and add say how many agents are working, and restart plxd only aft
     ["3 agents are working on WHERE. WHY, which stops them.", 3, "n", false],
     ["plx can't tell whether agents are working on WHERE. WHY, which stops any that are.", null, "", false],
     ["plx can't tell whether agents are working on WHERE. WHY, which stops any that are.", "\x1b[2J", "y", true],
+    ["2 agents are working on WHERE. WHY, which stops them.", 2, "only later", false],
   ];
   for (const { name, run } of SETUPS) {
     const { options, where, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
@@ -591,12 +596,14 @@ test("with no agent working, connect and add restart plxd and print what they do
     }
 });
 
-test("connect and add give a plxd that never answers 10 seconds, and connect after a yes", async () => {
+// Its timeout is under the fake's 30 s, since plx treats a plxd that ended like one that doesn't answer.
+test("connect and add give a plxd that never answers 10 seconds, and connect after a yes", { timeout: 25_000 }, async (t) => {
   const { plxd, runs } = RESTARTS.update;
   for (const { name, run } of SETUPS) {
     const { options, where, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
     for (const silent of ["initialize", "host/health"])
       for (const answer of ["y", "n"]) {
+        t.signal.throwIfAborted();
         const fake = runningComputer(plxd, runs, { silent }, [answer]);
         const { sleep } = fake.deps;
         // The 10 seconds pass as soon as plxd has the request it never answers.
@@ -649,6 +656,33 @@ test("connect doesn't restart a plxd with working agents that its login service 
   app.done();
 });
 
+test("connect and add say when the plxd they keep waits for an older one that runs to be restarted", async () => {
+  const { plxd } = RESTARTS.kept;
+  const release = "2612.12806.12350-nightly";
+  for (const { name, run } of SETUPS) {
+    const { options, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
+    /** @type {[string, string, string, boolean?][]} */
+    const cases = [
+      // With --channel stable, the next run would keep it again.
+      [SERVICE_RUNS, release, `${READY} An update to plxd ${NEWER} is waiting. Once no agent is working there, run ${again} to finish the update.`],
+      [SERVICE_RUNS, NEWER, READY],
+      // Replaced by an older one on purpose, which runs already.
+      [SERVICE_RUNS, STABLE.tag_name.slice(1), READY, true],
+      // An app's own, left running: setting up the login service starts the newer one too.
+      [PLXD_RUNS, release, RESTARTS.kept.left.replace("AGAIN", `${again} --channel stable`)],
+    ];
+    for (const [runs, release, says, allowOlder] of cases) {
+      const fake = runningComputer(plxd, runs, { runningAgents: 2, release });
+      const { code, out } = await printed(() => run({ ...options, channel: "stable", allowOlder }, fake.deps, plxd));
+      assert.equal(code, 0, out);
+      assert.ok(out.split("\n").includes(says), `${name}: ${out}`);
+      assert.equal(fake.asked.length, runs === PLXD_RUNS ? 1 : 0);
+      assert.ok(!fake.restarted());
+      fake.done();
+    }
+  }
+});
+
 test("connect stops at a plxd from before Parallax Connect that it can't restart yet", async () => {
   const { plxd, runs } = RESTARTS.update;
   const fake = runningComputer(plxd, runs, { runningAgents: 1, release: "2610.10118.11324" });
@@ -670,14 +704,39 @@ test("the command for later has the options this run had", async () => {
   }
 });
 
-test("connect stops at the question when input ends there, as Ctrl-C does", async () => {
+test("the command for later quotes a name that a shell would change, and no other", { skip: process.platform === "win32" }, async () => {
   const { plxd, runs } = RESTARTS.update;
-  const fake = runningComputer(plxd, runs, { runningAgents: 1 });
-  fake.deps.prompt = async () => Promise.reject(new Error("Input ended before an answer."));
-  const { code, out } = await printed(() => connect.connect({}, fake.deps));
-  assert.equal(code, 1, out);
-  assert.ok(!fake.restarted() && !fake.calls().some((call) => call.startsWith("relay/")), out);
-  fake.done();
+  /** @type {[string, string | undefined, string][]} */
+  const cases = [
+    ["box.local", "CORP\\sam", "--user 'CORP\\sam' box.local"],
+    ["box.local", "Ryan S", "--user 'Ryan S' box.local"],
+    ["CORP\\sam@box.local", undefined, "'CORP\\sam@box.local'"],
+    ["ryan_s-2@192.168.1.20", undefined, "ryan_s-2@192.168.1.20"],
+  ];
+  for (const [destination, user, typed] of cases) {
+    const fake = runningComputer(plxd, runs, { runningAgents: 1 });
+    const { out } = await printed(() => addTo(destination, { ...(user && { user }) }, fake.deps, plxd));
+    assert.ok(out.includes(`run npx plx-cli connect add ${typed} to finish the update.\n`), out);
+    fake.done();
+  }
+});
+
+test("when input ends at the question, as with Ctrl-C, connect and add stop and say how to finish", async () => {
+  for (const { name, run } of SETUPS) {
+    const { options, again } = AGAIN[/** @type {keyof typeof AGAIN} */ (name)];
+    for (const [what, { plxd, runs, no, left }] of Object.entries(RESTARTS)) {
+      const fake = runningComputer(plxd, runs, { runningAgents: 1 });
+      fake.deps.prompt = async () => Promise.reject(new Error("Input ended before an answer."));
+      const { code, out } = await printed(() => run(options, fake.deps, plxd));
+      assert.equal(code, 1, out);
+      const version = /Parallax (\S+),/.exec(no)?.[1];
+      const state = version ? `plxd ${version} is in place, but the one that runs wasn't restarted` : "plxd wasn't restarted";
+      const later = left.slice(left.indexOf("Once no agent")).replace("AGAIN", again);
+      assert.ok(out.endsWith(`\n\n✗ Stopped. ${state}. ${later}`), `${name}, ${what}: ${out}`);
+      assert.ok(!fake.restarted() && !fake.calls().some((call) => call.startsWith("relay/")), out);
+      fake.done();
+    }
+  }
 });
 
 test("keep sets up the login service without a download, and says whether it took", async () => {
@@ -810,14 +869,17 @@ test("connect keeps plxd's connection open while it waits longer than plxd's idl
 });
 
 test("the signal plx gives up with ends plxd attach", { timeout: 10_000 }, async () => {
-  const child = spawn(process.execPath, [FAKE], { stdio: "pipe", env: { ...process.env, FAKE_PLXD: '{"silent":"initialize"}' } });
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  const stop = new AbortController();
-  const runner = /** @type {import("../src/run.mjs").Runner} */ (/** @type {unknown} */ ({ attach: () => child }));
-  const opened = realDeps(true).plxd(runner, "linux", stop.signal);
-  stop.abort();
-  await assert.rejects(opened, /^Error: plxd didn't answer in time\.$/);
-  await exited;
+  for (const silent of ["initialize", "host/health"]) {
+    const child = spawn(process.execPath, [FAKE], { stdio: "pipe", env: { ...process.env, FAKE_PLXD: JSON.stringify({ silent }) } });
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    const stop = new AbortController();
+    const runner = /** @type {import("../src/run.mjs").Runner} */ (/** @type {unknown} */ ({ attach: () => child }));
+    const opened = realDeps(true).plxd(runner, "linux", stop.signal);
+    const health = silent === "initialize" ? opened : (await opened).call("host/health");
+    stop.abort();
+    await assert.rejects(health, /^Error: plxd didn't answer in time\.$/);
+    await exited;
+  }
 });
 
 test("attach says why plxd attach stopped", async () => {

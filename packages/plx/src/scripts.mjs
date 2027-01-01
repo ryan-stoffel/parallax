@@ -187,13 +187,18 @@ fi`;
  * {@link POSIX_SERVICE} where no plxd runs. It restarts one that does, which stops its agents, so there
  * it only prints {@link SERVICE_RUNS} or {@link PLXD_RUNS}, for plx to ask first. The service serves
  * only the default data folder, so with `PLXD_DATA_DIR` its state says nothing. Otherwise the pid in
- * `plxd.lock` tells, there or in the folder older versions used: `attach` would start a plxd.
+ * `plxd.lock` tells, there or in the folder older versions used: `attach` would start a plxd. Only a
+ * number counts as one, since as `sh`, bash 5.3's `kill -0` succeeds for anything else, nothing included.
  */
 const POSIX_SERVICE_IF_STOPPED = `status=$("$plxd" service status </dev/null 2>/dev/null || true)
 program=$(printf '%s\\n' "$status" | sed -n 's/^program: //p')
 runs=
 for data in "\${PLXD_DATA_DIR:-$HOME/.parallax}" "$HOME/Library/Application Support/parallax" "\${XDG_DATA_HOME:-$HOME/.local/share}/parallax"; do
-  if kill -0 "$(cat "$data/plxd.lock" 2>/dev/null)" 2>/dev/null; then runs=1; fi
+  pid=$(cat "$data/plxd.lock" 2>/dev/null || true)
+  case $pid in
+    "" | *[!0-9]*) ;;
+    *) if kill -0 "$pid" 2>/dev/null; then runs=1; fi ;;
+  esac
 done
 if [ -z "\${PLXD_DATA_DIR:-}" ] && [ "$program" -ef "$plxd" ] && printf '%s\\n' "$status" | grep -qx 'running: true'; then
   echo "${SERVICE_RUNS}"

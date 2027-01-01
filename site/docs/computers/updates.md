@@ -53,7 +53,7 @@ A computer that has the Parallax app also updates through that app. On macOS and
 > [!WARNING]
 > The command in that message, `plx setup`, also turns on the [Tailscale switch](/docs/computers/network#tailscale), which gives every untagged device of your Tailscale user full access to that computer. `plx connect` updates `plxd` without that.
 
-The notice has a button to try again. If nothing helps, run this on that computer. It puts the computer on your account, installs `plxd` from the newest nightly, and stops the agents running there:
+The notice has a button to try again. If nothing helps, run this on that computer. It puts the computer on your account and installs `plxd` from the newest nightly. If agents are working there, it [asks before it stops them](/docs/reference/plx#while-agents-are-working):
 
 ```sh
 npx plx-cli connect --channel nightly

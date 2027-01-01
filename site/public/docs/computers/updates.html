@@ -12,7 +12,7 @@
     <script async type="module" fetchpriority="low" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ed747a91f318439d86ec75999bbd5847", "spa": false}'></script>
     <link rel="stylesheet" href="/assets/css/text.e0c7151c.css">
     <link rel="stylesheet" href="/assets/css/docs.915357b4.css">
-    <script type="module" src="/assets/docs.MNIZ7MFX.js"></script>
+    <script type="module" src="/assets/docs.LOZFJR6E.js"></script>
   </head>
   <body class="docs">
     <a class="skip" href="#main">Skip to content</a>
@@ -129,7 +129,7 @@
 <h2 id="when-an-update-fails"><a class="self" href="#when-an-update-fails">When an update fails</a></h2>
 <table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Message</th><th role="columnheader" scope="col">What to do</th></tr></thead><tbody role="rowgroup"><tr role="row"><td role="cell"><code class="one">plxd</code> there is too old to update itself. Update Parallax on that computer</td><td role="cell">Open Parallax there and update it</td></tr><tr role="row"><td role="cell"><code class="one">plxd</code> there is too old to update itself. On that computer, run…</td><td role="cell">Run <code>npx plx-cli connect --channel nightly</code> there instead of the command it shows. See below</td></tr><tr role="row"><td role="cell"><code class="one">plxd</code> didn't come back within 3 minutes of restarting</td><td role="cell">Check the computer is on. Look at <a href="/docs/help/logs">its log</a></td></tr><tr role="row"><td role="cell"><code class="one">plxd</code> restarted, but it's still the old version</td><td role="cell">Something else starts an older <code>plxd</code> there. Run <code>plxd service status</code> and check the program it names</td></tr></tbody></table>
 <div class="callout warning" role="note"><p class="kind">Warning</p><p>The command in that message, <code>plx setup</code>, also turns on the <a href="/docs/computers/network#tailscale">Tailscale switch</a>, which gives every untagged device of your Tailscale user full access to that computer. <code>plx connect</code> updates <code>plxd</code> without that.</p></div>
-<p>The notice has a button to try again. If nothing helps, run this on that computer. It puts the computer on your account, installs <code>plxd</code> from the newest nightly, and stops the agents running there:</p>
+<p>The notice has a button to try again. If nothing helps, run this on that computer. It puts the computer on your account and installs <code>plxd</code> from the newest nightly. If agents are working there, it <a href="/docs/reference/plx#while-agents-are-working">asks before it stops them</a>:</p>
 <div class="code"><pre><code class="sh">npx plx-cli connect <span class="t-k">--channel</span> nightly</code></pre></div>
 <p>If your computers run the stable release, read <a href="/docs/reference/plx#which-channel-to-use">which channel to use</a> first.</p>
 <h2 id="threads-dont-load-after-an-install"><a class="self" href="#threads-dont-load-after-an-install">Threads don't load after an install</a></h2>

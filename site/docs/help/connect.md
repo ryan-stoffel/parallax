@@ -171,6 +171,7 @@ Each failure is on a line that starts with ✗.
 | … is online until it restarts or you sign out there, since … | The computer works for now, but `plxd` won't start by itself. [Set up its login service](/docs/computers/keep-running#set-it-up) on that computer, which says why it can't |
 | … is online until it restarts or you sign out there. Once no agent is working there, … | The computer works for now. Setting up the login service would stop its agents, so run the command it names once they're done |
 | … is ready. … Once no agent is working there, … | The computer works with the `plxd` it had. Run the command it names once its agents are done, to finish the update |
+| Stopped. … wasn't restarted. … | You pressed Ctrl-C at the question. The agents are still working, and `plx` stopped before it connected the computer. Run the command it names once they're done |
 | … agents are working on …, or plx can't tell whether agents are working on … | `plx` is about to restart `plxd`, which stops them. Press Enter to leave them working. See [While agents are working](/docs/reference/plx#while-agents-are-working) |
 | plx can't connect … yet, since plxd doesn't answer there. … | The `plxd` that's running gave no answer. Once its agents are done, run the command it names |
 | plx can't connect … yet, since plxd … runs there, which is too old for Parallax Connect. … | The new `plxd` is installed, but the old one is still running. Once its agents are done, run the command it names |

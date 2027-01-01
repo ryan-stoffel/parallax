@@ -172,6 +172,10 @@ const methods = {
   },
 };
 
+// No test needs one this long. One left open by a test that fails would keep that test's process, and
+// so node --test, from ever ending.
+setTimeout(() => process.exit(1), 30_000).unref();
+
 /** @type {NodeJS.Timeout | undefined} */
 let idle;
 const quiet = () => {

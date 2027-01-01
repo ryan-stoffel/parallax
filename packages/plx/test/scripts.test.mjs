@@ -133,6 +133,9 @@ const SHELLS = [
 // PowerShell runs a sh script named plxd.exe here, which Windows wouldn't.
 if (pwsh) SHELLS.push({ os: "windows", file: "plxd.exe", warning: `${NO_SERVICE}, so plxd runs until you sign out.`, shell: [pwsh, ...POWERSHELL_ARGS] });
 
+/** Makes any sh's `kill -0` succeed for what isn't a number, as bash 5.3's does when it runs as `sh`. */
+const KILL = `kill() { case $2 in *[0-9]*) command kill "$@" ;; esac; }\n`;
+
 /**
  * Runs `script` in a temporary home with a sh script as `~/.parallax-plxd/<file>`, whose service is
  * `service`'s state. With `locked`, a plxd runs in that folder of the home: its `plxd.lock` names this
@@ -164,7 +167,7 @@ function runScript(script, { file, shell: [command, ...args] }, { service = "ins
   const tools = { curl: `while [ "$1" != -o ]; do shift; done; cp "$HOME/served" "$2"`, loginctl: `echo "loginctl $1" >> "$HOME/log"`, npm: `echo "npm $1" >> "$HOME/log"` };
   for (const [name, body] of Object.entries(tools)) writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   const run = spawnSync(command, args, {
-    input: script,
+    input: file === "plxd" ? KILL + script : script,
     encoding: "utf8",
     env: {
       PATH: `${bin}:/usr/bin:/bin`,
@@ -214,7 +217,7 @@ test("a plxd that's there gets its login service, and one that runs isn't restar
       ["one in PLXD_DATA_DIR", { service: own, dataDir: "elsewhere", locked: "elsewhere" }, PLXD_RUNS],
     ];
     // A plxd that was killed leaves its lock file. No process has this pid.
-    if (os !== "windows") cases.push(["a stale lock", { locked: ".parallax", pid: 99999999 }]);
+    if (os !== "windows") cases.push(["a stale lock", { locked: ".parallax", pid: 99999999 }], ["a lock with no pid", { locked: ".parallax", pid: NaN }]);
     for (const [name, plxd, says] of cases) {
       const { run, log, files, old, lines } = runScript(serviceScript(os, false), shell, plxd);
       const what = `${os}, ${name}: ${run.stdout}${run.stderr}`;
