@@ -14,6 +14,7 @@ import {
   compareVersions,
   fetchReleases,
   hasPlxd,
+  isReleaseVersion,
   OS_NAMES,
   pickAsset,
   pickDefault,
@@ -23,7 +24,7 @@ import {
   withSha256,
 } from "./releases.mjs";
 import { localRunner, sshRunner } from "./run.mjs";
-import { installScript, NO_SERVICE, REMOTE_PORT, SERVICE_WAITS, serviceScript } from "./scripts.mjs";
+import { installScript, NO_SERVICE, PLXD_RUNS, psQuote, REMOTE_PORT, SERVICE_RUNS, serviceScript, shQuote } from "./scripts.mjs";
 
 /** @typedef {import("./plxd.mjs").Plxd} Plxd */
 /** @typedef {import("./releases.mjs").Channel} Channel */
@@ -33,8 +34,16 @@ import { installScript, NO_SERVICE, REMOTE_PORT, SERVICE_WAITS, serviceScript } 
 /** @typedef {import("./detect.mjs").Target} Target */
 
 /**
- * @typedef {"on" | "failed" | "waiting"} Service Whether plxd's login service starts it again after a
- *   restart: it does, it didn't install, or it's left for later, since agents are, or may be, working.
+ * @typedef {"on" | "failed" | "waiting" | "behind"} Service How setup leaves plxd's login service. It
+ *   runs plxd, or it didn't install. Or plxd still has to restart, which would stop its agents: for the
+ *   service to be set up, or for the service that runs plxd to start the release just installed.
+ */
+
+/**
+ * @callback MayRestart Decides whether plxd restarts now, which stops its agents (PLX-2069).
+ * @param {"waiting" | "behind"} service What's left without the restart.
+ * @param {string} [version] The release just installed.
+ * @returns {Promise<Service | undefined>} How plxd's login service stays, or undefined to restart plxd.
  */
 
 /**
@@ -51,13 +60,12 @@ import { installScript, NO_SERVICE, REMOTE_PORT, SERVICE_WAITS, serviceScript } 
  *   account vouch for a computer's key in the browser here (0116). Missing with no browser.
  * @property {(runner: Runner, os: Os) => Promise<Target>} details Finds the OS details of the
  *   computer `runner` reaches, and the plxd on it.
- * @property {(runner: Runner, target: Target, name: string, release: Release, channel: Channel) => Promise<Service>} install
+ * @property {(runner: Runner, target: Target, name: string, release: Release, channel: Channel, mayRestart: MayRestart) => Promise<Service>} install
  *   Installs `release`'s plxd with its login service on `target` through `runner`.
- * @property {(runner: Runner, target: Target, name: string, working: number | undefined) => Promise<Service>} keep
- *   The same for the plxd that's installed there already, which it doesn't replace, or restart while
- *   agents are `working`.
- * @property {(runner: Runner, os: Os) => Promise<Plxd>} plxd Opens `plxd attach` through
- *   `runner` on an `os` computer.
+ * @property {(runner: Runner, target: Target, name: string, mayRestart: MayRestart) => Promise<Service>} keep
+ *   The same for the plxd that's installed there already, which it doesn't replace.
+ * @property {(runner: Runner, os: Os, signal?: AbortSignal) => Promise<Plxd>} plxd Opens `plxd attach`
+ *   through `runner` on an `os` computer. `signal` ends it.
  * @property {(question: string, signal?: AbortSignal) => Promise<string>} prompt Asks the user for
  *   a line, until `signal` aborts the question.
  * @property {() => Promise<string[]>} routes This computer's routes, from its listener.
@@ -71,6 +79,7 @@ import { installScript, NO_SERVICE, REMOTE_PORT, SERVICE_WAITS, serviceScript } 
  * @property {Channel} [channel] The release's channel. Without it, the one the computer's plxd is
  *   on, or where there's none, {@link pickDefault} chooses.
  * @property {boolean} [allowOlder] Install the release even over a newer plxd.
+ * @property {boolean} [stopAgents] Restart plxd without asking, even while agents are working.
  * @property {string} [user] The SSH user for `add`.
  * @property {string} [port] The SSH port for `add`.
  * @property {string} [device] The `DPoP` key thumbprint of the device whose Allow is enough, from
@@ -85,6 +94,19 @@ import { installScript, NO_SERVICE, REMOTE_PORT, SERVICE_WAITS, serviceScript } 
 
 /** How long setup waits for plxd to reach the relay and listen. */
 const ONLINE_TIMEOUT_MS = 60_000;
+
+/** How long a plxd that setup hasn't restarted has to answer. */
+const ANSWER_TIMEOUT_MS = 10_000;
+
+/** What the command for later does, by what a restart would have. */
+const TO_FINISH = { behind: "to finish the update", waiting: "to set up plxd's login service" };
+
+/**
+ * `value` as one word of a printed command, for zsh, bash and PowerShell, which read single quotes alike.
+ * They differ on a `'` within, which ssh refuses in a name, so this OS's shell decides.
+ * @param {string} value
+ */
+const word = (value) => (/^[\w@:./-]+$/.test(value) ? value : process.platform === "win32" ? psQuote(value) : shQuote(value));
 
 /**
  * Runs `body` with a step failure's ✗ already printed as exit 1, and any other error printed.
@@ -153,8 +175,8 @@ export function connect(options, deps) {
 
 /**
  * What `connect` and `connect add` share once they know the computer: finds the release for it, signs
- * in, installs that plxd, or keeps the one there, with its login service, and links it. Setting up the
- * service restarts plxd, so for one it keeps, it asks first how many agents are working.
+ * in, installs that plxd, or keeps the one there, with its login service, and links it. Where plxd can't
+ * restart yet, it links the one that runs.
  * @param {Runner} runner
  * @param {Target} target
  * @param {Place} place
@@ -165,31 +187,119 @@ export function connect(options, deps) {
 async function setUp(runner, target, place, options, deps, command) {
   const release = await releaseFor(target, options, deps);
   const token = await signInStep(deps, "Signed in to Parallax Connect", command);
+  const later = `Once no agent is working there, run ${place.again}${options.channel ? ` --channel ${options.channel}` : ""}${options.allowOlder ? " --allow-older" : ""}`;
+  /** @type {MayRestart} */
+  const mayRestart = (service, version) => askToRestart(runner, target.os, place.name, later, options, deps, service, version);
   const service = release
-    ? await deps.install(runner, target, place.name, release, channelOf(release))
-    : await deps.keep(runner, target, place.name, await workingAgents(runner, target.os, deps));
-  await withPlxd(
-    deps,
-    async (plxd) => finish(plxd, deps, await link(plxd, token, place, service, deps), options.device),
-    runner,
-    target.os,
-  );
+    ? await deps.install(runner, target, place.name, release, channelOf(release), mayRestart)
+    : await deps.keep(runner, target, place.name, mayRestart);
+  const left = service === "waiting" || service === "behind";
+  const plxd = left ? await openRunning(runner, target.os, place.name, later, deps) : await deps.plxd(runner, target.os);
+  try {
+    const update = !release && service === "on" ? waitingUpdate(plxd, target) : undefined;
+    const linked = update
+      ? await link(plxd, token, place, "behind", `An update to plxd ${update} is waiting. Once no agent is working there, run ${place.again}`, deps)
+      : await link(plxd, token, place, service, later, deps);
+    await finish(plxd, deps, linked, options.device);
+  } finally {
+    plxd.close();
+  }
 }
 
 /**
- * How many agents are working on the plxd `runner` reaches, or undefined when it doesn't say.
+ * The version of the plxd that setup kept, when an older one still runs, as after a "no" to its update.
+ * A `--channel` that kept it would keep it again, so the command that finishes the update has none.
+ * @param {Plxd} running
+ * @param {Target} target
+ * @returns {string | undefined}
+ */
+function waitingUpdate({ version }, { plxd }) {
+  if (!version || !plxd?.version || !isReleaseVersion(version)) return undefined;
+  return compareVersions(version, plxd.version) < 0 ? plxd.version : undefined;
+}
+
+/**
+ * Opens the plxd that runs and gets its `host/health`, or rejects when that takes longer than
+ * {@link ANSWER_TIMEOUT_MS}.
  * @param {Runner} runner
  * @param {Os} os
  * @param {Deps} deps
- * @returns {Promise<number | undefined>}
+ * @returns {Promise<{ plxd: Plxd, health: any }>}
  */
-async function workingAgents(runner, os, deps) {
+async function reach(runner, os, deps) {
+  const stop = new AbortController();
+  let waiting = true;
+  void deps.sleep(ANSWER_TIMEOUT_MS).then(() => waiting && stop.abort());
   try {
-    const { runningAgents } = await withPlxd(deps, (plxd) => plxd.call("host/health"), runner, os);
-    return Number.isInteger(runningAgents) ? runningAgents : undefined;
-  } catch {
-    return undefined;
+    const plxd = await deps.plxd(runner, os, stop.signal);
+    return { plxd, health: await plxd.call("host/health") };
+  } catch (error) {
+    stop.abort();
+    throw error;
+  } finally {
+    waiting = false;
   }
+}
+
+/**
+ * {@link MayRestart} for the plxd `runner` reaches. It can restart with no agent working, with
+ * `--stop-agents`, or once the user says yes. A plxd that doesn't say how many are working may have
+ * some. One that's `version` already, under its login service, has nothing to restart for, so it stays
+ * while agents are working.
+ * @param {Runner} runner
+ * @param {Os} os
+ * @param {string} name
+ * @param {string} later
+ * @param {Options} options
+ * @param {Deps} deps
+ * @param {"waiting" | "behind"} service
+ * @param {string} [version]
+ * @returns {Promise<Service | undefined>}
+ */
+async function askToRestart(runner, os, name, later, options, deps, service, version) {
+  if (options.stopAgents) return undefined;
+  const running = await reach(runner, os, deps).catch(() => undefined);
+  running?.plxd.close();
+  const working = running?.health?.runningAgents;
+  if (working === 0) return undefined;
+  if (service === "behind" && running?.plxd.version === version) return "on";
+  const [agents, them] = !Number.isInteger(working)
+    ? ["plx can't tell whether agents are working", "any that are"]
+    : working === 1
+      ? ["1 agent is working", "it"]
+      : [`${working} agents are working`, "them"];
+  const why = service === "behind" ? "Finishing the update restarts plxd" : "Setting up plxd's login service restarts plxd";
+  console.log(`! ${agents} on ${name}. ${why}, which stops ${them}.`);
+  if (!deps.terminal) {
+    console.log("  Left plxd running. To restart it anyway, run again with --stop-agents.");
+    return service;
+  }
+  // Ctrl-C ends the input, and leaves the cursor behind the question.
+  const answer = await deps.prompt("Restart plxd now? [y/N] ").catch(() => {
+    console.log("");
+    const state = version ? `plxd ${version} is in place, but the one that runs wasn't restarted` : "plxd wasn't restarted";
+    throw new Error(`Stopped. ${state}. ${later} ${TO_FINISH[service]}.`);
+  });
+  return /^y/i.test(answer.trim()) ? undefined : service;
+}
+
+/**
+ * Opens the plxd that setup didn't restart, or throws with what to run `later` when it can't be linked:
+ * it doesn't answer, or it's from before Parallax Connect.
+ * @param {Runner} runner
+ * @param {Os} os
+ * @param {string} name
+ * @param {string} later
+ * @param {Deps} deps
+ * @returns {Promise<Plxd>}
+ */
+async function openRunning(runner, os, name, later, deps) {
+  const plxd = (await reach(runner, os, deps).catch(() => undefined))?.plxd;
+  if (!plxd) throw new Error(`plx can't connect ${name} yet, since plxd doesn't answer there. ${later} --stop-agents.`);
+  const { version } = plxd;
+  if (!version || !isReleaseVersion(version) || supportsRelay(`v${version}`)) return plxd;
+  plxd.close();
+  throw new Error(`plx can't connect ${name} yet, since plxd ${version} runs there, which is too old for Parallax Connect. ${later}.`);
 }
 
 /**
@@ -207,7 +317,7 @@ export function add(destination, options, deps) {
   return exitCode(async () => {
     const instead = `npx plx-cli connect${options.channel ? ` --channel ${options.channel}` : ""}`;
     const details = await sshTarget(runner, destination, target, instead);
-    const ssh = `${options.user ? `--user ${options.user} ` : ""}${options.port ? `--port ${options.port} ` : ""}${destination}`;
+    const ssh = `${options.user ? `--user ${word(options.user)} ` : ""}${options.port ? `--port ${options.port} ` : ""}${word(destination)}`;
     await setUp(runner, details, { name: destination, again: `npx plx-cli connect add ${ssh}` }, options, deps, "add");
   }).finally(() => runner.close());
 }
@@ -299,44 +409,66 @@ async function newestWithPlxd(newest, target, list, all) {
 }
 
 /**
- * Installs `release`'s plxd alone, with its login service, through `runner` (0072).
+ * Installs `release`'s plxd alone, with its login service, through `runner` (0072). A plxd that runs
+ * goes on until `mayRestart` lets the service restart it.
  * @param {Runner} runner
  * @param {Target} target
  * @param {string} name
  * @param {Release} release
  * @param {Channel} channel
+ * @param {MayRestart} mayRestart
  * @returns {Promise<Service>}
  */
-export function install(runner, target, name, release, channel) {
+export function install(runner, target, name, release, channel, mayRestart) {
   return step(`Installing Parallax on ${name}`, async () => {
     const installer = await withSha256(pickAsset(release, target.os, target.arch, true));
-    const { code, service } = await runScript(runner, target, installScript(target.os, installer, channel, true, false));
-    if (code !== 0) throw new Error(`The install failed on ${name} (exit ${code}).`);
-    return [`Installed Parallax ${installer.version}`, service];
+    const { version } = installer;
+    const script = installScript(target.os, installer, channel, true, false);
+    const service = await startService(runner, target, script, `The install failed on ${name}`, (left) => mayRestart(left, version));
+    const left = service === "waiting" || service === "behind";
+    return [left ? `Downloaded Parallax ${version}, and left plxd running` : `Installed Parallax ${version}`, service];
   });
 }
 
 /**
  * Installs the login service of the plxd already in `~/.parallax-plxd` through `runner`, without
- * replacing that plxd (0072). Leaves the service for later when agents are `working`, or may be.
+ * replacing that plxd (0072). A plxd that runs without the service goes on until `mayRestart` lets the
+ * service restart it.
  * @param {Runner} runner
  * @param {Target} target
  * @param {string} name
- * @param {number | undefined} working
+ * @param {MayRestart} mayRestart
  * @returns {Promise<Service>}
  */
-export function keep(runner, target, name, working) {
+export function keep(runner, target, name, mayRestart) {
   return step(`Setting up plxd's login service on ${name}`, async () => {
-    const { code, service } = await runScript(runner, target, serviceScript(target.os, working !== 0));
-    if (code !== 0) throw new Error(`plxd didn't start on ${name} (exit ${code}).`);
-    const agents = working === undefined ? "plx can't tell whether agents are working" : `${working} ${working === 1 ? "agent is" : "agents are"} working`;
-    const done = {
-      on: "plxd starts at login",
-      failed: "Started plxd",
-      waiting: `Left plxd's login service for later, since setting it up restarts plxd and ${agents}`,
-    };
-    return [done[service], service];
+    const script = serviceScript(target.os, false);
+    // One that the service runs already needs nothing.
+    const service = await startService(runner, target, script, `plxd didn't start on ${name}`, async (left) => (left === "behind" ? "on" : mayRestart(left)));
+    if (service === "waiting") return ["Left plxd's login service for later", service];
+    return [service === "failed" ? "Started plxd" : "plxd starts at login", service];
   });
+}
+
+/**
+ * Runs `script`, which sets up plxd's login service unless a plxd runs. Then `stays` says how that one
+ * stays, or the service restarts it. Throws `failure` with the exit code when a script fails.
+ * @param {Runner} runner
+ * @param {Target} target
+ * @param {string} script
+ * @param {string} failure
+ * @param {(left: "waiting" | "behind") => Promise<Service | undefined>} stays
+ * @returns {Promise<Service>}
+ */
+async function startService(runner, target, script, failure, stays) {
+  const run = async (/** @type {string} */ script) => {
+    const { code, service } = await runScript(runner, target, script);
+    if (code !== 0) throw new Error(`${failure} (exit ${code}).`);
+    return service;
+  };
+  const service = await run(script);
+  if (service !== "waiting" && service !== "behind") return service;
+  return (await stays(service)) ?? run(serviceScript(target.os, true));
 }
 
 /**
@@ -351,23 +483,24 @@ async function runScript(runner, target, script) {
   const lines = stdout.split(/\r?\n/);
   for (const line of lines) if (line && (code !== 0 || line.startsWith("warning:"))) console.log(`  ${line}`);
   const said = (/** @type {string} */ start) => lines.some((line) => line.startsWith(start));
-  return { code, service: said(NO_SERVICE) ? "failed" : said(SERVICE_WAITS) ? "waiting" : "on" };
+  return { code, service: said(NO_SERVICE) ? "failed" : said(PLXD_RUNS) ? "waiting" : said(SERVICE_RUNS) ? "behind" : "on" };
 }
 
 /**
  * Registers the host with the relay under the token's account, turns on `relay` and `remote`,
  * and waits until plxd is connected to the relay and listening. Prints its name as the relay
- * lists it, and that it's ready, or unless `service` is on, that a restart ends it. Resolves to the names
+ * lists it, and that it's ready, or that a restart ends it, and what to run `later`. Resolves to the names
  * of the account's other computers, and the devices that had joined before any could reach it. A plxd
  * that can't open its database can't keep the settings, so that stops it first.
  * @param {Plxd} plxd
  * @param {string} token
  * @param {Place} place
  * @param {Service} service
+ * @param {string} later
  * @param {Deps} deps
  * @returns {Promise<Linked>}
  */
-async function link(plxd, token, { name, again }, service, deps) {
+async function link(plxd, token, { name, again }, service, later, deps) {
   const joined = await step("Adding this computer to your account", async () => {
     if ((await plxd.call("host/health")).store === "unavailable")
       throw new Error(
@@ -395,10 +528,12 @@ async function link(plxd, token, { name, again }, service, deps) {
     const self = hosts.find((host) => host.thisComputer);
     const others = hosts.filter((host) => !host.thisComputer && host.name).map((host) => host.name);
     const shown = self?.name ?? "This computer";
+    const ready = `${shown} is ready. It shows up in Parallax on your other devices.`;
     const done = {
-      on: `${shown} is ready. It shows up in Parallax on your other devices.`,
+      on: ready,
+      behind: `${ready} ${later} ${TO_FINISH.behind}.`,
       failed: `${shown} is online until it restarts or you sign out there, since plxd's login service didn't install. After that, ${again} brings it back.`,
-      waiting: `${shown} is online until it restarts or you sign out there. Once no agent is working there, run ${again} to set up plxd's login service.`,
+      waiting: `${shown} is online until it restarts or you sign out there. ${later} ${TO_FINISH.waiting}.`,
     };
     return [done[service], { others, joined }];
   });

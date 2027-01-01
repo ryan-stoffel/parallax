@@ -8,7 +8,20 @@ import path from "node:path";
 import test from "node:test";
 
 import { sshArgs } from "../src/run.mjs";
-import { installScript, linuxScript, macScript, NO_SERVICE, POWERSHELL_ARGS, psQuote, SERVICE_WAITS, serviceScript, shQuote, windowsScript } from "../src/scripts.mjs";
+import {
+  installScript,
+  linuxScript,
+  macScript,
+  NO_SERVICE,
+  PLXD_RUNS,
+  POWERSHELL_ARGS,
+  psQuote,
+  SERVICE_RUNS,
+  serviceScript,
+  shQuote,
+  WINDOWS_RUNS,
+  windowsScript,
+} from "../src/scripts.mjs";
 
 const SHA256 = "5f".repeat(32);
 const installer = (/** @type {string} */ name, sha256 = SHA256) => ({
@@ -110,73 +123,184 @@ test("a checked plxd goes in ~/.parallax-plxd, and the service is installed from
   assert.doesNotMatch(noPlxd.log, /npm install/);
 });
 
+/** The shells {@link runScript} runs each OS's scripts in, and how each warns that the service didn't install. */
+const pwsh = hasPwsh && hasSh ? spawnSync("sh", ["-c", "command -v pwsh"], { encoding: "utf8" }).stdout.trim() : "";
+/** @type {{ os: import("../src/releases.mjs").Os, file: string, warning: string, shell: [string, ...string[]] }[]} */
+const SHELLS = [
+  { os: "macos", file: "plxd", warning: `${NO_SERVICE}, so plxd won't start at login. Starting it now.`, shell: ["/bin/sh", "-s"] },
+  { os: "linux", file: "plxd", warning: `${NO_SERVICE}, so plxd won't start at login. Starting it now.`, shell: ["/bin/sh", "-s"] },
+];
+// PowerShell runs a sh script named plxd.exe here, which Windows wouldn't.
+if (pwsh) SHELLS.push({ os: "windows", file: "plxd.exe", warning: `${NO_SERVICE}, so plxd runs until you sign out.`, shell: [pwsh, ...POWERSHELL_ARGS] });
+
+/** Makes any sh's `kill -0` succeed for what isn't a number, as bash 5.3's does when it runs as `sh`. */
+const KILL = `kill() { case $2 in *[0-9]*) command kill "$@" ;; esac; }\n`;
+
 /**
- * Runs a {@link serviceScript} in a temporary home with an executable `~/.parallax-plxd/<file>`, whose
- * service is `service`'s state. Returns the run, the service commands it logged, and whether that file
- * was left as it was. `$HOME` in `service` is that home. Its `attach` reads its input to the end, as
- * plxd's does.
+ * Runs `script` in a temporary home with a sh script as `~/.parallax-plxd/<file>`, whose service is
+ * `service`'s state. With `locked`, a plxd runs in that folder of the home: its `plxd.lock` names this
+ * process, and can't be read on Windows. With `aside`, earlier installs moved two others aside, and with
+ * `dataDir`, `PLXD_DATA_DIR` names that folder of the home. Returns the run, the commands that plxd and
+ * loginctl logged, and the files in `~/.parallax-plxd`. `$HOME` in `service` is that home. Its `attach`
+ * reads its input to the end, as plxd's does.
  * @param {string} script
- * @param {{ file: string, service?: string, installs?: boolean, env?: Record<string, string> }} plxd
- * @param {[string, ...string[]]} shell
+ * @param {typeof SHELLS[number]} shell
+ * @param {{ service?: string, installs?: boolean, locked?: string, pid?: number, aside?: boolean, dataDir?: string }} [plxd]
  */
-function runService(script, { file, service = "installed: false", installs = true, env = {} }, [command, ...args] = ["/bin/sh", "-s"]) {
+function runScript(script, { file, shell: [command, ...args] }, { service = "installed: false", installs = true, locked, pid = process.pid, aside = false, dataDir } = {}) {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "plx-service-")));
   const bin = path.join(home, "bin");
   const dir = path.join(home, ".parallax-plxd");
   for (const each of [bin, dir]) mkdirSync(each);
-  const body = `#!/bin/sh
+  if (locked) {
+    mkdirSync(path.join(home, locked), { recursive: true });
+    writeFileSync(path.join(home, locked, "plxd.lock"), `${pid}\n`, { mode: file === "plxd" ? 0o600 : 0o000 });
+  }
+  if (aside) {
+    writeFileSync(path.join(dir, `${file}.old`), "in use");
+    writeFileSync(path.join(dir, `${file}.old.7`), "older");
+  }
+  const old = plxdScript(service, installs, "old");
+  writeFileSync(path.join(dir, file), old, { mode: 0o755 });
+  // What `curl`, or Invoke-WebRequest's stand-in, downloads.
+  writeFileSync(path.join(home, "served"), plxdScript(service, installs, "new"), { mode: 0o755 });
+  const tools = { curl: `while [ "$1" != -o ]; do shift; done; cp "$HOME/served" "$2"`, loginctl: `echo "loginctl $1" >> "$HOME/log"`, npm: `echo "npm $1" >> "$HOME/log"` };
+  for (const [name, body] of Object.entries(tools)) writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const run = spawnSync(command, args, {
+    input: file === "plxd" ? KILL + script : script,
+    encoding: "utf8",
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: home,
+      USERPROFILE: home,
+      LOCALAPPDATA: path.join(home, "Local"),
+      TMPDIR: tmpdir(),
+      POWERSHELL_TELEMETRY_OPTOUT: "1",
+      ...(dataDir && { PLXD_DATA_DIR: path.join(home, dataDir) }),
+    },
+  });
+  const logged = path.join(home, "log");
+  const log = existsSync(logged) ? readFileSync(logged, "utf8").trim().split("\n").filter((line) => line !== "service status") : [];
+  const files = Object.fromEntries(readdirSync(dir).map((name) => [name, readFileSync(path.join(dir, name), "utf8")]));
+  rmSync(home, { recursive: true, force: true });
+  return { run, log, files, old, lines: run.stdout.split(/\r?\n/) };
+}
+
+/** A sh script that stands in for plxd. @param {string} service @param {boolean} installs @param {string} which */
+const plxdScript = (service, installs, which) => `#!/bin/sh
+# ${which}
 echo "$*" >> "$HOME/log"
 case "$*" in "service status") printf '%s\\n' "${service}" ;; "service install --replace") ${installs ? "" : "echo refused >&2; exit 1"} ;; attach) cat >/dev/null ;; esac
 `;
-  writeFileSync(path.join(dir, file), body, { mode: 0o755 });
-  writeFileSync(path.join(bin, "loginctl"), `#!/bin/sh\necho "loginctl $1" >> "$HOME/log"\n`, { mode: 0o755 });
-  const run = spawnSync(command, args, { input: script, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, USERPROFILE: home, TMPDIR: tmpdir(), ...env } });
-  const log = readFileSync(path.join(home, "log"), "utf8").trim().split("\n").filter((line) => line !== "service status");
-  const same = readFileSync(path.join(dir, file), "utf8") === body && readdirSync(dir).length === 1;
-  rmSync(home, { recursive: true, force: true });
-  return { run, log, same };
-}
 
-test("a kept plxd gets its login service from where it is, and one that runs it already isn't restarted", { skip: !hasSh }, (t) => {
-  const pwsh = spawnSync("sh", ["-c", "command -v pwsh"], { encoding: "utf8" }).stdout.trim();
-  /** @type {[string, string, string, [string, ...string[]]][]} */
-  const shells = [
-    ["macos", "plxd", "warning: plxd's login service didn't install, so plxd won't start at login. Starting it now.", ["/bin/sh", "-s"]],
-    ["linux", "plxd", "warning: plxd's login service didn't install, so plxd won't start at login. Starting it now.", ["/bin/sh", "-s"]],
-  ];
-  // PowerShell runs a sh script named plxd.exe here, which Windows wouldn't.
-  if (hasPwsh) shells.push(["windows", "plxd.exe", "warning: plxd's login service didn't install, so plxd runs until you sign out.", [pwsh, ...POWERSHELL_ARGS]]);
-  for (const [os, file, warning, shell] of shells) {
-    const script = (/** @type {boolean} */ busy) => serviceScript(/** @type {import("../src/releases.mjs").Os} */ (os), busy);
+/** `plxd service status` of a service that runs `program`. @param {string} program */
+const runs = (program) => `label: plxd\nprogram: ${program}\ninstalled: true\nloaded: true\nrunning: true`;
+
+test("a plxd that's there gets its login service, and one that runs isn't restarted unless the script is told to", { skip: !hasSh }, (t) => {
+  for (const shell of SHELLS) {
+    const { os, file, warning } = shell;
     const lingers = os === "linux" ? ["loginctl enable-linger"] : [];
-    const runs = (/** @type {string} */ program) => `label: plxd\nprogram: ${program}\ninstalled: true\nloaded: true\nrunning: true`;
-    const own = `$HOME/.parallax-plxd/${file}`;
-    /** @type {[string, Parameters<typeof runService>[1], string[]][]} */
+    const own = runs(`$HOME/.parallax-plxd/${file}`);
+    const legacy = os === "windows" ? "Local/parallax" : os === "linux" ? ".local/share/parallax" : "Library/Application Support/parallax";
+    /** @type {[string, NonNullable<Parameters<typeof runScript>[2]>, string?][]} */
     const cases = [
-      ["none", { file }, ["service install --replace"]],
-      ["its own", { file, service: runs(own) }, []],
-      ["its own, stopped", { file, service: runs(own).replace("running: true", "running: false") }, ["service install --replace"]],
-      ["another plxd's", { file, service: runs("/bin/sh") }, ["service install --replace"]],
-      ["another data folder's", { file, service: runs(own), env: { PLXD_DATA_DIR: "/elsewhere" } }, ["service install --replace"]],
-      ["one that can't be installed", { file, installs: false }, ["service install --replace", "attach"]],
+      ["none runs", {}],
+      ["its own service, stopped", { service: own.replace("running: true", "running: false") }],
+      ["another plxd's service", { service: runs("/bin/sh") }],
+      ["another data folder's service", { service: own, dataDir: "elsewhere" }],
+      ["a service that can't be installed", { installs: false }],
+      ["its own service", { service: own }, SERVICE_RUNS],
+      ["its own service, and the lock", { service: own, locked: ".parallax" }, SERVICE_RUNS],
+      ["an app's", { locked: ".parallax" }, PLXD_RUNS],
+      ["an app's, with a service for another", { service: runs("/bin/sh"), locked: ".parallax" }, PLXD_RUNS],
+      ["one in the folder older versions used", { locked: legacy }, PLXD_RUNS],
+      ["one in PLXD_DATA_DIR", { service: own, dataDir: "elsewhere", locked: "elsewhere" }, PLXD_RUNS],
     ];
-    for (const [name, plxd, expected] of cases) {
-      const { run, log, same } = runService(script(false), plxd, shell);
+    // A plxd that was killed leaves its lock file. No process has this pid.
+    if (os !== "windows") cases.push(["a stale lock", { locked: ".parallax", pid: 99999999 }], ["a lock with no pid", { locked: ".parallax", pid: NaN }]);
+    for (const [name, plxd, says] of cases) {
+      const { run, log, files, old, lines } = runScript(serviceScript(os, false), shell, plxd);
       const what = `${os}, ${name}: ${run.stdout}${run.stderr}`;
       assert.equal(run.status, 0, what);
-      assert.deepEqual(log, [...lingers, ...expected], what);
-      assert.ok(same, what);
-      const warned = run.stdout.split(/\r?\n/).filter((line) => line.startsWith(NO_SERVICE));
-      assert.deepEqual(warned, plxd.installs === false ? [warning] : [], what);
-      // While agents work, nothing that restarts plxd runs, and it says so unless the service runs plxd.
-      const busy = runService(script(true), plxd, shell);
-      assert.equal(busy.run.status, 0, what);
-      assert.deepEqual(busy.log, lingers, `busy, ${what}`);
-      assert.ok(busy.same, what);
-      assert.equal(busy.run.stdout.includes(SERVICE_WAITS), expected.length > 0, `busy, ${what}`);
+      const installs = ["service install --replace", ...(plxd.installs === false ? ["attach"] : [])];
+      assert.deepEqual(log, [...lingers, ...(says ? [] : installs)], what);
+      assert.deepEqual(lines.filter((line) => [SERVICE_RUNS, PLXD_RUNS].includes(line)), says ? [says] : [], what);
+      assert.deepEqual(files, { [file]: old }, what);
+      assert.deepEqual(lines.filter((line) => line.startsWith(NO_SERVICE)), plxd.installs === false ? [warning] : [], what);
+      if (!says) continue;
+      const restart = runScript(serviceScript(os, true), shell, plxd);
+      assert.equal(restart.run.status, 0, what);
+      assert.deepEqual(restart.log, installs, `restart, ${what}`);
+      assert.deepEqual(restart.files, { [file]: old }, what);
     }
   }
-  if (!hasPwsh) t.skip("no pwsh for the Windows script");
+  if (!pwsh) t.skip("no pwsh for the Windows script");
+});
+
+test("plx connect's install puts the new plxd in place, and doesn't restart one that runs", { skip: !hasSh }, (t) => {
+  for (const shell of SHELLS) {
+    const { os, file } = shell;
+    // On Windows, Invoke-WebRequest downloads, an exe that runs can't be deleted, and there's no npm.cmd here.
+    const stands = `function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) { Copy-Item -LiteralPath "$env:HOME/served" -Destination $OutFile }
+function Remove-Item {
+  [CmdletBinding()] param([Parameter(ValueFromPipeline)]$Item, [switch]$Force, [string]$LiteralPath)
+  process {
+    $file = if ($Item) { $Item.FullName } else { $LiteralPath }
+    if ((Get-Content -Raw -LiteralPath $file) -eq 'in use') { Write-Error 'Access to the path is denied.' } else { [IO.File]::Delete($file) }
+  }
+}
+`;
+    const always = [...(os === "linux" ? ["loginctl enable-linger"] : []), ...(os === "windows" ? [] : ["npm install"])];
+    /** @type {[string, NonNullable<Parameters<typeof runScript>[2]>, string?][]} */
+    const cases = [
+      ["none runs", {}],
+      ["its login service runs", { service: runs(`$HOME/.parallax-plxd/${file}`), locked: ".parallax" }, SERVICE_RUNS],
+      ["an app's runs", { locked: ".parallax" }, PLXD_RUNS],
+    ];
+    if (os === "windows") cases.push(["the one moved aside before still runs", { locked: ".parallax", aside: true }, PLXD_RUNS]);
+    for (const [name, plxd, says] of cases) {
+      const placed = plxdScript(plxd.service ?? "installed: false", true, "new");
+      const script = installScript(os, installer(`parallax-${file}`, createHash("sha256").update(placed).digest("hex")), "nightly", true, false);
+      const { run, log, files, old, lines } = runScript(os === "windows" ? stands + script : script, shell, plxd);
+      const what = `${os}, ${name}: ${run.stdout}${run.stderr}`;
+      assert.equal(run.status, 0, what);
+      assert.deepEqual([...log].sort(), [...always, ...(says ? [] : ["service install --replace"])].sort(), what);
+      assert.deepEqual(lines.filter((line) => [SERVICE_RUNS, PLXD_RUNS].includes(line)), says ? [says] : [], what);
+      const { [file]: there, "plxd.version": version, ...moved } = files;
+      assert.deepEqual([there, version], [placed, "2610.10522.11930-nightly\n"], what);
+      if (os !== "windows") assert.deepEqual(moved, {}, what);
+      else if (!plxd.aside) assert.deepEqual(moved, { "plxd.exe.old": old }, what);
+      else {
+        const { "plxd.exe.old": stuck, ...rest } = moved;
+        assert.equal(stuck, "in use", what);
+        assert.match(Object.keys(rest).join(), /^plxd\.exe\.old\.\d{2,}$/, what);
+        assert.deepEqual(Object.values(rest), [old], what);
+      }
+    }
+  }
+  if (!pwsh) t.skip("no pwsh for the Windows script");
+});
+
+test("Windows tells a plxd that runs from one that stopped by its hold on plxd.lock", { skip: process.platform !== "win32", timeout: 60_000 }, () => {
+  const home = mkdtempSync(path.join(tmpdir(), "plx-lock-"));
+  const lock = path.join(home, "plxd.lock");
+  writeFileSync(lock, "42\n");
+  // plxd locks the whole file, and lets others open it.
+  const input = `${WINDOWS_RUNS}
+"stopped $runs"
+$held = [IO.File]::Open(${psQuote(lock)}, 'Open', 'ReadWrite', 'ReadWrite, Delete')
+$held.Lock(0, [long]::MaxValue)
+${WINDOWS_RUNS}
+"held $runs"
+$held.Dispose()
+Remove-Item -LiteralPath ${psQuote(lock)}
+${WINDOWS_RUNS}
+"none $runs"
+`;
+  const { status, stdout, stderr } = spawnSync("powershell.exe", POWERSHELL_ARGS, { input, encoding: "utf8", env: { ...process.env, PLXD_DATA_DIR: home } });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(stdout.trim().split(/\r?\n/), ["stopped False", "held True", "none False"]);
+  rmSync(home, { recursive: true, force: true, maxRetries: 10 });
 });
 
 test("macOS and Linux turn Connect on, install the service and plx-cli, and Linux lingers", () => {
@@ -206,7 +330,6 @@ test("plx connect's scripts leave Tailscale Connect off, and Windows opens the r
   ];
   for (const script of relayed) {
     assert.doesNotMatch(script, /connect on/);
-    assert.match(script, /^if ! out=\$\("\$plxd" service install --replace <\/dev\/null 2>&1\); then$/m);
   }
   const windowsRelayed = installScript("windows", installer("parallax-plxd-1-win-x64.exe"), "nightly", true, false);
   assert.doesNotMatch(windowsRelayed, /connect on/);

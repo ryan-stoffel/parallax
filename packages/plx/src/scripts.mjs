@@ -20,8 +20,11 @@ export const REMOTE_PORT = 7341;
 /** How a script's line starts when plxd runs now, but nothing starts it again after a restart. */
 export const NO_SERVICE = "warning: plxd's login service didn't install";
 
-/** How {@link serviceScript}'s line starts when it leaves the service for later. */
-export const SERVICE_WAITS = "plxd's login service isn't set up yet";
+/** `plx connect`'s scripts print it when they leave a plxd running that its login service runs. */
+export const SERVICE_RUNS = "plxd's login service runs it already";
+
+/** They print it when they leave a plxd running that something else runs, as an app does. */
+export const PLXD_RUNS = "plxd runs without its login service";
 
 /** `value` as one word for a POSIX shell. @param {string} value */
 export const shQuote = (value) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -181,11 +184,37 @@ if ! out=$("$plxd" service install --replace </dev/null 2>&1); then
 fi`;
 
 /**
- * What every POSIX install script ends with, once `$plxd` is in place: with `tailnet`, Tailscale
- * Connect on, then plxd's login service, then plx-cli from npm when npm is there.
+ * {@link POSIX_SERVICE} where no plxd runs. It restarts one that does, which stops its agents, so there
+ * it only prints {@link SERVICE_RUNS} or {@link PLXD_RUNS}, for plx to ask first. The service serves
+ * only the default data folder, so with `PLXD_DATA_DIR` its state says nothing. Otherwise the pid in
+ * `plxd.lock` tells, there or in the folder older versions used: `attach` would start a plxd. Only a
+ * number counts as one, since as `sh`, bash 5.3's `kill -0` succeeds for anything else, nothing included.
+ */
+const POSIX_SERVICE_IF_STOPPED = `status=$("$plxd" service status </dev/null 2>/dev/null || true)
+program=$(printf '%s\\n' "$status" | sed -n 's/^program: //p')
+runs=
+for data in "\${PLXD_DATA_DIR:-$HOME/.parallax}" "$HOME/Library/Application Support/parallax" "\${XDG_DATA_HOME:-$HOME/.local/share}/parallax"; do
+  pid=$(cat "$data/plxd.lock" 2>/dev/null || true)
+  case $pid in
+    "" | *[!0-9]*) ;;
+    *) if kill -0 "$pid" 2>/dev/null; then runs=1; fi ;;
+  esac
+done
+if [ -z "\${PLXD_DATA_DIR:-}" ] && [ "$program" -ef "$plxd" ] && printf '%s\\n' "$status" | grep -qx 'running: true'; then
+  echo "${SERVICE_RUNS}"
+elif [ -n "$runs" ]; then
+  echo "${PLXD_RUNS}"
+else
+${POSIX_SERVICE}
+fi`;
+
+/**
+ * What every POSIX install script ends with, once `$plxd` is in place: plxd's login service, then
+ * plx-cli from npm when npm is there. With `tailnet`, Tailscale Connect goes on first, and the service
+ * restarts a plxd that runs.
  * @param {boolean} tailnet
  */
-const posixTail = (tailnet) => `${tailnet ? `echo "Turning on Parallax Connect"\n"$plxd" connect on\n` : ""}${POSIX_SERVICE}
+const posixTail = (tailnet) => `${tailnet ? `echo "Turning on Parallax Connect"\n"$plxd" connect on\n${POSIX_SERVICE}` : POSIX_SERVICE_IF_STOPPED}
 npm=$(command -v npm 2>/dev/null || true)
 if [ -z "$npm" ]; then
   case \${SHELL:-} in
@@ -206,10 +235,11 @@ fi
  * Windows: runs the NSIS installer silently (a per-user install under %LOCALAPPDATA%\Programs) and
  * copies plxd.exe from the folder holding `<app name>.exe`, or with `headless`, downloads plxd.exe
  * alone, to %USERPROFILE%\.parallax-plxd. A running plxd.exe can't be overwritten, but it can be
- * renamed, so the old one moves aside to plxd.exe.old. Then it allows that plxd through Windows
- * Firewall on TCP 7340, warning when that needs an administrator, or without `tailnet` on the remote
+ * renamed, so the old one moves aside to plxd.exe.old, or while a plxd still runs from there, to a name
+ * of its own. Then it allows that plxd through Windows Firewall on TCP 7340, warning when that needs an administrator, or without `tailnet` on the remote
  * listener's 7341, saying so only in the output plx shows on failure, since the relay needs no rule.
- * Then it installs plxd's logon task ({@link windowsService}).
+ * Then it installs plxd's logon task ({@link windowsService}), without `tailnet` only where no plxd runs
+ * ({@link windowsServiceIfStopped}).
  * @param {Installer} installer
  * @param {Channel} channel
  * @param {boolean} [headless]
@@ -254,8 +284,10 @@ function Save-Checked($file) {
 }
 ${get}
 if (Test-Path -LiteralPath $plxd) {
-  Remove-Item -Force -LiteralPath "$plxd.old" -ErrorAction SilentlyContinue
-  Move-Item -Force -LiteralPath $plxd -Destination "$plxd.old"
+  Get-ChildItem -LiteralPath $dir -Filter 'plxd.exe.old*' | Remove-Item -Force -ErrorAction SilentlyContinue
+  $old = "$plxd.old"
+  if (Test-Path -LiteralPath $old) { $old = "$old.$PID" }
+  Move-Item -Force -LiteralPath $plxd -Destination $old
 }
 Move-Item -LiteralPath "$plxd.new" -Destination $plxd
 [IO.File]::WriteAllText((Join-Path $dir 'plxd.version'), "$version\`n")
@@ -269,7 +301,7 @@ try {
 ${tailnet ? `  "warning: Windows Firewall refused the rule for plxd ($($_.Exception.Message)). Allow $plxd on TCP ${port} as an administrator."` : `  # Only a LAN route needs it. Without it, this computer's still reached through the relay.
   "Windows Firewall refused the rule for plxd, so other devices reach it through the relay."`}
 }
-${tailnet ? `"Turning on Parallax Connect"\n& $plxd connect on\nif ($LASTEXITCODE -ne 0) { throw 'plxd connect on failed.' }\n` : ""}${windowsService(headless ? "" : " Opening Parallax starts it again.")}
+${tailnet ? `"Turning on Parallax Connect"\n& $plxd connect on\nif ($LASTEXITCODE -ne 0) { throw 'plxd connect on failed.' }\n${windowsService(headless ? "" : " Opening Parallax starts it again.")}` : windowsServiceIfStopped}
 $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
 if (-not $npm) {
   "npm isn't installed, so plx-cli wasn't installed here."
@@ -308,35 +340,45 @@ if ($service -ne 0) {
 }`;
 
 /**
- * The script for `os` that installs the login service for the plxd already in `~/.parallax-plxd`,
- * which it leaves alone, for `plx connect` when it keeps that one. A service that runs it already
- * isn't restarted, since that ends its agents' runs. For the same reason, `busy` installs none. The
- * service serves only the default data folder, so with `PLXD_DATA_DIR` its state says nothing, and
- * `service install` decides.
- * @param {Os} os
- * @param {boolean} busy Whether agents are working there, or may be.
+ * Sets `$runs` to whether a plxd runs, from its hold on `plxd.lock` in the data folder, which keeps the
+ * file from being read (0023). Windows' plxd never moves the folder older versions used, so that counts
+ * too.
  */
-export function serviceScript(os, busy) {
-  if (os === "windows")
-    return `$plxd = Join-Path $env:USERPROFILE '.parallax-plxd\\plxd.exe'
-$ErrorActionPreference = 'Continue'
+export const WINDOWS_RUNS = `$folders = if ($env:PLXD_DATA_DIR) { @($env:PLXD_DATA_DIR) } else { @("$env:USERPROFILE\\.parallax", "$env:LOCALAPPDATA\\parallax") }
+$runs = $false
+foreach ($folder in $folders) {
+  $lock = Join-Path $folder 'plxd.lock'
+  if (Test-Path -LiteralPath $lock) { try { $null = [IO.File]::ReadAllText($lock) } catch { $runs = $true } }
+}`;
+
+/** {@link windowsService} where no plxd runs, as {@link POSIX_SERVICE_IF_STOPPED} does. */
+const windowsServiceIfStopped = `$ErrorActionPreference = 'Continue'
 $status = & $plxd service status 2>$null
 $ErrorActionPreference = 'Stop'
+${WINDOWS_RUNS}
 if (-not $env:PLXD_DATA_DIR -and $status -contains "program: $plxd" -and $status -contains 'running: true') {
-  "plxd's logon task runs it already"
+  "${SERVICE_RUNS}"
+} elseif ($runs) {
+  "${PLXD_RUNS}"
 } else {
-${busy ? `"${SERVICE_WAITS}"` : windowsService()}
-}
+${windowsService()}
+}`;
+
+/**
+ * The script for `os` that installs the login service for the plxd in `~/.parallax-plxd`, which it
+ * leaves alone, for `plx connect`. Where a plxd runs, it does that only with `restart`, and otherwise
+ * prints what runs it.
+ * @param {Os} os
+ * @param {boolean} restart
+ */
+export function serviceScript(os, restart) {
+  if (os === "windows")
+    return `$plxd = Join-Path $env:USERPROFILE '.parallax-plxd\\plxd.exe'
+${restart ? windowsService() : windowsServiceIfStopped}
 `;
   return `set -eu
 plxd="$HOME/.parallax-plxd/plxd"
-${os === "linux" ? `${LINGER}\n` : ""}status=$("$plxd" service status </dev/null 2>/dev/null || true)
-program=$(printf '%s\\n' "$status" | sed -n 's/^program: //p')
-if [ -z "\${PLXD_DATA_DIR:-}" ] && [ "$program" -ef "$plxd" ] && printf '%s\\n' "$status" | grep -qx 'running: true'; then
-  echo "plxd's login service runs it already"
-else
-${busy ? `echo "${SERVICE_WAITS}"` : POSIX_SERVICE}
-fi
+${restart ? POSIX_SERVICE : `${os === "linux" ? `${LINGER}\n` : ""}${POSIX_SERVICE_IF_STOPPED}`}
 `;
 }
 

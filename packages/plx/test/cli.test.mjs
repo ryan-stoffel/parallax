@@ -67,6 +67,36 @@ test("connect gets no channel unless --channel names one, and replaces an unknow
   assert.deepEqual(channels, [undefined, "stable", "stable", "nightly"]);
 });
 
+test("connect and connect add restart a plxd that doesn't answer only with --stop-agents", async () => {
+  /** @type {unknown[]} */
+  const stays = [];
+  const target = { os: "linux", arch: "x64", label: "box", version: "1" };
+  const deps = () =>
+    /** @type {import("../src/connect.mjs").Deps} */ (
+      /** @type {unknown} */ ({
+        terminal: false,
+        details: async () => target,
+        release: async () => ({ tag_name: "v2612.13116.14406-nightly", prerelease: true, assets: [] }),
+        signIn: async () => "token",
+        sleep: () => new Promise(() => {}),
+        plxd: async () => Promise.reject(new Error("plxd stopped answering.")),
+        install: async (/** @type {unknown[]} */ ...args) => {
+          stays.push(await /** @type {import("../src/connect.mjs").MayRestart} */ (args[5])("waiting"));
+          throw new Error("stop");
+        },
+      })
+    );
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await main(["connect"], deps);
+    await main(["connect", "--stop-agents"], deps);
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(stays, ["waiting", undefined]);
+});
+
 test("the release of a version is the one tagged with a v before it", async () => {
   const real = globalThis.fetch;
   /** @type {string[]} */
