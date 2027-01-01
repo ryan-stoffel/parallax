@@ -106,17 +106,20 @@ function totals(rows: unknown, dimension: string, name: (value: string) => strin
 }
 
 /**
- * What crossed Cloudflare's TURN server, from its analytics: by UTC day from `from` to `today`, and
- * today by account. The days count every TURN key in the Cloudflare account, as the free amount does.
- * Throws when Cloudflare's answer is anything but whole.
+ * What crossed Cloudflare's TURN server up to the time `at`, from its analytics: by UTC day from
+ * `from` on, and that of `at`'s own day by account. The days count every TURN key in the Cloudflare
+ * account, as the free amount does. Throws when Cloudflare's answer is anything but whole.
  */
-export async function turnUsage(env: Env, from: string, today: string): Promise<{ days: Totals; accounts: Totals }> {
+export async function turnUsage(env: Env, from: string, at: number): Promise<{ days: Totals; accounts: Totals }> {
+  const now = new Date(at).toISOString();
+  // Up to now, not by `date`, so that no reading asks what an earlier one did. Cloudflare can answer
+  // the same question with the same old figures for minutes (PLX-2080).
   const rows = (start: string, dimension: string) =>
-    `callsTurnUsageAdaptiveGroups(limit: ${MAX_ROWS}, filter: { date_geq: "${start}", date_leq: "${today}" }) ` +
+    `callsTurnUsageAdaptiveGroups(limit: ${MAX_ROWS}, filter: { datetime_geq: "${start}T00:00:00Z", datetime_leq: "${now}" }) ` +
     `{ dimensions { ${dimension} } sum { egressBytes ingressBytes } }`;
   const query =
     `{ viewer { accounts(filter: { accountTag: ${JSON.stringify(env.TURN_ACCOUNT_ID)} }) ` +
-    `{ days: ${rows(from, "datetimeHour")} today: ${rows(today, "customIdentifier")} } } }`;
+    `{ days: ${rows(from, "datetimeHour")} today: ${rows(now.slice(0, 10), "customIdentifier")} } } }`;
   using limit = timeLimit(TIMEOUT.usage);
   const response = await fetch(`${env.TURN_API ?? "https://api.cloudflare.com"}/client/v4/graphql`, {
     method: "POST",

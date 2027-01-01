@@ -43,14 +43,23 @@ it("gives credentials under the limits, from Cloudflare's figures alone", async 
   expect(new Headers(init.headers).get("authorization")).toBe("Bearer usage-token");
   expect(world.queries[0]).toContain('accountTag: "cloudflare-account"');
   // A day's first reading takes all 31 days, and a later one only the last two.
-  expect(world.queries[0]).toContain('date_geq: "2098-12-06", date_leq: "2099-01-05"');
+  expect(world.queries[0]).toContain('datetime_geq: "2098-12-06T00:00:00Z", datetime_leq: "2099-01-05T12:00:30.000Z"');
   now += MINUTE;
   await meter.check();
-  expect(world.queries[1]).toContain('days: callsTurnUsageAdaptiveGroups(limit: 10000, filter: { date_geq: "2099-01-04"');
+  expect(world.queries[1]).toContain('days: callsTurnUsageAdaptiveGroups(limit: 10000, filter: { datetime_geq: "2099-01-04T00:00:00Z"');
   at("2099-01-06T00:00:30Z");
   await meter.check();
-  expect(world.queries[2]).toContain('date_geq: "2098-12-07", date_leq: "2099-01-06"');
+  expect(world.queries[2]).toContain('datetime_geq: "2098-12-07T00:00:00Z", datetime_leq: "2099-01-06T00:00:30.000Z"');
   expect(world.revoked).toEqual([]);
+});
+
+it("sees new use in each reading, though Cloudflare repeats its answer to a question it had before", async () => {
+  const meter = fresh();
+  // A day's first two readings ask for different days, and its later ones for the same.
+  for (let minute = 0; minute < 2; minute++, now += MINUTE) await meter.check();
+  world.used = [{ hour: "2099-01-05T12:00:00Z", into: MONTHLY_GB * GB }];
+  await meter.check();
+  expect(await meter.issue("a")).toEqual({ error: "monthly_limit" });
 });
 
 describe("the monthly limit", () => {
@@ -101,6 +110,7 @@ describe("the monthly limit", () => {
     world.slow = new Promise((resolve) => (answer = resolve));
     const older = meter.check();
     await expect.poll(() => world.queries).toHaveLength(2);
+    now += 1;
     world.used = [{ hour: "2099-01-05T12:00:00Z", account: "a", into: MONTHLY_GB * GB }];
     await meter.check();
     answer();
@@ -109,12 +119,14 @@ describe("the monthly limit", () => {
     expect(await meter.issue("b")).toEqual({ error: "monthly_limit" });
   });
 
-  it("holds back enough for each credential, for a session at 100 Mbit/s each way", () => {
+  it("holds back all that a session at 100 Mbit/s each way can pass on a credential", () => {
     const oneWay = 100e6 / 8;
-    // Both ways, until its bytes are counted, a reading is too old, it's revoked, and packets stop.
-    expect(UNCOUNTED).toBeGreaterThanOrEqual(2 * oneWay * (30 + STALE / 1000 + 20 + TAIL / 1000));
-    // The way Cloudflare charges for, when nothing can be revoked: its life, and 2 minutes after it.
-    expect(UNCOUNTED).toBeGreaterThanOrEqual(oneWay * (TURN_TTL + 120));
+    // Both ways, until plxd leaves the route, a minute before the credential's end.
+    expect(UNCOUNTED).toBeGreaterThanOrEqual(2 * oneWay * (TURN_TTL - 60));
+    // Its place is free only once that is counted, which took up to 180 s (0118), by a reading nearly too old.
+    expect(60_000 + TAIL - STALE).toBeGreaterThanOrEqual(180_000);
+    // The way Cloudflare charges for, when nothing can be revoked: its life, and its last packets.
+    expect(UNCOUNTED).toBeGreaterThanOrEqual(oneWay * (TURN_TTL + TAIL / 1000));
   });
 
   it("holds back what each credential could use uncounted, also from ones asked for together", async () => {
@@ -289,7 +301,7 @@ describe("without a count", () => {
     }
     // The next reading then takes all 31 days again.
     await meter.check();
-    expect(world.queries.at(-1)).toContain('date_geq: "2098-12-05", date_leq: "2099-01-04"');
+    expect(world.queries.at(-1)).toContain('datetime_geq: "2098-12-05T00:00:00Z", datetime_leq: "2099-01-04T12:00:30.000Z"');
   });
 });
 
@@ -511,6 +523,7 @@ describe("a computer whose session is over", () => {
     await meter.issue("b", "two", []);
     world.status.revoke = 500;
     world.used = [{ hour: "2099-01-05T12:00:00Z", account: "b", into: DAILY_GB * GB }];
+    now += 1;
     await meter.check();
     expect(await meter.live()).toContain("two");
     expect(await meter.stored()).not.toContain("secret-2");
@@ -621,8 +634,8 @@ it("says every minute what was used and whether the route is open, with no id or
   await meter.check();
   const said = lines.filter((line) => line.startsWith('{"event":"turn_usage"')).map((line) => JSON.parse(line));
   expect(said).toMatchObject([
-    { route: "open", month_gb: 0, month_limit_gb: MONTHLY_GB, credentials: 0, places_used: 0, places: 60 },
-    { route: "open", credentials: 2, places_used: 2, places: 60 },
+    { route: "open", month_gb: 0, month_limit_gb: MONTHLY_GB, credentials: 0, places_used: 0, places: 42 },
+    { route: "open", credentials: 2, places_used: 2, places: 42 },
     { route: "closed", why: "monthly_limit", month_gb: MONTHLY_GB, accounts_past_day: 1, credentials: 0, places_used: 2, places: 0, revoked: 2 },
     { route: "closed", why: "unread" },
   ]);
@@ -647,14 +660,14 @@ describe("how full the route was", () => {
     const meter = fresh();
     at("2099-01-04T12:00:00Z");
     world.used = [{ hour: "2099-01-04T11:00:00Z", into: MONTHLY_GB * GB - 3 * UNCOUNTED }];
-    expect(await days(meter)).toEqual([["2099-01-04", "0", "0", "855.00"]]);
+    expect(await days(meter)).toEqual([["2099-01-04", "0", "0", "837.00"]]);
     at("2099-01-05T12:00:00Z");
     world.used.push({ hour: "2099-01-05T11:00:00Z", account: "past its day", into: 0.5 * GB, out: 0.25 * GB });
     await meter.check();
     for (const account of ["a", "b"]) expect(await meter.issue(account)).toEqual(given);
     for (const account of ["c", "d", "e"]) expect(await meter.issue(account)).toEqual({ error: "monthly_limit" });
     expect(await meter.issue("past its day")).toEqual({ error: "daily_limit" });
-    expect(await days(meter)).toEqual([["2099-01-05", "2", "3", "0.75"], ["2099-01-04", "0", "0", "855.00"]]);
+    expect(await days(meter)).toEqual([["2099-01-05", "2", "3", "0.75"], ["2099-01-04", "0", "0", "837.00"]]);
     // Once the places are free again, the day keeps its most.
     now += TURN_TTL * 1000 + TAIL;
     await meter.check();
@@ -703,7 +716,7 @@ describe("how full the route was", () => {
   describe("reaches the relay's owner by email", () => {
     type Email = { from: string; to: string; subject: string; text: string };
     /** A meter with room for `places`, and what it tried to send. Each try ends as `answer` does. */
-    const mailing = (places = 60, vars: Record<string, string> = {}) => {
+    const mailing = (places = 42, vars: Record<string, string> = {}) => {
       world.making = 0;
       world.used = [{ hour: "2099-01-05T00:00:00Z", into: MONTHLY_GB * GB - places * UNCOUNTED }];
       const mail = { tries: [] as Email[], answer: async () => {} };
@@ -720,10 +733,10 @@ describe("how full the route was", () => {
     const fails = () => Promise.reject(new Error("no email today"));
     const never = () => new Promise<void>(() => {});
 
-    it("once a day, from 45 of 60 places", async () => {
+    it("once a day, from 32 of 42 places", async () => {
       const { mail, meter } = mailing();
       await meter.check();
-      await take(meter, 44);
+      await take(meter, 31);
       await meter.check();
       expect(mail.tries).toEqual([]);
       await take(meter, 1);
@@ -731,9 +744,9 @@ describe("how full the route was", () => {
       expect(mail.tries).toHaveLength(1);
       const [{ to, subject, text }] = mail.tries as [Email];
       expect(to).toBe("support@parallax.codes");
-      expect(subject).toBe("Parallax Relay: the fast route had 45 places taken, of 60");
-      expect(text).toContain("The last 31 days used 0 GB of 900.");
-      expect(text).toContain(" 2099-01-05           45            0         0.00");
+      expect(subject).toBe("Parallax Relay: the fast route had 32 places taken, of 42");
+      expect(text).toContain("The last 31 days used 18 GB of 900.");
+      expect(text).toContain(" 2099-01-05           32            0        18.00");
       expect(text).not.toContain("account ");
       // Not on the next check, nor after a restart, nor for more places.
       now += MINUTE;
@@ -746,7 +759,7 @@ describe("how full the route was", () => {
       at("2099-01-06T12:00:00Z");
       await meter.check();
       expect(mail.tries).toHaveLength(1);
-      await take(meter, 45);
+      await take(meter, 32);
       await meter.check();
       expect(mail.tries).toHaveLength(2);
     });
@@ -779,7 +792,7 @@ describe("how full the route was", () => {
 
     it("through production's binding, which allows only that address", async () => {
       const errors = vi.spyOn(console, "error");
-      const meter = fresh({ TURN_NOTICES: testEnv.TURN_NOTICES, TURN_MONTHLY_GB: "15" });
+      const meter = fresh({ TURN_NOTICES: testEnv.TURN_NOTICES, TURN_MONTHLY_GB: "21" });
       await meter.check();
       await take(meter, 1);
       await meter.check();

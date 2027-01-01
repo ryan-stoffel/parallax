@@ -2,8 +2,9 @@
 
 - Status: accepted; amends [0091](0091-connect-over-relay.md) (how a direct Connect session is set up, and what it does when no direct path works)
 - Date: 2026-12-30
-- Issue: PLX-1994, PLX-2008 for the limits, PLX-2036 for connections that drop, PLX-2050 for giving it to every account, and PLX-2052 for showing how full it is
+- Issue: PLX-1994, PLX-2008 for the limits, PLX-2036 for connections that drop, PLX-2050 for giving it to every account, PLX-2052 for showing how full it is, and PLX-2080 for how late Cloudflare's count is
 - Changed on 2026-12-31 (PLX-2050): every account gets the route. Until then it was to be only for accounts on a list
+- Changed on 2027-01-01 (PLX-2080): each credential holds back 21 GB, not 15, since Cloudflare's count turned out to run up to 3 minutes behind, not 30 s. That makes 42 places, not 60
 
 ## Context
 
@@ -39,11 +40,11 @@ Cloudflare has no limit to set on this. Its spending limits cover Workers and Du
 
 ### How it stops at a limit
 
-- **One Durable Object, `TurnMeter`, gives out every credential.** Once a minute the Worker's schedule has it read [Cloudflare's own count](https://developers.cloudflare.com/realtime/turn/analytics/) of what crossed the TURN server, by day and by account. Nothing a client or `plxd` says is part of it. A request for a credential reads only what was saved.
+- **One Durable Object, `TurnMeter`, gives out every credential.** Once a minute the Worker's schedule has it read [Cloudflare's own count](https://developers.cloudflare.com/realtime/turn/analytics/) of what crossed the TURN server, by day and by account. Nothing a client or `plxd` says is part of it. A request for a credential reads only what was saved. Each reading asks for the use up to its own moment, so none asks the same question as an earlier one. Asked every 4 s, the same question got the same old answer for 6 and a half minutes, while another one got the new figures.
 - **All accounts together: 900 GB in any 31 days in a row** (`TURN_MONTHLY_GB`). Cloudflare's billing month starts on [the account's own day](https://developers.cloudflare.com/billing/understand/how-billing-works/#billing-cycles), so a count that started again on the 1st could let nearly two months' worth into one bill. Any billing month fits in 31 days.
 - **Each account: 0.5 GB a UTC day** (`TURN_DAILY_GB`), for all its computers together. The heaviest use seen so far is about 0.14 GB a day.
 - **Both limits count both directions**, though Cloudflare says it charges for one. That stays until a day of real use shows it on the bill.
-- **Each credential holds back 15 GB of the 900**, from when it's given until 6 minutes after its own end, so for 21 minutes. A revoke doesn't shorten that, since one that Cloudflare confirms may stop nothing. The 15 GB is enough for a session at 100 Mbit/s each way, [about where Cloudflare starts to drop its packets](https://developers.cloudflare.com/realtime/turn/), for 600 s. The relay needs 560 s to count what passed and stop it: [30 s until use shows in the analytics](https://developers.cloudflare.com/realtime/turn/faq/), 150 s until a reading is too old, 20 s to revoke, and 6 minutes until packets stop. So at most 60 credentials count at once, 30 when half the month is used, and none past 885 GB. A session that stays on the route takes about one and a half, since its last credential still counts for 7 minutes after it has the next one. So the 60 are about 40 lasting sessions at a time, for all accounts together. The 100 GB up to Cloudflare's 1,000 is for what these numbers leave out, such as a count that is [sampled](https://developers.cloudflare.com/analytics/faq/graphql-api-inconsistent-results/).
+- **Each credential holds back 21 GB of the 900**, from when it's given until 6 minutes after its own end, so for 21 minutes. A revoke doesn't shorten that, since one that Cloudflare confirms may stop nothing. The 21 GB is all that a session can pass on a credential at 100 Mbit/s each way, [about where Cloudflare starts to drop its packets](https://developers.cloudflare.com/realtime/turn/). A session leaves the route a minute before the credential's end, so it uses one for 14 minutes at most, and a credential that is handed on keeps its end. The place is free 7 minutes later, and by then the use has to be counted. A reading can be 150 s old, which leaves 270 s for use to show in the analytics. The longest measured was 3 minutes (below). None of this needs a revoke to work. So at most 42 credentials count at once, 21 when half the month is used, and none past 879 GB. A session that stays on the route takes about one and a half, since its last credential still counts for 7 minutes after it has the next one. So the 42 are about 28 lasting sessions at a time, for all accounts together. The 100 GB up to Cloudflare's 1,000 is for what these numbers leave out, such as a count that is [sampled](https://developers.cloudflare.com/analytics/faq/graphql-api-inconsistent-results/).
 - **A credential lasts 15 minutes, not an hour**, since its own end is the one stop that needs nothing of ours to work. A session leaves the route a minute before that, with nothing lost and no stall, and is back on it about 2 s later. In those 2 s of every 14 minutes, a call takes about 25 ms longer.
 - **An account has six that work at most, and 12 that count**, for all its computers together. The 12 are a fair share per account.
 - **A session that is over leaves its credential to the computer's next one.** When a computer asks for one, it gets the last one whose session is over, if that has 8 minutes or more left, and otherwise a new one. The others whose sessions are over, with less than that left, are revoked first. A credential that is handed on keeps its own end and counts once, so the totals below stay the same. It goes only to the same account's same computer, and none is handed on past a limit. 8 minutes, because a route that lasts under five makes `plxd` wait before the next. The meter stores a credential's password while it can be handed on, and removes it at the next write after that. The schedule makes one every minute, and without it the meter's own alarm does after 150 s, so a password is stored for less than 10 minutes. When a limit ends the credential, the password goes at once. A password works for 15 minutes at most and decrypts nothing.
@@ -67,33 +68,43 @@ Cloudflare has no limit to set on this. Its spending limits cover Workers and Du
 
 A request with a credential that ended by itself was refused within half a second. Cloudflare says it [doesn't charge](https://developers.cloudflare.com/realtime/turn/faq/) for what passes after that. Traffic at full speed wasn't measured.
 
-**The most that the app as it ships can send**, with all 60 credentials in use and every session at 100 Mbit/s each way without a pause:
+**How late Cloudflare's count is.** Cloudflare says [30 s](https://developers.cloudflare.com/realtime/turn/faq/). It was measured in production on 2027-01-01, right after the route was turned on:
+
+| Sent | In the count after |
+| --- | --- |
+| 46 times 1 MB, one every 13 s, with the count read every 5 s | 77 to 165 s. The median was 115 s and the 95th percentile 152 s |
+| 8 MB, the latest of four | 151 to 179 s |
+| One file of 100 MB | 89 to 149 s |
+
+The file counted as 137.6 MB out and 0.5 MB in. A file goes as base64, which makes it a third larger, and only one way, here from the app to the host.
+
+**The most that the app as it ships can send**, with all 42 credentials in use, every session at 100 Mbit/s each way without a pause, and use that shows after 180 s:
 
 | What fails | What passes | Holds up to |
 | --- | --- | --- |
-| Nothing, or the schedule | 0 GB past the 900, both ways counted | 107 Mbit/s each way, use that shows in the analytics after 70 s, or packets that go on for 400 s after a revoke |
-| Every revoke, refused or confirmed without effect, so each credential runs out its 15 minutes and 2 more | 765 GB each way, inside the free 1,000 for the one way Cloudflare charges for | 117 Mbit/s each way, or packets that go on for 5 minutes after a credential's end. It passes 900 GB at 118 Mbit/s and 1,000 GB at 131 |
+| Nothing, or the schedule | 0 GB past the 900, both ways counted | 102 Mbit/s each way, or use that shows in the analytics after 270 s. How long packets go on after a revoke makes no difference |
+| Every revoke, refused or confirmed without effect, so each credential runs out its 15 minutes and 2 more | 536 GB each way, inside the free 1,000 for the one way Cloudflare charges for | 168 Mbit/s each way, or packets that go on for 13 minutes after a credential's end. It passes 900 GB at 169 Mbit/s and 1,000 GB at 187 |
 
-The meter's own code, run against a model of Cloudflare with 5,000 accounts that all want the route, one session each, gave the same:
+The meter's own code, run against a model of Cloudflare with 5,000 accounts that all want the route, one session each, gave the same. In it, sessions start at any time of day, use shows after 180 s, a revoke takes 20 s, and packets go on for 6 minutes after that:
 
 | Run | Result |
 | --- | --- |
-| Nothing fails, or the schedule doesn't run | At most 60 credentials at once, and 893 GB counted, 446 of them each way. The same with every session reconnecting each minute, and with 1,000 accounts of six sessions |
-| Every revoke refused or without effect | 60 credentials, and 765 GB each way |
-| 70 days on end | At most 891 GB in any 31 days, and the route opened again by itself each time |
-| One session sending all day, against the 0.5 GB | Stopped at 0.58 GB at 1 Mbit/s each way, 1.32 at 10, and 8.75 at 100, since the count runs behind |
-| Every session at the heaviest use seen, 0.14 GB a day | The 60 places are what runs out, not the month: full all the time, they carry about 160 GB in 31 days |
+| Nothing fails, or the schedule doesn't run | At most 42 credentials at once, and 896 GB counted, 448 of them each way. No more with every session reconnecting each minute, or with 1,000 accounts of six sessions |
+| Every revoke refused or without effect | 42 credentials, and 536 GB each way |
+| 70 days on end | At most 896 GB in any 31 days, and the route opened again by itself each time |
+| One session sending all day, against the 0.5 GB | At most 0.68 GB in a UTC day at 1 Mbit/s each way, 2.27 at 10, and 18.25 at 100, since the count runs behind |
+| Every session at the heaviest use seen, 0.14 GB a day | The 42 places are what runs out, not the month: full all the time, they carry about 110 GB in 31 days |
 
-The first row needs `TURN_DAILY_GB` at 1 or less. At 900, which is no daily limit, the count reached 1,082 GB, 541 of them each way.
+The first row doesn't depend on `TURN_DAILY_GB`. At 900, which is no daily limit, the count reached 896 GB too. With the 15 GB for each credential from before PLX-2080, it reached 1,211 GB.
 
 With credentials of an hour and 6 GB held back for each, as first planned, the second row was 150 credentials and about 6,750 GB each way, or $290.
 
-**Not known yet**, since no TURN use has been counted this way:
+**Not known yet:**
 
-- Whether real use shows in the analytics within the 30 s that Cloudflare gives. Figures that are old but look new keep the route open. The 100 GB left over covers a delay of 6 hours at up to 37 Mbit/s for all accounts together.
-- Which direction is on the bill. If it were both, the worst case above would be 1,530 GB, about $27.
+- Whether the count is ever later than that, since it was measured within one hour. Figures that are old but look new keep the route open. The 100 GB left over covers a delay of 6 hours at up to 37 Mbit/s for all accounts together.
+- Which direction is on the bill. If it were both, the worst case above would be 1,071 GB, about $4.
 
-[relay/README.md](../../relay/README.md#checks-on-real-use) has the steps to check both, right after the route is turned on, and says which results mean turning it off again.
+[relay/README.md](../../relay/README.md#checks-on-real-use) has the steps to check both, and says which results mean turning the route off.
 
 ## Measurements
 
@@ -142,7 +153,7 @@ Both computers need a `plxd` with this change for either UDP route. With an olde
 - **Counting the bytes ourselves.** They never pass through the relay, and what `plxd` reports is only its own word.
 - **Reading Cloudflare's count for each request.** It adds a call to every session, and Cloudflare allows [300 of them in 5 minutes](https://developers.cloudflare.com/analytics/graphql-api/limits/).
 - **Another way to show how full it is** (PLX-2052). A page on the relay takes one more secret and is one more public address to protect. [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/) takes a token and an SQL query to read, and a [monitor](https://developers.cloudflare.com/notifications/monitors) made by hand in the dashboard to send an email.
-- **Short credentials alone, with nothing revoked.** Each would have to hold back its whole life both ways, 26 GB in place of 15.
+- **Short credentials alone, with nothing revoked.** Each would have to hold back its whole life both ways, 26 GB in place of 21.
 
 ## Consequences
 
@@ -150,5 +161,5 @@ Both computers need a `plxd` with this change for either UDP route. With an olde
 - When the direct path dies and the UDP relay is up, the session moves to it 2.5 s after the last answer. QUIC then sends again on its own schedule, so a call in flight waited 1.6 to 4.8 s in all in 35 runs on a test network with 5 to 60 ms each way.
 - A UDP route that dies with no other stalls the session for about 5 s. The router's slowest answer above took 1.3 s, so a much shorter wait would give up on routes that work.
 - The relay's daily limit of 2 GiB doesn't count what goes over either UDP route. The UDP relay has its own, above. The part of a day that localhost sites may use (0117) does count the UDP relay, and leaves out only the direct path.
-- With more than about 40 lasting sessions that have no direct path, the others stay on the WebSocket until a place comes free. The relay's owner gets an email before that is regular.
+- With more than about 28 lasting sessions that have no direct path, the others stay on the WebSocket until a place comes free. The relay's owner gets an email before that is regular.
 - Turning the route on or off deploys the Worker, which drops every connection to the relay, so it takes effect at once, on running sessions too.

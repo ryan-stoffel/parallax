@@ -17,9 +17,10 @@ type Row = { dimensions: Record<string, string>; sum: { egressBytes: number; ing
 
 /**
  * Stands in for Cloudflare: its TURN key's API, which names credentials `user-1`, `user-2`, and so
- * on, and its analytics, which answer `used` for the days a query asks for. `status` is each API's
- * answer, or 0 for none before the request's own timeout. `usage` replaces the whole body of the
- * analytics' one, and the next of those waits for `slow`.
+ * on, and its analytics, which answer `used` for the time a query asks for, and a query they had
+ * before with what they said then. `status` is each API's answer, or 0 for none before the request's
+ * own timeout. `usage` replaces the whole body of the analytics' one, and the next of those waits for
+ * `slow`.
  */
 export function cloudflare() {
   const world = {
@@ -34,12 +35,14 @@ export function cloudflare() {
     /** How many revocations wait for an answer, now and at most. */
     revoking: { now: 0, most: 0 },
     queries: [] as string[],
+    /** The analytics' answers, by query without its spaces. */
+    saved: new Map<string, { days: Row[]; today: Row[] }[]>(),
     requests: [] as { url: string; init: RequestInit }[],
   };
   const rows = (query: string, name: "days" | "today", dimension: string, value: (used: Used) => string): Row[] => {
-    const [, from = "", to = ""] = new RegExp(`${name}: .*?date_geq: "(.*?)", date_leq: "(.*?)"`).exec(query)!;
+    const [, from = "", to = ""] = new RegExp(`${name}: .*?datetime_geq: "(.*?)", datetime_leq: "(.*?)"`).exec(query)!;
     return world.used
-      .filter(({ hour }) => hour.slice(0, 10) >= from && hour.slice(0, 10) <= to)
+      .filter(({ hour }) => Date.parse(hour) >= Date.parse(from) && Date.parse(hour) <= Date.parse(to))
       .map((used) => ({
         dimensions: { [dimension]: value(used) },
         sum: { egressBytes: used.out ?? 0, ingressBytes: used.into ?? 0 },
@@ -53,12 +56,14 @@ export function cloudflare() {
     if (url.endsWith("/graphql")) {
       const { query } = JSON.parse(init.body as string) as { query: string };
       world.queries.push(query);
-      const accounts = [
+      const question = query.replace(/\s/g, "");
+      const accounts = world.saved.get(question) ?? [
         {
           days: rows(query, "days", "datetimeHour", ({ hour }) => hour),
           today: rows(query, "today", "customIdentifier", ({ account }) => account ?? ""),
         },
       ];
+      if (!world.usage) world.saved.set(question, accounts);
       const answer = Response.json(world.usage ?? { data: { viewer: { accounts } }, errors: null }, { status: world.status.usage });
       const { slow } = world;
       world.slow = undefined;
