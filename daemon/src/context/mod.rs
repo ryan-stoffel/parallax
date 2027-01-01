@@ -179,7 +179,7 @@ pub(crate) fn validate_relative_path(path: &str) -> Result<&str, ErrorObject> {
 /// for a symlinked one, or another [`io::Error`] from creating one.
 // ponytail: checks each folder, then uses the path, so a folder swapped for a symlink in between
 // is followed; openat with O_NOFOLLOW per folder if an agent that can write the folder matters.
-fn parent_dir(dir: &Path, name: &str, create: bool) -> io::Result<PathBuf> {
+pub(crate) fn parent_dir(dir: &Path, name: &str, create: bool) -> io::Result<PathBuf> {
     let mut parent = dir.to_owned();
     let Some((folders, _)) = name.rsplit_once('/') else {
         return Ok(parent);

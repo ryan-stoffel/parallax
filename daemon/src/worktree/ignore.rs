@@ -11,13 +11,13 @@
 //! A revert can take away the `.gitignore` that covered a file. The file stays, and
 //! [`WorktreeManager::leave_out`] keeps it out of the thread's work from then on: git takes one
 //! ignore file, so the one passed is then the user's with those files added. That list belongs to a
-//! thread's own worktree, and plxd keeps it in its data folder, which no worker's commands can read
-//! or write (0013).
+//! thread's own worktree, and plxd keeps it in its data folder, where a sandboxed command can't
+//! change it (0013).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -27,10 +27,10 @@ use uuid::Uuid;
 use super::review::z_tokens;
 use super::{
     DEFAULT_TIMEOUT, GIT_SCRUBBED, GitOutput, RunFolder, WorktreeError, WorktreeManager,
-    create_dir_all, create_parent, owned_args,
+    create_dir_all, owned_args,
 };
 use crate::backend::process::{Environment, ProcessSpec};
-use crate::context::read_file;
+use crate::context::{parent_dir, read_file, write_file};
 
 /// How long git's answer is kept: a turn's many calls ask once, and a change to the configuration
 /// counts without a restart.
@@ -109,11 +109,19 @@ impl WorktreeManager {
     /// Where the list for the worktree at `work_tree` is, or nothing for any folder but a thread's
     /// own worktree, such as a submodule in one.
     fn left_out_folder(&self, work_tree: &Path) -> Option<PathBuf> {
-        let inside = work_tree.strip_prefix(&self.root).ok()?;
-        let parts: Vec<_> = inside.components().collect();
-        // `<project>/<run id>`.
-        matches!(parts[..], [Component::Normal(_), Component::Normal(_)])
-            .then(|| self.left_out_root.join(inside))
+        // `<root>/<project>/<run id>`.
+        let project = work_tree.parent()?;
+        let (root, project, run) = (
+            project.parent()?,
+            project.file_name()?,
+            work_tree.file_name()?,
+        );
+        // The data folder can be opened through a link.
+        let same = || {
+            let real = (root.canonicalize(), self.root.canonicalize());
+            matches!(real, (Ok(one), Ok(other)) if one == other)
+        };
+        (root == self.root || same()).then(|| self.left_out_root.join(project).join(run))
     }
 
     /// The user's own [`Self::ignore_file`], as git last said.
@@ -245,18 +253,25 @@ impl WorktreeManager {
             let write = owned_args(&[&write[..], &[GITIGNORES]].concat());
             self.git_with_index(folder, index, &write).await?;
         }
-        for one in ignored {
-            let at = rules.path().join(one);
-            if one.ends_with('/') {
-                // Some rules cover only a folder.
-                create_dir_all(&at).await?;
-            } else if one.rsplit('/').next() == Some(".gitignore") {
-                create_parent(&at).await?;
-                // Git takes one it can't read, or that is a link, for one with no rules.
-                let text = read_own(path, one).await.unwrap_or_default();
-                tokio::fs::write(&at, text).await.map_err(io)?;
+        let (from, to, all) = (path.to_owned(), rules.path().to_owned(), ignored.clone());
+        let copied = tokio::task::spawn_blocking(move || {
+            for one in &all {
+                if one.ends_with('/') {
+                    // Some rules cover only a folder.
+                    parent_dir(&to, one, true)?;
+                } else if one.rsplit('/').next() == Some(".gitignore") {
+                    // Git takes one it can't read, or that is a link, for one with no rules.
+                    let text = read_file(&from, one).map(|(text, _)| text);
+                    write_file(&to, one, &text.unwrap_or_default())?;
+                }
             }
-        }
+            Ok(())
+        });
+        copied
+            .await
+            .map_err(io::Error::other)
+            .flatten()
+            .map_err(io)?;
         let names: Vec<String> = ignored
             .iter()
             .map(|path| path.trim_end_matches('/').to_owned())

@@ -1117,6 +1117,49 @@ async fn a_merge_never_loses_a_file_the_user_ignores() {
     }
 }
 
+/// The check before a revert writes only inside its own folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_check_writes_inside_its_own_folder() {
+    use std::os::unix::fs::symlink;
+    let user = User::new(&[("other/.gitignore", "other\n")]).await;
+    let (path, git_dir) = (&user.thread.path, &user.thread.git_dir);
+    let other = user.home.path().join("other");
+    std::fs::create_dir(path.join("web")).unwrap();
+    symlink(&other, path.join("web/.gitignore")).unwrap();
+    user.turn().await;
+    user.remove("web");
+    user.write("web/.gitignore/.gitignore", "mine\n");
+    user.write("web/.gitignore/made/file", "mine\n");
+    for one in ["web/.gitignore/.gitignore", "web/.gitignore/made/"] {
+        let ignored = [one.to_owned()].into();
+        let index = git_dir.join("index");
+        let checked = user
+            .worktrees
+            .uncovered(path, git_dir, &index, "HEAD", &ignored);
+        checked.await.unwrap_err();
+        assert_eq!(files_with(&other, ""), [other.join(".gitignore")], "{one}");
+        assert!(!other.join("made").exists(), "{one}");
+        let text = std::fs::read_to_string(other.join(".gitignore"));
+        assert_eq!(text.unwrap(), "other\n", "{one}");
+    }
+}
+
+/// A data folder opened through a link is the same one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_data_folder_has_the_same_list() {
+    let mut user = User::new(&[]).await;
+    let list = user.worktrees.left_out_folder(&user.thread.path).unwrap();
+    let link = user.home.path().join("link");
+    std::os::unix::fs::symlink(user.home.path().join("data"), &link).unwrap();
+    user.worktrees.root = link.join("worktrees");
+    user.worktrees.left_out_root = link.join("left-out");
+    user.revert_past(".env\n", &[".env"]).await.unwrap();
+    assert!(list.exists());
+    assert_eq!(user.turn().await, ["README.md"]);
+}
+
 /// Without a home folder there is no default place, which is no failure. On Windows git finds one
 /// itself.
 #[cfg(unix)]
