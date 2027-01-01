@@ -26,15 +26,17 @@ export const STALE = 150_000;
 export const TAIL = 6 * MINUTE;
 
 /**
- * What each credential holds back of the month, for a session at 100 Mbit/s each way, about where
- * Cloudflare starts to drop its packets. It's enough twice over:
- * - For both ways in 600 s. The relay needs 560: 30 until the bytes are in Cloudflare's analytics,
- *   [`STALE`] until a reading is too old, 20 to revoke, and [`TAIL`].
- * - For the one way that Cloudflare charges for in 1,200 s, longer than a credential's whole life
- *   (`TURN_TTL`) and what still passes after its end. So the app as it ships should stay inside the
- *   monthly limit on the bill, even if nothing is ever revoked.
+ * What each credential holds back of the month: all that a session can pass on it at 100 Mbit/s each
+ * way, about where Cloudflare starts to drop its packets. So even if nothing is ever revoked, this is
+ * enough:
+ * - For both ways in 840 s. plxd leaves the route a minute before the credential's end, which stays
+ *   the same when it's handed on. The use has to be counted before the place is free, [`TAIL`] after
+ *   that end. With a reading as old as [`STALE`], it may show in Cloudflare's analytics 270 s late,
+ *   and the longest measured was 180 (0118).
+ * - For the one way that Cloudflare charges for in 1,680 s, longer than a credential's whole life
+ *   (`TURN_TTL`) and [`TAIL`], if a session doesn't leave.
  */
-export const UNCOUNTED = 15 * GB;
+export const UNCOUNTED = 21 * GB;
 
 /** How many credentials that work an account may have, for all its hosts together. */
 export const MAX_LIVE = 6;
@@ -304,7 +306,7 @@ export class TurnMeter extends DurableObject<Env> {
     // Every day on the first reading of each, for figures that came late. Then the last two.
     const since = saved && day(saved.at) === day(at) ? day(at - DAY) : oldest;
     try {
-      const usage = await turnUsage(this.env, since, day(at));
+      const usage = await turnUsage(this.env, since, at);
       // Not `saved`, since a reading that started later may have ended first.
       const last = this.ctx.storage.kv.get<Reading>("reading");
       const days: Reading["days"] = {};

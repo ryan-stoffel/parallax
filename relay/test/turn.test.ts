@@ -113,11 +113,13 @@ it("gives none to an account whose hosts together used its day, by Cloudflare's 
 
 it("opens sessions and carries them over the WebSocket at once when every place is taken", async () => {
   const meter = turnMeter(testEnv);
-  const places = (MONTHLY_GB * 1e9) / UNCOUNTED;
+  const places = Math.floor((MONTHLY_GB * 1e9) / UNCOUNTED);
   const streams = Array.from({ length: MAX_LIVE }, (_, n) => `stream ${n}`);
   world.making = 0;
-  for (let n = 0; n < places / MAX_LIVE; n++)
-    for (const stream of streams) expect(await meter.issue(`${n}`, `host ${n}`, stream, streams)).toHaveProperty("username");
+  for (let n = 0; n < places; n++) {
+    const account = `${Math.floor(n / MAX_LIVE)}`;
+    expect(await meter.issue(account, `host ${account}`, streams[n % MAX_LIVE]!, streams)).toHaveProperty("username");
+  }
   const { stream, relay, control, connect, client, joined } = await online();
   // The meter's answer waits until the end, so that nothing below can have waited for it.
   let [asked, answers] = [0, false];

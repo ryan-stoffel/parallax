@@ -131,7 +131,7 @@ Once a minute the Worker reads what Cloudflare counted, and stops the route at e
 | `TURN_MONTHLY_GB` | 900 | All accounts together, in any 31 days in a row. Cloudflare gives 1,000 GB a month free |
 | `TURN_DAILY_GB` | 0.5 | One account's computers together, in a UTC day |
 
-To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each credential holds 15 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have the route at once: 60 credentials by default, which is about 40 lasting sessions, and none under 15. One account gets at most 12 of them, a fair share per account. While all are taken, other sessions stay on the relay as before, and ask again by themselves. Keep `TURN_DAILY_GB` at 1 or less, since above that the count can pass `TURN_MONTHLY_GB` (0118). A raised one counts for an account already past it from the next day. A value that isn't a number above 0 turns the route off. Raising `TURN_MONTHLY_GB` past 1,000 can cost money.
+To change one, set it under the top level's `[vars]` in `wrangler.toml` and deploy. Each credential holds 21 GB of the month back, so `TURN_MONTHLY_GB` also sets how many can have the route at once: 42 credentials by default, which is about 28 lasting sessions, and none under 21. One account gets at most 12 of them, a fair share per account. While all are taken, other sessions stay on the relay as before, and ask again by themselves. A raised `TURN_DAILY_GB` counts for an account already past it from the next day. A value that isn't a number above 0 turns the route off. Raising `TURN_MONTHLY_GB` past 1,000 can cost money.
 
 To see where it stands and how full it got, run this at any time and wait up to a minute. It needs `wrangler login`, since the deploy token above can't do it:
 
@@ -144,14 +144,14 @@ Each minute it prints a line for now:
 - `route` is `open`, or `closed` with `why`: `monthly_limit`, or `unread` when Cloudflare's count couldn't be read. A line with `"where":"turn_usage"` then says why in `message`.
 - `month_gb` is what was used in 31 days, and `month_limit_gb` its limit.
 - `accounts_past_day` is how many accounts are past `day_limit_gb` today.
-- `places_used` is how many of the `places` are taken, 60 when most of the month is left. A credential takes one until 6 minutes after its end, or after it was due to end when it's revoked. While `places_used` is at or above `places`, sessions are turned away and stay on the relay. It can be above, since `places` falls as the month fills up.
+- `places_used` is how many of the `places` are taken, 42 when most of the month is left. A credential takes one until 6 minutes after its end, or after it was due to end when it's revoked. While `places_used` is at or above `places`, sessions are turned away and stay on the relay. It can be above, since `places` falls as the month fills up.
 - `credentials` is how many work now, and `revoked` how many this reading ended.
 
 Under it is a table of the last 31 days, the newest first. The meter keeps it, since production keeps no logs. It counts for all accounts together, and nothing in it is about one account:
 
 ```
  UTC day     most places      refused           GB
- 2027-01-20           48            3        12.40
+ 2027-01-20           38            3        12.40
  2027-01-19           31            0         9.75
 ```
 
@@ -159,7 +159,7 @@ Under it is a table of the last 31 days, the newest first. The meter keeps it, s
 - `refused` is how often a session asked for a place and there was none. The same session asks again, 8 times in its first hour, so fewer sessions than that were refused. When the relay is deployed, up to 99 of a day's refusals can be lost once it has over 100.
 - `GB` is what was used that day, both directions together.
 
-**The relay also emails `support@parallax.codes`, which reaches Ryan, before the route is regularly full.** It sends the same table on a day whose `most places` reaches three quarters of the places, 45 of 60, and at most once a day. Nothing breaks when the route is full. More places take a higher `TURN_MONTHLY_GB`. Past 1,000 that can cost money, and the 100 between the default and there are 0118's margin. When the email can't be sent, a line with `"where":"turn_notice"` says why. The relay tries three times a day at most, a minute or more apart, since an email that arrived can still answer with an error. Staging's says "(staging)" in its subject.
+**The relay also emails `support@parallax.codes`, which reaches Ryan, before the route is regularly full.** It sends the same table on a day whose `most places` reaches three quarters of the places, 32 of 42, and at most once a day. Nothing breaks when the route is full. More places take a higher `TURN_MONTHLY_GB`. Past 1,000 that can cost money, and the 100 between the default and there are 0118's margin. When the email can't be sent, a line with `"where":"turn_notice"` says why. The relay tries three times a day at most, a minute or more apart, since an email that arrived can still answer with an error. Staging's says "(staging)" in its subject.
 
 #### Set up
 
@@ -228,14 +228,14 @@ Two other ways:
 
 #### Checks on real use
 
-Nobody has done these yet, since they need the analytics token. The limits rest on both, so do them right after the route is turned on, and [turn it off](#turn-it-off) when one says so:
+The limits rest on both of these. The first was done on 2027-01-01, with what it showed in 0118, and nobody has done the second yet. Do the first again right after a deploy that changes how the relay counts, or that turns the route on, and [turn it off](#turn-it-off) when a check says so:
 
 1. **How far behind the count runs, at once.** Follow the `wrangler tail` command under [Limits](#limits) and note `month_gb`, which also counts other accounts and what staging's tests used. In the app, open a thread on another computer that has no direct path to this one, and wait until the app shows "Fast route through Parallax Connect". Attach a file of about 100 MB to a message, send it, and note when the upload is done. If the app doesn't show the fast route any more then, part of the file went over the relay and isn't in `month_gb`, so start again.
-   - `month_gb` should be at least 0.1 higher within about 2 minutes: 30 s until Cloudflare counts it, and the minute between readings.
-   - **Turn the route off if it isn't after 3 minutes, or never rises.** Then the relay sees use too late to stop it where 0118 says, or not at all. Put what you saw in a Linear issue. Before the route goes on again, `UNCOUNTED` in `src/meter.ts` has to hold back more for each credential, or the count has to be mended.
+   - `month_gb` should be about 0.14 higher within 4 minutes: up to 3 until Cloudflare counts it, and the minute between readings. 100 MB counts as 0.138 GB, since a file goes as base64.
+   - **Turn the route off if it isn't after 5 minutes, or never rises.** Then the relay sees use too late to stop it where 0118 says, or not at all. Put what you saw in a Linear issue. Before the route goes on again, `UNCOUNTED` in `src/meter.ts` has to hold back more for each credential, or the count has to be mended.
 2. **Which direction Cloudflare charges for, after a day.** Compare the two sums below for that day with the Realtime line under Manage Account > Billing > Billable Usage. `egressBytes` is what the TURN server sent to the hosts, and `ingressBytes` what it got from them.
    - If the line is `egressBytes` alone, all is as 0118 has it, and a later change can count only that.
-   - If it's both together, the route can stay on, since the limits already count both. Write it in 0118, because the most that the app as it ships can send when no revoke works is then 1,530 GB, about $27.
+   - If it's both together, the route can stay on, since the limits already count both. Write it in 0118, because the most that the app as it ships can send when no revoke works is then 1,071 GB, about $4.
    - **Turn the route off if the line is more than both together, or shows a charge.** Then Cloudflare charges for something that the relay doesn't count.
 
    In a new shell, first do step 2 of [Deleted accounts](#deleted-accounts) up to its `read` lines, which sets the account id. Then run this line alone, and paste the analytics token from your password manager:
