@@ -56,6 +56,9 @@ Options:
                              install the newest nightly
   --allow-older              For connect and connect add: replace the plxd there even with an older
                              one, which may not open its threads. Without it, a newer plxd is kept
+  --stop-agents              For connect and connect add: restart plxd without asking, even while
+                             agents are working, which stops them. Without it, plx asks first, and
+                             with no terminal, leaves plxd running and says what's left to do
   --no-browser               Sign in on any device, with a link and a short code printed here,
                              rather than in a browser on this computer. Automatic over SSH,
                              without a display, and with no terminal
@@ -160,7 +163,7 @@ export const realDeps = (noBrowser) => {
     details: readDetails,
     install: connect.install,
     keep: connect.keep,
-    plxd: (runner, os) => attach(runner.attach(os)),
+    plxd: (runner, os, signal) => attach(runner.attach(os), { signal }),
     prompt,
     routes: () => connect.localRoutes(),
     attempts: () => lastAttempts(dataDir()),
@@ -192,7 +195,7 @@ export async function main(argv, deps = realDeps) {
   if (values.device !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(values.device)) return usage(`--device is a device's key, not ${values.device}.`);
   // Without --channel, connect chooses by the plxd there, and the Tailscale commands keep nightly.
   /** @type {import("./connect.mjs").Options} */
-  const options = { channel, allowOlder: values["allow-older"], user: values.user, port: values.port, device: values.device };
+  const options = { channel, allowOlder: values["allow-older"], stopAgents: values["stop-agents"], user: values.user, port: values.port, device: values.device };
   /** @type {import("./tailscale-setup.mjs").Options} */
   const tailscale = { ...options, channel: channel ?? "nightly", headless: values.headless, dryRun: values["dry-run"] };
 
@@ -256,6 +259,7 @@ function parse(argv) {
     options: {
       channel: { type: "string" },
       "allow-older": { type: "boolean" },
+      "stop-agents": { type: "boolean" },
       device: { type: "string" },
       "no-browser": { type: "boolean" },
       user: { type: "string" },

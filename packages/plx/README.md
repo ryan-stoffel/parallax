@@ -10,6 +10,8 @@ npx plx-cli connect
 
 On a new computer, `plx connect` installs the newest stable release when it supports Parallax Relay, and otherwise the newest nightly. A computer that has plxd stays on that plxd's channel. A release comes out before all of its builds do, so plx takes the newest one that has the computer's build. An older plxd can't open the database of a newer one, so plx never installs one older than the plxd there, an app's own included: it keeps that plxd, says so, and carries on. In Windows PowerShell, use `npx.cmd`. On a computer without Node.js, use the commands in the Parallax app's Add a computer dialog, which bring it along.
 
+Updating plxd, or setting up its login service where something else runs it, as a Parallax app does, restarts it, and that stops its agents. While any are working, plx says how many and asks first, and no is the default. When plxd doesn't say within 10 seconds, plx says that it can't tell, and asks too. After a no, plx connects the computer with the plxd that runs, then says what's left and the command for later. The new plxd is in place by then, so a login service that runs plxd already starts the new one at its next start. An idle agent's background command doesn't count as working yet.
+
 Every download is checked against the SHA-256 its GitHub release reports, and plx refuses one that doesn't match or has none. plxd goes in `~/.parallax-plxd` (`%USERPROFILE%\.parallax-plxd` on Windows), and its login service runs it from there. On Linux, `~/.local/bin/plxd` links to it.
 
 ## Commands
@@ -32,6 +34,7 @@ Options:
 
 - `--channel stable|nightly`: which release to install. Without it, `connect` and `connect add` choose as above, and the Tailscale `add` and `setup` install the nightly. `plx connect` stops before sign-in when that release is older than Parallax Relay, and says what to run instead.
 - `--allow-older`: for `connect` and `connect add`, replace the plxd there even with an older one, or one whose release plx can't tell. plx warns first. If the newer plxd changed the database, threads don't load until a newer one is back, and `plx connect --channel nightly` brings it back.
+- `--stop-agents`: for `connect` and `connect add`, restart plxd without asking, even while agents are working, which stops them.
 - `--no-browser`: sign in on any device, with a link and a short code printed here. This is automatic over SSH, on Linux without a display, and with no terminal.
 - `--device=<key>`: for `connect` and `connect add`, the signed-in device whose Allow is enough where new devices need approval, by its key. Add computer's command fills this in. It isn't a secret. It works because it reaches this computer through you, not the relay.
 - `--user <user>` and `--port <port>`: the SSH user and port for `add`.
@@ -55,6 +58,7 @@ On Windows, don't start `powershell.exe` with `DETACHED_PROCESS` (Node's `detach
 
 - No browser opens. plx prints the sign-in link and a short code, each on its own indented line. Approve on any device and plx carries on, with nothing needed on stdin. When the code expires first, it exits 1.
 - If Clerk refuses the grant, plx prints no link and exits 1, with the reason on stderr.
+- While agents are working, or when plx can't tell, it doesn't restart plxd. It says so on a line starting `!`, names `--stop-agents`, which restarts it anyway, and carries on with the plxd that runs. It exits 1 when that one doesn't answer, or is from before Parallax Connect.
 - Once the computer is online, plx prints one setup code and exits 0, rather than waiting for a device. plxd keeps the code for 10 minutes, and `plx connect approve` shows a new one. With `--device=<key>`, that device's Allow is also enough while the code lasts. Without it, Allow gets no session, since nobody is here to confirm it, so the code has to be typed. Where devices connect by themselves, which is the default, neither is needed for that.
 - `plx connect approve` with a device waiting reads its answer from stdin too. When input ends first, it exits 1 and neither approves nor denies.
 

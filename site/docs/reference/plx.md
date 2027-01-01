@@ -39,6 +39,7 @@ plx connect --channel nightly
 | --- | --- | --- |
 | `--channel stable` or `nightly` | `connect`, `connect add` | Which release to install. Without it, a computer that has `plxd` stays on its channel, and a new one gets the newest stable release. See [below](#which-channel-to-use) |
 | `--allow-older` | `connect`, `connect add` | Replaces `plxd` even with an older one. See [below](#go-back-to-an-older-release) |
+| `--stop-agents` | `connect`, `connect add` | Restarts `plxd` without asking, even while agents are working there. See [below](#while-agents-are-working) |
 | `--no-browser` | `connect`, `connect add`, `connect remove` | Shows a link and a short code to sign in on any device. `plx` does this by itself over SSH, or with no display or terminal |
 | `--device=<key>` | `connect`, `connect add` | The device whose **Allow** is enough. The command that the app's **Add computer** shows you has it filled in |
 | `--user <user>` | `connect add`, `add` | The SSH user. You can also write `user@` before the destination |
@@ -60,7 +61,7 @@ On a new computer, give the channel your other computers run. The commands in th
 
 A release comes out before the builds for every system are ready. `plx connect` then takes the newest release that has the build for that computer.
 
-`plx connect` never puts an older `plxd` over a newer one, whatever channel you give. It says it kept the newer one, sets that one up as a [login service](/docs/computers/keep-running) if it wasn't, and connects the computer with it. Setting up the login service restarts `plxd`, so while agents are working there, `plx` leaves that for later and tells you what to run. If only the Parallax app has the newer one, `plx` installs that version, which restarts `plxd` either way.
+`plx connect` never puts an older `plxd` over a newer one, whatever channel you give. It says it kept the newer one, sets that one up as a [login service](/docs/computers/keep-running) if it wasn't, and connects the computer with it. If only the Parallax app has the newer one, `plx` installs that version.
 
 The other `connect` commands, `approve`, `status`, `trace`, `unlink` and `remove`, install nothing.
 
@@ -74,6 +75,19 @@ npx plx-cli connect --channel stable --allow-older
 
 > [!WARNING]
 > An older `plxd` can't open threads that a newer one has saved, and may not be reachable until a newer one is back. [What that looks like, and how to fix it](/docs/computers/updates#threads-dont-load-after-an-install).
+
+## While agents are working
+
+Updating `plxd` or setting up its login service restarts it, which stops its agents. If any are working on that computer, `plx connect` says how many and asks first:
+
+```text
+! 2 agents are working on this computer. Finishing the update restarts plxd, which stops them.
+Restart plxd now? [y/N]
+```
+
+Press Enter to leave them working. `plx` then connects the computer with the `plxd` that's running, and tells you what to run once they're done. It asks the same way when it can't tell whether any are working.
+
+With no terminal, as in a script, `plx` can't ask, so it leaves them working. Add `--stop-agents` to restart `plxd` without being asked.
 
 ## Exit codes
 

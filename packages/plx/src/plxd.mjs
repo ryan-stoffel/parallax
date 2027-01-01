@@ -14,6 +14,7 @@ export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import
  * @property {(method: string, params?: object) => Promise<any>} call Sends a request and resolves
  *   to its result, or rejects with plxd's error message.
  * @property {() => void} close Ends `plxd attach`.
+ * @property {string} [version] The release that the running plxd is, as `initialize` answers.
  * @property {Promise<any>} [subscribed] With `subscribe`, `events/subscribe`'s answer.
  */
 
@@ -27,12 +28,13 @@ const STDERR_WAIT_MS = 100;
  * Speaks JSON-RPC with `child`, a `plxd attach`, and sends `initialize` first. Resolves once plxd
  * answered it.
  * @param {import("node:child_process").ChildProcess} child
- * @param {{ keepaliveMs?: number, subscribe?: object }} [options] `keepaliveMs` is shorter in
- *   tests. `subscribe` sends `events/subscribe` with these params right behind `initialize`, as the
- *   apps do (PLX-1480): plxd reads them in order and refuses it if `initialize` fails.
+ * @param {{ keepaliveMs?: number, signal?: AbortSignal, subscribe?: object }} [options] `keepaliveMs`
+ *   is shorter in tests. `signal` ends `plxd attach` for a plxd that takes too long. `subscribe` sends
+ *   `events/subscribe` with these params right behind `initialize`, as the apps do (PLX-1480): plxd
+ *   reads them in order and refuses it if `initialize` fails.
  * @returns {Promise<Plxd>}
  */
-export async function attach(child, { keepaliveMs = KEEPALIVE_MS, subscribe } = {}) {
+export async function attach(child, { keepaliveMs = KEEPALIVE_MS, signal, subscribe } = {}) {
   /** @type {Map<number, { resolve: (value: any) => void, reject: (error: Error) => void }>} */
   const waiting = new Map();
   let next = 1;
@@ -58,6 +60,16 @@ export async function attach(child, { keepaliveMs = KEEPALIVE_MS, subscribe } = 
     }, STDERR_WAIT_MS);
   });
   child.stdin?.on("error", () => {});
+  const close = () => {
+    clearInterval(keepalive);
+    child.stdin?.end();
+    child.stderr?.destroy();
+    child.kill();
+  };
+  signal?.addEventListener("abort", () => {
+    close();
+    end(new Error("plxd didn't answer in time."));
+  });
 
   let pending = "";
   child.stdout?.setEncoding("utf8");
@@ -93,8 +105,9 @@ export async function attach(child, { keepaliveMs = KEEPALIVE_MS, subscribe } = 
   const subscribed = subscribe && call("events/subscribe", subscribe);
   // Rejected with `initialize` when that fails, which already reports why.
   subscribed?.catch(() => {});
+  let version;
   try {
-    await initialized;
+    version = (await initialized)?.plxd;
   } catch (error) {
     child.kill();
     throw error;
@@ -102,12 +115,8 @@ export async function attach(child, { keepaliveMs = KEEPALIVE_MS, subscribe } = 
   if (!ended) keepalive = setInterval(() => call("host/health").catch(() => {}), keepaliveMs).unref();
   return {
     call,
+    version,
     ...(subscribed && { subscribed }),
-    close() {
-      clearInterval(keepalive);
-      child.stdin?.end();
-      child.stderr?.destroy();
-      child.kill();
-    },
+    close,
   };
 }

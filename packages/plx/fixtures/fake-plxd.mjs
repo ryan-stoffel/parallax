@@ -8,7 +8,8 @@
 // which a device pairs), `pairInMs` (how long after that code it pairs), `expiresInMs` (each
 // setup code's life), `idleMs` (when set, it exits after that long without a request, as plxd
 // closes a silent connection), `noCheck` (it has no `relay/check`, as an older plxd), `store` (whether
-// it opened its database), `runningAgents` (null for a plxd that doesn't say), and
+// it opened its database), `runningAgents` (null for a plxd that doesn't say), `release` (its version),
+// `silent` (a method it never answers), and
 // `requireApproval` and `proven` (0116), which an older plxd leaves out, with `joinsInMs` (how long
 // after the first code a device lets itself in, 0 for before plx gets that code) or `joinsOnline` (one
 // does as soon as the computer can be reached).
@@ -32,6 +33,9 @@ const state = {
   store: "ok",
   /** @type {number | null} */
   runningAgents: 0,
+  release: "0.0.0-test",
+  /** @type {string | undefined} */
+  silent: undefined,
   /** @type {boolean | undefined} */
   requireApproval: undefined,
   /** @type {boolean | undefined} */
@@ -76,7 +80,7 @@ const access = () => ({
 
 /** @type {Record<string, (params: any) => unknown>} */
 const methods = {
-  initialize: () => ({ plxd: "0.0.0-test", protocol: 1 }),
+  initialize: () => ({ plxd: state.release, protocol: 1 }),
   "host/health": () => ({ uptimeSecs: 1, store: state.store, runningAgents: state.runningAgents }),
   "relay/register": ({ token }) => {
     if (token !== "good-token") throw new Error("The relay refused the sign-in. Sign in again.");
@@ -186,6 +190,7 @@ process.stdin.on("data", (chunk) => {
     if (!line.trim()) continue;
     const { id, method, params } = JSON.parse(line);
     if (process.env["FAKE_PLXD_LOG"]) appendFileSync(process.env["FAKE_PLXD_LOG"], `${JSON.stringify({ method, params })}\n`);
+    if (method === state.silent) continue;
     const handler = methods[method];
     const reply = (/** @type {object} */ body) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...body })}\n`);
     if (!handler) {
