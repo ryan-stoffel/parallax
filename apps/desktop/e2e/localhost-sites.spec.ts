@@ -1,28 +1,19 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
-import { createServer, type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 
-import { close, launch, openThread, printFailure, type Launched } from "./launch";
+import { close, freePort, launch, openThread, printFailure, type Launched } from "./launch";
 
 // Another computer's localhost sites (PLX-1993, 0117) on a real connection: two apps, each with its
 // own fake-backend plxd, paired through `plxd dial` over HTTPS. A site runs in the mini's thread, and
 // the laptop's browser panel opens it. Both are this computer, so what shows the page came through the
 // mini's plxd is that it stops loading once the laptop's access ends, with the site still up. A fake
 // `tailscale` comes first on PATH, since an isolated data folder doesn't isolate the tailnet.
-
-/** A port nothing listens on now. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 /** A folder holding a `tailscale` that always fails. */
 function fakeTailscale(): string {

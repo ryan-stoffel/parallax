@@ -9,7 +9,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,20 +16,11 @@ import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
 import { uuidv7 } from "../src/renderer/uuidv7";
-import { close, launch, printFailure, type Launched } from "./launch";
+import { close, freePort, launch, printFailure, type Launched } from "./launch";
 
 // Move to another computer (PLX-1538) on a real connection: two apps, each with its own
 // fake-backend plxd, the laptop paired with the mini through `plxd dial` as in read-only.spec.ts.
 // The laptop moves its thread to the mini from the sidebar, and its follow-up runs there.
-
-/** A port nothing listens on now, for the mini's remote listener. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 /** A folder holding a `tailscale` that always fails. */
 function fakeTailscale(): string {

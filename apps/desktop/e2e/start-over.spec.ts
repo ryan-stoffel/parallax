@@ -2,14 +2,14 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:chil
 import { createPrivateKey, createPublicKey, createSign } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, type Server } from "node:http";
-import { createServer, type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { close, closeNotices, launch, printFailure, type Launched } from "./launch";
+import { close, closeNotices, freePort, launch, printFailure, type Launched } from "./launch";
 
 // Starting over with a new key (0091) on real connections: two apps, each with its own plxd. The
 // laptop is an account device of the mini's. The mini removes it, then makes its next key
@@ -20,14 +20,6 @@ import { close, closeNotices, launch, printFailure, type Launched } from "./laun
 const desktop = path.join(import.meta.dirname, "..");
 const plxd = process.env["PLXD_PATH"] ?? path.join(desktop, "../../target/debug/plxd");
 const USER = "user_1";
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 function fakeTailscale(): string {
   const bin = mkdtempSync(path.join(tmpdir(), "parallax-e2e-tailscale-"));

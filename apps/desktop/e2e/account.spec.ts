@@ -1,6 +1,6 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -9,7 +9,7 @@ import { createServer as createTlsServer } from "node:tls";
 import { expect, test } from "@playwright/test";
 
 import { uuidv7 } from "../src/renderer/uuidv7";
-import { close, launch, printFailure, stopServe, type Launched } from "./launch";
+import { close, freePort, launch, printFailure, stopServe, type Launched } from "./launch";
 
 // An account computer (0091) as the desktop app reaches it: a second fake-backend plxd, "build-box",
 // with Reach from anywhere on, saved as an `account:` host with its loopback route, as discovery
@@ -24,15 +24,6 @@ test.use({ actionTimeout: 30_000 });
 
 const desktop = path.join(import.meta.dirname, "..");
 const plxd = process.env["PLXD_PATH"] ?? path.join(desktop, "../../target/debug/plxd");
-
-/** A port nothing listens on now, for build-box's remote listener. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 let launched: Launched | undefined;
 let boxData: string;

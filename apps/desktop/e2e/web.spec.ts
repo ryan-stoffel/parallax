@@ -1,13 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtempSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 
-import { stopServe } from "./launch";
+import { freePort, stopServe } from "./launch";
 
 // The web client (PLX-651): plxd serves the renderer build over HTTPS on its remote listener, and
 // a browser pairs with the code the host shows. The browser is Electron's Chromium (browser.cjs),
@@ -15,15 +14,6 @@ import { stopServe } from "./launch";
 
 const desktop = path.join(import.meta.dirname, "..");
 const plxd = process.env["PLXD_PATH"] ?? path.join(desktop, "../../target/debug/plxd");
-
-/** A port nothing listens on now, for plxd's remote listener, so a developer's own plxd keeps 7341. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 test.describe.configure({ mode: "serial" });
 
