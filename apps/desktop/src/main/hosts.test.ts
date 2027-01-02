@@ -820,6 +820,8 @@ test("a pause shows at once, and the app's own looks wait minutes, while Try aga
 
 test("a pause's notice ends once a computer is reached through Parallax Connect, and a wake or the network coming back asks again (PLX-2017)", async () => {
   vi.useFakeTimers();
+  // The shortest wait, 5 minutes. A random one can end between two of the steps below.
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
   try {
     const { relay, reads } = await followed();
     relay.hosts.push({ hostId: newBox, name: "new-box", online: true, thisComputer: false });
@@ -864,6 +866,7 @@ test("a pause's notice ends once a computer is reached through Parallax Connect,
       expect(await reads(4.9), event).toBe(0);
     }
   } finally {
+    random.mockRestore();
     vi.useRealTimers();
     rmSync(fake.userData, { recursive: true, force: true });
   }
