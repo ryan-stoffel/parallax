@@ -301,11 +301,12 @@ impl WorktreeManager {
 
     /// What git ignores in `folder`, relative to it, with `index` as its index, else its own. A
     /// folder that a rule names ends in `/` and stands for all it holds, so `node_modules` is one
-    /// entry.
+    /// entry. With `untracked`, also every other file git doesn't track.
     pub(super) async fn ignored_paths(
         &self,
         folder: RunFolder<'_>,
         index: Option<&Path>,
+        untracked: bool,
     ) -> Result<BTreeSet<String>, WorktreeError> {
         let args = [
             "--no-optional-locks",
@@ -317,28 +318,40 @@ impl WorktreeManager {
             "--untracked-files=all",
             "--ignored=matching",
         ];
-        let status = match index {
-            Some(index) => {
-                let args = owned_args(&args);
-                self.git_with_index(folder, index, &args).await?
-            }
-            None => self.folder_git_ok(folder, &args).await?,
+        let status = if let Some(index) = index {
+            let args = owned_args(&args);
+            self.git_with_index(folder, index, &args).await?
+        } else {
+            // `untracked` is for a switch, which may take this long itself on a slow disk.
+            let limit = if untracked {
+                self.merge_timeout
+            } else {
+                DEFAULT_TIMEOUT
+            };
+            let (spec, cwd) = (self.folder_spec(folder, &args).await?, folder.path());
+            let status = self.exec_output(&spec, cwd, &args, limit).await?;
+            status.ok(cwd, &args)?
         };
         Ok(z_tokens(&status)
-            .filter_map(|entry| entry.strip_prefix("!! "))
+            .filter_map(|entry| {
+                let other = || entry.strip_prefix("?? ").filter(|_| untracked);
+                entry.strip_prefix("!! ").or_else(other)
+            })
             .map(str::to_owned)
             .collect())
     }
 
     /// The files git ignores in `folder` that would be lost if git wrote `files` there: git writes
     /// over one, puts a folder where one is, and removes the ones in a folder that a file replaces,
-    /// all without a word.
+    /// all without a word. With `untracked`, as for [`Self::ignored_paths`], any file git doesn't
+    /// track.
     pub(super) async fn ignored_in_the_way(
         &self,
         folder: RunFolder<'_>,
+        untracked: bool,
         files: impl Iterator<Item = &str>,
     ) -> Result<Vec<String>, WorktreeError> {
-        let ignored = self.ignored_paths(folder, None).await?;
+        let ignored = self.ignored_paths(folder, None, untracked).await?;
         // A worktree has a `.git`, so on a disk that ignores case it has a `.GIT` too, and writing
         // `.ENV` there writes over `.env`.
         let any_case = folder.path().join(".GIT").symlink_metadata().is_ok();
