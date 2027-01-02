@@ -1,10 +1,11 @@
 // What the hosted client keeps in this browser's IndexedDB (0108): its DPoP key, which IndexedDB
 // stores without its private half ever being readable, the account's access token for its day,
-// and the computers this browser reached, with each one's session and `approvedHosts`. Nothing
-// else is kept, and Sign out deletes it all (`clear`).
+// the computers this browser reached, with each one's session and `approvedHosts`, and its requests
+// to be let in (requests.ts). Nothing else is kept, and Sign out deletes it all (`clear`).
 
 import { newDpopKey } from "./crypto";
 import type { Token } from "./oauth";
+import type { AskedHosts } from "./requests";
 
 /**
  * A computer this browser reached: the user confirmed its code, or a computer reached before named
@@ -15,6 +16,8 @@ export interface Confirmed {
   name: string;
   session?: string;
   approvedHosts?: string[];
+  /** This browser's key there, when it isn't `Kept.key`. */
+  key?: CryptoKeyPair;
 }
 
 export interface Kept {
@@ -22,6 +25,8 @@ export interface Kept {
   token?: Token;
   /** By host id. */
   hosts: Record<string, Confirmed>;
+  /** This browser's requests, by host id. A computer here only isn't one it reached. */
+  asked?: AskedHosts;
   /** The computer the app last showed, which a page with no link opens. */
   last?: string;
 }
@@ -61,5 +66,5 @@ export async function load(): Promise<Kept> {
 
 export const save = (kept: Kept) => run("readwrite", (store) => store.put(kept, STORE));
 
-/** Deletes what this browser keeps: its key, the token, and every computer with its session. */
+/** Deletes what this browser keeps: its keys, the token, its requests, and every computer. */
 export const clear = () => run("readwrite", (store) => store.delete(STORE));

@@ -54,11 +54,13 @@ vi.mock("./hosted/flow", async (original) => ({
   },
 }));
 // Past the confirm screen, a socket that never opens, unless a test gives one.
-const relay = vi.hoisted(() => ({ open: () => new Promise<WebSocket>(() => {}) }));
+const relay = vi.hoisted(() => ({
+  open: (..._with: unknown[]) => new Promise<WebSocket>(() => {}),
+}));
 vi.mock("./hosted/relay", () => ({
   listHosts: vi.fn(),
   post: vi.fn(),
-  openSocket: () => relay.open(),
+  openSocket: (...args: unknown[]) => relay.open(...args),
 }));
 const kept = vi.hoisted(() => ({
   now: { hosts: {}, token: { token: "t", expiresAt: Date.now() + 60_000 } } as unknown as Kept,
@@ -233,6 +235,35 @@ test("a network that comes back checks the app's socket, and opens a lost one wi
     expect(await status()).toBe("connecting");
   } finally {
     open.mockRestore();
+  }
+});
+
+test("the app connects with the computer's own key, and keeps it when plxd ends the session (PLX-2092)", async () => {
+  const studio = "S".repeat(43);
+  const before = kept.now;
+  const own = { privateKey: "own" };
+  const computer = { name: "Studio", approvedHosts: ["B".repeat(43)], key: own };
+  kept.now = {
+    key: { privateKey: "browser" },
+    hosts: { [studio]: { ...computer, session: "s" } },
+    token: { token: "t", issuedAt: Date.now(), expiresAt: Date.now() + 60_000 },
+  } as unknown as Kept;
+  kept.saved.length = 0;
+  const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  const open = vi.spyOn(relay, "open").mockImplementation(async () => {
+    const { Refused } = await import("./hosted/wire");
+    throw new Refused(401, "computer");
+  });
+  try {
+    flow.reached = { hostId: studio, name: "Studio", session: "s" };
+    await loadPage();
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+    expect(open.mock.calls[0]!.slice(1)).toEqual(["t", studio, "s", own]);
+    expect(kept.saved.at(-1)!.hosts).toEqual({ [studio]: computer });
+  } finally {
+    open.mockRestore();
+    assign.mockRestore();
+    kept.now = before;
   }
 });
 

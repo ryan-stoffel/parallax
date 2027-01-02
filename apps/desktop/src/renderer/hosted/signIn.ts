@@ -4,15 +4,7 @@
 // that a device they already use shows the same code, so until then nothing goes but these.
 
 import { msg } from "../../i18n";
-import {
-  approvalCode,
-  base64url,
-  commitment,
-  fromBase64url,
-  proof,
-  randomBytes,
-  thumbprint,
-} from "./crypto";
+import { approvalCode, base64url, commitment, fromBase64url, proof, thumbprint } from "./crypto";
 import { hostUrl, type Answer } from "./wire";
 
 /** One `POST` to the host's `path`, with `headers` and a JSON `body`. */
@@ -50,11 +42,25 @@ export class SignInError extends Error {
  */
 export class UnprovenError extends SignInError {}
 
+/** A computer nothing vouches for gave a session at once, so there was no code to compare. */
+export class NoCodeError extends UnprovenError {}
+
+/** The request ended, denied or lapsed. Asking again starts a new one. */
+export class RequestOver extends SignInError {}
+
 /** The host's own reason, or `fallback`, which names `{{status}}`. */
-const refusal = ({ status, json }: Answer, fallback: string) =>
+const refusal = ({ status, json }: Answer, fallback: string, Refusal = SignInError) =>
   typeof json["error_description"] === "string"
-    ? new SignInError(json["error_description"])
-    : new SignInError(fallback, { status });
+    ? new Refusal(json["error_description"])
+    : new Refusal(fallback, { status });
+
+/** Why a step of a request was refused. A 401 says that the host has no such request now. */
+const stepRefusal = (answer: Answer) =>
+  refusal(
+    answer,
+    msg("That request wasn't allowed ({{status}})."),
+    answer.status === 401 ? RequestOver : SignInError,
+  );
 
 /** The bytes of a value a host sent, if it's base64url. */
 function decoded(value: unknown) {
@@ -70,7 +76,8 @@ function decoded(value: unknown) {
  * host approved gets a session at once, which counts only at a computer this browser reached
  * before or one their `approvedHosts` name (`confirmed`): any other computer that skips the code
  * may be one a lying relay made up. Otherwise the host holds a request, and this resolves with
- * its code.
+ * its code. `valueFor` gives the random value to send for the request (requests.ts), which the
+ * browser keeps before it's sent.
  */
 export async function signIn(
   post: Post,
@@ -79,6 +86,7 @@ export async function signIn(
   token: string,
   label: string,
   confirmed: boolean,
+  valueFor: (id: string, commitment: string) => Promise<Uint8Array<ArrayBuffer>>,
 ): Promise<{ session: string } | Waiting> {
   const account = "/api/auth/account";
   const started = await post(
@@ -88,7 +96,7 @@ export async function signIn(
   );
   const sessionOf = (answer: Answer) => {
     if (!confirmed)
-      throw new UnprovenError(
+      throw new NoCodeError(
         msg("That computer showed no code to compare, so this browser didn't connect to it."),
       );
     const session = answer.json["accessToken"];
@@ -109,10 +117,10 @@ export async function signIn(
       { request, ...body },
     );
   };
-  const value = randomBytes(32);
+  const value = await valueFor(request, committed);
   const step = await approval({ value: base64url(value) });
   if (step.status === 200) return sessionOf(step);
-  if (step.status !== 202) throw refusal(step, msg("That request wasn't allowed ({{status}})."));
+  if (step.status !== 202) throw stepRefusal(step);
   // Only now does the host show its value, which must be the one it committed to.
   const hostValue = decoded(step.json["value"]);
   if (!hostValue || (await commitment(hostValue)) !== committed)
@@ -129,8 +137,7 @@ export async function signIn(
           if (typeof session === "string" && session) return session;
           throw new SignInError(msg("That computer sent no session."));
         }
-        if (answer.status !== 202)
-          throw refusal(answer, msg("That request wasn't allowed ({{status}})."));
+        if (answer.status !== 202) throw stepRefusal(answer);
       }
       throw new SignInError(msg("That request wasn't allowed in time."));
     },

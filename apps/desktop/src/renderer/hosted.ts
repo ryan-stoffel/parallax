@@ -18,6 +18,7 @@ import { ConnectPause } from "../protocol/connectPause";
 import type { AccessState } from "../protocol/generated/protocol";
 import {
   computersOf,
+  keyAt,
   linkedHost,
   openComputer,
   reach,
@@ -156,7 +157,7 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
       if (!token || token.expiresAt <= Date.now()) return { error: "revoked" };
       if (pause.on) return { error: i18next.t(PAUSED) };
       try {
-        return await openSocket(build, token.token, hostId, session, kept.key);
+        return await openSocket(build, token.token, hostId, session, keyAt(kept, hostId));
       } catch (error) {
         if (error instanceof Paused) {
           pause.heard();
@@ -169,8 +170,8 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
         // The relay refused the token, or plxd the session: whichever it was signs in again.
         if (error.by === "relay") delete kept.token;
         else {
-          const { approvedHosts } = kept.hosts[hostId] ?? {};
-          kept.hosts[hostId] = { name, ...(approvedHosts && { approvedHosts }) };
+          const { session: _ended, ...computer } = kept.hosts[hostId] ?? { name };
+          kept.hosts[hostId] = computer;
         }
         await save(kept);
         return { error: "revoked" };

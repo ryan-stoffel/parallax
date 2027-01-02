@@ -134,9 +134,9 @@ test("a first computer counts only once the user confirms its code, and sends no
   expect(shown.code).toBe(
     await approvalCode(host.hostValue, sentValue, HOST, await thumbprint(e.state.key)),
   );
-  // Only the sign-in and the request's value so far, and nothing kept.
+  // Only the sign-in and the request's value so far, and the computer isn't kept.
   expect(host.calls.map((call) => call.path)).toEqual(["/api/auth/account", "/api/auth/approval"]);
-  expect(e.mocks.save).not.toHaveBeenCalled();
+  expect(e.state.hosts).toEqual({});
   confirm("match");
   expect(await reached).toEqual({ hostId: HOST, name: "studio", session: "session" });
   expect(host.calls.at(-1)!.body).toMatchObject({ request: "r1", wait: true });
