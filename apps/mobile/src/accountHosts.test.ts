@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { commitment, lacks, REQUEST_LIFETIME_MS } from "./access";
 import { AccountHosts, Denied, listHosts, relayProblem, silentNames } from "./accountHosts";
 import { allowThisPhone } from "./accountPrompts";
-import { connectPause } from "./connectPause";
+import { askNow, connectPause } from "./connectPause";
 import { base64url } from "./pairing";
 import { keeper } from "./setup";
 
@@ -503,6 +503,8 @@ beforeEach(() => {
   net.answers = {};
   net.sent.length = 0;
   net.wrongKey.clear();
+  net.down.clear();
+  net.refused = undefined;
   net.warmed.length = 0;
   net.warm = () => {};
   vi.useRealTimers();
@@ -1044,6 +1046,142 @@ test("while Parallax Connect is paused, this phone leaves the relay alone and st
     // A list that was just read says that it isn't paused, so a refusal asks nothing more.
     await vi.advanceTimersByTimeAsync(16_000);
   }
+});
+
+/** Fake time, each an hour after the last, as accountHosts.ts keeps when it read the list. */
+let clock = Date.now() + 86_400_000;
+/**
+ * The relay refuses each stream with `status`, and answers a read of the list with `list`, by its
+ * token, 100 ms later, or never. `open` connects `count` computers at once, and answers what each
+ * says. `reads` has each read's token.
+ */
+async function refusing(status: number, list: (token: string) => Response | undefined) {
+  vi.useFakeTimers({ now: (clock += 3_600_000) });
+  askNow();
+  net.refused = status;
+  net.down.add("127.0.0.1");
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", async (_: string, { headers }: { headers: { Authorization: string } }) => {
+    const token = headers.Authorization.replace("Bearer ", "");
+    reads.push(token);
+    const answer = list(token);
+    return new Promise<Response>((resolve) => answer && setTimeout(() => resolve(answer), 100));
+  });
+  const signedIn = { token: "token" };
+  const accounts = await AccountHosts.load(async () => signedIn.token, "iPhone");
+  const open = async (count: number) => {
+    const opened = Array.from({ length: count }, (_, i) => accounts.open(`h${i}`, { routes: [] }, {}, () => {}));
+    await vi.advanceTimersByTimeAsync(100);
+    return (await Promise.all(opened)).map((each) => ("error" in each ? each.error : undefined));
+  };
+  return { reads, open, signedIn };
+}
+
+const OFFLINE = "That computer is offline or asleep.";
+const PAUSE = expect.stringMatching(/^Parallax Connect is paused\./);
+
+test.each([
+  ["a list", 503, () => Response.json({ hosts: [] }), OFFLINE],
+  ["a 401", 503, () => Response.json({ error: "unauthorized" }, { status: 401 }), OFFLINE],
+  ["a 429", 503, () => Response.json({ error: "rate_limited" }, { status: 429 }), OFFLINE],
+  ["the relay's pause", 500, () => Response.json({ error: "paused" }, { status: 500 }), PAUSE],
+  ["Cloudflare's pause", 503, () => new Response("error code: 1103\n", { status: 503 }), PAUSE],
+])("5 computers that refuse at once read the list once, answered with %s", async (_, status, list, says) => {
+  const { reads, open } = await refusing(status, list);
+
+  expect(await open(5)).toEqual(Array(5).fill(says));
+  expect(reads).toHaveLength(1);
+
+  // Nor does each one's next try, until that answer is 15 seconds old.
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await open(5)).toEqual(Array(5).fill(says));
+  expect(reads).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await open(5)).toEqual(Array(5).fill(says));
+  expect(reads).toHaveLength(says === PAUSE ? 1 : 2);
+});
+
+test("a 500, which may be the relay's pause, takes a list read within the second", async () => {
+  let list = () => Response.json({ hosts: [] });
+  const { reads, open } = await refusing(500, () => list());
+  expect(await open(5)).toEqual(Array(5).fill("Parallax Connect refused the connection (500)."));
+  await open(5);
+  expect(reads).toHaveLength(1);
+
+  list = () => Response.json({ error: "paused" }, { status: 500 });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await open(5)).toEqual(Array(5).fill(PAUSE));
+  expect(reads).toHaveLength(2);
+});
+
+test("a 500 takes a newer list than a refused one, too", async () => {
+  let list = () => new Response("", { status: 401 });
+  const { reads, open } = await refusing(500, () => list());
+  await open(1);
+  list = () => Response.json({ error: "paused" }, { status: 500 });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await open(5)).toEqual(Array(5).fill(PAUSE));
+  expect(reads).toHaveLength(2);
+});
+
+test("a read that never answers holds nobody longer than 10 seconds", async () => {
+  let hangs = true;
+  const { reads, open } = await refusing(503, () => (hangs ? undefined : Response.json({ hosts: [] })));
+  const says = vi.fn();
+  void open(5).then(says);
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(says).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(says).toHaveBeenCalledWith(Array(5).fill(OFFLINE));
+  expect(reads).toHaveLength(1);
+
+  // The next try reads it again.
+  hangs = false;
+  expect(await open(5)).toEqual(Array(5).fill(OFFLINE));
+  expect(reads).toHaveLength(2);
+});
+
+test("a clock set back doesn't make an old list a new one", async () => {
+  const { reads, open } = await refusing(503, () => Response.json({ hosts: [] }));
+  await open(1);
+  vi.setSystemTime(Date.now() - 60_000);
+  await open(1);
+  expect(reads).toHaveLength(2);
+});
+
+test("a new token reads the list at once, whatever the relay said of the last one", async () => {
+  const { reads, open, signedIn } = await refusing(503, (token) =>
+    token === "token" ? new Response("", { status: 401 }) : Response.json({ hosts: [] }),
+  );
+  await open(1);
+  signedIn.token = "new";
+  await open(2);
+  expect(reads).toEqual(["token", "new"]);
+
+  // Nor does it wait for the last one's read.
+  const lists = [listHosts("token"), listHosts("new")];
+  await vi.advanceTimersByTimeAsync(100);
+  expect(await Promise.all(lists)).toEqual([undefined, { hosts: [], removed: [] }]);
+  expect(reads).toHaveLength(4);
+});
+
+test("Try again, a wake, and a returned network read the list anew at once", async () => {
+  let hangs = false;
+  const { reads, open } = await refusing(503, () => (hangs ? undefined : new Response("", { status: 401 })));
+  await open(5);
+  askNow();
+  await open(5);
+  expect(reads).toHaveLength(2);
+
+  // A wake's own read hangs when the network comes back only after it.
+  hangs = true;
+  askNow();
+  void listHosts("token");
+  await vi.advanceTimersByTimeAsync(500);
+  hangs = false;
+  askNow();
+  expect(await open(5)).toEqual(Array(5).fill(OFFLINE));
+  expect(reads).toHaveLength(4);
 });
 
 test("the list says who left, and a failed read is no list at all", async () => {

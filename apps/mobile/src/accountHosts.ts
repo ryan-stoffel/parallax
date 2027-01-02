@@ -35,7 +35,7 @@ import { addedBack, isRemoved, joinRemovals, removalsOf, stillListed, type Remov
 import type { AccountProof, RelayUsage } from "../../desktop/src/protocol/generated/protocol";
 import { saysPaused } from "../../desktop/src/protocol/connectPause";
 import { PAUSED, relayCapNotice } from "../../desktop/src/renderer/relayCap";
-import { connectPause } from "./connectPause";
+import { connectPause, listReads } from "./connectPause";
 import { keychain, spakePair } from "./host";
 import { base64url, fromBase64url, newDpopSecret, proof, thumbprint } from "./pairing";
 import { RELAY_URL } from "./push";
@@ -154,31 +154,70 @@ export function relayProblem(status: number | undefined, usage?: RelayUsage): st
 const lastUsage = new Map<string, RelayUsage | undefined>();
 /** When the relay last answered with that list, by `Date.now()`. */
 let listedAt = 0;
-/** For this long after that, a refused stream is that computer's, not a pause. The app reads the list as often. */
+/** For this long after an answer to a read, a refused stream asks for no other. The app reads the list as often. */
 const LISTED_MS = 15_000;
+/** The same for a stream refused with a 500: that may be a pause which began after the answer. */
+const LISTED_500_MS = 1_000;
+/** A read without an answer by then failed: its network may be gone, and everyone who shares it waits for it. */
+const READ_MS = 10_000;
 
 /**
  * The account's list, from Parallax Relay with the account's token, or undefined when the read
- * failed, or while Parallax Connect is paused. A relay from before `removed` marks nothing, and a
- * host in both counts as removed.
+ * failed, or while Parallax Connect is paused. A read under way with that token is shared.
  */
 export async function listHosts(token: string): Promise<HostList | undefined> {
   if (connectPause.on) return undefined;
+  const { underWay } = listReads;
+  if (underWay?.token === token) return underWay.list;
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const list = Promise.race([
+    readList(token),
+    new Promise<undefined>((resolve) => (late = setTimeout(() => resolve(undefined), READ_MS))),
+  ]);
+  listReads.underWay = { token, list };
+  try {
+    return await list;
+  } finally {
+    clearTimeout(late);
+    if (listReads.underWay?.list === list) listReads.underWay = undefined;
+  }
+}
+
+/** One read for `listHosts`. A relay from before `removed` marks nothing, and a host in both counts as removed. */
+async function readList(token: string): Promise<HostList | undefined> {
   const answer = await fetch(`${RELAY_URL}/v1/hosts`, {
     headers: { Authorization: `Bearer ${token}` },
   }).catch(() => undefined);
   if (!answer) return undefined;
   if (!answer.ok) {
     if (saysPaused(await answer.text().catch(() => ""))) connectPause.heard();
+    else listReads.refused = { token, at: Date.now() };
     return undefined;
   }
   connectPause.end();
+  listReads.refused = undefined;
   listedAt = Date.now();
   const body = (await answer.json().catch(() => undefined)) as Partial<HostList> | undefined;
   if (!Array.isArray(body?.hosts)) return undefined;
   for (const host of body.hosts) lastUsage.set(host.hostId, host.usage);
   const removed = body.removed ?? [];
   return { hosts: body.hosts.filter((h) => !removed.includes(h.hostId)), removed };
+}
+
+/**
+ * Whether the relay just answered a read of the list, so it isn't paused and a stream it refused
+ * with `status` needs no other. Its own paused answer is a 500, so that one takes a newer list. A
+ * refused list counts for `token` alone: nothing here refreshes a token the relay refused, and the
+ * next one may be taken.
+ */
+function justAnswered(status: number, token: string): boolean {
+  const { refused } = listReads;
+  const just = (at: number) => {
+    const ago = Date.now() - at;
+    // Less than none is a clock that was set back.
+    return ago >= 0 && ago <= (status === 500 ? LISTED_500_MS : LISTED_MS);
+  };
+  return just(listedAt) || (refused?.token === token && just(refused.at));
 }
 
 export class AccountHosts {
@@ -542,9 +581,8 @@ export class AccountHosts {
       problem: async () => {
         const status = bridge.refused();
         // The bridge sees only the status, and Cloudflare's error in the relay's place can have any.
-        // So the list says whether Parallax Connect is paused, unless it just said otherwise. The
-        // relay's own paused answer is a 500.
-        if (status === 500 || (status !== undefined && Date.now() - listedAt > LISTED_MS)) await listHosts(token);
+        // So the list says whether Parallax Connect is paused, unless it just said otherwise.
+        if (status !== undefined && !justAnswered(status, token)) await listHosts(token);
         return relayProblem(status, lastUsage.get(hostId));
       },
       relayEnd: bridge.closedWith,

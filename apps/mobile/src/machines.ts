@@ -14,7 +14,7 @@ import { forgetConnection } from "../../desktop/src/renderer/ConnectionStatus";
 import { WebHost } from "../../desktop/src/renderer/webBridge";
 import { privateFile, type PinnedSocket } from "../modules/pinned-tls";
 import type { AccountHosts, Gate } from "./accountHosts";
-import { connectPause } from "./connectPause";
+import { askNow } from "./connectPause";
 import { writeConnectionLine } from "./connectionLog";
 import { loadSaved, pairedSocket } from "./host";
 import { ordered, RECHECK_MS } from "./routes";
@@ -96,7 +96,7 @@ export class Fleet {
       },
       // The user asked, so Parallax Connect is tried now too.
       retry: async (id) => {
-        connectPause.end();
+        askNow();
         this.hosts.get(id)?.retry();
       },
     } as Partial<ParallaxBridge> as ParallaxBridge;
