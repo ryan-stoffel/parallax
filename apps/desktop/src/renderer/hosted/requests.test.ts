@@ -13,7 +13,8 @@ import {
 import { installFakeIndexedDb } from "./fakeIndexedDb";
 import { keyAt, reach, type Again, type FlowEnv } from "./flow";
 import { signOut } from "./signOut";
-import { clear, load, save, type Kept } from "./store";
+import type { Token } from "./oauth";
+import { change, clear, load, type Kept } from "./store";
 import type { Answer } from "./wire";
 
 // A browser that is reloaded, or loses an answer, around the Allow (PLX-2092), against a stand-in
@@ -26,6 +27,9 @@ const LINK = `https://app.parallax.codes/#connect=${HOST}`;
 const MINUTE = 60_000;
 /** The time, for the page and the stand-in. */
 let now: number;
+
+/** Keeps `next`, as another tab or an earlier page did. */
+const save = (next: Kept) => change((kept) => void Object.assign(kept, next));
 
 beforeEach(() => {
   installFakeIndexedDb();
@@ -60,6 +64,7 @@ async function proven(headers: Record<string, string>): Promise<string> {
 class Plxd {
   pending?: Pending;
   readonly approved = new Set<string>();
+  readonly removed = new Set<string>();
   starts: number[] = [];
   asked: { path: string; key: string; body: Record<string, unknown> }[] = [];
   #changed: (() => void)[] = [];
@@ -92,6 +97,13 @@ class Plxd {
     this.#change();
   }
 
+  /** The user removes the browser with `key` in Settings. */
+  remove(key: string) {
+    this.approved.delete(key);
+    this.removed.add(key);
+    if (this.pending?.key === key) this.pending = undefined;
+  }
+
   /** Answers every held call that its request still waits, as after `APPROVAL_WAIT`. */
   #held = 0;
   endWaits() {
@@ -109,6 +121,7 @@ class Plxd {
     const refused = (why: string, status = 401) => ({ status, json: { error_description: why } });
     const session = { status: 200, json: { accessToken: `session of ${key}` } };
     if (path === "/api/auth/account") {
+      if (this.removed.has(key)) return refused("this device was removed", 403);
       const waiting = this.#live();
       if (this.approved.has(key)) {
         if (waiting?.key === key) this.pending = undefined;
@@ -134,12 +147,14 @@ class Plxd {
       };
     }
     const held = this.#held;
-    if (body["deny"]) this.deny();
-    if (body["deny"]) return { status: 200, json: { status: "denied" } };
     for (;;) {
       const pending = this.#live();
       if (pending?.id !== body["request"] || pending?.key !== key)
         return refused("no such request: it lapsed, was denied, or is another key's");
+      if (body["deny"]) {
+        this.deny();
+        return { status: 200, json: { status: "denied" } };
+      }
       const value = body["value"] as string | undefined;
       if (value && pending!.clientValue && pending!.clientValue !== value)
         return refused("the request already has another value");
@@ -149,7 +164,10 @@ class Plxd {
         return session;
       }
       if (!body["wait"] || held !== this.#held)
-        return { status: 202, json: { value: base64url(pending!.hostValue) } };
+        return {
+          status: 202,
+          json: { value: pending!.clientValue ? base64url(pending!.hostValue) : null },
+        };
       await new Promise<void>((resolve) => this.#changed.push(resolve));
     }
   }
@@ -172,6 +190,8 @@ async function open(answer: Post, url = LINK) {
   const never = new Promise<never>(() => {});
   const screens: Screen[] = [];
   let act: (action: Action) => void = () => {};
+  let signedIn: (token: Token & { connect?: string }) => void;
+  const finished = new Promise<Token & { connect?: string }>((resolve) => (signedIn = resolve));
   const page = {
     screens,
     cut: (_body: Record<string, unknown>): boolean => false,
@@ -184,6 +204,8 @@ async function open(answer: Post, url = LINK) {
       return screens.at(-1) as Extract<Screen, { kind: K }>;
     },
     act: (action: Action) => act(action),
+    /** Ends the callback's exchange with Clerk. */
+    signedIn: (token: Token & { connect?: string }) => signedIn(token),
     reload: () => void (gone = true),
     /** What Try again runs, once it's chosen. */
     async tryAgain() {
@@ -194,8 +216,9 @@ async function open(answer: Post, url = LINK) {
       page.again = undefined;
       const shown = screens.length;
       if (again) {
-        page.reached = reach(env, again);
-        await vi.waitFor(() => expect(screens.length).toBeGreaterThan(shown));
+        let ended = false;
+        page.reached = reach(env, again).finally(() => (ended = true));
+        await vi.waitFor(() => expect(ended || screens.length > shown).toBe(true));
       }
       return again;
     },
@@ -204,12 +227,14 @@ async function open(answer: Post, url = LINK) {
   const env: FlowEnv = {
     build: HOSTED_BUILDS.production,
     url: new URL(url),
-    load: async () => (gone ? never : structuredClone(await load())),
-    save: async (next) => {
-      if (gone) return never;
-      if (page.failSave(next)) throw new Error("the browser's storage is full");
-      await save(structuredClone(next));
-    },
+    load: async () => (gone ? never : load()),
+    change: async (edit) =>
+      gone
+        ? never
+        : change((kept) => {
+            edit(kept);
+            if (page.failSave(kept)) throw new Error("the browser's storage is full");
+          }),
     show: (screen) => {
       if (gone) return never;
       screens.push(screen);
@@ -219,7 +244,7 @@ async function open(answer: Post, url = LINK) {
     replaceUrl: () => {},
     retry: (again) => (page.again = again),
     authorizeUrl: async () => "clerk",
-    finishSignIn: vi.fn(),
+    finishSignIn: () => finished,
     listHosts: async () => [{ hostId: HOST, name: "studio", online: true }],
     post: () => async (path, headers, body) => {
       if (gone) return never;
@@ -391,6 +416,76 @@ test("what another tab keeps meanwhile stays", async () => {
   expect((await expectIn(page)).hosts[OTHER]).toEqual(other);
 });
 
+test("a sign-in that ends after another tab changed what's kept keeps that change", async () => {
+  const before = { name: "build box", session: "its session" };
+  await load();
+  await change((kept) => {
+    kept.hosts = { [HOST]: { name: "studio" }, [OTHER]: before };
+    kept.last = HOST;
+  });
+  const page = await open(serving(new Plxd()), "https://app.parallax.codes/oauth/callback?code=c");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Meanwhile the codes of one computer don't match in another tab.
+  await change((kept) => {
+    kept.hosts = { [OTHER]: before };
+    delete kept.last;
+  });
+  page.signedIn({ token: "new", issuedAt: now, expiresAt: now + 1440 * MINUTE });
+  expect(await page.reached).toEqual({ hostId: OTHER, ...before });
+  const kept = await load();
+  expect(kept.hosts).toEqual({ [OTHER]: before });
+  expect(kept.token!.token).toBe("new");
+});
+
+test("two tabs that keep something at once both keep it", async () => {
+  await load();
+  const names = ["a", "b", "c"];
+  await Promise.all(names.map((name) => change((kept) => (kept.hosts[name] = { name }))));
+  expect(Object.keys((await load()).hosts)).toEqual(names);
+});
+
+test("two tabs opened at once show one code, and get in", async () => {
+  const plxd = new Plxd();
+  const [first, second] = await Promise.all([open(serving(plxd)), open(serving(plxd))]);
+  const { code } = await first.until("compare");
+  expect((await second.until("compare")).code).toBe(code);
+  first.act("match");
+  await first.until("waiting");
+  plxd.allow();
+  await expectIn(first);
+  second.act("match");
+  await second.tryAgain();
+  await expectIn(second);
+});
+
+test("a browser's two first tabs make one key, which the session is for", async () => {
+  installFakeIndexedDb();
+  const tabs = await Promise.all([load(), load()]);
+  const keys = await Promise.all([...tabs, await load()].map(({ key }) => thumbprint(key)));
+  expect(new Set(keys).size).toBe(1);
+});
+
+test("codes that don't match in one tab keep the computer forgotten in another that waits", async () => {
+  const session = { status: 200, json: { accessToken: "fake" } };
+  const plxd = new Plxd();
+  let answers: (() => void) | undefined;
+  const { page } = await comparing(plxd);
+  const answer: Post = async (path, headers, body) => {
+    if (!("wait" in body)) return serving(plxd)(path, headers, body);
+    await new Promise<void>((resolve) => (answers = resolve));
+    return session;
+  };
+  const waits = await open(answer);
+  await waits.until("compare");
+  waits.act("match");
+  await vi.waitFor(() => expect(answers).toBeDefined());
+  page.act("noMatch");
+  await page.until("failed");
+  answers!();
+  expect((await waits.until("failed")).kind).toBe("failed");
+  expect((await load()).hosts).toEqual({});
+});
+
 test("reloaded while the new key's code shows, the browser shows the same one", async () => {
   const plxd = new Plxd();
   const first = await comparing(plxd);
@@ -441,6 +536,99 @@ test("a request denied while the page was gone says so, and the next try starts 
   await next.tryAgain();
   expect((await next.until("compare")).code).toBe(await plxd.code());
   expect(new Set(values(plxd)).size).toBe(2);
+});
+
+/** Runs pages until a second code shows, for the new key, since the first got its Allow with no page. */
+async function comparingTwice(plxd: Plxd) {
+  (await comparing(plxd)).page.reload();
+  plxd.allow();
+  return comparing(plxd);
+}
+
+test("the new key's request denied while the page was gone keeps the key for the next one", async () => {
+  const plxd = new Plxd();
+  const { page } = await comparingTwice(plxd);
+  page.reload();
+  plxd.deny();
+
+  // The computer already has another request of that key by now, and takes no other key's.
+  const next = await open(serving(plxd));
+  expect((await next.until("failed")).message).toBe("That request wasn't allowed.");
+  await next.tryAgain();
+  expect((await next.until("compare")).code).toBe(await plxd.code());
+  next.act("match");
+  await next.until("waiting");
+  plxd.allow();
+  await expectIn(next);
+});
+
+test("a request denied while the page waits is over, and codes that don't match drop its key", async () => {
+  const plxd = new Plxd();
+  const { page } = await comparingTwice(plxd);
+  const first = plxd.pending!.key;
+  page.act("match");
+  await page.until("waiting");
+  plxd.deny();
+  await page.tryAgain();
+  expect((await page.until("compare")).code).toBe(await plxd.code());
+  expect(plxd.pending!.key).toBe(first);
+  page.act("noMatch");
+  await page.until("failed");
+  const kept = await load();
+  expect(kept.hosts).toEqual({});
+  expect(kept.asked).toEqual({ [HOST]: { starts: [now, now, now] } });
+});
+
+test("a new key whose first answer was lost is used again", async () => {
+  const plxd = new Plxd();
+  (await comparing(plxd)).page.reload();
+  plxd.allow();
+  let lost = false;
+  const page = await open(async (path, headers, body) => {
+    const answered = await serving(plxd)(path, headers, body);
+    if (answered.status === 202 && !lost) {
+      lost = true;
+      throw new Error("the connection was lost");
+    }
+    return answered;
+  });
+  await page.until("failed");
+  await page.tryAgain();
+  expect((await page.until("compare")).code).toBe(await plxd.code());
+});
+
+test("a new key that the user removed before its session isn't used again", async () => {
+  const plxd = new Plxd();
+  const { page } = await comparingTwice(plxd);
+  page.reload();
+  plxd.allow();
+  plxd.remove(plxd.pending!.key);
+
+  const next = await open(serving(plxd));
+  expect((await next.until("failed")).message).toBe("this device was removed");
+  await next.tryAgain();
+  expect((await next.until("compare")).code).toBe(await plxd.code());
+});
+
+test("a computer that has another value for the request stays one request until it lapses", async () => {
+  const plxd = new Plxd();
+  const { page } = await comparing(plxd);
+  // The user says that the codes don't match, and the computer doesn't hear it.
+  const { pending } = plxd;
+  page.act("noMatch");
+  await page.until("failed");
+  plxd.pending = pending;
+
+  for (let i = 0; i < 6; i++) {
+    now += MINUTE;
+    const next = await open(serving(plxd));
+    expect((await next.until("failed")).message).toBe("the request already has another value");
+  }
+  expect((await load()).asked![HOST]!.starts).toHaveLength(2);
+  now += 4 * MINUTE;
+  const last = await open(serving(plxd));
+  await last.tryAgain();
+  expect((await last.until("compare")).code).toBe(await plxd.code());
 });
 
 test("a request that lapsed is asked again with a new value", async () => {
@@ -501,6 +689,8 @@ test("codes that don't match name no computer, even when the browser can't save"
 
 // A fake computer, which a relay can put behind an answer, sets no limits and follows no rules.
 
+/** A request's id, in plxd's form. */
+const requestId = (n: number) => `${n}`.padStart(22, "r");
 const NO_CODE = "That computer showed no code to compare, so this browser didn't connect to it.";
 
 test("a computer that gives every key a session with no code is never used", async () => {
@@ -526,7 +716,7 @@ test("a computer that gives a session in place of its code is never used, and ge
   const committed = await commitment(hostValue);
   const page = await open(async (path, _, body) => {
     if (path === "/api/auth/account")
-      return { status: 202, json: { request: "r1", commitment: committed } };
+      return { status: 202, json: { request: requestId(1), commitment: committed } };
     sent.push((body as { value: string }).value);
     return { status: 200, json: { accessToken: "fake" } };
   });
@@ -539,8 +729,8 @@ test("a computer that gives a session in place of its code is never used, and ge
 });
 
 test.each([
-  ["request", (n: number) => ({ request: `r${n}`, hostValue: 7 })],
-  ["commitment", (n: number) => ({ request: "r1", hostValue: n })],
+  ["request", (n: number) => ({ request: requestId(n), hostValue: 7 })],
+  ["commitment", (n: number) => ({ request: requestId(1), hostValue: n })],
 ])(
   "a computer that answers each try with another %s gets no new code while one waits",
   async (_, nth) => {
@@ -561,6 +751,25 @@ test.each([
     expect(sent).toHaveLength(1);
   },
 );
+
+test.each([
+  ["id", { request: "r1" }],
+  ["id", { request: "r".repeat(5000) }],
+  ["id", {}],
+  ["commitment", { commitment: "c".repeat(44) }],
+  ["commitment", { commitment: `${"c".repeat(42)}=` }],
+])("a request whose %s isn't in plxd's form is refused, and not kept: %o", async (_, wrong) => {
+  const sent: string[] = [];
+  const good = { request: requestId(1), commitment: "c".repeat(43) };
+  const json = Object.keys(wrong).length ? { ...good, ...wrong } : { commitment: good.commitment };
+  const page = await open(async (path) => {
+    sent.push(path);
+    return { status: 202, json };
+  });
+  expect((await page.until("failed")).message).toBe("Another computer answered for that one.");
+  expect(sent).toEqual(["/api/auth/account"]);
+  expect((await load()).asked ?? {}).toEqual({});
+});
 
 test("a sixth request in an hour isn't started, whatever the computer allows", async () => {
   const plxd = new Plxd();

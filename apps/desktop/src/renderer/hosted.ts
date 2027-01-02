@@ -33,7 +33,7 @@ import { Paused } from "./hosted/paused";
 import { listHosts, openSocket, post } from "./hosted/relay";
 import { Refused } from "./hosted/wire";
 import { CHANNEL, finishSignOut, followSignOut, signOut, type LeaveEnv } from "./hosted/signOut";
-import { clear, load as loadKept, save as saveKept, type Kept } from "./hosted/store";
+import { change as changeKept, clear, load as loadKept, type Kept } from "./hosted/store";
 import { languageChoice } from "./language";
 import { PAUSED } from "./relayCap";
 import { applyTheme } from "./theme";
@@ -58,8 +58,12 @@ const load = async (): Promise<Kept> => {
   return left ? never : kept;
 };
 
-/** The store's `save`. A page that leaves saves nothing more, and what waits on it stops there. */
-const save = (kept: Kept): Promise<unknown> => (left ? never : saveKept(kept));
+/** The store's `change`. A page that leaves saves nothing more, and what waits on it stops there. */
+const change = async (edit: (kept: Kept) => void): Promise<Kept> => {
+  if (left) return never;
+  const kept = await changeKept(edit);
+  return left ? never : kept;
+};
 
 /**
  * For a page about to unload, signed out, and never to be used again: it reads and saves nothing
@@ -113,7 +117,7 @@ async function start(): Promise<void> {
     build,
     url: new URL(location.href),
     load,
-    save,
+    change,
     show,
     navigate: (url) => location.assign(url),
     replaceUrl: (path) => history.replaceState(null, "", path),
@@ -167,13 +171,14 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
           return { error: i18next.t(msg("Couldn't reach that computer.")) };
         const { status } = error;
         if (status !== 401) return { error: i18next.t(relayProblem(status), { status }) };
-        // The relay refused the token, or plxd the session: whichever it was signs in again.
-        if (error.by === "relay") delete kept.token;
-        else {
-          const { session: _ended, ...computer } = kept.hosts[hostId] ?? { name };
-          kept.hosts[hostId] = computer;
-        }
-        await save(kept);
+        // The relay refused the token, or plxd the session: whichever it was signs in again, unless
+        // another tab has a new one already.
+        await change((now) => {
+          const computer = now.hosts[hostId];
+          if (error.by === "relay") {
+            if (now.token?.token === token.token) delete now.token;
+          } else if (computer?.session === session) delete computer.session;
+        });
         return { error: "revoked" };
       }
     },
@@ -238,8 +243,7 @@ async function runApp({ hostId, name, session }: Reached, tabs: BroadcastChannel
 async function keepApprovedHosts(host: WebHost, hostId: string): Promise<void> {
   const answer = await host.request("access/get", {});
   if ("error" in answer) return;
-  const kept = await load();
-  if (withApprovedHosts(kept, hostId, answer.result as AccessState)) await save(kept);
+  await change((kept) => withApprovedHosts(kept, hostId, answer.result as AccessState));
 }
 
 // 0108: the page refuses to run inside a frame. The Worker's `frame-ancestors 'none'` stops one

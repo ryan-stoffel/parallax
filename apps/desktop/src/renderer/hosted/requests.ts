@@ -1,8 +1,9 @@
 // This browser's requests to be let in at a computer (0091), which IndexedDB keeps by host id so a
-// reload goes on with one that waits. The rules are `client_value`'s in daemon/src/remote.rs and the
-// phone's access.ts's: a computer gets one random value per request, another request or commitment
-// while one waits is refused, and at most 5 start an hour, since a fake computer sets no limits.
-// Pure, so it's tested without a browser.
+// reload goes on with one that waits. A computer gets one random value per request, and at most 5
+// start an hour, since a fake computer sets no limits. Another request or commitment while one waits
+// fails that try and ends the kept one, so the user's next try can start another. `client_value` in
+// daemon/src/remote.rs fails every try until the 10 minutes are up. Pure, so it's tested without a
+// browser.
 
 import { msg } from "../../i18n";
 import { randomBytes } from "./crypto";
@@ -22,21 +23,18 @@ export interface Asked {
     commitment: string;
     value: Uint8Array<ArrayBuffer>;
     until: number;
-    /** The key it's for, when that isn't the browser's own. */
-    key?: CryptoKeyPair;
   };
+  /**
+   * This browser's key for them, when it isn't `Kept.key`. It stays when a request is over, since
+   * plxd may have a later one of the same key, which refuses any other key until it lapses.
+   */
+  key?: CryptoKeyPair;
   /** When new ones started, in the last hour. */
   starts: number[];
 }
 
 /** By host id. */
 export type AskedHosts = Record<string, Asked>;
-
-/** The request that may still wait at `hostId`, if any. */
-export function waitingAt(asked: AskedHosts | undefined, hostId: string, now: number) {
-  const request = asked?.[hostId]?.request;
-  return request && request.until > now ? request : undefined;
-}
 
 /**
  * `asked` with the request `id` a computer answered with, whose `value` this browser sends: the
@@ -51,8 +49,8 @@ export function withRequest(
   now: number,
   key?: CryptoKeyPair,
 ): AskedHosts {
-  const waiting = waitingAt(asked, hostId, now);
-  if (waiting) {
+  const waiting = asked?.[hostId]?.request;
+  if (waiting && waiting.until > now) {
     // The one that waited is over, denied while the page was gone, or this isn't that computer.
     if (waiting.id !== id || waiting.commitment !== commitment)
       throw new RequestOver(msg("That request wasn't allowed."));
@@ -68,12 +66,29 @@ export function withRequest(
   if (starts.length >= MAX_PER_HOUR)
     throw new SignInError(msg("That's 5 tries with this computer this hour. Try again later."));
   const value = randomBytes(32);
-  const request = { id, commitment, value, until: now + LIFETIME_MS, ...(key && { key }) };
-  return { ...hosts, [hostId]: { request, starts: [...starts, now] } };
+  const request = { id, commitment, value, until: now + LIFETIME_MS };
+  return { ...hosts, [hostId]: { request, starts: [...starts, now], ...(key && { key }) } };
 }
 
-/** `asked` once the request at `hostId` is over. What it started within the hour still counts. */
+/** `asked` once the request at `hostId` is over. The next one there is for the same key. */
 export function withoutRequest(asked: AskedHosts | undefined, hostId: string): AskedHosts {
   const { [hostId]: ended, ...others } = asked ?? {};
-  return ended ? { ...others, [hostId]: { starts: ended.starts } } : others;
+  if (!ended) return others;
+  const { request: _over, ...rest } = ended;
+  return { ...others, [hostId]: rest };
+}
+
+/**
+ * `asked` with `key` for the next request at `hostId`, or the browser's own without one, and with
+ * nothing of the requests there but when they started, which still counts.
+ */
+export function withKey(
+  asked: AskedHosts | undefined,
+  hostId: string,
+  key?: CryptoKeyPair,
+): AskedHosts {
+  const { [hostId]: before, ...others } = asked ?? {};
+  const starts = before?.starts ?? [];
+  if (!key && !starts.length) return others;
+  return { ...others, [hostId]: { starts, ...(key && { key }) } };
 }

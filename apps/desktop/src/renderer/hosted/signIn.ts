@@ -13,6 +13,13 @@ export type Post = (path: string, headers: Record<string, string>, body: object)
 /** How long a new device's request waits for Allow (`REQUEST_LIFETIME` in plxd), and a margin. */
 const REQUEST_LIFETIME_MS = 10 * 60_000 + 10_000;
 
+/** A request's id as plxd makes it, 16 random bytes in base64url. */
+const REQUEST_ID = /^[A-Za-z0-9_-]{22}$/;
+/** plxd's commitment to its value for a request, a SHA-256 in base64url. */
+const COMMITMENT = /^[A-Za-z0-9_-]{43}$/;
+/** Why plxd refuses a removed key (`DEVICE_REMOVED`). */
+const DEVICE_REMOVED = "this device was removed";
+
 /** A sign-in the host is holding until a device the user already uses allows it. */
 export interface Waiting {
   /** The six digits both ends show. */
@@ -48,19 +55,18 @@ export class NoCodeError extends UnprovenError {}
 /** The request ended, denied or lapsed. Asking again starts a new one. */
 export class RequestOver extends SignInError {}
 
+/** The user removed this key from the computer, which refuses it for good. */
+export class KeyRemoved extends SignInError {}
+
 /** The host's own reason, or `fallback`, which names `{{status}}`. */
 const refusal = ({ status, json }: Answer, fallback: string, Refusal = SignInError) =>
   typeof json["error_description"] === "string"
     ? new Refusal(json["error_description"])
     : new Refusal(fallback, { status });
 
-/** Why a step of a request was refused. A 401 says that the host has no such request now. */
-const stepRefusal = (answer: Answer) =>
-  refusal(
-    answer,
-    msg("That request wasn't allowed ({{status}})."),
-    answer.status === 401 ? RequestOver : SignInError,
-  );
+/** Why a step of a request was refused. */
+const stepRefusal = (answer: Answer, Refusal = SignInError) =>
+  refusal(answer, msg("That request wasn't allowed ({{status}})."), Refusal);
 
 /** The bytes of a value a host sent, if it's base64url. */
 function decoded(value: unknown) {
@@ -106,9 +112,15 @@ export async function signIn(
   };
   if (started.status === 200) return sessionOf(started);
   if (started.status !== 202)
-    throw refusal(started, msg("That computer refused this browser ({{status}})."));
+    throw refusal(
+      started,
+      msg("That computer refused this browser ({{status}})."),
+      started.json["error_description"] === DEVICE_REMOVED ? KeyRemoved : SignInError,
+    );
   const request = String(started.json["request"]);
   const committed = String(started.json["commitment"]);
+  if (!REQUEST_ID.test(request) || !COMMITMENT.test(committed))
+    throw new UnprovenError(msg("Another computer answered for that one."));
   const approval = async (body: object) => {
     const path = "/api/auth/approval";
     return post(
@@ -120,6 +132,8 @@ export async function signIn(
   const value = await valueFor(request, committed);
   const step = await approval({ value: base64url(value) });
   if (step.status === 200) return sessionOf(step);
+  // A 401 here may mean that the host has this request with another value, sent before. Kept as it
+  // is, it stays one request until the host's lapses, however often the user tries.
   if (step.status !== 202) throw stepRefusal(step);
   // Only now does the host show its value, which must be the one it committed to.
   const hostValue = decoded(step.json["value"]);
@@ -137,7 +151,9 @@ export async function signIn(
           if (typeof session === "string" && session) return session;
           throw new SignInError(msg("That computer sent no session."));
         }
-        if (answer.status !== 202) throw stepRefusal(answer);
+        // A 401 says that the host has no such request now.
+        if (answer.status !== 202)
+          throw stepRefusal(answer, answer.status === 401 ? RequestOver : SignInError);
       }
       throw new SignInError(msg("That request wasn't allowed in time."));
     },

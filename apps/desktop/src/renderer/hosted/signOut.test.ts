@@ -1,8 +1,9 @@
 import { beforeEach, expect, test } from "vite-plus/test";
 
+import { thumbprint } from "./crypto";
 import { installFakeIndexedDb } from "./fakeIndexedDb";
 import { finishSignOut, followSignOut, signOut, type LeaveEnv } from "./signOut";
-import { clear, load, save } from "./store";
+import { change, clear, load } from "./store";
 
 /** A `Storage` over a map. */
 function storage(entries: Record<string, string> = {}): Storage {
@@ -43,12 +44,12 @@ function leaving(
 
 /** A browser that signed in and reached a computer. */
 async function signedIn() {
-  const kept = await load();
-  kept.token = { token: "access", issuedAt: 1, expiresAt: 2 };
-  kept.hosts = { [HOST]: { name: "Mac mini", session: "session", approvedHosts: [] } };
-  kept.last = HOST;
-  await save(kept);
-  return kept;
+  await load();
+  return change((kept) => {
+    kept.token = { token: "access", issuedAt: 1, expiresAt: 2 };
+    kept.hosts = { [HOST]: { name: "Mac mini", session: "session", approvedHosts: [] } };
+    kept.last = HOST;
+  });
 }
 
 test("Sign out deletes the key, token, computers, and the app's localStorage, then replaces the page", async () => {
@@ -67,7 +68,7 @@ test("Sign out deletes the key, token, computers, and the app's localStorage, th
   expect(session.getItem("parallax.signIn")).toBeNull();
   // The next load starts as a new browser: another key, no token, no computers.
   const after = await load();
-  expect(after.key).not.toBe(before.key);
+  expect(await thumbprint(after.key)).not.toBe(await thumbprint(before.key));
   expect(after.token).toBeUndefined();
   expect(after.hosts).toEqual({});
   expect(after.last).toBeUndefined();
@@ -85,6 +86,13 @@ test("the load after Sign out deletes what the page wrote as it unloaded", async
 
   expect(local.length).toBe(0);
   expect(session.length).toBe(0);
+  expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(0);
+});
+
+test("a change on its way when another tab signed out keeps nothing", async () => {
+  await signedIn();
+  await clear();
+  await expect(change((kept) => (kept.last = HOST))).rejects.toThrow("keeps nothing");
   expect(databases.get("parallax-hosted")!.get("kept")!.size).toBe(0);
 });
 

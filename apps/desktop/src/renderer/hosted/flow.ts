@@ -15,8 +15,9 @@ import { newDpopKey } from "./crypto";
 import { Paused } from "./paused";
 import { Refused, type Listed } from "./wire";
 import { UnfinishedSignIn, type Token } from "./oauth";
-import { waitingAt, withoutRequest, withRequest } from "./requests";
+import { withKey, withoutRequest, withRequest } from "./requests";
 import {
+  KeyRemoved,
   NoCodeError,
   RequestOver,
   signIn,
@@ -52,7 +53,8 @@ export interface FlowEnv {
   build: HostedBuild;
   url: URL;
   load(): Promise<Kept>;
-  save(kept: Kept): Promise<unknown>;
+  /** Changes what's kept as it is now, since another tab may have changed it, and answers with it. */
+  change(edit: (kept: Kept) => void): Promise<Kept>;
   /** Shows `screen`, and resolves to the choice the user made there. One without choices never does. */
   show(screen: Screen): Promise<Action>;
   /** Leaves the page for `url`, as for Clerk's sign-in. */
@@ -76,6 +78,8 @@ const FRESH_MS = 45_000;
 const MIN_LEFT_MS = 60_000;
 
 const HOST_ID = /^[A-Za-z0-9_-]{43}$/;
+
+const NO_MATCH = msg("This browser didn't connect to {{name}}, since the codes didn't match.");
 
 /**
  * Whether the browser reached `hostId` before, or a computer it reached names it in
@@ -193,14 +197,13 @@ function fail(
  * whose Try again runs them with a new `again`.
  */
 export async function reach(env: FlowEnv, again?: Again): Promise<Reached | undefined> {
-  const kept = await env.load();
+  let kept = await env.load();
   let connect: string | undefined;
   if (again) connect = again.connect;
   else if (env.url.pathname === "/oauth/callback") {
     try {
       const { connect: named, ...token } = await env.finishSignIn(env.url);
-      kept.token = token;
-      await env.save(kept);
+      kept = await env.change((now) => (now.token = token));
       connect = named;
     } catch (error) {
       const named = error instanceof UnfinishedSignIn ? error.connect : undefined;
@@ -224,7 +227,7 @@ export async function reach(env: FlowEnv, again?: Again): Promise<Reached | unde
   const usable = !again?.signIn && !!kept.token && kept.token.expiresAt - now > MIN_LEFT_MS;
   const token = usable ? kept.token : undefined;
   if (confirmed?.session && token) {
-    if (kept.last !== hostId) await env.save({ ...kept, last: hostId });
+    if (kept.last !== hostId) await env.change((now) => (now.last = hostId));
     return { hostId, name: confirmed.name, session: confirmed.session };
   }
   if (again?.waiting) return allow(env, hostId, again.waiting);
@@ -255,30 +258,17 @@ export async function reach(env: FlowEnv, again?: Again): Promise<Reached | unde
     const { signed, key } = await ask(env, kept, token.token, hostId);
     if ("session" in signed) return await keep(env, { hostId, name, ...signed }, key);
     if ((await env.show({ kind: "compare", name, code: signed.code })) !== "match") {
-      await change(env, (now) => forget(now, hostId)).catch(() => undefined);
+      await env.change((now) => forget(now, hostId)).catch(() => undefined);
       await signed.deny();
-      return fail(
-        env,
-        undefined,
-        msg("This browser didn't connect to {{name}}, since the codes didn't match."),
-        { name },
-      );
+      return fail(env, undefined, NO_MATCH, { name });
     }
     // The user vouched for this computer now, so it may answer with a session at once from here on.
     // That's how a page that's gone by the time of the Allow gets in on its next load.
-    await change(env, (now) => confirm(now, hostId, { name, ...(key && { key }) }));
+    await env.change((now) => confirm(now, hostId, { name, ...(key && { key }) }));
     return await allow(env, hostId, { ...signed, name });
   } catch (error) {
     return stopped(env, error, { connect: hostId });
   }
-}
-
-/** Changes what the browser keeps, as it is now, since another tab may have changed it meanwhile. */
-async function change(env: FlowEnv, edit: (kept: Kept) => void): Promise<Kept> {
-  const kept = await env.load();
-  edit(kept);
-  await env.save(kept);
-  return kept;
 }
 
 /** Adds `found` to what `kept` has of the computer `hostId`, which makes it one this browser uses. */
@@ -291,7 +281,7 @@ function forget(kept: Kept, hostId: string): void {
   const { [hostId]: _gone, ...others } = kept.hosts;
   kept.hosts = others;
   if (kept.last === hostId) delete kept.last;
-  kept.asked = withoutRequest(kept.asked, hostId);
+  kept.asked = withKey(kept.asked, hostId);
 }
 
 /**
@@ -303,7 +293,7 @@ function forget(kept: Kept, hostId: string): void {
 async function ask(env: FlowEnv, kept: Kept, token: string, hostId: string) {
   const at = async (key: CryptoKeyPair | undefined) => {
     const valueFor = async (id: string, commitment: string) => {
-      const { asked } = await change(env, (now) => {
+      const { asked } = await env.change((now) => {
         now.asked = withRequest(now.asked, hostId, { id, commitment }, env.now(), key);
       });
       return asked![hostId]!.request!.value;
@@ -320,12 +310,14 @@ async function ask(env: FlowEnv, kept: Kept, token: string, hostId: string) {
     return { signed, key };
   };
   try {
-    return await at(kept.hosts[hostId]?.key ?? waitingAt(kept.asked, hostId, env.now())?.key);
+    return await at((kept.hosts[hostId] ?? kept.asked?.[hostId])?.key);
   } catch (error) {
     if (!(error instanceof NoCodeError)) throw error;
-    // That answer ended the key's request, and the new one gets a value of its own.
-    await change(env, (now) => (now.asked = withoutRequest(now.asked, hostId)));
-    return at(await newDpopKey());
+    // That answer ended the key's request, and the new one gets a value of its own. It's kept
+    // before the computer knows it, which then takes no other key while its request waits.
+    const key = await newDpopKey();
+    await env.change((now) => (now.asked = withKey(now.asked, hostId, key)));
+    return at(key);
   }
 }
 
@@ -347,10 +339,12 @@ async function allow(
 /** Keeps the session `reached`'s computer gave, for the next page too, and the `key` it's bound to. */
 async function keep(env: FlowEnv, reached: Reached, key?: CryptoKeyPair): Promise<Reached> {
   const { hostId, name, session } = reached;
-  await change(env, (kept) => {
+  await env.change((kept) => {
+    // The codes didn't match in another tab meanwhile, so the computer stays forgotten.
+    if (!trusted(kept, hostId)) throw new UnprovenError(NO_MATCH, { name });
     confirm(kept, hostId, { name, session, ...(key && { key }) });
     kept.last = hostId;
-    kept.asked = withoutRequest(kept.asked, hostId);
+    kept.asked = withKey(kept.asked, hostId);
   });
   return reached;
 }
@@ -359,11 +353,11 @@ async function keep(env: FlowEnv, reached: Reached, key?: CryptoKeyPair): Promis
 async function stopped(env: FlowEnv, error: unknown, again: Again): Promise<undefined> {
   const { connect } = again;
   if (error instanceof SignInError) {
-    if (error instanceof RequestOver || error instanceof UnprovenError)
-      await change(env, (kept) => (kept.asked = withoutRequest(kept.asked, connect))).catch(
-        () => undefined,
-      );
     const proven = !(error instanceof UnprovenError);
+    // The next request is for the same key, unless it can't be.
+    const drop = error instanceof RequestOver ? withoutRequest : withKey;
+    if (!proven || error instanceof RequestOver || error instanceof KeyRemoved)
+      await env.change((kept) => (kept.asked = drop(kept.asked, connect))).catch(() => undefined);
     return fail(env, proven ? { connect } : undefined, error.message, error.values);
   }
   // By the time it's back, this needs a new sign-in, which only the user can start.
