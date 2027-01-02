@@ -208,6 +208,8 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
       () => {
         if (leaving.current || rpc.current !== next) return;
         rpc.current = undefined;
+        // Before it subscribed, the call below fails, and whoever connects acts on that.
+        if (!subscribed) return;
         // A socket that stayed up a minute counts as a success.
         if (Date.now() - opened > 60_000) failures.current = 0;
         void reconnect(signed);
@@ -218,6 +220,8 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
       threadId: signed.threadId,
       ...(seq.current > 0 && { afterSeq: seq.current }),
     });
+    // It can close right behind its answer, before this runs.
+    if (rpc.current !== next) throw new GuestRpcError("closed");
     if (answer.snapshot) snapshot(answer.snapshot);
     subscribed = true;
     add(held, signed.threadId);
@@ -299,7 +303,10 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
 
   const retry = () => {
     clearTimeout(pause.current);
-    if (!signedIn) return void open();
+    const over = !!signedIn && Date.parse(signedIn.expiresAt) <= Date.now();
+    // A stopped page hasn't shown the thread, so it opens as the first time, signed in or not. An
+    // expired link asks nothing: `reconnect` says so.
+    if (!signedIn || (stage.kind === "stopped" && !over)) return void open();
     failures.current = 0;
     void reconnect(signedIn);
   };
