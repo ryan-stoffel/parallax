@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { request } from "node:https";
-import { connect, createServer, type AddressInfo } from "node:net";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -26,7 +26,7 @@ import {
 } from "@playwright/test";
 
 import { HOSTED_BUILDS, hostedCsp } from "../../src/renderer/hosted/builds";
-import { stopServe } from "../launch";
+import { freePort, stopServe } from "../launch";
 
 // The hosted browser client against its own CSP (0108, PLX-1657): the staging build from
 // web/dist-staging, served at its real origin through Playwright's routes with its real CSP meta
@@ -106,15 +106,6 @@ const graphql = JSON.stringify({
     },
   },
 });
-
-/** A port nothing listens on now, for plxd's remote listener. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 let dataDir: string;
 let attach: ChildProcessWithoutNullStreams;

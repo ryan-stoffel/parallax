@@ -1,26 +1,16 @@
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { close, launch, openThread, printFailure, type Launched } from "./launch";
+import { close, freePort, launch, openThread, printFailure, type Launched } from "./launch";
 
 // A read-only device (PLX-1364) on a real connection: two apps, each with its own fake-backend
 // plxd. The laptop pairs with the mini through `plxd dial` over HTTPS, the mini's own app makes it
 // read-only in Settings, and the laptop then reads the mini's thread and is refused a message and
 // a terminal, and says why. A fake `tailscale` comes first on PATH, since an isolated data folder
 // doesn't isolate the tailnet.
-
-/** A port nothing listens on now, for the mini's remote listener. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 /** A folder holding a `tailscale` that always fails. */
 function fakeTailscale(): string {

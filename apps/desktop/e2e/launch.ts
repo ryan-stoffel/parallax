@@ -1,5 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { randomInt } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -20,6 +23,27 @@ export interface Launched {
   app: ElectronApplication;
   page: Page;
   dataDir: string;
+}
+
+/**
+ * A port nothing listens on, for a plxd's remote listener (`PLXD_REMOTE_PORT`) or a test's own
+ * server. That one listens seconds later, so the port is below those a system gives to outgoing
+ * connections, which start at 32768 on Linux and at 49152 on macOS and Windows.
+ */
+export async function freePort(): Promise<number> {
+  for (let tries = 1; ; tries++) {
+    const port = randomInt(20_000, 32_768);
+    const server = createServer().listen(port, "0.0.0.0");
+    try {
+      await once(server, "listening");
+    } catch (error) {
+      if (tries === 20) throw error;
+      continue;
+    }
+    server.close();
+    await once(server, "close");
+    return port;
+  }
 }
 
 /**
