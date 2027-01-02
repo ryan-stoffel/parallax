@@ -1403,6 +1403,16 @@ body {
 .enriched > * + * {
   margin-top: 10px;
 }
+/* Tailwind's reset takes the lists' markers away. A task list's items keep `none` inline. */
+.enriched ul {
+  list-style-type: disc;
+}
+.enriched ol {
+  list-style-type: decimal;
+}
+.enriched li::marker {
+  color: var(--faint-foreground);
+}
 /* A table's cells wrap only between words, so a column is never narrower than its longest word
    and a table too wide for its container scrolls in the renderer's wrapper instead. Each cell
    starts at its row's top. */
