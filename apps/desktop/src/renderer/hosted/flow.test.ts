@@ -30,6 +30,9 @@ const BUILD_BOX = "B".repeat(43);
 const STRANGER = "S".repeat(43);
 const NOW = 1_000_000;
 
+/** A request's id, as plxd makes it. */
+const REQUEST = "r".repeat(22);
+
 /** A plxd that holds a new key's request with a commit-reveal code, or knows the key already. */
 function fakeHost(approved = false) {
   const hostValue = new Uint8Array(32).fill(3);
@@ -44,7 +47,7 @@ function fakeHost(approved = false) {
     if (path === "/api/auth/account")
       return approved
         ? { status: 200, json: { accessToken: "session" } }
-        : { status: 202, json: { request: "r1", commitment: await commitment(hostValue) } };
+        : { status: 202, json: { request: REQUEST, commitment: await commitment(hostValue) } };
     if (sent["value"]) return { status: 202, json: { value: base64url(hostValue) } };
     if (sent["wait"]) return { status: 200, json: { accessToken: "session" } };
     return { status: 200, json: {} };
@@ -71,7 +74,11 @@ async function env(
     build: HOSTED_BUILDS.production,
     url: new URL(url),
     load: async () => state,
-    save: mocks.save,
+    change: async (edit) => {
+      edit(state);
+      await mocks.save();
+      return state;
+    },
     show: (screen) => {
       screens.push(screen);
       const choice = choose(screen);
@@ -134,12 +141,12 @@ test("a first computer counts only once the user confirms its code, and sends no
   expect(shown.code).toBe(
     await approvalCode(host.hostValue, sentValue, HOST, await thumbprint(e.state.key)),
   );
-  // Only the sign-in and the request's value so far, and nothing kept.
+  // Only the sign-in and the request's value so far, and the computer isn't kept.
   expect(host.calls.map((call) => call.path)).toEqual(["/api/auth/account", "/api/auth/approval"]);
-  expect(e.mocks.save).not.toHaveBeenCalled();
+  expect(e.state.hosts).toEqual({});
   confirm("match");
   expect(await reached).toEqual({ hostId: HOST, name: "studio", session: "session" });
-  expect(host.calls.at(-1)!.body).toMatchObject({ request: "r1", wait: true });
+  expect(host.calls.at(-1)!.body).toMatchObject({ request: REQUEST, wait: true });
   expect(e.state.hosts[HOST]).toEqual({ name: "studio", session: "session" });
 });
 
@@ -159,7 +166,7 @@ test("codes that don't match drop the request and keep nothing", async () => {
     s.kind === "compare" ? "noMatch" : undefined,
   );
   expect(await reach(e)).toBeUndefined();
-  expect(host.calls.at(-1)!.body).toEqual({ request: "r1", deny: true });
+  expect(host.calls.at(-1)!.body).toEqual({ request: REQUEST, deny: true });
   expect(e.screens.at(-1)).toMatchObject({ kind: "failed" });
   expect(e.state.hosts).toEqual({});
 });
@@ -312,7 +319,7 @@ test("Try again after the connection drops waits on for the request whose codes 
   e.now = () => NOW + 300_000;
   expect(await reach(e, again)).toEqual({ hostId: HOST, name: "studio", session: "session" });
   expect(host.calls.slice(before.calls)).toEqual([
-    { path: "/api/auth/approval", body: { request: "r1", wait: true } },
+    { path: "/api/auth/approval", body: { request: REQUEST, wait: true } },
   ]);
   expect(e.screens.slice(before.screens)).toEqual([{ kind: "waiting", name: "studio" }]);
   expect(e.state.hosts[HOST]).toEqual({ name: "studio", session: "session" });
@@ -329,7 +336,7 @@ test("Try again after the computer ended the request asks with a new one", async
 /** A computer that reveals `value`, which isn't the one it committed to. */
 const revealing = (value: string) => async (path: string) => ({
   status: 202,
-  json: path === "/api/auth/account" ? { request: "r1", commitment: "c" } : { value },
+  json: path === "/api/auth/account" ? { request: REQUEST, commitment: "c".repeat(43) } : { value },
 });
 
 test.each<[string, Partial<FlowEnv>]>([

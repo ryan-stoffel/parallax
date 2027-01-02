@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 
-import { base64url, newDpopKey } from "./crypto";
+import { base64url, newDpopKey, thumbprint } from "./crypto";
 import { installFakeIndexedDb } from "./fakeIndexedDb";
 import {
   deriveKeys,
@@ -173,7 +173,8 @@ test("a link's key is kept until the link expires, then deleted", async () => {
   expect(first.expiresAt).toBe(at(NOW + LIFETIME_MS));
   await keepLink("link", { key: first.key, expiresAt: at(NOW + 60_000) });
 
-  expect((await keptLink("link", NOW + 59_000)).key).toBe(first.key);
+  const { key } = await keptLink("link", NOW + 59_000);
+  expect(await thumbprint(key)).toBe(await thumbprint(first.key));
   await expect(keptLink("link", NOW + 60_000)).rejects.toEqual(
     new GuestRefused({ kind: "expired" }),
   );
